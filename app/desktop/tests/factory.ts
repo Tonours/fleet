@@ -84,6 +84,10 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.',
   },
   { phases: work, own: waits('answer its question: `fleet context --question q1`'), word: 'Une question', act: 'Répondre', mark: 'attention', now: 'Claude attend ta réponse.' },
+  {
+    phases: work, own: { who: 'fleet', action: 'the Chief answers its question, or hands it to you: `fleet context --question q1`' },
+    word: 'Avec le Chief', mark: 'running', now: 'Le Chief regarde d’abord la question de son agent.', then: 'Il y répond, ou te la transmet. Tu n’as rien à faire.',
+  },
   { phases: ['reviewing'], own: objects(1), word: 'Une objection', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 1 objection grave.' },
   { phases: ['reviewing'], own: objects(2), word: 'Deux objections', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 2 objections graves.' },
   { phases: ['reviewing'], own: objects(12), word: '12 objections', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 12 objections graves.' },

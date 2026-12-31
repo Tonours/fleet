@@ -87,7 +87,7 @@ Once ten closed orders have new evidence, a model reads what their agents did an
 
 The [owner terminal](cli.md#record-an-observation) can do the same work. A new
 assessment keeps the previous one and leaves the order journal intact
-([ADR 0075](adr/0075-the-owner-judges-an-improvement-after-activation.md)).
+([ADR 0076](adr/0076-the-owner-judges-an-improvement-after-activation.md)).
 
 ### Read the numbers
 

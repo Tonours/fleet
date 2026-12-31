@@ -1,11 +1,11 @@
 import { Brain, Check, CircleAlert } from 'lucide-react';
 import { Disclosure } from '#components/disclosure';
-import { Turning } from '#components/turning';
+import { Running } from '#components/turning';
 import { cn } from '#lib/utils';
 import type { LiveStep } from './dialogue';
 
 function Sign({ kind, status }: Pick<LiveStep, 'kind' | 'status'>) {
-  if (status === 'running') return <Turning className="text-foreground" />;
+  if (status === 'running') return <Running className="size-3.75" />;
   if (status === 'error') return <CircleAlert aria-hidden className="size-3.5 text-destructive" />;
   return kind === 'thinking' ? <Brain aria-hidden className="size-3.5" /> : <Check aria-hidden className="size-3.5" />;
 }

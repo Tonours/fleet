@@ -446,7 +446,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0 flex-1 basis-96">
           <h2 key={head} className={cn('m-0 text-2xl font-semibold tracking-tight text-balance text-foreground', head !== first && 'arrive')}>
-            {mark === 'running' && <Running className="mr-2.5 inline size-[0.8em] align-[-0.05em] text-muted-foreground" />}
+            {mark === 'running' && <Running className="mr-2.5 inline size-[0.8em] align-[-0.05em]" />}
             {head}
           </h2>
           <p className="mt-0.5 mb-0 max-w-[75ch] text-base text-pretty text-muted-foreground">

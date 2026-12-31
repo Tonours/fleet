@@ -148,6 +148,9 @@ test('A slash offers the skills of its own harness, and writes one as that harne
   await page.keyboard.press('Tab');
   await expect(field(page)).toHaveValue('Lance $plan-implement ');
   await expect(field(page)).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.type('l');
+  await expect(field(page), 'undone, the name goes on').toHaveValue('Lance /pl');
 });
 
 for (const width of [1512, 900])
@@ -622,7 +625,7 @@ test('A pause of Fleet leaves the field with its text and its caret, and says wh
   await caretAt(field(page), 1);
   paused = true;
   await poll(page);
-  await expect(beside(page)).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi.');
+  await expect(beside(page)).toContainText('Fleet en pause · Discussion suspendue.');
   await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
   await page.keyboard.press('Enter');
   paused = false;

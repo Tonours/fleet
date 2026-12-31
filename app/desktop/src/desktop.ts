@@ -186,6 +186,8 @@ export type Scope = {
   target: import('./board').Target;
   board: Reading;
   disabled: boolean;
+  /** Why the last reading failed, in words. It is not always the connection. */
+  lost: string | null;
 };
 export type Discuss = (id: string, label: string, thread?: string, root?: string) => void;
 

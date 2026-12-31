@@ -18,10 +18,13 @@ use common::support::run;
 #[cfg(target_os = "linux")]
 use common::temp_dir;
 use fleet::config::schema::{Balancer, Machine as Declared, ProjectSpec};
+use fleet::daemon::asks::thread_of_ref;
 use fleet::daemon::dispatch::{Dispatcher, DispatcherDeps, Pace};
 use fleet::daemon::machine::{Machine, READ, SETTLE, START};
 use fleet::daemon::socket::CallResult;
-use fleet::storage::db::{DispatchState, Storage, ThreadFields, ThreadState};
+use fleet::daemon::threads::cost::Cost;
+use fleet::harness::transcripts::{Budget, Homes};
+use fleet::storage::db::{DispatchState, NewThread, Storage, ThreadFields, ThreadState};
 use machines::{machine, web};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -391,18 +394,28 @@ fn starts_here_when_the_machine_is_down_paused_or_full_and_says_nothing_of_it() 
     });
 }
 
-// it: sends nothing once the hub is paused, even during the readings
+// it: sends nothing once the hub is paused or stops, even during the readings
 #[test]
-fn sends_nothing_once_the_hub_is_paused_even_during_the_readings() {
+fn sends_nothing_once_the_hub_is_paused_or_stops_even_during_the_readings() {
     run(async {
-        let world = World::new();
-        let balancer = world.balancer(full());
-        let hub = Rc::clone(&world.hub.storage);
-        let pause: Box<dyn Fn()> = Box::new(move || hub.set_paused(true).unwrap());
-        world.mini.on_read.replace(Some(pause));
-        assert_eq!(why(start(&balancer, &[]).await), "the fleet is paused");
-        assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
-        assert_eq!(*world.mini.asked.borrow(), [READ]);
+        for (stops, said) in [(false, "the fleet is paused"), (true, "daemon stopped")] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            let hub = Rc::clone(&world.hub.storage);
+            let threads = Rc::clone(&world.hub.threads);
+            let hook: Box<dyn Fn()> = Box::new(move || {
+                let threads = Rc::clone(&threads);
+                if stops {
+                    tokio::task::spawn_local(async move { threads.stop().await });
+                } else {
+                    hub.set_paused(true).unwrap();
+                }
+            });
+            world.mini.on_read.replace(Some(hook));
+            assert_eq!(why(start(&balancer, &[]).await), said);
+            assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
+            assert_eq!(*world.mini.asked.borrow(), [READ]);
+        }
     });
 }
 
@@ -657,6 +670,87 @@ fn counts_a_start_still_on_its_way_even_one_that_lands_during_the_next_reading()
     });
 }
 
+// it: says that a thread is on another machine rather than unknown, or an older one of that name
+#[test]
+fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_of_that_name() {
+    run(async {
+        let world = World::new();
+        let hub = &world.hub.threads;
+        let asked = params(&[("discussion", json!(true))]);
+        let old = hub.start(&owner(), Some(&asked)).await.unwrap();
+        let fields = ThreadFields::default();
+        world
+            .hub
+            .storage
+            .set_thread_state(&old.thread, ThreadState::Resolved, &fields)
+            .unwrap();
+        let started = start(&world.balancer(full()), &[]).await.unwrap();
+        let id = started["thread"].as_str().unwrap();
+        for reference in [id, "fix-login", "p1/fix-login"] {
+            let asked = json!({ "id": reference });
+            let there = "p1/fix-login is on another machine";
+            let sleep = hub.sleep_owner(Some(&asked)).await.unwrap_err();
+            assert!(sleep.message().starts_with(there), "{sleep}");
+            let resolve = hub.resolve_for(&owner(), Some(&asked)).await.unwrap_err();
+            assert!(resolve.message().starts_with(there), "{resolve}");
+            let any = thread_of_ref(&world.hub.storage, reference).unwrap_err();
+            assert!(any.message().starts_with(there), "{any}");
+        }
+        let cost = Cost {
+            storage: Rc::clone(&world.hub.storage),
+            homes: Homes {
+                claude: world.hub.dir.clone(),
+                pi: world.hub.dir.clone(),
+                codex: world.hub.dir.clone(),
+            },
+            lock: Rc::default(),
+            budget: Budget::default(),
+        };
+        let cost = cost.call(&owner(), Some(&json!({ "id": id }))).await;
+        assert!(why(cost).contains("is on another machine"));
+        assert_eq!(
+            thread_of_ref(&world.hub.storage, &old.thread).unwrap().id,
+            old.thread
+        );
+        let none = thread_of_ref(&world.hub.storage, "p1/other").unwrap_err();
+        assert_eq!(none.message(), "unknown thread p1/other");
+        assert_eq!(world.threads(), (0, 1));
+
+        let same_name = [("slug", json!(old.thread))];
+        start(&world.balancer(full()), &same_name).await.unwrap();
+        assert_eq!(world.threads(), (0, 2));
+        let by_id = thread_of_ref(&world.hub.storage, &old.thread).unwrap();
+        assert_eq!(by_id.project, "p1");
+        world
+            .hub
+            .storage
+            .record_thread(&NewThread {
+                id: "t2".into(),
+                project: "p2".into(),
+                slug: "fix-login".into(),
+                dir: "/tmp".into(),
+                task: "Fix it".into(),
+                created_by: "owner".into(),
+                repo: None,
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        let both = thread_of_ref(&world.hub.storage, "fix-login").unwrap_err();
+        assert_eq!(
+            both.message(),
+            "thread fix-login is ambiguous: p2/fix-login (t2), p1/fix-login on another machine"
+        );
+        let here = thread_of_ref(&world.hub.storage, "p2/fix-login").unwrap();
+        assert_eq!(here.id, "t2");
+    });
+}
+
 /// A project `p1` and a real daemon's configuration, on its own fake herdr.
 #[cfg(target_os = "linux")]
 fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str) -> common::support::Setup {
@@ -740,6 +834,8 @@ fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
             (vec!["one".into()], vec!["two".into()])
         );
         let board = ask(here.socket_path.clone(), "board", json!({})).await;
+        assert_eq!(board["elsewhere"][0]["slug"], "two", "{board}");
+        assert_eq!(board["elsewhere"][0]["stale"], false);
         assert_eq!(board.get("lostStarts"), None);
         here.stop().await.unwrap();
         there.stop().await.unwrap();

@@ -474,9 +474,30 @@ fn an_order_names_the_owner_when_its_agent_waits() {
             )
             .expect("question");
         assert!(action(ThreadState::Blocked).contains("--question q7"));
+        assert_eq!(show(&orders, &id)["next"]["who"], "fleet", "the Chief");
         env.storage.set_paused(true).expect("pause");
-        assert!(action(ThreadState::Starting).contains("fleet resume"));
-        assert!(action(ThreadState::Sleeping).contains("fleet resume"));
+        for state in [
+            ThreadState::Starting,
+            ThreadState::Sleeping,
+            ThreadState::Blocked,
+        ] {
+            assert!(action(state).contains("fleet resume"), "{state}");
+            assert_eq!(show(&orders, &id)["next"]["who"], "owner", "{state}");
+        }
+        let handed = |id| {
+            env.storage
+                .escalate_question(id, "Go?", None, "2026-01-02")
+                .expect("handed over")
+        };
+        assert!(handed("q7"));
+        for paused in [true, false] {
+            env.storage.set_paused(paused).expect("pause");
+            assert!(
+                action(ThreadState::Blocked)
+                    .contains("answer its question: `fleet context --question q7`")
+            );
+            assert_eq!(show(&orders, &id)["next"]["who"], "owner");
+        }
     });
 }
 
@@ -4889,8 +4910,15 @@ fn an_order_waits_since_its_agent_needs_its_owner() {
                 [format!("thread:{thread}").as_str(), thread],
             )
             .expect("question");
-        let asked = json!(parse_ms("2026-01-01T00:00:00.000Z").expect("a date"));
-        assert_eq!(waits_since(&orders), asked);
+        assert_eq!(waits_since(&orders), json!(null), "the Chief looks first");
+        let handed = "2026-01-01T00:05:00.000Z";
+        assert!(
+            env.storage
+                .escalate_question("q7", "Go?", None, handed)
+                .expect("handed over")
+        );
+        let handed = json!(parse_ms(handed).expect("a date"));
+        assert_eq!(waits_since(&orders), handed);
 
         turned(ThreadState::Sleeping);
         assert_eq!(waits_since(&orders), json!(null));

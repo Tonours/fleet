@@ -530,7 +530,8 @@ test(
     // Selecting a Pi profile sends its id and fingerprint from its effective pi/<provider> identity.
     await trigger.click();
     await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /zai\/glm-5\.3/ }).click();
-    await composer(page).fill('Vérifie avec Pi');
+    await expect(composer(page), 'the next letter is for the message').toBeFocused();
+    await page.keyboard.type('Vérifie avec Pi');
     await composer(page).press('Enter');
     await expect.poll(() => sentMessages.at(-1)).toEqual({
       profile: 'coordinator-glm',
@@ -834,6 +835,13 @@ test(
       fingerprint: recycledSol.messageCapability!.profileIdentity!.fingerprint,
     });
 
+    // Closed, its list still follows the profiles: a letter on its button takes one of those that are there now.
+    rig.chat.state.profiles = [profiles[0], recycledSol, syntheticProfileOption({ id: 'zeta', provider: 'pi', model: 'zai/zeta-9', available: true })];
+    await rig.refresh();
+    await expect(page.getByRole('option', { name: /zeta-9/, includeHidden: true })).toBeAttached();
+    await trigger.press('z');
+    await expect(trigger).toContainText('zeta-9');
+
     // 3. Removed profile (bound v2 record whose ID disappeared): recover back to default via keyboard, keeping remote target untouched.
     await page.evaluate((removedJson) => {
       localStorage.setItem('fleet:dialogue:local:profile', removedJson);
@@ -849,7 +857,7 @@ test(
     await page.keyboard.press('Enter');
     const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
     await menu.getByRole('option', { name: /Revenir au profil par défaut/ }).click();
-    await expect(trigger).toBeFocused();
+    await expect(composer(page)).toBeFocused();
     await expect(trigger).toContainText('Claude');
     const storedTargets = await page.evaluate(() => ({
       local: localStorage.getItem('fleet:dialogue:local:profile'),

@@ -370,7 +370,7 @@ function Exchange({
               onClick={() => unfold(!open)}
               className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-sm/6 text-muted-foreground hover:text-foreground"
             >
-              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+              <ChevronRight aria-hidden className={cn('size-4 shrink-0', open && 'rotate-90')} />
               {working
                 ? [worked(times, dialogue.more), until].filter(Boolean).join(', ')
                 : older
@@ -572,7 +572,7 @@ export const Subject = memo(
       agent && !item
         ? gone
         : roster.stale
-          ? 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi.'
+          ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.`
           : target
             ? undefined
             : 'Discussion indisponible pour ce fil sur cet hôte.';

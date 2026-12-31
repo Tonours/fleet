@@ -291,7 +291,7 @@ export function PersonalDetail({
               (detail
                 ? omitted && scope.board.prs
                   ? 'Dernière lecture disponible · PR absente du relevé partiel'
-                  : 'Dernière lecture disponible · Hors connexion ou données anciennes'
+                  : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
                 : 'Aucune lecture disponible pour cette PR.')}
           </StatusLabel>
         )}
@@ -310,7 +310,7 @@ export function PersonalDetail({
                   key={name}
                   ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
-                  className="rounded-none hover:bg-transparent aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_currentColor]"
+                  className="aria-pressed:rounded-none aria-pressed:text-foreground aria-pressed:hover:bg-transparent aria-pressed:shadow-[inset_0_-2px_currentColor]"
                   onClick={() => showSection(name)}
                 >
                   {name}

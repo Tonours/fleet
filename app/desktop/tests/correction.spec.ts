@@ -155,6 +155,9 @@ for (const [width, height] of sizes)
     await holds(field(page), 'Finalement, ');
     await expect(line(page)).toHaveText('À propos de ' + address);
     await expect(field(page)).toHaveAccessibleDescription(new RegExp('^À propos de ' + address.replace('?', '\\?')));
+    await field(page).blur();
+    await line(page).getByText('À propos de').click();
+    await expect(field(page), 'the line is in the box of the field').toBeFocused();
     await cross(line(page)).click();
     await expect(line(page)).toHaveCount(0);
     await holds(field(page), 'Où en es-tu ?');
@@ -698,7 +701,7 @@ test('What stops an agent says that a draft waits under a text that the owner em
 
   host = {};
   await connected(rig, false);
-  await stops(page, 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
+  await stops(page, 'Hors connexion · Discussion suspendue. Ton brouillon est gardé.');
   await expect(field(page), 'the field stays as the owner left it').toHaveValue('');
   await connected(rig, true);
   const nora = rig.subjects.findIndex(({ id }) => id === 't2');

@@ -550,6 +550,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     if ((space === 'chief' || day) && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
   }, [space, stands, staged, kept, lost, first, picked]);
 
+  /** One that left before its answer goes with the reading that no longer has it, unless its owner wrote in it or points at it. */
+  useLayoutEffect(() => {
+    if (!lost?.id || known || peek(props, lost.id, props.drafts) || drawnCard.current?.parentElement?.matches(':hover')) return;
+    pick(undefined);
+  }, [board, lost, known]);
+
   const news = useNews(props, space);
   useLayoutEffect(() => {
     if (space === 'factory' && !orders) go('day');

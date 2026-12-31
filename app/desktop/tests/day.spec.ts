@@ -796,19 +796,44 @@ test('A hand on the list shows no digit of the answers, and stays there when a p
   await expect(pane(page)).toHaveAttribute('data-hand');
 });
 
-test('A question that takes the top once the hand has left is told lost, if it leaves before its answer', { tag: '@flow' }, async ({ page }) => {
+test('A question that leaves before its answer makes way for what comes next', { tag: '@flow' }, async ({ page }) => {
   const { asks } = await start(page, all(), { ...morning(), asks: [] });
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
-  await work(page, 'Importer les contacts').hover();
-  await drawn(page);
+  await title(page).hover();
   asks.push({ ...cause, minutes: 1 });
   await poll(page);
-  await expect(more(page)).toBeVisible();
-  await title(page).hover();
   await expect(lead(page).getByRole('heading', { name: asked })).toBeVisible();
   asks.pop();
   await poll(page);
-  await expect(lead(page)).toContainText('Décision absente du dernier relevé des demandes à traiter.');
+  await expect(title(page)).toHaveText('Six travaux t’attendent');
+  await expect(lead(page)).toHaveAccessibleName('Fusionner');
+  await expect(page.getByText('Cette question n’attend plus ta réponse', { exact: false })).toHaveCount(0);
+});
+
+test('A question that leaves under the pointer says so, then goes once the pointer has', { tag: '@flow' }, async ({ page }) => {
+  const { asks } = await start(page, all(), { ...morning(), asks: [{ ...cause, minutes: 1 }] });
+  await lead(page).getByRole('heading', { name: asked }).hover();
+  asks.pop();
+  await poll(page);
+  await expect(lead(page)).toContainText('Cette question n’attend plus ta réponse');
+  await expect(lead(page).getByRole('button', { name: 'Fermer' })).toBeVisible();
+  await title(page).hover();
+  await poll(page);
+  await expect(lead(page)).toHaveAccessibleName('Fusionner');
+});
+
+test('A question that leaves with an answer half written keeps it in sight', { tag: '@flow' }, async ({ page }) => {
+  const { asks } = await start(page, all(), { ...morning(), asks: [{ ...cause, minutes: 1 }] });
+  await lead(page).getByRole('radio').first().check();
+  await title(page).hover();
+  await title(page).focus();
+  asks.pop();
+  await poll(page);
+  await poll(page);
+  await expect(lead(page)).toContainText('Cette question n’attend plus ta réponse');
+  await expect(lead(page)).toContainText('Brouillon conservé');
+  await lead(page).getByRole('button', { name: 'Fermer' }).click();
+  await expect(lead(page)).toHaveAccessibleName('Fusionner');
 });
 
 test('A question that its owner opens from the search takes the top at once, even under a hand', { tag: '@flow' }, async ({ page }) => {

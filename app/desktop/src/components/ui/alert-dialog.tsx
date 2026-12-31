@@ -20,6 +20,7 @@ export function AlertDialog({
   variant = 'destructive',
   disabled,
   toggled,
+  back,
   children,
 }: {
   /** The button that asks. A question asked from a menu, whose lines leave with it, takes `open` instead. */
@@ -35,6 +36,8 @@ export function AlertDialog({
   /** The action became impossible while the question was open. */
   disabled?: boolean;
   toggled?: (open: boolean) => void;
+  /** What has the focus once it closes, when that is not what had it before. */
+  back?: () => HTMLElement | null;
   /** What happens, and what does not. */
   children: ReactNode;
 }) {
@@ -46,7 +49,7 @@ export function AlertDialog({
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
-        <Base.Popup className="layer rises [--ground:var(--surface-subtle)] fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay upright:border-x-0 upright:border-b-0">
+        <Base.Popup finalFocus={back} className="layer rises [--ground:var(--surface-subtle)] fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay upright:border-x-0 upright:border-b-0">
           <Back close={() => root.current?.close()} />
           <Keyboard />
           <Grip close={() => root.current?.close()} />

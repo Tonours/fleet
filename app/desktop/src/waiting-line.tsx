@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Turning } from '#components/turning';
 import { Button, useLate, type Wait } from '#components/ui/button';
@@ -87,8 +87,10 @@ export function until<T>(
 function useSeconds(since?: number) {
   const gone = () => (since === undefined ? 0 : Math.max(0, Date.now() - since));
   const [seen, see] = useState(() => ({ since, seconds: Math.floor(gone() / 1000) }));
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (since === undefined) return;
+    /** Nothing was counted while its page was hidden. */
+    see((was) => (was.since === since && was.seconds === Math.floor(gone() / 1000) ? was : { since, seconds: Math.floor(gone() / 1000) }));
     let timer: ReturnType<typeof setTimeout>;
     const next = () => {
       const second = Math.floor(gone() / 1000) + 1;
@@ -109,7 +111,7 @@ const saysOf = (wait: Wait | undefined, seconds: number) => wait && (wait.doubt 
 
 /** A screen reader is told what goes on, not each second of it. */
 const Since = ({ seconds }: { seconds: number }) => (
-  <span aria-hidden className="mr-2 inline-block min-w-[2em] text-foreground tabular-nums">
+  <span aria-hidden className="mr-2 inline-block min-w-[2em] whitespace-nowrap text-foreground tabular-nums">
     {seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, '0')}`}
   </span>
 );

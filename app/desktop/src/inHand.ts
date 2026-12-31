@@ -1,18 +1,16 @@
 import type { Tone } from '#components/status-label';
 import type { Space } from './desktop.ts';
 import { line } from './factory.ts';
-import type { StepPhase } from './flow.ts';
 import { worksIn, type Day, type Work } from './works.ts';
 
 /** What tells a work from another one. A reading can lack any of the three. */
 type Refs = Pick<Work, 'order' | 'thread' | 'pr'>;
 
 /**
- * The page of a work that its owner opened last: one of today's, until a work has a sheet of its own. The work says of
- * which order, agent or pull request it is: an order can take another pull request. The step that they read of its order
- * waits for them on any other page.
+ * The page of a work that its owner opened last. The work says of which order, agent or pull request it is: an order can
+ * take another pull request.
  */
-export type Page = ({ to: 'order' } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' }) & { step?: StepPhase };
+export type Page = { to: 'order' } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' };
 
 /** A work in hand. Its place along the top is the one where it was opened, whatever happens in it. */
 export interface Tab extends Refs {
@@ -36,10 +34,9 @@ export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'factory' :
 /** The page of a work in a view: the one that its owner left there, else the one that tells it there. */
 export function pageIn({ page, order, pr }: Tab, space: Space): Page {
   if (spaceOf(page) === space) return page;
-  const left = page.step && { step: page.step };
-  if (space === 'factory' && order) return { to: 'order', ...left };
-  if ((space === 'personal' || space === 'reviews') && pr) return { to: 'pull', space, ...left };
-  return { to: 'agent', ...left };
+  if (space === 'factory' && order) return { to: 'order' };
+  if ((space === 'personal' || space === 'reviews') && pr) return { to: 'pull', space };
+  return { to: 'agent' };
 }
 
 /** Its pull request, as this view names it. */
@@ -58,9 +55,6 @@ export function same<T extends Refs>(all: readonly T[], one: Refs): T | undefine
   );
 }
 
-/** A tab with the step that another one of the same work had. */
-const stepped = (tab: Tab, { page: { step } }: Tab): Tab => (!step || tab.page.step ? tab : { ...tab, page: { ...tab.page, step } });
-
 /**
  * One work has one tab. Two can turn out to be the same, once an order takes the pull request of the other: the one that
  * its owner reads stays, else the first, where it is.
@@ -69,12 +63,9 @@ function single(tabs: Tabs, read?: string): Tabs {
   const kept: Tab[] = [];
   for (const tab of tabs) {
     const twin = same(kept, tab);
-    if (!twin) kept.push(tab);
-    else if (tab.id !== read) kept[kept.indexOf(twin)] = stepped(twin, tab);
-    else {
-      kept.splice(kept.indexOf(twin), 1);
-      kept.push(stepped(tab, twin));
-    }
+    if (twin && tab.id !== read) continue;
+    if (twin) kept.splice(kept.indexOf(twin), 1);
+    kept.push(tab);
   }
   return kept;
 }
@@ -83,8 +74,7 @@ function single(tabs: Tabs, read?: string): Tabs {
 export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab, 'id'>): { tabs: Tabs; id: string } {
   const had = same(tabs, { order, thread, pr });
   if (had) {
-    const shows = page.to === 'order' ? page : { ...page, ...(had.page.step && { step: had.page.step }) };
-    const now = { ...had, order: order ?? had.order, thread: thread ?? had.thread, pr: pr ?? had.pr, name, at: at ?? had.at, page: shows };
+    const now = { ...had, order: order ?? had.order, thread: thread ?? had.thread, pr: pr ?? had.pr, name, at: at ?? had.at, page };
     return { tabs: single(tabs.map((tab) => (tab === had ? now : tab)), had.id), id: had.id };
   }
   let id = order ? `order:${order}` : thread ? `thread:${thread}` : `pr:${pr}`;
@@ -113,12 +103,10 @@ const text = (value: unknown) => (typeof value === 'string' && value ? value : u
 
 /** A page that its work does not have is none. */
 function pageOf(value: unknown, { order, thread, pr }: Refs): Page | undefined {
-  const { to, step, space } = Object(value) as Record<string, unknown>;
-  const phase = line.find(({ phase }) => phase === step)?.phase;
-  const left = phase && { step: phase };
-  if (to === 'agent' && thread) return { to, ...left };
-  if (to === 'order' && order) return { to, ...left };
-  if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space, ...left };
+  const { to, space } = Object(value) as Record<string, unknown>;
+  if (to === 'agent' && thread) return { to };
+  if (to === 'order' && order) return { to };
+  if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space };
 }
 const isStep = (at: unknown): at is number => Number.isInteger(at) && (at as number) >= 0 && (at as number) <= line.length;
 

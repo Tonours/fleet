@@ -87,10 +87,10 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
       pr: { [of]: link(first.number), [search.id]: link(second.number) }[one.id] ?? one.pr,
     })),
     adjust(board: Parameters<NonNullable<Day['adjust']>>[0]) {
+      board.desktop.personalDetail = true;
       adjust?.(board);
       board.at = new Date(Date.parse(board.at) + 1000 * state.snapshots++ + 60_000 * (state.minutes ?? 0)).toISOString();
       if (state.late) board.sources[0] = { name: 'GitHub', readAt: board.sources[0].readAt, stale: true };
-      board.desktop.personalDetail = true;
       board.prs!.groups = [
         {
           key: 'blocked',

@@ -3,7 +3,7 @@ import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, useFalls, type Wait } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
@@ -151,22 +151,19 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
 }
 
 /** What ends or stops an order asks why first. The reason, kept at `at`, stays until it is done. */
-function Ends({ name, during, sent, at, variant, off, confirm, children }: { name: string; during: string; sent: Sent; at: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
+function Ends({ name, at, open, toggled, back, variant, off, confirm, children }: { name: string; at: string; open: boolean; toggled: (open: boolean) => void; back: () => HTMLElement | null; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const draft = draftAt<string>(at);
   const reason = draft.use() ?? '';
   const limit = limited(reason.trim(), { bytes: 1000 });
   return (
     <AlertDialog
-      trigger={
-        <Button variant="outline" disabled={off} waiting={sent.busy && during} wait={sent.wait}>
-          {name}…
-        </Button>
-      }
+      open={open}
+      toggled={toggled}
+      back={back}
       title={`${name} cet ordre ?`}
       action={name}
       variant={variant}
       disabled={!reason.trim() || !!limit.past || off}
-      during={during}
       confirm={() => confirm(reason.trim()).then((done) => done && draft.get() === reason && draft.set(null))}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
@@ -179,52 +176,73 @@ function Ends({ name, during, sent, at, variant, off, confirm, children }: { nam
   );
 }
 
-/** What the owner can do of an order that goes on. `children` is what they can do elsewhere, and any press tells `chosen`. */
-export function Acts({ scope, order, listed, offline, acted, chosen, children }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; acted: () => void; chosen: () => void; children?: ReactNode }) {
-  const at = `${cachePrefix(scope)}order:${order.id}:`;
+const stops = [
+  { act: 'suspend', name: 'Suspendre', during: 'Suspension…' },
+  { act: 'abandon', name: 'Abandonner', during: 'Abandon…' },
+] as const;
+
+/**
+ * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
+ * The one that was pressed has the place of the first until it is over, with what it waits for.
+ */
+export function useActs({ scope, order, listed, offline, recalled, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; acted: () => void }) {
   const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, order, listed);
-  const off = offline || busy || !!wait;
-  /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
-  const can = (act: string) => !!row.acts?.includes(act);
-  const stopped = !!row.hold?.includes('`fleet order retry ');
-  const contested = objections(row) > 0;
-  const falls = useFalls(`${row.acts} ${stopped} ${contested}`);
+  const [asked, ask] = useState<(typeof stops)[number]['act']>();
+  const stopping = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const again = of('retry');
-  const retry = stopped && (
-    <Button variant="default" className="px-5" disabled={off} aria-describedby={contested ? id : undefined} atOnce waiting={again.busy && (contested ? 'Demande…' : 'Relance…')} wait={again.wait} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined)}>
-      {contested ? 'Faire vérifier' : 'Relancer'}
-    </Button>
-  );
-  return (
-    <div className="grid gap-2" onClickCapture={(e) => (falls(e) ? e.stopPropagation() : chosen())}>
-      <div className="flex flex-wrap gap-2">
-        {contested && retry}
-        {children}
-        {!contested && retry}
-        {can('resume') && (
-          <Button variant="default" className="px-4" disabled={off} atOnce waiting={of('resume').busy && 'Reprise…'} wait={of('resume').wait} onClick={() => send({ act: 'resume', id: order.id })}>
-            Reprendre
-          </Button>
-        )}
-        {can('suspend') && (
-          <Ends name="Suspendre" during="Suspension…" sent={of('suspend')} at={at + 'suspend:draft'} variant="default" off={off} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
-            Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
-          </Ends>
-        )}
-        <Ends name="Abandonner" during="Abandon…" sent={of('abandon')} at={at + 'abandon:draft'} off={off} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
+  const waits = busy || !!wait;
+  const off = offline || waits;
+  /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
+  const goes = row.closedAt === null && !recalled && !!scope.board.desktop.lines;
+  const can = (act: string) => goes && !!row.acts?.includes(act);
+  /** Somebody else did it meanwhile. */
+  if (asked === 'suspend' && !can('suspend')) ask(undefined);
+  const contested = objections(row) > 0;
+  /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
+  const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
+  const stop = stops.find(({ act }) => waits && of(act).act);
+  const during = (act: string, word: string) => ({ disabled: off, waiting: of(act).busy && word, wait: of(act).wait });
+  const ends = (act: (typeof stops)[number]['act']) => ({
+    at: `${cachePrefix(scope)}order:${order.id}:${act}:draft`,
+    open: asked === act,
+    toggled: (open: boolean) => ask(open ? act : undefined),
+    back: () => stopping.current,
+    off,
+    confirm: (reason: string) => send({ act, id: order.id, reason }),
+  });
+  return {
+    wait,
+    problem,
+    waits,
+    frees: stop ? (
+      <Button key={stop.act} ref={stopping} variant="outline" {...during(stop.act, stop.during)}>
+        {stop.name}…
+      </Button>
+    ) : stuck ? (
+      <Button key={contested ? 'verify' : 'retry'} variant="default" aria-describedby={contested ? id : undefined} atOnce {...during('retry', contested ? 'Demande…' : 'Relance…')} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined)}>
+        {contested ? 'Faire vérifier' : 'Relancer'}
+      </Button>
+    ) : can('resume') ? (
+      <Button key="resume" variant="default" atOnce {...during('resume', 'Reprise…')} onClick={() => send({ act: 'resume', id: order.id })}>
+        Reprendre
+      </Button>
+    ) : undefined,
+    /** What the first of them does. */
+    says: stuck && contested ? <span id={id}>Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.</span> : undefined,
+    tools: stops.filter(({ act }) => (act === 'abandon' ? goes : can(act))).map(({ act, name }) => ({ label: `${name}…`, open: () => ask(act), disabled: off })),
+    asks: goes && (
+      <>
+        <Ends name="Suspendre" variant="default" {...ends('suspend')}>
+          Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
+        </Ends>
+        <Ends name="Abandonner" {...ends('abandon')}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
-      </div>
-      {contested && (
-        <p id={id} className="m-0 max-w-[62ch] text-muted-foreground">
-          Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.
-        </p>
-      )}
-      <WaitingLine className="my-0 w-0 min-w-full" wait={wait} problem={problem} />
-    </div>
-  );
+      </>
+    ),
+  };
 }
+export type OrderActs = ReturnType<typeof useActs>;
 
 /**
  * The line of a project. With a `task`, asked about once its owner pauses, it says which reserved

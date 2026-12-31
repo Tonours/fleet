@@ -74,16 +74,6 @@ test('two works that turn out to be one have one tab, the first one or the one t
   assert.deepEqual([ids(opened), opened.id], [['order:o', 'thread:t2'], 'order:o']);
 });
 
-test('the step that one read of an order stays with the one tab that two works have at last', () => {
-  const order = { order: 'o', pr: 'p1', page: { to: 'order', step: 'planning' } };
-  const pull = { pr: 'p2', page: { to: 'pull', space: 'reviews' } };
-  const read = [work({ order: 'o', pr: 'p2' })];
-  for (const [works, reads] of [[[order, pull]], [[order, pull], 'pr:p2'], [[pull, order]], [[pull, order], 'order:o']]) {
-    const [one, ...others] = fresh(hand(...works).tabs, read, false, reads);
-    assert.deepEqual([pageIn(one, 'factory'), others], [{ to: 'order', step: 'planning' }, []], `${works[0].pr}, ${reads}`);
-  }
-});
-
 test('two agents of one PR keep their two tabs, whoever follows it', () => {
   const { tabs } = hand({ pr: 'p' }, { thread: 't1' }, { thread: 't2' });
   const read = [work({ thread: 't1', pr: 'p' }), work({ thread: 't2', pr: 'p' })];
@@ -100,28 +90,14 @@ test('while the orders are not read, the agent of one does not give it its name'
 });
 
 test('a work has a page in every view that tells it, the one that was left there first', () => {
-  const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order', step: 'building' } });
+  const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order' } });
   assert.equal(spaceOf(one.page), 'factory');
   assert.equal(pageIn(one, 'factory'), one.page);
   assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
-  assert.deepEqual(pageIn({ ...one, page: { to: 'order' } }, 'chief'), { to: 'agent' });
-  assert.deepEqual(pageIn({ ...one, page: { to: 'order' } }, 'reviews'), { to: 'pull', space: 'reviews' });
-  assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'personal'), { to: 'pull', space: 'personal' });
+  assert.deepEqual(pageIn(one, 'chief'), { to: 'agent' });
+  assert.deepEqual(pageIn(one, 'reviews'), { to: 'pull', space: 'reviews' });
+  assert.deepEqual(pageIn(one, 'personal'), { to: 'pull', space: 'personal' });
   assert.deepEqual(pageIn(tab({ thread: 't' }), 'personal'), { to: 'agent' });
-});
-
-test('the step that one reads of an order waits for them while they read its agent or its pull request', () => {
-  const { tabs } = hand({ order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order', step: 'building' } });
-  for (const space of ['chief', 'reviews', 'personal']) {
-    const away = { ...tabs[0], page: pageIn(tabs[0], space) };
-    assert.equal(spaceOf(away.page), space);
-    assert.deepEqual(pageIn(away, 'factory'), { to: 'order', step: 'building' }, space);
-    assert.deepEqual(pageIn(readTabs(writeTabs([away]))[0], 'factory'), { to: 'order', step: 'building' }, `${space}, the next time that the window opens`);
-  }
-  const { tabs: [agent] } = open(tabs, tab({ thread: 't', page: { to: 'agent' } }));
-  assert.deepEqual(pageIn(agent, 'factory'), { to: 'order', step: 'building' });
-  const { tabs: [order] } = open([agent], tab({ order: 'o', page: { to: 'order' } }));
-  assert.deepEqual(order.page, { to: 'order' }, 'the order itself opens where it is');
 });
 
 test('its page is the one of the pull request that its work has now', () => {
@@ -134,13 +110,13 @@ test('its page is the one of the pull request that its work has now', () => {
 
 test('what is kept on this device finds the work again, and has nothing of its session', () => {
   const { tabs } = hand(
-    { order: 'o1', thread: 't1', at: 2, page: { to: 'order', step: 'building' }, session: 's', epoch: 'e', privateRoot: '/x' },
+    { order: 'o1', thread: 't1', at: 2, page: { to: 'order' }, session: 's', epoch: 'e', privateRoot: '/x' },
     { pr: 'p', page: { to: 'pull', space: 'reviews' } },
   );
   const text = writeTabs(tabs);
   assert.doesNotMatch(text, /session|epoch|privateRoot/);
   assert.deepEqual(readTabs(text), [
-    { id: 'order:o1', order: 'o1', thread: 't1', name: 'Exporter en CSV', at: 2, page: { to: 'order', step: 'building' } },
+    { id: 'order:o1', order: 'o1', thread: 't1', name: 'Exporter en CSV', at: 2, page: { to: 'order' } },
     { id: 'pr:p', pr: 'p', name: 'Exporter en CSV', page: { to: 'pull', space: 'reviews' } },
   ]);
   assert.equal(writeTabs([]), null);
@@ -154,6 +130,8 @@ test('a record that this app cannot read opens nothing, and takes no other one a
     assert.deepEqual(readTabs(JSON.stringify([{ id: 'a', name: 'A', ...refs, page }])), []);
   const good = { id: 'a', name: 'A', thread: 't', page: { to: 'agent' } };
   assert.deepEqual(readTabs(JSON.stringify([{ id: 1 }, good, { ...good, name: 'B' }, { ...good, id: 'b', order: 4, at: 'x' }])), [good, { ...good, id: 'b' }]);
+  const order = { id: 'a', name: 'A', order: 'o', page: { to: 'order' } };
+  assert.deepEqual(readTabs(JSON.stringify([{ ...order, page: { to: 'order', step: 'building' } }])), [order], 'the step that an older window kept');
 });
 
 test('a tab whose work has no such page opens nothing', () => {

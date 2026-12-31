@@ -1602,7 +1602,13 @@ export function Decision({
           stays
           hint={count > 1 && <p className={aside}>Si une des questions change d’ici là, rien ne part.</p>}
         >
-          <Go able={sendable} waiting={inFlight && 'Envoi…'} wait={wait} onClick={firstClick(() => void send())}>
+          <Go
+            className="half:landscape:basis-auto!"
+            able={sendable}
+            waiting={inFlight && 'Envoi…'}
+            wait={wait}
+            onClick={firstClick(() => void send())}
+          >
             {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
           </Go>
           {retryButton}

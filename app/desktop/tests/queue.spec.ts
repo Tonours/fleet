@@ -134,6 +134,19 @@ test('A linked question comes from below and comes back from the left unless mot
   await expect.poll(starts).toEqual([]);
 });
 
+test.describe('Linked answers in landscape', () => {
+  test.use({ viewport: { width: 844, height: 390 }, isMobile: true, hasTouch: true });
+
+  test('the first answer and its note fit above the send bar', { tag: '@flow' }, async ({ page }) => {
+    await open(page, undefined, true, true);
+    const panel = await reviewChoices(page);
+    const note = panel.getByText('Même présentation', { exact: true });
+    const bar = panel.locator('[data-part=request-acts]');
+    const bottom = await note.evaluate((el) => el.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(await bar.evaluate((el) => el.getBoundingClientRect().top));
+  });
+});
+
 test('Linked answers stay together until all three have been read again', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await open(page, undefined, true, true);
   const panel = await reviewChoices(page);

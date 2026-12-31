@@ -91,12 +91,12 @@ export function ProposalDetail({
           <span><Exactly text={proposal.project ?? 'Projet non précisé'} /></span>
           <span>Demandée {when(proposal.createdAt)}, expire {when(proposal.expiresAt)}</span>
         </div>
-        <h2 tabIndex={-1} data-part="exact" className="m-0 mt-1.5 text-2xl font-semibold tracking-[-0.02em] text-balance">
+        <h2 tabIndex={-1} data-part="exact" className="m-0 mt-1.5 text-2xl font-semibold text-foreground tracking-[-0.02em] text-balance">
           Autoriser l’action <Exactly text={proposal.tool} /> ?
         </h2>
       </div>
       <div className="grid gap-1 text-sm/5">
-        <h3 className="m-0 text-sm/5 font-medium">Ce que dit l’agent, sans vérification</h3>
+        <h3 className="m-0 text-sm/5 font-normal text-muted-foreground">Ce que dit l’agent, sans vérification</h3>
         <p className="m-0 whitespace-pre-wrap wrap-anywhere">
           <Exactly text={proposal.summary} />
         </p>
@@ -151,7 +151,7 @@ export function ProposalDetail({
               className="m-0 size-5 shrink-0 cursor-pointer appearance-none rounded-full border-[1.5px] border-input checked:border-[6px] checked:border-primary"
             />
             <span>
-              <strong className="block font-medium">{name}</strong>
+              <strong className="block font-medium text-foreground">{name}</strong>
               <span className="text-muted-foreground">{says}</span>
             </span>
           </label>

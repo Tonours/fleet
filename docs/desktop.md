@@ -247,7 +247,7 @@ A `/` at the start of a word lists the commands of the window and the skills of 
 To clear the view, open **+** beside the field:
 
 - **Effacer l’affichage**, or `/clear`, hides the settled turns, your answers and what the Chief told by itself, on this device only. The Chief keeps its context. What comes later shows. **Afficher l’historique** brings them back.
-- **Nouvelle conversation…** also makes the Chief start afresh, like `fleet fresh`, after a confirmation. Until Fleet has done it, the field says so and the **+** turns. Fleet refuses it while a turn runs or while it is paused. Earlier turns stay stored and readable.
+- **Nouvelle conversation…** also makes the Chief start afresh, like `fleet fresh`, after a confirmation. When Fleet takes more than 300 ms, the field says so and the **+** turns. Fleet refuses it while a turn runs or while it is paused. Earlier turns stay stored and readable.
 
 ### Links in replies
 

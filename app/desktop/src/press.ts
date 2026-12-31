@@ -18,6 +18,9 @@ const rest = 150;
  * the shade of what it lets go of (`press`), the whole look of what the pointer goes away from (`hover`). A style alone
  * cannot tell them. `:active` comes late under a finger, `:hover` holds for all that lies under the pointer, and a
  * transition slows down the answer that is chosen as much as the one that goes back to rest.
+ *
+ * `data-held` is on the answers of a question while one of them is pressed. No `:has()` may look for a mark of the hand:
+ * each press would work out the styles of the whole page again.
  */
 export function answerTheHand() {
   let [x, y] = [NaN, NaN];
@@ -39,6 +42,7 @@ export function answerTheHand() {
     clearTimeout(soon);
     if (held && 'press' in held.dataset) {
       held.removeAttribute('data-press');
+      document.querySelector('[data-held]')?.removeAttribute('data-held');
       if (held.dataset.back !== 'hover') back(held, 'press');
     }
     held = undefined;
@@ -58,6 +62,7 @@ export function answerTheHand() {
     const show = () => {
       box.removeAttribute('data-back');
       box.dataset.press = '';
+      if (box.matches('.choice-row')) box.closest('[role$=group]')?.toggleAttribute('data-held', true);
     };
     if (by === 'finger' && el.matches(lines)) soon = setTimeout(show, hold);
     else show();

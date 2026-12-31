@@ -209,6 +209,26 @@ test('What is off says nothing under the pointer, whatever its kind', { tag: '@f
   expect([...kinds]).toEqual(expect.arrayContaining(['default', 'ghost', 'outline']));
 });
 
+test('No rule looks down for a mark of the hand: each press would work out the styles of the whole page', { tag: '@component' }, async ({ page }) => {
+  await open(page);
+  const found = await page.evaluate(() => {
+    const looked = (selector: string) =>
+      [...selector.matchAll(/:has\(/g)].map(({ index }) => {
+        let [depth, end] = [1, index + 5];
+        for (; depth && end < selector.length; end++) depth += selector[end] === '(' ? 1 : selector[end] === ')' ? -1 : 0;
+        return selector.slice(index, end);
+      });
+    const inside = (all: CSSRuleList): string[] =>
+      [...all].flatMap((rule) => [
+        ...(rule instanceof CSSStyleRule ? looked(rule.selectorText) : []),
+        ...(rule instanceof CSSStyleRule || rule instanceof CSSGroupingRule ? inside(rule.cssRules) : []),
+      ]);
+    return [...document.styleSheets].flatMap(({ cssRules }) => inside(cssRules));
+  });
+  expect(found.length).toBeGreaterThan(20);
+  expect(found.filter((one) => /data-(press|still|back|held)/.test(one))).toEqual([]);
+});
+
 test('The figures of the answers stay while one is pressed', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const figures = page.locator('[data-part=choice-key]:visible');

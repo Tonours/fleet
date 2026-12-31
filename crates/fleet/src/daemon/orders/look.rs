@@ -19,7 +19,7 @@ const TIMEOUT_MS: u64 = 30_000;
 const PAGE: u64 = 100;
 const SHOWN: usize = 5;
 
-const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
+const READ: &str = "query($owner:String!,$name:String!,$branch:String!,$others:Boolean!){repository(owner:$owner,name:$name){others:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}) @include(if:$others){totalCount nodes{number title url headRefName baseRefName isCrossRepository files(first:100){totalCount nodes{path}}}} defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// A PR with more pages of checks than this has none that is read.
@@ -887,6 +887,40 @@ impl Orders {
         serde_json::from_str(&answer).map_err(|error| error.to_string())
     }
 
+    /// Reads the PRs of a branch, with the open ones of the repository when they are
+    /// due. They never cost the order its own PR: it is asked again without them.
+    async fn ask_with_others(
+        &self,
+        gh: &str,
+        slug: &str,
+        fields: &[&str],
+    ) -> Result<Value, String> {
+        let others = self.asks_open(slug);
+        let with = |others: bool| {
+            let asked = if others {
+                "others=true"
+            } else {
+                "others=false"
+            };
+            [fields, &["-F", asked]].concat()
+        };
+        let answer = self.ask(gh, READ, &with(others)).await;
+        if !others {
+            return answer;
+        }
+        let list = answer.as_ref().ok();
+        self.keep_open(
+            slug,
+            list.map(|answer| &answer["data"]["repository"]["others"]),
+        );
+        match answer {
+            Err(why) if !crate::daemon::gh::paused() && !crate::daemon::gh::unreachable(&why) => {
+                self.ask(gh, READ, &with(false)).await
+            }
+            answer => answer,
+        }
+    }
+
     /// Adds the checks of a PR that its first page left out. One that cannot be read
     /// leaves the list short, and a short list proves nothing.
     async fn complete(&self, gh: &str, owner: &str, name: &str, pr: &mut Value) {
@@ -972,9 +1006,8 @@ impl Orders {
         let mut base = Value::Null;
         for branch in &order.branches {
             let on = format!("branch={branch}");
-            let mut answer = self
-                .ask(gh, READ, &["-f", &on, "-f", &owner, "-f", &name])
-                .await;
+            let fields = ["-f", &on, "-f", &owner, "-f", &name];
+            let mut answer = self.ask_with_others(gh, &slug, &fields).await;
             if let Ok(answer) = &mut answer {
                 base = answer["data"]["repository"]["defaultBranchRef"].take();
             }

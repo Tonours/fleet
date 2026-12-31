@@ -3,7 +3,7 @@
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
 import type { Tone } from '#components/status-label';
-import { contestedIn, fails, isContested, isGiven, isHalted, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { contestedIn, fails, isContested, isGiven, isHalted, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Overlap, type Piece } from './factory.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -65,6 +65,22 @@ function weakens(found: string[], subject: string): string {
 }
 /** The gravest of it, in a few words: its page names the files, and tells the rest. */
 export const weakness = (found: string[]) => weakens(found.filter((what) => !/^\d+ more$/.test(what)), 'La PR').split('\u00a0:')[0];
+
+/** One other work on the files of an order: how it is called, and these files. */
+const crossingOf = ({ slug, number, title, files, moreFiles }: Overlap) => ({
+  name: [title, slug, number && `PR #${number}`].filter(Boolean).join(' · '),
+  files: [files.join(', '), moreFiles && `et ${moreFiles} de plus`].filter(Boolean).join(' '),
+});
+
+/** The other live work that changes the files of an open order. It holds nothing back. */
+export function crossingsOf({ closedAt, overlaps, overlapsOmitted, overlapsUnknown }: OrderRow) {
+  if (closedAt !== null || (!overlaps?.length && !overlapsUnknown?.length)) return undefined;
+  return {
+    works: (overlaps ?? []).map(crossingOf),
+    more: overlapsOmitted ? `Et ${overlapsOmitted} de plus.` : undefined,
+    unknown: overlapsUnknown?.length ? 'Fleet n’a pas pu lire tous les autres travaux du dépôt.' : undefined,
+  };
+}
 
 /** What makes the proof of an open order weaker. */
 export function cautionOf(order: OrderRow): string | undefined {

@@ -86,6 +86,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -415,6 +416,11 @@ type TResult<T> = Result<T, ThreadError>;
 
 /// Hears the id of what a start put on the record, before its agent starts.
 pub(crate) type Recorded<'a> = &'a dyn Fn(&str) -> CallResult<()>;
+
+/// What a wake tells an agent besides its causes, asked by the id of its thread, with
+/// what to do once it is typed.
+pub type NewsFn = Rc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<News>>>>>;
+pub type News = (String, Box<dyn FnOnce()>);
 
 pub type RememberFn = Rc<dyn Fn(&str, &str, &str, &str) -> CallResult<()>>;
 
@@ -2524,6 +2530,7 @@ pub struct Threads {
     /// is void once it moves, whatever the thread's state does.
     question_changes: RefCell<HashMap<String, u64>>,
     jobs: RefCell<Option<Rc<Jobs>>>,
+    news: RefCell<Option<NewsFn>>,
     setup_env: RefCell<Vec<(String, String)>>,
     rotate_logs: Seen,
     resolve_logs: Seen,
@@ -2727,6 +2734,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         calm_sweeps: Cell::new(0),
         settings_errors: RefCell::new(HashMap::new()),
         jobs: RefCell::new(None),
+        news: RefCell::new(None),
         setup_env: RefCell::new(Vec::new()),
         awake: RefCell::new(HashMap::new()),
         idle: RefCell::new(HashMap::new()),

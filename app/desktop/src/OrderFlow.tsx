@@ -9,7 +9,7 @@ import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, isMine, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, owedOf, remarksLeft, wayBack, type Flow, type Mark, type State, type Step, type StepPhase } from './flow';
+import { asks, cautionOf, crossingsOf, flowOf, main, markSays, objections, optionalOf, owedOf, remarksLeft, wayBack, type Flow, type Mark, type State, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
@@ -419,6 +419,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const caution = cautionOf(order);
+  const crossings = crossingsOf(order);
   const title = order.title ?? order.slug;
   const cost = costOf(order);
   const optional = optionalOf(order);
@@ -490,6 +491,24 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
         <StatusLabel as="p" tone="warning" className="mt-3 mb-0 max-w-[75ch] text-pretty">
           {caution}
         </StatusLabel>
+      )}
+      {crossings && (
+        <section aria-label="Travaux voisins" className="mt-3 max-w-[75ch] text-pretty text-muted-foreground">
+          {crossings.works.length > 0 && (
+            <>
+              <p className="m-0 text-foreground">D’autres travaux changent les mêmes fichiers. Cela ne retient rien.</p>
+              <ul className="m-0 mt-1 grid list-none gap-1 p-0">
+                {crossings.works.map(({ name, files }) => (
+                  <li key={name} className="break-words">
+                    <span className="font-medium text-foreground">{name}</span> : {files}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {crossings.more && <p className="mt-1 mb-0">{crossings.more}</p>}
+          {crossings.unknown && <p className="mt-1 mb-0">{crossings.unknown}</p>}
+        </section>
       )}
 
       <div className="order-way" data-from={way.from} data-on={way.on || undefined}>

@@ -34,6 +34,8 @@ A Linear ticket that you approve can start as an order too, from Linear or from 
 
 Then leave it. Fleet wakes the agent when something is its to give, asks the reviewers, brings the base in, takes the PR out of draft and tells you. It calls you before that in two cases only: the agent has a question that is yours, or the order is held, with the reason. The reviewers read what you answer to such a question, and nothing of what you write in the conversation of the agent ([ADR 0073](adr/0073-a-reviewer-reads-what-the-owner-answered.md)).
 
+The agent is told when another live thread or an open PR of the repository [changes the same files](cli.md#fleet-order-plan), and you see the same list on the order. It holds nothing back: the agent reads the other change, and asks you when both solve the same problem ([ADR 0076](adr/0076-an-order-names-the-work-that-crosses-it.md)).
+
 Read the remarks of the reviews before you merge: the notice that the PR is ready says how many there are. A defect graded `medium` holds nothing back, and no agent is asked to fix it ([ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md)).
 
 Put one aside with **Suspendre…**, or [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume): Fleet starts nothing more for it until you take it up again. A turn or a review that already runs goes to its end, and its tokens count.

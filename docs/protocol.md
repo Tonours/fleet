@@ -294,6 +294,8 @@ GitHub nothing and moves nothing.
   `answer`, no `blocking`, no `remarks` and no `head` in a `pr`.
 - `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
   as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
+- `overlaps` in a row of an open order is the [other work on its files](cli.md#fleet-order-plan) as last read, with
+  `overlapsOmitted` and `overlapsUnknown`. A window shows it and holds nothing back for it. Older daemons leave it out.
 - `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,
   `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. When the base branch requires none, it is each check
   that reported, and `caution` says that they prove less. Otherwise `caution` is null, and older daemons leave it out.
@@ -532,14 +534,14 @@ version. Parameters below are required unless marked optional. Use the
 | `work-report` | `session` | [Current phase, next step, dependencies and optional result](cli.md#fleet-activity---json-report) | Calling thread and observation time in milliseconds | `internal` |
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
-| `order-plan` | `session` | None | `order`, digest of the `plan`, `answer: go` and, when the plan names a reserved path, `reserved` | `internal` |
+| `order-plan` | `session` | None | `order`, digest of the `plan`, `answer: go`, the [`overlaps`](cli.md#fleet-order-plan) and, when the plan names a reserved path, `reserved` | `internal` |
 | `order-show` | `any` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `expectations`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
 | `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
-| `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations` and the last `reviews` | `internal` |
+| `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations`, the last `reviews` and the [`overlaps`](cli.md#fleet-order-plan) | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo`, `expected` and `mustNotChange` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |
 | `note` | `session` | `text` or `clear: true` | `thread`, `note`, and `at` for a saved note | `internal` |

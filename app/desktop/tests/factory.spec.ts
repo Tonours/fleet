@@ -659,6 +659,34 @@ test('An order whose base requires no check says so from its start', { tag: '@fl
   await expect(panel(page)).toContainText('1 contrôle passé, un autre peut encore arriver');
 });
 
+test('An order names the other work on its files, and says when it could not read it all', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [
+    order('crossed', 'building', now, {
+      title: 'Arrondir la TVA', action: 'its agent builds the change', overlapsOmitted: 2, overlaps: [
+        { kind: 'thread', slug: 'web/tax', number: 8, url: 'https://github.com/acme/web/pull/8', title: 'Refaire la TVA', files: ['src/tax.ts', 'src/total.ts'], moreFiles: 3 },
+        { kind: 'pr', number: 9, url: 'https://github.com/acme/web/pull/9', title: '<b>Totaux</b>', files: ['src/total.ts'] },
+      ],
+    }),
+    order('unknown', 'building', now, { title: 'Exporter en CSV', action: 'its agent builds the change', overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }),
+    order('alone', 'building', now, { title: 'Garder le menu ouvert', action: 'its agent builds the change', overlaps: [] }),
+  ]);
+  await enter(page);
+  const others = view(page).getByRole('region', { name: 'Travaux voisins' });
+  await rows(page).filter({ hasText: 'Arrondir la TVA' }).click();
+  await expect(others.getByRole('listitem')).toHaveText([
+    'Refaire la TVA · web/tax · PR #8 : src/tax.ts, src/total.ts et 3 de plus',
+    '<b>Totaux</b> · PR #9 : src/total.ts',
+  ]);
+  await expect(others).toContainText('Et 2 de plus.');
+
+  await rows(page).filter({ hasText: 'Exporter en CSV' }).click();
+  await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
+
+  await rows(page).filter({ hasText: 'Garder le menu ouvert' }).click();
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Son agent écrit le code.');
+  await expect(others).toHaveCount(0);
+});
+
 test('A review that refuses a change sends it back to the code', { tag: '@flow' }, async ({ page }) => {
   await start(page, [refused]);
   await enter(page);

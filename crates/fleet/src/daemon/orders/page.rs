@@ -228,7 +228,7 @@ impl Orders {
         };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
-        Ok(json!({
+        let mut row = json!({
             "id": order.id,
             "project": order.project,
             "repo": order.repo,
@@ -263,7 +263,9 @@ impl Orders {
             // Its cost is counted later, and moves nothing.
             "movedAt": facts.iter().rfind(|fact| fact.kind != "cost").and_then(|fact| parse_ms(&fact.observed_at)),
             "tally": tally(&facts, now_ms()),
-        }))
+        });
+        self.put_overlaps(order, &mut row);
+        Ok(row)
     }
 
     /// Does what the owner asks of an order from a window. A refusal is an answer,

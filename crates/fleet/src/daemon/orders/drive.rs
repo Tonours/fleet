@@ -3,6 +3,7 @@
 
 use super::judge::{BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
+use super::overlap::TOLD;
 use super::review::{Axis, cut, unended};
 use super::{Orders, WAKES, asked};
 use crate::daemon::socket::CallResult;
@@ -26,10 +27,11 @@ const BACK: &str = "back";
 /// What says that the owner put the order aside, or took it up again.
 const ASIDE: [&str; 2] = ["suspend", "resume"];
 
-/// The facts from the last one back, without the reads of the PR, the time aside
-/// and the losses of Fleet's own command: nothing of these is what the agent gave.
+/// The facts from the last one back, without the reads of the PR, the time aside, the
+/// losses of Fleet's own command and the other work that the agent was told of: nothing
+/// of these is what it gave.
 fn given(facts: &[OrderFact]) -> impl Iterator<Item = &OrderFact> {
-    let others = |kind: &str| ["pull", LOST, BACK].contains(&kind) || ASIDE.contains(&kind);
+    let others = |kind: &str| ["pull", LOST, BACK, TOLD].contains(&kind) || ASIDE.contains(&kind);
     facts.iter().rev().filter(move |fact| !others(&fact.kind))
 }
 
@@ -101,10 +103,10 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first. The time aside changes nothing.
+/// left. A PR that moved since is judged again first. Neither the time aside nor what the agent was told changes it.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
     let mut since = facts.iter().skip(at).map(|fact| fact.kind.as_str());
-    since.all(|kind| kind == WAKE || ASIDE.contains(&kind))
+    since.all(|kind| [WAKE, TOLD].contains(&kind) || ASIDE.contains(&kind))
 }
 
 /// What the agent has to give now, none while anything else runs or is unknown.

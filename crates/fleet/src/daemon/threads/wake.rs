@@ -365,6 +365,11 @@ impl Threads {
         if !restful(state) {
             return Ok(());
         }
+        let news = self.news.borrow().clone();
+        let news = match news {
+            Some(news) => news(id.to_string()).await,
+            None => None,
+        };
         let harness = self
             .storage
             .session(&session)?
@@ -390,6 +395,7 @@ impl Threads {
         } else if purged {
             lines.insert(0, "Fleet removed regenerable caches while this thread slept, and the project no longer has a setup to rebuild them. Reinstall the dependencies before using them.".into());
         }
+        lines.extend(news.iter().map(|(said, _)| format!("- {said}")));
         let text = self.wake_handoff(&thread, &project, &lines).await?;
         if self.mission_held(id)? || self.review_wake_held(&wakes)? {
             return Ok(());
@@ -411,6 +417,9 @@ impl Threads {
                 return Ok(());
             }
             PanePromptResult::Settled { .. } => {}
+        }
+        if let Some((_, typed)) = news {
+            typed();
         }
         let ids: Vec<i64> = wakes.iter().map(|wake| wake.id).collect();
         let delivered: Vec<i64> = wakes.iter().take(shown).map(|wake| wake.id).collect();

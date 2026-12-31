@@ -1900,10 +1900,10 @@ test('The end of a question of before says why it was refused, and has no receip
 });
 
 const many = Array.from({ length: 65 }, (_, i) => i);
-for (const [name, by, first, says] of [
+for (const [name, by, first, says, section] of [
   ['Toutes les demandes', 'attention', 'Lecture de la liste…', 'Fleet lit la liste.'],
-  ['Accès par dépôt', 'access', 'Vérification des accès…', 'Fleet vérifie les accès.'],
-  ['Agents bloqués', 'blockages', 'Relevé des agents…', 'Fleet relève l’état des agents.'],
+  ['Accès par dépôt', 'access', 'Vérification des accès…', 'Fleet vérifie les accès.', 'Accès'],
+  ['Agents bloqués', 'blockages', 'Relevé des agents…', 'Fleet relève l’état des agents.', 'Terminaux'],
 ] as const)
   test(`A list says for how long it has been read, and has no send to check: ${name}`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
@@ -1917,21 +1917,22 @@ for (const [name, by, first, says] of [
       },
     });
     await stop(page);
-    const list = page.getByRole('dialog', { name });
+    const list = section ? page.getByRole('region', { name: section, exact: true }) : page.getByRole('dialog', { name });
     const held = holdRequest(by);
     await find(page, name);
     await expect.poll(async () => (await page.clock.runFor(16), held.waiting()), { intervals: [10] }).toBe(true);
-    await expect(list.getByRole('status')).toHaveText(first);
+    await expect(list.getByRole('status').first()).toHaveText(first);
     await page.clock.runFor(3000);
-    await expect(list.getByRole('status')).toHaveText(`3 s${says}`);
+    await expect(list.getByRole('status').first()).toHaveText(`3 s${says}`);
     await page.clock.runFor(12_000);
-    await expect(list.getByRole('status')).toHaveText(`15 s${says}`);
+    await expect(list.getByRole('status').first()).toHaveText(`15 s${says}`);
     await expect(page.getByRole('button', { name: check })).toHaveCount(0);
     held.pass();
     await expect(list.locator('[data-reference]')).toHaveCount(100);
 
-    /** Its foot says it once there are lines to read. */
+    /** It is said beside the act that reads on, once there are lines to read. */
     const next = list.getByRole('button', { name: 'Afficher la suite' });
+    await next.focus();
     const place = await next.boundingBox();
     const slow = holdRequest(by);
     await next.press('Enter');

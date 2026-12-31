@@ -136,16 +136,19 @@ export function useHand(anew: unknown) {
   };
 }
 
-/** Under a hand each row stays where it is on the screen, whatever becomes of its words and of what comes over the list, in the page or over it. */
-export function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>) {
+/**
+ * Under a hand each row stays where it is on the screen, whatever becomes of its words and of what comes over the list, in the
+ * page or over it. A hand on a `part` of the list keeps that one where it is, whatever comes over it in the list.
+ */
+export function useStill(held: unknown, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>, part = list) {
   const keep = useRef<() => void>(undefined);
   useLayoutEffect(() => keep.current?.());
   useLayoutEffect(() => {
-    if (!held || !page.current || !over.current || !list.current) return;
-    const [scroller, top, rows] = [page.current, over.current, list.current];
+    if (!held || !page.current || !over.current || !list.current || !part.current) return;
+    const [scroller, top, rows, still] = [page.current, over.current, list.current, part.current];
     /** The rows that the hand unfolds are there later. */
     const texts = () => [...scroller.querySelectorAll<HTMLElement>('[data-work], .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
-    const place = () => scroller.getBoundingClientRect().top + rows.offsetTop;
+    const place = () => Math.round(still.getBoundingClientRect().top + scroller.scrollTop);
     /** What is written over them holds the page instead (`steady.ts`). */
     const writes = () => {
       const field = document.activeElement;
@@ -154,6 +157,7 @@ export function useStill(held: boolean, page: RefObject<HTMLElement | null>, ove
     let [at, wide, read] = [0, 0, scroller.scrollTop];
     const scrolled = () => void (read = scroller.scrollTop);
     keep.current = () => {
+      if (!still.isConnected) return;
       const turned = wide !== rows.clientWidth;
       if (turned) for (const { style } of texts()) style.height = '';
       const free = texts().filter(({ style }) => !style.height);
@@ -167,9 +171,12 @@ export function useStill(held: boolean, page: RefObject<HTMLElement | null>, ove
         if (scroller.scrollTop < read) scroller.scrollTop = read;
       } else if (moved) {
         // A short page has nothing to scroll by.
-        rows.style.minHeight = `${scroller.clientHeight}px`;
-        if (!writes()) scroller.scrollTop += moved;
+        rows.style.minHeight = `${scroller.clientHeight + still.getBoundingClientRect().top - rows.getBoundingClientRect().top}px`;
+        /** A focused list may already have scrolled to its heading in this resize. */
+        if (!writes()) scroller.scrollTop = (still === rows ? scroller.scrollTop : read) + moved;
       }
+      /** Keep the scroll range while a shorter list above the hand would force the browser back from the end. */
+      if (still !== rows) rows.style.minHeight = `${rows.offsetHeight}px`;
       at = place();
       scrolled();
     };
@@ -178,6 +185,7 @@ export function useStill(held: boolean, page: RefObject<HTMLElement | null>, ove
     // The request changes height by itself, once it is read, a line under the bar the height of the page, and the owner the width of the window.
     const grows = new ResizeObserver(keep.current);
     for (const part of [scroller, top, rows]) grows.observe(part);
+    if (still !== rows && still.parentElement) grows.observe(still.parentElement);
     return () => {
       grows.disconnect();
       scroller.removeEventListener('scroll', scrolled);
@@ -249,7 +257,7 @@ export function useRows(page: RefObject<HTMLElement | null>) {
     onFocus: ({ target }: FocusEvent) => void (focused.current = target),
     onKeyDown: (e: KeyboardEvent) => {
       if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(e.target instanceof HTMLElement) || !e.target.matches('[data-item]')) return;
-      const works = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
+      const works = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')].filter((row) => row.getClientRects().length);
       const at = works.indexOf(e.target);
       const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: works.length - 1 }[e.key];
       if (to === undefined) return;

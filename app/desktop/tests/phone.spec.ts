@@ -538,7 +538,7 @@ test.describe('a phone', () => {
     const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
     await heard(page, 'snapshot', read + 1);
-    await expect(here.getByText('Elle répond.', { exact: true })).toBeVisible();
+    await expect(here.getByText('Fleet répond.', { exact: true })).toBeVisible();
     await visit(page, 'Aujourd’hui');
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
   });

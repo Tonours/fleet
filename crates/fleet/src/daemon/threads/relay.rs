@@ -165,7 +165,7 @@ impl Threads {
                 return Ok(());
             }
             let id = relay.thread;
-            if self.inflight.borrow().contains(&id) || self.put_aside(&id)? {
+            if self.engaged(&id) || self.put_aside(&id)? {
                 continue;
             }
             match self.held(&id, self.relay_step(&id)).await {
@@ -877,7 +877,7 @@ impl Threads {
         }
         let refused = |why: &str| CallError::Refused(format!("thread handover refused: {why}"));
         let dir = thread.dir.clone();
-        self.hand_over_with(id, next, &project, |next| {
+        self.hand_over_with(id, next, &project, Start::IfFree, |next| {
             if ready_plan(&dir).map(|(_, now)| now).as_deref() != Some(print.as_str()) {
                 return Err(refused(if from == RelayPhase::Judging {
                     "the plan changed since its verdict"
@@ -981,7 +981,7 @@ impl Threads {
         };
         let refused = |why: &str| CallError::Refused(format!("thread handover refused: {why}"));
         let dir = thread.dir.clone();
-        self.hand_over_with(id, next, &project, |next| {
+        self.hand_over_with(id, next, &project, Start::IfFree, |next| {
             if challenge && !challenged(&dir) {
                 return Err(refused("the plan is no longer CHALLENGED"));
             }

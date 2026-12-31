@@ -58,8 +58,8 @@ export function createPlace() {
   let ended = 0;
   /** Where it ended when it was last drawn. */
   let drawn = 0;
-  /** Where it ended when the owner sent the view on: the browser takes some frames to get there. 0 once they do something else. */
-  let goal = 0;
+  /** Where it ended when the owner sent the view on. The browser takes some frames to get there. */
+  let goal: { at: number; endKey: boolean } | undefined;
   /** How far up the owner has gone since they sent something. */
   let away = 0;
   const owner = hand();
@@ -205,11 +205,12 @@ export function createPlace() {
     owner.went(up);
     const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
     const able = pinned || (!!news() && !answers);
-    /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
-    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) {
-      ended = Math.min(ended, goal);
+    /** One step of the End key can cross the old end. A wheel can stop between there and the new end on purpose. */
+    const crossed = goal?.endKey && put < goal.at && main.scrollTop > goal.at;
+    if (able && goal && (crossed || Math.abs(goal.at - main.scrollTop) <= 1)) {
+      ended = Math.min(ended, goal.at);
       /** The view got there. Who comes back to that place later, by the scroll bar, reads there. */
-      goal = 0;
+      goal = undefined;
     }
     /** What comes next does not take them back, however near the end they still are. */
     const near = able && !owner.climbs && Math.min(ended, end()) - main.scrollTop < 48;
@@ -397,7 +398,9 @@ export function createPlace() {
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {
-        goal = sendsOn(act) ? drawn : 0;
+        goal = drawn > 1 && sendsOn(act)
+          ? { at: drawn, endKey: act instanceof KeyboardEvent && act.key === 'End' }
+          : undefined;
       };
       const free = owner.attach(main);
       for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });

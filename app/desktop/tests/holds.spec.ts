@@ -32,6 +32,8 @@ const unread = () =>
 const reserved = () =>
   held(stopped, { evidence: [{ name: 'paths.reserved', state: 'missing', why: 'it changes config/routes.yml, which no order may: put it back as it is on main' }, ...evidence()], facts: wakes });
 
+/** Nothing moves on the page unless its test runs the clock. */
+const still = (page: Page) => page.clock.pauseAt(now + minute);
 /** Its agent takes a message, and this window can show its terminal. */
 const hears = { adjust: ({ desktop }: { desktop: object }) => void Object.assign(desktop, { jump: true }) };
 const ways = (page: Page) => sheet(page).getByRole('list', { name: 'Façons de repartir' }).locator('> li');
@@ -115,7 +117,7 @@ test('A hint that did not leave stays, and one that arrived never leaves twice',
   await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
   await relaunch(page).click();
   await expect(ways(page)).toHaveCount(0);
-  expect(letters(rig)).toHaveLength(2);
+  expect(letters(rig), 'what Fleet refused never reached its agent').toEqual(['Regarde login.spec.ts.']);
   expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
@@ -155,7 +157,8 @@ test('A command is written whole, is copied, and its act checks that it worked',
     const { copied } = window as unknown as { copied: (text: string) => Promise<void> };
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied } });
   });
-  const rig = await read(page, reserved(), hears);
+  /** The daemon tells of no change: only what its owner presses reads it again. */
+  const rig = await read(page, reserved(), { ...hears, prepare: (chat) => void (chat.factory.follows = false) });
   await expect(part(page, 'Il lui faut un fichier réservé')).toContainText('config/routes.yml');
   await expect(names(page)).toHaveText(['Donner ton accord pour ce fichier', 'Faire sans', 'Continuer sans Fleet']);
   const first = way(page, 'Donner ton accord pour ce fichier');
@@ -260,22 +263,17 @@ for (const [name, one, cause, all] of [
   });
 
 test('What holds a work can come while its page is read: it takes no press at first', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
   const rig = await read(page, stalled({ who: 'agent', hold: null, action: 'its agent builds the change' }), hears);
   await expect(ways(page)).toHaveCount(0);
-  await page.evaluate(() => {
-    new MutationObserver((_, seen) => {
-      const button = [...document.querySelectorAll<HTMLElement>('.order-way [data-variant]')].find((one) => one.textContent === 'Abandonner…');
-      if (!button) return;
-      seen.disconnect();
-      const { x, y } = button.getBoundingClientRect();
-      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
-      button.dataset.pressed = '';
-    }).observe(document.body, { subtree: true, childList: true });
-  });
+  await still(page);
   rig.chat.factory.orders = [stalled({ movedAt: now })];
-  await expect(sheet(page).locator('[data-pressed]')).toHaveCount(1);
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await way(page, 'Laisser tomber').getByRole('button').click();
+  await expect.poll(async () => (await page.clock.runFor(50), ways(page).count())).toBe(3);
+  const drops = way(page, 'Laisser tomber').getByRole('button');
+  await drops.click();
+  await expect(page.getByRole('alertdialog'), 'it was meant for what stood there').toHaveCount(0);
+  await page.clock.runFor(300);
+  await drops.click();
   await expect(page.getByRole('alertdialog')).toBeVisible();
 });
 
@@ -284,10 +282,11 @@ test.describe('on a phone', () => {
 
   test('Its foot leads to the ways out, and each of them is under a thumb', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
-    await read(page, stalled(), hears);
+    const failing = ['tests', 'types', 'build', 'e2e'].map((name) => ({ name, state: 'failed' as const }));
+    await read(page, stalled({ pr: { ...pr, checks: failing } }), hears);
     const choose = act(page).getByRole('button', { name: 'Choisir comment repartir' });
+    await expect(part(page, 'Quatre contrôles échouent encore')).toBeInViewport();
     await expect(choose).toHaveAttribute('data-variant', 'default');
-    await expect(part(page, 'Un contrôle échoue encore')).toBeInViewport();
     await expect(names(page)).toHaveText(['Donner un indice et relancer', 'Prendre la main', 'Laisser tomber']);
     await expect(way(page, 'Prendre la main'), 'no phone opens a terminal of the computer').toContainText('pas depuis un téléphone');
     await expect(way(page, 'Prendre la main').getByRole('button')).toHaveCount(0);
@@ -314,6 +313,7 @@ test.describe('on a phone', () => {
     await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
     expect(await unfit(page)).toEqual([]);
     await enlarge(page, 1.5);
+    await command.scrollIntoViewIfNeeded();
     await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
     expect(await sheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });

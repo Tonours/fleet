@@ -103,7 +103,7 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
     tell({});
     try {
       const found = await exchange(scope, 'orders', { order: order.id });
-      if (sentence(found.order) === sentence(order)) tell({ says: `Rien n’a changé ${dated('à', found.at, now)}.` });
+      if ('order' in found && sentence(found.order) === sentence(order)) tell({ says: `Rien n’a changé ${dated('à', found.at, now)}.` });
       else acted();
     } catch (error) {
       tell({ problem: `${whyNot(error)}.` });

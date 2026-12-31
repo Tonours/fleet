@@ -398,14 +398,18 @@ impl Storage {
         })
     }
 
-    /// Whether the owner wrote the chief directly in this Slack thread (queued
-    /// as `chief` with no channel-context inspection `target`), excluding
-    /// `@fleet` mentions and viewed-channel inspections.
+    /// Whether the owner wrote the chief directly in a DM Slack thread (`D...`,
+    /// queued as `chief` with no channel-context inspection `target`),
+    /// excluding public/group channel threads, `@fleet` mentions, and
+    /// viewed-channel inspections.
     pub fn slack_owner_direct_thread(
         &self,
         channel: &str,
         root: &str,
     ) -> Result<bool, StorageError> {
+        if !channel.starts_with('D') {
+            return Ok(false);
+        }
         self.with("read slack owner direct thread", |conn| {
             let has_direct = query_one(
                 conn,

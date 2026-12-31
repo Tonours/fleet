@@ -581,6 +581,13 @@ fn say_allows_only_owner_chief_pane_and_direct_owner_slack_oneshot() {
             SlackInboxKind::Chief,
             None,
         ),
+        (
+            "C0PUBLIC",
+            "600.000002",
+            Some("600.000001".to_string()),
+            SlackInboxKind::Chief,
+            None,
+        ),
     ] {
         t.storage
             .insert_slack_inbox(&SlackInboxRow {
@@ -619,9 +626,16 @@ fn say_allows_only_owner_chief_pane_and_direct_owner_slack_oneshot() {
     // Same session flagged as inspection is refused.
     assert!(!check(&sess("chief-slack-direct"), true));
 
-    // Refused: mention, viewed-channel DM, non-owner Slack thread, Desktop turn,
+    // Refused: public-channel thread mention routed as chief, mention,
+    // viewed-channel DM, non-owner Slack thread, Desktop turn,
     // chief tick, chief ask, nested one-shot, specialists, threads, discussions.
     for (id, agent, chain, stack) in [
+        (
+            "chief-public-thread",
+            Some(INTERLOCUTOR),
+            Some("slack:C0PUBLIC:600.000001"),
+            vec!["chief-public-thread".into()],
+        ),
         (
             "chief-mention",
             Some(INTERLOCUTOR),

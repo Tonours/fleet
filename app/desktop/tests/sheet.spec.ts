@@ -413,7 +413,7 @@ test('A press that was meant for the merge does nothing of what takes its place,
 });
 
 test('The tab of a merged order closes from its foot, and where nothing waits it leads nowhere else', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await read(page, ready(), { adjust: ({ prs }) => void (prs!.groups = []) });
+  const { chat } = await read(page, ready(), { adjust: ({ prs }) => void Object.assign(prs!, { groups: [], requests: [] }) });
   await act(page).getByRole('link').focus();
   chat.factory.orders = [merged({ missingAtMerge: [], evidence: evidence() })];
   await expect(act(page).getByRole('heading')).toHaveText('Fusionné');

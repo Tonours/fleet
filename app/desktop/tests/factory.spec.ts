@@ -1498,7 +1498,9 @@ test('The merge shows what its owner expected, and green is what the review saw 
   await expect(seen('text-success')).toHaveCount(0);
   await expect(step(page, 'Résultat')).toHaveAccessibleName('Résultat, contredit');
   await expect(act(page).getByRole('heading')).toHaveText('Prêt, à regarder');
-  await expect(act(page).getByRole('button').first()).toHaveText('Contredit par la relecture : La page demandée s’ouvre, dans Résultat');
+  const gap = act(page).getByRole('button').first();
+  await expect(gap).toHaveText('Contredit par la relecture : La page demandée s’ouvre');
+  await expect(gap).toHaveAccessibleName('Contredit par la relecture : La page demandée s’ouvre, dans Résultat');
 
   await look(page, 'Ordre rien');
   await expect(act(page).getByRole('heading')).toHaveText('Prêt à fusionner');

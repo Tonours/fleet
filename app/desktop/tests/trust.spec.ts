@@ -132,6 +132,8 @@ for (const [title, { items, source }, says, never] of [
     await expect(view(page).getByText(says)).toBeVisible();
     await expect(view(page).getByText(/relevé de 11:00$/i)).toBeVisible();
     await expect(view(page)).not.toContainText(never);
+    const unread = items.filter(({ trusted }) => trusted === null).length;
+    await expect(view(page).getByText(/^\d+ accès n’(a|ont) pas pu être vérifiés? :/), 'none is left out').toHaveText(unread ? [RegExp(`^${unread} accès`)] : []);
     await expect(rows(page)).toHaveCount(0);
     await expect(reload(page)).toBeVisible();
   });

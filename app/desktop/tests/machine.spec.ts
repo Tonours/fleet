@@ -521,6 +521,20 @@ test('A work that waits in its terminal leads to the terminals of the page, and 
   await expect.poll(() => under(page, 'Terminaux'), 'it stands at the top').toBeLessThan(24);
 });
 
+test('A work that waits in its terminal leads there although the reading leaves out what it asks', { tag: '@flow' }, async ({ page }) => {
+  const { subjects } = morning();
+  subjects[1].state = 'blocked';
+  const { chat } = await start(page, { prepare: lists(2, 0), subjects });
+  await machine(page);
+  const terminals = part(page, 'Terminaux');
+  await expect(terminals.getByRole('listitem')).toHaveCount(2);
+  await expect(said(page, 'Filtres de recherche')).toHaveText('Bloqué');
+  await work(page, 'Filtres de recherche').click();
+  await expect(terminals.getByRole('heading')).toBeFocused();
+  await expect(title(page)).toHaveText('Ce poste');
+  await expect.poll(() => chat.blockages.calls.length).toBe(2);
+});
+
 test('Without the list of the terminals, a work that waits in its own opens its request', { tag: '@flow' }, async ({ page }) => {
   await start(page, { adjust: stuck });
   await machine(page);
@@ -550,6 +564,26 @@ test('Under a hand on a private list the works go on over it, and none of its li
   await title(page).hover();
   await expect(pane(page)).not.toHaveAttribute('data-hand');
   await expect.poll(room, 'without a hand they take the room that they need').toBeLessThan(kept);
+});
+
+test('Under a hand on a private list, none of its lines moves while the one over it is read again', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await start(page, { prepare: lists(2, 30) });
+  await machine(page);
+  const [terminals, access] = [part(page, 'Terminaux'), part(page, 'Accès')];
+  const row = access.getByRole('button', { name: 'api · dépôt 9 sur 30' });
+  const place = async () => Math.round((await row.boundingBox())!.y);
+  await expect(row).toBeVisible();
+  for (const blocked of [9, 1]) {
+    const again = holdRequest('blockages');
+    await terminals.getByRole('button', { name: 'Relever à nouveau' }).click();
+    await expect.poll(again.waiting).toBe(true);
+    await row.hover();
+    const before = await place();
+    chat.blockages.sessions = sessions('iris', now - 60 * minute, ...Array<'blocked'>(blocked).fill('blocked'));
+    again.pass();
+    await expect(terminals.getByRole('listitem')).toHaveCount(blocked);
+    await expect.poll(place, `${blocked} lines over it`).toBe(before);
+  }
 });
 
 test('The list that was asked for comes to the top at once, and stays there while the one over it is read', { tag: '@flow' }, async ({ page }) => {
@@ -601,6 +635,80 @@ test('Read from its title, the page shows a list once the one over it is there',
   await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(2);
   await expect(part(page, 'Accès').getByRole('listitem')).toHaveCount(3);
   await expect(title(page)).toBeFocused();
+});
+
+test('Why a list could not be read also waits for the one over it', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page, { prepare: lists(2, 3) });
+  const [over, own] = [holdRequest('blockages'), holdRequest('access')];
+  await machine(page);
+  await expect.poll(own.waiting).toBe(true);
+  own.release('unavailable');
+  for (let i = 0; i < 2; i++) await poll(page);
+  await expect(part(page, 'Accès')).toHaveText('AccèsVérification des accès…');
+  over.pass();
+  await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(2);
+  await expect(part(page, 'Accès')).toContainText('Relevé indisponible.');
+});
+
+test('Escape closes the detail of an access wherever the keyboard is on the page, then leads to the day', { tag: '@flow' }, async ({ page }) => {
+  await start(page, { prepare: lists(2, 3) });
+  await machine(page);
+  const access = part(page, 'Accès');
+  const [row, detail] = [access.getByRole('button', { name: 'api · dépôt 2 sur 3' }), access.getByRole('group', { name: 'Détail exact' })];
+  const aside = {
+    'on nothing': () => detail.getByText('Cette fenêtre n’approuve rien.').click(),
+    'in the other list': () => part(page, 'Terminaux').getByRole('button', { name: 'Relever à nouveau' }).focus(),
+    'on a work': () => work(page, 'Reparer la ci').focus(),
+  };
+  for (const [where, goes] of Object.entries(aside)) {
+    await row.click();
+    await expect(detail.getByRole('heading')).toBeFocused();
+    await goes();
+    await expect(detail.getByRole('heading'), where).not.toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(detail, where).toHaveCount(0);
+    await expect(row, where).toBeVisible();
+  }
+  await row.click();
+  await field(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(title(page), 'from the field it leads to the title first').toBeFocused();
+  await expect(detail).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(detail).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(today(page)).toBeVisible();
+});
+
+test('An access that was pressed opens nothing behind what was opened since', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page, { prepare: lists(2, 3) });
+  await machine(page);
+  const access = part(page, 'Accès');
+  const row = access.getByRole('button', { name: 'api · dépôt 2 sur 3' });
+  await expect(row).toBeVisible();
+  const exact = holdRequest('access');
+  await row.click();
+  await expect.poll(exact.waiting).toBe(true);
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await expect(search).toBeVisible();
+  exact.pass();
+  await expect(row, 'its answer is there').toHaveAttribute('aria-disabled', 'false');
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  await expect(row).toBeVisible();
+  await expect(access.getByRole('group', { name: 'Détail exact' })).toHaveCount(0);
+});
+
+test('The arrows of the works pass over the rows that a detail hides', { tag: '@flow' }, async ({ page }) => {
+  await start(page, { prepare: lists(2, 3) });
+  await machine(page);
+  const access = part(page, 'Accès');
+  await access.getByRole('button', { name: 'api · dépôt 2 sur 3' }).click();
+  await expect(access.getByRole('group', { name: 'Détail exact' }).getByRole('heading')).toBeFocused();
+  await work(page, 'Reparer la ci').focus();
+  await page.keyboard.press('End');
+  await expect(work(page, 'Filtres de recherche')).toBeFocused();
 });
 
 test('A private list that is read again keeps its rows, and its act waits', { tag: '@flow' }, async ({ page }) => {
@@ -810,6 +918,22 @@ test.describe('on a phone', () => {
       await goBack(page);
       await expect(today(page)).toBeVisible();
     });
+
+  test('A list that the keys of the phone did not sign for is asked for again in its place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { holdRequest } = await start(page, { prepare: lists(2, 3) });
+    const held = (['blockages', 'access'] as const).map(holdRequest);
+    await machine(page, 'atelier');
+    for (const one of held) await expect.poll(one.waiting).toBe(true);
+    for (const one of held) one.release('locked');
+    for (const [name, act, count] of [['Terminaux', 'Relever à nouveau', 2], ['Accès', 'Vérifier à nouveau', 3]] as const) {
+      const list = part(page, name);
+      await expect(list.getByText('Téléphone verrouillé, rien n’est parti. Déverrouille-le, puis recommence.')).toBeVisible();
+      await list.getByRole('button', { name: act }).tap();
+      await expect(list.getByRole('listitem')).toHaveCount(count);
+      await expect(list).not.toContainText('Téléphone verrouillé');
+    }
+  });
 
   test('Under a finger too, a work that waits in its terminal brings the terminals to the top', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);

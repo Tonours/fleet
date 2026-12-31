@@ -329,7 +329,7 @@ fn keep_only_named_measurements_and_quotes_from_this_study_up_to_three() {
 }
 
 #[test]
-fn study_guard_refuses_a_non_utf8_checkout_behind_a_valid_link() {
+fn study_guard_refuses_a_non_utf8_target_behind_a_utf8_link() {
     use std::os::unix::{ffi::OsStrExt, fs::symlink};
 
     run(async {
@@ -339,8 +339,14 @@ fn study_guard_refuses_a_non_utf8_checkout_behind_a_valid_link() {
         assert_eq!(reply["improvements"][0]["learning"]["bound"], true);
         let link = Path::new(&made.repo);
         let root = link.with_file_name(std::ffi::OsStr::from_bytes(b"checkout-\xff"));
-        std::fs::rename(link, &root).unwrap();
+        if let Err(error) = std::fs::rename(link, &root) {
+            // APFS rejects this directory name. The link can still point
+            // there, and Fleet must refuse the unresolved target too.
+            assert_eq!(error.raw_os_error(), Some(libc::EILSEQ), "{error}");
+            std::fs::rename(link, link.with_extension("old")).unwrap();
+        }
         symlink(&root, link).unwrap();
+        assert_eq!(std::fs::read_link(link).unwrap(), root);
         assert!(why(made.call(json!({"act":"start","id":"i1-1"})).await).contains("target"));
         assert_eq!(count(&made.env, "threads"), 0);
         let unbound = made.call(json!({})).await.unwrap();

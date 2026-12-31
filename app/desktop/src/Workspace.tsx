@@ -909,7 +909,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   }
   /** Takes in hand the work that these tell, on one of its pages. One that was closed starts anew: nothing takes that back any more. */
   function take(refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) {
-    if (shut && same([shut], refs)) flushSync(undo.end);
+    if (shut && same([shut], refs)) {
+      /** A hidden view defers its drawing. Finish it without this page before taking the same work again. */
+      flushSync(() => {
+        undo.end();
+        finish((n) => n + 1);
+      });
+    }
     return inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
   }
   /**

@@ -132,6 +132,16 @@ test('a sentence inside another one is said in French too', () => {
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
   assert.match(refused('fleet timed out after 10000 ms'), /^La commande de Fleet ne se lance plus\. .+ L’ordre repartira seul dès qu’elle marchera : fleet timed out after 10000 ms$/);
   assert.match(say(`${english('/a/fleet is gone')}; its PR was not read: gh: HTTP 502`), /seul : \/a\/fleet\. Sa PR n’a pas pu être lue : gh: HTTP 502$/);
+  const since = '2026-12-31T16:07:49.981Z';
+  assert.match(
+    say(`checks.required: macos waits for earlier checks on this commit: test (1), lint, 2 more; awaited since ${since}`),
+    /^Contrôles de GitHub : macos attend la fin des contrôles précédents : test \(1\), lint et 2 de plus\. Attente depuis le \S+ \S+/,
+  );
+  assert.match(say(`checks.required: test runs; awaited since ${since}`), /^Contrôles de GitHub : test en cours\. Attente depuis le /);
+  assert.match(
+    say(`a long wait on GitHub since ${since}: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end`),
+    /^Longue attente de GitHub depuis le .+ PR #7, .+ L’ordre repart seul/,
+  );
   assert.equal(say('something new'), 'something new');
 });
 

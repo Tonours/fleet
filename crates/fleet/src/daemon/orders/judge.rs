@@ -1,12 +1,13 @@
 //! How far an order is, from what is recorded and what was last read. Nothing
 //! here asks anyone: the same record always gives the same answer.
 
-use super::drive::{lost, stalled, suspended};
+use super::drive::{self, lost, stalled, suspended};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
 use super::workflow::step_of;
 use super::{Evidence, WAY_OUT, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
+use crate::time::iso_string;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ pub const PLAN: &str = "plan.ready";
 const LOCAL: &str = "checks.local";
 const SPEC: &str = "review.spec";
 const TESTS: &str = "review.attack_tests";
-const ARCHIVE: &str = "plan.archived";
+pub const ARCHIVE: &str = "plan.archived";
 pub const CHECKS: &str = "checks.required";
 pub const BASE: &str = "base.current";
 /// Only an order that touches one has it, whatever its recipe.
@@ -72,6 +73,8 @@ pub struct Judgement {
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
+    /// The names of what its agent can give now, whatever else runs.
+    pub owes: Vec<String>,
     /// Whether the change is worth a reviewer: an open PR the owner need not
     /// look at, whose required checks passed, of an order nobody put aside.
     pub reviewable: bool,
@@ -95,7 +98,8 @@ impl Judgement {
     }
 
     /// The piece to give first: the plan, then a check that did not pass, then
-    /// the others in the recipe's order, and last what the owner arbitrates.
+    /// the others in the recipe's order, and last what the owner arbitrates. What its
+    /// agent can give now goes before what something outside runs for.
     pub fn first_missing(&self) -> Option<&Piece> {
         let rank = |piece: &&Piece| match piece.name.as_str() {
             PLAN => 0,
@@ -104,7 +108,15 @@ impl Judgement {
             _ => 3,
         };
         let missing = self.evidence.iter().filter(|piece| !piece.state.is_given());
-        missing.min_by_key(rank)
+        let first = missing.min_by_key(rank)?;
+        let owed = || {
+            let mut all = self.evidence.iter();
+            all.find(|piece| self.owes.first() == Some(&piece.name))
+        };
+        match first.state {
+            Standing::Waiting => owed().or(Some(first)),
+            _ => Some(first),
+        }
     }
 
     /// The names of what is not given yet.
@@ -135,24 +147,24 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
     ] {
         let names = named(state);
         if !names.is_empty() {
-            if state == CheckState::Missing
-                && (pull.waits_optional
-                    || pull
-                        .optional
-                        .as_ref()
-                        .is_some_and(|optional| optional.running))
-            {
-                return (
+            let names = names.join(", ");
+            let since = pull.awaited.as_ref().map(|wait| iso_string(wait.since));
+            let (standing, why) = match (state, &pull.awaited, since) {
+                (CheckState::Missing, Some(wait), Some(since)) => (
                     Standing::Waiting,
-                    Some(format!("{} waits for earlier checks", names.join(", "))),
-                );
-            }
-            let standing = if state == CheckState::Running {
-                Standing::Waiting
-            } else {
-                Standing::Missing
+                    format!(
+                        "{names} waits for earlier checks on this commit: {}; awaited since {since}",
+                        wait.runs.join(", ")
+                    ),
+                ),
+                (CheckState::Running, _, Some(since)) => (
+                    Standing::Waiting,
+                    format!("{names} runs; awaited since {since}"),
+                ),
+                (CheckState::Running, ..) => (Standing::Waiting, format!("{} {says}", names)),
+                _ => (Standing::Missing, format!("{} {says}", names)),
             };
-            return (standing, Some(format!("{} {says}", names.join(", "))));
+            return (standing, Some(why));
         }
     }
     if let Some(unruled) = &pull.unruled {
@@ -373,6 +385,16 @@ fn hold(pull: &Pull) -> Option<String> {
     })
 }
 
+/// Why the owner hears of an order that waits for GitHub alone, once that lasts. It
+/// names no run: each one that ends would tell them again.
+fn long_wait(pull: &Pull) -> Option<String> {
+    let since = iso_string(pull.awaited.as_ref().filter(|wait| wait.late)?.since);
+    Some(format!(
+        "a long wait on GitHub since {since}: its CI has not ended on the last commit of PR #{}, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end",
+        pull.number
+    ))
+}
+
 /// `tried` says that Fleet could not bring the base in by itself.
 pub fn judge(
     asked: &[Evidence],
@@ -437,10 +459,15 @@ pub fn judge(
         .iter()
         .filter_map(|piece| axis_of(&piece.name).map(Axis::as_str))
         .collect();
+    let owes: Vec<String> = drive::owed(&evidence, pull)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
     let hold = other
         .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
         .or_else(|| lost(&evidence, facts, pull, tried))
-        .or_else(|| stalled(&evidence, facts, pull));
+        .or_else(|| stalled(&evidence, facts, pull))
+        .or_else(|| pull.filter(|_| owes.is_empty()).and_then(long_wait));
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -458,6 +485,7 @@ pub fn judge(
         stuck,
         suspended,
         evidence,
+        owes,
         reviewable,
     }
 }

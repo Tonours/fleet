@@ -319,6 +319,10 @@ const plural = (n: number | string, one: string, many: string) => `${n} ${Number
 const lost =
   /^Fleet's own command does not run, so every command of its agent is refused: (?:(\/(?:(?!\/fleet (?:answers|failed:|timed|printed) ).)*\/fleet) is gone|(.+))\. Once it runs again, Fleet goes on by itself$/s;
 
+const moment = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+/** A date of the daemon as a person says it here, or as it was written when it is none. */
+const dated = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : moment.format(Date.parse(iso)));
+
 /** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. */
 const said: [RegExp, (...values: string[]) => string][] = [
   // What waits for the owner. The way out comes with the reason.
@@ -366,6 +370,11 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [
     /^(\d+) blocking objections? that only its agent answered: .+$/s,
     (n) => `Seul son agent a répondu à ${objectionsOf(Number(n))}. Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle`,
+  ],
+  [
+    /^a long wait on GitHub since (\S+): its CI has not ended on the last commit of PR #(\d+), .+$/s,
+    (since, n) =>
+      `Longue attente de GitHub depuis le ${dated(since)}. La CI n’a pas fini sur le dernier commit de la PR #${n}, et son agent n’a rien à faire. Regarde ses contrôles sur GitHub. L’ordre repart seul dès qu’ils finissent`,
   ],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],
@@ -435,6 +444,13 @@ const said: [RegExp, (...values: string[]) => string][] = [
   ],
   [/^(.+) failed$/, (names) => `${names} en échec`],
   [/^(.+) runs$/, (names) => `${names} en cours`],
+  [
+    /^(.+) waits for earlier checks on this commit: (.+); awaited since (\S+)$/,
+    (names, runs, since) =>
+      `${names} attend la fin des contrôles précédents : ${runs.replace(/, (\d+) more$/, ' et $1 de plus')}. Attente depuis le ${dated(since)}`,
+  ],
+  [/^(.+) runs; awaited since (\S+)$/, (names, since) => `${names} en cours. Attente depuis le ${dated(since)}`],
+  // An older daemon names no run.
   [/^(.+) waits for earlier checks$/, (names) => `${names} attend les contrôles précédents`],
   [/^missing$/, () => 'Manque'],
   [/^waits$/, () => 'Attend'],

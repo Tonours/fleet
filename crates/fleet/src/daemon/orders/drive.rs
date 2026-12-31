@@ -1,7 +1,7 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
+use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, cut, unended};
 use super::{Orders, WAKES, asked};
@@ -68,7 +68,8 @@ pub fn refused(facts: &[OrderFact]) -> Option<&OrderFact> {
 }
 
 /// Why the order waits for its owner, when it lacks something of such an agent. A base
-/// that moved is such a thing only once Fleet could not bring it in: `tried` in vain.
+/// that moved is such a thing only once Fleet could not bring it in, `tried` in vain, or
+/// GitHub says that it conflicts.
 pub fn lost(
     evidence: &[Piece],
     facts: &[OrderFact],
@@ -77,6 +78,7 @@ pub fn lost(
 ) -> Option<String> {
     let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
     let mut owed = owed(evidence, pull).into_iter();
+    let tried = tried || pull.is_some_and(|pull| pull.conflicts);
     owed.any(|(name, _)| tried || name != BASE).then(|| {
         format!(
             "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
@@ -101,18 +103,45 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first. The time aside changes nothing.
+/// left. A PR that moved since is judged again first. The time aside changes nothing,
+/// nor does a run that ended among those that GitHub still has to end.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    let mut since = facts.iter().skip(at).map(|fact| fact.kind.as_str());
-    since.all(|kind| kind == WAKE || ASIDE.contains(&kind))
+    let read = |fact: &OrderFact| {
+        let mut pull = fact.body["pull"].clone();
+        if !pull["awaited"].is_null() {
+            pull["awaited"] = json!(true);
+        }
+        pull
+    };
+    let is_read = |fact: &&OrderFact| fact.kind == "pull";
+    let known = facts.iter().take(at).rfind(is_read).map(read);
+    let mut since = facts.iter().skip(at);
+    since.all(|fact| {
+        fact.kind == WAKE
+            || ASIDE.contains(&fact.kind.as_str())
+            || (is_read(&fact) && known.as_ref() == Some(&read(fact)))
+    })
 }
 
-/// What the agent has to give now, none while anything else runs or is unknown.
-fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
+/// What the agent has to give now, none while a review runs or something is unknown.
+/// While GitHub runs required checks: one that failed, and what does not depend on them.
+pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
+    let any = |state: CheckState| {
+        pull.is_some_and(|pull| pull.checks.iter().any(|check| check.state == state))
+    };
+    let runs = any(CheckState::Running) || pull.is_some_and(|pull| pull.awaited.is_some());
+    // Without a rule, each check that reported counts, and another can still come.
     let unsettled = |pull: &Pull| {
-        let mut states = pull.checks.iter().map(|check| check.state);
-        states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
-            || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits)
+        let unruled = pull.unruled.as_ref();
+        unruled.is_some_and(|unruled| runs || unruled.waits)
+    };
+    let now = |name: &str| match name {
+        _ if !runs => true,
+        CHECKS => any(CheckState::Failed),
+        // Fleet brings it in by itself once the checks passed, unless it conflicts.
+        BASE => pull.is_some_and(|pull| pull.conflicts),
+        ARCHIVE => false,
+        _ => true,
     };
     let is = |name: &str, state: Standing| {
         let mut all = evidence.iter();
@@ -122,10 +151,10 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let red = is(CHECKS, Standing::Missing) || is(RESERVED, Standing::Missing);
     let others = evidence.iter().any(|piece| match piece.state {
         Standing::Unread => true,
-        Standing::Waiting => !red,
+        Standing::Waiting => !red && !runs,
         _ => false,
     });
-    if others || pull.is_some_and(unsettled) {
+    if others || any(CheckState::Unread) || pull.is_some_and(unsettled) {
         return Vec::new();
     }
     if pull.is_none() && !is(PLAN, Standing::Missing) {
@@ -137,6 +166,7 @@ fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         .filter(|piece| piece.state == Standing::Missing && piece.contested == 0)
         // Before the PR, each other piece only says that there is none.
         .filter(|piece| pull.is_some() || piece.name == PLAN)
+        .filter(|piece| now(&piece.name))
         .map(|piece| {
             let why = piece.why.clone().unwrap_or_else(|| "missing".into());
             (piece.name.clone(), why)
@@ -274,8 +304,34 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::judge::{BASE, CHECKS, Piece, Standing, contested};
-    use super::owed;
-    use serde_json::json;
+    use super::{owed, still_due};
+    use crate::storage::db::OrderFact;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_run_that_ends_drops_no_wake_on_its_way() {
+        let fact = |kind: &str, pull: Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body: json!({ "pull": pull }),
+            observed_at: String::new(),
+        };
+        let wait = |runs: &[&str]| json!({"head": "h", "awaited": {"runs": runs, "since": 1, "late": false}});
+        let told = |next: Value| {
+            let facts = [
+                fact("pull", wait(&["a", "b"])),
+                fact("wake", Value::Null),
+                fact("pull", next),
+            ];
+            still_due(&facts, 1)
+        };
+        assert!(told(wait(&["b"])));
+        // The wait began or ended, or another commit came: it is judged again first.
+        assert!(!told(json!({"head": "h"})));
+        let mut other = wait(&["b"]);
+        other["head"] = json!("g");
+        assert!(!told(other));
+    }
 
     /// Each piece in each state that it has: given, missing, waiting, or its owner's.
     #[test]

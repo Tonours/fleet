@@ -271,6 +271,12 @@ export function createPlace() {
     /** What is written at its foot moves nothing until it takes one more line, or one less. */
     if (all.every(({ target }) => foot.contains(target)) && foot.getBoundingClientRect().height === field?.height) return;
     if (hidden()) return;
+    /** The window has just taken another size: its columns are only in their place in the next frame. */
+    if (size !== measure()) {
+      cancelAnimationFrame(waits);
+      waits = requestAnimationFrame(hold);
+      return;
+    }
     make();
     /** What the owner unfolds is no news: from now on the page ends there for them. */
     if (all.some(({ attributeName }) => attributeName === 'open')) ended = end();

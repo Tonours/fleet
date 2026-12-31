@@ -1124,6 +1124,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
       pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
     }),
   ];
+  const archive = one('i1-2', 'Utiliser le commit seul', 'tarchive');
   const mine = { repo: 'acme/etabli', number: 31, title: 'Archive', fact: 'Ready to merge', head: null, updatedAt: null, forYou: false };
   const prs: Reading['prs'] & object = { total: 1, read: 1, readAt: new Date(now).toISOString(), groups: [{ key: 'merge', items: [mine] }], requests: null };
   await open(page, (board: Reading) => {
@@ -1134,7 +1135,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
     prepare: (chat) => {
       Object.assign(chat.factory, { enabled: true, acts: true, study: {
         every: 10, unread: 0, last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: null },
-        improvements: [one('i1-1', 'Prévoir les tests aux frontières', 'tproof'), one('i1-2', 'Utiliser le commit seul', 'tarchive')],
+        improvements: [one('i1-1', 'Prévoir les tests aux frontières', 'tproof'), archive],
       } });
     },
   });
@@ -1155,10 +1156,15 @@ test('A started improvement of the rules stays in progress until its PR is merge
   /** Its agent is over and its PR is not merged: the owner sees to it. The other one ended with no PR. */
   members[0].state = 'resolved';
   members[1].state = 'resolved';
+  archive.learning = { ...learningStudy(now).improvements[0].learning!, workKind: 'thread', stage: 'unknown', pr: 31, canVerify: false };
   await page.clock.runFor(21_000);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 amélioration, 1 pour toi');
   await expect(going).toHaveCount(1);
   await expect(going.getByRole('link', { name: 'Ouvrir #31' })).toBeVisible();
+  await show(page, 'Améliorer');
+  await view(page).getByText(/Utiliser le commit seul ·/).click();
+  await expect(decision(page, 'Utiliser le commit seul').getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+  await show(page, 'En cours');
 
   /** It is merged: nobody reads the PR of an agent that is over, but it left the list of the open ones. */
   prs.groups = [];
@@ -1414,7 +1420,10 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const { chat } = await factory(page, [], learned);
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
   await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
+  await expect(view(page).getByRole('button', { name: 'Améliorer 4 décisions' })).toBeVisible();
   await show(page, /^Améliorer/);
   const item = decision(page, 'Préserver les cas limites');
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
@@ -1423,13 +1432,18 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await item.getByRole('button', { name: 'Confirmer la mise en service' }).click();
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
   const progress = chat.factory.study!.improvements.at(-1)!.learning!;
-  progress.comparison!.after = { ...observed, scanned: 40, unknown: 38 };
+  const same = { distinct: 1, unknown: 0 };
+  const provenance = { rules: same, recipe: same, model: { distinct: 2, unknown: 0 }, effort: { distinct: 1, unknown: 1 } };
+  progress.comparison!.after = { ...observed, scanned: 40, unknown: 38, provenance };
+  progress.comparison!.provenance = { ...provenance, rules: { distinct: 2, unknown: 0 } };
   progress.witnesses = { o7: { project: 'web', slug: 'ouvrir-le-menu' }, o8: { project: 'api', slug: 'recalculer' } };
   await page.clock.runFor(21000);
   await expect(item).toContainText('38 ordres sans mesure');
   await expect(proposals(page).first()).not.toContainText('Après activation');
   await item.getByText(/^Après activation/).click();
   await expect(item).toContainText('0 sur 2');
+  await expect(item).toContainText('Réglages différents parmi les ordres comparés · règles, modèle demandé');
+  await expect(item).toContainText('effort demandé (1 valeur, 1 ordre sans indication)');
   await expect(item).toContainText('Nombre de questions inconnu');
   await page.setViewportSize({ width: 390, height: 844 });
   await item.getByRole('button', { name: 'Dresser le bilan' }).click();
@@ -1437,11 +1451,14 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await item.getByLabel('Ton constat').fill('La règle a ralenti la revue.');
   const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
   await expect(save).toBeDisabled();
-  await item.getByRole('button', { name: /ouvrir-le-menu.*web/ }).click();
+  const witness = item.getByRole('button', { name: /ouvrir-le-menu.*web/ });
+  await witness.click();
+  await expect(witness).toHaveAttribute('aria-pressed', 'true');
   await fits(page);
   await save.click();
   await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
   await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
+  await expect(item).toContainText('Effet négatif · noté');
   expect(chat.factory.acted.at(-1)).toMatchObject({ change: { orders: ['o7'] } });
   await item.getByRole('button', { name: 'Revoir le bilan' }).click();
   await expect(item.getByLabel('Ton constat')).toHaveValue('La règle a ralenti la revue.');
@@ -1588,7 +1605,7 @@ test('Factory learning offers an inconclusive verdict after a month without meas
   await show(page, /^Améliorer/);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
-  await expect(item).toContainText('Tu peux dresser un bilan non concluant');
+  await expect(item).toContainText('Tu peux choisir « Résultat incertain »');
   await item.getByRole('button', { name: 'Dresser le bilan' }).click();
   await item.getByLabel('Effet constaté').selectOption('inconclusive');
   await item.getByLabel('Ton constat').fill('Pas encore assez de commandes comparables.');

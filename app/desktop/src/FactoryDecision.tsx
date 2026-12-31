@@ -121,12 +121,12 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
       <label className="grid gap-1">
         Identifiants des ordres témoins
         <Textarea rows={2} className="min-h-14" value={evidence} disabled={busy} onChange={(e) => setEvidence(e.target.value)} />
-        <span className="text-muted-foreground">Jusqu’à dix ordres terminés commencés après l’activation, séparés par des virgules. Un bilan incertain peut rester sans témoin.</span>
+        <span className="text-muted-foreground">Jusqu’à dix ordres terminés commencés après l’activation, séparés par des virgules. Avec « Résultat incertain », tu peux laisser ce champ vide.</span>
       </label>
       {available.length > 0 && (
         <div className="flex flex-wrap gap-1" role="group" aria-label="Ordres témoins disponibles">
           {available.map((id) => (
-            <Button key={id} title={id} className="h-auto max-w-full whitespace-normal text-left" variant={ids.includes(id) ? 'default' : 'outline'} disabled={busy} aria-pressed={ids.includes(id)}
+            <Button key={id} title={id} className="h-auto max-w-full whitespace-normal text-left aria-pressed:bg-secondary aria-pressed:font-semibold" variant="outline" disabled={busy} aria-pressed={ids.includes(id)}
               onClick={() => setEvidence((ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]).join(', '))}>
               <span className="min-w-0 wrap-anywhere">{witnessName(progress, id)}</span>
             </Button>
@@ -175,7 +175,7 @@ export function Follow(props: Props & { now: string }) {
       )}
       {verdict && (
         <>
-          <p className="m-0 font-medium">{verdicts[verdict.value]} {judgedAt != null && dated('à', judgedAt, now)}</p>
+          <p className="m-0 font-medium">{verdicts[verdict.value]}{judgedAt != null && ` · noté ${dated('à', judgedAt, now)}`}</p>
           <p className="m-0 whitespace-pre-line">{verdict.finding}</p>
           {verdict.orders.length > 0 && <p className="m-0 text-muted-foreground">Ordres témoins · {verdict.orders.map((id) => witnessName(progress, id)).join(', ')}</p>}
         </>
@@ -185,7 +185,7 @@ export function Follow(props: Props & { now: string }) {
         <p className="m-0 text-muted-foreground">
           Trop peu de données pour conclure.
           {missing != null && missing > 0 && ` ${missing} ${missing > 1 ? 'ordres' : 'ordre'} sans mesure.`}
-          {' '}Tu peux dresser un bilan non concluant et le revoir plus tard.
+          {' '}Tu peux choisir « Résultat incertain » et revoir ce bilan plus tard.
         </p>
       )}
       {active && (editing ? <Review {...props} close={() => setEditing(false)} /> : (

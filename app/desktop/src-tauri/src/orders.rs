@@ -602,6 +602,9 @@ mod tests {
             "reviews":1,"submissions":1,"unruled":0,"elapsed":{"known":1,"ms":600},
             "cost":{"whole":1,"partial":0,"missing":0,"tokens":100},"truncated":false});
         let mut before = sample.clone();
+        let origin = json!({"distinct": 1, "unknown": 0, "name": "private"});
+        let settings = json!({"model":origin, "effort":origin, "rules":origin, "recipe":origin});
+        before["provenance"] = settings.clone();
         for (key, value) in [
             ("scanned", json!(1)),
             ("unknown", json!(0)),
@@ -621,7 +624,7 @@ mod tests {
         item["learning"] = json!({"revision":2,"stage":"open","bound":true,"route":"order","pruned":false,
             "canVerify":false,"witnesses":{"o7":{"project":"web","slug":"menu","task":"private"}},
             "guardrails":["rework","tests"],"rollback":false,"horizon":10,"reportIncluded":false,
-            "comparison":{"trigger":1,"from":1,"before":before,"after":null},
+            "comparison":{"trigger":1,"from":1,"before":before,"after":null,"provenance":settings},
             "report":{"at":2,"suite":"abc","baseline":"def","runner":"offline","metric":"tests","trials":1,
                 "status":"inconclusive","reason":"offline","scores":[{
                     "id":"ref","model":"claude-test","effort":"medium","prompt":"standard","rules":"def",
@@ -638,6 +641,14 @@ mod tests {
         assert_eq!(reply["study"]["diagnostics"]["pilot"]["unknown"], 1);
         let learned = &reply["study"]["improvements"][0]["learning"];
         assert_eq!(learned["canVerify"], false);
+        assert_eq!(
+            learned["comparison"]["provenance"]["model"],
+            json!({"distinct":1,"unknown":0})
+        );
+        assert_eq!(
+            learned["comparison"]["before"]["provenance"]["rules"]["unknown"],
+            0
+        );
         assert_eq!(
             learned["witnesses"]["o7"],
             json!({"project":"web","slug":"menu"})

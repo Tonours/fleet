@@ -1,6 +1,6 @@
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { memberState } from './facts.ts';
-import type { Diagnostics, Metric, OutcomeRecord, Progress, remedies } from './learning.ts';
+import { awaitsReview, mayLinkWork, type Diagnostics, type Metric, type OutcomeRecord, type Progress, type remedies } from './learning.ts';
 
 /**
  * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
@@ -546,10 +546,12 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
-    if (one.learning?.workKind && (one.learning.workKind !== 'thread' || !['working', 'blocked'].includes(one.learning.stage))) return [];
-    if (one.learning?.pruned) return [];
+    if (!mayLinkWork(one.learning)) return [];
+    if (one.learning?.workKind && (one.learning.workKind !== 'thread' || !['working', 'blocked', 'unknown'].includes(one.learning.stage))) return [];
     const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
     if (one.learning && !one.learning.workKind && member && member.project !== one.target) return [];
+    if (one.learning?.stage === 'unknown' && one.learning.workKind === 'thread'
+      && (member?.pr?.number !== one.learning.pr || member?.pr?.state !== 'OPEN')) return [];
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });
@@ -564,9 +566,19 @@ export function standing({ member }: Improving, board: Reading) {
   return { text, over, ready: kind === 'done' && !over, mine: over || kind === 'done' || kind === 'waiting' };
 }
 
-/** How many things of the factory wait for the owner. */
-export const waitingIn = (page: OrderPage | undefined, board: Reading) =>
-  (page?.open ?? []).filter(({ who }) => who === 'owner').length + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
+export function dueReviews(study: Study | undefined, now: string) {
+  const at = Date.parse(now);
+  return study?.improvements.filter((one) => one.state === 'started' && awaitsReview(one.learning, at)) ?? [];
+}
+
+/** An ended agent can both have an open PR and need a merge check. */
+export function waitingIn(page: OrderPage | undefined, board: Reading) {
+  const mine = new Set(dueReviews(page?.study, board.at).map((one) => one.id));
+  for (const active of improvingOf(page, board)) {
+    if (standing(active, board).mine) mine.add(active.one.id);
+  }
+  return (page?.open ?? []).filter(({ who }) => who === 'owner').length + mine.size;
+}
 
 /** An order that the Chief wrote, for the owner to start. */
 export interface OrderDraft {

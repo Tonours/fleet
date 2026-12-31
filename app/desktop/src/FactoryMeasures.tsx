@@ -2,7 +2,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { dated } from './board';
 import { ordersOf, span, type Improvement } from './factory';
-import { causes, interval, measure, metrics, number, outcomes, reasons, remedies, type Diagnostics, type Metric, type Replay, type Sample } from './learning';
+import { admissions, causes, interval, measure, metrics, number, outcomes, reasons, remedies, variations, type Diagnostics, type Metric, type Replay, type Sample } from './learning';
 
 function Reading({ sample, metric }: { sample: Sample; metric: Metric }) {
   const range = interval(metric, sample);
@@ -30,6 +30,7 @@ function Totals({ sample }: { sample: Sample }) {
       {cost.whole > 0 && `${number(cost.tokens)} jetons hors cache pour ${ordersOf(cost.whole)}. `}
       {cost.partial > 0 && `Coût incomplet pour ${ordersOf(cost.partial)}. `}
       {cost.missing > 0 && `Coût absent pour ${ordersOf(cost.missing)}.`}
+      {' '}{admissions(sample)}
     </p>
   );
 }
@@ -93,6 +94,7 @@ export function Comparison({ one }: { one: Improvement }) {
   const { comparison, horizon, guardrails } = learning;
   if (!comparison || !metric) return <p className="m-0 text-muted-foreground">Aucun indicateur défini dans cette analyse.</p>;
   const { before, after, trigger } = comparison;
+  const mixed = variations(comparison.provenance);
   const rows = [...new Set([metric, ...guardrails, 'attention' as const, 'cost' as const])];
   return (
     <div className="min-w-0 text-sm/5">
@@ -100,8 +102,9 @@ export function Comparison({ one }: { one: Improvement }) {
       <Disclosure summary={after ? `Après activation · ${after.orders}/${horizon} ordres évaluables` : `Référence · ${ordersOf(before.orders)} avant l’analyse`}>
         <p className="text-muted-foreground">
           Sont exclus du calcul le travail de correction et les ordres à l’origine du constat ({trigger}).
-          {' '}Même projet et même dépôt, jusqu’à {horizon} ordres évaluables de chaque côté.
+          {' '}Jusqu’à {horizon} ordres évaluables de chaque côté, sur les projets et dépôts à l’origine du constat.
         </p>
+        {mixed.length > 0 && <p>Réglages différents parmi les ordres comparés · {mixed.join(', ')}.</p>}
         <table className="w-full table-fixed text-left">
           <thead>
             <tr>
@@ -188,7 +191,7 @@ export function Experiment({ one, now }: { one: Improvement; now: string }) {
       {report && <Results report={report} now={now} />}
       {canRun && (
         <>
-          <p>Dans le terminal propriétaire, exporte le cas puis suis le guide des essais d’Établi. Seul un lancement avec configuration appelle les modèles.</p>
+          <p>Dans le terminal propriétaire, exporte le cas puis suis le guide des essais d’Etabli. Seul un lancement avec configuration appelle les modèles.</p>
           <code className="block select-all wrap-anywhere">fleet order study --experiment {one.id} &gt; {one.id}.json</code>
           <p className="text-muted-foreground">L’essai reproduit le type d’incident avec des données fictives. L’export exclut la demande et les traces.</p>
         </>

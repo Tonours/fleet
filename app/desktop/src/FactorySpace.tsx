@@ -7,7 +7,7 @@ import { useBack } from './back';
 import { dateLabel, dated } from './board';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
-import { improvementsOf, improvingOf, ordersOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
+import { dueReviews, improvementsOf, improvingOf, ordersOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
 import { Improvements } from './FactoryImproving';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
@@ -86,6 +86,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const own = acts && !!page?.projects.length;
   const study = acts ? page?.study : undefined;
   const studied = study && (own || study.last || study.unread > 0) ? study : undefined;
+  const due = dueReviews(study, now).length;
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
   const lineProposals = (name: string) => (page?.lessons?.[name] ?? 0) + (page?.blockedLessons?.[name] ?? 0);
   const lessons = (page?.projects ?? []).reduce((all, name) => all + lineProposals(name), 0);
@@ -97,6 +98,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const improving = improvingOf(page, scope.board);
   const waiting = waitingIn(page, scope.board);
+  const activity = [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ');
+  const followUp = due ? `${due} décision${due > 1 ? 's' : ''} pour toi` : 'Rien en cours';
   /** The one being read stays when it closes, until the owner goes elsewhere. */
   const had = view === 'closed' ? past.rows : [...open, ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
@@ -141,7 +144,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const views: { id: View; name: string; count?: number }[] = [
     { id: 'open', name: 'En cours' },
     ...(there.closed ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
-    ...(studied ? [{ id: 'study' as const, name: 'Améliorer', count: proposed }] : []),
+    ...(studied ? [{ id: 'study' as const, name: 'Améliorer', count: proposed + due }] : []),
     ...(own ? [{ id: 'lines' as const, name: 'Lignes', count: lessons }] : []),
   ];
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
@@ -385,10 +388,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             toRow();
           }}
         >
-          {!page
-            ? 'Usine'
-            : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
-          {waiting > 0 && `, ${waiting} pour toi`}
+          {page ? activity || followUp : 'Usine'}
+          {activity && waiting > 0 && `, ${waiting} pour toi`}
           {oldest && !offline && (
             <span className="font-normal text-muted-foreground">
               {waiting > 1 && ', le premier'} depuis <Since at={sinceOf(oldest)} skew={skew} />
@@ -409,7 +410,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                 {!!count && (
                   <span className="tabular-nums">
                     {count}
-                    <span className="sr-only"> {count > 1 ? 'propositions' : 'proposition'}</span>
+                    <span className="sr-only"> {id === 'study' && due ? (count > 1 ? 'décisions' : 'décision') : (count > 1 ? 'propositions' : 'proposition')}</span>
                   </span>
                 )}
               </Button>

@@ -528,3 +528,21 @@ test('witness labels preserve the id for ambiguous names and missing metadata', 
   assert.equal(witnessName(progress, 'o4'), 'o4');
   assert.equal(witnessName({}, 'o4'), 'o4');
 });
+
+test('an ended thread with an outstanding PR remains visible and counts once alongside due reviews', async () => {
+  const { improvingOf, waitingIn } = await import('../src/factory.ts');
+  const member = { id: 'old', state: 'resolved', fact: 'done', pr: { state: 'OPEN', number: 12 } };
+  const board = { at: '2026-01-01T10:00:00Z', desktop: { missions: [{ members: [member] }] } };
+  const one = { id: 'a', state: 'started', work: 'old', learning: { stage: 'unknown', workKind: 'thread', bound: true, canVerify: true, pr: 12 } };
+  const closed = { id: 'b', state: 'started', work: 'prior', learning: { stage: 'merged', workKind: 'order', bound: true } };
+  const page = { study: { improvements: [one, closed] } };
+  assert.deepEqual(improvingOf(page, board).map((x) => x.one.id), ['a']);
+  assert.equal(waitingIn(page, board), 2);
+  one.learning.canVerify = false;
+  assert.equal(waitingIn(page, board), 2);
+  one.learning.pruned = true;
+  assert.equal(waitingIn(page, board), 1);
+  assert.deepEqual(improvingOf(page, board), []);
+  closed.learning.stage = 'evaluated';
+  assert.equal(waitingIn(page, board), 0);
+});

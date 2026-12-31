@@ -248,7 +248,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^only a merged change/, () => 'Seule une modification fusionnée dans le dépôt initial peut être activée une fois'],
   [/^the original pull request could not be confirmed as merged/, () => 'Fusion de la PR initiale non confirmée. Vérifie son état et la connexion à GitHub'],
   [/^activate the change before/, () => 'Confirme la mise en service avant de dresser le bilan'],
-  [/^evidence must be closed work/, () => 'Cite des ordres terminés dans le même dépôt et commencés après la mise en service'],
+  [/^evidence must be closed work/, () => 'Cite des ordres terminés sur les projets et dépôts à l’origine du constat, commencés après la mise en service'],
   [/^give a finding and cite/, () => 'Décris ton constat et cite au plus dix ordres distincts'],
   [/^give a different, positive follow-up/, () => 'Indique le numéro de la PR de suivi, distincte de la PR initiale'],
   [/^a restart must follow/, () => 'La reprise doit suivre l’abandon dans le même projet et le même dépôt'],

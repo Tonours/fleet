@@ -68,7 +68,10 @@ export interface OutcomeRecord {
 }
 
 type Counts = { eligible: number; unknown: number; affected?: number | null; interval?: [number, number] | null };
+type Variation = { distinct: number; unknown: number };
+export type Provenance = Record<'rules' | 'recipe' | 'model' | 'effort', Variation>;
 export interface Sample {
+  provenance?: Provenance | null;
   orders: number;
   metrics: Partial<Record<Metric, Counts>>;
   recurring: { metric: Metric; affected: number; projects: string[] }[];
@@ -157,7 +160,7 @@ export interface Progress {
   rollback: boolean;
   horizon: number;
   guardrails: Metric[];
-  comparison: { trigger: number; from: number | null; before: Cohort; after: Cohort | null } | null;
+  comparison: { trigger: number; from: number | null; provenance?: Provenance | null; before: Cohort; after: Cohort | null } | null;
   report: Replay | null;
   reportIncluded: boolean;
 }
@@ -169,6 +172,12 @@ export function stageOf(progress: Progress) {
 }
 
 /** Use the board time so a disconnected screen doesn't invent a deadline. */
+/** Unknown includes an ended agent whose PR still needs the owner.
+ * The daemon returns its number only after matching the launch. */
+export function mayLinkWork(one?: Progress) {
+  return !one?.pruned && (one?.stage !== 'unknown' || !one.workKind || (one.workKind === 'thread' && one.pr != null));
+}
+
 export function awaitsReview(one?: Progress, now?: number) {
   if (!one) return false;
   if (one.stage === 'merged' || (one.stage === 'unknown' && one.canVerify)) return one.bound;
@@ -187,6 +196,27 @@ export function witnessName(one: Progress, id: string) {
 }
 
 export const number = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+
+const settings = [
+  ['rules', 'règles'], ['recipe', 'recette'], ['model', 'modèle demandé'], ['effort', 'effort demandé'],
+] as const;
+
+export function variations(origin?: Provenance | null) {
+  return settings.filter(([key]) => (origin?.[key]?.distinct ?? 0) > 1).map(([, name]) => name);
+}
+
+export function admissions(sample: Sample) {
+  if (!sample.provenance || !sample.orders) return '';
+  const counts = settings.flatMap(([key, name]) => {
+    const field = sample.provenance?.[key];
+    if (!field || (field.distinct <= 1 && field.unknown === 0)) return [];
+    const { distinct, unknown } = field;
+    if (!distinct) return [`${name} (aucune donnée)`];
+    const missing = unknown ? `, ${unknown} ordre${unknown > 1 ? 's' : ''} sans indication` : '';
+    return [`${name} (${distinct} valeur${distinct > 1 ? 's' : ''}${missing})`];
+  });
+  return counts.length ? `À l’admission · ${counts.join(' · ')}.` : '';
+}
 
 export function measure(metric: Metric, sample: Sample) {
   const count = sample.metrics[metric];

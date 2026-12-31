@@ -8,7 +8,7 @@ import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improve
 import { Problem, useAct } from './FactoryLine';
 import { Comparison, Experiment, Observations } from './FactoryMeasures';
 import { Decide, Follow } from './FactoryDecision';
-import { awaitsReview, stageOf } from './learning';
+import { awaitsReview, mayLinkWork, stageOf } from './learning';
 
 interface Props {
   scope: Scope;
@@ -177,7 +177,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
             {decided.map((one) => {
               const progress = one.learning;
               const legacy = progress?.stage === 'unknown' && !progress.workKind;
-              const work = progress?.pruned || (progress?.stage === 'unknown' && !legacy) ? null : one.work;
+              const work = mayLinkWork(progress) ? one.work : null;
               const go = work && progress?.workKind !== 'thread' ? opens(work) : undefined;
               const see = work && !go && progress?.workKind !== 'order' ? agent(work) : undefined;
               const became = progress ? `${stageOf(progress)} · ${one.target}`

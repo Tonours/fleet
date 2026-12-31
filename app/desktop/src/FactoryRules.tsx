@@ -31,7 +31,7 @@ export function RuleHistory({ health, now, guidance, remove, refuse, disabled }:
     <div className="grid min-w-0 gap-3 text-sm/5">
       {blocked.length > 0 && (
         <section aria-label="Propositions en attente de place">
-          <StatusLabel tone="warning">Ces propositions dépassent une limite ou entrent en conflit avec la ligne.</StatusLabel>
+          <StatusLabel tone="warning">{blocked.length === 1 ? 'Cette proposition dépasse une limite ou entre en conflit avec la ligne.' : 'Ces propositions dépassent une limite ou entrent en conflit avec la ligne.'}</StatusLabel>
           <ul className="m-0 mt-1 grid list-none gap-1 p-0">
             {blocked.map((one) => (
               <li key={one.id} className="grid min-w-0 justify-items-start gap-1 wrap-anywhere">

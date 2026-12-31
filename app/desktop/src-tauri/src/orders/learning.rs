@@ -198,8 +198,23 @@ struct Consumption {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct Variation {
+    distinct: u64,
+    unknown: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Provenance {
+    rules: Variation,
+    recipe: Variation,
+    model: Variation,
+    effort: Variation,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 struct Sample {
     orders: u64,
+    provenance: Option<Provenance>,
     metrics: BTreeMap<Metric, Counter>,
     recurring: Vec<Recurrence>,
     causes: BTreeMap<String, u64>,
@@ -246,6 +261,7 @@ struct Window {
 struct Comparison {
     trigger: u64,
     from: Option<i64>,
+    provenance: Option<Provenance>,
     before: Window,
     after: Option<Window>,
 }

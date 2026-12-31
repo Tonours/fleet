@@ -278,6 +278,7 @@ pub use fix_grants::FixGrant;
 mod dispatches;
 mod migrations;
 pub use dispatches::{DispatchRecord, DispatchState, NewDispatch, Receipt};
+pub(crate) use threads::DispatchLink;
 mod orders;
 pub(crate) use orders::OrderWindow;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};

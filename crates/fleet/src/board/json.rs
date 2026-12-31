@@ -513,6 +513,18 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
     if snapshot.desktop_quiet {
         board["desktopQuiet"] = json!(true);
     }
+    if !snapshot.lost_starts.is_empty() {
+        let starts = snapshot.lost_starts.iter().map(|start| {
+            json!({
+                "project": clean(&start.project),
+                "slug": clean(&start.slug),
+                "machine": clean(&start.machine),
+                "at": start.at,
+                "error": start.error.as_deref().map(clean),
+            })
+        });
+        board["lostStarts"] = starts.collect();
+    }
     Ok(board)
 }
 

@@ -1560,6 +1560,7 @@ pub fn render_topo(
 ) -> Result<Option<Vec<String>>, RenderError> {
     let Some(wanted) = filter else {
         let mut lines = render_board(snapshot, width_cols, home)?;
+        lines.extend(lost_starts(snapshot));
         lines.extend(trust_steps(&topics(snapshot).list));
         return Ok(Some(lines));
     };
@@ -1586,6 +1587,26 @@ pub fn render_topo(
     }
     lines.extend(trust_steps(&found));
     Ok(Some(lines))
+}
+
+/// The starts sent to another machine that have no confirmed thread, after a
+/// blank line. The owner needs the topic, never the machine.
+fn lost_starts(snapshot: &Snapshot) -> Vec<String> {
+    let starts: Vec<String> = snapshot
+        .lost_starts
+        .iter()
+        .map(|start| {
+            let name = clean(&format!("{}/{}", start.project, start.slug));
+            match &start.error {
+                Some(error) => format!("{name} never started, start it again: {}", clean(error)),
+                None => format!("{name}: its start is not confirmed yet"),
+            }
+        })
+        .collect();
+    if starts.is_empty() {
+        return starts;
+    }
+    std::iter::once(String::new()).chain(starts).collect()
 }
 
 /// The manual step of each trust need, after a blank line: no verb takes

@@ -25,8 +25,9 @@ use fleet::daemon::tasks::Slot;
 use fleet::json::sha256_hex;
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
-    NewAsk, NewThread, NewTick, PaneFields, ProposalDecision, ProposalStatus, Resolved, SessionEnd,
-    SessionOutcome, Storage, ThreadFields, ThreadResolution, ThreadState, TickOutcome,
+    NewAsk, NewDispatch, NewThread, NewTick, PaneFields, ProposalDecision, ProposalStatus,
+    Resolved, SessionEnd, SessionOutcome, Storage, ThreadFields, ThreadKind, ThreadResolution,
+    ThreadState, TickOutcome,
 };
 use fleet::tools::registry::{ToolRegistry, builtin_tools};
 use platform::wait_for;
@@ -490,6 +491,21 @@ fn removes_only_a_project_that_nothing_uses() {
         unit.remove(&Caller::Owner, "projects/p1.md"),
         r#"agents/alpha\.md: project: "p1" names no project"#,
     );
+    let away = NewDispatch {
+        id: "d1".into(),
+        project: "p2".into(),
+        slug: "away".into(),
+        kind: ThreadKind::Thread,
+        machine: "mini".into(),
+        ssh: "mini".into(),
+        fleet: "there".into(),
+    };
+    unit.storage.record_dispatch(&away).expect("dispatch");
+    throws(
+        unit.remove(&Caller::Owner, "projects/p2.md"),
+        "project p2 has live threads; resolve them first",
+    );
+    assert!(unit.storage.fail_dispatch("d1", "gone").expect("fail"));
     unit.storage
         .record_thread(&thread("t1", "p2", "login", "Fix the login."))
         .expect("thread");

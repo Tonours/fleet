@@ -275,6 +275,66 @@ fn snapshot_of(deps: &BoardDeps) -> Value {
     run(async { board_snapshot(deps).await }).expect("snapshot")
 }
 
+// it: shows for a day a start that no machine ran, and one unconfirmed after a minute, by its topic
+#[test]
+fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minute() {
+    let Seeded { storage, _dir, .. } = seeded();
+    let send = |id: &str, slug: &str| {
+        storage
+            .record_dispatch(&fleet::storage::db::NewDispatch {
+                id: id.into(),
+                project: "p1".into(),
+                slug: slug.into(),
+                kind: fleet::storage::db::ThreadKind::Discussion,
+                machine: "mini".into(),
+                ssh: "mini".into(),
+                fleet: "f1".into(),
+            })
+            .unwrap();
+    };
+    send("d1", "lost");
+    send("d2", "late");
+    storage.fail_dispatch("d1", "the fleet\nis paused").unwrap();
+    let fleet = fleet_dir();
+    let at = |later: i64| {
+        let mut board = deps(
+            &storage,
+            spec_of(&fleet),
+            Rc::new(|_| Box::pin(async { Ok(PaneStatus::Gone) })),
+        );
+        board.now = Some(Rc::new(move || fleet::time::now_ms() + later));
+        snapshot_of(&board)
+    };
+    let printed = |value: Value| {
+        let lines = fleet::board::render::topo_text(value, None, 120, None)
+            .unwrap()
+            .unwrap();
+        lines
+            .into_iter()
+            .filter(|line| line.starts_with("p1/"))
+            .collect::<Vec<_>>()
+    };
+    let lost = "p1/lost never started, start it again: the fleet is paused";
+    assert_eq!(printed(at(0)), [lost]);
+    let late = "p1/late: its start is not confirmed yet";
+    assert_eq!(printed(at(MINUTE)), [lost, late]);
+    assert_eq!(printed(at(25 * 60 * MINUTE)), [late]);
+    let json = board_json(&snap(&at(0)), None).unwrap();
+    assert_eq!(json["lostStarts"].as_array().unwrap().len(), 1);
+    assert_eq!(json["lostStarts"][0]["machine"], "mini");
+
+    storage
+        .dispatch_started("d2", "t8", ThreadState::Resolved, None)
+        .unwrap();
+    send("d3", "lost");
+    storage
+        .dispatch_started("d3", "t9", ThreadState::Working, None)
+        .unwrap();
+    assert_eq!(printed(at(0)), [""; 0], "started again since");
+    let quiet = board_json(&snap(&at(0)), None).unwrap();
+    assert_eq!(quiet.get("lostStarts"), None);
+}
+
 fn board_health(storage: &Storage) -> Value {
     storage.metrics(&iso(now()), &iso(now() + 1)).unwrap().0["health"]["board"].clone()
 }

@@ -136,7 +136,8 @@ pub const USAGE: &str = "usage: fleet <command>
   review <pr-url>
   react <slack-message> [--remove <emoji>]... [--add <emoji>]...
   hook
-options: [--compact | --pretty] (daemon commands; not watchdog or hook)";
+  machine serve
+options: [--compact | --pretty] (daemon commands; not watchdog, hook or machine)";
 
 /// The part of [`USAGE`] a usage error of `argv` prints: the lines of its
 /// command, so the cause stays on the screen: those its two first words can be

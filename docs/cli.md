@@ -76,6 +76,10 @@ Sessions run one plain `fleet` command per shell call, never chained, piped or w
 
 ## Hook
 
+### fleet machine serve
+
+Never run it by hand. Another Fleet of yours runs it over SSH to reach the daemon of this machine ([Several machines](configuration.md#several-machines)). It relays requests from its input to the daemon and the replies back.
+
 ### fleet hook
 
 Claude Code's PreToolUse hook. The daemon wires it through `--settings` into the Claude threads and the interlocutor's Claude exchange it starts. You never run it yourself.
@@ -743,7 +747,7 @@ fleet thread start <project> --slug <slug> (--task <text> | --task-file <path>)
   [--queue <name>] [--done <condition>]
 ```
 
-Starts a thread (or, with `--discussion`, a discussion) in its own worktree and pane. It prints `{ thread, outcome, session, dir, branch, base, profile }`, `outcome` being `started`, `blocked` (answer the harness dialog in the pane) or `paused`. See [Threads](threads.md#start-a-thread).
+Starts a thread (or, with `--discussion`, a discussion) in its own worktree and pane. It prints `{ thread, outcome, session, dir, branch, base, profile }`, `outcome` being `started`, `blocked` (answer the harness dialog in the pane), `paused`, or `pending` when another machine is still starting it. See [Threads](threads.md#start-a-thread).
 
 Options:
 

@@ -373,7 +373,7 @@ logind takes the hint only for a graphical session: `loginctl show-session auto 
 
 ## Several machines
 
-`[balancer]` lists the machines that can take thread starts from this daemon. Each one runs its own Fleet. It is off unless `enabled = true`, and this version only checks these keys: no thread starts on another machine yet.
+`[balancer]` lists the machines that can take thread starts from this daemon. Each one runs its own Fleet. It is off unless `enabled = true`. It works between Linux machines only: nothing leaves a Mac or goes to one, and the log says so.
 
 ```toml
 [balancer]
@@ -397,6 +397,16 @@ code = false
 | `ssh` | yes | Its host in your `~/.ssh/config`. |
 | `threads` | no | How many threads it runs at once, from 1 to 64. Defaults to half its CPU threads. |
 | `code` | no | Whether it takes threads with a repo. Defaults to `true` from 8 CPU threads. |
+
+Once on, `fleet thread start` picks the machine and you never name one:
+
+- Only your own plain starts can leave: a project, a slug, a task, and at most a repo, `--discussion`, a model, an effort or a harness. A start on a branch or a PR, with a ticket in its slug, in a queue or on the project's relay stays here, like every start by an agent.
+- The other machine needs the same project slug and, for a thread with a repo, a checkout of the same GitHub repository.
+- A discussion goes to the smallest machine with room. A thread with a repo goes to the least busy one. At equal rank it stays here.
+- A machine that is down, paused, full or short of memory or disk takes nothing, and the thread starts here.
+- When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#starts-on-another-machine).
+
+A thread on another machine cannot be steered or resolved from here yet: use `fleet` on that machine. Turning the balancer off places nothing more, and still follows the threads already sent.
 
 ## Automations
 

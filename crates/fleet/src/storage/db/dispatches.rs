@@ -261,6 +261,13 @@ impl Storage {
         })
     }
 
+    /// Whether a project has a live thread, here or on another machine.
+    pub fn has_live_work(&self, project: &str) -> Result<bool, StorageError> {
+        let elsewhere = self.open_dispatches()?;
+        Ok(elsewhere.iter().any(|dispatch| dispatch.project == project)
+            || self.live_threads(Some(project), 1)?.total > 0)
+    }
+
     /// The open dispatch that holds this slug for a thread on another machine.
     pub fn dispatch_on(&self, project: &str, slug: &str) -> Result<Option<String>, StorageError> {
         self.with("read dispatched slug", |conn| {

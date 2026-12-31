@@ -48,6 +48,7 @@ const groupsOf = (all: Space[]): Group[] => [
     [
       [['←', '→'], 'Colonne précédente, suivante'],
       [['↑', '↓'], 'Sujet précédent, suivant'],
+      [['L'], 'Marquer lu un fichier d’une PR, puis aller au suivant'],
       [['Échap'], 'Fermer la dernière page ouverte'],
     ],
   ],

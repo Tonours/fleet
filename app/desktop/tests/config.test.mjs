@@ -81,7 +81,10 @@ test('G2 · texts and signs read on every ground they can meet', () => {
       [['muted-foreground'], [...calm, 'chip'], 4.5],
       [['attention'], [...calm, 'surface-strong'], 3],
       [['input'], ['background', 'surface-subtle', 'secondary'], 3],
-      [['ring'], [...calm, 'surface-strong'], 3],
+      [['ring'], [...calm, 'surface-strong', 'added', 'removed'], 3],
+      // The rows of the files of a change, then its lines.
+      [['foreground', 'muted-foreground', 'success', 'destructive'], ['band', 'added', 'removed'], 4.5],
+      [['code-number', 'code-word', 'code-text', 'code-type'], ['background', 'added', 'removed'], 4.5],
     ])
       for (const name of names)
         for (const ground of grounds) {

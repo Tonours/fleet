@@ -589,7 +589,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           aria-label={'Message direct à ' + name}
           aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"
-          className="min-h-8 min-w-0 flex-1 p-1 phone:min-h-11 phone:py-2.5"
+          className="min-h-8 min-w-0 flex-1 [--under:0.25rem] phone:min-h-11 phone:[--under:0.625rem]"
           rows={1}
           value={written}
           readOnly={still}

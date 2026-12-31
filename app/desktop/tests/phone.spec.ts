@@ -1,9 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { beside, day, morning } from './beside';
+import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, here, hide, invitation, journal, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
 import { heard, pocket, small } from './phone';
+import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -414,6 +415,39 @@ test.describe('a phone', () => {
       await hide(page, true);
       await hide(page, false);
       await expect.poll(lost.calls).toBeGreaterThan(cut);
+    });
+
+  for (const [held, viewport] of [['upright', small.viewport], ['sideways', { width: 780, height: 360 }]] as const)
+    test(`held ${held}, the lines of a change slide under the finger and the page stays`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      const pull = pulls();
+      pull.first.files[0] = changed('src/rates.ts', { patch: '@@ -1,2 +1,2 @@\n const day = today();\n-old\n+' + 'new '.repeat(60) });
+      await day(page, pull);
+      await find(page, 'Iris');
+      await expect(name(page)).toHaveText('Iris');
+      const lines = beside(page).getByRole('group', { name: 'Changements de src/rates.ts' });
+      await beside(page).locator('summary', { hasText: 'rates.ts' }).tap();
+      await lines.scrollIntoViewIfNeeded();
+      await expect(lines, 'they fade where they go on').toHaveAttribute('data-after');
+      const number = lines.locator('[data-part=number]').last();
+      const { x, y } = (await number.boundingBox())!;
+      const finger = await page.context().newCDPSession(page);
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', left?: number) =>
+        finger.send('Input.dispatchTouchEvent', { type, touchPoints: left ? [{ x: left, y: y + 10 }] : [] });
+      await touch('touchStart', 300);
+      for (const left of [280, 240, 200, 160]) await touch('touchMove', left);
+      await touch('touchEnd');
+      const slid = () => lines.evaluate((el) => el.scrollLeft);
+      await expect.poll(slid).toBeGreaterThan(80);
+      const now = (await number.boundingBox())!;
+      expect([now.x, now.y], 'its number stays').toEqual([x, y]);
+      const wide = await page.evaluate(() =>
+        [...document.querySelectorAll('html, body, body *')].filter((el) => !el.closest('pre') && el.scrollLeft).map((el) => el.outerHTML.slice(0, 80)),
+      );
+      expect(wide, 'nothing else slides').toEqual([]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width);
+      await lines.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+      await expect(lines, 'their end is there').not.toHaveAttribute('data-after');
     });
 
   test('back on its network, a phone reads again without waiting for a lost answer', { tag: '@flow' }, async ({ page }) => {

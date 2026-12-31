@@ -1411,7 +1411,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       e.preventDefault();
       e.stopPropagation();
     };
-    const scrollers = [main.current, daySlot];
+    const scrollers = [main.current, daySlot, document.getElementById('side-pane')];
     for (const scroller of scrollers) scroller?.addEventListener('keydown', show, true);
     return () => {
       for (const scroller of scrollers) scroller?.removeEventListener('keydown', show, true);

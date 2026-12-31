@@ -528,6 +528,54 @@ export async function secondClick(page: Page, button: Locator) {
 export const caretAt = (field: Locator, at: number) =>
   field.evaluate((el: HTMLTextAreaElement, at) => el.setSelectionRange(at, at), at);
 
+/** How many of its lines a text shows. */
+export const lines = (field: Locator) =>
+  field.evaluate((el) => {
+    const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(el);
+    return Math.round((10 * (el.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom))) / parseFloat(lineHeight)) / 10;
+  });
+
+/** What shows of each line of a text, 1 when nothing of it fades, what shows over them and under them, and how high its thread is. */
+export async function ink(page: Page, field: Locator) {
+  const margins = await field.evaluate((el) => {
+    const { paddingTop, paddingBottom, lineHeight } = getComputedStyle(el);
+    return [paddingTop, paddingBottom, lineHeight].map(parseFloat);
+  });
+  const paper = await page.context().newPage();
+  const draw = async () =>
+    paper.evaluate(
+      async ([image, [top, bottom, high]]) => {
+        const picture = new Image();
+        picture.src = 'data:image/png;base64,' + image;
+        await picture.decode();
+        const { width, height } = picture;
+        const canvas = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')!;
+        canvas.drawImage(picture, 0, 0);
+        const [ground] = canvas.getImageData(width - 20, height / 2, 1, 1).data;
+        const dark = (from: number, to: number, left = 8, right = width - 20) => {
+          if (to - from < 1) return 0;
+          const { data } = canvas.getImageData(left, Math.round(from), right - left, Math.round(to - from));
+          return data.reduce((sum, value, i) => sum + (i % 4 ? 0 : Math.abs(value - ground)), 0);
+        };
+        const lines = Array.from({ length: Math.round((height - top - bottom) / high) }, (_, i) => dark(top + i * high, top + (i + 1) * high));
+        /** Between the corners of its ring. */
+        const thread = Array.from({ length: height - 16 }, (_, i) => dark(i + 8, i + 9, width - 8, width)).filter(Boolean).length;
+        return { over: dark(2, top), lines, under: dark(height - bottom, height - 2), thread };
+      },
+      [(await field.screenshot({ caret: 'hide' })).toString('base64'), margins] as const,
+    );
+  const seen = await draw();
+  /** The same letters in the same place: a system draws them in another way once something fades. */
+  await field.evaluate((el) => el.style.setProperty('--fade', '0px'));
+  const { lines } = await draw();
+  await field.evaluate((el) => el.style.removeProperty('--fade'));
+  await paper.close();
+  return { over: seen.over / lines[0], lines: seen.lines.map((one, i) => one / lines[i]), under: seen.under / lines[0], thread: seen.thread };
+}
+
+/** Chromium tells of a font each time that a window is resized, which measures every field again. Not on this page. */
+export const deaf = (page: Page) => page.addInitScript(() => (document.fonts.addEventListener = () => {}));
+
 /** Every request sent to the private daemon methods, in order. */
 export function journal(chat: ReturnType<typeof dialogue>) {
   const calls: Parameters<typeof chat.handle>[0][] = [];

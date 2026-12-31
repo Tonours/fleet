@@ -228,7 +228,8 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
         <span className="sr-only">Demande</span>
         <Field
           ref={field}
-          className="request"
+          box="request"
+          className="block w-full pr-2 [--over:0px] [--under:0px]"
           rows={2}
           required
           readOnly={busy}
@@ -248,7 +249,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
               <span>
                 {expectationNames[kind]} <span className={`ml-1 ${quiet}`}>facultatif</span>
               </span>
-              <Textarea rows={1} readOnly={busy} excess={extra[kind]} value={form[kind] ?? ''} placeholder={hint} onChange={(e) => change({ [kind]: e.currentTarget.value })} />
+              <Textarea className="[--rows:8]" rows={1} readOnly={busy} excess={extra[kind]} value={form[kind] ?? ''} placeholder={hint} onChange={(e) => change({ [kind]: e.currentTarget.value })} />
             </label>
           ))}
           <p className="col-span-full -mt-1 mb-0">La relecture dira si ces deux phrases tiennent. Elles sont fixées au lancement.</p>

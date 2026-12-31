@@ -302,6 +302,18 @@
     [data-part=opening] > :not([data-part=head]) { visibility: hidden }
   }
 }
+/* A message on a phone held sideways, including the time it travels over the keyboard. */
+@utility one-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
+  > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
+  /* With less than that for its words, they take a row of their own. */
+  > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
+  > small { padding-bottom: 0.25rem }
+  > textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
+}
 /* What sends a form, once it stays over the keyboard. */
 @utility pinned {
   position: sticky;
@@ -608,10 +620,13 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
+  /* What the keyboard of a phone pushes up goes under what stands over its page (`softKeyboard.ts`). */
+  [data-clips] { overflow: clip }
+  [data-clips] > #main-pane { z-index: 1 }
   /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
      coming as one goes down, it would push the field. */
   @media (height < 30rem) {
-    main:has([data-part=priority]) .foot:not(:focus-within) > .foot-line {
+    main:has([data-part=priority]) .foot:not(:focus-within, [data-writes]) > .foot-line {
       min-height: 1.75rem;
       @media (pointer: coarse) { min-height: 3.25rem }
     }
@@ -799,7 +814,7 @@
     /* The owner hid the second column: the first one takes its room, and what it holds stands in the middle. */
     [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
       grid-template-columns: minmax(0, 1fr);
-      > :first-child { --inset: max(var(--column), calc((100vw - var(--alone)) / 2)) }
+      > #main-pane { --inset: max(var(--column), calc((100vw - var(--alone)) / 2)) }
     }
     [data-part=split] > #list-pane { border-left: 1px solid var(--border) }
     #side-pane > aside { grid-area: 1 / 2; border-left: 1px solid var(--border) }
@@ -815,7 +830,7 @@
     [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
       --both: clamp(var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
       grid-template-columns: var(--both) 0 minmax(0, 1fr);
-      > :first-child { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
+      > #main-pane { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
     }
     [data-part=split][data-columns] > #list-pane { display: block; grid-area: 1 / 3 }
     #side-pane > aside[data-list] { grid-area: 1 / 3; --background: var(--surface-subtle); --accent: var(--rail) }
@@ -823,7 +838,7 @@
   }
   @media (width < 75rem) {
     /* It leaves what it covers out of the tab order and shortcuts, once it has read its opener there. */
-    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child { visibility: hidden }
+    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > #main-pane { visibility: hidden }
     #side-pane > aside > [data-part=head] {
       gap: 0.5rem;
       min-height: 3rem;
@@ -837,13 +852,13 @@
   [data-part=split]:has([data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
   [data-part=split]:has([data-part=workspace][data-factory]) [data-part=priority] { display: none }
   @media (width < 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]) > :first-child { display: none }
+    [data-part=split]:has([data-part=workspace][data-factory]) > #main-pane { display: none }
   }
-  [data-part=split]:has([data-part=workspace][data-sheet]) > :first-child { display: none }
+  [data-part=split]:has([data-part=workspace][data-sheet]) > #main-pane { display: none }
   @media (min-width: 75rem) {
     [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
-      > :first-child { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
+      > #main-pane { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
     }
   }
   /* The day: what waits on the left, the conversation on the right. In one column only its field is left, under the day. */
@@ -1200,9 +1215,13 @@
     > i:nth-child(3n + 2) { width: 80% }
     > i:nth-child(3n) { width: 35%; margin-bottom: 0.75rem }
   }
-  /* A machine has the page of the day: how it is, then its works and its readings, under a line. */
+  /* A machine has the page of the day: how it is, then its works, its lists and its readings, each under a line. */
   [data-part=machine] {
-    [data-part=works] { margin-top: 1rem; border-top: 1px solid var(--border) }
+    [data-part=works] {
+      margin-top: 1rem;
+      border-top: 1px solid var(--border);
+      > [data-part=lists] > section:first-child, > [data-part=lists] + section { border-top: 1px solid var(--border) }
+    }
     [data-part=ghost] { margin-top: 0.625rem }
     /* How long one waits ends its line, and must not read as the start of the next column. */
     [data-group=going] ul { column-gap: 2.5rem }
@@ -1432,7 +1451,6 @@
     .order-row:not(.order-heads) &::before { content: ""; position: absolute; inset: 50% 10% auto; height: 1px; background: var(--trace) }
   }
   .order-optional { grid-area: 2 / 1 / auto / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .order-optional + .order-optional { grid-row: 3 }
   .order-row:has(> .order-optional) { row-gap: 0.25rem; padding-block: 0.625rem }
   /* Without room for both, the time goes under the state, which stays whole. */
   .order-doing {
@@ -1457,6 +1475,7 @@
     .order-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.375rem 1rem; padding-block: 0.625rem }
     .order-row:has(> .order-marks) { grid-template-columns: 11rem minmax(0, 1fr) }
     .order-pick { grid-column: 1 / -1 }
+    .order-optional { white-space: normal; text-wrap: pretty }
     .order-marks + .order-doing { justify-content: flex-end; text-align: right }
     [data-outage] {
       display: flex;
@@ -1798,7 +1817,12 @@
 
   [data-part=act] {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.5rem;
+    > * { grid-column: 1 / -1 }
+    > h2 { grid-column: 1 }
+    /* The act that closes the tab of a merged work, at the right of its title, or over the way on when the foot is folded. */
+    > [data-part=drop] { grid-area: 1 / 2; margin-right: -0.5rem }
     &:not(:first-child) { margin-top: 1rem }
     > h2 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em; text-wrap: balance; > svg { width: 1.125rem; height: 1.125rem } }
     > h2 > button {
@@ -1817,6 +1841,18 @@
       &:focus-visible { outline-offset: -2px }
       > span { min-width: 0 }
       > svg:last-child { flex: none; color: var(--muted-foreground) }
+      /* What nothing proves, in the place of the title. */
+      > [data-part=short] {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        font-size: 0.78125rem;
+        line-height: 1.125rem;
+        font-weight: 400;
+        text-wrap: wrap;
+        color: var(--say);
+      }
     }
     [data-part=points] {
       display: grid;
@@ -1828,7 +1864,6 @@
       p { font: inherit; text-wrap: pretty }
       &:empty { display: none }
       &[data-brief] > p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: wrap }
-      [data-variant=link] { text-decoration-color: var(--under) }
       @variant under { padding-inline: 0.25rem }
     }
     /* Where the page is small its words scroll over the act, which stays whole. */
@@ -1837,6 +1872,7 @@
       flex-direction: column;
       max-height: calc(100cqh - 2rem);
       > * { flex: none }
+      > [data-part=drop] { align-self: center; margin-right: 0 }
       > [data-part=points] {
         flex: 0 1 auto;
         grid-auto-rows: max-content;
@@ -1852,7 +1888,9 @@
     }
     [data-part=does] {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 0.5rem;
+      container: does / inline-size;
       &[data-writes] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }
     }
   }
@@ -1895,6 +1933,11 @@
   /* What its act waits for stands over it: the act stays where it was pressed. */
   [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
   [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
+  /* An act stays on one line. Without the room for it, that it leads to GitHub is heard, and its arrow shows it. */
+  [data-part=does] [data-part=where] {
+    @container does (width < 17rem) { @apply sr-only }
+    [data-writes] & { @container does (width < 20.5rem) { @apply sr-only } }
+  }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-writes] > &:first-child { width: 3rem } }
   /* Without a connection nothing says that an order still goes on. */
   [data-part=sheet][data-offline] {
@@ -2068,8 +2111,8 @@
     }
     /* The field stays over the keyboard while the owner writes there, and so does what sends a form. Each field of the
        form comes into view over it, and so does its answer. */
-    .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
-    :is(form, section):focus-within > [data-part=sends] { @apply pinned }
+    .foot:is(:focus-within, [data-writes]) { position: sticky; bottom: 0; z-index: 10 }
+    :is(form, section):is(:focus-within, [data-writes]) > [data-part=sends] { @apply pinned }
     :is(form, section):has(> [data-part=sends]) :is(input, select, textarea, [role=alert]) {
       scroll-margin-block: 0.5rem 4.25rem;
       @variant thin { scroll-margin-block: 0.25rem 3.5rem }
@@ -2078,46 +2121,42 @@
     @variant half {
       textarea { --room: 35dvh }
       /* Who answers a question has its act right under it. The message to Fleet leaves them its room. */
-      main:has([data-part=ask-decision]:focus-within textarea) {
+      main:has([data-part=ask-decision]:is(:focus-within, [data-writes]) textarea) {
         --foot: 0px;
         .foot { position: relative }
       }
     }
     /* The day then takes the place of that message, which a screen reader still reads. */
     @media (width < 40rem) and (height < 40rem), (height < 20rem) {
-      [data-part=split]:has(#day-pane [data-part=ask-decision]:focus-within textarea) {
+      [data-part=split]:has(#day-pane [data-part=ask-decision]:is(:focus-within, [data-writes]) textarea) {
         > #day-pane { grid-area: 1 / 1 / -1 / -1 }
         > #main-pane { clip-path: inset(50%) }
       }
     }
     @media (height < 30rem) { textarea { --room: 7rem } }
+    /* The old row keeps its room in the page until the inset arrives. */
+    .foot[data-compact] {
+      :is(form, div).composer-box { @apply one-row; margin-bottom: var(--fold) }
+      [data-part=profile-picker][data-usual] { @apply sr-only }
+      > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { visibility: hidden }
+    }
     @variant thin {
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
       textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
-      .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea, input:is(:focus, [data-writes])) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
-      .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
-      :is(form, div).composer-box {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: end;
-        > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
-        > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
-        /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
-        > small { padding-bottom: 0.25rem }
-      }
+      .foot:has(textarea:is(:focus, [data-writes])) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
+      :is(form, div).composer-box { @apply one-row }
       /* The usual model leaves them its room, unless a key goes to it. */
-      .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
+      .foot:is(:focus-within, [data-writes]):not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
       /* What is said over the button of an answer leaves it its room too, except how far the text is from its limit. */
-      [data-part=ask-decision]:focus-within:has(textarea) > .acts {
+      [data-part=ask-decision]:is(:focus-within, [data-writes]):has(textarea) > .acts {
         > :not(:first-child, :focus-within, :has([data-part=limit])), [data-part=limit] ~ * { @apply sr-only }
       }
     }

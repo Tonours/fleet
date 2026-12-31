@@ -13,7 +13,8 @@ import { Improvements } from './FactoryImproving';
 import { LineEditor } from './FactoryLine';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Studied } from './FactoryStudy';
-import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type Step, type StepPhase } from './flow';
+import { asks, briefly, detailed, flowOf, leftOf, markSays, optionalOf, stateOf, type Step, type StepPhase } from './flow';
+import type { Onward } from './Margin';
 import { NewWork, useLaunch } from './NewWork';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet } from './Sheet';
@@ -56,6 +57,8 @@ interface Props {
   started: (id: string, name: string, left: boolean) => void;
   /** The owner leaves the order that shows for the others. */
   chose: () => void;
+  /** Where they go from the one that shows, once it is merged. */
+  onward: Onward;
   /** The page of an order shows. */
   arrived: (page: HTMLElement) => void;
   /** Whether the page of a new order shows. */
@@ -66,8 +69,8 @@ interface Props {
   missing?: { name: string; page: ReactNode };
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
-  /** The sheet of an order takes the whole window, or gives it back. */
-  alone: (alone: boolean) => void;
+  /** The one that has just started is read: its sheet takes the whole window. */
+  begins: (id: string) => void;
   /** Fleet has what the owner wrote to an agent. */
   onSent: () => void;
 }
@@ -100,7 +103,7 @@ function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, loses, missing, talk, alone, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, loses, missing, talk, begins, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -164,9 +167,13 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   }, [gone]);
   const listing = its ?? (older ? read?.order : undefined);
   const row = listing && detailed(listing, read?.order);
+  /** The hour of its line, once the reading that gives it is not the last one. */
+  const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
-  useLayoutEffect(() => alone(whole), [whole]);
+  useLayoutEffect(() => {
+    if (whole && came?.starts && on) begins(on);
+  }, [whole, came, on, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));
@@ -340,24 +347,23 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           {/* One array for both: an order that goes from one part to the other keeps the focus on its name. */}
           {[...lines.map((one) => {
             const flow = flowOf(one);
-            const { word, mark } = stateOf(one, byOf(one));
+            const { word, mark, act } = stateOf(one, byOf(one));
             const mine = one.who === 'owner';
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
-            const optional = optionalOf(one);
-            const left = remarksLeft(one);
+            const left = leftOf(one);
+            const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
               <li key={one.id} data-order={one.id} className="order-row">
                 {named(one, flow.steps[Math.min(flow.at, 4)])}
-                {optional && (
-                  <StatusLabel tone={optional.tone} className={cn('order-optional', !optional.tone && 'text-muted-foreground')}>
-                    {optional.words}
+                {note && (
+                  <StatusLabel tone={note.tone} className={cn('order-optional', !note.tone && 'text-muted-foreground')}>
+                    {note.words}
                   </StatusLabel>
                 )}
-                {left && <span className="order-optional text-muted-foreground">{left}</span>}
                 <Marks flow={flow} ask={asks(one)} />
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
-                  {mine && one.phase === 'ready' && one.pr ? (
+                  {act === 'Fusionner' && one.pr ? (
                     <PullButton pr={one.pr} merge short />
                   ) : reach ? (
                     <Button variant="outline" className="py-0.25" onClick={reach}>
@@ -547,12 +553,14 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               now={now}
               skew={skew}
               offline={offline}
+              late={late}
               shown={shown}
               recalled={recalled}
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}
               up={back}
+              onward={onward}
               aim={came}
               arrived={arrived}
               talk={talk}

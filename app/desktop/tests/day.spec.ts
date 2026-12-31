@@ -212,7 +212,7 @@ test('Without a question, the longest wait stands at the top with what its owner
   await expect(chosen(page)).toHaveText(/Corriger la redirection/);
   await page.keyboard.press('0');
   await lead(page).getByRole('button', { name: 'Lire et fusionner' }).click();
-  await expect(act(page)).toContainText('Il ne manque que ta fusion.');
+  await expect(act(page).getByRole('heading')).toHaveText('Prêt à fusionner');
 });
 
 test('An outage comes before all, and holds the works that start again by themselves', { tag: '@flow' }, async ({ page }) => {
@@ -1022,7 +1022,8 @@ test('The rows that a hand unfolds keep their height under it', { tag: '@flow' }
   await expect(work(page, 'Travail 6')).toBeFocused();
   await drawn(page);
   const places = await heights(pane(page));
-  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts'] }) });
+  const optional = { failed: ['compare', 'visuel'], more: 0, running: true, whole: true };
+  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts', '.github/workflows/ci.yml (CI)'], optional }) });
   const says = work(page, 'Travail 6').locator('[data-part=says]');
   await expect(says).toContainText('12 remarques à lire.');
   expect(await heights(pane(page))).toEqual(places);
@@ -1548,6 +1549,35 @@ test.describe('on a phone', () => {
     await hand.lost();
     await hand.down(await within(row));
     await page.clock.runFor(440);
+    await hand.up();
+    await page.clock.resume();
+    await expect(chosen(page)).toHaveText(/Importer les contacts/);
+    await expect(menu(page)).toHaveCount(0);
+  });
+
+  test('A window that was busy hears that a finger has left before it opens a menu', { tag: '@flow' }, async ({ page }) => {
+    const { hand } = await touched(page);
+    await page.clock.pauseAt(now + minute);
+    const row = work(page, 'Importer les contacts');
+    // Nothing ran for a second: the time of the finger is over before the window hears that it has left.
+    await hand.down(await within(row));
+    await page.clock.fastForward(1_000);
+    await hand.lost();
+    await page.clock.runFor(5_000);
+    await expect(menu(page)).toHaveCount(0);
+    // This one is still there.
+    await hand.down(await within(row));
+    await page.clock.fastForward(1_000);
+    await page.clock.runFor(100);
+    await expect(menu(page)).toHaveAccessibleName('Importer les contacts');
+    await hand.up();
+    await page.clock.resume();
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    // And this one was a tap, that the window hears of just after the time of a finger that stays.
+    await page.clock.pauseAt(now + 5 * minute);
+    await hand.down(await within(row));
+    await page.clock.fastForward(480);
     await hand.up();
     await page.clock.resume();
     await expect(chosen(page)).toHaveText(/Importer les contacts/);

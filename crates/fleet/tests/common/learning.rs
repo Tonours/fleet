@@ -602,6 +602,58 @@ fn open_pilot_plans_are_not_failed_orders_with_unknown_causes() {
 }
 
 #[test]
+fn a_rerun_with_an_incomplete_result_withholds_a_pass_but_keeps_an_observed_failure() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let pass = handed_over(&json!([{"name":"lint","state":"passed"}]), &json!([]));
+        let pending = handed_over(&json!([{"name":"lint","state":"running"}]), &json!([]));
+        let mut unruled = pass[1].clone();
+        unruled.1["pull"]["unruled"] = json!({"head":0,"since":0,"waits":false});
+        for (slug, mut facts, latest) in [
+            ("rerun", pass.clone(), pending[1].clone()),
+            ("optional", pass.clone(), unruled),
+            ("failed", failed("lint"), pending[1].clone()),
+            ("recovered", failed("lint"), pass[1].clone()),
+            ("finished", pending.clone(), pass[1].clone()),
+        ] {
+            facts.push(latest);
+            closed(&made.env, &made.repo, slug, None, &facts);
+        }
+        let result = made.call(json!({})).await.unwrap();
+        let check = &result["diagnostics"]["metrics"]["check"];
+        assert_eq!(check["unknown"], 2);
+        assert_eq!(check["eligible"], 3);
+        assert_eq!(check["affected"], 2);
+    });
+}
+
+#[test]
+fn a_partially_unread_diff_keeps_known_test_losses_without_proving_a_clean_change() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let unread = "marks not looked for: its diff cannot be read";
+        for (slug, marks) in [
+            ("loss", json!(["a.test.ts (deleted)", unread])),
+            ("uncertain", json!(["checks.yml (CI)", unread])),
+            ("clean", json!(["checks.yml (CI)"])),
+        ] {
+            closed(
+                &made.env,
+                &made.repo,
+                slug,
+                None,
+                &handed_over(&json!([]), &marks),
+            );
+        }
+        let result = made.call(json!({})).await.unwrap();
+        let tests = &result["diagnostics"]["metrics"]["tests"];
+        assert_eq!(tests["affected"], 1);
+        assert_eq!(tests["unknown"], 1);
+        assert_eq!(tests["eligible"], 2);
+    });
+}
+
+#[test]
 fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_only() {
     run(async {
         let made = Studied::new(0, true, None);
@@ -1398,6 +1450,71 @@ fn a_legacy_truncated_quote_keeps_the_older_readers_final_ellipsis() {
         // The script itself also reported one refusal.
         assert_eq!(reply["last"]["refused"], 3);
         assert_eq!(reply["improvements"][0]["slug"], "old");
+    });
+}
+
+#[test]
+fn rule_health_needs_the_latest_measurement_on_every_submitted_head() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for slug in ["first", "second"] {
+            closed(&made.env, &made.repo, slug, None, &failed("lint"));
+        }
+        let line = line_of(&made.orders);
+        let active = json!({"guidance": [line["lessons"][0]["add"]["guidance"]]});
+        set_line(&made.orders, &line["revision"], &active).unwrap();
+        let rule = || line_of(&made.orders)["health"]["rules"][0].clone();
+        let passed = handed_over(&json!([{"name":"lint","state":"passed"}]), &json!([]));
+        let running = handed_over(&json!([{"name":"lint","state":"running"}]), &json!([]));
+        let mut multiple = passed.clone();
+        multiple.push(("submit", json!({"head":"def","change":"d"})));
+        let mut latest = running[1].clone();
+        latest.1["pull"]["head"] = json!("def");
+        multiple.push(latest.clone());
+        let mut rerun = passed.clone();
+        rerun.push(running[1].clone());
+        for n in 0..10 {
+            let facts = if n % 2 == 0 { &multiple } else { &rerun };
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("partial{n}"),
+                Some(&active),
+                facts,
+            );
+        }
+        assert_eq!(rule()["exposures"], 10);
+        assert_eq!(rule()["eligible"], 0);
+        assert!(rule()["suggestion"].is_null());
+        latest.1["pull"]["checks"][0]["state"] = json!("passed");
+        multiple.push(latest);
+        closed(&made.env, &made.repo, "finished", Some(&active), &multiple);
+        assert_eq!(rule()["eligible"], 1);
+        for (slug, other, expected) in [("unrelated", "build", 2), ("same-name", "lint", 2)] {
+            let checks = json!([
+                {"name":"lint", "state":"passed", "app":1},
+                {"name":other, "state":"running", "app":2},
+            ]);
+            closed(
+                &made.env,
+                &made.repo,
+                slug,
+                Some(&active),
+                &handed_over(&checks, &json!([])),
+            );
+            assert_eq!(rule()["eligible"], expected, "{slug}");
+        }
+        let mut failed_then_pending = failed("lint");
+        failed_then_pending.push(running[1].clone());
+        closed(
+            &made.env,
+            &made.repo,
+            "known",
+            Some(&active),
+            &failed_then_pending,
+        );
+        assert_eq!(rule()["eligible"], 3);
+        assert_eq!(rule()["recurrences"], 1);
     });
 }
 

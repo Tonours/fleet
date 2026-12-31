@@ -1,7 +1,7 @@
 //! A failure is counted once per order. A zero needs evidence too.
 
+use super::handovers::handovers;
 use super::learning::Metric;
-use super::look::{CI, CheckState, Pull, UNREAD_MARKS};
 use super::{Orders, expected, last, review};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
@@ -80,43 +80,6 @@ impl Reading {
         if applicable {
             self.measures.insert(metric, u64::from(failed));
         }
-    }
-
-    fn handovers(&mut self, facts: &[OrderFact]) {
-        let submitted: BTreeSet<_> = facts
-            .iter()
-            .filter(|f| f.kind == "submit")
-            .filter_map(|f| f.body["head"].as_str())
-            .collect();
-        let mut checked = BTreeSet::new();
-        let mut read = BTreeSet::new();
-        let mut failed = false;
-        let mut weakened = false;
-        for fact in facts.iter().filter(|f| f.kind == "pull") {
-            let Ok(pull) = serde_json::from_value::<Pull>(fact.body["pull"].clone()) else {
-                continue;
-            };
-            if !submitted.contains(pull.head.as_str()) {
-                continue;
-            }
-            if pull.unruled.is_some() {
-                self.unruled = true;
-            } else {
-                failed |= pull.checks.iter().any(|c| c.state == CheckState::Failed);
-                if !pull.checks.is_empty()
-                    && pull.checks.iter().all(|c| c.state == CheckState::Passed)
-                {
-                    checked.insert(pull.head.clone());
-                }
-            }
-            if pull.weakened.iter().all(|m| m != UNREAD_MARKS) {
-                read.insert(pull.head);
-                weakened |= pull.weakened.iter().any(|m| !m.ends_with(CI));
-            }
-        }
-        let complete = |seen: usize| !submitted.is_empty() && seen == submitted.len();
-        self.signal(Metric::Check, failed || complete(checked.len()), failed);
-        self.signal(Metric::Tests, weakened || complete(read.len()), weakened);
     }
 
     fn reviewed(&mut self, facts: &[OrderFact]) {
@@ -207,7 +170,13 @@ impl Reading {
                 .count(),
             ..Reading::default()
         };
-        read.handovers(facts);
+        let versions = handovers(facts);
+        read.unruled = versions.unruled;
+        let failed = !versions.failed.is_empty();
+        read.signal(Metric::Check, failed || versions.checks_complete, failed);
+        if let Some(weakened) = versions.weakened {
+            read.measures.insert(Metric::Tests, u64::from(weakened));
+        }
         read.reviewed(facts);
         if let Some(cost) = last(facts, "cost") {
             if cost.body["whole"] == true

@@ -1,7 +1,7 @@
 //! What the last orders of a project say of its line. Fleet counts what came
 //! back and names one thing to add for it. Its owner adds it, or not (ADR 0057).
 
-use super::look::{CI, CheckState, Pull, UNREAD_MARKS};
+use super::handovers::handovers;
 use super::workflow::{Step, Workflow, added};
 use super::{Orders, WAKES};
 use crate::daemon::socket::CallResult;
@@ -9,7 +9,7 @@ use crate::storage::db::{Order, OrderFact};
 use crate::time::parse_ms;
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -178,36 +178,23 @@ impl Answer {
 fn troubles(facts: &[OrderFact]) -> Evidence {
     let mut measured = BTreeSet::new();
     let of = |kind: &'static str| facts.iter().filter(move |fact| fact.kind == kind);
-    let handed: HashSet<&str> = of("submit")
-        .filter_map(|fact| fact.body["head"].as_str())
-        .collect();
+    let versions = handovers(facts);
     let mut found = BTreeSet::new();
-    let pulls = of("pull")
-        .filter_map(|fact| serde_json::from_value::<Pull>(fact.body["pull"].clone()).ok());
-    for pull in pulls.filter(|pull| handed.contains(pull.head.as_str())) {
-        // The owner chose the name of a check their base requires, and of no other.
-        let ruled = pull.unruled.is_none();
-        if ruled {
-            for check in &pull.checks {
-                if matches!(check.state, CheckState::Passed | CheckState::Failed) {
-                    measured.insert(Trouble::Check(check.name.clone()));
-                }
-            }
+    measured.extend(versions.passed.into_iter().map(Trouble::Check));
+    // A name that could end the quotes around it stays out of a proposal.
+    for name in versions.failed {
+        if name.chars().all(|c| c != '`' && !c.is_control()) {
+            found.insert(Trouble::Check(name));
         }
-        if pull.weakened.iter().all(|test| test != UNREAD_MARKS) {
-            measured.insert(Trouble::Tests);
-        }
-        let failed = pull.checks.into_iter().filter(|_| ruled);
-        // A name that could end the quotes around it stays out of a proposal.
-        let failed = failed.filter(|check| {
-            let plain = |c: char| c != '`' && !c.is_control();
-            check.state == CheckState::Failed && check.name.chars().all(plain)
-        });
-        found.extend(failed.map(|check| Trouble::Check(check.name)));
-        let test = |what: &String| what != UNREAD_MARKS && !what.ends_with(CI);
-        if pull.weakened.iter().any(test) {
+    }
+    match versions.weakened {
+        Some(true) => {
             found.insert(Trouble::Tests);
         }
+        Some(false) => {
+            measured.insert(Trouble::Tests);
+        }
+        None => {}
     }
     if of("wake").next().is_some() {
         measured.insert(Trouble::Stall);

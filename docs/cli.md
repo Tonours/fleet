@@ -456,6 +456,13 @@ None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may
 | The Threat review found something `high` | 2 orders | `threatAlways` |
 | The agent was woken until the order was held | 2 orders | One wake less |
 
+For a rule about a named check, Fleet counts a pass only when the latest
+reading of every submitted commit shows that check passing. If several
+GitHub Apps supply it, all must pass. An unrelated pending check leaves
+that rule measurable, though the overall result is still unknown.
+A recorded failure still counts after a successful retry. A known test
+deletion also counts when Fleet could read only part of the diff.
+
 ### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\>]
 
 Shows the last study, its proposals and how many closed orders have new evidence.

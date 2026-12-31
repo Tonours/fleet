@@ -19,6 +19,8 @@ struct Record {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
     Outcome(Assessment),
+    Activate {},
+    Verdict(super::follow::Finding),
     Dismiss { reason: Dismissal },
     Launch { request: Option<String> },
 }
@@ -112,6 +114,8 @@ impl Orders {
             ));
         }
         match change {
+            Change::Activate {} => self.assess_work(&id, revision, None)?,
+            Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding))?,
             Change::Launch { request } => return self.launch(&id, revision, request).await,
             Change::Dismiss { reason } => self.dismiss(&id, revision, json!(reason))?,
             Change::Outcome(assessment) => self.observe(&self.known(&id)?, revision, assessment)?,

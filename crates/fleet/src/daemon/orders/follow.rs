@@ -1,0 +1,209 @@
+//! Follow the work by its admission identity. Merging and enabling a change
+//! are separate events. Its author cannot mark it effective.
+
+use super::{OrderPhase, Orders, learning::changed};
+use crate::daemon::socket::{CallError, CallResult};
+use crate::storage::db::{Improvement, ImprovementState, Learning, Subject};
+use crate::time::parse_ms;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Finding {
+    verdict: Verdict,
+    finding: String,
+    orders: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Verdict {
+    Helped,
+    Ineffective,
+    Harmed,
+    Inconclusive,
+}
+
+#[derive(Default)]
+struct Work {
+    stage: &'static str,
+    pr: Option<i64>,
+    pruned: bool,
+}
+
+fn thread_stage(row: &Value) -> &'static str {
+    if row["prState"] == "MERGED" || row["resolution"] == "merged" {
+        return "merged";
+    }
+    if row["prState"] == "OPEN" {
+        return "working";
+    }
+    match row["state"].as_str() {
+        Some("resolved") if row["resolution"] == "closed" || row["prState"] == "CLOSED" => {
+            "abandoned"
+        }
+        Some("resolved") | None => "unknown",
+        Some("failed" | "blocked") => "blocked",
+        _ => "working",
+    }
+}
+
+impl Orders {
+    fn work(&self, one: &Improvement, record: &Learning) -> CallResult<Work> {
+        let stage = |stage| Work {
+            stage,
+            ..Work::default()
+        };
+        match one.state {
+            ImprovementState::Open => return Ok(stage("open")),
+            ImprovementState::Dismissed => return Ok(stage("dismissed")),
+            ImprovementState::Started => {}
+        }
+        let launch = record.get("launch");
+        let Some(id) = one.work.as_deref().filter(|id| launch["id"] == *id) else {
+            return Ok(stage("unknown"));
+        };
+        match launch["kind"].as_str() {
+            Some("order") => {
+                let Some(order) = self.storage.order(id)?.filter(|o| {
+                    launch["createdAt"] == o.created_at && launch["project"] == o.project
+                }) else {
+                    return Ok(stage("unknown"));
+                };
+                let state = match order.phase {
+                    OrderPhase::Delivered => "merged",
+                    OrderPhase::Abandoned => "abandoned",
+                    _ => "working",
+                };
+                Ok(Work {
+                    pr: super::seen(&order).map(|p| p.number),
+                    ..stage(state)
+                })
+            }
+            Some("thread") => {
+                let receipt = record.get("receipt");
+                let pruned = !receipt.is_null();
+                let row = if pruned {
+                    receipt.clone()
+                } else {
+                    let Some(thread) = self.storage.thread(id)?.filter(|t| {
+                        launch["createdAt"] == t.created_at && launch["project"] == t.project
+                    }) else {
+                        return Ok(stage("unknown"));
+                    };
+                    json!({"state":thread.state,"resolution":thread.resolution,"prState":thread.pr.as_ref().map(|pr|pr.state),"pr":thread.pr.map(|pr|pr.number)})
+                };
+                Ok(Work {
+                    stage: thread_stage(&row),
+                    pr: row["pr"].as_i64(),
+                    pruned,
+                })
+            }
+            _ => Ok(stage("unknown")),
+        }
+    }
+
+    pub(super) fn progress(&self, one: &Improvement, record: &Learning) -> CallResult<Value> {
+        let work = self.work(one, record)?;
+        let verdict = record.get("verdict");
+        let launch = record.get("launch");
+        let active = record.at("activate").and_then(parse_ms);
+        let stage = if !verdict.is_null() {
+            "evaluated"
+        } else if active.is_some() {
+            "observing"
+        } else {
+            work.stage
+        };
+        Ok(json!({
+            "revision":record.revision,"stage":stage,"workKind":launch["kind"],
+            "pr":work.pr,"pruned":work.pruned,"edited":launch["edited"],
+            "reason":record.get("dismiss")["reason"],"activatedAt":active,"verdict":verdict,
+            "judgedAt":record.at("verdict").and_then(parse_ms),"rollback":verdict["value"]=="harmed",
+            "horizon":10,"guardrails":["rework","tests"],
+        }))
+    }
+
+    pub(super) fn scope(&self, one: &Improvement) -> CallResult<BTreeSet<(String, String)>> {
+        let mut scope = BTreeSet::new();
+        for entry in one.body["evidence"].as_array().into_iter().flatten() {
+            if let Some(id) = entry["order"].as_str()
+                && let Some(order) = self.storage.order(id)?
+            {
+                scope.insert((order.project, order.repo));
+            }
+        }
+        Ok(scope)
+    }
+
+    pub(super) fn assess_work(
+        &self,
+        id: &str,
+        revision: i64,
+        finding: Option<Finding>,
+    ) -> CallResult<()> {
+        let subject = Subject::Improvement(id);
+        let one = self
+            .storage
+            .improvement(id)?
+            .ok_or_else(|| CallError::refused("no such improvement"))?;
+        let record = self.storage.learning(subject)?;
+        if record.revision != revision {
+            return Err(changed());
+        }
+        let (kind, body) = if let Some(f) = finding {
+            let Some(active) = record.at("activate") else {
+                return Err(CallError::refused(
+                    "activate the change before assessing its effect",
+                ));
+            };
+            if f.finding.trim().is_empty()
+                || f.finding.contains('\0')
+                || f.finding.chars().count() > 2000
+                || f.orders.len() > 10
+                || (f.verdict != Verdict::Inconclusive && f.orders.is_empty())
+                || f.orders.iter().collect::<BTreeSet<_>>().len() != f.orders.len()
+            {
+                return Err(CallError::refused(
+                    "give a finding and cite up to ten distinct subsequent orders for a conclusion",
+                ));
+            }
+            let scope = self.scope(&one)?;
+            for id in &f.orders {
+                let order = self.known(id)?;
+                if order.closed_at.is_none()
+                    || order.created_at.as_str() <= active
+                    || one.work.as_ref() == Some(id)
+                    || !scope.contains(&(order.project, order.repo))
+                {
+                    return Err(CallError::refused(
+                        "evidence must be closed work started after activation on a contributing project and repository",
+                    ));
+                }
+            }
+            (
+                "verdict",
+                json!({"value":f.verdict,"finding":f.finding.trim(),"orders":f.orders}),
+            )
+        } else {
+            if record.at("activate").is_some()
+                || self.work(&one, &record)?.stage != "merged"
+                || !self.still_bound(&one)?
+            {
+                return Err(CallError::refused(
+                    "only a merged change on the original target can be activated once",
+                ));
+            }
+            ("activate", json!({"source":"owner"}))
+        };
+        if !self
+            .storage
+            .record_learning(subject, revision, kind, &body)?
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+}

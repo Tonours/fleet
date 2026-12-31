@@ -30,6 +30,21 @@ pub(super) fn delete_thread_rows(
     value: &dyn ToSql,
 ) -> Res<(i64, i64, i64)> {
     let run = |sql: &str| -> Res<i64> { Ok(execute(conn, sql, [value])? as i64) };
+    // A work id can be reused after pruning. Preserve the final observation
+    // of this launch before either retention path deletes the matching thread.
+    execute(conn,&format!(
+        "WITH removed AS (SELECT * FROM threads WHERE id IN ({gone}))
+         INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+         SELECT i.id, 'receipt',json_object('state',t.state,'resolution',t.resolution,
+                'prState',t.pr_state,'pr',t.pr_number),?2
+         FROM removed t JOIN factory_improvements i ON i.work=t.id
+         JOIN factory_learning l ON l.improvement=i.id AND l.kind='launch'
+         WHERE json_extract(l.body,'$.kind')='thread'
+           AND json_extract(l.body,'$.id')=t.id
+           AND json_extract(l.body,'$.createdAt')=t.created_at
+           AND json_extract(l.body,'$.project')=t.project
+           AND NOT EXISTS (SELECT 1 FROM factory_learning r WHERE r.improvement=i.id AND r.kind='receipt')"
+    ),params![value,now()])?;
     // Both retention paths can remove source asks. General retention also
     // expires answered asks on live threads. Keep only the terminal status.
     execute(

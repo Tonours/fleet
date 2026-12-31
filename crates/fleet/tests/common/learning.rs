@@ -278,3 +278,170 @@ fn fleet_cannot_judge_a_change_to_its_own_daemon() {
         assert!(made.env.storage.open_orders().unwrap().is_empty());
     });
 }
+
+async fn proposal(made: &Studied) -> Value {
+    made.call(json!({})).await.unwrap()["improvements"][0].clone()
+}
+
+async fn work(made: &Studied) -> String {
+    made.call(json!({"act":"run"})).await.unwrap();
+    made.settled().await;
+    made.call(record("i1-1", 0, json!({"kind":"launch"})))
+        .await
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn revision(one: &Value) -> i64 {
+    one["learning"]["revision"].as_i64().unwrap()
+}
+
+#[test]
+fn an_owner_observes_merged_work_then_corrects_their_verdict_using_comparable_orders() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let launched = work(&made).await;
+        let pending = proposal(&made).await;
+        assert_eq!(pending["learning"]["stage"], "working");
+        let rev = revision(&pending);
+        let activate = record("i1-1", rev, json!({"kind":"activate"}));
+        assert!(made.call(activate.clone()).await.is_err());
+        let mark = made.orders.page(None).unwrap()["mark"].clone();
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&launched],
+            )
+            .unwrap();
+        assert_eq!(proposal(&made).await["learning"]["stage"], "merged");
+        made.call(activate.clone()).await.unwrap();
+        assert!(made.call(activate).await.is_err());
+        assert_ne!(made.orders.page(None).unwrap()["mark"], mark);
+        let active = proposal(&made).await;
+        assert_eq!(active["learning"]["stage"], "observing");
+        let at = active["learning"]["activatedAt"].as_i64().unwrap();
+        let decide = |rev, verdict: &str, ids: Value| {
+            record(
+                "i1-1",
+                rev,
+                json!({"kind":"verdict","verdict":verdict,"finding":"Material difference in the test.","orders":ids}),
+            )
+        };
+        let rev = revision(&active);
+        for bad in [
+            json!([]),
+            json!(["o-n0"]),
+            json!([launched]),
+            json!(["missing"]),
+        ] {
+            assert!(made.call(decide(rev, "helped", bad)).await.is_err());
+        }
+        closed(&made.env, "elsewhere", "wrong", None, &[]);
+        closed(&made.env, &made.repo, "next", None, &[]);
+        let after = fleet::time::iso_string(at + 1);
+        db(&made.env).execute("UPDATE factory_orders SET created_at=?1,closed_at=?1 WHERE slug IN ('wrong','next')",[&after]).unwrap();
+        for bad in [json!(["o-wrong"]), json!(["o-next", "o-next"])] {
+            assert!(made.call(decide(rev, "helped", bad)).await.is_err());
+        }
+        made.call(decide(rev, "helped", json!(["o-next"])))
+            .await
+            .unwrap();
+        assert!(
+            made.call(decide(rev, "ineffective", json!(["o-next"])))
+                .await
+                .is_err()
+        );
+        let seen = proposal(&made).await;
+        assert_eq!(seen["learning"]["stage"], "evaluated");
+        assert_eq!(seen["learning"]["verdict"]["value"], "helped");
+        made.call(decide(revision(&seen), "harmed", json!(["o-next"])))
+            .await
+            .unwrap();
+        let latest = proposal(&made).await;
+        assert_eq!(latest["learning"]["verdict"]["value"], "harmed");
+        assert_eq!(latest["learning"]["rollback"], true);
+        assert!(made.env.storage.open_orders().unwrap().is_empty());
+        made.call(decide(revision(&latest), "inconclusive", json!([])))
+            .await
+            .unwrap();
+        assert_eq!(proposal(&made).await["learning"]["rollback"], false);
+    });
+}
+
+#[test]
+fn both_prune_paths_keep_the_improvement_receipt_after_removal() {
+    run(async {
+        for general in [false, true] {
+            let made = Studied::new(1, false, Some(&[improvement("one", "p1")]));
+            let id = work(&made).await;
+            let storage = &made.env.storage;
+            let mut pr = ThreadPr {
+                number: 17,
+                url: "https://github.com/acme/a/pull/17".into(),
+                state: PrState::Open,
+                waiting: None,
+            };
+            storage.set_thread_pr(&id, Some(&pr)).unwrap();
+            let mark = made.orders.page(None).unwrap()["mark"].clone();
+            pr.state = PrState::Merged;
+            storage.set_thread_pr(&id, Some(&pr)).unwrap();
+            assert_ne!(made.orders.page(None).unwrap()["mark"], mark);
+            made.env
+                .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+            db(&made.env).execute("UPDATE threads SET state='resolved',resolution='merged',resolved_at='2020-01-01T00:00:00.000Z' WHERE id=?",[&id]).unwrap();
+            let snapshot = made.env.thread(&id);
+            assert_eq!(proposal(&made).await["learning"]["stage"], "merged");
+            if general {
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+            } else {
+                let pruned = storage
+                    .prune_threads(&[snapshot], &[id.clone()].into(), i64::MAX, false)
+                    .unwrap();
+                assert_eq!(pruned.removed, [id.clone()], "{:?}", pruned.retained);
+            }
+            assert!(storage.thread(&id).unwrap().is_none());
+            let merged = proposal(&made).await;
+            assert_eq!(merged["learning"]["stage"], "merged");
+            assert_eq!(merged["learning"]["pr"], 17);
+            assert!(merged["learning"]["pruned"].as_bool().unwrap());
+            made.call(record(
+                "i1-1",
+                revision(&merged),
+                json!({"kind":"activate"}),
+            ))
+            .await
+            .unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_reused_thread_cannot_supply_a_merge_and_an_abandoned_order_cannot_activate() {
+    run(async {
+        for takes in [false, true] {
+            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+            let id = work(&made).await;
+            let (sql, expected) = if takes {
+                (
+                    "UPDATE factory_orders SET phase='abandoned',closed_at=created_at WHERE id=?",
+                    "abandoned",
+                )
+            } else {
+                (
+                    "UPDATE threads SET created_at='2010-01-01T00:00:00.000Z',resolution='merged',state='resolved' WHERE id=?",
+                    "unknown",
+                )
+            };
+            db(&made.env).execute(sql, [&id]).unwrap();
+            let one = proposal(&made).await;
+            assert_eq!(one["learning"]["stage"], expected);
+            assert!(
+                made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+                    .await
+                    .is_err()
+            );
+        }
+    });
+}

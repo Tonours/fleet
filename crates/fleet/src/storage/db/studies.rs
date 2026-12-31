@@ -159,6 +159,9 @@ impl Storage {
                 conn,
                 "SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
                     SELECT id FROM factory_improvements WHERE state <> 'open' ORDER BY decided_at DESC, study DESC, id LIMIT ?)
+                    OR (state = 'started'
+                        AND EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=factory_improvements.id AND l.kind='launch')
+                        AND NOT EXISTS (SELECT 1 FROM factory_learning v WHERE v.improvement=factory_improvements.id AND v.kind='verdict'))
                     OR work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
                     ORDER BY state <> 'open', decided_at DESC, study DESC, id",
                 [i64::try_from(decided).unwrap_or(i64::MAX)],

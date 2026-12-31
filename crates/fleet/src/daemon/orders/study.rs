@@ -432,15 +432,14 @@ impl Orders {
             let place = self.target(&one)?;
             let bound = place.as_ref().is_some_and(|place| place.matches(&one));
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
+            let mut progress = self.progress(&one, &record)?;
+            progress["bound"] = json!(bound);
+            progress["route"] = json!(place.filter(|_| bound).map(|p| p.route()));
             let mut body = one.body;
             if let Some(fields) = body.as_object_mut() {
                 fields.remove("binding");
             }
-            body["learning"] = json!({
-                "bound":bound,"revision":record.revision,"reason":record.get("dismiss")["reason"],"edited":record.get("launch")["edited"],
-                "route":place.filter(|_|bound).map(|p|p.route()),
-                "horizon":10,"guardrails":["rework","tests"],
-            });
+            body["learning"] = progress;
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
                 let id = quote["order"].as_str().unwrap_or_default();
                 if let Some(order) = self.storage.order(id)? {
@@ -506,6 +505,10 @@ impl Orders {
                     "order study refused: no improvement {id} waits for you"
                 ))
             })
+    }
+
+    pub(super) fn still_bound(&self, one: &Improvement) -> CallResult<bool> {
+        Ok(self.target(one)?.is_some_and(|p| p.matches(one)))
     }
 
     fn target(&self, one: &Improvement) -> CallResult<Option<Place>> {

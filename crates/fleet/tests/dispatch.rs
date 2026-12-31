@@ -109,9 +109,9 @@ struct Mini {
 }
 
 /// Threads that read GitHub from `gh`, and know the profiles of a relay or none.
-fn with_gh(project: &ProjectSpec, gh: &FakeGh, relays: bool) -> Env {
+fn with_gh(projects: Vec<ProjectSpec>, gh: &FakeGh, relays: bool) -> Env {
     let binary = gh.binary.to_string_lossy().into_owned();
-    setup_with(vec![project.clone()], |deps| {
+    setup_with(projects, |deps| {
         deps.gh = Some(binary);
         if relays {
             let profile = |(name, kind, model): (&str, _, &str)| {
@@ -135,9 +135,9 @@ fn with_gh(project: &ProjectSpec, gh: &FakeGh, relays: bool) -> Env {
     })
 }
 
-fn mini(project: ProjectSpec, relays: bool) -> Rc<Mini> {
+fn mini(projects: Vec<ProjectSpec>, relays: bool) -> Rc<Mini> {
     let gh = fake_gh();
-    let env = with_gh(&project, &gh, relays);
+    let env = with_gh(projects.clone(), &gh, relays);
     let dir = PathBuf::from(&env.dir);
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
@@ -148,7 +148,7 @@ fn mini(project: ProjectSpec, relays: bool) -> Rc<Mini> {
     );
     fs::write(&ssh, script).unwrap();
     fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
-    let here = machine(&env, vec![project]);
+    let here = machine(&env, projects);
     let listener = UnixListener::bind(socket).unwrap();
     let mini = Rc::new(Mini {
         env,
@@ -229,7 +229,8 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
             if let Some(hook) = mini.on_read.borrow().as_ref() {
                 hook();
             }
-            if link == Link::SilentRead || link == Link::SlowProjectRead && params["project"] != ""
+            if link == Link::SilentRead
+                || link == Link::SlowProjectRead && params["project"] == "p1"
             {
                 std::future::pending::<()>().await;
             }
@@ -306,7 +307,7 @@ fn with_room(threads: u64) -> Balancer {
 
 fn hub_with(
     env: &Env,
-    project: ProjectSpec,
+    projects: Vec<ProjectSpec>,
     mini: &Mini,
     settings: Balancer,
     pace: Pace,
@@ -316,9 +317,9 @@ fn hub_with(
         settings,
         threads: Rc::clone(&env.threads),
         storage: Rc::clone(&env.storage),
-        projects: vec![project.clone()].into(),
+        projects: projects.clone().into(),
         git: common::git_path().into(),
-        here: Rc::new(machine(env, vec![project])),
+        here: Rc::new(machine(env, projects)),
         log: Rc::new(move |line: &str| log.borrow_mut().push(line.to_string())),
         ssh: Some(mini.ssh.clone()),
         pace,
@@ -352,18 +353,24 @@ impl World {
         let relays = relay.is_some();
         project.relay = relay;
         Self {
-            hub: with_gh(&project, &gh, relays),
+            hub: with_gh(vec![project.clone()], &gh, relays),
             gh,
             clone: project.repos[0].clone(),
             origin: ssh.display().to_string().replace(".ssh", ""),
             project,
             checkout: there.repos[0].clone(),
-            mini: mini(there, known),
+            mini: mini(vec![there], known),
         }
     }
 
     fn balancer(&self, settings: Balancer) -> Rc<Dispatcher> {
-        hub_with(&self.hub, self.project.clone(), &self.mini, settings, FAST)
+        hub_with(
+            &self.hub,
+            vec![self.project.clone()],
+            &self.mini,
+            settings,
+            FAST,
+        )
     }
 
     /// The live threads of the hub, then of `mini`.
@@ -772,7 +779,7 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
             project.queue = Some("one".into());
         });
         let env = setup(vec![queued.clone()]);
-        let balancer = hub_with(&env, queued, &world.mini, full(), FAST);
+        let balancer = hub_with(&env, vec![queued], &world.mini, full(), FAST);
         let answer = start(&balancer, &[]).await.unwrap();
         assert_eq!(answer["queue"], "one", "{answer}");
         assert_eq!(*world.mini.asked.borrow(), [""; 0]);
@@ -797,7 +804,7 @@ fn skips_a_silent_machine_on_the_next_start_and_starts_here() {
         });
         let balancer = hub_with(
             &world.hub,
-            world.project.clone(),
+            vec![world.project.clone()],
             &world.mini,
             settings,
             pace,
@@ -816,48 +823,105 @@ fn skips_a_silent_machine_on_the_next_start_and_starts_here() {
 }
 
 #[test]
-fn probes_after_one_slow_read_and_uses_the_machine_on_the_next_start() {
+fn skips_only_the_slow_project_until_its_own_probe_answers() {
     run(async {
-        let world = World::new();
+        let projects = |project: ProjectSpec| {
+            vec![
+                project.clone(),
+                ProjectSpec {
+                    slug: "p2".into(),
+                    ..project
+                },
+            ]
+        };
+        let here_projects = projects(web().0);
+        let gh = fake_gh();
+        let hub = with_gh(here_projects.clone(), &gh, false);
+        let mini = mini(projects(web().0), false);
         let pace = Pace {
             read: Pace::default().read,
-            poll: Duration::from_millis(100),
+            poll: Duration::from_millis(250),
             ..FAST
         };
-        let balancer = hub_with(&world.hub, world.project.clone(), &world.mini, full(), pace);
-        world.mini.link.set(Link::SlowProjectRead);
-        let follow = balancer.follow();
+        let balancer = hub_with(&hub, here_projects, &mini, full(), pace);
+        mini.link.set(Link::SlowProjectRead);
         start(&balancer, &[("slug", json!("slow"))]).await.unwrap();
-        assert_eq!(world.threads(), (1, 0));
+        let follow = balancer.follow();
 
         tokio::time::timeout(pace.poll + pace.read, async {
-            while !world
-                .hub
-                .log()
+            while mini
+                .asked
+                .borrow()
                 .iter()
-                .any(|line| line.ends_with("mini answers placement reads again"))
+                .filter(|method| *method == READ)
+                .count()
+                < 2
             {
                 sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("a single missed reading is cleared by the next background probe");
-        assert_eq!(*world.mini.asked.borrow(), [READ, READ]);
-        assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
+        .expect("the background probe tries the slow read again");
+        sleep(pace.read).await;
 
-        world.mini.link.set(Link::LoseReply);
+        let second = [("slug", json!("second"))];
+        let started = tokio::time::timeout(pace.read, start(&balancer, &second))
+            .await
+            .expect("the second start skips the slow reading")
+            .unwrap();
+        assert_eq!(
+            hub.thread(started["thread"].as_str().unwrap()).slug,
+            "second"
+        );
+
+        let other = [("project", json!("p2")), ("slug", json!("other"))];
+        let started = start(&balancer, &other).await.unwrap();
+        assert_eq!(
+            mini.env.thread(started["thread"].as_str().unwrap()).project,
+            "p2"
+        );
+
+        let third = [("slug", json!("third"))];
+        let started = tokio::time::timeout(pace.read, start(&balancer, &third))
+            .await
+            .expect("the other project does not clear the slow project's miss")
+            .unwrap();
+        assert_eq!(
+            hub.thread(started["thread"].as_str().unwrap()).slug,
+            "third"
+        );
+
+        mini.link.set(Link::LoseReply);
+        tokio::time::timeout(Duration::from_secs(8), async {
+            while !hub
+                .log()
+                .iter()
+                .any(|line| line.ends_with("mini answers placement reads for p1 again"))
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a successful reading of the slow project clears its miss");
         let started = start(&balancer, &[]).await.unwrap();
-        let open = world.hub.storage.open_dispatches().unwrap();
-        assert_eq!(open.len(), 1);
-        assert_eq!(open[0].thread.as_deref(), started["thread"].as_str());
-        assert_eq!(world.threads(), (1, 1));
-        let asked = world.mini.asked.borrow();
-        let placement_and_receipts: Vec<_> = asked
-            .iter()
-            .map(String::as_str)
-            .filter(|method| *method != VIEW)
-            .collect();
-        assert_eq!(placement_and_receipts, [READ, READ, READ, START, SETTLE]);
+        assert_eq!(
+            mini.env.thread(started["thread"].as_str().unwrap()).project,
+            "p1"
+        );
+        let open = hub.storage.open_dispatches().unwrap();
+        assert_eq!(open.len(), 2);
+        assert!(
+            open.iter()
+                .any(|dispatch| dispatch.thread.as_deref() == started["thread"].as_str())
+        );
+        assert_eq!(
+            mini.asked
+                .borrow()
+                .iter()
+                .filter(|method| *method == START)
+                .count(),
+            2
+        );
         follow.abort();
     });
 }
@@ -1031,7 +1095,7 @@ fn finds_the_thread_again_when_its_reply_is_lost_failed_or_slow_to_start_include
         };
         let hub = hub_with(
             &world.hub,
-            world.project.clone(),
+            vec![world.project.clone()],
             &world.mini,
             with_room(9),
             pace,
@@ -1123,12 +1187,18 @@ fn starts_here_what_was_lost_on_its_way_only_once_the_machine_refuses_it_for_goo
             "{taken}"
         );
 
-        let stranger = self::mini(web().0, false);
+        let stranger = self::mini(vec![web().0], false);
         rusqlite::Connection::open(format!("{}/fleet.sqlite", stranger.env.dir))
             .unwrap()
             .execute("UPDATE journal_meta SET epoch = 'other'", [])
             .unwrap();
-        let moved = hub_with(&world.hub, world.project.clone(), &stranger, full(), FAST);
+        let moved = hub_with(
+            &world.hub,
+            vec![world.project.clone()],
+            &stranger,
+            full(),
+            FAST,
+        );
         moved.settle().await.unwrap();
         assert_eq!(world.open(), [DispatchState::Sent], "another Fleet answers");
 

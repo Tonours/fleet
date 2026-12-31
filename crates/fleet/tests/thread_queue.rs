@@ -10,7 +10,7 @@ use fleet::daemon::exchange::INTERLOCUTOR;
 use fleet::daemon::panes::{PaneRequest, PaneStartResult};
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
-use fleet::daemon::threads::{Placed, ThreadError, ThreadStartResult, thread_handoff};
+use fleet::daemon::threads::{Placed, ThreadDeps, ThreadError, ThreadStartResult, thread_handoff};
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
     NewQueuedStart, NewThread, PaneFields, QueuedStart, QueuedStartState, Resolved, SessionOutcome,
@@ -281,6 +281,10 @@ struct Place {
 }
 
 fn place(count: usize) -> Place {
+    place_with(count, |_| {})
+}
+
+fn place_with(count: usize, extra: impl FnOnce(&mut ThreadDeps)) -> Place {
     let repos: Vec<Repos> = (0..count).map(|_| repos()).collect();
     let gh = fake_gh();
     let control = keep_dir();
@@ -355,6 +359,7 @@ exec '{git}' "$@"
     let env = setup_with(vec![spec], |deps| {
         deps.gh = Some(binary);
         deps.git = program;
+        extra(deps);
     });
     Place {
         env,
@@ -2102,5 +2107,149 @@ fn starts_a_plain_start_of_a_project_without_a_queue_now() {
         let reply = routed(&env, &[("slug", json!("a"))]).await.expect("start");
         assert_eq!(reply.get("queued"), None);
         assert_eq!(live(&env), 1);
+    });
+}
+
+/// `env` with its loops running and a sweep that comes only once, at once.
+async fn begun(env: Env) -> Env {
+    env.threads.begin();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    env
+}
+
+fn no_sweep(deps: &mut ThreadDeps) {
+    deps.sweep_ms = Some(3_600_000);
+    deps.pr_sweep_ms = Some(3_600_000);
+}
+
+async fn until_started(env: &Env, id: &str) {
+    soon(async {
+        while state(env, id) == QueuedStartState::Queued {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    assert_eq!(state(env, id), QueuedStartState::Started);
+}
+
+#[test]
+fn starts_without_a_sweep_what_is_queued_on_a_free_slot_or_gets_a_freed_one() {
+    run(async {
+        let env = begun(setup_with(vec![project()], no_sweep)).await;
+        let first = queued(&env, &owner(), "a", "q").await;
+        until_started(&env, &first).await;
+        let second = queued(&env, &owner(), "b", "q").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, &second), QueuedStartState::Queued);
+        env.threads
+            .resolve(Some(
+                &json!({ "id": thread_of(&env, &first), "noReport": true }),
+            ))
+            .await
+            .expect("resolve");
+        until_started(&env, &second).await;
+        let third = queued(&env, &owner(), "c", "q").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, &third), QueuedStartState::Queued);
+        cap(&env, "q", 2);
+        until_started(&env, &third).await;
+        env.threads.stop().await;
+        raw(&env, "last", "r", "d", "owner", None);
+        cap(&env, "r", 2);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, "last"), QueuedStartState::Queued);
+    });
+}
+
+#[test]
+fn starts_without_a_sweep_what_a_released_hold_or_a_failed_worker_frees() {
+    run(async {
+        let env = begun(setup_with(vec![project()], no_sweep)).await;
+        let lead = direct(&env, &owner(), "lead").await.expect("lead");
+        let hold = |hold: bool| {
+            env.threads
+                .queue_hold(&owner(), Some(&json!({ "queue": "q", "hold": hold })))
+                .expect("hold");
+        };
+        hold(true);
+        let first = queued(&env, &owner(), "a", "q").await;
+        until_started(&env, &first).await;
+        set(&env, &thread_of(&env, &first), ThreadState::Sleeping);
+        let second = queued(&env, &owner(), "b", "q").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, &second), QueuedStartState::Queued);
+        hold(false);
+        until_started(&env, &second).await;
+
+        for index in 0..7 {
+            child(&env, &format!("tc{index}"), &lead);
+        }
+        let gate = gate(&env);
+        let threads = Rc::clone(&env.threads);
+        let eighth = spawn_eager(async move {
+            let asked = params(&[("slug", json!("eighth"))]);
+            threads
+                .start(&as_session("s1"), Some(&asked))
+                .await
+                .expect_err("no agent");
+        });
+        let worker = queued(&env, &as_session("s1"), "w", "w").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, &worker), QueuedStartState::Queued);
+        env.panes.start_with.set("failed");
+        gate.finish();
+        soon(eighth.wait()).await;
+        until_started(&env, &worker).await;
+    });
+}
+
+#[test]
+fn starts_without_a_sweep_what_a_thread_put_to_sleep_frees() {
+    run(async {
+        let env = begun(setup_with(vec![project()], no_sweep)).await;
+        let first = queued(&env, &owner(), "a", "q").await;
+        until_started(&env, &first).await;
+        let second = queued(&env, &owner(), "b", "q").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(&env, &second), QueuedStartState::Queued);
+        let asleep = env
+            .threads
+            .sleep_owner(Some(&json!({ "id": thread_of(&env, &first) })))
+            .await
+            .expect("sleep");
+        assert_eq!(asleep["state"], "sleeping");
+        until_started(&env, &second).await;
+    });
+}
+
+#[test]
+fn loses_no_wake_while_a_pass_admits_a_start() {
+    run(async {
+        let place = place_with(1, no_sweep);
+        let env = &place.env;
+        env.threads.begin();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let gate = gate(env);
+        let block = format!("{}/block", place.control);
+        fs::write(&block, "").expect("block git");
+        branch_item(&place, "a", "a", "feat/app-1-a", 0);
+        env.threads
+            .queue_max(&owner(), Some(&json!({ "queue": "a", "max": 1 })))
+            .expect("wake a pass");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(env, "a"), QueuedStartState::Queued);
+        let repo = [("repo", json!(place.paths[0]))];
+        let reply = enqueue(env, &owner(), "later", "b", &repo).await;
+        let later = reply.expect("queue")["queued"]
+            .as_str()
+            .expect("item id")
+            .to_string();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(state(env, &later), QueuedStartState::Queued);
+        fs::remove_file(&block).expect("free git");
+        until_started(env, "a").await;
+        until_started(env, &later).await;
+        assert!(env.panes.starts.borrow().is_empty());
+        gate.finish();
     });
 }

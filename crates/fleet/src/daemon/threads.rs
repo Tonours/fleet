@@ -2524,6 +2524,9 @@ pub struct Threads {
     pr_sweeping: RefCell<Option<Done>>,
     /// Held by the one queue pass that admits queued starts.
     queue_turn: tokio::sync::Mutex<()>,
+    /// Told when a start is queued or a slot is freed; `queue_loop` answers it.
+    queue_wake: tokio::sync::Notify,
+    queue_loop: RefCell<Option<JoinHandle<()>>>,
     /// Per queue, the item last logged as held by its coordinator's cap.
     queue_logs: Seen,
     timer: RefCell<Option<JoinHandle<()>>>,
@@ -2728,6 +2731,8 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         sweeping: RefCell::new(None),
         pr_sweeping: RefCell::new(None),
         queue_turn: tokio::sync::Mutex::default(),
+        queue_wake: tokio::sync::Notify::new(),
+        queue_loop: RefCell::new(None),
         queue_logs: RefCell::default(),
         timer: RefCell::new(None),
         pr_timer: RefCell::new(None),
@@ -2928,6 +2933,7 @@ impl Threads {
         ) {
             return storage.into();
         }
+        self.queue_wake.notify_one();
         self.log(&format!("thread {id} failed: {error}"));
         ThreadError::Failed(format!("thread {id} failed: {error}"))
     }
@@ -3243,6 +3249,17 @@ impl Threads {
                 }
             },
         )));
+        let this = Rc::clone(self);
+        *self.queue_loop.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "threads_queue",
+            async move {
+                loop {
+                    this.queue_wake.notified().await;
+                    drop(this.queue_turn.lock().await);
+                    this.queue_tick();
+                }
+            },
+        )));
         let Some(gh) = self.gh.clone() else {
             self.log("threads: no [binaries] gh: thread PRs are not read and threads do not sleep");
             return;
@@ -3268,6 +3285,9 @@ impl Threads {
         }
         if let Some(timer) = self.pr_timer.borrow_mut().take() {
             timer.abort();
+        }
+        if let Some(queue_loop) = self.queue_loop.borrow_mut().take() {
+            queue_loop.abort();
         }
         let sweeping = self.sweeping.borrow().clone();
         if let Some(done) = sweeping {

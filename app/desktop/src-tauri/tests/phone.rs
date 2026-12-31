@@ -591,13 +591,83 @@ async fn a_dead_connection_is_opened_again() {
             look(Target::Local).await.unwrap();
             assert!(start.elapsed() < Duration::from_secs(10), "{signal}");
         };
-        let ((), shared) = tokio::join!(new, pid(Target::Local));
-        assert_eq!(shared, Ok(17), "{signal}");
+        // A read on the dead connection gives it up as soon as one that opens its own.
+        let kept = async {
+            assert_eq!(pid(Target::Local).await, Ok(17), "{signal}");
+            assert!(start.elapsed() < Duration::from_secs(8), "{signal}");
+        };
+        tokio::join!(new, kept);
         if signal == "STOP" {
             sh(&format!("kill -KILL {dead}"));
         }
         assert!(host.asked().iter().all(|one| one.link != dead));
     }
+}
+
+#[tokio::test]
+async fn a_slow_answer_keeps_its_connection_where_no_channel_is_left() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    let shown = tokio::join!(pid(Target::Local), pid(Target::Local), pid(Target::Local));
+    assert_eq!(shown, (Ok(17), Ok(17), Ok(17)));
+    host.keys.signed();
+    host.asked();
+    host.write("late", "2");
+    let shown = tokio::join!(pid(Target::Local), pid(Target::Local), pid(Target::Local));
+    assert_eq!(shown, (Ok(17), Ok(17), Ok(17)));
+    assert_eq!(methods(&host.asked()), ["desktop-snapshot"; ROOM]);
+    assert_eq!(host.keys.signed(), [], "a full connection is no dead one");
+}
+
+/// The link takes in all that the host says, and hands it over at 80 KB/s.
+#[tokio::test]
+async fn an_answer_that_takes_long_to_arrive_is_not_asked_again() {
+    let Some(host) = Host::new().await else {
+        return;
+    };
+    let narrow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (code, port) = (
+        host.code_at(narrow.local_addr().unwrap().port(), ""),
+        host.port,
+    );
+    spawn(async move {
+        while let Ok((near, _)) = narrow.accept().await {
+            let far = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+            let (mut up, mut asks) = near.into_split();
+            let (mut answers, mut down) = far.unwrap().into_split();
+            spawn(async move { tokio::io::copy(&mut up, &mut down).await });
+            let (queue, mut queued) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+            spawn(async move {
+                let mut part = vec![0; 8 * 1024];
+                while let Ok(size @ 1..) = answers.read(&mut part).await {
+                    let _ = queue.send(part[..size].to_vec());
+                }
+            });
+            spawn(async move {
+                while let Some(part) = queued.recv().await {
+                    asks.write_all(&part).await?;
+                    tokio::time::sleep(Duration::from_millis(part.len() as u64 / 80)).await;
+                }
+                Ok::<_, std::io::Error>(())
+            });
+        }
+    });
+    host.write("owner", "yes");
+    phone::pair_start(code, "Pixel".into()).await.unwrap();
+    phone::pair_wait().await.unwrap();
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    host.asked();
+    let reply = host.path("replies/local/desktop-snapshot");
+    let long = " ".repeat(LONG);
+    let shown = fs::read_to_string(&reply)
+        .unwrap()
+        .replacen(':', &format!(":{long}"), 1);
+    fs::write(&reply, shown).unwrap();
+    let start = Instant::now();
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    assert!(start.elapsed() > Duration::from_secs(6));
+    assert_eq!(methods(&host.asked()), ["desktop-snapshot"]);
 }
 
 #[tokio::test]

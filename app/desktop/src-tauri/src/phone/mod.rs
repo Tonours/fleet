@@ -184,8 +184,10 @@ impl Session {
     /// One channel of the connection that the everyday exchanges share.
     pub(crate) async fn everyday(host: Paired, source: &'static str) -> Result<Self, Failure> {
         let here = phone()?;
-        let stream = here.everyday.run(&host, &*here.keys, source).await?;
-        Ok(Self::over(host, source, stream))
+        let (stream, link) = here.everyday.run(&host, &*here.keys, source).await?;
+        let mut session = Self::over(host, source, stream);
+        session.link = Some(Shared(link));
+        Ok(session)
     }
 
     /// A connection for one decision, open once the owner has put their finger.
@@ -206,6 +208,21 @@ impl Session {
             _ssh: None,
             negotiated: None,
             used: Instant::now(),
+            link: None,
+        }
+    }
+}
+
+/// The connection that a session of the everyday exchanges is on.
+#[derive(Clone)]
+pub(crate) struct Shared(Arc<link::Link>);
+
+impl Shared {
+    /// Ends once it is dead, after which the next session opens another one.
+    pub(crate) async fn lost(self) {
+        link::silent(&self.0).await;
+        if let Ok(here) = phone() {
+            here.everyday.forget(&self.0).await;
         }
     }
 }

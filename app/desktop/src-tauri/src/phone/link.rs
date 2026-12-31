@@ -2,29 +2,56 @@
 //! itself before anything is signed, and runs its own command whatever is asked.
 use super::{Address, Key, Keys, Paired, SignFailure};
 use crate::Failure;
+use russh::ChannelId;
 use russh::client::{self, AuthResult, Handle};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::ssh_encoding::Encode;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::ssh_key::public::{EcdsaPublicKey, KeyData};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use std::future::pending;
 use std::net::Shutdown;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{DuplexStream, copy, duplex, split};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// To reach the host or to open a channel, as the `ConnectTimeout` of the desktop.
 const SETUP: Duration = Duration::from_secs(5);
+/// How long an answer may take before its connection has to show that it lives.
+const DOUBT: Duration = Duration::from_secs(1);
 /// For the owner to put their finger: sshd ends a longer login itself.
 const LOGIN: Duration = Duration::from_secs(120);
 
-/// The fingerprints that the host may prove.
-pub(super) struct Pinned(Vec<String>);
+/// The fingerprints that the host may prove, and how much it has said since.
+pub(super) struct Pinned {
+    keys: Vec<String>,
+    heard: Arc<AtomicUsize>,
+}
 
-pub(super) type Link = Handle<Pinned>;
+/// A connection, and what has come by it so far.
+pub(super) struct Link {
+    ssh: Handle<Pinned>,
+    heard: Arc<AtomicUsize>,
+}
+
+impl Deref for Link {
+    type Target = Handle<Pinned>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ssh
+    }
+}
+
+impl DerefMut for Link {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.ssh
+    }
+}
 
 impl client::Handler for Pinned {
     type Error = russh::Error;
@@ -35,8 +62,18 @@ impl client::Handler for Pinned {
     ) -> Result<bool, Self::Error> {
         Ok(
             matches!(shown, PublicKeyOrCertificate::PublicKey { key, .. }
-            if self.0.contains(&key.fingerprint(HashAlg::Sha256).to_string())),
+            if self.keys.contains(&key.fingerprint(HashAlg::Sha256).to_string())),
         )
+    }
+
+    async fn data(
+        &mut self,
+        _channel: ChannelId,
+        data: &[u8],
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.heard.fetch_add(data.len(), Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -138,10 +175,14 @@ async fn reach(at: &Address) -> Result<Link, Failure> {
         let socket = socket.into_std()?;
         let mut handshake = Handshake(Some(socket.try_clone()?));
         let socket = TcpStream::from_std(socket)?;
-        let pinned = Pinned(at.host_keys.clone());
+        let heard = Arc::new(AtomicUsize::new(0));
+        let pinned = Pinned {
+            keys: at.host_keys.clone(),
+            heard: heard.clone(),
+        };
         let ssh = client::connect_stream(Arc::new(config), socket, pinned).await?;
         handshake.0 = None;
-        Ok(ssh)
+        Ok(Link { ssh, heard })
     };
     match timeout(SETUP, ssh).await {
         Ok(Ok(ssh)) => Ok(ssh),
@@ -210,6 +251,21 @@ pub(super) async fn run(link: Arc<Link>, command: &str) -> Result<DuplexStream, 
     Ok(near)
 }
 
+/// Ends when nothing comes by `link`, as late as for an exchange that opens a
+/// channel. A slow link has its answers wait behind the data, which proves it too.
+pub(super) async fn silent(link: &Link) {
+    sleep(DOUBT).await;
+    loop {
+        let heard = link.heard.load(Ordering::Relaxed);
+        if timeout(SETUP - DOUBT, link.send_ping()).await.is_ok() {
+            pending::<()>().await;
+        }
+        if link.heard.load(Ordering::Relaxed) == heard {
+            return;
+        }
+    }
+}
+
 /// The connection that the everyday exchanges share, open while one of them is.
 #[derive(Default)]
 pub(super) struct Everyday(Mutex<Shared>);
@@ -229,12 +285,21 @@ impl Everyday {
         host: &Paired,
         keys: &dyn Keys,
         command: &str,
-    ) -> Result<DuplexStream, Failure> {
+    ) -> Result<(DuplexStream, Arc<Link>), Failure> {
         let link = self.link(host, keys, None).await?;
         if let Ok(stream) = run(link.clone(), command).await {
-            return Ok(stream);
+            return Ok((stream, link));
         }
-        run(self.link(host, keys, Some(&link)).await?, command).await
+        let link = self.link(host, keys, Some(&link)).await?;
+        Ok((run(link.clone(), command).await?, link))
+    }
+
+    /// Another connection takes the place of `dead`, unless one has.
+    pub(super) async fn forget(&self, dead: &Arc<Link>) {
+        let mut shared = self.0.lock().await;
+        if std::ptr::eq(shared.link.as_ptr(), Arc::as_ptr(dead)) {
+            shared.link = Weak::new();
+        }
     }
 
     /// The shared connection, or a new one in the place of a dead one. Whoever

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
-import { inShort, sentSubject, takeBack } from '../src/correction.ts';
+import {
+  became, foundAt, handed, inShort, nearOf, nextNumber, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
+} from '../src/correction.ts';
+import { patchLines } from '../src/pull.ts';
 import { letter, propose, toSend } from '../src/writing.ts';
 
 const item = {
@@ -201,4 +204,144 @@ test('a colliding thread id in a later reading never routes a correction to anot
   assert.equal(exact.agent?.exactRef?.missionId, 'm0');
   assert.equal(exact.agent?.exactRef?.generation, 'g-old');
   assert.equal(exact.reference.note, undefined);
+});
+
+const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+const patch = [
+  '@@ -6,6 +6,7 @@ export function rates()',
+  ' export function rates(day: string) {',
+  '   const [rates, setRates] = useRates(day);',
+  '-  const total = rates.length;',
+  '+  const total = sum(rates);',
+  '+  const next = { ...rates, total };',
+  '   if (!total) {',
+  '     return null;',
+  '   }',
+  '@@ -40,3 +41,3 @@',
+  '   if (late) {',
+  '     return null;',
+  '   }',
+].join('\n');
+const lines = patchLines(patch);
+/** The line of the change with this number, after it or before it. */
+const at = (now, was) => lines.findIndex((line) => 'text' in line && (now ? line.now === now : line.now === undefined && line.was === was));
+/** A correction written on a line of these changes. */
+const on = (index, more = {}, among = lines) => ({
+  ...{ id: 'c' + index, n: 1, file: 'src/rates.ts', line: among[index], near: nearOf(among, index), head: first },
+  ...more,
+});
+/** Where a line of these changes is in other ones. */
+const goes = (index, to) => {
+  const next = patchLines(to);
+  const found = foundAt(next, on(index));
+  return found === undefined ? undefined : (next[found].now ?? next[found].was);
+};
+
+test('a line is found again where it is, in the changes where it was written on', () => {
+  for (const [index, line] of lines.entries()) if ('text' in line && (line.now ?? line.was)) assert.equal(foundAt(lines, on(index)), index);
+});
+
+test('a line that moved is found by its text, and among others with the same one by the lines around it', () => {
+  const moved = patch.replace('@@ -6,6 +6,7 @@', '@@ -6,6 +16,7 @@').replace('@@ -40,3 +41,3 @@', '@@ -40,3 +51,3 @@');
+  assert.equal(goes(at(8), moved), 18);
+  assert.equal(goes(at(11), moved), 21, 'the return under the total');
+  assert.equal(goes(at(42), moved), 52, 'the return under what is late');
+  assert.equal(goes(at(undefined, 8), moved), 8, 'a line that left keeps the number of before');
+});
+
+test('a line that changed is not found, and no other one takes its place', () => {
+  assert.equal(goes(at(8), patch.replace('sum(rates)', 'sum(rates, day)')), undefined);
+  assert.equal(goes(at(12), '@@ -80,3 +80,4 @@\n   for (const one of all) {\n+    keep(one);\n   }'), undefined, 'a brace is anywhere');
+  assert.equal(goes(at(11), '@@ -80,4 +80,5 @@\n   a();\n+  return null;\n   b();\n+  return null;\n   c();'), undefined, 'two of them, and nothing tells which');
+  assert.equal(goes(at(11), '@@ -80,2 +80,3 @@\n   a();\n+    return null;\n   b();'), 81, 'the only one left');
+});
+
+test('a correction keeps its number, and the next one follows the greatest of the version', () => {
+  assert.equal(nextNumber([], first), 1);
+  assert.equal(nextNumber([on(1, { n: 1 }), on(2, { n: 2 })], first), 3);
+  assert.equal(nextNumber([on(2, { n: 2 })], first), 3, 'the first one was withdrawn');
+  assert.equal(nextNumber([on(1, { n: 1, sent: first }), on(2, { n: 2, sent: first })], first), 3, 'those that left show on this version');
+  assert.equal(nextNumber([on(1, { n: 1, sent: first })], second), 1, 'each version counts its own');
+});
+
+test('what is written is kept with its line, even when another window has let it go', () => {
+  const one = on(at(8));
+  const state = written({ items: [], words: {} }, one, 'Compte aussi');
+  assert.deepEqual(state, { items: [one], words: { [one.id]: 'Compte aussi' } });
+  const same = written(state, one, 'Compte aussi les jours');
+  assert.equal(same.items, state.items, 'a letter changes no line');
+  assert.deepEqual(unsentOf(same).map(({ id }) => id), [one.id]);
+  assert.deepEqual(unsentOf(written(state, one, ' \n ')), []);
+});
+
+test('one that is withdrawn comes back where it was, with its words', () => {
+  const [a, b] = [on(at(8)), on(at(9), { n: 2 })];
+  const both = written(written({ items: [], words: {} }, a, 'Un'), b, 'Deux');
+  const left = withdrawn(both, a.id);
+  assert.deepEqual(left, { items: [b], words: { [b.id]: 'Deux' } });
+  const back = written(left, a, 'Un');
+  assert.deepEqual(back.items.map(({ n }) => n), [1, 2]);
+  assert.equal(back.words[a.id], 'Un');
+  const taken = written({ items: [], words: {} }, on(at(11), { n: 1 }), 'Trois');
+  assert.deepEqual(written(taken, a, 'Un').items.map(({ id, n }) => [id, n]), [['c' + at(11), 1], [a.id, 2]], 'its number is another one’s now');
+});
+
+test('this device gives back what it kept, but for a box where nothing was written', () => {
+  const [a, b] = [on(at(8)), on(at(9), { n: 2 })];
+  const state = written(written({ items: [], words: {} }, a, 'Un'), b, '');
+  assert.deepEqual(readCorrections(JSON.stringify(state)), { items: [a], words: { [a.id]: 'Un' } });
+  assert.deepEqual(readCorrections(null), { items: [], words: {} });
+  for (const wrong of ['{', '[]', 'null', '{"items":3}', '{"items":[{"id":"x"}],"words":{}}']) assert.deepEqual(readCorrections(wrong), { items: [], words: {} }, wrong);
+  const leaves = { ...state, leaving: { operation: 'op', told: 'Correction', ids: [a.id] } };
+  assert.deepEqual(readCorrections(JSON.stringify(leaves)).leaving, leaves.leaving);
+});
+
+test('the message tells where each one is, its code, then its words, and what its owner adds comes under them', () => {
+  const items = [
+    on(at(9), { n: 1 }),
+    on(at(undefined, 8), { n: 2, head: second }),
+    on(at(12), { n: 4 }),
+  ];
+  const words = { [items[0].id]: 'Garde le jour.\n\nEt le total.\n', [items[1].id]: 'Remets-la.', [items[2].id]: 'Ferme plus bas.' };
+  assert.equal(
+    told(items, words, 241, first),
+    [
+      'Corrections sur la PR 241, au commit 1111111 :',
+      '1. src/rates.ts:9 `const next = { ...rates, total };`\n   Garde le jour.\n\n   Et le total.',
+      '2. src/rates.ts:8 (ligne retirée, au commit 2222222) `const total = rates.length;`\n   Remets-la.',
+      '4. src/rates.ts:12 `}`\n   Ferme plus bas.',
+    ].join('\n\n'),
+  );
+  assert.equal(told([items[0]], words, 241, first, false), 'Correction sur la PR 241, au commit 1111111 :\n\n1. src/rates.ts:9\n   Garde le jour.\n\n   Et le total.');
+});
+
+test('a long line is cut in the message, and what it holds never closes its quotation', () => {
+  const quoted = (text) => told([on(at(8), { line: { now: 8, sign: '+', text } })], { ['c' + at(8)]: 'Non.' }, 1, first).split('\n')[2];
+  assert.equal(quoted('x'.repeat(300)), '1. src/rates.ts:8 `' + 'x'.repeat(200) + '…`');
+  assert.equal(quoted('  say(`${name}`);'), '1. src/rates.ts:8 `` say(`${name}`); ``');
+  assert.equal(quoted('   '), '1. src/rates.ts:8');
+});
+
+test('those that left are handed over with the version that was read, and the ones before them go', () => {
+  const [old, a, b] = [on(1, { id: 'old', sent: '0'.repeat(40) }), on(at(8)), on(at(9), { n: 2 })];
+  const state = { items: [old, a, b], words: { old: 'Avant', [a.id]: 'Un', [b.id]: 'Deux' }, leaving: { operation: 'op', told: '…', ids: [a.id] } };
+  assert.deepEqual(handed(state), { items: [{ ...a, sent: first }, b], words: { [a.id]: 'Un', [b.id]: 'Deux' } });
+  assert.deepEqual(unsentOf(state).map(({ id }) => id), [b.id], 'the ones on their way wait no more');
+  const again = handed({ ...handed(state), leaving: { operation: 'op2', told: '…', ids: [b.id] } });
+  assert.deepEqual(again.items.map(({ sent }) => sent), [first, first], 'both of this version');
+});
+
+test('what became of a line is a fact, or is not known', () => {
+  const file = (patch, partial = false) => ({ path: 'src/rates.ts', status: 'modified', patch, partial });
+  const says = (index, next, whole = true) => became(on(index), next, whole);
+  assert.deepEqual(says(at(8), file(patch)), { state: 'same', number: 8 });
+  assert.deepEqual(says(at(8), file(patch.replace('sum(rates)', 'sum(rates, day)'))), { state: 'changed' });
+  assert.deepEqual(says(at(8), file(patch.slice(0, 120), true)), { state: 'unknown' }, 'its end was not read');
+  assert.deepEqual(says(at(8), undefined), { state: 'changed' }, 'the file is as it was before the change');
+  assert.deepEqual(says(at(8), undefined, false), { state: 'unknown' }, 'its file can still come');
+  assert.deepEqual(says(at(undefined, 8), file(patch.replace('-  const total = rates.length;', '   const total = rates.length;'))), { state: 'changed' });
+  assert.deepEqual(says(at(12), file('@@ -80,3 +80,4 @@\n   for (const one of all) {\n+    keep(one);\n   }')), { state: 'unknown' }, 'a brace that can be another one');
+  const further = '@@ -90,2 +90,3 @@\n   a();\n+  b();\n   c();';
+  assert.deepEqual(says(at(6), file(further)), { state: 'unknown' }, 'a line that nothing changed is shown no more');
+  assert.deepEqual(says(at(6), file(further + '\n@@ -6,1 +6,1 @@\n-export function rates(day: string) {\n+export function rates() {')), { state: 'changed' });
 });

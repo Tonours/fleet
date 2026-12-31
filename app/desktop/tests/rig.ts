@@ -363,6 +363,11 @@ export async function open(
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;
     if (chat.factory.acts) board.desktop.lines = true;
+    for (const member of chat.factory.threads) {
+      board.desktop.missions.push({
+        id: 'thread:' + member.id, name: member.project, fact: member.fact, members: [member], decisions: [],
+      });
+    }
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);

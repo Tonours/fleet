@@ -1,6 +1,7 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
 import type { FullOrder, Improvement, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
 import type { LearningChange } from '../src/learning';
+import type { Member } from '../src/desktop';
 
 type Request = OrderAPI['orders'][0];
 
@@ -306,11 +307,13 @@ function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind:
 
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {
+  const requestMatches = new WeakMap<FullOrder, string>();
   const peer = {
     now,
     enabled: false,
     projects: ['web'],
     orders: [] as FullOrder[],
+    threads: [] as Member[],
     /** Closed orders of one page. */
     size: 25,
     failure: undefined as string | undefined,
@@ -412,20 +415,30 @@ export function factoryPeer(now: number) {
         if (row.phase === 'abandoned' && (change.outcome !== 'unknown' || change.pr != null)) {
           return refused('an abandoned order cannot have a delivery outcome or follow-up PR');
         }
+        // The daemon derives this match from the original requests on each
+        // read, even after the owner has set and then cleared an override.
+        if (row.learning.restartSource === 'request' && row.learning.restart) {
+          requestMatches.set(row, row.learning.restart);
+        }
+        const restart = change.restart ?? requestMatches.get(row);
+        const next = peer.orders.find(order => order.id === restart);
+        const follows = next && row.phase === 'abandoned' && next.project === row.project && next.repo === row.repo && next.createdAt > row.closedAt;
         if (change.restart != null) {
-          const next = peer.orders.find(order => order.id === change.restart);
           if (!next) return refused(`unknown order ${change.restart}`);
-          if (row.phase !== 'abandoned' || next.project !== row.project || next.repo !== row.repo || next.createdAt <= row.closedAt) {
+          if (!follows) {
             return refused('a restart must follow an abandonment in the same project and repository');
           }
         }
         row.learning = {
           ...row.learning, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
           outcome: row.phase === 'abandoned' ? 'abandoned' : change.outcome, pr: change.pr ?? null,
-          restart: change.restart ?? null, restartSource: change.restart ? 'owner' : null,
+          restart: follows ? next.id : null, restartSource: follows ? (change.restart ? 'owner' : 'request') : null,
         };
       } else if (item?.learning) {
         const progress = item.learning;
+        if (change.kind === 'launch' && (item.state !== 'open' || !progress.bound || !progress.route)) {
+          return refused('the improvement is no longer open on its original target');
+        }
         if (change.kind === 'verdict') {
           const issue = checkVerdict(item, change, peer.orders);
           if (issue) return refused(issue);
@@ -435,10 +448,18 @@ export function factoryPeer(now: number) {
           item.state = 'started';
           item.work = `fait-${id}`;
           progress.stage = 'working';
-          progress.workKind = 'order';
+          progress.workKind = progress.route === 'order' ? 'order' : 'thread';
           progress.edited = (change.request ?? item.request).trim() !== item.request.trim();
           progress.reportIncluded = !!change.includeReport;
-          peer.orders = [order(item.work, 'planning', now), ...peer.orders];
+          if (progress.workKind === 'order') {
+            peer.orders.unshift(order(item.work, 'planning', now, { project: item.target }));
+          } else {
+            peer.threads.unshift({
+              id: item.work, slug: item.work, project: item.target, state: 'working', stage: 'code',
+              fact: 'Working', note: null, session: `session-${item.work}`, wake: null,
+              pane: { agent: item.work, harness: 'claude', state: 'working' }, activity: null, pr: null,
+            });
+          }
           return { version: 1, order: item.work, refused: null };
         } else if (change.kind === 'dismiss') {
           item.state = 'dismissed';

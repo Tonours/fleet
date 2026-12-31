@@ -1987,6 +1987,45 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   expect(errors).toEqual([]);
 });
 
+test('Factory learning opens the agent of a thread launch without creating an order', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    peer.study!.improvements[0].learning!.route = 'thread';
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await proposals(page).first().getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(proposals(page)).toHaveCount(2);
+  expect(chat.factory.orders).toHaveLength(0);
+  expect(chat.factory.study!.improvements[0].learning).toMatchObject({ workKind: 'thread', stage: 'working' });
+  await page.clock.runFor(21_000);
+  const kept = decision(page, 'Signaler la suppression d’un test');
+  await kept.locator('summary').first().click();
+  await expect(kept.getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+});
+
+test('Factory learning starts work on the bound target only, through the proposed route', { tag: '@component' }, () => {
+  for (const route of ['order', 'thread', 'fleet', 'etabli', null] as const) {
+    const peer = factoryPeer(now);
+    learned(peer);
+    const item = peer.study!.improvements[0];
+    item.target = route === 'fleet' || route === 'etabli' ? route : 'api';
+    Object.assign(item.learning!, { route, bound: route != null });
+    const answer = peer.act({ act: 'learn', id: item.id, revision: 1, change: { kind: 'launch' } });
+    if (route == null) {
+      expect(answer).toMatchObject({ order: null, refused: expect.any(String) });
+      expect(item.learning).toMatchObject({ stage: 'open', revision: 1 });
+      continue;
+    }
+    const isOrder = route === 'order';
+    expect(answer).toMatchObject({ order: item.work, refused: null });
+    expect(item.learning).toMatchObject({ workKind: isOrder ? 'order' : 'thread', revision: 2 });
+    expect(isOrder ? peer.orders : peer.threads).toMatchObject([{ id: item.work, project: item.target }]);
+    expect(isOrder ? peer.threads : peer.orders).toHaveLength(0);
+  }
+});
+
 test('Factory learning keeps due reviews visible in a read-only factory', { tag: '@flow' }, async ({ page }) => {
   await factory(page, [], (peer) => {
     learned(peer);
@@ -2192,11 +2231,19 @@ test('Factory learning separates a restart from a delivered change and leaves au
   await review.getByRole('button', { name: 'Noter le résultat' }).click();
   await expect(review.getByLabel('Résultat observé')).toHaveCount(0);
   await expect(review.getByLabel('Ordre de reprise')).toHaveValue('');
-  await review.getByLabel('Ordre de reprise').fill('o3');
   await review.getByLabel('Cause principale').selectOption('base');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  await expect(review).toContainText('Reprise possible, même demande · o2');
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Ordre de reprise').fill('o3');
   await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
   await expect(review).toContainText('Reprise confirmée');
   expect(chat.factory.acted.at(-1)).toMatchObject({ change: { kind: 'outcome', outcome: 'unknown', cause: 'base', restart: 'o3' } });
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Ordre de reprise').fill('');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Reprise possible, même demande · o2');
 });
 
 test('Factory learning keeps blocked work visible and retiring a rule goes through the normal diff', { tag: '@flow' }, async ({ page }) => {

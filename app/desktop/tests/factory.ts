@@ -178,7 +178,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   {
     phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.spec': replan, 'review.threat': only('threat') }) },
     word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
-    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis, sans autre défaut, ta décision sur l’objection. Tu n’as rien à faire.',
     listed: 'Ensuite : Claude complète la PR. Tu n’as rien à faire.',
   },
   {

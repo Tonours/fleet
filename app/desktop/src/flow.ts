@@ -254,7 +254,7 @@ function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decis
   const ofAgent = ({ name }: Piece) => name === 'review.attack_tests' || steps[1].pieces.some((piece) => piece.name === name);
   if (ofAgent(first)) {
     const then = others.filter((piece) => !ofAgent(piece));
-    return `Ensuite : ${agent} complète la PR${then.length && then.every(isContested) ? `, puis ${decision}` : ''}.`;
+    return `Ensuite : ${agent} complète la PR${then.length && then.every(isContested) ? `, puis${at === 3 ? ', sans autre défaut,' : ''} ${decision}` : ''}.`;
   }
   if (fails(first)) return `Ensuite : ${agent} corrige ce qu’une relecture a déjà trouvé.`;
   if (at === 3) return '';

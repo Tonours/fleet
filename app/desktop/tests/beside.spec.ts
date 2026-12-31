@@ -23,7 +23,7 @@ import {
   subjects,
   texts,
 } from './beside';
-import { afterWorkspaceResize, faint, filled, headline, here, inSight, poll, request, scrolls, seedMessages, shapes, tinted, today, unmarked } from './rig';
+import { afterWorkspaceResize, awake, faint, filled, headline, here, inSight, poll, request, scrolls, seedMessages, sends, shapes, tinted, today, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -39,7 +39,7 @@ const atRest = (page: Page) => beside(page).getByRole('button', { name: /^Écrir
 const why = (page: Page) => request(page).getByRole('button', { name: 'Lire pourquoi' });
 const cross = (page: Page) => beside(page).getByRole('button', { name: /^Fermer / });
 const choice = (page: Page, n: number) => request(page).getByRole('radio').nth(n - 1);
-const send = (page: Page) => request(page).getByRole('button', { name: 'Envoyer la réponse' });
+const send = (page: Page) => request(page).getByRole('button', { name: sends });
 const picked = (page: Page) => request(page).locator('input:checked');
 
 /** Opens an agent by its name, from the search. */
@@ -59,12 +59,14 @@ const first = (page: Page, asker: string) => request(page).getByRole('button', {
 async function answers(page: Page) {
   await expect(headline(page)).toBeFocused();
   await expect(choice(page, 1)).toBeVisible();
+  await awake(page);
   await page.keyboard.press('1');
   await page.keyboard.press('Enter');
 }
 
 /** Gives the first answer to two linked questions, reads both again and sends them. */
 async function answersBoth(page: Page) {
+  await awake(page);
   for (const next of ['Continuer', 'Relire']) {
     await choice(page, 1).check();
     await request(page).getByRole('button', { name: next }).click();
@@ -281,6 +283,7 @@ for (const [width, height] of [
 
     await expect(name(page)).toHaveText('Reparer la ci');
     await expect(choice(page, 2)).toBeVisible();
+    await awake(page);
     await name(page).focus();
     await page.keyboard.press('2');
     await expect(choice(page, 2)).toBeFocused();
@@ -288,6 +291,7 @@ for (const [width, height] of [
     await sent().toEqual(['rule', 'cause']);
 
     await expect(name(page)).toHaveText('Filtres de recherche');
+    await awake(page);
     await choice(page, 1).click();
     await send(page).press('Enter');
     await sent().toEqual(['rule', 'cause', 'place']);
@@ -309,6 +313,7 @@ test('What arrives while the owner types or reads turns no page, and « Lire pou
   await expect(chief(page)).toBeFocused();
   await expect(chief(page)).toHaveValue('Je termine ma phrase');
 
+  await awake(page);
   await why(page).click();
   await expect(name(page)).toHaveText('Droits des invites');
   await expect(name(page)).toBeFocused();
@@ -335,6 +340,7 @@ test('The one that asks is opened by its name over what is read, and Escape give
   const asker = request(page).getByRole('button', { name: 'Droits des invites', exact: true });
   await expect(asker).toBeVisible();
   await expect(name(page)).toHaveText('Iris');
+  await awake(page);
   await asker.click();
   await expect(name(page)).toHaveText('Droits des invites');
   await expect(name(page)).toBeFocused();
@@ -354,6 +360,7 @@ test('The name of the subject at rest brings what it asks since', { tag: '@flow'
   const asker = request(page).getByRole('button', { name: 'Reparer la ci', exact: true });
   await expect(asker).toBeVisible();
   await expect(texts(page).first()).toHaveText(portal.said!);
+  await awake(page);
   await asker.click();
   await expect(texts(page)).toHaveText([cause.text]);
   await expect(name(page)).toBeFocused();
@@ -486,6 +493,7 @@ test('An agent that asks leaves its last words where the owner reads them, until
   await expect(picked(page)).toHaveCount(0);
   expect((await scroll(column)).top).toBe(middle);
 
+  await awake(page);
   await why(page).click();
   await expect(texts(page)).toHaveText([long(6000)]);
   expect((await scroll(column)).top).toBe(0);
@@ -572,6 +580,7 @@ test('A request shows its words at once, and its agent once its decision is read
   rig.asks.push({ ...rule, text: long(4000) });
   await poll(page);
   await page.keyboard.press('1');
+  await awake(page);
   await page.getByRole('button', { name: 'Lire pourquoi' }).click();
   await expect(name(page)).toHaveText('Droits des invites');
   const text = beside(page).getByText('On corrige la cause de la panne');
@@ -780,6 +789,7 @@ test('The page that the owner opened keeps its words when its agent asks, and is
   await poll(page);
   await expect(choice(page, 1)).toBeVisible();
   await stays();
+  await awake(page);
   await why(page).click();
   await expect(texts(page)).toHaveText([rule.text]);
   await expect(name(page)).toHaveText('Filtres de recherche');
@@ -958,6 +968,7 @@ test('The page that the owner wrote in takes the words of the next question of i
   await expect(request(page)).toContainText('Deux agents ont besoin de la même règle');
   await chiefAtRest(page).click();
   await expect(texts(page)).toHaveText([cause.text]);
+  await awake(page);
   await choice(page, 1).check();
   await send(page).click();
   await expect(request(page)).toHaveCount(0);
@@ -991,6 +1002,7 @@ test('A text being written to the one that asks keeps its page after the answer'
   await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Et pour un lien partagé ?');
   rig.asks.push({ ...rule, id: 'again' });
   await poll(page);
+  await awake(page);
   await first(page, 'Droits des invites');
   await expect(choice(page, 1)).toBeVisible();
   await opens(page, 'Oscar', 'Droits des invites');
@@ -1870,16 +1882,15 @@ for (const [width, height] of [
     await expect(shown).toHaveCount(0);
   });
 
-test('« Lire pourquoi » unfolds in place on one page, and is gone where the reason is beside', { tag: '@flow' }, async ({ page }) => {
+test('The reason is under its question on one page, and « Lire pourquoi » brings it back where it is beside', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 944 });
   await day(page, morning());
-  await why(page).click();
-  await expect(request(page).getByRole('button', { name: 'Replier' })).toHaveAttribute('aria-expanded', 'true');
   const reason = request(page).getByText('J’ai vérifié que rien d’autre ne casse.');
   await expect(reason).toBeVisible();
+  await expect(why(page)).toHaveCount(0);
   await page.setViewportSize({ width: 1512, height: 944 });
   await expect(reason).toHaveCount(0);
-  await expect(request(page).getByRole('button', { name: /Lire pourquoi|Replier/ })).toHaveCount(0);
+  await expect(why(page)).toHaveCount(0);
   await expect(beside(page)).toContainText('J’ai vérifié que rien d’autre ne casse.');
 
   await atRest(page).click();
@@ -1930,8 +1941,8 @@ for (const [title, today, ask, shown, told, line, apart] of [
       const { bar, columns, clicks, inside, sizes, fields, under } = await inSight(page);
 
       const labels = ask.options!.map((option) => option.split('\n')[0]);
-      for (const text of [shown, ...labels, 'Envoyer']) expect(columns[0], 'the request is counted').toContain(words(text));
-      for (const control of [...labels, 'Envoyer la réponse', 'Message à Fleet'])
+      for (const text of [shown, ...labels, 'Choisis une réponse']) expect(columns[0], 'the request is counted').toContain(words(text));
+      for (const control of [...labels, 'Choisis une réponse', 'Message à Fleet'])
         expect(inside[0].filter((one) => one.startsWith(control)), 'its controls are counted').toHaveLength(1);
       expect(columns[1], 'the whole text beside is counted').toContain(words(ask.text));
       expect(fields).toEqual(['Message à Fleet']);
@@ -1946,7 +1957,7 @@ for (const [title, today, ask, shown, told, line, apart] of [
       expect(bar).toBeGreaterThanOrEqual(48);
       expect(bar).toBeLessThanOrEqual(56);
       expect(under).toBe(0);
-      expect(sizes.length).toBeLessThanOrEqual(3);
+      expect(sizes.length).toBeLessThanOrEqual(4);
       for (const check of [shapes, tinted, faint, unmarked]) expect(await check(page), check.name).toEqual([]);
       expect(await faint(page, 'texts')).toEqual([]);
     });
@@ -1962,7 +1973,7 @@ for (const [title, today, asker] of [
       const { columns, clicks, sizes, fields } = await inSight(page);
       for (const text of columns) expect(text.split(' ').length, `${what}: ${text}`).toBeLessThanOrEqual(125);
       expect(clicks.length, `${what}: ${clicks.join(' | ')}`).toBeLessThanOrEqual(26);
-      expect(sizes.length, what).toBeLessThanOrEqual(3);
+      expect(sizes.length, what).toBeLessThanOrEqual(4);
       for (const check of [shapes, tinted, faint, unmarked]) expect(await check(page), `${what}, ${check.name}`).toEqual([]);
       expect(await faint(page, 'texts'), what).toEqual([]);
       return fields;
@@ -2036,7 +2047,7 @@ test('One button is filled over the columns: the answer that is ready, before th
   await live(page).fill('Corrige la cause.');
   await expect.poll(() => filled(page)).toEqual(['Envoyer à Reparer la ci']);
   await choice(page, 1).check();
-  await expect.poll(() => filled(page)).toEqual(['Envoyer la réponse']);
+  await expect.poll(() => filled(page)).toEqual(['Envoyer «\u00a0Corriger la cause\u00a0»']);
   await page.setViewportSize({ width: 900, height: 944 });
   await expect.poll(() => filled(page), 'its page covers the answers').toEqual(['Envoyer à Reparer la ci']);
 });

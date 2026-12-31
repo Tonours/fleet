@@ -208,6 +208,12 @@ export function useDrag(close: () => void) {
 const [stays, still] = [450, 8];
 
 /**
+ * A timer that rings so late tells that the window was busy: it may not have heard yet that the finger has left. It waits
+ * for so long again. In milliseconds.
+ */
+const [busy, again] = [50, 100];
+
+/**
  * A list that a finger has thrown goes on for so long at most, and tells it this often. One that comes meanwhile only
  * stops it, even when the page is late: it can hear of the finger long after, and of the scroll after the finger. In
  * milliseconds.
@@ -240,11 +246,17 @@ export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
       if (touches.length > 1) return;
       const { clientX, clientY } = touches[0];
       let took = false;
-      const soon = setTimeout(() => {
-        if (rolls(currentTarget, timeStamp)) return;
-        took = true;
-        takes(what, currentTarget);
-      }, stays);
+      let soon: ReturnType<typeof setTimeout>;
+      const wait = (ms: number) => {
+        const over = performance.now() + ms;
+        soon = setTimeout(() => {
+          if (performance.now() - over > busy) return wait(again);
+          if (rolls(currentTarget, timeStamp)) return;
+          took = true;
+          takes(what, currentTarget);
+        }, ms);
+      };
+      wait(stays);
       const off = () => clearTimeout(soon);
       finger.current = heed(
         touches[0],

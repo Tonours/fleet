@@ -3,7 +3,9 @@ use super::socket::{CallError, CallResult};
 use super::tasks::{Done, spawn_eager};
 use crate::config::schema::{AutomationMode, AutomationOn, AutomationSpec};
 use crate::peer::caller::Caller;
-use crate::storage::db::{AutomationResult, AutomationRun, OwnerEvent, Storage, StorageError};
+use crate::storage::db::{
+    AutomationResult, AutomationRun, ORDER_SUBJECT, OwnerEvent, Storage, StorageError,
+};
 use crate::time::{iso_string, now_ms};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
@@ -87,6 +89,8 @@ fn matches(rule: &AutomationSpec, event: &OwnerEvent, since: &str) -> bool {
         && event.created_at.as_str() >= since
         && (rule.repos.is_empty() || rule.repos.contains(&event.text("repo").to_lowercase()))
         && !pr_event_has_its_thread(rule, event)
+        && !(rule.on == AutomationOn::Thread
+            && (event.subject.starts_with(ORDER_SUBJECT) || event.text("why") == "order"))
 }
 
 impl Automations {

@@ -42,7 +42,7 @@ let html = """
         </nav>
         <button id="find" data-part="find" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Chercher</span></button>
       </div>
-      <button id="source" data-part="source" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Ce poste</span></button>
+      <button id="machines" data-part="machines" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Ce poste</span></button>
     </div>
     <span class="scroller invisible"></span>
   </header>
@@ -142,7 +142,7 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             // out. The place that shows goes down to the line of the bar.
             const header = document.querySelector('header');
             near('day left', box(header.querySelector('[data-part=tab-name]')).left, Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)));
-            near('tools right', box(header.querySelector('[data-part=source]')).right, wide - bar - 0.875 * root);
+            near('tools right', box(header.querySelector('[data-part=machines]')).right, wide - bar - 0.875 * root);
             near('bar height', box(header).height, 3.5 * root);
             near('tab bottom', box(header.querySelector('[data-lit]')).bottom, 3.5 * root);
             fits(name, main);

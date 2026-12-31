@@ -80,7 +80,7 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('disabled');
   const sourceBox = await source(page).boundingBox();
   const held = rig.holdRequest('snapshot');
-  await pressTool(page, /^Actualiser/);
+  await pressTool(page, /^Lire à nouveau/);
   await expect.poll(held.waiting).toBe(true);
   await expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'true');
   expect(await source(page).boundingBox()).toEqual(sourceBox);
@@ -88,7 +88,7 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   held.release('offline');
   await expect(stopped(page)).toContainText('Hors connexion depuis');
   await save('error');
-  await pressTool(page, /^Actualiser/);
+  await pressTool(page, /^Lire à nouveau/);
   await expect(stopped(page)).not.toContainText('Hors connexion');
   await expect(input).toHaveValue(draft);
   await page.keyboard.press('Control+k');

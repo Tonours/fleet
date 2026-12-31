@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { appWindow, confirm, faint, menu, open, places, raw, shapes, source, tinted, unmarked } from './rig';
+import { appWindow, choose, confirm, faint, menu, open, places, raw, shapes, source, tinted, today, unmarked } from './rig';
 import { bars, enlarge, goBack, heard, pocket, small, unfit } from './phone';
 
 test.use(small);
@@ -107,7 +107,7 @@ test('a phone shows the pairing alone, then Fleet with the name of its computer'
   await expect(page.getByRole('status').locator('[data-part=turning]'), 'it waits for the terminal').not.toHaveAttribute('data-rests');
   answer().yes('atelier');
   await expect(places(page)).toBeVisible();
-  await expect(page.locator('[data-part=source]')).toHaveText('atelier');
+  await expect(page.locator('[data-part=machines]')).toHaveText('atelier');
   expect(calls).toEqual(['phone_status', 'phone_scan', 'phone_pair_start', 'phone_pair_wait']);
 });
 
@@ -153,7 +153,7 @@ test('a phone that is paired already opens Fleet', { tag: '@flow' }, async ({ pa
   };
   await button(page, 'Scanner le code').click();
   await expect(places(page)).toBeVisible();
-  await expect(page.locator('[data-part=source]')).toHaveText('atelier');
+  await expect(page.locator('[data-part=machines]')).toHaveText('atelier');
 });
 
 test('a scan that the owner leaves is no failure', { tag: '@flow' }, async ({ page }) => {
@@ -399,7 +399,7 @@ test('a phone that cannot tell what it is says so, and is never taken for a comp
   fails = false;
   await button(page, 'Réessayer').click();
   await expect(places(page)).toBeVisible();
-  await expect(page.locator('[data-part=source]')).toHaveText('atelier');
+  await expect(page.locator('[data-part=machines]')).toHaveText('atelier');
 });
 
 test.describe('on a computer', () => {
@@ -515,9 +515,10 @@ for (const [seen, name] of [[true, 'every source that it showed'], [false, 'a so
     await open(page, undefined, true, true, { today: true });
     await expect(places(page)).toContainText('Thème sombre');
     const other = async () => {
-      await (await menu(page)).getByRole('menuitemradio', { name: 'macbook-work' }).click();
-      await expect(source(page)).toHaveAccessibleName(/^Source Fleet : macbook-work/);
-      await expect(places(page)).toContainText('Aujourd’hui');
+      await choose(page, 'macbook-work');
+      await expect(page.getByRole('region', { name: 'macbook-work', exact: true })).toBeVisible();
+      await today(page).click();
+      await expect(source(page)).toHaveAccessibleName(/^Machine : macbook-work/);
     };
     if (seen) {
       await other();

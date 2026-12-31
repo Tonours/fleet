@@ -322,7 +322,7 @@ for (const width of [390, 1512, 2560] as const)
     for (const key of ['j', 'j', 'k', 'p', '1']) await page.keyboard.press(key);
     await page.getByRole('button', { name: 'deux questions' }).click();
     await page.keyboard.press('Escape');
-    await tool(page, /^Actualiser/);
+    await tool(page, /^Lire à nouveau/);
     await away(page, 5);
     await page.clock.runFor(20_000);
     expect(marks(rig)).toEqual([]);

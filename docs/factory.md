@@ -97,16 +97,19 @@ intact. Each comparison uses only the projects and checkouts that supplied
 the quotes. Fleet records the checkout when an order starts. Two paths to
 that checkout count together, even if a symlink later changes destination.
 Orders from before schema 109 and newer orders whose checkout Fleet could
-not identify at admission stay in the journal. Fleet excludes them from comparisons,
-verdict evidence, follow-up PR suggestions and restart links. A path alone
-cannot establish that two orders used the same checkout.
+not identify at admission stay in the journal. Fleet excludes them from
+comparisons, verdict evidence, follow-up PR suggestions and restart links.
+They cannot bring local decisions into another study on the strength of a
+matching path alone.
 
 Fleet links new sessions to the order when the pane starts. A clock rollback
 cannot hide a matching pane or give it the traces of a previous thread.
 On upgrade, Fleet uses the session that asked a question to distinguish
 successive uses of a thread ID. For questions without a session it uses the
 question time. Once upgraded, Fleet links new questions at creation, even
-if the clock moves back.
+if the clock moves back. When a question names a session, Fleet counts
+the answer only if that session belongs to the open order. A delayed
+question from an earlier session cannot inflate a replacement's count.
 
 Among orders that Fleet has never studied, the earliest admission sets the cutoff.
 Reference orders must have closed before that admission.

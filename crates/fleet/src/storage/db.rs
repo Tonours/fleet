@@ -2106,6 +2106,10 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
                   AND t.slug = o.slug AND t.repo = o.repo
               WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL
                   AND t.id = ?3 AND (?4 IS NULL OR t.project = ?4)
+                  AND (?7 IS NULL OR EXISTS (
+                      SELECT 1 FROM sessions s WHERE s.id = ?7
+                          AND s.thread = t.id AND s.factory_order = o.id
+                  ))
               ORDER BY o.rowid DESC LIMIT 1))",
         params![
             question.id,

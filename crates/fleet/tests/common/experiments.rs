@@ -370,6 +370,49 @@ fn factory_experiment_rechecks_observations_in_the_admission_transaction() {
 }
 
 #[test]
+fn factory_experiment_invalidates_a_report_even_if_the_signal_counts_are_unchanged() {
+    run(async {
+        let (made, original) = study(true, "tests").await;
+        let export = || made.call(json!({"act":"experiment","id":"i1-1"}));
+        // Changes to an order outside this study cannot invalidate the case.
+        closed(&made.env, &made.repo, "unrelated", None, &[]);
+        let clear = json!({"kind":"outcome","outcome":"clear","cause":"unknown"});
+        made.call(record("o-unrelated", 0, clear.clone()))
+            .await
+            .unwrap();
+        assert_eq!(export().await.unwrap(), original);
+
+        made.call(record("o-n0", 0, clear)).await.unwrap();
+        let corrected = export().await.unwrap();
+        assert_eq!(corrected["signals"], original["signals"]);
+        assert_ne!(corrected["binding"], original["binding"]);
+        assert!(made.call(reported(&original)).await.is_err());
+        made.call(reported(&corrected)).await.unwrap();
+
+        let revision_before = revision(&proposal(&made).await);
+        let current = assessment(&made.orders, "o-n0")["revision"]
+            .as_i64()
+            .unwrap();
+        made.call(record(
+            "o-n0",
+            current,
+            json!({"kind":"outcome","outcome":"reverted","cause":"plan"}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(revision(&proposal(&made).await), revision_before);
+        assert_eq!(export().await.unwrap()["signals"], original["signals"]);
+        let launch = record(
+            "i1-1",
+            revision_before,
+            json!({"kind":"launch","includeReport":true}),
+        );
+        assert!(why(made.call(launch).await).contains("observations changed"));
+        assert_eq!(count(&made.env, "threads"), 0);
+    });
+}
+
+#[test]
 fn factory_experiment_observations_can_change_before_import_and_again_before_launch() {
     run(async {
         let made = Studied::new(1, true, Some(&[measured("rework")]));

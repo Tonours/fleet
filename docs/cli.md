@@ -518,7 +518,10 @@ study or new order is needed to make that decision.
 
 The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli
-targets. A shared proposal must refer to the same checkout. An open proposal
+targets. Fleet matches local history by project and checkout identity at
+admission. Another path to the same checkout keeps its history. A replacement
+at the same path or an unknown checkout cannot inherit it.
+A shared proposal must refer to the same checkout. An open proposal
 requires the route it was offered. Once work starts, Fleet uses the route
 recorded at launch, even if the change adds or removes the Fleet manifest.
 The project must still hold the original checkout for activation.
@@ -651,10 +654,11 @@ Inspect the generated record. The owner can import a trusted result with
 supported suite and trial arithmetic again. It rejects a task or control
 scored as passed or failed beyond its time limit. An unfinished trial can
 still explain an inconclusive result. These checks cannot authenticate
-who ran the experiment. A changed proposal or measurement can require a new
-export. When you attach a report to a launch, Fleet checks the study's
-observations again as it records the work. If they changed during launch,
-Fleet refuses the launch. Read the study again before retrying. Importing
+who ran the experiment. The binding covers the observations for every order
+in the study. A correction invalidates the report even if the counts stay
+the same. Fleet checks the binding at import and again when you attach a
+report to a launch. If the observations changed, export a fresh case and
+repeat the experiment before attaching the new report. Importing
 never starts work, changes a model or confirms an effect.
 See [how to follow the change](factory.md#check-whether-an-improvement-helped).
 

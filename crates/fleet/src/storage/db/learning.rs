@@ -32,11 +32,11 @@ pub(crate) struct Launch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReplayBinding {
     pub digest: String,
-    observations: Observations,
+    pub observations: Observations,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Observations {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct Observations {
     outcome: i64,
     fact: i64,
     coverage: i64,
@@ -330,15 +330,32 @@ const FOLLOW_UPS: &str = "
           later.created_at >= original.closed_at)";
 
 impl Storage {
-    pub(crate) fn replay_binding(
+    pub(crate) fn replay_observations(&self, id: &str) -> Result<Observations, StorageError> {
+        self.with("read the observations for a replay", |conn| {
+            observations(conn, id)
+        })
+    }
+
+    pub(crate) fn record_replay(
         &self,
         id: &str,
-        digest: String,
-    ) -> Result<ReplayBinding, StorageError> {
-        self.with("read the observations for a replay", |conn| {
-            Ok(ReplayBinding {
-                digest,
-                observations: observations(conn, id)?,
+        revision: i64,
+        binding: &ReplayBinding,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
+        self.with("record a replay", |conn| {
+            transaction(conn, true, || {
+                if observations(conn, id)? != binding.observations {
+                    return Ok(false);
+                }
+                append(
+                    conn,
+                    Subject::Improvement(id),
+                    revision,
+                    "report",
+                    body,
+                    &now(),
+                )
             })
         })
     }

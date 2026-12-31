@@ -69,8 +69,10 @@ fn instructions(root: &Path) -> Option<String> {
     let mut pending = Vec::new();
     for name in ["claude/claude-global.md", "workflow", "skills/shared"] {
         let path = root.join(name);
-        if path.try_exists().ok()? {
-            pending.push(path);
+        match path.symlink_metadata() {
+            Ok(_) => pending.push(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return None,
         }
     }
     let mut remaining = 512usize;
@@ -92,6 +94,22 @@ fn instructions(root: &Path) -> Option<String> {
         }
     }
     (!files.is_empty()).then(|| crate::json::sha256_hex(&json!(files).to_string()))
+}
+
+#[test]
+fn dangling_instruction_roots_never_produce_a_partial_fingerprint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join("skills")).unwrap();
+    std::fs::create_dir(root.join("claude")).unwrap();
+    let global = root.join("claude/claude-global.md");
+    std::fs::write(&global, "global rules").unwrap();
+    assert!(instructions(root).is_some());
+    for path in [root.join("workflow"), root.join("skills/shared")] {
+        std::os::unix::fs::symlink("missing", &path).unwrap();
+        assert!(instructions(root).is_none());
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 impl Orders {

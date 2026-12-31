@@ -1450,12 +1450,18 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
         assert_eq!(stale, 2);
         asks(&line, "after", |_| {});
         answered(&line, "after", 2, [None, Some("after")], "owner");
+        // Even a question recorded *now* can come from the retained old session.
+        line.env.session("s2", &order.thread, "worker");
+        for (id, session) in [("delayed", "s1"), ("current", "s2")] {
+            asks(&line, id, |q| q.session_id = Some(session.into()));
+            answered(&line, id, 3, [None, Some("reply")], "owner");
+        }
         assert_eq!(
             storage.open_order_of(&order.thread).unwrap().unwrap().id,
             order.id
         );
         for (id, expected) in [
-            (order.id.as_str(), json!(2)),
+            (order.id.as_str(), json!(3)),
             (prior.id.as_str(), Value::Null),
         ] {
             let current = storage.order(id).unwrap().unwrap();
@@ -3576,6 +3582,11 @@ fn the_admission_fingerprint_covers_the_routing_spec_and_nested_shared_skills() 
         assert_eq!(third, observe("same-skill").await);
         std::fs::write(&nested, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
         assert!(observe("incomplete").await.is_null());
+        let shared = root.join("skills/shared");
+        std::fs::rename(&shared, root.join("skills/aside")).unwrap();
+        assert_eq!(second, observe("optional-root-absent").await);
+        std::os::unix::fs::symlink("missing", &shared).unwrap();
+        assert!(observe("dangling-shared").await.is_null());
     });
 }
 
@@ -3715,6 +3726,52 @@ fn a_late_correction_does_not_move_the_reference_back_to_the_original_order() {
                 json!(["o-reference"])
             );
         }
+    });
+}
+
+#[test]
+fn local_study_history_follows_the_admitted_checkout_across_aliases_and_replacements() {
+    run(async {
+        let mut made = Studied::new(0, true, Some(&[measured("stall")]));
+        let alias = Path::new(&made.repo).with_extension("alias");
+        std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
+        let path = alias.to_str().unwrap();
+        made.orders = orders(&made.env, spec(path));
+        let storage = &made.env.storage;
+        let original = admit_sample(&made.env, "n0", "t0", path, "p1");
+        assert!(
+            storage
+                .step_order(
+                    &original,
+                    OrderPhase::Delivered,
+                    "stalled",
+                    "daemon",
+                    &json!({})
+                )
+                .unwrap()
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let study = made.settled().await;
+        assert_eq!(study["improvements"][0]["id"], "i1-1", "{}", study["last"]);
+        let same = admit_sample(&made.env, "same", "t1", &made.repo, "p1");
+        let other_project = admit_sample(&made.env, "other", "t2", &made.repo, "p2");
+        std::fs::remove_file(&alias).unwrap();
+        std::fs::create_dir(&alias).unwrap();
+        let replacement = admit_sample(&made.env, "replacement", "t3", path, "p1");
+        let history = |order: &Order| {
+            storage
+                .previous_improvements(std::slice::from_ref(&order.id), &[], 20)
+                .unwrap()
+        };
+        let expected = history(&original);
+        assert_eq!(expected.len(), 1);
+        assert_eq!(history(&same), expected);
+        assert!(history(&other_project).is_empty());
+        assert!(history(&replacement).is_empty());
+        db(&made.env)
+            .execute("UPDATE factory_orders SET checkout=NULL", [])
+            .unwrap();
+        assert!(history(&original).is_empty());
     });
 }
 

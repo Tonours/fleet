@@ -10,10 +10,10 @@ use std::collections::BTreeSet;
 
 impl Orders {
     pub(super) fn experiment(&self, id: &str) -> CallResult<Value> {
-        self.case_for(id, None)
+        self.case_for(id, None).map(|(case, _)| case)
     }
 
-    fn case_for(&self, id: &str, original: Option<i64>) -> CallResult<Value> {
+    fn case_for(&self, id: &str, original: Option<i64>) -> CallResult<(Value, ReplayBinding)> {
         let one = self
             .storage
             .improvement(id)?
@@ -45,6 +45,9 @@ impl Orders {
         {
             return Err(CallError::refused("this case needs a validated study"));
         }
+        // A correction can leave every count unchanged. Bind the report to
+        // the input revisions before reading them, through the final write.
+        let observations = self.storage.replay_observations(id)?;
         let (mut eligible, mut affected) = (0, 0);
         for id in &study.orders {
             if let Some(value) = self.reading(&self.known(id)?)?.measures.get(&metric) {
@@ -61,7 +64,7 @@ impl Orders {
         // The daemon recomputes this value on import. The lab never needs
         // access to the private parts of the binding.
         let revision = original.unwrap_or(record.revision);
-        let binding = sha256_hex(
+        let digest = sha256_hex(
             &json!([
                 1,
                 super::replay::SUITE,
@@ -71,23 +74,31 @@ impl Orders {
                 one.body,
                 record.get("launch"),
                 target,
-                signals
+                signals,
+                observations
             ])
             .to_string(),
         );
-        Ok(json!({
-            "schema_version": 1, "id": id, "revision": revision, "binding": binding,
+        let case = json!({
+            "schema_version": 1, "id": id, "revision": revision, "binding": digest,
             "suite": super::replay::SUITE,
             "metric": metric, "target": target, "signals": signals,
-        }))
+        });
+        Ok((
+            case,
+            ReplayBinding {
+                digest,
+                observations,
+            },
+        ))
     }
 
     pub(super) fn import_replay(&self, id: &str, revision: i64, report: &Report) -> CallResult<()> {
-        let case = self.experiment(id)?;
+        let (case, binding) = self.case_for(id, None)?;
         if case["revision"] != revision {
             return Err(super::learning::changed());
         }
-        if case["binding"] != report.binding
+        if binding.digest != report.binding
             || case["metric"] != json!(report.metric)
             || (report.changes_rules() && case["target"] != "etabli")
         {
@@ -96,10 +107,7 @@ impl Orders {
             ));
         }
         let body = json!({"caseRevision":revision,"data":report});
-        if !self
-            .storage
-            .record_learning(Subject::Improvement(id), revision, "report", &body)?
-        {
+        if !self.storage.record_replay(id, revision, &binding, &body)? {
             return Err(super::learning::changed());
         }
         Ok(())
@@ -117,9 +125,8 @@ impl Orders {
         let report: Report = serde_json::from_value(saved["data"].clone())
             .map_err(|_| CallError::refused("invalid saved replay"))?;
         report.validate().map_err(CallError::refused)?;
-        let binding = self.storage.replay_binding(id, report.binding.clone())?;
-        let case = self.case_for(id, Some(revision))?;
-        if case["binding"] != binding.digest {
+        let (_, binding) = self.case_for(id, Some(revision))?;
+        if binding.digest != report.binding {
             return Err(CallError::refused(
                 "the observations changed, repeat the experiment",
             ));

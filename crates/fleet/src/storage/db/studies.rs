@@ -266,13 +266,13 @@ impl Storage {
             query_all(
                 conn,
                 "WITH scope AS (
-                    SELECT DISTINCT project, repo FROM factory_orders
-                    WHERE id IN (SELECT value FROM json_each(?1))
+                    SELECT DISTINCT project, checkout FROM factory_orders
+                    WHERE checkout IS NOT NULL AND id IN (SELECT value FROM json_each(?1))
                  ), history AS (
                     SELECT i.*, EXISTS (
                         SELECT 1 FROM json_each(i.body, '$.evidence') e
                         JOIN factory_orders o ON o.id = json_extract(e.value, '$.order')
-                        JOIN scope ON scope.project = o.project AND scope.repo = o.repo
+                        JOIN scope ON scope.project = o.project AND scope.checkout = o.checkout
                     ) AS local, COALESCE(l.recorded_at, i.decided_at, s.ended_at) AS recent,
                     l.seq AS revision
                     FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq

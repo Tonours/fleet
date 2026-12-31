@@ -114,7 +114,9 @@ function learningReceipt({ id, revision, change }: Extract<Act, { act: 'learn' }
   if (!one || !progress || progress.revision <= revision) return;
   switch (change.kind) {
     case 'launch':
-      if (one.state === 'started' && one.work && progress.edited === !!change.request && progress.reportIncluded === !!change.includeReport) return one.work;
+      // The study says whether the request changed, never which edit was sent.
+      if (change.request !== undefined || progress.edited !== false) return;
+      if (one.state === 'started' && one.work && progress.reportIncluded === !!change.includeReport) return one.work;
       return;
     case 'dismiss':
       return one.state === 'dismissed' && progress.reason === change.reason ? id : undefined;

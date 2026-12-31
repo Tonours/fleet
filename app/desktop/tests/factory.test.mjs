@@ -716,6 +716,7 @@ test('a lost learning reply needs the matching decision on a newer revision', ()
   assert.equal(found(dismiss, 'dismissed', { reason: 'later' }), 'i1-1');
   assert.equal(found({ kind: 'launch' }, 'dismissed', { reason: 'later' }), undefined);
   assert.equal(found({ kind: 'launch' }, 'started', { edited: false, reportIncluded: false }), 'work');
+  assert.equal(found({ kind: 'launch', request: 'My new brief' }, 'started', { edited: true, reportIncluded: false }), undefined);
   assert.equal(found({ kind: 'launch', includeReport: true }, 'started', { edited: false, reportIncluded: false }), undefined);
   assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: null }), undefined);
   assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: 900 }), 'i1-1');

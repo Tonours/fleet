@@ -741,3 +741,104 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
         );
     });
 }
+
+#[test]
+fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent_session() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        let launch =
+            json!({"harness":{"kind":"codex","model":"proposed","args":["private-argument"]}});
+        let from = "2026-11-30T00:00:00.000Z";
+        let to = "2026-11-30T00:12:34.000Z";
+        for (id, harness, thread) in [
+            ("s10", "codex", "o-n0"),
+            ("s11", "pi", "o-n0"),
+            ("s12", "pi", "other"),
+            ("s13", "claude", "o-n0"),
+        ] {
+            conn.execute("INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch) VALUES(?1,?2,'pane',?3,'/work',?4,?5,?6,'ended',?7)",
+                rusqlite::params![id,made.env.run_id,harness,thread,from,to,launch.to_string()]).unwrap();
+        }
+        let folder = Path::new(&made.env.dir).join("codex/sessions/2026/11/30");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, cwd, source) in [
+            ("one", "/work", "cli"),
+            ("else", "/else", "cli"),
+            ("exec", "/work", "exec"),
+        ] {
+            let path = folder.join(format!("rollout-{name}.jsonl"));
+            std::fs::write(
+                path,
+                format!(
+                    "{}\n",
+                    json!({"type":"session_meta","payload":{"cwd":cwd,"source":source}})
+                ),
+            )
+            .unwrap();
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        let order = &asked["orders"][0];
+        let windows = order["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 2, "{order}");
+        assert_eq!(order["omittedSessions"], 1);
+        assert!(
+            order["sessions"].as_array().unwrap().is_empty(),
+            "old readers cannot guess ownership"
+        );
+        let codex = windows
+            .iter()
+            .find(|win| win["harness"] == "codex")
+            .unwrap();
+        assert_eq!(codex["from"], from);
+        assert_eq!(codex["to"], to);
+        assert_eq!(codex["requestedModel"], "proposed");
+        assert_eq!(codex["files"].as_array().unwrap().len(), 1);
+        assert!(
+            codex["files"][0]
+                .as_str()
+                .unwrap()
+                .ends_with("/rollout-one.jsonl")
+        );
+        assert!(!asked.to_string().contains("private-argument"));
+        assert!(
+            !made
+                .env
+                .storage
+                .last_study()
+                .unwrap()
+                .unwrap()
+                .body
+                .to_string()
+                .contains("rollout-one")
+        );
+    });
+}
+
+#[test]
+fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let order = start(&made.orders).await.unwrap();
+        let id = id_of(&order);
+        let read = || made.env.storage.order_facts(&id).unwrap()[1].body["provenance"].clone();
+        let known = read();
+        assert_eq!(known["fleet"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            known["recipe"],
+            made.env.storage.order(&id).unwrap().unwrap().recipe_digest
+        );
+        assert_eq!(known["study"].as_str().unwrap().len(), 64);
+        std::fs::write(made.scripts.join("factory-study"), "changed").unwrap();
+        assert_eq!(read(), known);
+    });
+}

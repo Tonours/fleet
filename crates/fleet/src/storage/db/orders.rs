@@ -130,6 +130,7 @@ pub(super) fn admit_order_on(
     order: &NewOrder,
     thread: &NewThread,
     at: &str,
+    provenance: Option<&Value>,
 ) -> Res<()> {
     execute(
         conn,
@@ -160,15 +161,12 @@ pub(super) fn admit_order_on(
         admitted[name] = text.clone();
     }
     add_fact(conn, &order.id, 1, "phase", "owner", &admitted, at)?;
-    add_fact(
-        conn,
-        &order.id,
-        2,
-        "phase",
-        "daemon",
-        &json!({"phase": OrderPhase::Planning, "thread": thread.id}),
-        at,
-    )
+    let mut planning = json!({"phase":OrderPhase::Planning,"thread":thread.id});
+    if let Some(snapshot) = provenance {
+        planning["provenance"] = snapshot.clone();
+        planning["provenance"]["requested"] = json!({"model":thread.model,"effort":thread.effort,"harness":thread.harness,"profile":thread.profile});
+    }
+    add_fact(conn, &order.id, 2, "phase", "daemon", &planning, at)
 }
 
 impl Storage {

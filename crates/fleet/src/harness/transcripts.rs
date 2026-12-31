@@ -67,7 +67,7 @@ pub struct Homes {
 }
 
 impl Homes {
-    fn of(&self, kind: TranscriptKind) -> &str {
+    pub(crate) fn of(&self, kind: TranscriptKind) -> &str {
         match kind {
             TranscriptKind::Claude => &self.claude,
             TranscriptKind::Codex => &self.codex,
@@ -141,6 +141,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
 
 mod turn_line;
 mod usage;
+pub(crate) use usage::study_files;
 pub use usage::{Budget, FILE_BYTES, REQUEST_BYTES, UsageEntry, UsageRead, read_usage};
 
 type Json = Map<String, Value>;
@@ -581,7 +582,7 @@ fn size(kind: TranscriptKind, entry: &Json, forms: &HashSet<String>) -> Option<u
     }
 }
 
-fn cwd_forms(cwd: &str) -> Vec<String> {
+pub(crate) fn cwd_forms(cwd: &str) -> Vec<String> {
     match fs::canonicalize(cwd) {
         Ok(real) => {
             let real = real.to_string_lossy().into_owned();

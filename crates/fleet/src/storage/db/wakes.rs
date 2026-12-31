@@ -400,6 +400,30 @@ impl Storage {
         })
     }
 
+    pub fn overlaps_session(
+        &self,
+        session: &SessionRecord,
+        forms: &[String],
+        to: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("check concurrent sessions", |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sessions WHERE id<>? AND harness=?
+                 AND cwd IN (SELECT value FROM json_each(?))
+                 AND started_at<=? AND (ended_at IS NULL OR ended_at>=?)
+                 AND outcome IS NOT 'spawn-failed')",
+                params![
+                    session.id,
+                    session.harness,
+                    json_text(&forms)?,
+                    to,
+                    session.started_at
+                ],
+                |r| r.get(0),
+            )?)
+        })
+    }
+
     pub fn thread_sessions(&self, id: &str) -> Result<Vec<SessionRecord>, StorageError> {
         self.with("read thread sessions", |conn| {
             query_all(

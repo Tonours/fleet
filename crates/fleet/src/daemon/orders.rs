@@ -44,6 +44,7 @@ mod page;
 mod review;
 mod signals;
 mod study;
+mod traces;
 mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
@@ -429,6 +430,7 @@ impl Orders {
             .start_factory(
                 fields,
                 FactoryWork {
+                    provenance: Some(self.provenance(&order.recipe_digest)),
                     order: Some(order),
                     launch,
                 },

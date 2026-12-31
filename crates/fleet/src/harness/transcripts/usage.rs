@@ -151,6 +151,46 @@ pub fn read_usage(
     Some(read)
 }
 
+/// The study shares usage discovery and ownership checks. A file outside
+/// the configured home or over budget makes the window incomplete. The
+/// reader still has to verify timestamps and disambiguate concurrent roots.
+pub(crate) fn study_files(
+    kind: TranscriptKind,
+    cwd: &str,
+    home: &str,
+    from: i64,
+    budget: &mut Budget,
+) -> Option<Vec<String>> {
+    let root = fs::canonicalize(home).ok()?;
+    let forms = cwd_forms(cwd);
+    let known: HashSet<_> = forms.iter().cloned().collect();
+    let (paths, partial) = files(kind, &forms, home, from as f64, from as f64);
+    if partial || paths.len() > 4096 {
+        return None;
+    }
+    let mut matched = Vec::new();
+    for path in paths {
+        let absolute = fs::canonicalize(&path).ok()?;
+        if !absolute.starts_with(&root) || fs::symlink_metadata(&path).ok()?.is_symlink() {
+            return None;
+        }
+        let size = fs::metadata(&absolute).ok()?.len();
+        if kind != TranscriptKind::Claude {
+            if !budget.take(size.min(PROBE_BYTES)) {
+                return None;
+            }
+            if !owned(kind, &path, size, &known).ok()? {
+                continue;
+            }
+        }
+        if size > budget.file_bytes || matched.len() >= 64 || !budget.take(size) {
+            return None;
+        }
+        matched.push(absolute.to_str()?.to_owned());
+    }
+    Some(matched)
+}
+
 /// The names in `dir`; `None` when it exists but cannot be listed.
 fn listing(dir: &str) -> Option<Vec<String>> {
     match fs::read_dir(dir) {

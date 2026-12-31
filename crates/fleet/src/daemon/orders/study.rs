@@ -83,6 +83,12 @@ struct Report {
     status: String,
     reason: Option<String>,
     model: Option<String>,
+    #[serde(rename = "requestedModel")]
+    requested: Option<String>,
+    #[serde(rename = "effectiveModel")]
+    effective: Option<String>,
+    runner: Option<String>,
+    effort: Option<String>,
     usage: Option<Value>,
     duration_ms: Option<u64>,
     #[serde(default)]
@@ -251,11 +257,14 @@ impl Orders {
         let fleet = Rc::clone(self);
         let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
-            let ran = fleet.run_study(seq, &script, &input).await;
+            let reader = super::traces::digest(&script);
+            let ran = fleet.run_study(seq, &script, input).await;
+            fleet.forget_input(seq);
             let ran = ran.and_then(|report| found(report, &orders, &tools, &bindings));
             fleet.studying.set(false);
             let ended = match ran {
-                Ok((body, found)) => {
+                Ok((mut body, found)) => {
+                    body["reader"] = json!(reader);
                     fleet
                         .storage
                         .end_study(seq, StudyStatus::Complete, &body, &found)
@@ -281,23 +290,17 @@ impl Orders {
         let mut from = BTreeSet::new();
         for id in orders {
             let order = self.known(id)?;
-            let thread = self.storage.thread(&order.thread)?;
+            let thread = self
+                .storage
+                .thread(&order.thread)?
+                .filter(|t| t.created_at == order.created_at && t.project == order.project);
             let request = thread.map_or_else(
                 || "its thread was pruned, and the request with it".to_string(),
                 |thread| thread.task,
             );
-            let sessions = self.storage.thread_sessions(&order.thread)?;
-            let sessions: Vec<Value> = sessions
-                .iter()
-                .filter_map(|session| {
-                    let cwd = session.cwd.as_ref()?;
-                    // A folder can hold the traces of an earlier thread of this name.
-                    Some(json!({
-                        "harness": session.harness, "cwd": cwd,
-                        "from": order.created_at, "to": order.closed_at,
-                    }))
-                })
-                .collect();
+            // Older readers can still analyze the facts. Only a reader that
+            // understands the ownership contract gets the trace windows.
+            let (windows, omitted) = self.windows(&order)?;
             let facts: Vec<Value> = self
                 .storage
                 .order_facts(id)?
@@ -308,7 +311,7 @@ impl Orders {
                 .collect();
             told.push(json!({
                 "id": order.id, "project": order.project, "slug": order.slug,
-                "phase": order.phase, "request": request, "facts": facts, "sessions": sessions,
+                "phase": order.phase, "request": request, "facts": facts, "sessions": [],"windows":windows,"omittedSessions":omitted,
                 "outcome": self.outcome(&order)?, "signals":self.reading(&order)?.measures,
             }));
             from.insert((order.project, order.repo));
@@ -360,7 +363,10 @@ impl Orders {
             let sessions = self.storage.thread_sessions(&order.thread)?.into_iter();
             let own: BTreeSet<String> = sessions
                 .filter(|session| session.outcome != Some(SessionOutcome::SpawnFailed))
-                .filter(|session| Some(&session.started_at) <= order.closed_at.as_ref())
+                .filter(|session| {
+                    session.started_at >= order.created_at
+                        && Some(&session.started_at) <= order.closed_at.as_ref()
+                })
                 .map(|session| session.harness)
                 .collect();
             if own.is_empty() {
@@ -386,7 +392,8 @@ impl Orders {
     }
 
     /// Runs the script, and reads what it left.
-    async fn run_study(&self, seq: i64, script: &Path, input: &Value) -> Result<Report, String> {
+    async fn run_study(&self, seq: i64, script: &Path, input: Value) -> Result<Report, String> {
+        let input = self.locate(input).await?;
         let folder = self.study_folder(seq);
         private_folder(&folder).map_err(|error| error.to_string())?;
         let (asked, out) = (folder.join("orders.json"), folder.join("report.json"));
@@ -405,7 +412,6 @@ impl Orders {
         let limit = (2 * DEADLINE_S + 120) * 1_000;
         let ran = read_command(&script.to_string_lossy(), &args, limit, None).await;
         let read = read_report(&out);
-        self.forget_input(seq);
         match (read, ran) {
             (Ok(report), _) => Ok(report),
             (Err(_), Err(why)) => Err(why),
@@ -427,7 +433,8 @@ impl Orders {
             "startedAt": parse_ms(&study.started_at),
             "endedAt": study.ended_at.as_deref().and_then(parse_ms),
             "reason": study.body["reason"],
-            "model": study.body["model"],
+            "model": study.body["model"],"requestedModel":study.body["requestedModel"],"effectiveModel":study.body["effectiveModel"],
+            "runner":study.body["runner"],"effort":study.body["effort"],"reader":study.body["reader"],
             "partial": study.body["partial"],
             "refused": study.body["refused"],
             "projects": counted(projects),
@@ -607,6 +614,7 @@ impl Orders {
                 FactoryWork {
                     order: None,
                     launch: Some(launch),
+                    provenance: None,
                 },
             )
             .await?;
@@ -727,7 +735,8 @@ fn found(
         }
     }
     let body = json!({
-        "model": report.model,
+        "model": report.model, "requestedModel":report.requested, "effectiveModel":report.effective,
+        "effort":report.effort, "runner":report.runner,
         "usage": report.usage,
         "ms": report.duration_ms,
         "partial": partial,

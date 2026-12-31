@@ -1,0 +1,117 @@
+//! The local reader receives only candidate paths and the pane's own
+//! time window. Neither the paths nor the pane's arguments enter a report.
+
+use super::{Order, Orders};
+use crate::daemon::socket::CallResult;
+use crate::harness::transcripts::{Budget, TranscriptKind, cwd_forms, study_files};
+use crate::storage::db::SessionOutcome;
+use crate::time::parse_ms;
+use serde_json::{Value, json};
+use std::io::Read;
+use std::path::Path;
+
+pub(super) fn digest(file: &Path) -> Option<String> {
+    const MAX: u64 = 2 * 1024 * 1024;
+    let input = std::fs::File::open(file).ok()?;
+    if !input.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    if input.take(MAX + 1).read_to_end(&mut bytes).ok()? as u64 > MAX {
+        return None;
+    }
+    Some(crate::json::sha256_hex_of(&bytes))
+}
+
+impl Orders {
+    pub(super) fn provenance(&self, recipe: &str) -> Value {
+        let root = self.etabli().ok();
+        let script = |name: &str| digest(&root.as_ref()?.join("scripts").join(name));
+        json!({
+            "fleet":env!("CARGO_PKG_VERSION"),"recipe":recipe,
+            "rules":digest(&self.workflow.join("runtime/factory-recipe.json")),
+            "routing":digest(&self.workflow.join("runtime/model-routing.json")),
+            "study":script("factory-study"),"reviewer":script("run-reviewer")
+        })
+    }
+
+    pub(super) fn windows(&self, order: &Order) -> CallResult<(Vec<Value>, usize)> {
+        let mut windows = Vec::new();
+        let mut offered = 0;
+        let Some(closed) = order.closed_at.as_deref() else {
+            return Ok((windows, 0));
+        };
+        for pane in self.storage.thread_sessions(&order.thread)? {
+            if pane.outcome == Some(SessionOutcome::SpawnFailed)
+                || pane.started_at < order.created_at
+                || pane.started_at.as_str() > closed
+            {
+                continue;
+            }
+            offered += 1;
+            let (Some(kind), Some(cwd), Some(end)) = (
+                TranscriptKind::parse(&pane.harness),
+                pane.cwd.as_deref(),
+                pane.ended_at.as_deref(),
+            ) else {
+                continue;
+            };
+            let to = end.min(closed);
+            let from = pane.started_at.as_str();
+            if windows.len() >= 32
+                || from > to
+                || parse_ms(from).is_none()
+                || parse_ms(to).is_none()
+                || !Path::new(cwd).is_absolute()
+                || self.storage.overlaps_session(&pane, &cwd_forms(cwd), to)?
+            {
+                continue;
+            }
+            let launch: Value = pane
+                .launch
+                .as_deref()
+                .and_then(|v| serde_json::from_str(v).ok())
+                .unwrap_or_default();
+            let home = launch["home"]
+                .as_str()
+                .unwrap_or_else(|| self.homes.of(kind));
+            let requested = (&launch["harness"]["kind"] == &pane.harness)
+                .then(|| launch["harness"]["model"].as_str())
+                .flatten();
+            windows.push(
+                json!({"harness":pane.harness,"cwd":cwd,"from":from,"to":to,"home":home,
+                "requestedModel":requested,"profile":pane.profile,"mode":pane.mode}),
+            );
+        }
+        let omitted = offered - windows.len();
+        Ok((windows, omitted))
+    }
+
+    pub(super) async fn locate(&self, mut input: Value) -> Result<Value, String> {
+        let _reading = self.reading.lock().await;
+        tokio::task::spawn_blocking(move || {
+            let mut budget = Budget {
+                file_bytes: 16 * 1024 * 1024,
+                left: 128 * 1024 * 1024,
+            };
+            for order in input["orders"].as_array_mut().into_iter().flatten() {
+                for pane in order["windows"].as_array_mut().into_iter().flatten() {
+                    pane["files"] = json!(candidates(pane, &mut budget));
+                }
+            }
+            input
+        })
+        .await
+        .map_err(|error| format!("could not locate study traces: {error}"))
+    }
+}
+
+fn candidates(pane: &Value, budget: &mut Budget) -> Option<Vec<String>> {
+    study_files(
+        TranscriptKind::parse(pane["harness"].as_str()?)?,
+        pane["cwd"].as_str()?,
+        pane["home"].as_str()?,
+        parse_ms(pane["from"].as_str()?)?,
+        budget,
+    )
+}

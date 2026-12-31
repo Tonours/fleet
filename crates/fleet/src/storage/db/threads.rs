@@ -56,6 +56,7 @@ impl Storage {
             Some(&FactoryWork {
                 order: Some(order.clone()),
                 launch: None,
+                provenance: None,
             }),
         )
     }

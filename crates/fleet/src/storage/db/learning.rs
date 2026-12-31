@@ -8,6 +8,7 @@ use serde_json::json;
 pub(crate) struct FactoryWork {
     pub order: Option<NewOrder>,
     pub launch: Option<Launch>,
+    pub provenance: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +38,7 @@ impl Launch {
 impl FactoryWork {
     pub(super) fn admit_on(&self, conn: &Connection, thread: &NewThread, at: &str) -> Res<()> {
         if let Some(order) = &self.order {
-            orders::admit_order_on(conn, order, thread, at)?;
+            orders::admit_order_on(conn, order, thread, at, self.provenance.as_ref())?;
         }
         let Some(launch) = &self.launch else {
             return Ok(());

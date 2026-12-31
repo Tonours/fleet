@@ -6729,7 +6729,7 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
     run(async {
         let made = Studied::new(5, true, None);
         db(&made.env)
-            .execute_batch("UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
+            .execute_batch("UPDATE factory_orders SET created_at='2026-11-28T00:00:00.000Z'; UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
             .expect("another project");
         for (order, tool, day, outcome) in [
             ("o-n0", "claude", "2026-11-29", "ended"),

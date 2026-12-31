@@ -12,6 +12,8 @@ export function Entry() {
   const [status, setStatus] = useState<Status>();
   const [asking, ask] = useState(true);
   const [failed, fail] = useState(false);
+  /** The computer whose keys this phone could not erase. */
+  const [left, leave] = useState<string>();
 
   function enter(next: Status) {
     if (next) {
@@ -51,6 +53,13 @@ export function Entry() {
       </PhonePage>
     );
   if (status === undefined) return null;
-  if (status?.paired === false) return <Pairing paired={(name) => enter({ paired: true, name })} ask={() => void start()} />;
-  return <App forgotten={() => enter({ paired: false })} />;
+  if (status?.paired === false) return <Pairing left={left} paired={(name) => enter({ paired: true, name })} ask={() => void start()} />;
+  return (
+    <App
+      forgotten={(left) => {
+        leave(left);
+        enter({ paired: false });
+      }}
+    />
+  );
 }

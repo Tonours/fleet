@@ -301,9 +301,13 @@ for (const [width, height] of [[390, 844], [844, 390]])
     const place = (await acts(page).boundingBox())!;
     /** Always there, until the page has had it. */
     const press = async () => {
-      const heard = page.evaluate(() => new Promise<void>((done) => addEventListener('click', () => done(), { once: true, capture: true })));
+      const click = await page.evaluateHandle(() => {
+        const click = { heard: false };
+        addEventListener('click', () => void (click.heard = true), { once: true, capture: true });
+        return click;
+      });
       await page.touchscreen.tap(place.x + place.width / 2, place.y + place.height / 2);
-      await heard;
+      await expect.poll(() => click.evaluate(({ heard }) => heard)).toBe(true);
     };
     /** Once the page before is past its own. */
     const act = async () => {
@@ -313,7 +317,8 @@ for (const [width, height] of [[390, 844], [844, 390]])
     /** The page has just come, and another act stands there. Its first moment lasts as long as the test needs. */
     const falls = async (title: string) => {
       await expect(heading(page, title)).toBeVisible();
-      const longer = await page.addStyleTag({ content: '[data-part=phone-page] * { animation-duration: 1h !important }' });
+      const longer = await page.addStyleTag({ content: '[data-part=phone-page] * { animation-duration: 3600s !important }' });
+      await expect(acts(page).last()).toHaveCSS('pointer-events', 'none');
       await press();
       await expect(heading(page, title)).toBeVisible();
       await longer.evaluate((style: Element) => style.remove());
@@ -462,6 +467,41 @@ async function forget(page: Page) {
   await confirm(page, 'Oublier');
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
 }
+
+test('a computer that is forgotten while its keys resist gives its place to the next one, and the phone says what is left', { tag: '@flow' }, async ({ page }) => {
+  const { answers } = await pocket(page);
+  await open(page, undefined, true, true);
+  const late = page.locator('[data-part=late]');
+  const left = page.getByRole('main').getByRole('alert');
+  answers.phone_forget = () => {
+    answers.phone_status = () => {
+      throw 'unavailable';
+    };
+    throw 'unavailable';
+  };
+  await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).click();
+  await confirm(page, 'Oublier');
+  await expect(late, 'a phone that cannot tell stays where it is').toHaveText('Ce téléphone n’a pas pu oublier atelier. Réessaie.');
+
+  answers.phone_forget = () => {
+    answers.phone_status = () => ({ paired: false });
+    throw 'unavailable';
+  };
+  await forget(page);
+  await expect(left).toHaveText(/^atelier est oublié, mais ce téléphone n’a pas pu effacer ses clés\..*fleet phone list.*fleet phone revoke/);
+  await expect(places(page)).toHaveCount(0);
+  answers.phone_scan = () => null;
+  await button(page, 'Scanner le code').click();
+  await expect(page.getByRole('main').getByRole('status')).toHaveText('Scan annulé.');
+  await expect(left, 'they are still there').toBeInViewport({ ratio: 1 });
+
+  Object.assign(answers, pairs, { phone_forget: () => null });
+  await button(page, 'Scanner le code').click();
+  await expect(places(page)).toBeVisible();
+  await forget(page);
+  await expect(left, 'all is erased').toHaveCount(0);
+});
+
 /** What this phone still has of the works in hand, whatever their source. */
 const kept = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('fleet:in-hand:')));
 

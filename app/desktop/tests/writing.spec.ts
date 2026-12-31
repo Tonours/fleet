@@ -340,7 +340,7 @@ for (const name of ['a message to Fleet', 'a message to an agent']) {
 
   for (const [what, reason, after] of [
     ['received', undefined, 'Demain, Puis préviens-moi.'],
-    ['refused', 'rejected', 'Classe le dossier.\n\nPuis préviens-moi.Demain, '],
+    ['refused', 'rejected', 'Classe le dossier.\n\nDemain, Puis préviens-moi.'],
   ] as const)
     test(`what is typed while ${name} leaves goes on once it is ${what}`, { tag: '@flow' }, async ({ page }) => {
       let answer!: (reason?: string) => void;
@@ -577,6 +577,39 @@ for (const name of ['a message to Fleet', 'a message to an agent'])
     expect((await layouts()) - before).toBeLessThan(40);
     /** A text written in the document too wakes each rule that looks at what the page holds. */
     expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
+  });
+
+for (const name of ['a message to Fleet', 'a message to an agent'])
+  test(`a press beside the text of ${name} writes in it, where the owner was`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const box = (await places[name].reach(page)).locator('.composer-box');
+    const field = box.getByRole('textbox');
+    const { width, height } = (await box.boundingBox())!;
+    await field.fill('Deux mots');
+    await caretAt(field, 0);
+    const beside = [{ x: 3, y: 20 }, { x: width / 2, y: 3 }, { x: width / 2, y: height - 4 }];
+    for (const position of beside) {
+      await field.blur();
+      await box.click({ position });
+      await expect(field).toBeFocused();
+      await page.keyboard.type('a');
+    }
+    await expect(field).toHaveValue('aaaDeux mots');
+    await field.evaluate((el) => void el.addEventListener('blur', () => el.setAttribute('data-left', '')));
+    for (const position of beside) await box.click({ position });
+    await expect(field, 'pressed while they write, it takes nothing from them').not.toHaveAttribute('data-left');
+  });
+
+for (const [name, mimeType] of [['notes.txt', 'text/plain'], ['plan.png', 'image/png']])
+  test(`what is typed once ${name} is taken away goes on in the message`, { tag: '@flow' }, async ({ page }) => {
+    const one = places['a message to Fleet'];
+    await start(page, one);
+    const field = (await one.reach(page)).getByRole('textbox');
+    await field.fill('Regarde');
+    await page.locator('input[type=file]').setInputFiles({ name, mimeType, buffer: Buffer.from('x') });
+    await page.getByRole('button', { name: `Retirer ${name}` }).click();
+    await page.keyboard.type(' plutôt ceci.');
+    await expect(field).toHaveValue('Regarde plutôt ceci.');
   });
 
 /** Counts the components that React draws, as its own tools do, and the boxes that the page measures. */

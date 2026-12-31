@@ -148,6 +148,9 @@ test('A slash offers the skills of its own harness, and writes one as that harne
   await page.keyboard.press('Tab');
   await expect(field(page)).toHaveValue('Lance $plan-implement ');
   await expect(field(page)).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.type('l');
+  await expect(field(page), 'undone, the name goes on').toHaveValue('Lance /pl');
 });
 
 for (const width of [1512, 900])

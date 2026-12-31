@@ -279,6 +279,7 @@ mod dispatches;
 mod migrations;
 pub use dispatches::{DispatchRecord, DispatchState, NewDispatch, Receipt};
 mod orders;
+pub(crate) use orders::OrderWindow;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 mod learning;
 pub(crate) use learning::{FactoryWork, Launch};

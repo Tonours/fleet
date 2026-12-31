@@ -184,9 +184,12 @@ fn append(
     at: &str,
 ) -> Res<bool> {
     let (column, id) = subject.key();
+    // Capture the last admission in the activation write itself. Keep its
+    // stable id so the order of admissions survives a database rebuild.
     let sql = format!(
         "INSERT INTO factory_learning({column}, kind, body, recorded_at)
-         SELECT ?1, ?2, ?3, ?4
+         SELECT ?1, ?2, CASE WHEN ?2 = 'activate' THEN json_set(?3, '$.lastOrder',
+             (SELECT id FROM factory_orders ORDER BY rowid DESC LIMIT 1)) ELSE ?3 END, ?4
          WHERE (SELECT COALESCE(MAX(seq), 0) FROM factory_learning WHERE {column} = ?1) = ?5"
     );
     Ok(execute(

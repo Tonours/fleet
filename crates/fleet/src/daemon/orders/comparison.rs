@@ -7,7 +7,7 @@ use super::{
     signals::{Reading, Readings, provenance, summary},
 };
 use crate::daemon::socket::CallResult;
-use crate::storage::db::{Improvement, Learning};
+use crate::storage::db::{Improvement, Learning, OrderWindow};
 use crate::time::parse_ms;
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -19,14 +19,13 @@ impl Orders {
     fn window(
         &self,
         one: &Improvement,
-        boundary: &str,
-        after: bool,
+        window: OrderWindow<'_>,
         metric: Metric,
         readings: &mut Readings,
     ) -> CallResult<(Value, Vec<Rc<Reading>>)> {
         let candidates = self
             .storage
-            .comparable_orders(one, boundary, after, SCAN + 1)?;
+            .comparable_orders(one, window, SCAN + 1, None)?;
         let mut scanned = 0;
         let mut selected = Vec::new();
         let mut available = Vec::new();
@@ -64,9 +63,10 @@ impl Orders {
         let Some((trigger, first)) = self.storage.study_boundary(one.study)? else {
             return Ok(Value::Null);
         };
-        let (before, mut observed) = self.window(one, &first, false, metric, readings)?;
-        let after = if let Some(at) = record.at("activate") {
-            let (after, rows) = self.window(one, at, true, metric, readings)?;
+        let (before, mut observed) =
+            self.window(one, OrderWindow::Before(&first, record), metric, readings)?;
+        let after = if record.at("activate").is_some() {
+            let (after, rows) = self.window(one, OrderWindow::After(record), metric, readings)?;
             observed.extend(rows);
             Some(after)
         } else {

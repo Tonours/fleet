@@ -4,7 +4,7 @@
 use super::{OrderPhase, Orders, learning::changed, signals::Readings};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::daemon::threads::pr_ref;
-use crate::storage::db::{Improvement, ImprovementState, Learning, Subject};
+use crate::storage::db::{Improvement, ImprovementState, Learning, OrderWindow, Subject};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -181,18 +181,6 @@ impl Orders {
         }))
     }
 
-    pub(super) fn scope(&self, one: &Improvement) -> CallResult<BTreeSet<(String, String)>> {
-        let mut scope = BTreeSet::new();
-        for entry in one.body["evidence"].as_array().into_iter().flatten() {
-            if let Some(id) = entry["order"].as_str()
-                && let Some(order) = self.storage.order(id)?
-            {
-                scope.insert((order.project, order.repo));
-            }
-        }
-        Ok(scope)
-    }
-
     /// Showing the study is local. Only an explicit activation may refresh a
     /// stale observation, using the same PR that belonged to this launch.
     async fn confirmed_merge(&self, repo: &str, number: i64) -> bool {
@@ -243,23 +231,21 @@ impl Orders {
             return Err(changed());
         }
         let (kind, body) = if let Some(f) = finding {
-            let Some(active) = record.at("activate") else {
+            if record.at("activate").is_none() {
                 return Err(CallError::refused(
                     "activate the change before assessing its effect",
                 ));
-            };
-            let scope = self.scope(&one)?;
-            for id in &f.orders {
-                let order = self.known(id)?;
-                if order.closed_at.is_none()
-                    || order.created_at.as_str() <= active
-                    || one.work.as_ref() == Some(id)
-                    || !scope.contains(&(order.project, order.repo))
-                {
-                    return Err(CallError::refused(
-                        "evidence must be closed work started after activation on a contributing project and repository",
-                    ));
-                }
+            }
+            let cited = self.storage.comparable_orders(
+                &one,
+                OrderWindow::After(&record),
+                f.orders.len(),
+                Some(&f.orders),
+            )?;
+            if cited.len() != f.orders.len() {
+                return Err(CallError::refused(
+                    "evidence must be closed work started after activation on a contributing project and repository",
+                ));
             }
             (
                 "verdict",

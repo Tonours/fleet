@@ -96,8 +96,11 @@ the project and repository pairs that supplied the quotes. Reference orders
 closed before the earliest start among orders studied for the first time.
 If every order was studied before, the cutoff is the start of this study.
 A late correction therefore cannot move the cutoff back to an old incident.
-Later orders must start after activation and be closed. Both sides exclude
-the whole study batch and the order implementing the change. Fleet looks at up to 40 candidates
+Later orders must start after activation and be closed. Fleet records the
+last order admitted at activation. The comparison and the owner's citations
+use that same boundary even when timestamps tie or the clock moves back.
+Both sides exclude the whole study batch and the order implementing the change.
+Fleet looks at up to 40 candidates
 per side, stopping at ten that can answer the chosen question. The figures
 can change when further evidence arrives. The study prompts you to review
 the result at ten eligible orders, when the search reaches its limit, or

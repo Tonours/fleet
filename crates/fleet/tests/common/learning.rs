@@ -512,6 +512,58 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
 }
 
 #[test]
+fn activation_separates_same_millisecond_admissions_for_both_comparison_and_verdict() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("check")]));
+        let launched = work(&made).await;
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+            [&launched],
+        )
+        .unwrap();
+        closed(&made.env, &made.repo, "already", None, &failed("test"));
+        let one = proposal(&made).await;
+        made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        let active = proposal(&made).await;
+        let same = iso_string(active["learning"]["activatedAt"].as_i64().unwrap());
+        conn.execute(
+            "UPDATE factory_orders SET created_at=?1,closed_at=?1 WHERE slug='already'",
+            [&same],
+        )
+        .unwrap();
+        dated(&made, &made.repo, "next", &same, &failed("test"));
+        let shown = proposal(&made).await;
+        let after = &shown["learning"]["comparison"]["after"];
+        assert_eq!(after["ids"], json!(["o-next"]));
+        dated(
+            &made,
+            &made.repo,
+            "rollback",
+            "2026-10-01T00:00:00.000Z",
+            &failed("test"),
+        );
+        let updated = proposal(&made).await;
+        let comparison = &updated["learning"]["comparison"];
+        assert_eq!(comparison["after"]["ids"], json!(["o-next", "o-rollback"]));
+        assert_eq!(comparison["before"]["ids"], json!([]));
+        let cite = |id| {
+            record(
+                "i1-1",
+                revision(&shown),
+                json!({
+                    "kind":"verdict","verdict":"ineffective","orders":[id],"finding":"Check still fails."
+                }),
+            )
+        };
+        assert!(made.call(cite("o-already")).await.is_err());
+        made.call(cite("o-next")).await.unwrap();
+    });
+}
+
+#[test]
 fn an_owner_observes_merged_work_then_corrects_their_verdict_using_comparable_orders() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));

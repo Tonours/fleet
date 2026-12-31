@@ -194,12 +194,15 @@ impl Reading {
         Ok(())
     }
 
-    /// The memory it holds, near enough to bound it.
+    /// The memory it holds, with the room that rows out of the window left behind.
     fn bytes(&self) -> usize {
-        let rows = self.rows.iter().map(|(_, row)| {
-            row.text.len() + row.id.len() + std::mem::size_of::<(u64, Speech)>() + ROW_OVERHEAD
-        });
-        FILE_OVERHEAD + rows.sum::<usize>()
+        let texts = self
+            .rows
+            .iter()
+            .map(|(_, row)| row.text.capacity() + row.id.capacity() + ROW_OVERHEAD);
+        FILE_OVERHEAD
+            + self.rows.capacity() * std::mem::size_of::<(u64, Speech)>()
+            + texts.sum::<usize>()
     }
 }
 

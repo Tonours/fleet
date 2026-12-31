@@ -334,6 +334,35 @@ fn a_transcript_written_during_the_reads_loses_no_line() {
 }
 
 #[test]
+fn the_room_of_rows_out_of_the_window_counts() {
+    let kind = TranscriptKind::Claude;
+    let mut world = World::new();
+    let path = world.file(kind, 0);
+    let mut text = opening(kind, CWD, MARKER);
+    while text.len() < SMALL.window {
+        text += &message(kind, "assistant", "ok");
+    }
+    world.write(&path, text.as_bytes());
+    let (_, saved) = world.read(Readings::new(), SMALL);
+    world.append(&path, "\n".repeat(SMALL.window).as_bytes());
+    let (seen, saved) = world.read(saved, SMALL);
+    assert!(seen.rows.is_empty());
+    let reading = saved.values().next().unwrap();
+    let room = reading.rows.capacity() * std::mem::size_of::<(u64, Speech)>();
+    assert!(room > 0 && reading.bytes() >= FILE_OVERHEAD + room);
+
+    let row = std::mem::size_of::<(u64, Speech)>();
+    let reading = Reading {
+        rows: Vec::with_capacity(HELD_BYTES / row + 1),
+        ..Reading::default()
+    };
+    let mut open = Dialogues::default();
+    let files = Readings::from([((kind, String::new()), reading)]);
+    open.keep((Vec::new(), String::new()), files, Instant::now());
+    assert!(open.0.is_empty(), "over the limit without a row");
+}
+
+#[test]
 fn a_dialogue_frees_what_it_no_longer_reads() {
     let mut world = World::new();
     for name in 0..2 {

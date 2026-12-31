@@ -60,11 +60,11 @@ function twinOf(field: HTMLTextAreaElement, text: string) {
 /** Past so much of it, what is too long is one block: a browser would draw thousands of lines each time. */
 const most = { characters: 4000, lines: 60 };
 
-/** What does not fit, from `data-past` on, is tinted where it is: one layer for each line, behind the words. */
+/** What does not fit, from `data-past` to `data-until`, is tinted where it is: one layer for each line, behind the words. */
 function tint(field: HTMLTextAreaElement) {
   const { value, dataset, style } = field;
   const start = Number(dataset.past);
-  const end = value.trimEnd().length;
+  const end = dataset.until ? Number(dataset.until) : value.trimEnd().length;
   if (!dataset.past || start >= end) return void style.removeProperty('--excess');
   const words = twinOf(field, value.slice(0, start + most.characters));
   const range = document.createRange();

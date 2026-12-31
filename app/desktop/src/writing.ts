@@ -223,6 +223,8 @@ const encoder = new TextEncoder();
 export interface Limit {
   /** Its end, past the limit. */
   past: string;
+  /** Where that starts, when more can follow it. */
+  from?: number;
   /** Nothing, until it comes near its limit. */
   says?: string;
 }

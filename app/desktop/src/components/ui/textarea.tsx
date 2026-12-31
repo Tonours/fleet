@@ -21,7 +21,7 @@ export function Field({
   ref,
   box,
   value,
-  limit: { past, says } = { past: '' },
+  limit: { past, says, from: begins } = { past: '' },
   onChange,
   onKeyDown,
   'aria-describedby': described,
@@ -40,7 +40,7 @@ export function Field({
   const id = useId();
   // What it says while it is empty takes its lines too.
   const hint = value ? '' : props.placeholder;
-  const from = startOf(value, past);
+  const from = begins ?? startOf(value, past);
   const news = past ? 'Texte trop long.' : says && 'Bientôt trop long.';
   const told = useRef<typeof news>(undefined);
   useLayoutEffect(() => {
@@ -91,6 +91,7 @@ export function Field({
       {...props}
       ref={field}
       data-past={past ? from : undefined}
+      data-until={begins === undefined ? undefined : begins + past.length}
       data-says={says && id}
       aria-invalid={!!past || undefined}
       aria-describedby={[described, says && id].filter(Boolean).join(' ') || undefined}

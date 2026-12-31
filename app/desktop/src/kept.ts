@@ -16,6 +16,10 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
     }
   }
   const get = () => (held ??= { value: stored() }).value;
+  const watch = (watcher: () => void) => {
+    watchers.add(watcher);
+    return () => watchers.delete(watcher);
+  };
   const store = {
     get,
     set(value: T) {
@@ -46,11 +50,9 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
     },
     /** Whether this machine has not kept the last one. */
     refused: () => refused,
-    use: () =>
-      useSyncExternalStore((watcher) => {
-        watchers.add(watcher);
-        return () => watchers.delete(watcher);
-      }, get),
+    use: () => useSyncExternalStore(watch, get),
+    /** What `pick` finds in it: a word, a count, or what it gave before. Who reads that is drawn again when it changes, and not at each letter. */
+    useOf: <Part>(pick: (value: T) => Part) => useSyncExternalStore(watch, () => pick(get())),
   };
   return store;
 }

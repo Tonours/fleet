@@ -1,5 +1,6 @@
 import { expectationNames, sameAs, type OrderAPI } from './factory.ts';
-import { inOne } from './writing.ts';
+import { inWords } from './waiting.ts';
+import { inOne, limited, type Limit } from './writing.ts';
 
 /**
  * The line of a project, as `desktop-line` of `docs/protocol.md` gives it: Etabli's recipe, which
@@ -128,18 +129,22 @@ const troubles: Record<string, (value: string) => string> = {
 };
 export const troubleOf = ({ kind, value, id }: Trouble) => troubles[kind]?.(value ?? '') ?? id;
 
-const orders = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
-export const seenIn = ({ orders: names, of }: Lesson) => `${names.length} des ${of} derniers ordres : ${names.join(', ')}`;
-/** Counts, not a rate: so few orders make none. */
-export const cameOf = ({ before, after }: Effect) =>
-  `avant, ${before.of ? `${before.seen} sur ${orders(before.of)}` : 'aucun ordre terminé'} ; depuis, ${after.of ? `${after.seen} sur ${orders(after.of)}` : 'aucun ordre terminé'}`;
+export const seenIn = ({ orders: names, of }: Lesson) => `Vu dans ${names.length} des ${of} derniers travaux : ${names.join(', ')}`;
+/** Counts, not a rate: so few works make none. */
+export function cameOf({ before, after }: Effect): string {
+  const seen = (n: number, of: number) => (of ? `${n || 'aucun'} ${n > 1 ? 'travaux' : 'travail'} sur ${of}` : 'aucun travail fini');
+  return `Avant, ${seen(before.seen, before.of)}. Depuis, ${seen(after.seen, after.of)}.`;
+}
+
+/** When its agent has brought nothing for so many times, its owner is told. */
+const calls = (n: number) => `après ${inWords(n)} ${n > 1 ? 'essais qui n’apportent' : 'essai qui n’apporte'} rien`;
 
 /** What a proposal adds, in the words of the line. */
 export function adds({ add }: Lesson): string {
-  if (add.guidance) return `Consigne : « ${add.guidance} »`;
-  if (add.step) return `Étape « ${add.step.name} » : ${add.step.ask}`;
-  if (add.wakes) return `Fleet t’appelle après ${add.wakes} ${add.wakes > 1 ? 'réveils' : 'réveil'} sans résultat`;
-  return 'Relecture de sécurité à chaque changement';
+  if (add.guidance) return add.guidance;
+  if (add.step) return `Étape ${add.step.name} : ${add.step.ask}`;
+  if (add.wakes) return `T’appeler ${calls(add.wakes)}`;
+  return 'Une relecture de sécurité à chaque changement';
 }
 
 /** The line with a proposal, or without a change when it already has it. */
@@ -162,23 +167,53 @@ const twice = (all: string[]) => {
 
 const control = /\p{Cc}/u;
 
-/** What the daemon would refuse of a line, said before it is sent. */
-export function mistakes({ keep, steps, guidance }: Workflow): string[] {
+/** What the daemon takes of the rules: how many, and how long each one. */
+const rules = { lines: 10, characters: 300 };
+
+/**
+ * Where some rules stand to these limits, one on each line. The first one that does not fit is marked where it is, in the
+ * middle of the others.
+ */
+export function ruled(text: string): Limit {
+  const all: { at: number; rule: string }[] = [];
+  let at = 0;
+  for (const line of text.split('\n')) {
+    const rule = line.trim();
+    if (rule) all.push({ at: at + line.indexOf(rule), rule });
+    at += line.length + 1;
+  }
+  let near: { says: string; left: number } | undefined;
+  for (const [i, { at, rule }] of all.slice(0, rules.lines).entries()) {
+    const { past, says } = limited(rule, rules);
+    if (!says) continue;
+    const which = all.length > 1 ? `Consigne ${i + 1} : ${says[0].toLowerCase()}${says.slice(1)}` : says;
+    if (past) return { past, says: which, from: at + rule.length - past.length };
+    const left = rules.characters - [...rule].length;
+    if (!near || left < near.left) near = { says: which, left };
+  }
+  const extra = all[rules.lines];
+  if (!extra) return { past: '', says: near?.says };
+  const n = all.length - rules.lines;
+  return { past: text.slice(extra.at).trimEnd(), says: `${n} ${n > 1 ? 'consignes' : 'consigne'} de trop, ${rules.lines} au plus`, from: extra.at };
+}
+
+/** What the daemon would refuse of a line, said before it is sent. Its fields tell by themselves what is too long in them, while they are `shown`. */
+export function mistakes({ keep, steps, guidance }: Workflow, shown = false): string[] {
   const found: (string | false | undefined)[] = [
     keep.length > 20 && 'Vingt noms réservés au plus',
-    guidance.length > 10 && 'Dix consignes au plus',
+    !shown && guidance.length > rules.lines && 'Dix consignes au plus',
     steps.length > 5 && 'Cinq étapes au plus',
   ];
   const path = keep.find((name) => name.includes('/') || long(name, 64) || name === '.' || name === '..');
   found.push(path && `« ${path} » n’est pas le nom d’un seul fichier ou dossier`);
-  const wide = guidance.find((line) => long(line, 300));
+  const wide = !shown && guidance.find((line) => long(line, rules.characters));
   found.push(wide && `Une consigne tient en 300 caractères : « ${wide.slice(0, 40)}… »`);
   const odd = [...keep, ...guidance, ...steps.map(({ ask }) => ask)].find((line) => control.test(line));
   found.push(odd && `« ${odd.replace(/\p{Cc}/gu, ' ').slice(0, 40)} » contient une tabulation ou un caractère invisible`);
   for (const { name, ask } of steps) {
     if (!/^[a-z0-9-]{1,32}$/.test(name)) found.push(`Le nom d’une étape s’écrit en minuscules, chiffres et tirets : « ${name || ask.slice(0, 40)} »`);
     else if (!ask) found.push(`L’étape « ${name} » ne demande rien`);
-    else if (long(ask, 300)) found.push(`L’étape « ${name} » tient en 300 caractères`);
+    else if (!shown && long(ask, 300)) found.push(`L’étape « ${name} » tient en 300 caractères`);
   }
   for (const all of [keep, guidance, steps.map(({ name }) => name)]) {
     const again = twice(all);
@@ -187,31 +222,58 @@ export function mistakes({ keep, steps, guidance }: Workflow): string[] {
   return found.filter((one): one is string => !!one);
 }
 
-export interface Change {
-  what: string;
-  before: string;
-  after: string;
+const parts = ['guidance', 'steps', 'keep', 'wakes', 'threatAlways', 'reviewers'] as const;
+
+/** The parts that a new line changes of the one that was read. A line without a number of wakes has the daemon's one. */
+export const changes = (was: Workflow, now: Workflow, most: number) =>
+  parts.filter((part) => JSON.stringify(was[part] ?? most) !== JSON.stringify(now[part] ?? most));
+
+/** Whether the daemon has this very line, with what was put aside. */
+export const sameLine = (one: Workflow, other: Workflow, most: number) =>
+  !changes(one, other, most).length && JSON.stringify(one.dismissed) === JSON.stringify(other.dismissed);
+
+/** What the page of a project says of a line at each of its rows: a sentence, or one for each thing that is asked. */
+export const rows = {
+  code({ guidance, steps }: Workflow) {
+    const asked = [...guidance.map((rule) => `Consigne : ${rule}`), ...steps.map(({ name, ask }) => `Étape ${name} : ${ask}`)];
+    return asked.length ? asked : ['Par l’agent, sans consigne de ta part'];
+  },
+  review({ threatAlways, reviewers }: Workflow, { evidence }: ProjectLine['recipe']) {
+    const always = threatAlways || evidence.some(({ name, when }) => name === 'review.threat' && !when);
+    const first = reviewers.length ? `, ${reviewers.join(', puis ')} d’abord` : '';
+    return [`Par un autre modèle${first}, deux tours au plus. Avec une relecture de sécurité ${always ? 'à chaque changement' : 'quand le changement le demande'}`];
+  },
+  stop: ({ wakes }: Workflow, recipe: ProjectLine['recipe']) => [`T’appelle ${calls(wakes ?? recipe.wakes)}`],
+  keep: ({ keep }: Workflow, recipe: ProjectLine['recipe']) => [[...new Set([...recipe.keep, ...keep])].join(', ') || 'Aucun nom'],
+} satisfies Record<string, (line: Workflow, recipe: ProjectLine['recipe']) => string[]>;
+
+/** A sentence that stays, one that a change takes away, or one that it brings. */
+export interface Said {
+  text: string;
+  is: 'kept' | 'gone' | 'new';
 }
 
-const listed = (all: string[]) => (all.length ? all.join('\n') : '(rien)');
-
-/** What a new line changes of the one that was read, part by part. */
-export function changes(was: Workflow, now: Workflow, most: number): Change[] {
-  const threat = (always: boolean) => (always ? 'à chaque changement' : 'quand le changement le demande');
-  const reviewer = (names: string[]) => (names.length ? names.join(', puis ') : 'l’ordre d’Etabli');
-  const wakes = (n: number | null) => `après ${n ?? most} ${(n ?? most) > 1 ? 'réveils' : 'réveil'} sans résultat`;
-  const all: [keyof Workflow, string, (line: Workflow) => string][] = [
-    ['guidance', 'Consignes', ({ guidance }) => listed(guidance)],
-    ['steps', 'Étapes en plus', ({ steps }) => listed(steps.map(({ name, ask }) => `${name} : ${ask}`))],
-    ['keep', 'Noms réservés', ({ keep }) => listed(keep)],
-    ['wakes', 'Fleet t’appelle', (line) => wakes(line.wakes)],
-    ['threatAlways', 'Relecture de sécurité', (line) => threat(line.threatAlways)],
-    ['reviewers', 'Relecteur', ({ reviewers }) => reviewer(reviewers)],
-  ];
-  // By value: a line can hold the very word that says it holds none.
-  return all
-    .filter(([part]) => JSON.stringify(was[part]) !== JSON.stringify(now[part]))
-    .map(([, what, words]) => ({ what, before: words(was), after: words(now) }));
+/** What a row said and what it says now, in one list: what goes stands over what comes in its place. */
+export function compared(was: readonly string[], now: readonly string[]): Said[] {
+  const all: Said[] = [];
+  let at = 0;
+  let fresh: Said[] = [];
+  const upTo = (end: number) => {
+    all.push(...was.slice(at, end).map((text) => ({ text, is: 'gone' as const })), ...fresh);
+    fresh = [];
+    at = end;
+  };
+  for (const text of now) {
+    const found = was.indexOf(text, at);
+    if (found < 0) fresh.push({ text, is: 'new' });
+    else {
+      upTo(found);
+      all.push({ text, is: 'kept' });
+      at = found + 1;
+    }
+  }
+  upTo(was.length);
+  return all;
 }
 
 /** The name of an order, from the first words of what it asks. */
@@ -249,7 +311,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order study refused: no improvement \S+ waits for you$/, () => 'Cette proposition est déjà décidée'],
   [/^order study refused: no project holds (.+) any more$/, (project) => `Fleet n’a plus de projet pour ${project}`],
   [/^order study refused: \S+ is starting$/, () => 'Cette proposition démarre déjà'],
-  [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => 'Cette ligne a changé entre-temps'],
+  [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => 'Ces étapes ont changé entre-temps'],
 ];
 
 export function refusal(text: string): string {

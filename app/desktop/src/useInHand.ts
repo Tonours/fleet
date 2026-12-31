@@ -21,8 +21,8 @@ export function useInHand(
     tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
-    /** The order that they have just launched, and the one that its page could not read. */
-    launched?: string;
+    /** The orders that they launched, and the one that its page could not read. */
+    launched: ReadonlySet<string>;
     unknown?: string;
     /** The pull requests of « Reviews », and whether each one is read. */
     followed: ReadonlyMap<string, boolean>;

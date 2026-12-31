@@ -222,8 +222,8 @@ interface Props {
   offline: boolean;
   /** The space is on screen. */
   shown: boolean;
-  /** Nothing gives it any more: it stays as it was read, and nothing can be done of it. */
-  lost: boolean;
+  /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
+  recalled: boolean;
   /** Leads to the question that its agent asks. */
   answer?: () => void;
   /** Leads to what holds every order. */
@@ -244,7 +244,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, lost, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, recalled, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -262,7 +262,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [slot, hold] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
-  const acts = useActs({ scope, order, listed: listing, offline, lost, acted });
+  const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
 
   const flow = flowOf(order);
   const [plan, code, checks, review, merge] = flow.steps;
@@ -345,7 +345,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = actOf({ order, state, acts, answer, blocked });
+  const button = actOf({ order, state, acts, recalled, answer, blocked });
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;

@@ -299,7 +299,7 @@
   &[data-covered] {
     margin-top: var(--head);
     padding-top: calc(var(--opening) - var(--head));
-    [data-part=opening] > :not([data-part=head]) { visibility: hidden }
+    [data-part=opening] { visibility: hidden; > [data-part=head] { visibility: visible } }
   }
 }
 /* A message on a phone held sideways, including the time it travels over the keyboard. */

@@ -1090,7 +1090,7 @@ test.describe('place', () => {
       await expect(lit(page)).toContainText('Aujourd’hui');
       await expect.poll(() => names(page)).toEqual(['Garder la session', 'Importer les contacts']);
       await expect(told(page)).toContainText('Thème sombre\u00a0: onglet fermé, son agent continue');
-      if (how === 'keys') await page.keyboard.press('Control+z');
+      if (how === 'keys') await page.keyboard.press('ControlOrMeta+z');
       else await takeBack(page).click();
       await expect(lit(page), how).toContainText('Thème sombre');
       await expect.poll(() => names(page), how).toEqual(['Garder la session', 'Thème sombre', 'Importer les contacts']);
@@ -1357,7 +1357,7 @@ test.describe('place', () => {
       await cross(page, name).click();
       await expect(pane(page)).toBeVisible();
       await expect(told(page)).toContainText(says);
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       await expect(lit(page)).toContainText(name);
       await expect.poll(() => names(page)).toEqual(all);
     }
@@ -1956,7 +1956,7 @@ test.describe('undo', () => {
     await cross(page, 'Garder la session').click();
     await expect(told(page)).toContainText('Garder la session\u00a0: onglet fermé, son agent continue');
     await expect(field).toBeFocused();
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect(field).not.toHaveValue('Une moitié');
     await expect.poll(() => names(page)).toEqual(['Thème sombre', 'Filtres de recherche']);
     await field.fill('Une phrase');
@@ -1991,14 +1991,14 @@ test.describe('undo', () => {
       await expect(told(page), stay).toContainText(first);
       await page.clock.runFor(200);
       await expect(told(page), stay).toHaveCount(0);
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       await expect.poll(() => names(page), stay).not.toContain(first);
     }
     await expect(cross(page, 'Thème sombre')).toHaveCount(0);
     await row(page, 'Thème sombre').click();
     await cross(page, 'Thème sombre').click();
     await expect(pane(page)).toBeVisible();
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect(lit(page)).toContainText('Thème sombre');
     await page.clock.runFor(2_500);
     await expect(told(page)).toHaveText('Remis comme avant');
@@ -2015,15 +2015,17 @@ test.describe('undo', () => {
       await expect(told(page)).toContainText(`${name}\u00a0: onglet fermé`);
     }
     await expect(told(page)).toHaveCount(1);
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => names(page)).toEqual(['Garder la session', 'Importer les contacts']);
-    await page.keyboard.press('Control+z');
+    await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => names(page)).toEqual(['Garder la session', 'Importer les contacts']);
   });
 
   test('A work that one opens again is offered back no more', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
     await start(page, several());
     await hold(page, 'Thème sombre', 'Garder la session');
+    await page.clock.pauseAt(now + 600_000);
     await place(page, 'Thème sombre').hover();
     await cross(page, 'Thème sombre').click();
     await expect(takeBack(page)).toBeVisible();
@@ -2240,7 +2242,7 @@ test.describe('keys', () => {
       await place(page, name).focus();
       await page.keyboard.press('Delete');
       await expect(place(page, next)).toBeFocused();
-      await page.keyboard.press('Control+z');
+      await page.keyboard.press('ControlOrMeta+z');
       await expect(place(page, name)).toBeFocused();
       await expect.poll(() => names(page)).toEqual(['Thème sombre', 'Garder la session']);
     }

@@ -100,7 +100,7 @@ test('an order waits under what its owner does of it, or goes on', () => {
   assert.deepEqual(waits(mine('answer its question: `fleet context --question q1`')), { Répondre: ['Ordre a: Son agent attend ta réponse.'] });
   assert.deepEqual(waits(merges), { Fusionner: ['Ordre a: Il ne manque que ta fusion.'] });
   assert.deepEqual(waits({ ...merges, remarks: 2, pr: { ...merges.pr, weakened: ['a.test.ts (deleted)'], optional: { failed: ['lint'], more: 0, running: false, whole: true } } }), {
-    Fusionner: ['Ordre a: Il ne manque que ta fusion. La PR supprime un fichier de tests. Contrôle facultatif en échec : lint. 2 remarques à lire.'],
+    Fusionner: ['Ordre a: Il ne manque que ta fusion. Un fichier de tests supprimé, lint en échec, 2 remarques à lire.'],
   });
   const { own, now: says } = cases.find(({ word }) => word === 'Deux objections');
   assert.deepEqual(waits({ ...own, phase: 'reviewing' }), { Fusionner: [`Ordre a: ${says}`] });

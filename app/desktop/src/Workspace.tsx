@@ -988,13 +988,17 @@ export const Workspace = memo(function Workspace(props: Props) {
     keepPlace();
     leaveTab();
   }
-  /** The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had. */
-  function closeTab(id: string) {
+  /**
+   * The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had: its owner
+   * goes to the `next` work, or else back to the day.
+   */
+  function closeTab(id: string, next?: Work) {
+    if (next) openWork(next);
     inHand.close(id);
-    if (lit === id) {
+    if (!next && lit === id) {
       if (space === 'chief') pages.clear();
       go('day');
-    } else if (id === tab) leaveTab();
+    } else if (!next && id === tab) leaveTab();
     pages.drop(id);
     for (const view of all) positions.current[placeOf(view, id)] = undefined;
   }
@@ -1636,6 +1640,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const order = d.lines && (reading || factory.page?.projects.length) ? () => openOrder({ create: true }) : undefined;
   const create = order ?? (d.dialogue ? toField : undefined);
   const n = works.waits.length + (works.outage ? 1 : 0);
+  /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
+  const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
   const toMe = (n: number) => (n ? { word: `${n} pour toi`, mine: true } : {});
   const counted = reading
     ? { word: 'lecture…', mine: false }
@@ -1919,6 +1925,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               if (!left) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
+            onward={{
+              next: upNext && { name: upNext.name, open: () => closeTab(inHand.on!.id, upNext) },
+              drop: () => closeTab(inHand.on!.id),
+            }}
             arrived={(page) => {
               if (!move.current && !elsewhere()) toOrder(page);
             }}

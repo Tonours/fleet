@@ -3,9 +3,9 @@ import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
 import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
-import { isHalted, isMine, outageOf, remarksOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
+import { isHalted, isMine, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
-import { flowOf, optionalOf, stateOf, weakness } from './flow.ts';
+import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
 import { watchdog } from './question.ts';
 import { asks, kindOf } from './subjects.ts';
@@ -115,17 +115,11 @@ const brief = (says: string) => says.replace(/(?: ·|,| (?:avec|depuis|jusqu|par
 /** An agent that holds its terminal, or asks something that the reading leaves out. */
 const callsFor = (state?: string) => (state === 'blocked' ? 'Au terminal' : 'Une question');
 
-/** Why an order waits: its state in a sentence, then what is to look at before a merge. */
+/** Why an order waits: its state in a sentence, then what its merge goes without. */
 function reason(order: OrderRow): string {
   const { act, now } = stateOf(order, 'Son agent');
-  if (act !== 'Fusionner') return now;
-  const [weak, optional] = [weakness(order.pr?.weakened ?? []), optionalOf(order)?.words];
-  return [
-    now,
-    weak && `${weak}.`,
-    optional && `${optional}.`,
-    order.remarks && `${remarksOf(order.remarks)} à lire.`,
-  ].filter(Boolean).join(' ');
+  const left = act === 'Fusionner' && briefly(leftOf(order));
+  return left ? `${now} ${left}.` : now;
 }
 
 const checked: Record<VerificationItem['kind'], (n: number) => string> = {

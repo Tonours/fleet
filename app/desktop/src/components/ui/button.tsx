@@ -83,7 +83,7 @@ export interface Wait {
 }
 
 /** Whether something has gone on for `ms`. It is right from the first look at a page that one comes back to. */
-function usePast(since: number | undefined, ms: number) {
+export function usePast(since: number | undefined, ms: number) {
   const [past, set] = useState<number>();
   useEffect(() => {
     if (since === undefined) return;

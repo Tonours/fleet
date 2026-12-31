@@ -1017,7 +1017,8 @@ test('The rows that a hand unfolds keep their height under it', { tag: '@flow' }
   await expect(work(page, 'Travail 6')).toBeFocused();
   await drawn(page);
   const places = await heights(pane(page));
-  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts'] }) });
+  const optional = { failed: ['compare', 'visuel'], more: 0, running: true, whole: true };
+  chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts', '.github/workflows/ci.yml (CI)'], optional }) });
   const says = work(page, 'Travail 6').locator('[data-part=says]');
   await expect(says).toContainText('12 remarques à lire.');
   expect(await heights(pane(page))).toEqual(places);

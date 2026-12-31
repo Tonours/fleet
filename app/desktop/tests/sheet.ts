@@ -116,6 +116,21 @@ export async function other(page: Page, name: string) {
   await sheet(page).getByRole('button', { name: 'Autres actions' }).click();
   return page.getByRole('menuitem', { name });
 }
+/** What this window asks the system to open, once it is open itself. A browser can refuse. */
+export async function links(page: Page) {
+  const browser = { opened: [] as string[], refuses: false };
+  await page.exposeFunction('opens', (url: string) => {
+    if (browser.refuses) throw new Error('no browser');
+    browser.opened.push(url);
+  });
+  await page.evaluate(() => {
+    type Invoke = (name: string, args: { url: string }) => Promise<unknown>;
+    const host = window as unknown as { opens(url: string): Promise<void>; __TAURI_INTERNALS__: { invoke: Invoke } };
+    const { invoke } = host.__TAURI_INTERNALS__;
+    host.__TAURI_INTERNALS__.invoke = (name, args) => (name === 'open_web_link' ? host.opens(args.url) : invoke(name, args));
+  });
+  return browser;
+}
 /** The app on the sheet of this order. */
 export async function read(page: Page, one: FullOrder, more?: Parameters<typeof works>[2]) {
   const rig = await works(page, [one], more);

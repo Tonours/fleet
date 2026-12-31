@@ -557,6 +557,21 @@ pub enum RelayGo {
     Auto,
 }
 
+impl RelayGo {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Auto => "auto",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Owner, Self::Auto]
+            .into_iter()
+            .find(|go| go.as_str() == text)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSpec {
     pub slug: String,
@@ -1867,11 +1882,12 @@ fn project_relay(ctx: &mut Ctx, value: Option<&Value>) -> Option<ProjectRelay> {
     let plan_profile = required(ctx, map, "planProfile", name);
     let implement_profile = required(ctx, map, "implementProfile", name);
     let go = optional(ctx, map, "go", |ctx, value| match value {
-        Some(Value::String(text)) if text == "owner" => Some(RelayGo::Owner),
-        Some(Value::String(text)) if text == "auto" => Some(RelayGo::Auto),
-        Some(Value::String(_)) => {
-            ctx.issue("Invalid option: expected one of \"auto\"|\"owner\"");
-            None
+        Some(Value::String(text)) => {
+            let go = RelayGo::parse(text);
+            if go.is_none() {
+                ctx.issue("Invalid option: expected one of \"auto\"|\"owner\"");
+            }
+            go
         }
         other => {
             mismatch(ctx, "string", other);

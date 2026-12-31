@@ -18,7 +18,7 @@ import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
 import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
-import { excess, inOne } from './writing';
+import { inOne, limited } from './writing';
 
 /** A row of buttons. */
 export const actions = 'my-3 flex flex-wrap items-center gap-2';
@@ -407,7 +407,7 @@ export function ReviewRequest({
     notify(status(reassigned ? 'destination' : 'changed'));
   }, [reassigned, newHead]);
   const text = inOne(draft.text);
-  const extra = excess(text, { bytes: 1200 });
+  const limit = limited(text, { bytes: 1200 });
   const body = { head: result?.head, seen: result?.seen, route: draft.route, text };
   function change(update: Partial<Draft>) {
     const next = { ...draft, ...update, edit: operationId() };
@@ -779,7 +779,7 @@ export function ReviewRequest({
               <Textarea
                 className="mt-2"
                 rows={2}
-                excess={extra}
+                limit={limit}
                 disabled={away}
                 value={draft.text}
                 onChange={(e) => change({ text: e.target.value })}
@@ -793,7 +793,7 @@ export function ReviewRequest({
             <div data-part="sends" className={actions + ' [--inset:min(1rem,5vw)]'}>
               <Button
                 variant={lead}
-                disabled={disabled || blocked || !result || !chosen || !text || !!extra}
+                disabled={disabled || blocked || !result || !chosen || !text || !!limit.past}
                 during="Préparation…"
                 onClick={() => run({ action: 'preview', ...body })}
               >

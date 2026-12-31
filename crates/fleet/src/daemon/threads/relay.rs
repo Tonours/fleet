@@ -3,7 +3,6 @@
 //! the owner.
 
 use super::*;
-use crate::config::schema::RelayGo;
 use crate::daemon::asks::MAX_QUESTION_BYTES;
 use crate::daemon::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
 use crate::harness::kinds::plan_adversary;
@@ -453,7 +452,7 @@ impl Threads {
         if !independent(relay, &relay.authors) {
             return self.relay_replan(relay, "an author joined the plan adversary's family");
         }
-        let auto = self.auto_go(&thread.project);
+        let auto = self.auto_go(relay, &thread.project);
         if verdict == "approve" {
             if !auto {
                 return self.relay_ask(thread, relay.clone(), RelayPhase::Judging, Ask::Go);
@@ -516,11 +515,9 @@ impl Threads {
 
     /// Whether `project`'s `relay.go` hands an approved plan over without
     /// asking the owner.
-    pub(super) fn auto_go(&self, project: &str) -> bool {
-        self.projects
-            .get(project)
-            .and_then(|project| project.relay.as_ref().map(|default| default.go))
-            == Some(RelayGo::Auto)
+    pub(super) fn auto_go(&self, relay: &RelayRecord, project: &str) -> bool {
+        let of_project = || Some(self.projects.get(project)?.relay?.go);
+        relay.go.or_else(of_project) == Some(RelayGo::Auto)
     }
 
     /// Back to `planning` with the print cleared, so the plan is judged again.

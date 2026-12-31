@@ -523,11 +523,6 @@ table|factory_studies|factory_studies|CREATE TABLE factory_studies (
     ended_at TEXT,
     CHECK ((ended_at IS NULL) = (status = 'running'))
 )
-table|factory_told|factory_told|CREATE TABLE factory_told (
-    order_id TEXT NOT NULL REFERENCES factory_orders(id),
-    work TEXT NOT NULL,
-    PRIMARY KEY (order_id, work)
-) WITHOUT ROWID
 table|fixed_notices|fixed_notices|CREATE TABLE fixed_notices (repo TEXT NOT NULL, number INTEGER NOT NULL, reviewer TEXT NOT NULL, event TEXT NOT NULL, url TEXT NOT NULL, branch TEXT NOT NULL, thread TEXT, pushed_at INTEGER NOT NULL, state TEXT NOT NULL CHECK (state IN ('waiting','woken','due','sent','skipped')), email TEXT, detail TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (repo, number, reviewer, event))
 table|fleet_state|fleet_state|CREATE TABLE fleet_state (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -735,7 +730,7 @@ table|relays|relays|CREATE TABLE relays (
         runs INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
-    )
+    , go TEXT CHECK (go IN ('auto','owner')))
 table|review_actions|review_actions|CREATE TABLE review_actions (
     id INTEGER PRIMARY KEY, request TEXT NOT NULL REFERENCES review_tracking(request),
     operation TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, head TEXT NOT NULL,

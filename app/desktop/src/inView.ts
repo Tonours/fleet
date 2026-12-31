@@ -4,6 +4,15 @@ export function inView(target: HTMLElement) {
   return [2, height / 2, height - 2].some((y) => target.contains(document.elementFromPoint(left + width / 2, top + y)));
 }
 
+/** A field comes into view with what it says of its limit, which stands under it: as far as it from what covers the page. */
+export function reveal(field: HTMLElement) {
+  field.scrollIntoView({ block: 'nearest' });
+  const says = document.getElementById(field.dataset.says ?? '');
+  if (!says) return;
+  says.style.scrollMarginBottom = getComputedStyle(field).scrollMarginBottom;
+  says.scrollIntoView({ block: 'nearest' });
+}
+
 /** A control shows with its words. */
 export const rowOf = (control: HTMLElement) => control.closest('label') ?? control;
 

@@ -219,15 +219,52 @@ export function remaining(
 
 const encoder = new TextEncoder();
 
-/** How many characters at the end of a text do not fit. The daemon counts some texts in characters, others in bytes. */
-export const excess = (text: string, most: { characters: number } | { bytes: number }) =>
-  'bytes' in most
-    ? Array.from(text.slice(encoder.encodeInto(text, new Uint8Array(Math.max(0, most.bytes))).read)).length
-    : Math.max(0, Array.from(text).length - most.characters);
+/** Where a text stands to its limit, for its field to say. */
+export interface Limit {
+  /** Its end, past the limit. */
+  past: string;
+  /** Nothing, until it comes near its limit. */
+  says?: string;
+}
+
+const figures = new Intl.NumberFormat('fr-FR');
+export const characters = (count: number) => `${figures.format(count)} ${count > 1 ? 'caractères' : 'caractère'}`;
+
+/**
+ * The daemon counts some texts in characters, others in bytes, and the owner reads characters. `taken` is what goes
+ * with the text. What is left is told in the last 6 % of the limit.
+ */
+export function limited(text: string, most: { characters: number } | { bytes: number }, taken = 0): Limit {
+  const limit = 'bytes' in most ? most.bytes : most.characters;
+  let past, left;
+  if ('bytes' in most) {
+    const { read, written } = encoder.encodeInto(text, new Uint8Array(Math.max(0, limit - taken)));
+    past = text.slice(read);
+    left = Math.max(0, limit - taken - written);
+  } else {
+    const all = Array.from(text);
+    left = limit - taken - all.length;
+    past = left < 0 ? all.slice(left).join('') : '';
+  }
+  if (past) {
+    const all = 'characters' in most ? figures.format(limit) : limit % 1024 ? `${figures.format(limit)} octets` : `${limit / 1024} Ko`;
+    return { past, says: `${characters(Array.from(past).length)} de trop, ${all} au plus` };
+  }
+  return left > 0.06 * limit ? { past } : { past, says: `Encore ${characters(left)}` };
+}
 
 /** What the daemon takes on one line, from a field where the owner can start several. It takes no character of control. */
 export const inOne = (text: string) =>
   text.replace(/[\s\p{Cc}]+/gu, (blank) => (/[\p{Cc}\u2028\u2029]/u.test(blank) ? ' ' : blank)).trim();
+
+/** Where what is `past` its limit starts in a text. When it was counted without some blanks, its letters tell. */
+export function startOf(text: string, past: string) {
+  if (text.endsWith(past)) return text.length - past.length;
+  let letters = past.replace(/[\s\p{Cc}]/gu, '').length;
+  let start = text.length;
+  while (letters && start) if (/[^\s\p{Cc}]/u.test(text[--start])) letters--;
+  return start;
+}
 
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
@@ -254,10 +291,10 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   return told(canonical.slice(0, read) + '…');
 }
 
-/** How many characters the owner wrote too many for a letter with its `files`, once its subject has given all it can. */
+/** Where the words of the owner stand to a letter with its `files`, once its subject has given all it can. */
 export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string, files = '') {
   const rest = [about && `Réf : ${least(about.canonical)}`, files].filter(Boolean).join('\n\n');
-  return excess(words, { bytes: bytes - weight(rest && rest + '\n\n') });
+  return limited(words, { bytes }, weight(rest && rest + '\n\n'));
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

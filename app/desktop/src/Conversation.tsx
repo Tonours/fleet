@@ -43,9 +43,10 @@ import { FootLine } from '#components/foot-line';
 import { ImagePreview } from '#components/image-preview';
 import { StatusLabel } from '#components/status-label';
 import { Stopped } from '#components/stopped';
-import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
+import { MenuRule, sheet, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button, useFollowed, useLate, type Wait } from '#components/ui/button';
+import { Grip } from '#components/ui/grip';
 import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
@@ -347,6 +348,13 @@ function optionMetaLine(item: ProfileOption, state?: EvaluatedCapability): strin
     .join(' · ');
 }
 
+/**
+ * What a finger needs is written on it: the picture of a list that leaves has lost its role. In a sheet it has the room of
+ * its mark before it is chosen, so that no name takes one more line, and the sheet its height, as they leave.
+ */
+const choiceRow =
+  'flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-xs text-foreground pointer-coarse:py-3 upright:px-2 upright:not-data-selected:pr-8';
+
 function ProfilePicker({
   field,
   profiles,
@@ -428,23 +436,25 @@ function ProfilePicker({
         </Select.Trigger>
       </div>
       <Select.Portal key={times}>
-        <Select.Positioner ref={fades} side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
+        <Select.Backdrop className={cn('fixed inset-0 z-30', sheet.veil)} />
+        <Select.Positioner ref={fades} side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className={cn('z-30', sheet.edge)}>
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
             // One is chosen to be written to. On a phone the field would open its keyboard.
             finalFocus={() => (chosen.current && !host ? field.current : true)}
-            className="picker-list w-[23rem]"
+            className="picker-list rises w-[23rem]"
           >
+            <Grip close={() => root.current?.close()} />
             <Lines open={open}>
               {staleProfileId && (
-                <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
+                <Select.Item value="" className={cn(choiceRow, 'font-medium')}>
                   {resetLabel}
                 </Select.Item>
               )}
-              {groups.map(({ provider, items }) => (
-                <Select.Group key={provider} className="not-first:mt-1.5 not-first:border-t not-first:pt-1.5">
-                  <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+              {groups.map(({ provider, items }, i) => (
+                <Select.Group key={provider} className={i || staleProfileId ? 'mt-1.5 border-t pt-1.5' : undefined}>
+                  <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground upright:px-2">
                     {providerLabel(provider)}
                   </Select.GroupLabel>
                   {items.map((item) => {
@@ -454,7 +464,7 @@ function ProfilePicker({
                       <Select.Item
                         key={item.id}
                         value={item.id}
-                        className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-xs text-foreground"
+                        className={choiceRow}
                       >
                         <span className="min-w-0 flex-1 wrap-anywhere">
                           <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
@@ -1756,7 +1766,7 @@ export function Conversation({
     const body = letter(about, words.trim() ? words : attachmentOnly, attachmentLines);
     if (body === null) {
       setBusy(false);
-      setFeedback('Message trop long. Limite de 8 Kio.');
+      setFeedback('Message trop long, 8 Ko au plus.');
       return;
     }
     const message: Message = {
@@ -2016,8 +2026,8 @@ export function Conversation({
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
-  const extra = surplus(topics.at(-1), written, room);
-  const sendable = (!!words.trim() || files.length > 0) && !extra;
+  const limit = surplus(topics.at(-1), written, room);
+  const sendable = (!!words.trim() || files.length > 0) && !limit.past;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -2362,7 +2372,7 @@ export function Conversation({
             <Field
               inert={!!wake}
               ref={composerInput}
-              excess={extra}
+              limit={limit}
               aria-label="Message à Fleet"
               aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"

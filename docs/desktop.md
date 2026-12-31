@@ -217,7 +217,7 @@ Until it is paired, the app shows this alone:
 2. Choose **Scanner le code**. Without the camera, **Coller le texte du code** takes the text that the terminal shows under it.
 3. Both screens show six digits. Compare them, then answer in the terminal. If they differ, answer no.
 
-The phone then opens **Aujourd’hui**. The head of the day has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
+What to press stands at the foot of these pages, or at their right with the phone held sideways. A page that has just come takes no press for 300 ms: it was meant for the one before. The phone then opens **Aujourd’hui**. The head of the day has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
 
 | What you see | What to do |
 | --- | --- |
@@ -226,7 +226,7 @@ The phone then opens **Aujourd’hui**. The head of the day has the name of that
 | **Ordinateur injoignable** | Turn the computer on, and Tailscale on the phone |
 | **Il faut une empreinte digitale enregistrée** | Enroll one in the settings of Android, then start again |
 
-**Oublier cet ordinateur**, at the end of the menu of the source, erases the keys of the phone after a confirmation. The computer keeps its side until you run `fleet phone list` there, then `fleet phone revoke` with the id of the phone. For a phone that you lost, that is the step that counts. Your drafts stay on the phone, and come back when you pair it with the same computer again. The works in hand do not.
+**Oublier cet ordinateur**, at the end of the menu of the source, erases the keys of the phone after a confirmation. The computer keeps its side until you run `fleet phone list` there, then `fleet phone revoke` with the id of the phone. For a phone that you lost, that is the step that counts. A phone that could not erase its keys says so on the page that asks for another computer: the next pairing replaces them, and `fleet phone revoke` ends what they open. Your drafts stay on the phone, and come back when you pair it with the same computer again. The works in hand do not.
 
 ### What changes there
 

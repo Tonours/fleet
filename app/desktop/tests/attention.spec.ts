@@ -13,8 +13,8 @@ import {
   seedMessages,
   source,
   stopped,
-  tab,
   tinted,
+  today,
   tool,
 } from './rig';
 import { personal } from './personal';
@@ -22,7 +22,6 @@ import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
-const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 /** How fresh the source is, on its button. */
 const fresh = (page: Page, state: string) =>
   expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + state);
@@ -146,7 +145,7 @@ test(
     await expect(page.getByRole('button', { name: 'Dernier message' })).toBeVisible();
 
     // What waits is counted on the day, from every space.
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 17 pour toi');
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui 17 pour toi');
 
     await expect(headline(page)).toHaveText(/Huit décisions et quatre vérifications t’attendent\.$/);
     await expect(page.locator('[data-part=opening]')).toContainText('Une demande n’est pas dans ce relevé.');
@@ -167,7 +166,7 @@ test(
 );
 
 test(
-  'G2 · checks alone are counted on one line, and asked once chosen, with the dot of what waits',
+  'G2 · checks alone are counted on one line, and asked once chosen, and the day counts them in ink',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -208,14 +207,15 @@ test(
     await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
     await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
     await expect(request(page)).toHaveCount(0);
-    expect(await attention(page), 'the dot of the day').toEqual(['pastille']);
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui 7 pour toi');
+    expect(await attention(page), 'the bar').toEqual([]);
     await openCheck(page, 'Slack');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
     await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
-    expect(await attention(page)).toEqual(['pastille', 'pastille']);
+    expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
     await request(page).getByRole('button', { name: 'api', exact: true }).click();
@@ -231,8 +231,8 @@ test(
     // Outside Fleet, the day still counts verifications.
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 7 pour toi');
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleDescription('Deux demandes ne sont pas dans ce relevé.');
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui 7 pour toi');
+    await expect(today(page)).toHaveAccessibleDescription('Touche 0 Deux demandes ne sont pas dans ce relevé.');
     expect(rig.chat.state.dispatches).toBe(seededDispatches);
   },
 );
@@ -288,17 +288,18 @@ test(
       await expect(source(page).locator('[data-part=late-dot]')).toBeVisible();
     }
 
-    // The dot keeps its distance from the name, on a phone too.
+    // The dot keeps its distance from the name, on a phone too, where both stand in the head of the day.
+    await page.keyboard.press('0');
     for (const width of [360, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      const at = await source(page).evaluate((el) => {
-        const [mark, name] = el.children;
+      const at = await source(page).locator('[data-part=late-dot]').evaluate((mark) => {
+        const name = mark.nextElementSibling!;
         return {
           gap: name.getBoundingClientRect().left - mark.getBoundingClientRect().right,
           cut: name.scrollWidth > name.clientWidth,
         };
       });
-      expect(at, width + ' px').toEqual({ gap: 6, cut: false });
+      expect(at, width + ' px').toEqual({ gap: 8, cut: false });
     }
 
     // The menu of the bar opens the whole diagnostic, and gives the focus back.

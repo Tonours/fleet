@@ -578,7 +578,7 @@ export function factoryPeer(now: number) {
       let id = q.slug;
       for (let n = 2; peer.orders.some(one => one.id === id); n++) id = `${q.slug}-${n}`;
       peer.requestKeys.set(id, JSON.stringify([q.project, q.slug, q.repo, q.task, q.expected, q.mustNotChange]));
-      peer.orders = [order(id, 'planning', now, { title: q.task.split('\n')[0], project: q.project, slug: q.slug, repo: q.repo, createdAt: now, ...starts }), ...peer.orders];
+      peer.orders = [order(id, 'planning', now, { title: q.task.trim().split('\n')[0].replace(/^[# ]+/, ''), project: q.project, slug: q.slug, repo: q.repo, createdAt: now, ...starts }), ...peer.orders];
       return { version: 1, order: id, refused: null };
     }
     if (q.act === 'study') {

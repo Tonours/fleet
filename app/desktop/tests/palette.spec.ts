@@ -8,10 +8,10 @@ const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' })
 const box = (page: Page) => page.getByRole('searchbox', { name: 'Rechercher une destination' });
 const entry = (page: Page, text: string | RegExp) => palette(page).getByRole('option', { name: text });
 const here = (page: Page) => page.locator('nav [aria-current]');
-/** Without what each space showed at its last visit: going there writes it, for the dots of the bar. */
+/** Without what each view showed at its last visit, which going there writes, nor the works in hand, which opening one writes. */
 const storage = (page: Page) =>
   page.evaluate(() =>
-    JSON.stringify(Object.entries(localStorage).filter(([key]) => !key.startsWith('fleet:seen:')).sort()),
+    JSON.stringify(Object.entries(localStorage).filter(([key]) => !/^fleet:(seen|in-hand):/.test(key)).sort()),
   );
 /** The row, card or title that has the focus. The headline has it for the request under it. */
 const focused = (page: Page) =>
@@ -79,10 +79,10 @@ async function unsettled(page: Page, shape = adjust) {
   return rig;
 }
 
-for (const [name, words, option, space, target] of [
-  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Mes PR', /^personal:atelier\/docs#42$/],
-  ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Reviews', /^reviews:atelier\/docs#42$/],
-  ['an inert decision', 'zendesk', /./, 'Fleet', /^question:/],
+for (const [name, words, option, lit, space, target] of [
+  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Guide relu À relire', 'Mes PR', /^personal:atelier\/docs#42$/],
+  ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Guide relu À relire', 'Reviews', /^reviews:atelier\/docs#42$/],
+  ['an inert decision', 'zendesk', /./, 'Fleet', 'Fleet', /^question:/],
 ] as const)
   test(`T22 · S9 · the palette reaches ${name} and writes nothing`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, adjust, true, true);
@@ -95,7 +95,8 @@ for (const [name, words, option, space, target] of [
       : entry(page, option);
     await group.click();
     await expect(palette(page)).toHaveCount(0);
-    await expect(here(page)).toHaveAccessibleName(space);
+    await expect(here(page)).toHaveAccessibleName(lit);
+    await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
     await expect.poll(() => focused(page)).toMatch(target);
     if (name.includes('decision')) {
       const card = page.locator('[data-part=readonly-decision]');
@@ -155,7 +156,7 @@ for (const [name, words, space, forget] of [
     await expect.poll(() => after, { timeout: 15000 }).toBeGreaterThan(1);
     await expect(option).toBeVisible();
     await option.click();
-    await expect(here(page)).toHaveAccessibleName(space);
+    await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
     await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
     await expect(page.locator('h1:visible').first()).toBeFocused();
     await page.getByRole('main').focus();
@@ -223,7 +224,8 @@ for (const from of ['inside Fleet', 'from another space'])
     await palette(page).getByRole('group', { name: group }).getByRole('option').first().click();
     if (what === 'An agent') await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
     else await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
-    await expect(here(page)).toHaveAccessibleName('Fleet');
+    await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : 'Fleet');
+    await expect(page.getByRole('main', { name: 'Fleet · Fleet' })).toBeVisible();
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
     const reads = calls.filter((q) => q.conversation).length;
     await rig.refresh();
@@ -282,11 +284,11 @@ test(
   { tag: '@component' },
   async ({ page }) => {
     await open(page, adjust, true, true);
-    const trigger = page.getByRole('button', { name: 'Rechercher', exact: true });
+    const trigger = page.getByRole('button', { name: 'Chercher', exact: true });
     await trigger.focus();
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
-    await expect(groups).toHaveText(['Espaces', 'Décisions']);
+    await expect(groups).toHaveText(['Vues', 'Décisions']);
     await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('2');
     await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(4);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();

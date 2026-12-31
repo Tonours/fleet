@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order, type factoryPeer } from './factory';
 import { pocket, small } from './phone';
-import { open } from './rig';
+import { here, open, places, visit } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
@@ -20,6 +20,12 @@ const start = (page: Page, peer: Partial<ReturnType<typeof factoryPeer>> = {}) =
     now,
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, expects: true, projects: ['web', 'api'], orders: [csv], ...peer }),
   });
+/** To the place of a work along the top, with the focus on its page. */
+async function leads(page: Page, title: string) {
+  await expect(here(page)).toContainText(title);
+  await expect(row(page, title)).toHaveAttribute('aria-current', 'true');
+  await expect(view(page).getByRole('article', { name: title })).toBeFocused();
+}
 async function begin(page: Page, words: string) {
   await page.keyboard.press('n');
   await expect(request(page)).toBeFocused();
@@ -28,8 +34,8 @@ async function begin(page: Page, words: string) {
 
 test('N opens the page of a new work from every space, ready to be written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  for (const from of ['Aujourd’hui', 'Fleet', 'Usine', 'Mes PR', 'Reviews']) {
-    await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: new RegExp(`^${from}`) }).click();
+  for (const from of ['Aujourd’hui', 'Fleet', 'Usine', 'Mes PR', 'Reviews'] as const) {
+    await visit(page, from);
     await page.keyboard.press('n');
     await expect(request(page), from).toBeFocused();
     await expect(request(page), from).toHaveValue('');
@@ -44,10 +50,11 @@ test('N pressed while the space before is still being drawn has the sentence rea
   await start(page);
   await expect(page.getByRole('main')).toBeVisible();
   /** Its first drawing is on screen, and the rest comes in another task. */
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Reviews/ }).evaluate(async (space: HTMLElement) => {
-    space.click();
+  await page.evaluate(async () => {
+    const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    press('r');
     await null;
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+    press('n');
   });
   await expect(request(page)).toBeFocused();
 });
@@ -55,7 +62,7 @@ test('N pressed while the space before is still being drawn has the sentence rea
 test('N brings the sentence back in sight, from the end of a list and from the end of its page', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 420 });
   await start(page, { orders: Array.from({ length: 20 }, (_, i) => order(`o${i}`, 'building', now, { title: `Ordre ${i}`, project: 'api' })) });
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  await visit(page, 'Usine');
   await row(page, 'Ordre').last().focus();
   await begin(page, 'Trier la liste de api');
   await expect(request(page), 'from the list').toBeInViewport({ ratio: 1 });
@@ -146,12 +153,12 @@ test('The words of an order that goes on lead to it, and start nothing', { tag: 
   await expect(act(page)).toHaveAccessibleName('Voir ce travail');
   await expect(form(page)).toContainText(`Déjà lancé avec ces mots dans api : ${csv.title}`);
   await page.keyboard.press('Control+Enter');
-  await expect(row(page, csv.title!)).toBeFocused();
+  await leads(page, csv.title!);
 
   await begin(page, csv.title!);
   await form(page).getByLabel('Résultat attendu').fill('Un fichier par mois');
   await act(page).click();
-  await expect(row(page, csv.title!)).toBeFocused();
+  await leads(page, csv.title!);
   await page.keyboard.press('n');
   await expect(request(page), 'what only this page has stays there').toHaveValue(csv.title!);
   await project(page).selectOption('web');
@@ -168,7 +175,7 @@ test('The words of an order that was merged lead to it, until the work has anoth
   await renaming(page).fill('menu');
   await expect(form(page)).toContainText('Déjà fusionné sous ce nom.');
   await act(page).click();
-  await expect(row(page, menu.title!)).toBeFocused();
+  await leads(page, menu.title!);
   expect(chat.factory.acted).toEqual([]);
   await begin(page, menu.title!);
   await name(page).click();
@@ -184,7 +191,7 @@ test('A work that is close is said beside the act, which starts this one all the
   await expect(form(page)).toContainText(near);
   await expect(act(page)).toHaveAccessibleName('Lancer sur api');
   await form(page).getByRole('button', { name: csv.title! }).click();
-  await expect(row(page, csv.title!)).toBeFocused();
+  await leads(page, csv.title!);
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('Exporter les factures de api en PDF');
   const held = holdRequest('order');
@@ -212,7 +219,7 @@ test('A launch whose answer was lost has its page all the same, once Fleet has i
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'nothing is said of the one that starts').not.toContainText('Déjà lancé');
   held.release('timeout');
-  await expect(row(page, 'Trier la liste')).toBeFocused();
+  await leads(page, 'Trier la liste');
   expect(chat.factory.acted, 'it is not started again').toHaveLength(1);
 });
 
@@ -232,8 +239,23 @@ test('A launch whose answer was lost is found again by its words', { tag: '@flow
   await request(page).focus();
   const starts = chat.factory.acted.length;
   await page.keyboard.press('Control+Enter');
-  await expect(row(page, 'Trier la liste')).toBeFocused();
+  await leads(page, 'Trier la liste de api');
   expect(chat.factory.acted, 'it is opened, and not started again').toHaveLength(starts);
+});
+
+test('A request that starts with a line of signs alone goes by the name that its owner writes', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page);
+  await begin(page, '');
+  await request(page).fill('###\nTrier la liste de web');
+  await name(page).click();
+  await renaming(page).fill('Tri des listes');
+  const list = holdRequest('orders');
+  await renaming(page).press('Control+Enter');
+  const tab = places(page).locator('[data-part=tabs] [data-part=tab-name]');
+  await expect(tab, 'before the list has it').toHaveText('tri-des-listes');
+  list.pass();
+  await expect(row(page, 'tri-des-listes')).toHaveAttribute('aria-current', 'true');
+  await expect(tab).toHaveText('tri-des-listes');
 });
 
 test('Who comes back before the answer finds the launch on its way, then what came of it', { tag: '@flow' }, async ({ page }) => {
@@ -335,7 +357,7 @@ test('While it starts, the page stays as it was sent, and its request is there o
   await expect(project(page)).toHaveValue('web');
   await expect(form(page)).toContainText(`Un travail proche avance déjà dans api : ${csv.title}`);
   await form(page).getByRole('button', { name: csv.title! }).click();
-  await expect(row(page, csv.title!)).toBeFocused();
+  await leads(page, csv.title!);
   held.release({ version: 1, order: null, refused: 'order start refused: project web takes no order; set `orders: true` in its file' });
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue(csv.title!);

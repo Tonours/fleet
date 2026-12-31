@@ -1,11 +1,11 @@
 import type { Tone } from '#components/status-label';
 import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
-import type { Question } from './board.ts';
+import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
 import { isHalted, isMine, outageOf, remarksOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
-import { optionalOf, stateOf, weakness } from './flow.ts';
+import { flowOf, optionalOf, stateOf, weakness } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
 import { watchdog } from './question.ts';
 import { asks, kindOf } from './subjects.ts';
@@ -34,9 +34,16 @@ export interface Work {
   pull?: number;
   /** Its PR. Another reading can give it without who follows it, or ask its review: the work then has another key. */
   pr?: string;
+  /** The id of its order, and the thread of its agent. */
+  order?: string;
+  thread?: string;
+  /** How far its order is: the step where it stands, one past the last once it is merged. */
+  at?: number;
   mark: Tone;
   /** Why it waits, in a sentence. What it is at, in two or three words, when it goes on alone. */
   says: string;
+  /** What happens in it, in two or three words, for its tab. */
+  word: string;
   leads: Leads;
 }
 
@@ -65,8 +72,13 @@ export interface Day {
   /** What goes on without them. */
   going: Work[];
   halted: Halted[];
+  /** What is over, or put aside by its owner. The day has no row for it: only who still has it in hand reads it. */
+  aside: Work[];
   outage?: Outage;
 }
+
+/** Every work of a day, those that ask something first. */
+export const worksIn = ({ waits, going, halted, aside }: Omit<Day, 'outage'>): Work[] => [...waits, ...going, ...halted, ...aside];
 
 interface Read {
   board: Reading;
@@ -74,14 +86,16 @@ interface Read {
   waits: readonly Waiting[];
   /** The open ones: a daemon closes an order as it is merged. */
   orders: readonly OrderRow[];
+  /** The last closed ones, for who still has one in hand. */
+  past?: readonly OrderRow[];
 }
 
 /** What a group of « Mes PR » asks, once the daemon says that nobody else sees to it. */
-const ofPull: Record<string, { gesture: Gesture; act: string }> = {
-  merge: { gesture: 'merge', act: 'Lire et fusionner' },
-  feedback: { gesture: 'read', act: 'Lire le retour' },
-  announce: { gesture: 'read', act: 'Voir la PR' },
-  blocked: { gesture: 'free', act: 'Voir ce qui bloque' },
+const ofPull: Record<string, { gesture: Gesture; act: string; word: string }> = {
+  merge: { gesture: 'merge', act: 'Lire et fusionner', word: 'Prêt à fusionner' },
+  feedback: { gesture: 'read', act: 'Lire le retour', word: 'Un retour' },
+  announce: { gesture: 'read', act: 'Voir la PR', word: 'À faire relire' },
+  blocked: { gesture: 'free', act: 'Voir ce qui bloque', word: 'Bloqué' },
 };
 const ofState = {
   Répondre: { gesture: 'answer', act: 'Répondre' },
@@ -96,6 +110,11 @@ const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet conte
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
 
+/** What a sentence says first. What tells how, by whom or since when stays in the sentence. */
+const brief = (says: string) => says.replace(/(?: ·|,| (?:avec|depuis|jusqu|par|sur)(?![\p{L}])).*$/su, '');
+/** An agent that holds its terminal, or asks something that the reading leaves out. */
+const callsFor = (state?: string) => (state === 'blocked' ? 'Au terminal' : 'Une question');
+
 /** Why an order waits: its state in a sentence, then what is to look at before a merge. */
 function reason(order: OrderRow): string {
   const { act, now } = stateOf(order, 'Son agent');
@@ -109,6 +128,13 @@ function reason(order: OrderRow): string {
   ].filter(Boolean).join(' ');
 }
 
+const checked: Record<VerificationItem['kind'], (n: number) => string> = {
+  proposal: (n) => (n > 1 ? capital(`${inWords(n)} accords`) : 'Un accord'),
+  blocked: () => callsFor('blocked'),
+  trust: () => 'Un accès',
+  unknown: () => 'À vérifier',
+};
+
 /** What an agent asks, the first request at length. One row is one work, however much its agent asks. */
 function asking([first, ...others]: readonly Waiting[]) {
   const { question, check } = first;
@@ -116,10 +142,12 @@ function asking([first, ...others]: readonly Waiting[]) {
   const words = capital(asks(first));
   const more = others.length === 1 ? 'Une autre demande suit.' : `${capital(inWords(others.length))} autres demandes suivent.`;
   const at = Date.parse(question?.createdAt ?? '');
+  const same = 1 + others.filter((one) => !!one.question === !!question && one.check?.kind === check?.kind).length;
   return {
     ...ofState[answers ? 'Répondre' : 'Débloquer'],
     mark: check?.kind === 'blocked' ? 'destructive' : 'attention',
     says: others.length ? `${words}${/[?!…]$/.test(words) ? '' : point(words)} ${more}` : words,
+    word: question ? capital(some(same, 'question')) : checked[check!.kind](same),
     since: Number.isFinite(at) ? at : undefined,
     priority: question?.priority,
     asks: [first, ...others].map(({ key }) => key),
@@ -139,11 +167,17 @@ const rowOf = (space: 'personal' | 'reviews', pr: { repo: string; number: number
   leads: { to: 'pull', space, target: pullKey(space, pr) } as const,
 });
 
+/** The PR of an order. */
+function pullOf({ pr }: OrderRow) {
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
+  return repo ? { repo, number: pr!.number } : undefined;
+}
+
 /** Every work of the reading, once. */
-export function dayOf({ board, agents, waits, orders }: Read): Day {
+export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
   const { missions } = board.desktop;
   const members = new Map<string, Member>(missions.flatMap((mission) => mission.members.map((member) => [member.id, member] as const)));
-  const day: Day = { waits: [], going: [], halted: [], outage: outageOf([...orders]) };
+  const day: Day = { waits: [], going: [], halted: [], aside: [], outage: outageOf([...orders]) };
 
   /** The thread of an order. An older daemon does not say it: it has the name of its order, when the reading has it. */
   const threadOfOrder = ({ id, threadId, project, slug }: OrderRow) => threadId ?? threadOf(`${project}/${slug}`, missions) ?? `order:${id}`;
@@ -176,12 +210,13 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     if (decisions.length && decisions.every((id) => known.has(id) && !open.has(id)))
       for (const { id, base } of members) if (base === 'Answer question') read.add(id);
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
-  const calling = (member: Member) => ({ ...ofState[member.pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', asks: [] } as const);
+  const calling = ({ pane }: Member) =>
+    ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: callsFor(pane?.state), asks: [] } as const);
   /** The reviews that colleagues ask of the owner. The agent or the order that has such a PR is one work with it, from its start to its end. */
   const reviews = new Map((board.prs?.requests ?? []).map((pr) => {
     const key = pullKey('reviews', pr);
     const says = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
-    return [key, { ...rowOf('reviews', pr), key: `pull:${key}`, gesture: 'read', act: 'Relire la PR', mark: 'attention', says, asks: [] }] as const;
+    return [key, { ...rowOf('reviews', pr), key: `pull:${key}`, gesture: 'read', act: 'Relire la PR', mark: 'attention', says, word: 'À relire', asks: [] }] as const;
   }));
 
   const threads = new Set<string>();
@@ -205,14 +240,16 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     const { id, project, slug, pr } = order;
     const thread = threadOfOrder(order);
     const agent = members.get(thread);
-    const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
     threads.add(thread);
     // Its agent can have the PR before it. When it has another one, that one is another work.
-    const its = repo ? { repo, number: pr!.number } : agent && memberPull(agent);
+    const its = pullOf(order) ?? (agent && memberPull(agent));
     if (its) pulls.add(prOf(its));
     const review = reviewOf(its);
-    const work = { key: thread, name: order.title ?? slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined, leads: { to: 'order', id } as const };
     const { word, mark, act } = stateOf(order, 'Son agent');
+    const work = {
+      key: thread, name: order.title || slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined,
+      order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, word, leads: { to: 'order', id } as const,
+    };
     const requests = take(thread);
     const own = isMine(order) && act;
     const calls = agent && kindOf(agent, board) === 'wait';
@@ -227,23 +264,20 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });
     else if (requests.length) day.waits.push({ ...work, ...asking(requests) });
     // Whatever becomes of the order, a colleague waits for its owner.
-    else if (review) day.waits.push({ ...review, key: work.key, name: work.name, whole: undefined });
-    else if (settled) day.going.push({ ...work, mark: 'running', says: settled });
+    else if (review) day.waits.push({ ...work, ...review, key: work.key, name: work.name, whole: undefined });
+    else if (settled) day.going.push({ ...work, mark: 'running', says: settled, word: known.has(question) ? 'Reprend' : settled });
     else if (calls && !read.has(thread)) day.waits.push({ ...work, ...calling(agent), says: memberState(agent, board).text });
     // Its owner put it aside: it neither waits for them nor goes on.
-    else if (typeof order.suspended !== 'string') day.going.push({ ...work, mark, says: word });
+    else day[typeof order.suspended === 'string' ? 'aside' : 'going'].push({ ...work, mark, says: word });
   }
 
   for (const item of agents) {
     const member = item.thread && members.get(item.thread.member);
+    if (!member || threads.has(member.id)) continue;
     // Merged, its work is over, whatever becomes of it.
-    const failed = member?.state === 'failed' && member.pr?.state !== 'MERGED';
-    if (!member || (isFinished(member) && !failed) || threads.has(member.id)) continue;
-    threads.add(member.id);
-    const listed = listedPull(item.pull, board);
-    if (listed) pulls.add(prOf(listed.row));
-    const review = reviewOf(item.pull);
-    const work = review ?? {
+    const merged = member.pr?.state === 'MERGED';
+    const failed = member.state === 'failed' && !merged;
+    const row = {
       key: member.id,
       // As what it asks is known by: its terminal can have another name.
       name: shortName(member.id, board),
@@ -251,8 +285,22 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
       project: item.project ?? undefined,
       pull: item.pull?.number,
       pr: item.pull ? prOf(item.pull) : undefined,
+      thread: member.id,
       leads: { to: 'agent', ref: item.exactRef } as const,
     };
+    const over = () => {
+      const { text } = memberState(member, board);
+      day.aside.push({ ...row, mark: merged ? 'success' : 'muted', says: text, word: merged ? 'Fusionné' : brief(text) });
+    };
+    if (isFinished(member) && !failed) {
+      over();
+      continue;
+    }
+    threads.add(member.id);
+    const listed = listedPull(item.pull, board);
+    if (listed) pulls.add(prOf(listed.row));
+    const review = reviewOf(item.pull);
+    const work = review ? { ...review, thread: member.id } : row;
     const toRead = listed ? { leads: rowOf('personal', listed.row).leads } : {};
     const requests = take(member.id);
     const kind = kindOf(member, board);
@@ -262,26 +310,28 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     const holds = kind === 'done' && listed && listed.group !== 'merge';
     // Its terminal says nothing any more: its thread tells why.
     const says = holds ? pullState(listed.row.fact, board) : kind === 'quiet' ? memberState(member, board).text : standing(item);
+    const word = brief(says);
     if (requests.length) day.waits.push({ ...work, ...asking(requests) });
-    else if (review) day.waits.push(review);
-    else if (read.has(member.id)) day.going.push({ ...work, mark: 'running', says: 'Ta réponse est partie' });
+    else if (review) day.waits.push({ ...review, thread: member.id });
+    else if (read.has(member.id)) day.going.push({ ...work, mark: 'running', says: 'Ta réponse est partie', word: 'Reprend' });
     else if (kind === 'wait') day.waits.push({ ...work, ...calling(member), says });
     // Red checks wake an agent, unless it gives no sign any more.
     else if (kind === 'quiet' || failed || (kind === 'fail' && member.activity?.stalled)) {
       const last = member.activity?.stalled ? Date.parse(member.activity.at ?? '') : NaN;
       // The end of its line says since when.
       const silent = Number.isFinite(last) ? { says: says.replace(/ depuis \d+ (min|h)$/, ''), since: last } : { says };
-      day.waits.push({ ...work, ...ofState.Débloquer, mark: kind === 'fail' ? 'destructive' : 'attention', ...silent, asks: [] });
-    } else if (member.pr?.state === 'MERGED') continue;
+      day.waits.push({ ...work, ...ofState.Débloquer, mark: kind === 'fail' ? 'destructive' : 'attention', ...silent, word, asks: [] });
+    } else if (merged) over();
     else if (own) day.waits.push({ ...work, ...toRead, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', says, asks: [] });
-    else day.going.push({ ...work, mark: works || kind === 'work' ? 'running' : 'resting', says });
+    else day.going.push({ ...work, mark: works || kind === 'work' ? 'running' : 'resting', says, word });
   }
 
   for (const { key: group, items } of board.prs?.groups ?? [])
     for (const pr of items) {
       const teller = /^Order (.+) says when it may ship$/.exec(pr.fact)?.[1];
       if (pulls.has(prOf(pr)) || orders.some(({ id }) => id === teller)) continue;
-      const work = { ...rowOf('personal', pr), key: `pull:${prOf(pr)}`, says: pullState(pr.fact, board) };
+      const says = pullState(pr.fact, board);
+      const work = { ...rowOf('personal', pr), key: `pull:${prOf(pr)}`, says, word: brief(says) };
       const own = pr.forYou ? ofPull[group] : undefined;
       if (own) day.waits.push({ ...work, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', asks: [] });
       else day.going.push({ ...work, mark: 'resting' });
@@ -293,6 +343,16 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     const { key, name, whole, line } = one;
     const request = asking([one]);
     day.waits.push({ key: `ask:${key}`, name: name ?? line, whole, ...request, says: name ? request.says : '' });
+  }
+
+  for (const order of past) {
+    const { id, project, slug, title, pr } = order;
+    const [thread, its] = [threadOfOrder(order), pullOf(order)];
+    const { word, mark } = stateOf(order, 'Son agent');
+    day.aside.push({
+      key: `order:${id}`, name: title || slug, project, pull: pr?.number, pr: its && prOf(its),
+      order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, mark, says: word, word, leads: { to: 'order', id },
+    });
   }
 
   const turns = Object.keys(gestures);
@@ -320,7 +380,7 @@ export interface Held extends Day {
  */
 export function holding(drawn: Day, now: Day, open = ''): Held {
   const rows = [...drawn.waits, ...drawn.going, ...drawn.halted];
-  const works = new Set<Work>([...now.waits, ...now.going, ...now.halted]);
+  const works = new Set(worksIn(now));
   /** What became of each row: the work of the same key, else one of the same PR that has no row. */
   const become = new Map<string, Work>();
   for (const id of ['key', 'pr'] as const)
@@ -335,13 +395,14 @@ export function holding(drawn: Day, now: Day, open = ''): Held {
       const work = become.get(row.key);
       const here = still.find((one) => one === work);
       if (here) return { ...here, key: row.key, ...('gesture' in row && { gesture: row.gesture }) };
-      const { name, whole, project, pull, pr, mark, says, leads } = work ?? { ...row, mark: 'resting', says: over };
-      return { ...row, name, whole, project, pull, pr, mark, says: row.says && says, leads, left: true };
+      const { name, whole, project, pull, pr, at, mark, says, word, leads } = work ?? { ...row, mark: 'resting', says: over };
+      return { ...row, name, whole, project, pull, pr, at, mark, says: row.says && says, word, leads, left: true };
     });
   return {
     waits: keep(drawn.waits, now.waits, 'N’attend plus'),
     going: keep(drawn.going, now.going, 'Terminé'),
     halted: keep(drawn.halted, now.halted, 'Reparti'),
+    aside: now.aside,
     outage: drawn.outage && (now.outage ?? { ...drawn.outage, left: true }),
     more: now.waits.filter((work) => !work.asks.includes(open) && !drawn.waits.some(({ key }) => become.get(key) === work)).length,
   };

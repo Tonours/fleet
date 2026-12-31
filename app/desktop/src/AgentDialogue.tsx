@@ -1,4 +1,4 @@
-import { localStore } from './localKeys';
+import { localKeys, localStore } from './localKeys';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { About, useItsEnd } from '#components/about';
@@ -51,6 +51,13 @@ function waiting(key: string): Writing {
 
 /** The words that would show in it, or that wait under a proposal without a word. */
 export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
+
+/** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
+export function draftsOf(scope: Scope, thread: string) {
+  const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
+  const keys = new Set([...memory.keys(), ...localKeys().map((key) => key.replace(/(:about)?:draft$/, ''))]);
+  return [...keys].flatMap((key) => (key.startsWith(own) && inField(uncovered(waiting(key))).trim()) || []);
+}
 
 /** What the send button sends. Null when it is too long. */
 const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), inField(writing));

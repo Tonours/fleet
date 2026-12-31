@@ -550,7 +550,7 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
     );
     option.click();
   });
-  await expect(here(page)).toContainText('Reviews');
+  await expect(here(page)).toContainText('Avis 5');
   await expect(filter).toHaveValue('');
   await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   await expect(chosen).toBeFocused();

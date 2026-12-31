@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages } from './rig';
+import { journal, open, poll, seedMessages, visit } from './rig';
 import type { Reading } from '../src/desktop';
 
 /** The peer, the window and the watches share one date, so a deadline is never read against the real clock. */
@@ -155,9 +155,9 @@ for (const width of [1280, 360])
   test(`G9 · a risk that arrives moves neither the reader, the focus nor the draft, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height: 640 });
-    const { summary, watches, refresh, chat, panel } = await start(page, [{ deadline: null }]);
+    const { summary, watches, chat, panel } = await start(page, [{ deadline: null }]);
     seedMessages(chat, 20);
-    await refresh();
+    await poll(page);
     const read = page.locator('[data-part=message]').nth(8);
     // The same message, whatever its rank once the oldest one leaves the page.
     const held = page.locator(`[data-turn-seq="${await read.getAttribute('data-turn-seq')}"]`);
@@ -404,7 +404,7 @@ for (const fromPr of [false, true]) {
     });
     await composer(page).fill('À reprendre demain');
     await expect(panel).toHaveCount(0);
-    if (fromPr) await page.locator('nav').getByRole('button', { name: 'Mes PR', exact: true }).click();
+    if (fromPr) await visit(page, 'Mes PR');
     for (const words of ['silence', 'alertes']) {
       await page.keyboard.press('Control+k');
       const search = page.getByRole('searchbox', { name: 'Rechercher une destination' });

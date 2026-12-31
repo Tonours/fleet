@@ -1,0 +1,132 @@
+//! Owner assessments outlive the thread. A correction adds a new event and
+//! leaves the version on which an earlier decision was based intact.
+
+use super::*;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy)]
+pub enum Subject<'a> {
+    Order(&'a str),
+    Improvement(&'a str),
+}
+
+impl<'a> Subject<'a> {
+    fn key(self) -> (&'static str, &'a str) {
+        match self {
+            Self::Order(id) => ("order_id", id),
+            Self::Improvement(id) => ("improvement", id),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Learning {
+    pub revision: i64,
+    entries: BTreeMap<String, (Value, String)>,
+}
+
+impl Learning {
+    pub fn get(&self, kind: &str) -> &Value {
+        self.entries.get(kind).map_or(&Value::Null, |v| &v.0)
+    }
+
+    pub fn at(&self, kind: &str) -> Option<&str> {
+        self.entries.get(kind).map(|v| v.1.as_str())
+    }
+}
+
+fn append(
+    conn: &Connection,
+    subject: Subject<'_>,
+    revision: i64,
+    kind: &str,
+    body: &Value,
+    at: &str,
+) -> Res<bool> {
+    let (column, id) = subject.key();
+    let sql = format!(
+        "INSERT INTO factory_learning({column}, kind, body, recorded_at)
+         SELECT ?1, ?2, ?3, ?4
+         WHERE (SELECT COALESCE(MAX(seq), 0) FROM factory_learning WHERE {column} = ?1) = ?5"
+    );
+    Ok(execute(
+        conn,
+        &sql,
+        params![id, kind, js_stringify(body), at, revision],
+    )? == 1)
+}
+
+/// Called in the same transaction that records the new work or dismissal.
+pub(super) fn decide_on(
+    conn: &Connection,
+    id: &str,
+    revision: i64,
+    work: Option<&str>,
+    body: &Value,
+    at: &str,
+) -> Res<bool> {
+    let (state, kind) = match work {
+        Some(_) => (ImprovementState::Started, "launch"),
+        None => (ImprovementState::Dismissed, "dismiss"),
+    };
+    if !append(conn, Subject::Improvement(id), revision, kind, body, at)? {
+        return Ok(false);
+    }
+    let changed = execute(
+        conn,
+        "UPDATE factory_improvements SET state = ?, work = ?, decided_at = ? WHERE id = ? AND state = 'open'",
+        params![state, work, at, id],
+    )?;
+    if changed != 1 {
+        return Err(Failure::Refused(
+            "the improvement was already decided".into(),
+        ));
+    }
+    Ok(true)
+}
+
+impl Storage {
+    pub fn learning(&self, subject: Subject<'_>) -> Result<Learning, StorageError> {
+        self.with("read factory learning", |conn| {
+            let (column, id) = subject.key();
+            let mut query = conn.prepare_cached(&format!(
+                "SELECT seq,kind,body,recorded_at FROM factory_learning WHERE seq IN (
+                 SELECT MAX(seq) FROM factory_learning WHERE {column} = ? GROUP BY kind)"
+            ))?;
+            let mut rows = query.query([id])?;
+            let mut latest = Learning::default();
+            while let Some(row) = rows.next()? {
+                latest.revision = latest.revision.max(row.get(0)?);
+                latest
+                    .entries
+                    .insert(row.get(1)?, (json_column(row, "body")?, row.get(3)?));
+            }
+            Ok(latest)
+        })
+    }
+
+    pub fn record_learning(
+        &self,
+        subject: Subject<'_>,
+        revision: i64,
+        kind: &str,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
+        self.with("record factory learning", |conn| {
+            append(conn, subject, revision, kind, body, &now())
+        })
+    }
+
+    pub fn dismiss_improvement(
+        &self,
+        id: &str,
+        revision: i64,
+        body: &Value,
+    ) -> Result<bool, StorageError> {
+        self.with("dismiss improvement", |conn| {
+            transaction(conn, true, || {
+                decide_on(conn, id, revision, None, body, &now())
+            })
+        })
+    }
+}

@@ -5001,6 +5001,70 @@ fn schema_dump(db: &Connection) -> String {
 }
 
 #[test]
+fn factory_learning_checks_the_subject_revision_in_the_same_transaction() {
+    use fleet::storage::db::Subject;
+
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let store = open(&path);
+    let study = store.begin_study(&["a".into()]).unwrap().unwrap();
+    store
+        .end_study(
+            study,
+            fleet::storage::db::StudyStatus::Complete,
+            &json!({}),
+            &[json!({}), json!({})],
+        )
+        .unwrap();
+    let earlier = store.orders_mark().unwrap();
+    let one = Subject::Improvement("i1-1");
+    let other = Subject::Improvement("i1-2");
+    let before = open(&path);
+    assert_eq!(before.learning(one).unwrap().revision, 0);
+    assert!(
+        store
+            .record_learning(one, 0, "report", &json!({"trials": 3}))
+            .unwrap()
+    );
+    assert_ne!(store.orders_mark().unwrap(), earlier);
+    assert!(
+        !before
+            .record_learning(one, 0, "dismiss", &json!({}))
+            .unwrap()
+    );
+    assert!(!before.dismiss_improvement("i1-1", 0, &json!({})).unwrap());
+    assert_eq!(
+        store.improvement("i1-1").unwrap().unwrap().state.as_str(),
+        "open"
+    );
+    assert_eq!(before.learning(other).unwrap().revision, 0);
+    assert!(
+        before
+            .dismiss_improvement("i1-2", 0, &json!({"reason":"fixed"}))
+            .unwrap()
+    );
+    let revision = store.learning(one).unwrap().revision;
+    assert!(
+        store
+            .record_learning(one, revision, "report", &json!({"trials": 4}))
+            .unwrap()
+    );
+    let latest = before.learning(one).unwrap();
+    assert!(latest.revision > revision);
+    assert_eq!(latest.get("report")["trials"], 4);
+    assert!(latest.get("dismiss").is_null());
+    assert_eq!(
+        store.learning(other).unwrap().get("dismiss")["reason"],
+        "fixed"
+    );
+    assert!(
+        store
+            .record_learning(Subject::Order("absent"), 0, "outcome", &json!({}))
+            .is_err()
+    );
+}
+
+#[test]
 fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);

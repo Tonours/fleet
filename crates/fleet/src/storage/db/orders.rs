@@ -362,6 +362,7 @@ impl Storage {
         self.with("read the mark of the orders", |conn| {
             Ok(conn.query_row(
                 "SELECT (SELECT COALESCE(MAX(seq), 0) FROM factory_facts)
+                    || '-' || (SELECT COALESCE(MAX(seq), 0) FROM factory_learning)
                     || '-' || (SELECT COALESCE(SUM(CASE status WHEN 'running' THEN 1 ELSE 2 END), 0) FROM factory_studies)
                     || '-' || (SELECT COALESCE(SUM(CASE state WHEN 'open' THEN 1 WHEN 'started' THEN 2 ELSE 3 END), 0) FROM factory_improvements)
                     || '-' || COALESCE((SELECT group_concat(id || state, '.') FROM (

@@ -442,7 +442,7 @@ impl Orders {
             .map(|started| started.outcome);
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
-            (Some(order), _) if order.id != id && improving => return Err(conflict()),
+            (Some(order), _) if order.id != id && improving => Err(conflict()),
             (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is

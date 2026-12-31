@@ -401,7 +401,12 @@ fn both_prune_paths_keep_the_improvement_receipt_after_removal() {
                 let pruned = storage
                     .prune_threads(&[snapshot], &[id.clone()].into(), i64::MAX, false)
                     .unwrap();
-                assert_eq!(pruned.removed, [id.clone()], "{:?}", pruned.retained);
+                assert_eq!(
+                    pruned.removed,
+                    std::slice::from_ref(&id),
+                    "{:?}",
+                    pruned.retained
+                );
             }
             assert!(storage.thread(&id).unwrap().is_none());
             let merged = proposal(&made).await;

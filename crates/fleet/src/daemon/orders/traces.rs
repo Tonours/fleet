@@ -75,7 +75,7 @@ impl Orders {
             let home = launch["home"]
                 .as_str()
                 .unwrap_or_else(|| self.homes.of(kind));
-            let requested = (&launch["harness"]["kind"] == &pane.harness)
+            let requested = (launch["harness"]["kind"] == pane.harness)
                 .then(|| launch["harness"]["model"].as_str())
                 .flatten();
             windows.push(

@@ -8,6 +8,7 @@ import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import { fitting, type Told } from './inHand';
 import { Ring, ringSays } from './Ring';
+import { UndoHere, type Undoes } from './undo';
 
 /** A work in hand, as its tab says it. */
 export interface Hand extends Told {
@@ -274,12 +275,16 @@ const Letters = ({ part }: { part: RefObject<HTMLElement | null> }) => (
 /**
  * The same under a finger. The bar stands at the bottom and holds whole places only: the day, the works that fit, then
  * the others behind their number. With a larger text no name would be whole: their number takes the place of them all.
- * A press on the number, or on the work that shows, opens the list where one closes them.
+ * A press on the number, or on the work that shows, opens the list where one closes them, and takes that back.
  */
-export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create }: Omit<Props, 'letters' | 'views'>) {
+export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, listed, list, undo }: Omit<Props, 'letters' | 'views'> & {
+  /** Its list is open. */
+  listed: boolean;
+  list: (open: boolean) => void;
+  undo: Undoes;
+}) {
   const { bar, letters, width, scale } = useRoom();
   const [recent, keep] = useState(lit);
-  const [listed, list] = useState(false);
   const first = useRef<HTMLButtonElement>(null);
   const at = hands.findIndex(({ id }) => id === lit);
   if (at >= 0 && recent !== lit) keep(lit);
@@ -363,7 +368,12 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create }
       {listed && hands.length > 0 && (
         <Dialog
           label="Travaux ouverts"
-          header={<h1 className="m-0 text-base font-semibold">Travaux ouverts</h1>}
+          header={
+            <>
+              <h1 className={cn('m-0 text-base font-semibold', undo.told && 'sr-only')}>Travaux ouverts</h1>
+              <UndoHere undo={undo} says="Onglet fermé" />
+            </>
+          }
           footer={
             create && !adds && (
               <Button variant="outline" className="w-full" onClick={() => go(create)}>
@@ -382,6 +392,7 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create }
                   ref={i ? undefined : first}
                   type="button"
                   data-part="hand"
+                  data-tab={hand.id}
                   aria-current={lit === hand.id ? 'page' : undefined}
                   className="grid min-h-14 min-w-0 flex-1 cursor-pointer grid-cols-[1.125rem_minmax(0,1fr)_auto] items-center gap-x-3 py-1.75 text-left -outline-offset-2"
                   onClick={() => go(() => open(hand.id, true))}

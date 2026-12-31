@@ -123,6 +123,19 @@ const inUsine = (page: Page) => page.getByRole('region', { name: 'Usine', exact:
 const merge = (number = 97) => one('mail', 'ready', 'Notifications par mail', { who: 'owner', action: `merge https://github.com/atelier/portail/pull/${number} on GitHub`, pr: pull(number) });
 /** The cross of a work in hand. */
 const cross = (page: Page, name: string) => bar(page).getByRole('button', { name: `Fermer l’onglet ${name}` });
+/** What was just closed, and the act that takes it back. */
+const told = (page: Page) => page.getByRole('status').filter({ hasText: /onglet fermé|Remis comme avant/ });
+const takeBack = (page: Page) => told(page).getByRole('button', { name: 'Annuler' });
+/** What this notice hides of the foot of the page and of the bar, or that the window does not show it whole. */
+const hides = (page: Page) =>
+  told(page).evaluate((el) => {
+    const { left, top, right, bottom } = el.firstElementChild!.getBoundingClientRect();
+    const under = [...document.querySelectorAll('header, .foot, .foot :is(button, textarea)')].filter((one) => {
+      const box = one.getBoundingClientRect();
+      return one.checkVisibility({ visibilityProperty: true }) && box.height > 0 && box.left < right && box.right > left && box.top < bottom && box.bottom > top;
+    });
+    return [...(left < 0 || top < 0 || right > innerWidth || bottom > innerHeight ? ['outside'] : []), ...under.map((one) => one.className)];
+  });
 /** The names of the places that call their owner. */
 const calls = (page: Page) => bar(page).locator('.tab[data-calls] [data-part=tab-name]').allTextContents();
 
@@ -373,6 +386,28 @@ test.describe('bar', () => {
     Object.assign(chat.factory, { failure: 'timeout', orders: several() });
     await expect(place(page, 'Notifications par mail')).toHaveText('Notifications par mailPrêt à 08:45');
     await expect(place(page, 'Filtres de recherche')).toHaveText(agent);
+  });
+
+  test('A message that one wrote and did not send is told on its tab while one is elsewhere', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several(), { subjects: [{ ...search }] });
+    await row(page, 'Filtres de recherche').click();
+    const own = place(page, 'Filtres de recherche').locator('[data-part=tab-word]');
+    const usual = await own.textContent();
+    const field = beside(page).getByRole('textbox');
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await field.fill('Une moitié de phrase');
+    await expect(own).toHaveText(usual!);
+    await place(page, 'Aujourd’hui').click();
+    await expect(own).toHaveText('Brouillon');
+    await expect(place(page, 'Filtres de recherche')).toHaveAttribute('title', /Ton message n’est pas encore envoyé/);
+    await page.reload();
+    await expect(own).toHaveText('Brouillon');
+    await place(page, 'Filtres de recherche').click();
+    await expect(own).toHaveText(usual!);
+    await expect(field).toHaveValue('Une moitié de phrase');
+    await field.fill('');
+    await place(page, 'Aujourd’hui').click();
+    await expect(own).toHaveText(usual!);
   });
 
   test('Another computer has its own works in hand: nothing of this one is written there', { tag: '@flow' }, async ({ page }) => {
@@ -1038,6 +1073,33 @@ test.describe('place', () => {
     await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(first);
   });
 
+  test('An order that one takes back is at its place, on its lines, with what one unfolded', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await start(page, long());
+    await hold(page, 'Garder la session', 'Thème sombre', 'Importer les contacts');
+    await place(page, 'Thème sombre').click();
+    await shows(page, 'Thème sombre');
+    const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
+    await older.click();
+    await reads(sheet(page), 420);
+    const at = await stands(article(page, 'Thème sombre'));
+    for (const how of ['keys', 'pointer']) {
+      await cross(page, 'Thème sombre').click();
+      await expect(pane(page)).toBeVisible();
+      await expect(lit(page)).toContainText('Aujourd’hui');
+      expect(await names(page)).toEqual(['Garder la session', 'Importer les contacts']);
+      await expect(told(page)).toContainText('Thème sombre\u00a0: onglet fermé, son agent continue');
+      if (how === 'keys') await page.keyboard.press('Control+z');
+      else await takeBack(page).click();
+      await expect(lit(page), how).toContainText('Thème sombre');
+      expect(await names(page), how).toEqual(['Garder la session', 'Thème sombre', 'Importer les contacts']);
+      await expect(older, how).toBeFocused();
+      await expect(article(page, 'Thème sombre').locator('details[open]'), how).toHaveCount(1);
+      expect(await stands(article(page, 'Thème sombre')), how).toBe(at);
+      await expect(told(page), how).toHaveText('Remis comme avant');
+    }
+  });
+
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
     const restarts = act(page).getByRole('button', { name: 'Relancer' });
@@ -1278,6 +1340,49 @@ test.describe('place', () => {
     await cross(page, 'Affiner les droits').click();
     await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
     await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('An agent, a pull request and a review that one takes back are as one left them', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 560 });
+    await kept(page, [
+      { id: search.id, name: 'Filtres de recherche', to: 'agent' },
+      { id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' },
+      { id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' },
+    ]);
+    await start(page, several(), { ...pulls, subjects: [{ ...search }] });
+    const all = await names(page);
+    /** Closes the work that shows, then takes it back. */
+    async function again(name: string, says: string) {
+      await cross(page, name).click();
+      await expect(pane(page)).toBeVisible();
+      await expect(told(page)).toContainText(says);
+      await page.keyboard.press('Control+z');
+      await expect(lit(page)).toContainText(name);
+      expect(await names(page)).toEqual(all);
+    }
+    await place(page, 'Filtres de recherche').click();
+    const field = beside(page).getByRole('textbox');
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await field.fill('Une moitié de phrase');
+    await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
+    await again('Filtres de recherche', 'Filtres de recherche\u00a0: onglet fermé, son agent continue');
+    await expect(field).toBeFocused();
+    expect(await field.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd])).toEqual(['Une moitié de phrase', 4, 10]);
+
+    // Nobody works on these two: nothing goes on without their owner.
+    await place(page, 'Affiner les droits').click();
+    await section(page, 'Fichiers').click();
+    await again('Affiner les droits', 'Affiner les droits\u00a0: onglet ferméAnnuler');
+    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(section(page, 'Fichiers')).toBeFocused();
+
+    await place(page, 'Corriger les exemples').click();
+    const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
+    await older.click();
+    const line = await reads(page.getByRole('main'), 500);
+    await again('Corriger les exemples', 'Corriger les exemples\u00a0: onglet ferméAnnuler');
+    await expect(older).toBeFocused();
+    expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(line);
   });
 
   test('The row that one presses takes no place in the work that one leaves', { tag: '@flow' }, async ({ page }) => {
@@ -1839,6 +1944,145 @@ test.describe('place', () => {
   });
 });
 
+test.describe('undo', () => {
+  test('Taking a work back moves nothing of what one does elsewhere, and a field keeps its own keys', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several(), { subjects: [{ ...search }] });
+    await hold(page, 'Thème sombre', 'Garder la session');
+    await row(page, 'Filtres de recherche').click();
+    const field = beside(page).getByRole('textbox');
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await field.pressSequentially('Une moitié');
+    await place(page, 'Garder la session').hover();
+    await cross(page, 'Garder la session').click();
+    await expect(told(page)).toContainText('Garder la session\u00a0: onglet fermé, son agent continue');
+    await expect(field).toBeFocused();
+    await page.keyboard.press('Control+z');
+    await expect(field).not.toHaveValue('Une moitié');
+    expect(await names(page)).toEqual(['Thème sombre', 'Filtres de recherche']);
+    await field.fill('Une phrase');
+    await takeBack(page).click();
+    expect(await names(page)).toEqual(['Thème sombre', 'Garder la session', 'Filtres de recherche']);
+    await expect(field).toBeFocused();
+    await expect(field).toHaveValue('Une phrase');
+    await expect(lit(page)).toContainText('Filtres de recherche');
+    await expect(told(page)).toHaveText('Remis comme avant');
+  });
+
+  test('It is offered for six seconds, which stop while one points at it or has the keyboard there', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await page.clock.pauseAt(now + 600_000);
+    for (const stay of ['nothing', 'pointer', 'keyboard'] as const) {
+      const [first] = await names(page);
+      await place(page, first).hover();
+      await cross(page, first).click();
+      await page.clock.runFor(5_000);
+      await expect(told(page), stay).toContainText(first);
+      if (stay !== 'nothing') {
+        if (stay === 'pointer') await told(page).getByText('onglet fermé').hover();
+        else await takeBack(page).focus();
+        await page.clock.runFor(60_000);
+        await expect(told(page), stay).toContainText(first);
+        if (stay === 'pointer') await page.mouse.move(0, 0);
+        else await takeBack(page).blur();
+      }
+      await page.clock.runFor(900);
+      await expect(told(page), stay).toContainText(first);
+      await page.clock.runFor(200);
+      await expect(told(page), stay).toHaveCount(0);
+      await page.keyboard.press('Control+z');
+      expect(await names(page), stay).not.toContain(first);
+    }
+    // Once it is back nothing is offered any more, and it is said for less long.
+    await expect(cross(page, 'Thème sombre')).toHaveCount(0);
+    await row(page, 'Thème sombre').click();
+    await cross(page, 'Thème sombre').click();
+    await expect(pane(page)).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(lit(page)).toContainText('Thème sombre');
+    await page.clock.runFor(2_500);
+    await expect(told(page)).toHaveText('Remis comme avant');
+    await page.clock.runFor(200);
+    await expect(told(page)).toHaveCount(0);
+  });
+
+  test('What one closes next takes the place of what one closed before, which stays closed', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    for (const name of ['Thème sombre', 'Garder la session']) {
+      await place(page, name).hover();
+      await cross(page, name).click();
+      await expect(told(page)).toContainText(`${name}\u00a0: onglet fermé`);
+    }
+    await expect(told(page)).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    expect(await names(page)).toEqual(['Garder la session', 'Importer les contacts']);
+    await page.keyboard.press('Control+z');
+    expect(await names(page)).toEqual(['Garder la session', 'Importer les contacts']);
+  });
+
+  test('A work that one opens again is offered back no more', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session');
+    await place(page, 'Thème sombre').hover();
+    await cross(page, 'Thème sombre').click();
+    await expect(takeBack(page)).toBeVisible();
+    await row(page, 'Thème sombre').click();
+    await expect(lit(page)).toContainText('Thème sombre');
+    await expect(told(page)).toHaveCount(0);
+    expect(await names(page)).toEqual(['Garder la session', 'Thème sombre']);
+  });
+
+  for (const [width, height] of [[1440, 900], [1024, 768], [700, 800], [1440, 420]])
+    test(`At ${width} × ${height} it stands whole over the page, and hides nothing of its foot`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await start(page, several(), { subjects: [{ ...search }] });
+      await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts', 'Exporter les factures', 'Filtres de recherche');
+      for (const [where, shut] of [['Garder la session', 'Thème sombre'], ['Filtres de recherche', 'Importer les contacts'], ['Aujourd’hui', 'Exporter les factures']]) {
+        await place(page, where).click();
+        await expect(lit(page)).toContainText(where);
+        await place(page, shut).focus();
+        await page.keyboard.press('Delete');
+        await expect(told(page)).toContainText(shut);
+        await expect.poll(() => hides(page), where).toEqual([]);
+      }
+      await place(page, 'Filtres de recherche').click();
+      await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+      await place(page, 'Garder la session').focus();
+      await page.keyboard.press('Delete');
+      await beside(page).getByRole('textbox').fill('Une ligne\n'.repeat(6));
+      await expect.poll(() => hides(page), 'a field that grows').toEqual([]);
+    });
+
+  test('It comes once, and a line tells what is left of its time, unless one asked for stillness', { tag: '@flow' }, async ({ page }) => {
+    await page.addInitScript(() => {
+      const came: string[] = [];
+      document.addEventListener('animationstart', ({ target, animationName }) => (target as Element).closest('[data-part=undo]') && came.push(animationName));
+      Object.assign(window, { came });
+    });
+    const lines = () => told(page).evaluate((el) => el.getAnimations({ subtree: true }).flatMap(({ effect, playState }) => (effect!.getTiming().duration === 6000 ? [playState] : [])));
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
+    await place(page, 'Thème sombre').focus();
+    await page.keyboard.press('Delete');
+    await expect.poll(lines).toEqual(['running']);
+    const came = () => page.evaluate(() => (window as unknown as { came: string[] }).came);
+    const first = await came();
+    expect(first).toHaveLength(2);
+    await told(page).getByText('onglet fermé').hover();
+    await expect.poll(lines).toEqual(['paused']);
+    await page.keyboard.press('Delete');
+    await expect(told(page)).toContainText('Garder la session');
+    await expect.poll(async () => (await came()).slice(2), 'its line alone starts again').toEqual([first[1]]);
+    await page.mouse.move(0, 0);
+    await expect.poll(lines).toEqual(['running']);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(lines).toEqual([]);
+  });
+});
+
 test.describe('keys', () => {
   const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 
@@ -1991,6 +2235,23 @@ test.describe('keys', () => {
     await expect(place(page, 'Aujourd’hui')).toBeVisible();
   });
 
+  test('Ctrl Z gives the keyboard back to the tab that Suppr closed, wherever it had gone in the bar', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several());
+    await hold(page, 'Thème sombre', 'Garder la session');
+    for (const [name, next] of [['Thème sombre', 'Garder la session'], ['Garder la session', 'Thème sombre']]) {
+      await place(page, name).focus();
+      await page.keyboard.press('Delete');
+      await expect(place(page, next)).toBeFocused();
+      await page.keyboard.press('Control+z');
+      await expect(place(page, name)).toBeFocused();
+      expect(await names(page)).toEqual(['Thème sombre', 'Garder la session']);
+    }
+    // From the notice too, which has its own act no more.
+    await page.keyboard.press('Delete');
+    await takeBack(page).press('Enter');
+    await expect(place(page, 'Garder la session')).toBeFocused();
+  });
+
   test('Suppr closes a tab of a narrow window too, where none has a cross', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 500, height: 800 });
     await start(page, several());
@@ -2124,6 +2385,55 @@ test.describe('thumb', () => {
     await expect(lit(page)).toContainText('Garder la session');
     await expect(list(page)).toHaveCount(0);
   });
+
+  test('A finger takes back in the list what it has just closed there', { tag: '@flow' }, async ({ page }) => {
+    await phone(page, undefined, several());
+    await place(page, 'Exporter les factures').tap();
+    await others(page).tap();
+    const rows = list(page).locator('[data-part=hand] .font-medium');
+    const all = await rows.allTextContents();
+    const back = list(page).getByRole('status').getByRole('button', { name: 'Annuler' });
+    for (const name of ['Garder la session', 'Exporter les factures en CSV']) {
+      await list(page).getByRole('button', { name: `Fermer l’onglet ${name}` }).tap();
+      await expect(rows).toHaveCount(3);
+      await expect(list(page).getByRole('status')).toContainText('Onglet fermé');
+      expect(await unfit(page)).toEqual([]);
+      await back.tap();
+      await expect(rows).toHaveText(all);
+      await expect(list(page).locator('[data-part=hand]').filter({ hasText: name })).toBeFocused();
+      await expect(list(page).locator('[aria-current=page]')).toContainText('Exporter les factures');
+      await expect(back).toHaveCount(0);
+    }
+    await expect(list(page).getByRole('heading', { name: 'Travaux ouverts' })).toHaveCount(1);
+    await goBack(page);
+    await expect(title(page)).toHaveText('Exporter les factures en CSV');
+  });
+
+  for (const [width, height] of [[390, 844], [844, 390]])
+    test(`At ${width} × ${height} what a finger closed last is offered back over the bar`, { tag: '@flow' }, async ({ page }) => {
+      await phone(page, { width, height }, [one('guide', 'building', 'Guide'), one('dark', 'building', 'Thème sombre')]);
+      const close = (name: string) => list(page).getByRole('button', { name: `Fermer l’onglet ${name}` }).tap();
+      await place(page, 'Guide').tap();
+      await lit(page).or(others(page)).last().tap();
+      // It waits behind the list, then stands over the page that one opens from there.
+      await close('Guide');
+      await expect(told(page)).toHaveCount(0);
+      await list(page).getByRole('button', { name: /^Thème sombre/ }).tap();
+      await expect(title(page)).toHaveText('Thème sombre');
+      await expect(told(page)).toContainText('Guide\u00a0: onglet fermé');
+      await expect.poll(() => hides(page)).toEqual([]);
+      expect(await unfit(page)).toEqual([]);
+      await lit(page).tap();
+      await close('Thème sombre');
+      await expect(list(page)).toHaveCount(0);
+      await expect(told(page)).toContainText('Thème sombre\u00a0: onglet fermé');
+      await expect.poll(() => hides(page)).toEqual([]);
+      expect(await unfit(page)).toEqual([]);
+      await expect(told(page)).not.toContainText('Ctrl');
+      await takeBack(page).tap();
+      await expect(lit(page)).toContainText('Thème sombre');
+      await expect(title(page)).toHaveText('Thème sombre');
+    });
 
   test('A press on the work that shows opens the list too, where one closes the last one', { tag: '@flow' }, async ({ page }) => {
     await phone(page, { width: 844, height: 390 }, [one('guide', 'building', 'Guide')]);

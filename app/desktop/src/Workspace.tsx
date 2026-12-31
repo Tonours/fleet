@@ -33,7 +33,8 @@ import { Button } from '#components/ui/button';
 import { uncover, useBack } from './back';
 import { dated, healthOf, hostOf, machines, present, questionKey, verificationRecourse, type Failure, type SourceFreshness } from './board';
 import { Missing } from './Absent';
-import { pageIn, same, spaceOf, targetIn, type Late, type Page, type Stand, type Tab as Taken } from './inHand';
+import { agentDraft, targetOf } from './AgentDialogue';
+import { pageIn, same, spaceOf, targetIn, type Closed, type Late, type Page, type Stand, type Tab as Taken } from './inHand';
 import { type Cursor, type HistoryPage, type Reading, type Scope, type Space, isSheet, pullKey, spaceAt, spaces, spacesOf } from './desktop';
 import { composing, type DecidedItem, type MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
@@ -86,6 +87,7 @@ import { useReturn } from './Return';
 import { Reviews } from './Reviews';
 import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
+import { Undo, useUndo } from './undo';
 import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
 import { named, useWalk } from './useWalk';
@@ -707,7 +709,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
+    drafted(thread) {
+      const to = targetOf(props, pages.find(thread));
+      return !!to && !!agentDraft(props, to).trim();
+    },
   });
+  const undo = useUndo();
+  /** The work that its owner has just closed. Its page and its place stay as long as they can take it back. */
+  const [shut, keepShut] = useState<Taken>();
+  const held = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
@@ -895,9 +905,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     setTrail(behind);
     return from;
   }
-  /** Takes in hand the work that these tell, on one of its pages. */
-  const take = (refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) =>
-    inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
+  /** Takes in hand the work that these tell, on one of its pages. One that was closed starts anew: nothing takes that back any more. */
+  function take(refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) {
+    if (shut && same([shut], refs)) flushSync(undo.end);
+    return inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
+  }
   /**
    * A link that names a step leads there, wherever its owner left the order. Going there first draws what is still being
    * drawn: the order is told after, so that it comes with its page on screen.
@@ -988,15 +1000,39 @@ export const Workspace = memo(function Workspace(props: Props) {
     keepPlace();
     leaveTab();
   }
-  /** The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had. */
+  /** The agent goes on. The page of the one that shows leaves with its tab, and its place once nobody can take that back. */
   function closeTab(id: string) {
-    inHand.close(id);
-    if (lit === id) {
-      if (space === 'chief') pages.clear();
+    const closed = inHand.close(id);
+    if (!closed) return;
+    const shows = lit === id;
+    const from = trail.filter((one) => one.tab !== id).at(-1);
+    if (shows) {
       go('day');
+      if (space === 'chief') pages.clear();
     } else if (id === tab) leaveTab();
     pages.drop(id);
-    for (const view of all) positions.current[placeOf(view, id)] = undefined;
+    const work = same(inHand.works, closed.tab);
+    undo.offer({
+      says: `${closed.tab.name}\u00a0: onglet fermé${work && (work.order || work.thread) && !works.aside.includes(work) ? ', son agent continue' : ''}`,
+      back: () => acts.current.reopen(closed, shows, from),
+      over() {
+        for (const view of all) positions.current[placeOf(view, id)] = undefined;
+        keepShut((now) => (now === closed.tab ? undefined : now));
+      },
+    });
+    keepShut(closed.tab);
+  }
+  /** The page that showed shows again. Else nothing moves but the tab, which takes the focus when no page has it. */
+  function reopen(closed: Closed, shows: boolean, from?: Stand) {
+    const at = document.activeElement;
+    const free = at === document.body || at?.closest('[data-part=in-hand], [data-part=thumb], [data-part=undo]');
+    let id = closed.tab.id;
+    flushSync(() => {
+      keepShut(undefined);
+      id = inHand.restore(closed);
+      if (shows) openTab(id, from);
+    });
+    if (listed || (free && !shows)) [...document.querySelectorAll<HTMLElement>(`[data-tab="${CSS.escape(id)}"]`)].at(-1)?.focus();
   }
   /** The owner takes back a decision that was made for them: a draft opens for who can hear it, and nothing leaves. */
   function correct(item: DecidedItem, origin?: Reading) {
@@ -1044,9 +1080,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (d.dialogue) setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList, openOrder, toDay, toMachine });
+  const acts = useRef({ inspectAgent, openList, openOrder, reopen, toDay, toMachine });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList, openOrder, toDay, toMachine };
+    acts.current = { inspectAgent, openList, openOrder, reopen, toDay, toMachine };
   });
   /** An alert of the phone leads to the day of an app that is already open (`MainActivity.kt`). */
   useEffect(() => {
@@ -1360,7 +1396,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (key === 'k') {
         e.preventDefault();
         search();
-      }
+      } else if (key === 'z' && !e.shiftKey && !e.target.matches('input, textarea') && undo.take()) e.preventDefault();
       return;
     }
     if (e.defaultPrevented) return;
@@ -1770,7 +1806,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {nav &&
         createPortal(
           thumb ? (
-            <ThumbTabs {...bar} />
+            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} />
           ) : (
             <>
               <Tabs {...bar} letters={letters} views={views} />
@@ -1779,6 +1815,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           ),
           nav,
         )}
+      {paneSlot?.parentElement && createPortal(<Undo undo={undo} off={listed} />, paneSlot.parentElement)}
       {/* What arrives is said once, politely: the request itself never takes the focus. */}
       <p role="status" data-part="waiting-news" className="sr-only">
         {[count, greeting.leftOut].filter(Boolean).join(' ')}
@@ -1911,7 +1948,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             }}
             work={(thread) => (thread && threadLink(thread)?.open) || undefined}
             order={inHand.on?.order}
-            held={inHand.tabs.flatMap(({ order }) => order ?? [])}
+            held={held.flatMap(({ order }) => order ?? [])}
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
@@ -2042,7 +2079,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               setRecent={setRecent}
               resetFilter={personalReset}
               jump={personalJump}
-              held={inHand.tabs}
+              held={held}
               tab={space === 'personal' ? tab : undefined}
               chose={chose}
               inspect={inspect}

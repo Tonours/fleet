@@ -468,7 +468,7 @@ that rule measurable, though the overall result is still unknown.
 A recorded failure still counts after a successful retry. A known test
 deletion also counts when Fleet could read only part of the diff.
 
-### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\> | --record-file \<file\> | --experiment \<improvement-id\>]
+### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\> | --experiment \<improvement-id\> | --record-file \<file\>]
 
 Shows the last study, its proposals and how many closed orders have new evidence.
 An observation or correction after a study makes the order eligible again.

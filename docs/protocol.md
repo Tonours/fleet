@@ -602,7 +602,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
-| `order-study` | `owner-terminal` | Nothing, `act` of `run`, `start`, `dismiss` or `experiment` (the last three take `id`), or `learn` with `id`, `revision` and `change` | The [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----record-file-file----experiment-improvement-id), a case or the `id` acted on | `internal` |
+| `order-study` | `owner-terminal` | Nothing, `act` of `run`, `start`, `dismiss` or `experiment` (the last three take `id`), or `learn` with `id`, `revision` and `change` | The [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----experiment-improvement-id----record-file-file), a case or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo`, `expected` and `mustNotChange` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |

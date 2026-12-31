@@ -143,3 +143,81 @@ test('exceeding a source limit reports coded unavailable coverage instead of tru
   assert.equal(audit.status, 'unavailable'); assert.equal(audit.reason, 'audit-source-limit');
   assert.equal(audit.available, undefined);
 });
+
+function factoryTables(db, tables) {
+  for (const table of tables) {
+    const file = new URL(`../../crates/fleet/src/storage/db/${table}.sql`, import.meta.url);
+    db.exec(readFileSync(file, 'utf8'));
+  }
+}
+
+test('the frozen audit counts factory activity independently from its sample and excludes private text', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies', 'learning']);
+  const question = db.prepare("INSERT INTO questions VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes', NULL)");
+  for (let i = 0; i < 9; i++) question.run(String(i), window.from);
+  const expected = sampleDecisions(readDecisions(config, window), window);
+  const order = db.prepare(`INSERT INTO factory_orders VALUES (?, 'private request', 'private project', 'x',
+    'private repo', 'worker', 'normal', '{}', 'digest', ?, 1, '2026-10-25', ?)`);
+  order.run('private id', 'delivered', window.from);
+  order.run('b', 'abandoned', '2026-11-08T23:59:59.999Z');
+  order.run('c', 'delivered', window.to);
+  order.run('d', 'building', null);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES
+    ('[]', 'complete', '2026-10-30', '${window.from}'),
+    ('[]', 'failed', '${window.from}', '2026-11-04'),
+    ('[]', 'complete', '2026-11-08', '${window.to}'),
+    ('[]', 'running', '2026-11-08', NULL);
+    INSERT INTO factory_improvements VALUES
+    ('i1', 1, '{}', 'started', 'worker', '${window.from}'),
+    ('i2', 1, '{}', 'dismissed', NULL, '2026-11-05'),
+    ('i3', 1, '{}', 'started', 'later', '${window.to}'),
+    ('i4', 3, '{}', 'open', NULL, NULL);`);
+  const fact = db.prepare('INSERT INTO factory_learning(order_id, improvement, kind, body, recorded_at) VALUES (?, ?, ?, ?, ?)');
+  const record = (kind, body, at = '2026-11-05') =>
+    fact.run(kind === 'outcome' ? 'private id' : null, kind === 'outcome' ? null : kind === 'dismiss' ? 'i2' : 'i1', kind, JSON.stringify(body), at);
+  record('outcome', { outcome: 'clear', cause: 'unknown' });
+  record('outcome', { outcome: 'escaped', cause: 'plan', restart: 'private id' });
+  record('outcome', { outcome: 'unknown', cause: 'unknown' }, window.to);
+  record('dismiss', { reason: 'costly' });
+  record('activate', {});
+  record('report', { data: { summary: { status: 'no_gain' }, prompt: 'private prompt' } });
+  record('verdict', { value: 'helped', finding: 'private text' });
+  record('verdict', { value: 'ineffective', finding: 'private note' });
+  const result = runWeekly(config, day);
+  assert.equal(result.available, 9);
+  assert.deepEqual(result.decisions.map(row => row.id), expected.decisions.map(row => row.id));
+  const { orders, studies, proposed, decisions, learning } = result.factory;
+  assert.deepEqual(orders, { delivered: 1, abandoned: 1 });
+  assert.deepEqual(studies, { complete: 1, failed: 1 });
+  assert.equal(proposed, 3);
+  assert.deepEqual(decisions, { started: 1, dismissed: 1 });
+  assert.deepEqual(learning.outcomes, { corrected: 0, reverted: 0, escaped: 1, clear: 0, unknown: 0 });
+  assert.equal(learning.restarts, 1);
+  assert.equal(learning.causes.plan, 1);
+  assert.equal(learning.dismissals.costly, 1);
+  assert.equal(learning.activated, 1);
+  assert.equal(learning.reports.no_gain, 1);
+  assert.deepEqual(learning.verdicts, { helped: 0, ineffective: 1, harmed: 0, inconclusive: 0 });
+  assert.doesNotMatch(JSON.stringify(result.factory), /private|worker/);
+  record('verdict', { value: 'harmed' });
+  assert.deepEqual(runWeekly(config, '2026-11-10'), result);
+});
+
+test('missing factory tables and unrecognized observations never zero-fill or lose the decision sample', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['order_studies']);
+  const audit = runWeekly(config, day);
+  assert.equal(audit.status, 'completed');
+  assert.deepEqual(audit.factory, { orders: null, studies: { complete: 0, failed: 0 }, proposed: 0,
+    decisions: { started: 0, dismissed: 0 }, learning: null });
+  factoryTables(db, ['orders', 'learning']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-09', '2026-11-10');
+    INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'started', 'w', '2026-11-10');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'verdict', '{"value":"private future value"}', '2026-11-10');`);
+  const next = runWeekly(config, '2026-11-15');
+  assert.equal(next.status, 'completed');
+  assert.equal(next.factory.learning, null);
+  assert.equal(next.factory.proposed, 1);
+  assert.doesNotMatch(JSON.stringify(next), /private future/);
+});

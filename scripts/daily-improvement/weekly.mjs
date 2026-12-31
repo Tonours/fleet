@@ -23,7 +23,54 @@ export function auditWindowFor(day) {
   return { from: new Date(+end - 7 * DAY).toISOString(), to: end.toISOString() };
 }
 
-export function readDecisions(config, window) {
+// A pre-upgrade database can have only some of these tables. An unavailable
+// counter is distinct from a measured zero and never changes the sample.
+function optional(read) {
+  try { return read(); } catch { return null; }
+}
+
+function counts(records, field, keys) {
+  const result = Object.fromEntries(keys.map(key => [key, 0]));
+  for (const row of records) {
+    const key = row[field];
+    if (typeof key !== 'string' || !Object.hasOwn(result, key)) fail('audit-source-unavailable');
+    result[key]++;
+  }
+  return result;
+}
+
+function learningCounts(rows) {
+  // Count revised assessments once, by their last revision *in the week*.
+  // Neither free text nor subject identifiers cross the SQLite boundary.
+  const facts = rows('factory_learning', 'recorded_at', "kind IN ('outcome','activate','dismiss','verdict','report')", `
+    seq = max(seq) OVER (PARTITION BY order_id, improvement, kind) AS latest, kind,
+    json_extract(body, '$.outcome') AS outcome, json_extract(body, '$.cause') AS cause,
+    json_type(body, '$.restart') = 'text' AS restart, json_extract(body, '$.reason') AS reason,
+    json_extract(body, '$.value') AS verdict, json_extract(body, '$.data.summary.status') AS status`);
+  const latest = kind => facts.filter(row => row.latest && row.kind === kind);
+  const observations = latest('outcome');
+  return {
+    outcomes: counts(observations, 'outcome', ['corrected', 'reverted', 'escaped', 'clear', 'unknown']),
+    causes: counts(observations, 'cause', ['plan', 'execution', 'base', 'ci', 'review', 'changed-request', 'unknown']),
+    restarts: observations.filter(row => row.restart).length,
+    dismissals: counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope']),
+    activated: latest('activate').length,
+    verdicts: counts(latest('verdict'), 'verdict', ['helped', 'ineffective', 'harmed', 'inconclusive']),
+    reports: counts(latest('report'), 'status', ['promising', 'inconclusive', 'regressed', 'no_gain']),
+  };
+}
+
+function factoryCounts(rows) {
+  return {
+    orders: optional(() => counts(rows('factory_orders', 'closed_at', '1', 'phase'), 'phase', ['delivered', 'abandoned'])),
+    studies: optional(() => counts(rows('factory_studies', 'ended_at', '1', 'status'), 'status', ['complete', 'failed'])),
+    proposed: optional(() => rows('factory_improvements JOIN factory_studies ON study = seq', 'ended_at', '1', '1').length),
+    decisions: optional(() => counts(rows('factory_improvements', 'decided_at', '1', 'state'), 'state', ['started', 'dismissed'])),
+    learning: optional(() => learningCounts(rows)),
+  };
+}
+
+function readWeek(config, window) {
   const path = join(config.home, 'Library/Application Support/fleet/fleet.sqlite');
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -43,8 +90,12 @@ export function readDecisions(config, window) {
     const passes = rows('pr_autofix', "claimed_at / 1000.0, 'unixepoch'", "state = 'fixing' AND delivered = 1 AND passes BETWEEN 1 AND 2", 'repo, number, passes, head, claimed_at, thread')
       .filter(row => /^[\w.-]+\/[\w.-]+$/.test(row.repo) && Number.isSafeInteger(row.number) && row.number > 0 && /^[a-f0-9]{40}$/.test(row.head))
       .map(row => ({ id: `autofix-${row.repo.toLowerCase()}-${row.number}-${row.head}-${row.passes}`, kind: 'autofix-pass', at: new Date(row.claimed_at).toISOString(), by: 'fleet', summary: `${row.repo}#${row.number} · pass ${row.passes}`, url: `https://github.com/${row.repo.toLowerCase()}/pull/${row.number}`, source: { table: 'pr_autofix', repo: row.repo, number: row.number, pass: row.passes, head: row.head, thread: row.thread } }));
-    return [...approvals, ...replies, ...passes];
+    return { decisions: [...approvals, ...replies, ...passes], factory: factoryCounts(rows) };
   } finally { db.close(); }
+}
+
+export function readDecisions(config, window) {
+  return readWeek(config, window).decisions;
 }
 
 export function sampleDecisions(rows, window) {
@@ -60,15 +111,18 @@ export function sampleDecisions(rows, window) {
   return { available: distinct.size, decisions };
 }
 
-export function runWeekly(config, day, source = readDecisions) {
+export function runWeekly(config, day, source) {
   const window = auditWindowFor(day), week = weekOf(window.to);
   const dir = privateDir(join(config.state, 'weeks', week)), path = join(dir, 'audit.json');
   let audit;
   if (existsSync(path)) audit = readJson(path);
   else {
-    let sample;
-    try { sample = sampleDecisions(source(config, window), window); }
-    catch (error) {
+    let sample, factory;
+    try {
+      const data = source ? { decisions: source(config, window), factory: null } : readWeek(config, window);
+      sample = sampleDecisions(data.decisions, window);
+      factory = data.factory;
+    } catch (error) {
       audit = { version: 1, week, window, status: 'unavailable', reason: coded(error?.message, 'audit-source-unavailable') };
     }
     if (!audit) {
@@ -77,7 +131,7 @@ export function runWeekly(config, day, source = readDecisions) {
         writeJson(proof, row);
         return { id: row.id, kind: row.kind, at: row.at, by: row.by, summary: row.summary, url: row.url ?? pathToFileURL(proof).href, evidenceUrl: pathToFileURL(proof).href };
       });
-      audit = { version: 1, week, window, status: 'completed', coverage: 'fleet-records-partial', available: sample.available, decisions };
+      audit = { version: 1, week, window, status: 'completed', coverage: 'fleet-records-partial', available: sample.available, decisions, factory };
       writeJson(path, audit, true);
     }
   }

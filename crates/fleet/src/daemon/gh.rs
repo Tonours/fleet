@@ -101,7 +101,8 @@ fn limited(error: &str) -> Option<bool> {
 }
 
 /// The limit behind the error of `gh api -i`, with the headers it printed. A time to
-/// wait is one, whatever the words that come with it.
+/// wait is one, whatever the words that come with it, and it holds for every call: the
+/// end of an hourly budget comes in another header.
 pub fn limit(error: &str, headers: &str) -> Option<Limit> {
     let number = |name: &str| {
         headers.lines().find_map(|line| {
@@ -111,12 +112,15 @@ pub fn limit(error: &str, headers: &str) -> Option<Limit> {
         })
     };
     let said = said(error);
-    let slowed =
-        said.contains("HTTP 429") || (said.contains("HTTP 403") && number("retry-after").is_some());
-    let secondary = limited(error).or(slowed.then_some(true))?;
     let after = number("retry-after")
         .map(|seconds| now_ms().saturating_add(seconds.max(0).saturating_mul(1000)));
     let used_up = number("x-ratelimit-remaining") == Some(0);
+    let many = said.contains("HTTP 429");
+    let told = limited(error);
+    if told.is_none() && !many && !(said.contains("HTTP 403") && after.is_some()) {
+        return None;
+    }
+    let secondary = told == Some(true) || after.is_some() || (many && !used_up);
     let reset = number("x-ratelimit-reset").filter(|_| used_up || !secondary);
     let reset = reset.map(|at| at.saturating_mul(1000).saturating_add(RESET_MARGIN_MS));
     Some(Limit {
@@ -200,6 +204,15 @@ mod tests {
             let told = limit(&format!("gh failed: x\n{said}"), headers);
             assert!(told.is_some_and(|told| told.secondary), "{said}");
         }
+        // The words of the hourly limit do not lift a time that holds for every call.
+        let many = "gh failed: x\ngh: API rate limit exceeded (HTTP 429)";
+        let told = limit(many, "retry-after: 300").expect("a limit");
+        assert!(told.secondary && told.back.is_some());
+        let told = limit(many, headers).expect("a limit");
+        assert_eq!(
+            (told.back, told.secondary),
+            (Some(1_798_734_248_000), false)
+        );
         assert_eq!(headed("{}"), ("", "{}"));
     }
 

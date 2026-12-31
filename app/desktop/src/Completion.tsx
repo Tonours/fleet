@@ -24,7 +24,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const [skills, setSkills] = useState<Skills>();
   const [picked, pick] = useState(0);
   const [left, leave] = useState<number>();
-  const moved = useRef(false);
+  const [moved, move] = useState(false);
   /** Where the owner goes on once undo leads from the text of after a completion to the one of before, or redo back. */
   const carets = useRef(new Map<string, number>());
   const name = disabled || caret === undefined ? undefined : naming(text, caret);
@@ -59,7 +59,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   }, [wanted]);
   useEffect(() => {
     pick(0);
-    moved.current = false;
+    move(false);
   }, [name?.query, name?.from]);
   useEffect(() => {
     if (!name) leave(undefined);
@@ -72,6 +72,8 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const offers = [...acts, ...names];
   const open = !!name && left !== name.from && offers.length > 0;
   const at = Math.min(picked, offers.length - 1);
+  /** The name is whole: Enter sends it, as it would without the list. */
+  const whole = !moved && !offers[at]?.run && offers[at]?.name.toLowerCase() === query;
   useBack(open, () => name && leave(name.from));
 
   /** The name is typed over what they wrote of it, so that they can undo it. A keyboard that composes it stops there. */
@@ -96,14 +98,12 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   function key(e: KeyboardEvent) {
     if (!open || composing(e.nativeEvent) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      moved.current = true;
+      move(true);
       pick((at + (e.key === 'ArrowDown' ? 1 : -1) + offers.length) % offers.length);
     } else if (e.key === 'Escape') leave(name.from);
     else if (e.key === 'Tab' || e.key === 'Enter') {
-      const offer = offers[at];
-      // The name is whole: Enter sends it, as it would without the list.
-      if (e.key === 'Enter' && !moved.current && !offer.run && offer.name.toLowerCase() === query) return false;
-      take(offer);
+      if (e.key === 'Enter' && whole) return false;
+      take(offers[at]);
     } else return false;
     e.preventDefault();
     e.stopPropagation();
@@ -114,6 +114,8 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
     setCaret(at === selectionEnd && naming(value, at) ? at : undefined);
   return {
     key,
+    /** Whether Enter goes to the list. */
+    takes: open && !whole,
     /** For the text field. */
     field: {
       // The caret moves with the words: read after them, a name would end and start again at each letter.

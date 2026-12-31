@@ -8004,7 +8004,7 @@ fn a_change_handed_over_while_graphql_is_limited_is_read_through_rest() {
             let shown = line.hand(&orders, "all pass").await.expect(what);
             assert!(shown["submission"].is_null(), "{shown}");
             assert_eq!(state_of(&shown, "checks.local"), "declared", "{what}");
-            assert!(line.gh.calls().len() <= 11, "{what}");
+            assert!(line.gh.calls().len() <= 13, "{what}");
             let read = show(&orders, &line.id)["pull"].clone();
             assert_eq!(read["checks"], checks, "{what}");
 
@@ -8504,33 +8504,44 @@ fn a_full_page_of_rest_is_a_fact_that_is_missing_and_not_a_refusal() {
 #[test]
 fn no_call_is_made_during_a_secondary_limit_whoever_asks() {
     run(async {
-        let line = Line::new(HANDED).await;
-        line.hand_plan();
-        let mut routes = vec![secondary(&["api", "graphql"])];
-        routes.extend(rest_routes(&line.rest()));
-        line.gh.set(&json!({ "routes": routes }));
-        let orders = line.orders();
-        line.gh.forget_calls();
-        let first = line.hand(&orders, "first").await.expect("kept");
-        assert_eq!(line.asked(), (1, 0), "REST waits too");
-        assert_eq!(first["submission"]["state"], "pending");
-        skew_clock(1000);
-        let second = line.hand(&orders, "second").await.expect("kept");
-        assert_eq!(line.asked(), (1, 0), "the time that GitHub gave holds");
-        let next = |shown: &Value| parse_ms(shown["submission"]["next"].as_str().expect("next"));
-        let apart = next(&second).expect("a time") - next(&first).expect("a time");
-        assert!(apart.abs() < 1000, "the same time: {apart}");
-        let why = second["submission"]["why"].as_str().expect("why");
-        assert!(why.contains("secondary rate limit"), "{why}");
-        line.answer(&[line.pull(|_| {})]);
-        skew_clock(4 * MINUTE);
-        orders.sweep().await.expect("sweep");
-        assert_eq!(line.asked(), (1, 0));
-        skew_clock(MINUTE);
-        orders.sweep_soon().await.expect("sweep");
-        let said = line.facts("submit");
-        assert_eq!(said.len(), 1);
-        assert_eq!(said[0]["checks"], "second");
+        let graph = ["api", "graphql"];
+        // The words of the hourly limit, with a time that GitHub gives for every call.
+        let mut hourly = secondary(&graph);
+        hourly["stdout"] = json!("HTTP/2.0 429 Too Many Requests\r\nRetry-After: 300\r\n\r\n{}");
+        hourly["stderr"] = json!("gh: API rate limit exceeded (HTTP 429)");
+        for (limit, said) in [
+            (secondary(&graph), "secondary rate limit"),
+            (hourly, "API rate limit exceeded"),
+        ] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let mut routes = vec![limit];
+            routes.extend(rest_routes(&line.rest()));
+            line.gh.set(&json!({ "routes": routes }));
+            let orders = line.orders();
+            line.gh.forget_calls();
+            let first = line.hand(&orders, "first").await.expect("kept");
+            assert_eq!(line.asked(), (1, 0), "REST waits too");
+            assert_eq!(first["submission"]["state"], "pending");
+            skew_clock(1000);
+            let second = line.hand(&orders, "second").await.expect("kept");
+            assert_eq!(line.asked(), (1, 0), "the time that GitHub gave holds");
+            let next =
+                |shown: &Value| parse_ms(shown["submission"]["next"].as_str().expect("next"));
+            let apart = next(&second).expect("a time") - next(&first).expect("a time");
+            assert!(apart.abs() < 1000, "the same time: {apart}");
+            let why = second["submission"]["why"].as_str().expect("why");
+            assert!(why.contains(said), "{why}");
+            line.answer(&[line.pull(|_| {})]);
+            skew_clock(4 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            assert_eq!(line.asked(), (1, 0));
+            skew_clock(MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+            let said = line.facts("submit");
+            assert_eq!(said.len(), 1);
+            assert_eq!(said[0]["checks"], "second");
+        }
     });
 }
 
@@ -8872,6 +8883,7 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
         for (part, stderr, change, why) in [
             ("check-runs", sso, &same as Change, Some("SAML")),
             ("acme/web", gone, &same, Some("HTTP 404")),
+            ("/branches/main", gone, &same, Some("is gone")),
             ("/rules/", plan, &same, None),
             ("check-runs", LIMITED, &closed, Some("PR #7 is closed")),
             ("/branches/main", LIMITED, &merged, Some("PR #7 is merged")),
@@ -8905,6 +8917,253 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
                 }
             }
             assert!(line.facts("submit").is_empty());
+        }
+    });
+}
+
+#[test]
+fn what_changes_during_the_last_reads_never_counts_as_it_was() {
+    run(async {
+        for again in [false, true] {
+            for what in [
+                "nothing", "folder", "closed", "gone", "base", "tip", "last tip",
+            ] {
+                let line = Line::new(HANDED).await;
+                line.hand_plan();
+                let orders = line.orders();
+                if again {
+                    line.no_api(now_ms() + MINUTE);
+                    line.hand(&orders, "all pass").await.expect("kept");
+                    skew_clock(2 * MINUTE);
+                }
+                let mut rest = line.rest();
+                for path in ["/branches/", "/rules/branches/"] {
+                    let main = format!("repos/acme/web{path}main");
+                    let found = rest.iter().find(|(known, _)| known.starts_with(&main));
+                    let (known, mut told) = found.expect("the base").clone();
+                    if told["name"].is_string() {
+                        told["name"] = json!("next");
+                    }
+                    rest.push((known.replace("main", "next"), told));
+                }
+                let mut after = rest.clone();
+                let pull = rest_of(&mut after, "/pulls/7");
+                match what {
+                    "closed" => pull["state"] = json!("closed"),
+                    "base" => pull["base"]["ref"] = json!("next"),
+                    _ => {}
+                }
+                *rest_of(&mut after, "/pulls?") = json!([pull.clone()]);
+                if what.ends_with("tip") {
+                    let tip = line.made.commit("other");
+                    rest_of(&mut after, "/branches/main")["commit"]["sha"] = json!(tip);
+                }
+                let limit = limited(&["api", "graphql"], now_ms() + 10 * MINUTE);
+                let mut later = rest_routes(&after);
+                let mut now = rest_routes(&rest);
+                later.insert(0, limit.clone());
+                // The last read of the PR, or one of the base before it.
+                let main = now.iter().position(|route| {
+                    let path = route["argv"][1].as_str().expect("a path");
+                    path.ends_with("/branches/main")
+                });
+                let main = main.expect("the base");
+                match what {
+                    "folder" => {
+                        // The same files, at another commit.
+                        let id = git(
+                            &line.dir,
+                            &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "x"],
+                        );
+                        let place = format!("refs/heads/{}", line.branch);
+                        let args = ["rev-parse", "--path-format=absolute", "--git-path", &place];
+                        let file = git(&line.dir, &args);
+                        now[0]["writes"] = json!([{"path": file, "text": format!("{id}\n")}]);
+                    }
+                    "gone" => {
+                        now[0]["stderr"] = json!("gh: Not Found (HTTP 404)");
+                        now[0]["exit"] = json!(1);
+                    }
+                    "tip" => now[main]["becomes"] = json!(later),
+                    "last tip" => {
+                        let mut first = now[main].clone();
+                        first["once"] = json!(true);
+                        now[main]["becomes"] = json!(later);
+                        now.insert(main, first);
+                    }
+                    _ => {
+                        now[0] = later[1].clone();
+                        now[0]["becomes"] = json!(later);
+                    }
+                }
+                now.insert(0, limit);
+                line.gh.set(&json!({ "routes": now }));
+                let error = if again {
+                    orders.sweep_soon().await.expect("sweep");
+                    line.dropped().pop()
+                } else {
+                    let told = line.hand(&orders, "all pass").await;
+                    told.err().map(|error| error.message().to_string())
+                };
+                let why = match what {
+                    "folder" => Some("it changed since"),
+                    "closed" => Some("open the draft PR"),
+                    "gone" => Some("HTTP 404"),
+                    _ => None,
+                };
+                let what = format!("{what}, again {again}");
+                assert_eq!(error.is_some(), why.is_some(), "{what}: {error:?}");
+                if let Some(why) = why {
+                    assert!(error.expect("why").contains(why), "{what}");
+                    assert!(line.facts("submit").is_empty(), "{what}");
+                    assert_eq!(line.facts("pending").len(), usize::from(again), "{what}");
+                    continue;
+                }
+                assert_eq!(line.facts("submit").len(), 1, "{what}");
+                let read = &show(&orders, &line.id)["pull"];
+                assert_eq!(read["behind"], what.contains("tip"), "{what}");
+                let base = if what.contains("base") {
+                    "next"
+                } else {
+                    "main"
+                };
+                assert_eq!(read["base"], base, "{what}");
+            }
+        }
+    });
+}
+
+#[test]
+fn a_base_that_moves_while_words_were_kept_is_read_again_through_graphql() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.no_api(now_ms() + MINUTE);
+        let orders = line.orders();
+        line.hand(&orders, "all pass").await.expect("kept");
+        skew_clock(2 * MINUTE);
+        line.answer(&[line.pull(|_| {})]);
+        let first = line.gh.state()["stdout"].clone();
+        let tip = line.made.commit("other");
+        line.answer(&[line.pull(|pull| pull["baseRef"]["target"]["oid"] = json!(tip))]);
+        let then = line.gh.state()["stdout"].clone();
+        line.gh.set(&json!({"routes": [
+            {"argv": ["api", "graphql"], "stdout": first, "once": true},
+            {"argv": ["api", "graphql"], "stdout": then},
+        ]}));
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(line.facts("submit").len(), 1);
+        assert_eq!(show(&orders, &line.id)["pull"]["behind"], true);
+    });
+}
+
+#[test]
+fn a_pr_seen_at_another_commit_keeps_no_submission_whatever_else_is_limited() {
+    run(async {
+        for graph in [false, true] {
+            for again in [false, true] {
+                let what = format!("graph {graph}, again {again}");
+                let line = Line::new(HANDED).await;
+                line.hand_plan();
+                let orders = line.orders();
+                if again {
+                    line.no_api(now_ms() + MINUTE);
+                    line.hand(&orders, "all pass").await.expect("kept");
+                    skew_clock(2 * MINUTE);
+                }
+                let other = line.made.commit("other");
+                let reset = now_ms() + 10 * MINUTE;
+                let routes = if graph {
+                    // It asks for the suites next.
+                    line.answer(&[line.pull(|pull| {
+                        pull["baseRef"]["rules"] = json!({"totalCount": 0, "nodes": []});
+                        pull["headRefOid"] = json!(other);
+                        pull["commits"]["nodes"][0]["commit"]["oid"] = json!(other);
+                    })]);
+                    let read = line.gh.state()["stdout"].clone();
+                    vec![
+                        json!({"argv": ["api", "graphql"], "stdout": read, "once": true}),
+                        limited(&["api"], reset),
+                    ]
+                } else {
+                    let mut rest = line.rest();
+                    rest_of(&mut rest, "/pulls?")[0]["head"]["sha"] = json!(other);
+                    rest.retain(|(path, _)| !path.contains("/commits/"));
+                    let mut routes = vec![limited(&["api", "graphql"], reset)];
+                    routes.extend(rest_routes(&rest));
+                    routes.push(limited(&["api"], reset));
+                    routes
+                };
+                line.gh.set(&json!({ "routes": routes }));
+                let (error, why) = if again {
+                    orders.sweep_soon().await.expect("sweep");
+                    (line.dropped().pop(), "changed since")
+                } else {
+                    let told = line.hand(&orders, "all pass").await;
+                    let error = told.err().map(|error| error.message().to_string());
+                    (error, "push, then run it again")
+                };
+                assert!(error.is_some_and(|error| error.contains(why)), "{what}");
+                assert_eq!(line.facts("pending").len(), usize::from(again), "{what}");
+                assert!(line.facts("submit").is_empty(), "{what}");
+            }
+        }
+    });
+}
+
+#[test]
+fn fleet_opens_no_pr_during_a_secondary_limit_that_another_order_met() {
+    run(async {
+        for limits in [true, false] {
+            let line = Line::new(PROVEN).await;
+            line.hand_plan();
+            let orders = line.orders();
+            let more = [("slug", json!("other")), ("task", json!("Another task"))];
+            let started = orders.start(Some(&params(&more))).await.expect("start");
+            let other = line
+                .env
+                .thread(started["thread"]["id"].as_str().expect("thread"));
+            std::fs::write(Path::new(&other.dir).join("PLAN.md"), "- Status: READY\n")
+                .expect("plan");
+            orders.plan(&other).expect("go");
+
+            line.answer(&[line.pull(|_| {})]);
+            let read = line.gh.state()["stdout"].clone();
+            let ready = json!({"argv": ["pr", "ready"], "stdout": "", "exit": 0});
+            // Each order reads the PRs of its own branch.
+            let branch = format!("branch={}", line.branch);
+            let graph = json!({"argv": ["api", "graphql", "-f", branch], "stdout": read});
+            line.answer(&[]);
+            let none = line.gh.state()["stdout"].clone();
+            let none = json!({"argv": ["api", "graphql"], "stdout": none});
+            let mut slow = graph.clone();
+            (slow["once"], slow["delayMs"]) = (json!(true), json!(1500));
+            let next = if limits {
+                secondary(&["api"])
+            } else {
+                none.clone()
+            };
+            line.gh.set(&json!({"routes": [slow, next, ready]}));
+            let submit = async {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let said = json!({"checks": "pass", "spec": "done"});
+                orders.submit(&other, Some(&said)).await
+            };
+            let (swept, told) = tokio::join!(orders.sweep(), submit);
+            swept.expect("sweep");
+            assert_eq!(told.is_ok(), limits, "{told:?}");
+            let opened = |line: &Line| {
+                let of = |call: &&String| call.starts_with("pr ready 7");
+                writes(line).iter().filter(of).count()
+            };
+            assert_eq!(opened(&line), usize::from(!limits), "limits {limits}");
+            if limits {
+                // The pause of background reads outlasts the limit.
+                skew_clock(16 * MINUTE);
+                line.gh.set(&json!({"routes": [graph, none, ready]}));
+                orders.sweep().await.expect("sweep");
+                assert_eq!(opened(&line), 1, "a later sweep opens it");
+            }
         }
     });
 }

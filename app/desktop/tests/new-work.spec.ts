@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { order, type factoryPeer } from './factory';
 import { pocket, small } from './phone';
 import { here, open, otherViews, places, viewOf, visit } from './rig';
+import { title } from './sheet';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
@@ -20,11 +21,11 @@ const start = (page: Page, peer: Partial<ReturnType<typeof factoryPeer>> = {}) =
     now,
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, expects: true, projects: ['web', 'api'], orders: [csv], ...peer }),
   });
-/** To the place of a work along the top, with the focus on its page. */
-async function leads(page: Page, title: string) {
-  await expect(here(page)).toContainText(title);
-  await expect(row(page, title)).toHaveAttribute('aria-current', 'true');
-  await expect(view(page).getByRole('article', { name: title })).toBeFocused();
+/** To the place of a work along the top, with the focus on the title of its sheet. */
+async function leads(page: Page, words: string) {
+  await expect(here(page)).toContainText(words);
+  await expect(title(page)).toHaveText(words);
+  await expect(title(page)).toBeFocused();
 }
 async function begin(page: Page, words: string) {
   await page.keyboard.press('n');
@@ -122,9 +123,8 @@ test('The page says which project the sentence names, and the work starts there'
   await expect(project(page)).toHaveValue('api');
   await expect(form(page)).toContainText('lu dans ta phrase');
   await page.keyboard.press('Control+Enter');
-  await expect(row(page, 'trier la liste')).toHaveAttribute('aria-current', 'true');
+  await leads(page, 'Dans api, trier la liste');
   expect(chat.factory.acted).toEqual([{ act: 'start', project: 'api', slug: 'dans-api-trier-la-liste', task: 'Dans api, trier la liste' }]);
-  await expect(view(page).locator(':focus')).toHaveCount(1);
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('');
   await expect(project(page), 'the next one is asked about again').toHaveValue('');
@@ -213,7 +213,7 @@ test('A work that is close is said beside the act, which starts this one all the
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'the act keeps its place while it starts').toContainText(near);
   held.pass();
-  await expect(row(page, 'Exporter les factures de api en PDF')).toHaveAttribute('aria-current', 'true');
+  await leads(page, 'Exporter les factures de api en PDF');
 });
 
 /** A launch from the page, whose answer the test holds. */
@@ -233,7 +233,7 @@ test('A launch whose answer was lost has its page all the same, once Fleet has i
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'nothing is said of the one that starts').not.toContainText('Déjà lancé');
   held.release('timeout');
-  await leads(page, 'Trier la liste');
+  await leads(page, 'Trier la liste de api');
   expect(chat.factory.acted, 'it is not started again').toHaveLength(1);
 });
 
@@ -268,7 +268,7 @@ test('A request that starts with a line of signs alone goes by the name that its
   const tab = places(page).locator('[data-part=tabs] [data-part=tab-name]');
   await expect(tab, 'before the list has it').toHaveText('tri-des-listes');
   list.pass();
-  await expect(row(page, 'tri-des-listes')).toHaveAttribute('aria-current', 'true');
+  await leads(page, 'tri-des-listes');
   await expect(tab).toHaveText('tri-des-listes');
 });
 
@@ -300,27 +300,47 @@ test('Who comes back before the answer finds the launch on its way, then what ca
   await away();
   await row(page, csv.title!).click();
   held.pass();
-  await expect(view(page).getByRole('heading', { level: 1 })).toContainText('2 ordres');
-  await expect(row(page, csv.title!), 'nobody is taken away from what they read').toBeFocused();
-  await expect(row(page, csv.title!)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('[data-part=factory] h1'), 'behind its sheet').toContainText('2 ordres');
+  await leads(page, csv.title!);
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('');
   expect(chat.factory.acted).toHaveLength(1);
 });
 
 test('A work that starts takes no word away from who writes to the Chief meanwhile', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const { holdRequest } = await start(page);
+  await page.setViewportSize({ width: 1440, height: 420 });
+  const { holdRequest } = await start(page, { orders: Array.from({ length: 20 }, (_, i) => order(`o${i}`, 'building', now, { title: `Ordre ${i}`, project: 'api' })) });
   await begin(page, 'Trier la liste de api');
   const held = holdRequest('order');
   await page.keyboard.press('Control+Enter');
   await expect.poll(held.waiting).toBe(true);
+  await view(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
   const message = page.getByRole('textbox', { name: 'Message à Fleet' });
   await message.click();
   held.pass();
-  await expect(row(page, 'Trier la liste')).toHaveAttribute('aria-current', 'true');
+  await expect(row(page, 'Trier la liste'), 'it is one line of the list').toBeVisible();
+  expect(await view(page).evaluate((el) => el.scrollTop), 'which shows from its first line').toBe(0);
   await page.keyboard.type('Où en est la liste ?');
   await expect(message).toHaveValue('Où en est la liste ?');
+});
+
+test('Until what has just started is read, the page around its sentence stays', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat } = await start(page);
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    return handle(q);
+  };
+  await begin(page, 'Trier la liste de api');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' }), 'the Chief beside too').toBeVisible();
+  read();
+  await leads(page, 'Trier la liste de api');
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeHidden();
 });
 
 test('A launch from the name of the work goes on when the field of the name is left', { tag: '@flow' }, async ({ page }) => {
@@ -336,7 +356,7 @@ test('A launch from the name of the work goes on when the field of the name is l
   await page.keyboard.press('Tab');
   await expect(renaming(page)).toHaveCount(0);
   held.pass();
-  await expect(row(page, 'Trier la liste')).toHaveAttribute('aria-current', 'true');
+  await leads(page, 'Trier la liste de api');
   await page.keyboard.press('n');
   await expect(request(page)).toHaveValue('');
 });
@@ -501,13 +521,13 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
       Object.assign(window, { moves });
       const animate = Element.prototype.animate;
       Element.prototype.animate = function (frames, how) {
-        if (this.parentElement?.matches('[data-part=factory]')) moves.push([(frames as Keyframe[])[0], (how as KeyframeAnimationOptions).duration]);
+        if (this.matches('[data-part=sheet]')) moves.push([(frames as Keyframe[])[0], (how as KeyframeAnimationOptions).duration]);
         return animate.call(this, frames, how);
       };
     });
     await start(page);
     await begin(page, 'Trier la liste de api');
     await page.keyboard.press('Control+Enter');
-    await expect(row(page, 'Trier la liste')).toHaveAttribute('aria-current', 'true');
+    await leads(page, 'Trier la liste de api');
     expect(await page.evaluate(() => (window as unknown as { moves: unknown[] }).moves)).toEqual(reducedMotion === 'reduce' ? [] : [[{ opacity: 0.3, translate: '0 1.5rem' }, 240]]);
   });

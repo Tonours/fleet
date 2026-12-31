@@ -39,6 +39,14 @@ fn lacks(what: &str) -> Unread {
     Unread::later(format!("GitHub's REST API gave no {what}"))
 }
 
+/// What is gone, or what this login may not see: GraphQL has no other answer.
+fn missing(unread: Unread) -> Unread {
+    if unread.why.contains("(HTTP 404)") {
+        return Unread::sure(unread.why);
+    }
+    unread
+}
+
 fn encoded(part: &str) -> String {
     let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~".contains(byte);
     let one = |byte: u8| match byte {
@@ -175,6 +183,30 @@ fn suite(told: &Value, turns: &Turns) -> Option<Value> {
     }))
 }
 
+async fn get(orders: &Orders, gh: &str, slug: &str, place: &str) -> Result<Value, Unread> {
+    let read = orders.api(gh, vec![format!("repos/{slug}{place}")]).await;
+    read.map_err(Unread::or_later)
+}
+
+/// The commit that a branch is at, with all that GitHub says of it. None once it is gone.
+async fn tip(
+    orders: &Orders,
+    gh: &str,
+    slug: &str,
+    branch: &str,
+) -> Result<Option<(String, Value)>, Unread> {
+    let place = format!("/branches/{}", encoded(branch));
+    let told = match get(orders, gh, slug, &place).await {
+        Err(error) if error.why.contains("(HTTP 404)") => return Ok(None),
+        told => told?,
+    };
+    let tip = told["commit"]["sha"].as_str();
+    // GitHub answers with the new branch for one that was renamed.
+    let tip = tip.filter(|_| told["name"] == branch).map(str::to_string);
+    let tip = tip.ok_or_else(|| lacks("base branch"))?;
+    Ok(Some((tip, told)))
+}
+
 impl<'a> Rest<'a> {
     pub async fn open(orders: &'a Orders, gh: &'a str, slug: &str) -> Result<Self, Unread> {
         let mut rest = Self {
@@ -185,13 +217,7 @@ impl<'a> Rest<'a> {
             main: String::new(),
             admin: false,
         };
-        let repo = rest.get("").await.map_err(|unread| {
-            // It is gone, or this login may not see it: GraphQL has no other answer.
-            if unread.why.contains("(HTTP 404)") {
-                return Unread::sure(unread.why);
-            }
-            unread
-        })?;
+        let repo = rest.get("").await.map_err(missing)?;
         let word = |value: &Value| value.as_str().map(str::to_string);
         let named = word(&repo["full_name"]).zip(word(&repo["owner"]["login"]));
         let named = named.zip(word(&repo["default_branch"]));
@@ -204,9 +230,7 @@ impl<'a> Rest<'a> {
     }
 
     async fn get(&self, place: &str) -> Result<Value, Unread> {
-        let path = format!("repos/{}{place}", self.slug);
-        let read = self.orders.api(self.gh, vec![path]).await;
-        read.map_err(Unread::or_later)
+        get(self.orders, self.gh, &self.slug, place).await
     }
 
     /// Every entry of a list that says how many it has.
@@ -232,18 +256,30 @@ impl<'a> Rest<'a> {
         Ok(found)
     }
 
-    /// Whether the open PR that was read is as it was.
+    /// Whether the open PR that was read, and the tip of its base, are as they were. The
+    /// PR comes last: its commit is what a submission is of.
     pub async fn stands(
         orders: &Orders,
         gh: &str,
         slug: &str,
         (branch, pull): (&str, &Pull),
     ) -> Result<bool, Unread> {
-        let path = format!("repos/{slug}/pulls/{}", pull.number);
-        let told = orders.api(gh, vec![path]).await;
-        let told = told.map_err(Unread::or_later)?;
+        let base = if pull.behind {
+            None
+        } else {
+            tip(orders, gh, slug, &pull.base).await?
+        };
+        let base = base.map(|(tip, _)| tip);
+        let place = format!("/pulls/{}", pull.number);
+        let told = get(orders, gh, slug, &place).await.map_err(missing)?;
         let now = pr(&told, branch).ok_or_else(|| lacks("PR"))?;
-        Ok(pull.is(&now))
+        Ok(pull.is(&now) && pull.has(base.as_deref()))
+    }
+
+    /// The commit that a branch is at now, null once it is gone.
+    pub async fn at(&self, branch: &str) -> Result<Value, Unread> {
+        let tip = tip(self.orders, self.gh, &self.slug, branch).await?;
+        Ok(json!(tip.map(|(tip, _)| tip)))
     }
 
     /// The PRs of a branch, the newest first, without their bases and their checks.
@@ -260,18 +296,12 @@ impl<'a> Rest<'a> {
 
     /// A branch that PRs go to, and what it asks of them. Null once it is gone.
     pub async fn base(&self, branch: &str) -> Result<Value, Unread> {
-        let name = encoded(branch);
-        let told = match self.get(&format!("/branches/{name}")).await {
-            Err(error) if error.why.contains("(HTTP 404)") => return Ok(Value::Null),
-            told => told?,
+        let Some((tip, told)) = tip(self.orders, self.gh, &self.slug, branch).await? else {
+            return Ok(Value::Null);
         };
-        let tip = told["commit"]["sha"].as_str();
-        // GitHub answers with the new branch for one that was renamed.
-        let tip = tip.filter(|_| told["name"] == branch);
-        let tip = tip.ok_or_else(|| lacks("base branch"))?;
         let guarded = protection(&told["protection"], self.admin);
         let (rule, names) = guarded.ok_or_else(|| lacks("protection of the base"))?;
-        let place = format!("/rules/branches/{name}?per_page={PAGE}");
+        let place = format!("/rules/branches/{}?per_page={PAGE}", encoded(branch));
         let answer = self.get(&place).await?;
         let rules: Option<Vec<Value>> = answer
             .as_array()

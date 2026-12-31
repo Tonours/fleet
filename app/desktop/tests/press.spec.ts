@@ -4,6 +4,7 @@ import { personal } from './personal';
 import { small } from './phone';
 import { entries } from './queue';
 import { find, headline, open, plus, seedMessages, today, tour, visit } from './rig';
+import { act, look, other, sheet, steps } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -68,11 +69,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await pressed(page.getByRole('button', { name: 'Chercher' }));
     await pressed(today(page));
     await visit(page, 'Usine');
-    await pressed(view(page).getByRole('button', { name: 'Relancer' }), main);
-    await pressed(view(page).getByRole('button', { name: 'Abandonner…' }));
-    await pressed(view(page).getByRole('tab').nth(1));
+    await pressed(view(page).getByRole('button', { name: 'Nouveau travail' }));
     // The name of an order has its whole line as a target, and the line says it.
     await pressed(view(page).locator('[data-order=menu] [data-item]'), press, view(page).locator('[data-order=menu]'));
+    await look(page, 'Exporter');
+    await pressed(act(page).getByRole('button', { name: 'Relancer' }), main);
+    await pressed(sheet(page).getByRole('button', { name: 'Autres actions' }));
+    await pressed(steps(page).nth(1));
     await page.keyboard.press('Control+k');
     await pressed(page.getByRole('dialog').getByRole('option').nth(1));
     await expect(marked(page)).toHaveCount(0);
@@ -196,16 +199,18 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
 test('What is off says nothing under the pointer, whatever its kind', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
   await visit(page, 'Usine');
-  await expect(view(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
   const kinds = new Set<string | null>();
-  for (const one of await page.locator('[data-variant]:visible').all()) {
-    kinds.add(await one.getAttribute('data-variant'));
-    await one.evaluate((el) => el.setAttribute('aria-disabled', 'true'));
-    const look = () => one.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
-    await away(page);
-    const rest = await look();
-    await one.hover({ force: true });
-    expect(await look(), await one.innerText()).toEqual(rest);
+  for (const opens of [() => expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toBeVisible(), () => look(page, 'Exporter')]) {
+    await opens();
+    for (const one of await page.locator('[data-variant]:visible').all()) {
+      kinds.add(await one.getAttribute('data-variant'));
+      await one.evaluate((el) => el.setAttribute('aria-disabled', 'true'));
+      const shades = () => one.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+      await away(page);
+      const rest = await shades();
+      await one.hover({ force: true });
+      expect(await shades(), await one.innerText()).toEqual(rest);
+    }
   }
   expect([...kinds]).toEqual(expect.arrayContaining(['default', 'ghost', 'outline']));
 });
@@ -281,17 +286,16 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   await expect(search).toHaveCSS('outline-style', 'none');
   // It keeps the line until its mark comes.
   await visit(page, 'Usine');
+  await look(page, 'Exporter');
   holdRequest('order');
-  const ends = view(page).getByRole('button', { name: 'Abandonner…' });
-  await expect(ends).toBeVisible();
-  await ends.click();
+  await (await other(page, 'Abandonner…')).click();
   const ask = page.getByRole('alertdialog');
   await ask.getByLabel('Pourquoi').fill('Plus utile');
   await page.clock.pauseAt(now + 60_000);
   await ask.getByRole('button', { name: 'Abandonner' }).click();
-  await expect(view(page).locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
+  await expect(act(page).locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
   await page.clock.runFor(300);
-  await expect(view(page).locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');
+  await expect(act(page).locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');
 });
 
 test('The pointer shades at once, what it leaves goes back in 100 ms, and what changes its kind takes no time', { tag: '@flow' }, async ({ page }) => {

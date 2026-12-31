@@ -33,8 +33,8 @@ const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:Strin
 pub(super) const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
-/// Where a PR stands, and nothing more.
-const STANDS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft baseRefName headRefOid}}}";
+/// Where a PR and its base stand, and nothing more.
+const STANDS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft baseRefName headRefOid baseRef{target{oid}}}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
 /// takes them for all there is.
 const QUIET_MS: i64 = 60_000;
@@ -177,6 +177,12 @@ impl Pull {
             && told["headRefOid"] == *self.head
     }
 
+    /// Whether the head still has all of its base, now at `tip`, if it had. A base that
+    /// it was behind of asks for a merge all the same once it moves.
+    pub(super) fn has(&self, tip: Option<&str>) -> bool {
+        self.behind || tip == Some(&*self.fork)
+    }
+
     /// As its order keeps it. Where the owner `merges`, or merged, its optional
     /// checks are told as unread until a look gives them. Anywhere else they go:
     /// a read that differs by them alone would drop a wake that is on its way. When
@@ -205,6 +211,8 @@ pub struct Unread {
     pub wait: Option<Limit>,
     /// Whether it is an answer, which no other read would change.
     pub sure: bool,
+    /// The commit of the open PR, when that much was read.
+    pub head: Option<String>,
 }
 
 impl From<String> for Unread {
@@ -213,6 +221,7 @@ impl From<String> for Unread {
             why,
             wait: None,
             sure: false,
+            head: None,
         }
     }
 }
@@ -254,7 +263,10 @@ impl Unread {
     /// denies to this login stays refused.
     pub(super) fn or_later(self) -> Self {
         match self.wait {
-            None if !self.sure && !gh::denied(&self.why) => Self::later(self.why),
+            None if !self.sure && !gh::denied(&self.why) => Self {
+                wait: Some(Limit::default()),
+                ..self
+            },
             _ => self,
         }
     }
@@ -280,6 +292,8 @@ impl Unread {
             ),
             wait: Some(graph.or(other)),
             sure: false,
+            // The last one read.
+            head: rest.head.or(self.head),
         }
     }
 }
@@ -309,11 +323,15 @@ async fn either<T>(
     }
 }
 
-/// Why a PR that is not open is not read: a try that comes later would find no more of
-/// it that a submission can be of.
-fn ended_pr(pr: &Value, unread: Unread) -> Unread {
-    if pr["state"] == "OPEN" || unread.wait.is_none() {
+/// Why the rest of a PR is not read, with what is known of it all the same. A try that
+/// comes later would find no more of a PR that is not open that a submission can be of.
+fn seen_pr(pr: &Value, unread: Unread) -> Unread {
+    if unread.wait.is_none() {
         return unread;
+    }
+    if pr["state"] == "OPEN" {
+        let head = pr["headRefOid"].as_str().map(str::to_string);
+        return Unread { head, ..unread };
     }
     let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
     let number = &pr["number"];
@@ -1071,6 +1089,13 @@ impl Orders {
         self.api(gh, args).await
     }
 
+    /// Notes the limit behind an error of GitHub, when it is one.
+    pub(super) fn met(&self, api: Api, unread: &Unread) {
+        if let Err(error) = self.limits.note(api, unread) {
+            (self.log)(&format!("orders: the limit of GitHub is not kept: {error}"));
+        }
+    }
+
     /// Asks `gh api`, whose headers say when a limit ends.
     pub(super) async fn api(&self, gh: &str, asked: Vec<String>) -> Result<Value, Unread> {
         let api = if asked.first().is_some_and(|first| first == "graphql") {
@@ -1099,11 +1124,7 @@ impl Orders {
             wait: gh::limit(&why, gh::headed(&printed).0),
             ..why.into()
         });
-        let answer = answer.inspect_err(|unread| {
-            if let Err(error) = self.limits.note(api, unread) {
-                (self.log)(&format!("orders: the limit of GitHub is not kept: {error}"));
-            }
-        })?;
+        let answer = answer.inspect_err(|unread| self.met(api, unread))?;
         serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
     }
 
@@ -1201,9 +1222,13 @@ impl Orders {
                 Ok(own(list, &order.created_at)?)
             });
             if let Ok(found) = &mut prs {
+                let open = found.iter().find(|pr| pr["state"] == "OPEN");
+                let open = open.filter(|_| order.branch.as_ref() == Some(branch));
+                let head = open.and_then(|pr| pr["headRefOid"].as_str());
+                let head = head.map(str::to_string);
                 for pr in found {
                     if let Err(limited) = self.complete(gh, &owner, &name, pr).await {
-                        prs = Err(limited);
+                        prs = Err(Unread { head, ..limited });
                         break;
                     }
                 }
@@ -1219,7 +1244,11 @@ impl Orders {
         {
             running = match self.read_unruled(gh, (&owner, &name), pull, commit).await {
                 // A merge closes the order, whatever its checks said.
-                Err(why) if pull.state != "MERGED" => return Err(why),
+                Err(why) if pull.state != "MERGED" => {
+                    let pr = serde_json::json!({"number": pull.number, "state": pull.state,
+                        "headRefOid": pull.head});
+                    return Err(seen_pr(&pr, why));
+                }
                 read => read.unwrap_or(false),
             };
         }
@@ -1265,7 +1294,7 @@ impl Orders {
             }));
         };
         let read = self.rest_pr(rest, order, lists, &pr).await;
-        read.map_err(|unread| ended_pr(&pr, unread))
+        read.map_err(|unread| seen_pr(&pr, unread))
     }
 
     /// The rest of what is needed of `pr`, none when it moved meanwhile.
@@ -1282,10 +1311,15 @@ impl Orders {
         {
             return Err(why);
         }
-        let (base, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
+        let (name, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
+        let open = pr["state"] == "OPEN";
         let branch = text(&pr["headRefName"])?;
         let (commit, turns) = rest.commit(&head).await?;
-        let base = rest.base(&base).await?;
+        let base = rest.base(&name).await?;
+        if base.is_null() && open {
+            return Err(Unread::sure(format!("its base branch {name} is gone")));
+        }
+        let tip = base["target"]["oid"].clone();
         let mut all = lists.now.iter_mut().chain(&mut lists.earlier);
         if let Some(spoken) = all.find(|one| one["number"] == pr["number"]) {
             spoken["baseRef"] = base;
@@ -1299,12 +1333,14 @@ impl Orders {
             let suites = rest.suites(&head, &turns).await?;
             running = count_all(pull, commit, Some(&suites))?;
         }
-        // The checks were asked by commit: only the PR says that it still is at it.
+        // The checks were asked by commit: only the PR says that it still is at it, and
+        // only its base that nothing landed there meanwhile.
         let now = own(&rest.prs(&branch).await?, &order.created_at)?;
         let now = now.iter().find(|one| one["number"] == pr["number"]);
         let same = ["state", "isDraft", "baseRefName", "headRefOid"]
             .iter()
-            .all(|field| now.is_some_and(|now| now[field] == pr[field]));
+            .all(|field| now.is_some_and(|now| now[field] == pr[field]))
+            && (!open || rest.at(&name).await? == tip);
         Ok(same.then_some(Told {
             found,
             base: None,
@@ -1325,8 +1361,8 @@ impl Orders {
         Ok((gh, slug))
     }
 
-    /// Whether the open PR that was read is as it was, in one call: git took its time
-    /// since GitHub answered.
+    /// Whether the open PR that was read, and its base, are as they were: git took its
+    /// time since GitHub answered.
     pub(super) async fn stands(&self, order: &Order, pull: &Pull) -> Result<bool, Unread> {
         let (gh, slug) = self.place(order).await?;
         let branch = order.branch.as_deref().unwrap_or_default();
@@ -1342,7 +1378,7 @@ impl Orders {
         let told = told.and_then(|answer| {
             let now = &answer["data"]["repository"]["pullRequest"];
             text(&now["headRefOid"])?;
-            Ok(pull.is(now))
+            Ok(pull.is(now) && pull.has(now["baseRef"]["target"]["oid"].as_str()))
         });
         either(told, Rest::stands(self, gh, &slug, (branch, pull))).await
     }

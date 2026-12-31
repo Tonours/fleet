@@ -98,6 +98,7 @@ impl Limits {
                     secondary: at == EVERY,
                 }),
                 sure: false,
+                head: None,
             })
         })
     }
@@ -114,6 +115,7 @@ mod tests {
             why: "gh failed: x\ngh: rate limit".into(),
             wait: Some(Limit { back, secondary }),
             sure: false,
+            head: None,
         }
     }
 

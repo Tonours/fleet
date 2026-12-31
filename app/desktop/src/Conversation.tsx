@@ -47,6 +47,7 @@ import { MenuRule, sheet, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button, useFollowed, useLate, type Wait } from '#components/ui/button';
 import { Grip } from '#components/ui/grip';
+import { MessageKeys, underThumb } from '#components/ui/kbd';
 import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
@@ -2028,6 +2029,7 @@ export function Conversation({
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
   const limit = surplus(topics.at(-1), written, room);
   const sendable = (!!words.trim() || files.length > 0) && !limit.past;
+  const off = disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -2292,7 +2294,7 @@ export function Conversation({
             {dragging && (
               <div
                 data-part="drop-overlay"
-                className="pointer-events-none flex items-center justify-center gap-2 border-b border-dashed border-border px-4 pt-1 pb-2 text-xs font-medium text-foreground"
+                className="pointer-events-none flex items-center justify-center gap-2 border-b border-dashed border-border px-4 pt-2.75 pb-2 text-xs font-medium text-foreground"
               >
                 <Upload aria-hidden className="size-3.5" />
                 <span>Déposer des images ou fichiers pour les joindre</span>
@@ -2318,7 +2320,7 @@ export function Conversation({
               }}
             />
             {files.length > 0 && (
-              <div inert={!!wake} className="flex flex-wrap items-center gap-2 p-1 pb-2">
+              <div inert={!!wake} className="flex flex-wrap items-center gap-2 px-2.75 pt-2.75">
                 {files.map((item) =>
                   item.previewUrl ? (
                     <div
@@ -2414,7 +2416,7 @@ export function Conversation({
                 e.target.value = '';
               }}
             />
-            <div inert={!!wake} className="flex items-center gap-1">
+            <div inert={!!wake}>
               <ToolMenu
                 side="top"
                 align="start"
@@ -2473,28 +2475,30 @@ export function Conversation({
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
-              {stoppable && (
-                <Button
-                  variant="outline"
-                  size="icon"
-                  aria-label="Arrêter la réponse"
-                  aria-keyshortcuts="Control+. Meta+."
-                  title="Arrêter la réponse (Ctrl/⌘ .)"
-                  className="ml-auto phone:size-11"
-                  waiting={halting && 'Arrêt…'}
-                  onClick={halt}
-                >
-                  <Square aria-hidden className="size-3 fill-current" />
-                </Button>
-              )}
+              <MessageKeys text={written} stays={completion.takes || (off && (!!written.trim() || files.length > 0))}>
+                {stoppable && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Arrêter la réponse"
+                    aria-keyshortcuts="Control+. Meta+."
+                    title="Arrêter la réponse (Ctrl/⌘ .)"
+                    className="phone:size-11"
+                    waiting={halting && 'Arrêt…'}
+                    onClick={halt}
+                  >
+                    <Square aria-hidden className="size-3 fill-current" />
+                  </Button>
+                )}
+              </MessageKeys>
               <Button
                 type="submit"
                 variant={sendable && !wake ? 'default' : 'outline'}
                 size="icon"
+                className={underThumb}
                 aria-label={queueing ? 'Mettre en file' : 'Envoyer'}
                 title={queueing ? 'Mettre en file après la réponse (Entrée)' : 'Envoyer (Entrée · Maj+Entrée pour une ligne)'}
-                className={cn('phone:size-11', !stoppable && 'ml-auto')}
-                disabled={disabled || uncertain || (isPending && !queueing) || !messageAvailable || !sendable}
+                disabled={off}
               >
                 {queueing ? <ListPlus aria-hidden className="size-4" /> : <ArrowUp aria-hidden className="size-4" />}
               </Button>

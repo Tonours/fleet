@@ -81,6 +81,8 @@
   --code-type: #2f5d92; /* a type or a value */
   --muted: var(--secondary);
   --muted-foreground: #64646d;
+  --say: #3f3f47; /* what an agent says, beside what is read */
+  --under: #c4c4cb; /* the line under a link among words */
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
   --border: #e8e8eb; /* a line that divides */
@@ -89,11 +91,13 @@
   --ring: #5b5b66; /* around what has the keyboard */
   --attention: #da5a10; /* a choice waits for the person, nothing else */
   --warning: #a34a10;
+  --warning-wash: #fbf4e4;
   --destructive: #b53b31;
   --success: #26734e;
   --running: #55555f; /* what is at work: the arc of the mark that turns, the bead of a ring */
   --past: #5b5b66; /* what a work has behind it, on its ring */
   --rest: #c3c3ca; /* the track of that arc, and what is to come on a ring: never without its word */
+  --done: #a9a9b2; /* the point of what is to come */
   --rail: #ededf0; /* on a grey ground, the row in use and what is under the pointer */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
@@ -176,17 +180,21 @@
     --code-text: #92cdaa;
     --code-type: #93b9e8;
     --muted-foreground: #9d9da7;
+    --say: #c6c6cd;
+    --under: #55555e;
     --border: #2e2e34;
     --edge: #44444c;
     --input: #72727e;
     --ring: #a5a5b0;
     --attention: #f1935a;
     --warning: #ffab78;
+    --warning-wash: #2f2615;
     --destructive: #f0968c;
     --success: #7fcaa2;
     --running: #c4c4cd;
     --past: #a5a5b0;
     --rest: #4c4c56;
+    --done: #6c6c77;
     --rail: #1c1c20;
     --scrim: rgb(0 0 0 / 0.55);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
@@ -389,31 +397,38 @@
   }
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   .choice-row:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
-  /* One shape for every field: its text, then its tools on a line of their own. */
+  /*
+   * One shape for every message, written or not: its words, then one row with what goes with them and the act that sends
+   * them. The words hold the margins of the box, so that a press beside them finds the nearest letter.
+   */
   .composer-box {
     --rows: 8;
     cursor: text;
-    padding: 0.4375rem;
     border: 1px solid var(--input);
     border-radius: var(--radius-card);
     background: var(--popover);
     /* By night its ground is the one of a dialog: what is under the pointer is lighter there too. */
     @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
     &:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
-  }
-  .composer-box textarea {
-    display: block;
-    width: calc(100% + 0.25rem);
-    min-height: 2.5rem;
+    > :last-child {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0 0.4375rem 0.4375rem 0.1875rem;
+      @variant phone { padding: 0 0.25rem 0.125rem }
+    }
+    > :is(textarea, .at-rest) {
+      --over: 0.6875rem;
+      --under: 0.25rem;
+      display: block;
+      width: 100%;
+      padding: var(--over) 0.6875rem var(--under);
+      font-size: 1rem;
+      line-height: 1.5rem;
+      @variant phone { --under: 0px; padding-left: 0.875rem }
+    }
     /* In a low window what is read keeps its room above a long text. */
-    --room: 40cqh;
-    --over: 0.25rem;
-    --under: 0.75rem;
-    margin-right: -0.25rem;
-    padding: var(--over) 0.5rem var(--under) 0.25rem;
-    font-size: 1rem;
-    line-height: 1.5rem;
-    @variant phone { min-height: 3rem; --over: 0.625rem }
+    > textarea { --room: 40cqh }
   }
   /*
    * A long text ends on a whole line: its field shows `--rows` of them, which its box can say, as far as the window
@@ -455,7 +470,7 @@
         linear-gradient(#0000 var(--from), #000 calc(var(--from) + var(--fade)) calc(100% - var(--to) - var(--fade)), #0000 calc(100% - var(--to)));
     }
   }
-  .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.25rem }
+  .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.6875rem; @variant phone { padding-left: 0.875rem } }
   textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
 }
 
@@ -564,6 +579,7 @@
     color: var(--foreground);
     box-shadow: var(--control-depth);
     @variant hover { background-color: var(--control-hover) }
+    .composer-box & { @variant phone { border-color: transparent; box-shadow: inset 0 0 0 1px var(--control-edge) } }
   }
   /* An act that cannot be done yet is a line and a quiet word. One that waits for its reply keeps its look. */
   [data-variant]:not([data-variant=ghost], [data-variant=link], [data-waiting]):is(:disabled, [aria-disabled=true]) {
@@ -572,7 +588,7 @@
     color: var(--muted-foreground);
     box-shadow: none;
     opacity: 1;
-    .composer-box & { border-color: transparent; background: var(--chip) }
+    .composer-box & { border-color: transparent; background: var(--chip); @variant phone { background-clip: padding-box } }
   }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
@@ -722,15 +738,16 @@
     }
     #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   }
-  /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone. */
+  /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
   [data-part=split]:has([data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
   [data-part=split]:has([data-part=workspace][data-factory]) [data-part=priority] { display: none }
   @media (width < 75rem) {
     [data-part=split]:has([data-part=workspace][data-factory]) > :first-child { display: none }
   }
+  [data-part=split]:has([data-part=workspace][data-sheet]) > :first-child { display: none }
   @media (min-width: 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]) {
+    [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
       > :first-child { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
     }
@@ -1121,12 +1138,11 @@
   }
 }
 
-/* The factory. An order is a line, and the chosen one is drawn under them: five steps joined from left to right, a frame
-   on the one where it is, and over them the way back to the code. A colour is a sign or a line, never a ground. */
+/* The factory. An order is a line, with a mark for each of its five steps. A colour is a sign or a line, never a ground. */
 @layer components {
   [data-part=factory] {
     container: factory / inline-size;
-    /* It is a table and a drawing, not a text: it takes the window, up to where the eye still follows a line. */
+    /* It is a table, not a text: it takes the window, up to where the eye still follows a line. */
     --inset: var(--column);
     --most: 92rem;
     /* The way still to go: lighter than what is done, and still seen in the dark. */
@@ -1269,11 +1285,10 @@
     min-height: 2.625rem;
     padding: 0 0.75rem;
     border-radius: var(--radius-control);
-    &:not(.order-heads, [data-chosen]) {
+    &:not(.order-heads) {
       @variant hover { background-color: var(--accent) }
     }
-    &[data-chosen] { background-color: var(--secondary) }
-    & + &:not([data-chosen], [data-chosen] + *, [data-halted])::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
+    & + &:not([data-halted])::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
   }
   .order-heads { min-height: 1.75rem; color: var(--muted-foreground) }
   .order-pick {
@@ -1287,7 +1302,6 @@
     &::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-control) }
     &:focus-visible { outline: none }
     &:focus-visible::after { outline: 2px solid var(--ring); outline-offset: -2px }
-    [data-chosen] > & > :first-child { font-weight: var(--font-weight-semibold) }
   }
   .order-marks {
     position: relative;
@@ -1313,120 +1327,8 @@
   .order-halted { margin: 1rem 0.75rem 0.25rem; color: var(--muted-foreground) }
   .order-row[data-halted] { grid-template-columns: minmax(0, 1fr) }
 
-  .order-one {
-    margin-top: 1rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid var(--border);
-    &:focus-visible { border-color: var(--foreground); outline: none }
-    @media (prefers-contrast: more), (forced-colors: active) { &:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px } }
-  }
-  .order-way, .order-flow { --gap: 2rem; --step: calc((100% - 4 * var(--gap)) / 5) }
-  .order-way {
-    position: relative;
-    height: 2.75rem;
-    margin-top: 1rem;
-    color: var(--muted-foreground);
-    > i {
-      position: absolute;
-      inset: 1.5rem calc(var(--step) * 1.5 + var(--gap)) 0.25rem;
-      border: 1.5px solid var(--trace);
-      border-bottom: 0;
-      border-radius: var(--radius-card) var(--radius-card) 0 0;
-      &::after {
-        content: "";
-        position: absolute;
-        left: -1px;
-        bottom: 1px;
-        width: 0.45rem;
-        height: 0.45rem;
-        border: solid var(--trace);
-        border-width: 0 1.5px 1.5px 0;
-        transform: translateX(-50%) rotate(45deg);
-      }
-    }
-    > span { position: absolute; top: 0; left: 50%; translate: -50%; white-space: nowrap }
-    &[data-from=checking] {
-      > i { right: 50% }
-      > span { left: calc((var(--step) * 1.5 + var(--gap) + 50%) / 2) }
-    }
-    &[data-on] {
-      color: var(--destructive);
-      font-weight: var(--font-weight-medium);
-      > i, > i::after { border-color: var(--destructive) }
-    }
-  }
-  .order-flow {
-    position: relative;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) repeat(4, var(--gap) minmax(0, 1fr));
-    padding-bottom: 1.25rem;
-    border-bottom: 1px solid var(--border);
-  }
-  .order-step {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-    min-width: 0;
-    min-height: 8.5rem;
-    padding: 0.75rem 0.875rem;
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-card);
-    text-align: left;
-    cursor: pointer;
-    @variant hover { background-color: var(--accent) }
-    &:is([data-mark=next], [data-mark=again]) { border-style: dashed; border-color: var(--trace) }
-    &[aria-selected=true] { border-color: var(--input) }
-    &:is([data-mark=next], [data-mark=again]):not([aria-selected=true]) [data-part=step-name] { font-weight: var(--font-weight-medium); color: var(--muted-foreground) }
-  }
-  .order-link {
-    position: relative;
-    align-self: center;
-    height: 1.5px;
-    margin-inline: 0.3rem;
-    background: var(--trace);
-    color: var(--trace);
-    &::after {
-      content: "";
-      position: absolute;
-      top: 50%;
-      right: 0;
-      width: 0.45rem;
-      height: 0.45rem;
-      border: solid;
-      border-width: 1.5px 1.5px 0 0;
-      transform: translateY(-50%) rotate(45deg);
-    }
-    &[data-done] { background: var(--foreground); color: var(--foreground) }
-  }
-  /* The frame is where the change is, the line under the steps is what is read below. They slide, nothing else does. */
-  .order-cursor, .order-read { position: absolute; left: 0; width: var(--step); pointer-events: none }
-  .order-cursor {
-    inset-block: 0 1.25rem;
-    border: 2px solid var(--foreground);
-    border-radius: var(--radius-card);
-    translate: calc(var(--at) * (100% + var(--gap)));
-    &[data-mine] { border-color: var(--attention) }
-  }
-  .order-read { bottom: -1px; height: 2px; background: var(--foreground); translate: calc(var(--read) * (100% + var(--gap))) }
-  @media (prefers-reduced-motion: no-preference) {
-    .order-cursor, .order-read { transition: translate 200ms var(--out), border-color var(--quick) var(--out) }
-  }
-  .order-under {
-    display: grid;
-    grid-template-columns: minmax(0, min(55%, 42rem)) minmax(0, 1fr);
-    gap: 2rem;
-    padding-top: 1.25rem;
-    > .order-log { padding-left: 2rem; border-left: 1px solid var(--border) }
-  }
   @container factory (width < 72rem) {
-    .order-way, .order-flow { --gap: 1.375rem }
-    .order-step { padding: 0.625rem 0.75rem }
-    .order-link { margin-inline: 0.15rem }
     .order-row { grid-template-columns: minmax(0, 1fr) 22rem 17rem; gap: 0.75rem }
-  }
-  /* The name of a step comes before its time, which the line of the order says too. */
-  @container factory (width < 60rem) {
-    .order-step [data-part=step-time] { display: none }
   }
   /* Too narrow for a whole order on one line. */
   @container factory (width < 56rem) {
@@ -1442,26 +1344,444 @@
       > .order-doing { margin-left: auto }
     }
   }
-  /* Too narrow for five steps side by side: they go down the page. */
   @container factory (width < 46rem) {
     .order-row:has(> .order-marks) { grid-template-columns: 9rem minmax(0, 1fr) }
-    .order-way {
-      height: auto;
-      margin-block: 1rem 0.5rem;
-      > i { display: none }
-      > span, &[data-from=checking] > span { position: static; translate: none; white-space: normal }
+  }
+}
+
+/* The sheet of an order: at the left what it is worth, at the right who works on it and what is left to its owner. Its
+   steps, its agent and its act stay in the window. In one column its agent stands under its title. */
+@layer components {
+  [data-part=sheet] {
+    container: sheet / size;
+    --inset: 2rem;
+    /* What stays over the page, and under it: what `Tab` reaches comes short of both. */
+    --top: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
+    --end: calc(var(--foot, 0px) + 1.5rem);
+    scroll-padding-block: var(--top) var(--end);
+    overscroll-behavior: contain;
+    color: var(--foreground);
+    /* Under the room of its scroll bar is the ground of what stands at the right. */
+    @variant beside { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) }
+    @media (width < 77.5rem) { --inset: 1.625rem }
+    @variant under { --top: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --top: calc(var(--who, 0px) + 0.25rem) } }
+    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --top: calc(var(--steps, 0px) + 0.25rem) } }
+    @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+    /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
+    &:has(.order-foot:focus-within) { --end: 0px }
+    &:has(:is(.order-steps, .order-who):focus-within) { --top: 0px }
+    h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      line-height: 1.9375rem;
+      font-weight: var(--font-weight-semibold);
+      letter-spacing: -0.022em;
+      text-wrap: balance;
+      @variant phone { font-size: 1.375rem; line-height: 1.75rem }
     }
-    .order-flow { grid-template-columns: minmax(0, 1fr) }
-    .order-step { min-height: 0 }
-    .order-step [data-part=step-time] { display: inline }
-    .order-step[data-here] { box-shadow: 0 0 0 1px var(--foreground); border-color: var(--foreground) }
-    .order-step[data-here][data-mark=mine] { box-shadow: 0 0 0 1px var(--attention); border-color: var(--attention) }
-    .order-cursor, .order-read { display: none }
-    .order-step[aria-selected=true]:not([data-here]) { box-shadow: inset 2px 0 var(--foreground) }
-    .order-link { justify-self: center; width: 1.5px; height: 1.125rem; margin: 0.2rem 0 }
-    .order-link::after { top: auto; right: auto; bottom: 0; left: 50%; transform: translateX(-50%) rotate(135deg) }
-    .order-under { grid-template-columns: minmax(0, 1fr) }
-    .order-under > .order-log { padding: 1.25rem 0 0; border: 0; border-top: 1px solid var(--border) }
+    h2 { margin: 0; color: var(--foreground) }
+    h3 { margin: 0; font-size: 0.78125rem; line-height: 1.125rem; font-weight: 400; color: var(--muted-foreground) }
+    /* Over both columns: the ground of the right one would cover a shadow. WebKit reads this mark again only on its parent. */
+    :not([data-pointer-focus]) > &:has(h1:focus-visible)::before {
+      content: "";
+      position: sticky;
+      top: 0;
+      z-index: 11;
+      display: block;
+      margin-bottom: -1px;
+      border-top: 1px solid var(--foreground);
+    }
+  }
+  :is(.order-head, .order-who, .order-notes, .order-found, [data-part=points]) p { margin: 0; color: inherit }
+  /* The words of a warning go on under its words, past its sign. */
+  :is([data-part=order-part], [data-part=points]) > p[data-tone] { padding-left: calc(1.1em + 0.5rem); text-indent: calc(-1.1em - 0.5rem) }
+  .order-one {
+    min-height: 100%;
+    @variant beside {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 24.5rem;
+      @media (width < 77.5rem) { grid-template-columns: minmax(0, 1fr) 20rem }
+      @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 1fr) 28.75rem }
+      @media (max-height: 35rem) and (width < 62.5rem) { grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 35.5vw, 20.625rem) }
+    }
+    @variant under { display: flex; flex-direction: column; padding: 0.75rem var(--inset) 0 }
+  }
+  .order-sheet {
+    @variant beside {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding: 1.5rem var(--inset) 0;
+      @media (max-height: 35rem) { padding-top: 0.5rem }
+    }
+    @variant under { display: contents }
+  }
+  .order-head {
+    [data-part=meta] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.25rem 1rem;
+      min-height: 1.5rem;
+      font-size: 0.78125rem;
+      line-height: 1.125rem;
+      color: var(--muted-foreground);
+      > button { margin-block: -0.3125rem; @media (max-height: 35rem) { &:focus-visible { outline-offset: -2px } } }
+      > button:not(:last-child) { margin-inline: -0.375rem }
+      > button:last-child { width: 1.75rem; height: 1.75rem; margin-right: -0.375rem }
+      @media (pointer: coarse) { min-height: 2rem; > button { margin-block: -0.5rem } > button:last-child { margin-right: -0.875rem } }
+    }
+    [data-part=name] {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.125rem 1.5rem;
+      > h1 { flex: 1 1 60% }
+      > p { display: flex; align-items: baseline; gap: 0.5rem; margin: 0 0 0 auto; white-space: nowrap; > b { font-weight: var(--font-weight-semibold) } > span { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) } }
+      @variant under { > h1 { flex-basis: 100% } > p { margin-left: 0 } }
+    }
+  }
+  /* What goes on past its right edge fades there. */
+  .order-steps {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    gap: 0.125rem;
+    margin: 0.625rem calc(-1 * var(--inset)) 0;
+    padding: 0.375rem calc(var(--inset) - 0.625rem) 0.625rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-bottom: 1px solid var(--border);
+    background: var(--background);
+    > button {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 0.5rem;
+      min-height: 1.75rem;
+      padding-inline: 0.625rem;
+      border-radius: var(--radius-inside);
+      white-space: nowrap;
+      color: var(--muted-foreground);
+      cursor: pointer;
+      scroll-margin: calc(-1 * var(--top)) 0 var(--top);
+      @variant hover { color: var(--foreground) }
+      &[aria-current] { background-color: var(--secondary); color: var(--foreground) }
+      &:focus-visible { outline-offset: -2px }
+      @media (pointer: coarse) { min-height: 2.75rem }
+    }
+    &[data-more]::after {
+      content: "";
+      position: sticky;
+      right: calc(0.625rem - var(--inset));
+      flex: none;
+      width: 2.25rem;
+      margin: -0.375rem 0 -0.625rem -2.25rem;
+      background: linear-gradient(90deg, transparent, var(--background) 85%);
+      pointer-events: none;
+    }
+    @media (pointer: coarse) { padding-block: 0.25rem; &[data-more]::after { width: 4rem; margin: -0.25rem 0 -0.25rem -4rem } }
+  }
+  .order-next {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    &::before { content: ""; width: 0.25rem; height: 0.25rem; border-radius: 50%; background: var(--done) }
+    &[data-tone=read]::before { width: 0.375rem; height: 0.375rem; background: var(--foreground) }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .drawn > :not(circle) { animation: draw var(--settle) var(--out) }
+  }
+
+  /* Once others have something to say of a change, they have their own column. */
+  .order-body {
+    flex: 1;
+    display: grid;
+    align-content: start;
+    padding-bottom: 2rem;
+    > * { container-type: inline-size; min-width: 0 }
+    @variant beside { padding-bottom: 2.5rem }
+    @media (min-width: 77.5rem) {
+      &[data-wide] {
+        grid-template: auto 1fr / minmax(0, 1fr) 17.5rem;
+        align-content: stretch;
+        column-gap: 2rem;
+        padding-bottom: 0;
+        > :nth-child(2) { grid-area: 1 / 2 / span 2; padding: 0 0 2.5rem 1.5rem; border-left: 1px solid var(--border) }
+        > :last-child { padding-bottom: 2.5rem }
+        @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 8fr) minmax(0, 9fr) }
+      }
+    }
+  }
+  [data-part=order-part] {
+    display: grid;
+    align-content: start;
+    gap: 0.75rem;
+    padding-top: 1.375rem;
+    /* Only the steps are over it. */
+    scroll-margin-top: calc(var(--steps, 0px) - var(--top));
+    > * { min-width: 0 }
+    > :first-child {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.125rem 0.75rem;
+      > p { margin: 0; color: var(--muted-foreground); text-wrap: pretty }
+    }
+    @variant under { .order-body > :first-child > &:first-child { padding-top: 1rem } }
+  }
+  .order-facts {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    & + & { margin-top: -0.25rem }
+    > li { display: grid; grid-template-columns: 1rem minmax(0, 1fr) fit-content(60%); gap: 0 0.625rem; align-items: start }
+    > li > :first-child { margin-top: 0.125rem }
+    [data-part=name] { font-weight: var(--font-weight-medium) }
+    [data-part=says] { text-align: right; text-wrap: balance; color: var(--muted-foreground) }
+    [data-part=why] { grid-column: 2 / -1; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) }
+    /* The names of the reviews are words of Fleet: each stays whole, however large the text. */
+    [data-step=reviewing] & {
+      > li { grid-template-columns: 1rem minmax(min-content, 1fr) fit-content(60%) }
+      :is([data-part=name], [data-part=says]) { overflow-wrap: break-word }
+    }
+    /* What the owner expected is a sentence of theirs, and not the name of a thing. */
+    [data-step=result] & {
+      gap: 0.375rem;
+      [data-part=name] { font-weight: 400 }
+      [data-part=says] { font-size: 0.78125rem; line-height: 1.25rem }
+      @container (width < 34rem) {
+        > li { grid-template-columns: 1rem minmax(0, 1fr) }
+        [data-part=says] { grid-column: 2; line-height: 1.125rem; text-align: left }
+      }
+    }
+  }
+  /* What a review found, under what it says of the version. */
+  .order-found {
+    display: grid;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    ul { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none }
+    b { font-weight: var(--font-weight-medium) }
+    p { max-width: var(--line); text-wrap: pretty }
+  }
+  .order-journal {
+    display: grid;
+    gap: 0.375rem;
+    ol { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.375rem 0.75rem; margin: 0; padding: 0; list-style: none }
+    li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline }
+  }
+  .order-spent {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    :is(th, td) { padding: 0.4375rem 0; font-weight: 400; text-align: right }
+    th:first-child { text-align: left }
+    thead th { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) }
+    :is(tbody, tfoot) tr { border-top: 1px solid var(--border) }
+    tbody th { font-weight: var(--font-weight-medium) }
+    tfoot :is(th, td) { font-weight: var(--font-weight-semibold) }
+  }
+
+  .order-margin {
+    @variant beside {
+      /* The ground of the bar. */
+      --background: var(--surface-subtle);
+      --secondary: var(--rail);
+      --accent: var(--rail);
+      --inset: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      padding-inline: var(--inset);
+      border-left: 1px solid var(--border);
+      background: var(--background);
+      @media (max-height: 35rem) { --inset: 0.875rem; padding-right: max(var(--inset), env(safe-area-inset-right)) }
+      /* A whole talk is as high as the window and moves alone: the sheet keeps its place beside it. */
+      [data-talk] & { position: sticky; top: 0; align-self: start; height: 100cqh }
+    }
+    @variant under { display: contents }
+  }
+  .order-who {
+    > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: 1.5rem }
+    b { font-weight: var(--font-weight-semibold); white-space: nowrap }
+    /* Beside its talk stands its page, which has its name. */
+    @variant beside { [data-part=whose] { display: none } }
+    @variant under {
+      [data-part=whose] { overflow: hidden; min-width: 0; text-overflow: ellipsis }
+      [data-part=whose] + b { font-size: 0.78125rem; font-weight: 400; color: var(--muted-foreground) }
+      [data-talk] & > div { flex-wrap: nowrap }
+    }
+    [data-variant] {
+      flex: none;
+      margin: -0.125rem -0.5rem -0.125rem auto;
+      scroll-margin: calc(-1 * var(--top)) 0 var(--top);
+      @media (pointer: coarse) { margin-block: -0.625rem }
+      @media (max-height: 35rem) { &:focus-visible { outline-offset: -2px } }
+    }
+    > p { display: flex; align-items: center; gap: 0.625rem; margin: 0.375rem 0 0; > :last-child:not(:nth-child(2)) { margin-left: auto; font-size: 0.78125rem; line-height: 1.125rem } > :nth-child(2) { min-width: 0 } }
+    > p [data-tone=next] { display: none }
+    > p + span { margin-left: 1.625rem; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) }
+    @variant beside {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      padding: 1.5rem 0 0.625rem;
+      background: var(--background);
+      @media (max-height: 35rem) { position: static; padding-top: 0.625rem }
+    }
+    @variant under { order: 1; padding: 0.625rem 0 0.375rem }
+    @variant under {
+      [data-talk] & {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        margin-inline: calc(-1 * var(--inset));
+        padding: 0.625rem var(--inset);
+        border-bottom: 1px solid var(--border);
+        background: var(--background);
+      }
+    }
+  }
+  .order-notes {
+    min-width: 0;
+    color: var(--say);
+    outline-offset: 0;
+    > div { display: grid; gap: 0.75rem }
+    [data-part=dated] { padding: 0.625rem 0.875rem; border-radius: var(--radius-card); background: var(--warning-wash) }
+    @variant beside {
+      flex: 1;
+      &[data-whole] {
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        margin-inline: -0.5rem;
+        padding: 0.75rem 0.5rem;
+        mask-image: linear-gradient(transparent, #000 0.875rem calc(100% - 0.875rem), transparent);
+      }
+    }
+    @variant under { order: 3; padding-top: 0.5rem; &[data-whole] { flex: 1; padding-block: 0.75rem } }
+  }
+  @variant under {
+    .order-steps { order: 2 }
+    .order-body { order: 4 }
+    [data-talk] :is(.order-head, .order-steps, .order-body) { display: none }
+  }
+
+  [data-part=act] {
+    display: grid;
+    gap: 0.5rem;
+    &:not(:first-child) { margin-top: 1rem }
+    > h2 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em; text-wrap: balance; > svg { width: 1.125rem; height: 1.125rem } }
+    > h2 > button {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      width: 100%;
+      min-height: 2.75rem;
+      margin-block: -0.375rem -0.25rem;
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      font-weight: var(--font-weight-medium);
+      letter-spacing: normal;
+      text-align: left;
+      cursor: pointer;
+      &:focus-visible { outline-offset: -2px }
+      > span { min-width: 0 }
+      > svg:last-child { flex: none; color: var(--muted-foreground) }
+    }
+    [data-part=points] {
+      display: grid;
+      gap: 0.125rem;
+      margin-bottom: 0.25rem;
+      font-size: 0.78125rem;
+      line-height: 1.125rem;
+      color: var(--muted-foreground);
+      p { font: inherit; text-wrap: pretty }
+      &:empty { display: none }
+      &[data-brief] > p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: wrap }
+      [data-variant=link] { text-decoration-color: var(--under) }
+      @variant under { padding-inline: 0.25rem }
+    }
+    /* Where the page is small its words scroll over the act, which stays whole. */
+    @media (width < 56.25rem), (max-height: 35rem) {
+      display: flex;
+      flex-direction: column;
+      max-height: calc(100cqh - 2rem);
+      > * { flex: none }
+      > [data-part=points] {
+        flex: 0 1 auto;
+        grid-auto-rows: max-content;
+        min-height: 2.5rem;
+        margin: -0.25rem;
+        padding: 0.25rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-padding: 0.25rem;
+        scrollbar-width: thin;
+        @variant under { margin-inline: 0 }
+      }
+    }
+    [data-part=does] {
+      display: grid;
+      gap: 0.5rem;
+      &[data-writes] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }
+    }
+  }
+}
+
+@layer utilities {
+  /* Its foot: the message to its agent, then the act. One of them is filled at a time. */
+  .order-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    padding: 0.75rem var(--inset) 1rem;
+    &::before { height: 0.75rem }
+    &:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--end) calc(-1 * var(--end)) }
+    &[data-hides=field] > :not([data-part=act]), &[data-hides=act] > [data-part=act] { display: none }
+    &[data-hides=field] > [data-part=act] { margin-top: 0 }
+    &[data-ready] [data-part=does] > [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
+      --press-main: var(--press);
+      border-color: var(--control-edge);
+      background-color: var(--control);
+      background-clip: padding-box;
+      color: var(--foreground);
+      box-shadow: var(--control-depth);
+      @variant hover { background-color: var(--control-hover) }
+    }
+    @variant under {
+      --background: var(--surface-subtle);
+      --secondary: var(--rail);
+      --accent: var(--rail);
+      order: 5;
+      padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+      border-top: 1px solid var(--border);
+      &::before { display: none }
+    }
+    @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
+  }
+  /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
+  :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }
+  .order-notes .reading-copy { color: var(--say) }
+  /* What its act waits for stands over it: the act stays where it was pressed. */
+  [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
+  [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
+  [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-writes] > &:first-child { width: 3rem } }
+  /* Without a connection nothing says that an order still goes on. */
+  [data-part=sheet][data-offline] {
+    [data-part=turning] {
+      > path { display: none }
+      > circle { stroke: var(--rest); stroke-dasharray: 2.45 }
+    }
+    .order-who [data-tone=muted] { color: var(--rest) }
   }
 }
 
@@ -1488,6 +1808,7 @@
   .reading-copy > * + * { margin-top: 0.75rem }
   .reading-copy > :is(ul,ol,pre,blockquote) + p { margin-top: 1rem }
   .reading-copy > :first-child { margin-top: 0 }
+  .order-notes .reading-copy > p + p { margin-top: 0.375rem }
   .reading-copy > :last-child { margin-bottom: 0 }
   .reading-copy li > :is(ul,ol) { margin-block: 0.25rem 0 }
   .reading-copy li > p + p { margin-top: 0.5rem }
@@ -1651,7 +1972,7 @@
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
       textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
-      .composer-box textarea { --room: 2.75rem; --under: 0.625rem }
+      .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
@@ -1660,15 +1981,15 @@
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
       .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
-      form.composer-box {
+      :is(form, div).composer-box {
         display: flex;
         flex-wrap: wrap;
         align-items: end;
-        column-gap: 0.25rem;
-        > div:not(:last-child) { flex-basis: 100% }
-        > div:last-child { max-width: 100%; margin-left: auto }
+        > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
+        > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
         /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem }
+        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
+        > small { padding-bottom: 0.25rem }
       }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
@@ -1737,6 +2058,12 @@
 
 @keyframes turn {
   to { transform: rotate(360deg) }
+}
+/* The sign of a check that is given, in one stroke (`Sigil`). */
+/* The longest line of a sign is 11.3 long. A check starts where its own ends. */
+@keyframes draw {
+  from, to { stroke-dasharray: 12 }
+  from { stroke-dashoffset: -12 }
 }
 @keyframes half {
   50% { opacity: 0.5 }

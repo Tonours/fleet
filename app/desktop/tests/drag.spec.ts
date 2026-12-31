@@ -3,6 +3,7 @@ import { order } from './factory';
 import { finger, goBack, pocket, small } from './phone';
 import { here, open, otherViews, scrolls, source, tool, visit } from './rig';
 import { syntheticProfileOption } from './scenario';
+import { other } from './sheet';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 test.use({ timezoneId: 'Europe/Paris' });
@@ -434,8 +435,8 @@ test.describe('a phone held upright', () => {
   test('a sheet never leaves the finger with words in its box', { tag: '@flow' }, async ({ page }) => {
     await start(page);
     await visit(page, 'Usine');
-    await page.locator('[data-order=tva]').first().tap();
-    await page.getByRole('button', { name: 'Abandonner…' }).tap();
+    await page.locator('[data-order=tva] [data-item]').tap();
+    await (await other(page, 'Abandonner…')).tap();
     const sheet = page.getByRole('alertdialog');
     const box = sheet.getByRole('textbox', { name: 'Pourquoi' });
     await box.fill('Le client a changé d’avis');
@@ -451,7 +452,7 @@ test.describe('a phone held upright', () => {
     // Its button closes it, and the words wait there.
     await sheet.getByRole('button', { name: 'Annuler' }).tap();
     await expect(sheet).toHaveCount(0);
-    await page.getByRole('button', { name: 'Abandonner…' }).tap();
+    await (await other(page, 'Abandonner…')).tap();
     await rests(sheet);
     await expect(box).toHaveValue('Le client a changé d’avis');
     // A finger that starts in the box writes there.

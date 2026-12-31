@@ -539,6 +539,7 @@ test('A message wakes an agent that sleeps, on a page that stays open until its 
   await expect(field(page)).toHaveCount(0);
   await expect(atRest(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(atRest(page)).toContainText('Merci.');
+  await expect(atRest(page).locator('.lucide-arrow-up'), 'it sends nothing').toBeHidden();
   await expect(states(page)).toHaveText(['Répondu 08:45', `${working} 08:45`]);
   const read = () => rig.calls.filter((call) => call['agent-history'] || call['agent-stream']).length;
   const then = read();

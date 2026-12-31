@@ -14,7 +14,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
@@ -211,6 +211,14 @@ function Rest({ file, url }: { file: ChangedFile; url?: string }) {
   );
 }
 
+/** A page that says itself what a pull request is, and only holds its files. */
+export interface Holder {
+  /** Where what is said of all of them stands, beside the title that it has for them. */
+  said: HTMLElement | null;
+  /** How many are left to read, once some are there. */
+  left: (files?: number) => void;
+}
+
 /**
  * « Changement »: the files of a pull request, read one by one, in any page that holds them. A file is to read until the
  * owner marks it, on this device and for the version that shows. While this is the page being read (`active`), `L` marks
@@ -228,6 +236,7 @@ export function FileChanges({
   active,
   came,
   next,
+  holder,
   ref,
 }: {
   /** The pull request: a file of another one with the same changes is another file to read. */
@@ -249,6 +258,7 @@ export function FileChanges({
   came: RefObject<Came>;
   /** The way to the files that are not received yet. */
   next?: RefObject<HTMLElement | null>;
+  holder?: Holder;
   ref?: Ref<HTMLElement>;
 }) {
   const heading = useId();
@@ -285,7 +295,7 @@ export function FileChanges({
     came.current.keys = now(file);
     if (inView(row) && inView(shown.querySelector<HTMLElement>('[data-part=mark]')!)) return;
     const previous = shown.previousElementSibling;
-    const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section')!;
+    const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section[aria-labelledby]')!;
     /** A long name can be higher than the page, over this file or its own: in the end its lines show. */
     for (const start of [over === previous && over.querySelector('[open]') ? shown : over, shown, linesOf(shown)!]) {
       start.scrollIntoView({ block: 'start' });
@@ -406,19 +416,36 @@ export function FileChanges({
     );
   };
 
+  /** Nothing is said of those that no one reads, nor that all are read while others are still to come. */
+  const count = left || (all && own.length) ? left : undefined;
+  const tell = useEffectEvent((files?: number) => holder?.left(files));
+  useLayoutEffect(() => {
+    tell(count);
+    return () => tell();
+  }, [count]);
+
+  const said = (
+    <>
+      <p aria-live="polite" className="m-0 @max-lg:order-last">
+        {before}
+        <span className="text-foreground">{unread}</span>
+        {after}
+      </p>
+      <Size files={files} all={all} className="ml-auto text-sm text-muted-foreground" />
+    </>
+  );
   return (
-    <section ref={ref} aria-labelledby={heading} className="@container">
-      <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
-        <h4 id={heading} className="m-0 text-base font-semibold">
-          Changement
-        </h4>
-        <p aria-live="polite" className="m-0 @max-lg:order-last">
-          {before}
-          <span className="text-foreground">{unread}</span>
-          {after}
-        </p>
-        <Size files={files} all={all} className="ml-auto text-sm text-muted-foreground" />
-      </div>
+    <section ref={ref} aria-labelledby={holder ? undefined : heading} className="@container">
+      {holder ? (
+        holder.said && createPortal(said, holder.said)
+      ) : (
+        <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
+          <h4 id={heading} className="m-0 text-base font-semibold">
+            Changement
+          </h4>
+          {said}
+        </div>
+      )}
       <ul
         ref={list}
         aria-label="Fichiers changés"

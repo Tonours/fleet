@@ -222,7 +222,7 @@ fn parse_allow(value: Option<&Value>) -> CallResult<Vec<String>> {
 /// What an order may not touch and what its project adds, as its agent reads it.
 pub(super) fn told(recipe: &str, facts: &[OrderFact]) -> Vec<String> {
     let allowed = allowed_paths(facts);
-    let Ok(asked) = asked_with(recipe, &allowed) else {
+    let Ok(asked) = asked_with(recipe, facts) else {
         return Vec::new();
     };
     let mut told = Vec::new();
@@ -1313,7 +1313,7 @@ fn next(
     }
     let others = pull.and_then(|pull| pull.optional.as_ref());
     let others = others.map(Optional::told).unwrap_or_default();
-    let waivers = if merges(order, judgement) {
+    let waivers = if merges(order.phase, judgement) {
         match review::chief_waivers(facts) {
             0 => String::new(),
             1 => "; includes 1 Chief-approved waiver".into(),

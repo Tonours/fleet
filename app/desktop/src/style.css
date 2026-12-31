@@ -297,6 +297,12 @@
   margin-top: var(--over);
   scroll-padding-top: 1.5rem;
   background: none;
+  /* A large message goes over it, up to the head. Nothing under the message moves, nor shows beside it. */
+  &:has(.composer-box[data-larger]) {
+    margin-top: var(--head);
+    padding-top: calc(var(--opening) - var(--head));
+    [data-part=opening] > :not([data-part=head]) { visibility: hidden }
+  }
 }
 /* A message on a phone held sideways, including the time it travels over the keyboard. */
 @utility one-row {
@@ -2172,7 +2178,7 @@
     .foot[data-compact] {
       :is(form, div).composer-box { @apply one-row; margin-bottom: var(--fold) }
       [data-part=profile-picker][data-usual] { @apply sr-only }
-      > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { visibility: hidden }
+      > .foot-line:not(:has(> :not([data-part=at-work], [data-part=queued]))) { visibility: hidden }
     }
     @variant thin {
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
@@ -2219,6 +2225,68 @@
     @variant half {
       [data-part=factory] { background: none }
       [data-part=factory-head] { position: static }
+    }
+  }
+}
+
+/* A long message, large (`Larger.tsx`). Its foot keeps its height on the page, and what it holds goes over its top edge,
+   to 12 px under what stays at the top of the column: that is `--climb` away. */
+@layer utilities {
+  .foot:has(> .composer-box[data-larger]) {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+    border-top-width: 0;
+    &::before { display: block; z-index: -1; height: var(--climb); background: var(--background) }
+    &::after { content: ""; order: -1; margin-top: calc(0.75rem - var(--climb)) }
+    > * { flex: none }
+    > .composer-box { flex: 1; min-height: 0 }
+    > [data-part=follow-latest] { display: none }
+  }
+  /* Its words take what is left by what goes with them, and stay over their acts: beside them, over the keyboard of a small phone. */
+  :is(form, div).composer-box[data-larger] {
+    display: grid;
+    grid-template: repeat(4, auto) minmax(0, 1fr) auto auto / minmax(0, 1fr);
+    /* It shows whole, over what its page keeps for what is pinned at its top. */
+    scroll-margin-top: calc(-1 * var(--climb));
+    > [data-part=rising-edge] {
+      position: absolute;
+      inset: -1px -1px auto;
+      height: var(--radius-card);
+      z-index: 2;
+      visibility: hidden;
+      pointer-events: none;
+      border: inherit;
+      border-bottom: none;
+      border-radius: var(--radius-card) var(--radius-card) 0 0;
+      background: inherit;
+    }
+    &:has(textarea:focus-visible) > [data-part=rising-edge] { border-color: var(--ring); border-width: 2px }
+    > textarea { --rows: 999; --room: 100%; grid-row: 5; align-self: end }
+    > small { grid-row: 6 }
+    > :last-child { grid-row: 7 }
+    @variant thin {
+      grid-template-columns: minmax(0, 1fr) auto;
+      > * { grid-column: 1 / -1 }
+      > textarea { grid-column: 1 }
+      > :last-child { grid-area: 5 / 2; align-self: end }
+    }
+  }
+  /* What it covers does not scroll unseen. The sheet of an order that shows beside it does. */
+  @supports (scrollbar-gutter: stable) {
+    .scroller:has(.composer-box[data-larger]) { overflow-y: hidden }
+    [data-part=sheet]:has(.composer-box[data-larger]) { @variant beside { overflow-y: auto } }
+  }
+  /* Under the day its column is as low as its foot: it goes over the day, which keeps its place under it. */
+  [data-part=split]:has([data-part=workspace][data-day] .composer-box[data-larger]) {
+    @variant under {
+      grid-template-rows: minmax(0, 1fr) calc(var(--large-foot) + 1px);
+      > #day-pane { isolation: isolate }
+      > #main-pane { z-index: 1; grid-row: 1 / -1; border-top-width: 0; background: none }
+      > #main-pane > main { display: grid; align-content: end }
     }
   }
 }

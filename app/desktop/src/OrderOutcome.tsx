@@ -114,6 +114,7 @@ export function OrderOutcome(props: Props) {
       {editing && <OutcomeForm {...props} close={() => setEditing(false)} />}
       {traces && (
         <Disclosure summary={`Traces ${traces.complete ? 'complètes' : 'incomplètes'}${traces.harnesses.length ? ' · ' + traces.harnesses.join(', ') : ''}`}>
+          {!traces.complete && traces.countersComplete && <p>Le résumé a été raccourci. Les compteurs couvrent toutes les traces.</p>}
           <p>Modèles demandés · {traces.requestedModels.join(', ') || 'inconnus'}</p>
           <p>Modèles observés · {traces.effectiveModels.join(', ') || 'inconnus'}</p>
           <p>Lectures répétées · {traces.repeatedReads ?? 'inconnues'} · appels répétés · {traces.repeatedCalls ?? 'inconnus'} · appels en échec · {traces.failedCalls ?? 'inconnus'}</p>

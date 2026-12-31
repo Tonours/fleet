@@ -3,7 +3,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dated } from './board';
 import { ordersOf } from './factory';
-import { seenIn, troubleOf, type RuleHealth } from './line';
+import { adds, seenIn, troubleOf, type RuleHealth } from './line';
 
 const names: Record<string, string> = {
   guidance: 'Consignes', steps: 'Étapes', keep: 'Noms réservés', reviewers: 'Relecteurs', wakes: 'Réveils',
@@ -20,10 +20,11 @@ interface Props {
   now: string;
   guidance: string[];
   remove: (label: string) => void;
+  refuse: (one: { id: string }) => void;
   disabled: boolean;
 }
 
-export function RuleHistory({ health, now, guidance, remove, disabled }: Props) {
+export function RuleHistory({ health, now, guidance, remove, refuse, disabled }: Props) {
   const { rules, capacity, blocked, sample } = health;
   if (!rules.length && !blocked.length) return null;
   return (
@@ -32,7 +33,13 @@ export function RuleHistory({ health, now, guidance, remove, disabled }: Props) 
         <section aria-label="Propositions en attente de place">
           <StatusLabel tone="warning">Ces propositions dépassent une limite ou entrent en conflit avec la ligne.</StatusLabel>
           <ul className="m-0 mt-1 grid list-none gap-1 p-0">
-            {blocked.map((one) => <li key={one.id}>{troubleOf(one)} · {seenIn(one)}</li>)}
+            {blocked.map((one) => (
+              <li key={one.id} className="grid min-w-0 justify-items-start gap-1 wrap-anywhere">
+                <span>{troubleOf(one)} · {seenIn(one)}</span>
+                {one.add && <span className="text-muted-foreground">{adds({ ...one, add: one.add })}</span>}
+                <Button variant="ghost" disabled={disabled} onClick={() => refuse(one)}>Écarter</Button>
+              </li>
+            ))}
           </ul>
         </section>
       )}
@@ -53,7 +60,8 @@ export function RuleHistory({ health, now, guidance, remove, disabled }: Props) 
                 {lastUsed != null && ` · dernière fois ${dated('à', lastUsed, now)}`}.
               </span>
               <span>
-                {eligible ? `Récurrences · ${recurrences} sur ${eligible}` : 'Récurrence non mesurée'}
+                {eligible ? `Récurrences · ${recurrences} sur ${eligible}`
+                  : recurrences ? `Récurrences observées · ${recurrences}, couverture inconnue` : 'Récurrence non mesurée'}
                 {lastHit != null && ` · dernière fois ${dated('à', lastHit, now)}`}
               </span>
               {suggestion && <span>{advice[suggestion]}</span>}

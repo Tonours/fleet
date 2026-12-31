@@ -110,6 +110,8 @@ impl Change {
 #[serde(rename_all = "camelCase")]
 struct Traces {
     complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counters_complete: Option<bool>,
     traces: Option<u32>,
     repeated_reads: Option<u32>,
     repeated_calls: Option<u32>,
@@ -306,6 +308,12 @@ struct Finding {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct Witness {
+    project: String,
+    slug: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Progress {
     revision: u64,
@@ -313,6 +321,10 @@ pub(super) struct Progress {
     bound: bool,
     route: Option<String>,
     work_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    can_verify: Option<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    witnesses: BTreeMap<String, Witness>,
     pr: Option<i64>,
     pruned: bool,
     edited: Option<bool>,

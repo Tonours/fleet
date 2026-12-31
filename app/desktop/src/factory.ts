@@ -202,6 +202,7 @@ export interface OrderPage {
   expectations?: boolean;
   /** How many changes of its line are proposed for a project, when some are. */
   lessons: Record<string, number>;
+  blockedLessons?: Record<string, number>;
   /** On the first page of a daemon that studies its orders. */
   study?: Study;
   open: OrderRow[];
@@ -545,8 +546,10 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
-    if (one.learning && (one.learning.workKind !== 'thread' || !['working', 'blocked'].includes(one.learning.stage))) return [];
+    if (one.learning?.workKind && (one.learning.workKind !== 'thread' || !['working', 'blocked'].includes(one.learning.stage))) return [];
+    if (one.learning?.pruned) return [];
     const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
+    if (one.learning && !one.learning.workKind && member && member.project !== one.target) return [];
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });

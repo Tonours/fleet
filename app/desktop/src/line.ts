@@ -42,7 +42,7 @@ export interface RuleHealth {
   sample: number;
   limit: number;
   capacity: Record<string, { used: number; max: number }>;
-  blocked: Omit<Lesson, 'add'>[];
+  blocked: (Omit<Lesson, 'add'> & { add?: Lesson['add'] | null })[];
   rules: {
     field: string;
     label: string;
@@ -246,6 +246,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^the observations changed/, () => 'Les observations ont changé. Relance l’essai avant de le joindre'],
   [/^(?:the target changed|the target is not bound)/, () => 'Le dépôt a changé. Une nouvelle analyse est nécessaire'],
   [/^only a merged change/, () => 'Seule une modification fusionnée dans le dépôt initial peut être activée une fois'],
+  [/^the original pull request could not be confirmed as merged/, () => 'Fusion de la PR initiale non confirmée. Vérifie son état et la connexion à GitHub'],
   [/^activate the change before/, () => 'Confirme la mise en service avant de dresser le bilan'],
   [/^evidence must be closed work/, () => 'Cite des ordres terminés dans le même dépôt et commencés après la mise en service'],
   [/^give a finding and cite/, () => 'Décris ton constat et cite au plus dix ordres distincts'],

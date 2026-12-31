@@ -56,6 +56,7 @@ export interface OutcomeRecord {
   restartSource: 'owner' | 'request' | null;
   traces: {
     complete: boolean;
+    countersComplete?: boolean;
     traces: number | null;
     repeatedReads: number | null;
     repeatedCalls: number | null;
@@ -144,6 +145,8 @@ export interface Progress {
   bound: boolean;
   route: 'order' | 'thread' | 'etabli' | 'fleet' | null;
   workKind: 'order' | 'thread' | null;
+  canVerify?: boolean;
+  witnesses?: Record<string, { project: string; slug: string }>;
   pr: number | null;
   pruned: boolean;
   edited: boolean | null;
@@ -165,9 +168,23 @@ export function stageOf(progress: Progress) {
   return stages[progress.stage];
 }
 
-export const awaitsReview = (one?: Progress) => !!one && (
-  (one.stage === 'merged' && one.bound) || (one.stage === 'observing' && (one.comparison?.after?.orders ?? 0) >= one.horizon)
-);
+/** Use the board time so a disconnected screen doesn't invent a deadline. */
+export function awaitsReview(one?: Progress, now?: number) {
+  if (!one) return false;
+  if (one.stage === 'merged' || (one.stage === 'unknown' && one.canVerify)) return one.bound;
+  if (one.stage !== 'observing') return false;
+  const sample = one.comparison?.after;
+  return (sample?.orders ?? 0) >= one.horizon || !!sample?.truncated || (sample?.scanned ?? 0) >= 40
+    || (one.activatedAt != null && now != null && now - one.activatedAt >= 30 * 86_400_000);
+}
+
+export function witnessName(one: Progress, id: string) {
+  const entry = one.witnesses?.[id];
+  if (!entry?.slug) return id;
+  const duplicate = Object.entries(one.witnesses ?? {}).some(([key, other]) =>
+    key !== id && other.project === entry.project && other.slug === entry.slug);
+  return `${entry.slug} (${entry.project})${duplicate ? ' · ' + id : ''}`;
+}
 
 export const number = (n: number) => n.toLocaleString('fr-FR', { maximumFractionDigits: 1 });
 

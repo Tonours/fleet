@@ -82,9 +82,10 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
+  const at = Date.parse(now);
   const decided = study.improvements.filter(({ state }) => state !== 'open')
-    .sort((a, b) => Number(awaitsReview(b.learning)) - Number(awaitsReview(a.learning)));
-  const due = decided.filter((one) => awaitsReview(one.learning)).length;
+    .sort((a, b) => Number(awaitsReview(b.learning, at)) - Number(awaitsReview(a.learning, at)));
+  const due = decided.filter((one) => awaitsReview(one.learning, at)).length;
   const firstDecision = useRef<HTMLDivElement>(null);
   const review = () => {
     const first = firstDecision.current?.querySelector('details');
@@ -175,7 +176,8 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
           <div ref={firstDecision}>
             {decided.map((one) => {
               const progress = one.learning;
-              const work = progress?.pruned || progress?.stage === 'unknown' ? null : one.work;
+              const legacy = progress?.stage === 'unknown' && !progress.workKind;
+              const work = progress?.pruned || (progress?.stage === 'unknown' && !legacy) ? null : one.work;
               const go = work && progress?.workKind !== 'thread' ? opens(work) : undefined;
               const see = work && !go && progress?.workKind !== 'order' ? agent(work) : undefined;
               const became = progress ? `${stageOf(progress)} · ${one.target}`
@@ -185,7 +187,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
                   <p className="text-sm/5 whitespace-pre-line">{one.cause}</p>
                   {(go ?? see) && (
                     <Button variant="outline" onClick={go ?? see}>
-                      {go ? 'Voir l’ordre' : 'Voir son agent'}
+                      {go ? 'Voir l’ordre' : 'Voir son agent'}{legacy && ' · lien non vérifié'}
                     </Button>
                   )}
                   {work && !go && !see && <p className="text-sm/5 text-muted-foreground">{progress?.workKind === 'order' ? 'Ordre' : 'Agent'} {work}.</p>}

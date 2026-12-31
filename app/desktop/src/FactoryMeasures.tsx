@@ -151,10 +151,15 @@ function Results({ report, now }: { report: Replay; now: string }) {
       <ul className="m-0 grid list-none gap-3 p-0">
         {scores.map((score, i) => (
           <li key={score.id} className="grid gap-0.5">
-            <StatusLabel tone={score.id === suggestion ? 'attention' : undefined}>
-              {i === 0 ? 'Référence' : score.id} · {score.passed}/{trials} réussis · {score.controls}/{trials} contrôles
+            <StatusLabel>
+              {i === 0 ? 'Référence' : score.id}{score.id === suggestion && ' · suggérée'}
+              {' '}· {score.passed}/{trials} {trials > 1 ? 'réussis' : 'réussi'} · {score.controls}/{trials} {trials > 1 ? 'contrôles' : 'contrôle'}
             </StatusLabel>
-            {i > 0 && <span>{score.wins} échecs corrigés · {score.losses} réussites perdues</span>}
+            {i > 0 && (
+              <span>
+                {score.wins} {score.wins > 1 ? 'échecs corrigés' : 'échec corrigé'} · {score.losses} {score.losses > 1 ? 'réussites perdues' : 'réussite perdue'}
+              </span>
+            )}
             <span className="text-muted-foreground">
               {score.model} demandé · {score.effective ? `${score.effective} observé` : 'modèle non confirmé'} · effort {score.effort}
               {' '}· consigne {score.prompt} · règles {score.rules.slice(0, 10)}

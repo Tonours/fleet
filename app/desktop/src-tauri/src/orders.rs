@@ -391,6 +391,12 @@ pub enum Reply {
         /// How many changes of its line are proposed for a project.
         #[serde(default)]
         lessons: BTreeMap<String, u64>,
+        #[serde(
+            default,
+            rename = "blockedLessons",
+            skip_serializing_if = "BTreeMap::is_empty"
+        )]
+        blocked_lessons: BTreeMap<String, u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         study: Option<Box<Study>>,
         open: Vec<Row>,
@@ -608,10 +614,12 @@ mod tests {
         diagnostics["pilot"] =
             json!({"orders":1,"planned":1,"unknown":1,"failures":0,"decision":"undecided"});
         first["study"]["diagnostics"] = diagnostics;
+        first["blockedLessons"] = json!({"web":2});
         let item = &mut first["study"]["improvements"][0];
         item["metric"] = json!("tests");
         item["remedy"] = json!("check");
         item["learning"] = json!({"revision":2,"stage":"open","bound":true,"route":"order","pruned":false,
+            "canVerify":false,"witnesses":{"o7":{"project":"web","slug":"menu","task":"private"}},
             "guardrails":["rework","tests"],"rollback":false,"horizon":10,"reportIncluded":false,
             "comparison":{"trigger":1,"from":1,"before":before,"after":null},
             "report":{"at":2,"suite":"abc","baseline":"def","runner":"offline","metric":"tests","trials":1,
@@ -625,9 +633,15 @@ mod tests {
         };
         let reply = crossed(&first);
         assert_eq!(reply["learning"], true);
+        assert_eq!(reply["blockedLessons"]["web"], 2);
         assert_eq!(reply["study"]["last"]["refused"], 2);
         assert_eq!(reply["study"]["diagnostics"]["pilot"]["unknown"], 1);
         let learned = &reply["study"]["improvements"][0]["learning"];
+        assert_eq!(learned["canVerify"], false);
+        assert_eq!(
+            learned["witnesses"]["o7"],
+            json!({"project":"web","slug":"menu"})
+        );
         assert_eq!(learned["report"]["scores"][0]["fresh"], 20);
         assert_eq!(learned["comparison"]["before"]["ids"], json!(["o1"]));
         assert!(!reply.to_string().contains("private"));
@@ -637,10 +651,14 @@ mod tests {
         detail["order"]["phase"] = json!("delivered");
         detail["order"]["closedAt"] = json!(9);
         detail["order"]["learning"] = json!({"revision":1,"outcome":"escaped","cause":"review","pr":4,"suggestions":[6],
-            "traces":{"complete":true,"traces":1,"repeatedReads":2,"harnesses":["pi"],"path":"private"}});
+            "traces":{"complete":false,"countersComplete":true,"traces":1,"repeatedReads":2,"harnesses":["pi"],"path":"private"}});
         let answer = reading(&asked(json!({"order":"web-1"})), detail).unwrap();
         let shown = serde_json::to_value(answer).unwrap();
         assert_eq!(shown["order"]["learning"]["traces"]["repeatedReads"], 2);
+        assert_eq!(
+            shown["order"]["learning"]["traces"]["countersComplete"],
+            true
+        );
         assert_eq!(shown["order"]["learning"]["pr"], 4);
         assert!(!shown.to_string().contains("private"));
     }

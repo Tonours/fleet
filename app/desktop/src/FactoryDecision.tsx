@@ -7,7 +7,7 @@ import { dated } from './board';
 import type { Scope } from './desktop';
 import type { Improvement } from './factory';
 import { Problem, useAct } from './FactoryLine';
-import { dismissals, verdicts, type Dismissal, type Progress, type Verdict } from './learning';
+import { awaitsReview, dismissals, verdicts, witnessName, type Dismissal, type Progress, type Verdict } from './learning';
 
 interface Props {
   scope: Scope;
@@ -126,9 +126,9 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
       {available.length > 0 && (
         <div className="flex flex-wrap gap-1" role="group" aria-label="Ordres témoins disponibles">
           {available.map((id) => (
-            <Button key={id} variant={ids.includes(id) ? 'default' : 'outline'} disabled={busy} aria-pressed={ids.includes(id)}
+            <Button key={id} title={id} className="h-auto max-w-full whitespace-normal text-left" variant={ids.includes(id) ? 'default' : 'outline'} disabled={busy} aria-pressed={ids.includes(id)}
               onClick={() => setEvidence((ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]).join(', '))}>
-              <span className="min-w-0 wrap-anywhere">{id}</span>
+              <span className="min-w-0 wrap-anywhere">{witnessName(progress, id)}</span>
             </Button>
           ))}
         </div>
@@ -151,6 +151,7 @@ export function Follow(props: Props & { now: string }) {
   const [editing, setEditing] = useState(false);
   const { busy, problem, send } = useAct(scope, acted);
   const active = stage === 'observing' || stage === 'evaluated';
+  const missing = progress.comparison?.after?.unknown;
   return (
     <div className="grid min-w-0 gap-2 text-sm/5">
       {progress.reason && <p className="m-0">{dismissals[progress.reason]}</p>}
@@ -158,15 +159,16 @@ export function Follow(props: Props & { now: string }) {
         {pr && `PR #${pr}. `}{progress.edited && 'Demande modifiée au lancement. '}{progress.reportIncluded && 'Essai joint au lancement. '}
         {progress.pruned && 'Agent archivé. '}{activatedAt != null && `En service ${dated('depuis', activatedAt, now)}.`}
       </p>
-      {stage === 'merged' && (
+      {(stage === 'merged' || (stage === 'unknown' && progress.canVerify)) && (
         <div className="grid justify-items-start gap-2">
           <p className="m-0">
-            {progress.bound ? 'La PR est fusionnée. Confirme seulement quand le changement est utilisé. Les ordres démarrés ensuite compteront dans le bilan.'
-              : 'Le dépôt initial est indisponible. Impossible de confirmer la mise en service.'}
+            {!progress.bound ? 'Le dépôt initial est indisponible. Impossible de confirmer la mise en service.'
+              : stage === 'unknown' ? 'La dernière lecture de la PR est ancienne. Fleet vérifiera la fusion. Confirme seulement si le changement est déjà utilisé.'
+              : 'La PR est fusionnée. Confirme seulement quand le changement est utilisé. Les ordres démarrés ensuite compteront dans le bilan.'}
           </p>
-          <Button variant="default" disabled={offline || busy || !progress.bound}
+          <Button variant="default" className="h-auto max-w-full whitespace-normal" disabled={offline || busy || !progress.bound}
             onClick={() => void send({ act: 'learn', id: one.id, revision: progress.revision, change: { kind: 'activate' } })}>
-            Confirmer la mise en service
+            {stage === 'unknown' ? 'Vérifier la fusion et confirmer la mise en service' : 'Confirmer la mise en service'}
           </Button>
           <Problem>{problem}</Problem>
         </div>
@@ -175,10 +177,17 @@ export function Follow(props: Props & { now: string }) {
         <>
           <p className="m-0 font-medium">{verdicts[verdict.value]} {judgedAt != null && dated('à', judgedAt, now)}</p>
           <p className="m-0 whitespace-pre-line">{verdict.finding}</p>
-          {verdict.orders.length > 0 && <p className="m-0 text-muted-foreground">Ordres témoins · {verdict.orders.join(', ')}</p>}
+          {verdict.orders.length > 0 && <p className="m-0 text-muted-foreground">Ordres témoins · {verdict.orders.map((id) => witnessName(progress, id)).join(', ')}</p>}
         </>
       )}
       {rollback && <StatusLabel tone="warning">Examine un retour en arrière avec un test de régression. Aucun changement automatique.</StatusLabel>}
+      {stage === 'observing' && awaitsReview(progress, Date.parse(now)) && (progress.comparison?.after?.orders ?? 0) < progress.horizon && (
+        <p className="m-0 text-muted-foreground">
+          Trop peu de données pour conclure.
+          {missing != null && missing > 0 && ` ${missing} ${missing > 1 ? 'ordres' : 'ordre'} sans mesure.`}
+          {' '}Tu peux dresser un bilan non concluant et le revoir plus tard.
+        </p>
+      )}
       {active && (editing ? <Review {...props} close={() => setEditing(false)} /> : (
         <div>
           <Button variant="outline" disabled={offline} onClick={() => setEditing(true)}>{verdict ? 'Revoir le bilan' : 'Dresser le bilan'}</Button>

@@ -393,7 +393,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     setBusy(false);
   }
   const lessons = read.lessons.filter((one) => changes(now, taught(now, one), read.recipe.wakes).length > 0);
-  const refuse = (lesson: Lesson) =>
+  const refuse = (lesson: Pick<Lesson, 'id'>) =>
     // Alone, on the line as it is saved: a draft beside it is neither sent nor lost.
     void save(
       read.revision,
@@ -545,6 +545,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
           health={read.health}
           now={scope.board.at}
           guidance={now.guidance}
+          refuse={refuse}
           disabled={offline || busy || moved}
           remove={(label) => change({ guidance: draft.guidance.split('\n').filter((s) => s.trim() !== label).join('\n') })}
         />

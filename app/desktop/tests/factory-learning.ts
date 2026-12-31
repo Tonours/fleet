@@ -40,7 +40,7 @@ export function learningStudy(now: number): Study {
     id, title, cause: 'Deux livraisons ont supprimé un cas de test. Le contrôle final n’a pas signalé la perte.',
     target: 'web', study: 'study-1', request: 'Preserve every existing case.', proof: 'Show that the check detects a missing case.',
     metric: 'tests', remedy: 'check', state: 'open', work: null, evidence: [{ order: 'menu', quote: 'Expected four cases, got three.' }],
-    learning: { ...progress, ...more },
+    learning: { ...structuredClone(progress), ...more },
   });
   return {
     every: 10, unread: 2,

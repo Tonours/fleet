@@ -120,7 +120,7 @@ export function factoryPeer(now: number) {
     return {
       version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
       problem: now.problem ?? null, refused, workflow: now.workflow,
-      health: peer.health,
+      health: peer.health && { ...peer.health, blocked: peer.health.blocked.filter(({ id }) => !now.workflow.dismissed.includes(id)) },
       lessons: peer.lessons.filter(({ id }) => !now.workflow.dismissed.includes(id)), effects: peer.effects, families: ['anthropic', 'openai', 'zai'],
       named: [...keep, ...now.workflow.keep].filter((name) => q.task?.includes(`${name}/`)),
       recipe: {

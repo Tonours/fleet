@@ -1422,8 +1422,12 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await expect(item).toContainText('Agent archivé');
   await item.getByRole('button', { name: 'Confirmer la mise en service' }).click();
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
-  chat.factory.study!.improvements.at(-1)!.learning!.comparison!.after = observed;
+  const progress = chat.factory.study!.improvements.at(-1)!.learning!;
+  progress.comparison!.after = { ...observed, scanned: 40, unknown: 38 };
+  progress.witnesses = { o7: { project: 'web', slug: 'ouvrir-le-menu' }, o8: { project: 'api', slug: 'recalculer' } };
   await page.clock.runFor(21000);
+  await expect(item).toContainText('38 ordres sans mesure');
+  await expect(proposals(page).first()).not.toContainText('Après activation');
   await item.getByText(/^Après activation/).click();
   await expect(item).toContainText('0 sur 2');
   await expect(item).toContainText('Nombre de questions inconnu');
@@ -1433,10 +1437,12 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await item.getByLabel('Ton constat').fill('La règle a ralenti la revue.');
   const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
   await expect(save).toBeDisabled();
-  await item.getByRole('button', { name: 'o7', exact: true }).click();
+  await item.getByRole('button', { name: /ouvrir-le-menu.*web/ }).click();
   await fits(page);
   await save.click();
   await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
+  await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ change: { orders: ['o7'] } });
   await item.getByRole('button', { name: 'Revoir le bilan' }).click();
   await expect(item.getByLabel('Ton constat')).toHaveValue('La règle a ralenti la revue.');
   await item.getByLabel('Effet constaté').selectOption('inconclusive');
@@ -1521,20 +1527,71 @@ test('Factory learning keeps blocked work visible and retiring a rule goes throu
     peer.health = {
       capacity: { guidance: { used: 1, max: 1 } }, limit: 50, sample: 10,
       rules: [{ label, field: 'guidance', exposures: 10, since: now - 7 * 86400000, lastUsed: now - 1000, eligible: 10, recurrences: 0, lastHit: null, suggestion: 'retire' }],
-      blocked: [{ id: 'check:lint', kind: 'check', value: 'lint', of: 10, orders: ['export', 'menu'] }],
+      blocked: [{
+        id: 'check:lint', kind: 'check', value: 'lint', of: 10, orders: ['export', 'menu'],
+        add: { guidance: 'Lancer lint avant la remise.', wakes: null, step: null, threatAlways: false },
+      }],
     };
   });
   await edit(page);
   const line = editor(page);
-  await expect(line.getByRole('region', { name: 'Propositions en attente de place' })).toContainText('lint');
+  const blocked = line.getByRole('region', { name: 'Propositions en attente de place' });
+  await expect(blocked).toContainText('Lancer lint avant la remise.');
   await line.getByText(/^Suivi des règles/).click();
   await expect(line).toContainText('0 sur 10');
   await line.getByRole('button', { name: 'Retirer du brouillon' }).click();
   await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
+  await blocked.getByRole('button', { name: 'Écarter' }).click();
+  await expect(line.getByRole('status')).toContainText('Proposition écartée');
+  expect(chat.factory.lines.web.workflow.dismissed).toEqual(['check:lint']);
+  expect(chat.factory.lines.web.workflow.guidance).toEqual(['Keep the regression example.']);
+  await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
   await line.getByRole('button', { name: /Revoir le changement/ }).click();
   await expect(line.getByLabel('Changements')).toContainText('Keep the regression example.');
-  expect(chat.factory.lines.web.revision).toBe('r1');
+  expect(chat.factory.lines.web.revision).toBe('r2');
   await line.getByRole('button', { name: 'Enregistrer' }).click();
   await expect(line.getByRole('status')).toContainText('Enregistré');
   expect(chat.factory.lines.web.workflow.guidance).toEqual([]);
+});
+
+test('Factory learning requests owner confirmation to check a stale pull request and keeps a refusal visible', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'unknown', canVerify: true });
+    peer.refusal = 'the original pull request could not be confirmed as merged';
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const item = decision(page, 'Préserver les cas limites');
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const confirm = item.getByRole('button', { name: 'Vérifier la fusion et confirmer la mise en service' });
+  await expect(confirm).toBeVisible();
+  expect(chat.factory.acted).toHaveLength(0);
+  await fits(page);
+  await confirm.click();
+  await expect(item).toContainText('Fusion de la PR initiale non confirmée');
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toHaveCount(0);
+  chat.factory.refusal = undefined;
+  await confirm.click();
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'learn', revision: 1, change: { kind: 'activate' } });
+});
+
+test('Factory learning offers an inconclusive verdict after a month without measurable work', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await factory(page, [], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'observing', activatedAt: now - 31 * 86400000 });
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('Tu peux dresser un bilan non concluant');
+  await item.getByRole('button', { name: 'Dresser le bilan' }).click();
+  await item.getByLabel('Effet constaté').selectOption('inconclusive');
+  await item.getByLabel('Ton constat').fill('Pas encore assez de commandes comparables.');
+  await item.getByRole('button', { name: 'Enregistrer le bilan' }).click();
+  await expect(item.getByRole('button', { name: 'Revoir le bilan' })).toBeVisible();
 });

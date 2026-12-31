@@ -63,7 +63,7 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
     ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    pub(super) fn set_aside(')).filter((text) => /refused|the target changed/.test(text)),
     ...sentences(part('orders/learning.rs', '    fn observe(', '    pub(super) fn assessment(')),
-    ...sentences(part('orders/follow.rs', '    pub(super) fn assess_work(', '\n    }\n')),
+    ...sentences(part('orders/follow.rs', '    pub(super) async fn assess_work(', '\n    }\n')),
   ].filter((text) => !/^the order closed while/.test(text));
   assert.ok(written.length >= 6, String(written.length));
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
@@ -492,6 +492,15 @@ test('an absent denominator or partial cost never looks like a measured zero', a
   assert.equal(awaitsReview({ ...merged, bound: false }), false);
   assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 9 } } }), false);
   assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 10 } } }), true);
+  const active = { stage: 'observing', activatedAt: 1, horizon: 10 };
+  const day = 86_400_000;
+  assert.equal(awaitsReview(active, 29 * day + 1), false);
+  assert.equal(awaitsReview(active, 30 * day + 1), true);
+  assert.equal(awaitsReview({ ...active, activatedAt: null }, 60 * day), false);
+  assert.equal(awaitsReview({ ...active, comparison: { after: { orders: 1, scanned: 40 } } }, day), true);
+  assert.equal(awaitsReview({ ...active, comparison: { after: { orders: 0, truncated: true } } }, day), true);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: true }), true);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: false }), false);
   assert.equal(stageOf({ stage: 'evaluated', verdict: { value: 'harmed' } }), 'effet négatif');
   assert.equal(awaitsReview(undefined), false);
 });
@@ -499,10 +508,23 @@ test('an absent denominator or partial cost never looks like a measured zero', a
 test('owner feedback has a comprehensible refusal and never reuses a different thread with the same id', async () => {
   const { improvingOf } = await import('../src/factory.ts');
   const board = { desktop: { missions: [{ members: [{ id: 'old' }] }] } };
+  const legacy = { state: 'started', work: 'old', learning: { stage: 'unknown', workKind: null } };
+  assert.equal(improvingOf({ study: { improvements: [legacy] } }, board)[0]?.member.id, 'old');
   for (const stage of ['merged', 'unknown', 'abandoned', 'observing', 'evaluated']) {
     const one = { state: 'started', work: 'old', learning: { stage, workKind: 'thread' } };
     assert.deepEqual(improvingOf({ study: { improvements: [one] } }, board), []);
   }
   assert.match(refusal('the assessment changed, read it again before deciding'), /changé/);
   assert.match(refusal('the observations changed, repeat the experiment'), /essai/);
+});
+
+test('witness labels preserve the id for ambiguous names and missing metadata', async () => {
+  const { witnessName } = await import('../src/learning.ts');
+  const same = { slug: 'menu', project: 'web' };
+  const progress = { witnesses: { o1: same, o2: same, o3: { ...same, project: 'api' } } };
+  assert.equal(witnessName(progress, 'o1'), 'menu (web) · o1');
+  assert.equal(witnessName(progress, 'o2'), 'menu (web) · o2');
+  assert.equal(witnessName(progress, 'o3'), 'menu (api)');
+  assert.equal(witnessName(progress, 'o4'), 'o4');
+  assert.equal(witnessName({}, 'o4'), 'o4');
 });

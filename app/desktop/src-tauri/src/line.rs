@@ -126,6 +126,8 @@ struct Blocked {
     value: Option<String>,
     orders: Vec<String>,
     of: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    add: Option<Answer>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -384,12 +386,15 @@ mod tests {
         let mut line = reply(own(json!(2)));
         line["health"] = json!({"sample":9,"limit":100,
             "capacity":{"guidance":{"used":8,"max":8}},
-            "blocked":[{"id":"stall","kind":"stall","orders":["one","two"],"of":8,"hidden":"x"}],
+            "blocked":[{"id":"stall","kind":"stall","orders":["one","two"],"of":8,"hidden":"x",
+                "add":{"threatAlways":false,"wakes":3,"private":"x"}}],
             "rules":[{"field":"guidance","label":"Keep this","exposures":3,"eligible":2,"recurrences":2,"suggestion":"promote","lastHit":20}]
         });
         let health = &serde_json::to_value(reading(&request, line).unwrap()).unwrap()["health"];
         assert_eq!(health["rules"][0]["lastHit"], 20);
         assert_eq!(health["blocked"][0]["of"], 8);
+        assert_eq!(health["blocked"][0]["add"]["wakes"], 3);
+        assert!(health["blocked"][0]["add"].get("private").is_none());
         assert!(health["blocked"][0].get("hidden").is_none());
     }
 

@@ -87,7 +87,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const study = acts ? page?.study : undefined;
   const studied = study && (own || study.last || study.unread > 0) ? study : undefined;
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
-  const lessons = Object.values(page?.lessons ?? {}).reduce((all, n) => all + n, 0);
+  const lineProposals = (name: string) => (page?.lessons?.[name] ?? 0) + (page?.blockedLessons?.[name] ?? 0);
+  const lessons = (page?.projects ?? []).reduce((all, name) => all + lineProposals(name), 0);
   /** What a view shows can leave while it is open. */
   const there = { open: true, closed: past.rows.length > 0, study: !!studied, lines: own, new: own };
   const view = !page || there[chosen] ? chosen : 'open';
@@ -348,7 +349,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
               {page.projects.map((name) => (
                 <option key={name} value={name}>
                   {name}
-                  {page.lessons[name] ? ` · ${page.lessons[name]} ${page.lessons[name] > 1 ? 'propositions' : 'proposition'}` : ''}
+                  {lineProposals(name) ? ` · ${lineProposals(name)} ${lineProposals(name) > 1 ? 'propositions' : 'proposition'}` : ''}
                 </option>
               ))}
             </NativeSelect>

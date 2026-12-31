@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { dated } from './board';
@@ -123,7 +124,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
       </label>
       <label className="grid gap-1">
         Identifiants des ordres témoins
-        <Textarea rows={2} className="min-h-14" value={evidence} disabled={busy} onChange={(e) => setEvidence(e.target.value)} />
+        <Textarea {...verbatim} rows={2} className="min-h-14" value={evidence} disabled={busy} onChange={(e) => setEvidence(e.target.value)} />
         <span className="text-muted-foreground">Jusqu’à dix ordres terminés commencés après l’activation, séparés par des virgules. Avec « Résultat incertain », tu peux laisser ce champ vide.</span>
       </label>
       {available.length > 0 && (

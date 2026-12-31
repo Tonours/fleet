@@ -2417,6 +2417,7 @@ test('Factory learning requests owner confirmation to check a stale pull request
 
 test('Factory learning offers an inconclusive verdict after a month without measurable work', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
+  await pocket(page);
   await factory(page, [], (peer) => {
     learned(peer);
     Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'observing', activatedAt: now - 31 * 86400000 });
@@ -2427,6 +2428,12 @@ test('Factory learning offers an inconclusive verdict after a month without meas
   const item = decision(page, 'Préserver les cas limites');
   await expect(item).toContainText('Tu peux choisir « Résultat incertain »');
   await item.getByRole('button', { name: 'Dresser le bilan' }).click();
+  const ids = item.getByLabel('Identifiants des ordres témoins');
+  await expect(ids).toHaveAttribute('autocapitalize', 'none');
+  await expect(ids).toHaveAttribute('autocorrect', 'off');
+  await expect(ids).toHaveAttribute('autocomplete', 'off');
+  await expect(ids).toHaveAttribute('spellcheck', 'false');
+  await expect(item.getByLabel('Ton constat')).not.toHaveAttribute('autocorrect', 'off');
   await item.getByLabel('Effet constaté').selectOption('inconclusive');
   await item.getByLabel('Ton constat').fill('Pas encore assez de commandes comparables.');
   await item.getByRole('button', { name: 'Enregistrer le bilan' }).click();

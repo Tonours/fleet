@@ -7958,6 +7958,43 @@ fn the_status_names_every_run_while_a_required_check_is_absent() {
 }
 
 #[test]
+fn a_workflow_run_alone_can_become_a_long_wait() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let pull = || needs_macos(&made.line, &[("lint", 15, "SUCCESS")]);
+        made.line.shows(pull(), &[suite(1, 1, "")]);
+        assert!(made.asleep(|_| true).await["hold"].is_null());
+        waited(&made.line, 2 * HOUR);
+        let shown = made.asleep(|_| true).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+        assert_eq!(shown["next"]["who"], "owner");
+        assert!(wakes(env).is_empty());
+        made.line.shows(pull(), &[suite(1, 1, "SUCCESS")]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert!(shown["hold"].is_null(), "{shown}");
+        assert_eq!(shown["next"]["who"], "agent");
+    });
+}
+
+#[test]
+fn a_failed_required_check_is_its_agents_while_another_one_is_absent() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let all = [("lint", 15, "FAILURE"), ("test", 15, "")];
+        made.line
+            .answer(&[needs(&made.line, &["lint", "macos"], &all)]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        assert!(wakes(env)[0].contains("checks.required: lint failed"));
+        assert!(!wakes(env)[0].contains("macos"), "{:?}", wakes(env));
+        assert_eq!(shown["pull"]["awaited"]["runs"], json!(["test"]));
+    });
+}
+
+#[test]
 fn a_wake_that_the_ci_canceled_is_none_of_those_before_a_stall() {
     run(async {
         let made = handed_to_macos().await;

@@ -21,7 +21,6 @@ import {
   plus,
   poll,
   readFiles,
-  recall,
   request,
   reviewChoices,
   seedMessages,
@@ -548,11 +547,9 @@ for (const at of ['the button', 'the page'])
     if (at === 'the page') await main(page).focus();
     await scroll(page, 0.3);
     await expect(card(page)).not.toBeInViewport();
-    await expect(recall(page)).toBeVisible();
     const from = await main(page).evaluate((el) => el.scrollTop);
     arrive();
     await expect(told(page)).toHaveCount(1);
-    await expect(recall(page)).toBeVisible();
     expect(Math.abs((await main(page).evaluate((el) => el.scrollTop)) - from)).toBeLessThanOrEqual(1);
     await expect(at === 'the page' ? main(page) : headline(page)).toBeFocused();
   });
@@ -594,7 +591,7 @@ test('Escape leaves the page where it is, and a digit then shows the answer that
   await expect(option(page).first()).toBeVisible();
   await composer(page).focus();
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   const read = page.locator('[data-part=message]').first();
   const y = await top(read);
   await page.keyboard.press('Escape');
@@ -1440,7 +1437,7 @@ test('On one page the owner finds what waits after 30 minutes away, not before, 
   expect(await above()).toBeLessThan(24);
   await main(page).focus();
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   await away(page, '29:00');
   await expect(headline(page)).not.toBeInViewport();
   await expect(main(page)).toBeFocused();
@@ -1560,28 +1557,7 @@ test('A lost decision names what its button leads to when a check alone is left'
   await expect(request(page)).not.toContainText('Cette question n’attend plus ta réponse');
 });
 
-test('The line above the field leads to what waits, not to the decision that left', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 620 });
-  let asked = true;
-  const rig = await open(page, (board) => {
-    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
-    board.needsYou.questions = { items: asked ? board.needsYou.questions.items.slice(0, 1) : [], more: 0 };
-  }, true, true, { prepare: (chat) => seedMessages(chat, 12) });
-  await expect(option(page)).toHaveCount(2);
-  await scroll(page, 0);
-  await recall(page).click();
-  await expect(request(page)).toHaveAccessibleName('À décider');
-  asked = false;
-  await rig.refresh();
-  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
-  await scroll(page, 0);
-  await expect(recall(page)).toHaveText('Une vérification t’attend.');
-  await recall(page).click();
-  await expect(request(page)).toHaveAccessibleName('À vérifier');
-  await expect(headline(page)).toBeFocused();
-});
-
-test('The line above the field leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
+test('1 leads to the request in one move', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 1000 });
   await open(page, undefined, true, true, {
     prepare: (chat) => {
@@ -1591,10 +1567,10 @@ test('The line above the field leads to the request in one move', { tag: '@flow'
   });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await scroll(page, 0);
-  await expect(recall(page)).toBeVisible();
+  await expect(headline(page)).not.toBeInViewport();
   /** Where the opening is at each frame, from the top of its page. */
-  const places = await recall(page).evaluate(
-    (line: HTMLElement) =>
+  const places = await page.evaluate(
+    () =>
       new Promise<number[]>((done) => {
         const seen: number[] = [];
         const look = () => {
@@ -1604,12 +1580,11 @@ test('The line above the field leads to the request in one move', { tag: '@flow'
           if (seen.length < 20) requestAnimationFrame(look);
           else done(seen);
         };
-        line.click();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
         requestAnimationFrame(look);
       }),
   );
   expect(places).toEqual(places.map(() => 0));
-  await expect(recall(page)).toHaveCount(0);
 });
 
 test('One line at most stands over the field, the first that applies', { tag: '@flow' }, async ({ page }) => {
@@ -1633,11 +1608,8 @@ test('One line at most stands over the field, the first that applies', { tag: '@
     await expect(composer(page)).toHaveValue('');
   }
   await expect(line(page)).toHaveText('Deux messages partiront ensuite.Voir');
-  await scroll(page, 0);
-  await expect(line(page)).toHaveText('Huit décisions t’attendent.');
   paused = true;
   await rig.refresh();
-  await expect(page.locator('[data-part=recall]')).toHaveCount(0);
   await expect(line(page)).toHaveText('Fleet est en pause, rien ne part.Deux messages attendent.Voir');
   paused = false;
   waits = false;
@@ -1978,7 +1950,7 @@ for (const [what, options] of [
   ['a linked decision with two images', { compare: true }],
   ['an uncertain send', {}],
 ] as const)
-  test(`AC-2 · ${what} is in view or one click away, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
+  test(`AC-2 · ${what} is in view with columns, wherever the owner reads`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(appWindow);
     const rig = await open(page, undefined, true, true, options);
     if (what === 'an uncertain send') {
@@ -2000,56 +1972,23 @@ for (const [what, options] of [
       await expect(whole, 'one question at a time').toHaveCount(1);
       return whole;
     };
-    for (const [width, height] of [[390, 844], [1280, 820], [1512, 944], [2560, 1440], [1280, 410]]) {
+    for (const [width, height] of [[1280, 820], [1512, 944], [2560, 1440]]) {
       await page.setViewportSize({ width, height });
       await afterWorkspaceResize(page);
       for (const part of [0, 0.3, 0.6, 1]) {
         await scroll(page, part);
         const at = `${width} × ${height} at ${part}`;
-        if (width >= 1200 && height >= 480) {
-          const button = what === 'an uncertain send'
-            ? card(page).getByRole('button', { name: 'Vérifier l’envoi' })
-            : card(page).getByRole('button', { name: /^(Choisis une réponse|Continuer)$/ });
-          const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
-          for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
-          expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
-            .toBeLessThan(await top(page.locator('[data-part=composer]')));
-          await expect(recall(page), at).toHaveCount(0);
-          continue;
-        }
-        await expect.poll(async () => {
-          const box = (await (await asked()).boundingBox())!;
-          const from = Math.max(box.y, await top(main(page)));
-          const foot = height > 480 ? await top(page.locator('[data-part=composer]')) : height;
-          const acts = card(page).locator('[data-part=request-acts]');
-          const to = Math.min(box.y + box.height, foot, (await acts.count()) ? await top(acts) : foot);
-          const shows = to - from >= Math.min(box.height, 40);
-          return shows !== (await recall(page).isVisible());
-        }, at).toBe(true);
-        if (!(await recall(page).isVisible())) continue;
-        /** Where the field goes with the page, its line is further down, and leaves for the one of the button on the way there. */
-        await recall(page).scrollIntoViewIfNeeded();
-        await recall(page).click();
-        await expect(await asked(), at).toBeInViewport({ ratio: 0.1 });
-        /** By the line of its button the question has the keyboard, by the one over the field the headline does. */
-        await expect(page.locator('[data-part=opening] :is(h1, h2):focus'), at).toHaveCount(1);
-        await expect(recall(page), at).toHaveCount(0);
+        const button = what === 'an uncertain send'
+          ? card(page).getByRole('button', { name: 'Vérifier l’envoi' })
+          : card(page).getByRole('button', { name: /^(Choisis une réponse|Continuer)$/ });
+        const parts = [await asked(), ...(await option(page).all()), button, composer(page)];
+        for (const el of parts) await expect(el, at).toBeInViewport({ ratio: 1 });
+        expect((await button.boundingBox())!.y + (await button.boundingBox())!.height, at)
+          .toBeLessThan(await top(page.locator('[data-part=composer]')));
       }
     }
     expect(rig.chat.decisions.calls).toEqual([]);
   });
-
-test('In a window where the field scrolls with the page, what waits comes over it without moving it', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 410 });
-  await open(page, undefined, true, true);
-  const place = async () => (await top(composer(page))) + (await main(page).evaluate((el) => el.scrollTop));
-  await expect(words(page)).toBeInViewport();
-  await expect(recall(page)).toHaveCount(0);
-  const before = await place();
-  await scroll(page, 1);
-  await expect(recall(page)).toBeVisible();
-  expect(await place()).toBe(before);
-});
 
 /**
  * The window is low enough for the question to leave by the top while its answers show. With columns it never is:

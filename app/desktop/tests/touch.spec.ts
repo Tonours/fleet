@@ -1,10 +1,11 @@
 import { expect, test, type Locator, type Page, type ViewportSize } from '@playwright/test';
-import { afternoon, beside, day, every, night } from './beside';
+import type { FullOrder } from '../src/factory';
+import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
-import { bars, enlarge, large, pocket, small, unfit } from './phone';
-import { act, agent, checking, contested, other, read, ready } from './sheet';
+import { awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
+import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker } from './sheet';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -785,28 +786,6 @@ test('sideways, a form that opens in a dialog scrolls to its end before the keyb
     .toBe(true);
 });
 
-test('sideways, what waits comes over the field without moving it, and one press leads there', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize(sideways[0]);
-  await pocket(page);
-  await bars(page);
-  await open(page, undefined, true, true);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
-  const down = () => page.getByRole('main').evaluate((el) => el.scrollTop);
-  await expect(page.locator('[data-part=ask-decision]').getByRole('radio').first()).toBeVisible();
-  await expect(recall(page)).toHaveCount(0);
-  const before = (await topOf(field)) + (await down());
-  await field.scrollIntoViewIfNeeded();
-  await expect(recall(page)).toBeVisible();
-  expect((await topOf(field)) + (await down())).toBe(before);
-
-  /** The field itself is still under the window. With the focus it would come over it, and the line with it. */
-  await recall(page).evaluate((el) => {
-    el.closest('main')!.scrollTop += el.getBoundingClientRect().bottom - innerHeight + 30;
-  });
-  await recall(page).tap();
-  await expect(page.locator('[data-part=priority] h2')).toBeInViewport();
-});
-
 for (const [who, reach] of Object.entries({
   async Fleet(page: Page) {
     const rig = await open(page, undefined, true, true);
@@ -839,36 +818,86 @@ for (const [who, reach] of Object.entries({
   });
 
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
-for (const [what, says, reach] of [
-  ['what waits for the owner', 'Huit décisions t’attendent.', async (page) => {
-    await open(page, undefined, true, true);
-    return recall(page);
-  }],
-  ['a message that waits its turn', 'Un message partira ensuite.', async (page) => {
-    await open(page, ({ needsYou }) => { needsYou.questions = { items: [], more: 0 }; }, true, true, {
-      prepare(chat) {
-        seedMessages(chat, 3);
-        Object.assign(chat.turns[2], { state: 'pending', reply: null, finished: null });
-      },
-    });
-    await field(page).fill('Puis le changelog');
-    await field(page).press('Control+Enter');
-    return page.getByRole('region', { name: 'Messages en file' }).getByRole('status');
-  }],
-] as [string, string, (page: Page) => Promise<Locator>][])
-  test(`sideways, ${what} is read over the keyboard, not drawn`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize(sideways[0]);
-    await pocket(page);
-    await bars(page);
-    const line = await reach(page);
-    await field(page).tap();
-    await expect.poll(() => clear(line)).toBe(true);
-    await type(page, sideways);
-    await expect.poll(() => clear(line)).toBe(false);
-    await expect(line).toHaveText(says);
-    await page.setViewportSize(sideways[0]);
-    await expect.poll(() => clear(line)).toBe(true);
+test('a large message stays open when its menu rises over it', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await field(page).fill('Un\nDeux\nTrois');
+  await page.getByRole('button', { name: 'Agrandir le champ' }).tap();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: /^Joindre un fichier,/ }).tap();
+  await expect(page.getByRole('menu')).toBeInViewport();
+  await expect(page.locator('.composer-box[data-larger]')).toBeVisible();
+});
+
+test('the grip of a large message over the day keeps the keyboard until a second pull down', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await today(page).tap();
+  const text = field(page);
+  const words = 'La ligne\n'.repeat(40) + 'La fin';
+  await text.fill(words);
+  const grip = page.locator('[data-part=grip]').filter({ visible: true });
+  const button = page.getByRole('button', { name: 'Agrandir le champ' });
+  await expect.poll(() => button.evaluate((el: HTMLButtonElement) => [el.offsetWidth, el.offsetHeight])).toEqual([44, 44]);
+  const hand = await finger(page);
+  const pull = async (by: number, cancelled = false) => {
+    await expect(grip).toBeInViewport();
+    const { x, y, width, height } = (await grip.boundingBox())!;
+    await hand.down({ x: x + width / 2, y: y + height / 2 });
+    await hand.by(by, 4);
+    await (cancelled ? hand.lost() : hand.up());
+  };
+  const day = page.locator('#day-pane');
+  const height = await day.evaluate((el) => el.clientHeight);
+  await pull(-60, true);
+  await expect(button).toBeVisible();
+  await pull(-60);
+  await expect.poll(() => lines(text)).toBeGreaterThan(15);
+  await expect.poll(() => day.evaluate((el) => el.clientHeight)).toBe(height);
+  await expect(text).toBeFocused();
+  await page.setViewportSize({ width: 360, height: 500 });
+  await expect.poll(() => lines(text)).toBeGreaterThan(8);
+  await expect.poll(() => text.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await pull(60);
+  await expect(button).toBeVisible();
+  await expect(text).toBeFocused();
+  await pull(60);
+  await expect(text).not.toBeFocused();
+  await page.setViewportSize(small.viewport);
+  await pull(-60);
+  await expect(text).not.toBeFocused();
+  await goBack(page);
+  await expect(button).toBeVisible();
+  await pull(-60);
+  await expect(button).toBeHidden();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(grip).toBeHidden();
+  await expect(page.locator('[data-larger]')).toHaveCount(0);
+  await expect(button).toBeHidden();
+  await expect(text).toHaveValue(words);
+});
+
+test('sideways, a message that waits its turn is read over the keyboard, not drawn', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(sideways[0]);
+  await pocket(page);
+  await bars(page);
+  await open(page, ({ needsYou }) => { needsYou.questions = { items: [], more: 0 }; }, true, true, {
+    prepare(chat) {
+      seedMessages(chat, 3);
+      Object.assign(chat.turns[2], { state: 'pending', reply: null, finished: null });
+    },
   });
+  await field(page).fill('Puis le changelog');
+  await field(page).press('Control+Enter');
+  const line = page.getByRole('region', { name: 'Messages en file' }).getByRole('status');
+  await field(page).tap();
+  await expect.poll(() => clear(line)).toBe(true);
+  await type(page, sideways);
+  await expect.poll(() => clear(line)).toBe(false);
+  await expect(line).toHaveText('Un message partira ensuite.');
+  await page.setViewportSize(sideways[0]);
+  await expect.poll(() => clear(line)).toBe(true);
+});
 
 for (const [what, acts] of Object.entries({
   'a free answer': (page: Page) => [
@@ -915,6 +944,115 @@ test('under the day, the message leaves its room to an answer, is still read, an
   await message.focus();
   await expect.poll(() => clear(message)).toBe(true);
 });
+
+/** A work begins to wait while its owner reads another page: `goes` takes them there first. */
+async function called(page: Page, goes?: (page: Page) => Promise<unknown>, other: Partial<FullOrder> = {}) {
+  const at = Date.parse('2026-12-16T07:45:00Z');
+  const orders = [
+    order('dark', 'building', at, { ...other, title: 'Thème sombre', project: 'portail', threadId: worker.id }),
+    order('csv', 'reviewing', at, { title: 'Exporter les factures en CSV', project: 'portail', who: 'fleet', action: 'review.logic: round 1 runs' }),
+  ];
+  const rig = await day(page, {
+    subjects: [{ ...search }, worker],
+    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders }),
+  });
+  await goes?.(page);
+  rig.chat.factory.orders = orders.map((one) => (one.id === 'csv' ? { ...one, phase: 'ready', who: 'owner', action: 'merge https://github.com/atelier/portail/pull/97 on GitHub' } : one));
+  await poll(page);
+  await expect(call(page)).toHaveCount(1);
+  return rig;
+}
+const toAgent = async (page: Page) => {
+  await every(page);
+  await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
+  await expect(beside(page).locator('[data-part=head] h2')).toBeVisible();
+};
+const toSheet = async (page: Page) => {
+  await visit(page, 'Usine');
+  await lineOf(page, 'dark').tap();
+  await sheet(page).waitFor();
+};
+/** Where the card stands on each page, upright and sideways: there a foot scrolls away with its page, unless it has a column of its own. */
+const places: [string, string, string, ((page: Page) => Promise<unknown>)?][] = [
+  ['Fleet', 'main .foot', '.call-row'],
+  ['an agent', '[data-part=subject] .foot', '.call-row', toAgent],
+  ['Usine', '.call-row', '.call-row', (page) => visit(page, 'Usine')],
+  ['a machine', 'main .foot', 'main .foot', (page) => machine(page, 'atelier')],
+  ['the sheet of an order', '.order-foot', '.order-foot', toSheet],
+];
+
+for (const [held, viewport] of [['upright', small.viewport], ['upright, a larger one,', larger[0]], ['sideways', sideways[0]]] as const)
+  for (const [where, seat, low, goes] of places)
+    test(`On a phone held ${held} a work that calls while one reads ${where} is a row to press, with no key on it`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await pocket(page);
+      await bars(page);
+      await called(page, goes);
+      const card = page.locator(held === 'sideways' ? low : seat).locator(call(page));
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect(card).toHaveText('Exporter les factures en CSV Il ne manque que ta fusion.', { useInnerText: true });
+      /** It has a room of its own, never the one of what is read. */
+      await expect(card).not.toHaveAttribute('data-free');
+      for (const text of [1, 1.5, 2]) {
+        if (text > 1) await enlarge(page, text / (text === 2 ? 1.5 : 1));
+        /** With a larger text the talk beside a machine is lower there than one message: no ring is whole in it. */
+        if (text > 1 && held === 'sideways' && where === 'a machine') expect.soft(await unfit(page), `${where}, ${text * 100} %`).toEqual([]);
+        else await fits(page, `${where}, ${text * 100} %`);
+        await expect(card).toBeInViewport({ ratio: 1 });
+      }
+      await expect(async () => {
+        await card.locator('[data-part=call-open]').tap({ timeout: 500 });
+        await expect(page.getByRole('article', { name: 'Exporter les factures en CSV' })).toBeVisible({ timeout: 500 });
+      }).toPass();
+      await expect(call(page)).toHaveCount(0);
+    });
+
+for (const [width, height] of [[390, 844], [360, 640], [844, 390], [667, 375]])
+  test(`On a sheet the card stands over the one act of the order, and their foot takes half of a phone at most, ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await pocket(page);
+    await bars(page);
+    const { reviews, pr, evidence, tally, remarks } = ready();
+    await called(page, toSheet, { phase: 'ready', who: 'owner', action: `merge ${pr!.url} on GitHub`, reviews, pr, evidence, tally, remarks });
+    const foot = sheet(page).locator('.order-foot');
+    await expect(foot.locator(call(page))).toBeInViewport({ ratio: 1 });
+    await expect(foot.locator('[data-part=does]')).toBeInViewport({ ratio: 1 });
+    await fits(page, `${width} × ${height}`);
+    const [box, card, does] = await Promise.all([foot, call(page), foot.locator('[data-part=act]')].map(async (one) => (await one.boundingBox())!));
+    expect(card.y + card.height).toBeLessThanOrEqual(does.y);
+    expect(box.height).toBeLessThanOrEqual(height / 2);
+  });
+
+for (const [held, phone] of Object.entries({ upright, 'upright, a larger one,': larger, sideways }))
+  for (const [who, box, goes] of [['Fleet', '[data-part=composer]'], ['an agent', '[data-part=subject] .foot', toAgent], ['the agent of an order', '.order-foot', toSheet]] as const)
+    test(`The card leaves as the keyboard of a phone held ${held} opens for a message to ${who}, comes back as it goes, and moves no field`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(phone[0]);
+      await pocket(page);
+      await bars(page);
+      await called(page, goes);
+      const field = page.locator(box).getByRole('textbox');
+      await field.tap();
+      await expect(field).toBeFocused();
+      const rest = await restOf(field);
+      /** Each size of the window, and whether the card is there in the frame that draws it. */
+      await page.evaluate(() => {
+        const frames: [number, boolean][] = [];
+        Object.assign(window, { frames });
+        addEventListener('resize', () => requestAnimationFrame(() => frames.push([innerHeight, !!document.querySelector('[data-part=call]')])));
+      });
+      await type(page, phone);
+      await page.keyboard.insertText('Un mot');
+      await expect(call(page)).toHaveCount(0);
+      await expect.poll(() => clear(field)).toBe(true);
+      await bars(page);
+      await page.setViewportSize(phone[0]);
+      await expect(call(page)).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => (window as unknown as { frames: unknown[] }).frames)).toEqual([[phone[1].height, false], [phone[0].height, true]]);
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('Un mot');
+      await expect.poll(() => clear(field)).toBe(true);
+      if (held !== 'sideways') expect(await restOf(field)).toBe(rest);
+    });
 
 test('on a phone that draws late, a field shows over the keyboard before its first letter', { tag: '@flow' }, async ({ page }) => {
   /** React asks for its next drawing through a message to itself. */

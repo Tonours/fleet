@@ -57,6 +57,30 @@ function twinOf(field: HTMLTextAreaElement, text: string) {
   return twin.firstChild!;
 }
 
+/** Where the line of the caret stands in its field, from its top edge. */
+export function lineOf(field: HTMLTextAreaElement) {
+  const { value, selectionEnd: at, scrollTop } = field;
+  /** A mark without width, which breaks no word, tells it after the last letter too. */
+  const words = twinOf(field, value.slice(0, at) + '\u2060' + value.slice(at));
+  const range = document.createRange();
+  range.setStart(words, at);
+  range.setEnd(words, at + 1);
+  const { top, height } = range.getBoundingClientRect();
+  const half = parseFloat(getComputedStyle(field).lineHeight) / 2;
+  const middle = top + height / 2 - scrollTop;
+  return { top: middle - half, bottom: middle + half };
+}
+
+/** Brings the line of the caret into what shows of its field, with the next one, as the browser does for a key. There already, it stays. */
+export function showLine(field: HTMLTextAreaElement) {
+  const { top, bottom } = lineOf(field);
+  const [over, under] = ['paddingTop', 'paddingBottom'].map((edge) => parseFloat(getComputedStyle(field)[edge as 'paddingTop']));
+  const { scrollTop: from, clientHeight: high } = field;
+  /** Two lines leave no room for another one. */
+  const near = Math.max(0, Math.min(bottom - top, high - over - under - 2 * (bottom - top)));
+  field.scrollTop = Math.min(from + top - over - near, Math.max(from, from + bottom + under + near - high));
+}
+
 /** Past so much of it, what is too long is one block: a browser would draw thousands of lines each time. */
 const most = { characters: 4000, lines: 60 };
 

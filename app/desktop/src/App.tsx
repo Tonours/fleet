@@ -361,6 +361,7 @@ export default function App({ forgotten }: {
           </main>
         </div>
       </Split>
+      <div id="calls" />
     </PollClock>
   );
 }

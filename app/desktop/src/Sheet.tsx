@@ -342,18 +342,20 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     open(to);
     tell(false);
   };
-  const covered = useRef(whole);
+  const layout = useRef({ whole, sided });
   useLayoutEffect(() => {
-    if (covered.current === whole) return;
-    covered.current = whole;
-    if (!whole) still.toTop(sided ? box.current!.scrollTop : left.current);
-  }, [whole]);
+    const was = layout.current;
+    layout.current = { whole, sided };
+    if (!was.whole) return;
+    if (!whole || (!was.sided && sided)) still.toTop(was.sided ? box.current!.scrollTop : left.current);
+    else if (was.sided && !sided) still.toEnd();
+  }, [whole, sided]);
   /** The field can leave with the talk: who wrote in it goes on from the title. */
   const close = () => {
     flushSync(() => talking(false));
     if (adrift()) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && whole, close);
+  useBack(shown && whole, close, 'sheet');
   const chief = talk && ((words?: Partial<ChatReference>) => {
     const one = parts.find(({ id }) => id === contents.current!.at);
     const step = one ? `, ${one.name}` : '';
@@ -448,13 +450,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               <Checks step={checks} order={order} caution={cautionOf(order)} />
               <Reviews step={review} order={order} full={full} />
             </div>
-            <Course flow={flow} order={order} full={full} now={now} started={started} />
+            <Course flow={flow} order={order} started={started} />
           </div>
         </div>
         <Margin
           scope={scope}
           title={title}
           order={order}
+          full={full}
           state={state}
           member={member}
           by={by}
@@ -471,7 +474,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={pinned.who}
           foot={pinned.foot}
-          toEnd={() => !sided && still.toEnd()}
+          hold={(comes, keep) => !sided && still.hold(comes, keep)}
+          toEnd={(asks) => !sided && still.toEnd(asks)}
+          lead={(row) => !sided && still.lead(row)}
         >
           <Act
             order={order}

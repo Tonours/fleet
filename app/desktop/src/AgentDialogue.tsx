@@ -8,7 +8,7 @@ import { Button, firstClick, type Wait } from '#components/ui/button';
 import { MessageKeys, underThumb } from '#components/ui/kbd';
 import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
-import { unsent } from './board';
+import { dateLabel, unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished } from './correction';
 import { hears, type Scope } from './desktop';
@@ -17,6 +17,7 @@ import {
   type AgentMessage, type AgentLine, type AgentTarget,
 } from './dialogue';
 import { draftAt } from './draft';
+import { useLarger } from './Larger';
 import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
 import { until } from './waiting-line';
@@ -52,6 +53,15 @@ function waiting(key: string): Writing {
 
 /** The words that would show in it, or that wait under a proposal without a word. */
 export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
+
+/** Until its receipt, the message on its way stays on disk. Only what follows it belongs to the field. */
+export function hasAgentDraft(scope: Scope, target: AgentTarget) {
+  const key = threadKey(scope, target);
+  const ahead = draftAt<string>(key + ':next:draft').get();
+  if (typeof ahead === 'string' && ahead.trim()) return true;
+  const writing = waiting(key);
+  return !(pendingOperation(key + ':pending') && letterOf(writing)) && !!inField(uncovered(writing)).trim();
+}
 
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
@@ -297,12 +307,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     }
   }
   useLayoutEffect(() => {
-    if (!ahead || busy || pending) return;
+    /** Another view of this agent can be sending even while this one is at rest. */
+    if (!ahead || busy || pending || pendingOperation(receipt)) return;
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
     const kept = waiting(key);
     write(typed(kept, goingOn(inField(kept), ahead)));
-  }, [ahead, busy, pending]);
+  }, [ahead, busy, pending, shown]);
   /** A message to verify is sent again as it was: a reference waits for its receipt. What is typed ahead goes under it. */
   useLayoutEffect(() => {
     if (!reference || !target || pending || ahead) return;
@@ -432,6 +443,9 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     matched,
     /** There is more before what is read. */
     earlier: more || (extended && earlier),
+    /** Before the first of these hours words are missing that can be read, and before the other one words that are lost. */
+    gap: more || (extended && earlier) ? Math.max((more && messages[0]?.sent) || -Infinity, (extended && earlier && stream[0]?.at) || -Infinity) : undefined,
+    lost: extended && partial && !earlier ? (stream.find(({ source }) => source !== 'task')?.at ?? Infinity) : undefined,
     /** The work itself goes further back. */
     more: extended && earlier,
     loading,
@@ -580,6 +594,10 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
   const still = (!!pending && !leaves) || closed || !offered;
   const off = locked || !!pending || !ready || unsaved;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
+  const larger = useLarger(field, written, () => {
+    const last = proposals.length ? undefined : dialogue.entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
+    return last && { who: name, when: dateLabel(last.time, dialogue.scope.board.at), body: last.body };
+  }, leaves);
   const about = useId();
   useItsEnd(field, proposals.at(-1));
   return (
@@ -588,7 +606,8 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
         {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
-      <div className="composer-box relative">
+      <div className="composer-box relative" {...larger.box}>
+        {larger.top}
         <About
           id={about}
           proposals={proposals}
@@ -622,6 +641,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           onChange={(e) => edit(e.target.value)}
         />
         <div>
+          {larger.act}
           <MessageKeys text={written} stays={completion.takes || (off && !!written.trim())} />
           <Button
             variant={ready && !pending ? 'default' : 'outline'}
@@ -630,7 +650,11 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
             aria-label={'Envoyer à ' + name}
             title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
             disabled={off}
-            onClick={firstClick(() => void send(false))}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={firstClick((e) => {
+              if (!e.detail) field.current?.focus({ preventScroll: true });
+              void send(false);
+            })}
           >
             <ArrowUp aria-hidden className="size-4" />
           </Button>

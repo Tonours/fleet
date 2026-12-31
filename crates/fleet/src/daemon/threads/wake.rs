@@ -1,5 +1,5 @@
 use super::*;
-use crate::daemon::orders::drive;
+use crate::daemon::orders::{drive, pending};
 
 impl Threads {
     pub(super) fn wake_log(&self, id: &str, line: &str) {
@@ -133,6 +133,18 @@ impl Threads {
                 let facts = self.storage.order_facts(order)?;
                 if open.is_none_or(|open| open.id != order)
                     || !drive::still_due(&facts, at.parse().unwrap_or(0))
+                {
+                    self.storage.drop_wake(&wake.key)?;
+                    continue;
+                }
+            }
+            // Nor is a submission that was given back, once another one followed it.
+            if let Some((_, order)) = wake.key.split_once(":order-submit:")
+                && let Some((order, _)) = order.rsplit_once(':')
+            {
+                let open = self.storage.open_order_of(id)?;
+                if open.is_none_or(|open| open.id != order)
+                    || !pending::given_back(&self.storage.order_facts(order)?)
                 {
                     self.storage.drop_wake(&wake.key)?;
                     continue;

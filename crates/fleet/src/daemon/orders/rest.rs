@@ -1,0 +1,301 @@
+//! The PR of an order through GitHub's REST API, while its GraphQL one is over its
+//! limit. Each answer is put in the shape of the GraphQL one, so that the same rules
+//! read both. What REST leaves out is an error: nothing is taken as read.
+
+use super::Orders;
+use super::look::{MORE_PAGES, PAGE, Unread};
+use crate::daemon::gh;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+/// The app of GitHub Actions, whose checks each belong to the run of a workflow.
+const ACTIONS: &str = "github-actions";
+/// The events whose runs GraphQL counts among the checks of a commit. REST lists the
+/// others too, such as a workflow that answers a comment: one of these must not pass
+/// for a check of the same name.
+const COUNTED: [&str; 5] = [
+    "merge_group",
+    "pull_request",
+    "pull_request_review",
+    "pull_request_target",
+    "push",
+];
+
+/// The run of a workflow behind each suite of a commit.
+type Turns = HashMap<i64, Value>;
+
+pub(super) struct Rest<'a> {
+    orders: &'a Orders,
+    gh: &'a str,
+    /// As GitHub names it now: it filters by the owner's name, and says nothing of
+    /// an old one.
+    slug: String,
+    owner: String,
+    pub main: String,
+    /// Whether GraphQL would show the classic protection of a branch.
+    admin: bool,
+}
+
+fn lacks(what: &str) -> Unread {
+    Unread::later(format!("GitHub's REST API gave no {what}"))
+}
+
+fn encoded(part: &str) -> String {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~".contains(byte);
+    let one = |byte: u8| match byte {
+        byte if plain(&byte) => char::from(byte).to_string(),
+        byte => format!("%{byte:02X}"),
+    };
+    part.bytes().map(one).collect()
+}
+
+/// A word as GraphQL writes it, null when there is none.
+fn upper(word: &Value) -> Value {
+    json!(word.as_str().map(str::to_uppercase))
+}
+
+/// A page that is full can have a next one, which is not asked for.
+fn one_page(nodes: Vec<Value>) -> Value {
+    let total = nodes.len() + usize::from(nodes.len() as u64 >= PAGE);
+    json!({ "totalCount": total, "nodes": nodes })
+}
+
+/// A PR of `branch`, without its base and its checks. A filter that GitHub did not
+/// apply lists the ones of other branches.
+fn pr(told: &Value, branch: &str) -> Option<Value> {
+    let (head, base) = (&told["head"], &told["base"]);
+    if head["ref"] != branch {
+        return None;
+    }
+    let state = match told["state"].as_str()? {
+        _ if told.get("merged_at")?.is_string() => "MERGED",
+        "open" => "OPEN",
+        "closed" => "CLOSED",
+        _ => return None,
+    };
+    Some(json!({
+        "number": told["number"].as_i64()?,
+        "url": told["html_url"].as_str()?,
+        "state": state,
+        "isDraft": told["draft"].as_bool()?,
+        // The repository of a fork can be gone.
+        "isCrossRepository": head["repo"]["id"].as_i64() != Some(base["repo"]["id"].as_i64()?),
+        "createdAt": told["created_at"].as_str()?,
+        "headRefName": branch,
+        "headRefOid": head["sha"].as_str()?,
+        "baseRefName": base["ref"].as_str()?,
+        "mergeCommit": { "oid": told["merge_commit_sha"] },
+    }))
+}
+
+fn rule(told: &Value) -> Option<Value> {
+    let kind = told["type"].as_str()?;
+    if kind != "required_status_checks" {
+        return Some(json!({ "type": kind, "parameters": {} }));
+    }
+    let asked = told["parameters"]["required_status_checks"].as_array()?;
+    let checks = asked.iter().map(|check| {
+        let name = check["context"].as_str()?;
+        Some(json!({ "context": name, "integrationId": check["integration_id"] }))
+    });
+    let checks: Vec<Value> = checks.collect::<Option<_>>()?;
+    Some(json!({ "type": kind, "parameters": { "requiredStatusChecks": checks } }))
+}
+
+/// What the classic protection of a branch asks for: the rule itself for an
+/// administrator, and the names alone for anyone else, as GraphQL shows them.
+fn protection(told: &Value, admin: bool) -> Option<(Value, Value)> {
+    if !told["enabled"].as_bool()? {
+        return Some((Value::Null, Value::Null));
+    }
+    let asked = &told["required_status_checks"];
+    let names = asked["contexts"].as_array()?;
+    if !admin {
+        let rule = json!({ "requiredStatusCheckContexts": names });
+        return Some((Value::Null, rule));
+    }
+    let checks = asked["checks"].as_array()?;
+    let known = |name: &Value| checks.iter().any(|check| check["context"] == *name);
+    if !names.iter().all(known) {
+        return None;
+    }
+    let checks = checks.iter().map(|check| {
+        let app = json!({ "databaseId": check["app_id"] });
+        json!({ "context": check["context"], "app": app })
+    });
+    let checks: Vec<Value> = checks.collect();
+    Some((json!({ "requiredStatusChecks": checks }), Value::Null))
+}
+
+fn turn(told: &Value) -> Option<(i64, Value)> {
+    let name = told["name"].as_str().or(told["path"].as_str())?;
+    let turn = json!({
+        "runNumber": told["run_number"].as_i64()?,
+        "event": told["event"].as_str()?,
+        "workflow": { "databaseId": told["workflow_id"].as_i64()?, "name": name },
+    });
+    Some((told["check_suite_id"].as_i64()?, turn))
+}
+
+/// The run of a workflow that a suite is of, none for the suite of another app.
+fn turn_of<'a>(turns: &'a Turns, suite: i64, app: &Value) -> Option<Option<&'a Value>> {
+    let turn = turns.get(&suite);
+    (turn.is_some() || app["slug"] != ACTIONS).then_some(turn)
+}
+
+/// A check run, or nothing when GraphQL would leave it out.
+fn run(told: &Value, turns: &Turns) -> Option<Option<Value>> {
+    let (suite, app) = (told["check_suite"]["id"].as_i64()?, &told["app"]);
+    let event = turn_of(turns, suite, app)?.and_then(|turn| turn["event"].as_str());
+    if event.is_some_and(|event| !COUNTED.contains(&event)) {
+        return Some(None);
+    }
+    Some(Some(json!({
+        "name": told["name"].as_str()?,
+        "status": upper(&told["status"]),
+        "conclusion": upper(told.get("conclusion")?),
+        "checkSuite": { "databaseId": suite, "app": { "databaseId": app["id"].as_i64()? } },
+    })))
+}
+
+fn suite(told: &Value, turns: &Turns) -> Option<Value> {
+    let (id, app) = (told["id"].as_i64()?, &told["app"]);
+    Some(json!({
+        "databaseId": id,
+        "status": told["status"].as_str()?.to_uppercase(),
+        "conclusion": upper(told.get("conclusion")?),
+        "app": { "databaseId": app["id"].as_i64()? },
+        "workflowRun": turn_of(turns, id, app)?,
+    }))
+}
+
+impl<'a> Rest<'a> {
+    pub async fn open(orders: &'a Orders, gh: &'a str, slug: &str) -> Result<Self, Unread> {
+        let mut rest = Self {
+            orders,
+            gh,
+            slug: slug.into(),
+            owner: String::new(),
+            main: String::new(),
+            admin: false,
+        };
+        let repo = rest.get("").await?;
+        let word = |value: &Value| value.as_str().map(str::to_string);
+        let named = word(&repo["full_name"]).zip(word(&repo["owner"]["login"]));
+        let named = named.zip(word(&repo["default_branch"]));
+        let ((slug, owner), main) = named.ok_or_else(|| lacks("name of the repository"))?;
+        // Without a word on it, a rule could be missed.
+        let admin = repo["permissions"]["admin"].as_bool();
+        rest.admin = admin.ok_or_else(|| lacks("rights on the repository"))?;
+        (rest.slug, rest.owner, rest.main) = (slug, owner, main);
+        Ok(rest)
+    }
+
+    /// What REST does not answer, GraphQL can once its limit ends. A login that
+    /// GitHub refuses stays refused.
+    async fn get(&self, place: &str) -> Result<Value, Unread> {
+        let path = format!("repos/{}{place}", self.slug);
+        let read = self.orders.api(self.gh, vec![path]).await;
+        read.map_err(|error| match error.wait {
+            None if !gh::signed_out(&error.why) => Unread::later(error.why),
+            _ => error,
+        })
+    }
+
+    /// Every entry of a list that says how many it has.
+    async fn all(&self, place: &str, key: &str) -> Result<Vec<Value>, Unread> {
+        let (mut found, mut known, mut total) = (Vec::new(), HashSet::new(), 0);
+        for page in 1..=MORE_PAGES + 1 {
+            let place = format!("{place}per_page={PAGE}&page={page}");
+            let answer = self.get(&place).await?;
+            let told = answer["total_count"].as_u64().zip(answer[key].as_array());
+            let (count, nodes) = told.ok_or_else(|| lacks(key))?;
+            total = count;
+            // A list that grows meanwhile shows an entry again on the next page.
+            let new = |node: &&Value| node["id"].as_i64().is_none_or(|id| known.insert(id));
+            found.extend(nodes.iter().filter(new).cloned());
+            if nodes.is_empty() || found.len() as u64 >= total {
+                break;
+            }
+        }
+        if found.len() as u64 != total {
+            let read = format!("full list of {key}: {} of {total}", found.len());
+            return Err(lacks(&read));
+        }
+        Ok(found)
+    }
+
+    /// The PRs of a branch, the newest first, without their bases and their checks.
+    pub async fn prs(&self, branch: &str) -> Result<Value, Unread> {
+        let head = encoded(&format!("{}:{branch}", self.owner));
+        let place =
+            format!("/pulls?state=all&sort=created&direction=desc&per_page={PAGE}&head={head}");
+        let answer = self.get(&place).await?;
+        let told = answer.as_array().into_iter().flatten();
+        let prs: Option<Vec<Value>> = told.map(|told| pr(told, branch)).collect();
+        let prs = prs.filter(|_| answer.is_array());
+        Ok(one_page(prs.ok_or_else(|| lacks("list of PRs"))?))
+    }
+
+    /// A branch that PRs go to, and what it asks of them. Null once it is gone.
+    pub async fn base(&self, branch: &str) -> Result<Value, Unread> {
+        let name = encoded(branch);
+        let told = match self.get(&format!("/branches/{name}")).await {
+            Err(error) if error.why.contains("(HTTP 404)") => return Ok(Value::Null),
+            told => told?,
+        };
+        let tip = told["commit"]["sha"].as_str();
+        // GitHub answers with the new branch for one that was renamed.
+        let tip = tip.filter(|_| told["name"] == branch);
+        let tip = tip.ok_or_else(|| lacks("base branch"))?;
+        let guarded = protection(&told["protection"], self.admin);
+        let (rule, names) = guarded.ok_or_else(|| lacks("protection of the base"))?;
+        let place = format!("/rules/branches/{name}?per_page={PAGE}");
+        let answer = self.get(&place).await?;
+        let rules: Option<Vec<Value>> = answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(self::rule)
+            .collect();
+        let rules = rules.filter(|_| answer.is_array());
+        Ok(json!({
+            "name": branch,
+            "target": { "oid": tip },
+            "rules": one_page(rules.ok_or_else(|| lacks("rules of the base"))?),
+            "branchProtectionRule": rule,
+            "refUpdateRule": names,
+        }))
+    }
+
+    /// A commit with every check that reported on it, and the workflows that ran.
+    pub async fn commit(&self, head: &str) -> Result<(Value, Turns), Unread> {
+        let place = format!("/commits/{head}/check-runs?filter=latest&");
+        let runs = self.all(&place, "check_runs").await?;
+        let place = format!("/commits/{head}/status?");
+        let statuses = self.all(&place, "statuses").await?;
+        let place = format!("/actions/runs?head_sha={head}&");
+        let turns = self.all(&place, "workflow_runs").await?;
+        let turns: Option<Turns> = turns.iter().map(turn).collect();
+        let turns = turns.ok_or_else(|| lacks("event of a workflow run"))?;
+        let runs: Option<Vec<Option<Value>>> = runs.iter().map(|told| run(told, &turns)).collect();
+        let runs = runs.ok_or_else(|| lacks("workflow run of a check"))?;
+        let mut nodes: Vec<Value> = runs.into_iter().flatten().collect();
+        for told in &statuses {
+            let named = told["context"].as_str().zip(told["state"].as_str());
+            let (name, state) = named.ok_or_else(|| lacks("state of a check"))?;
+            nodes.push(json!({ "context": name, "state": state.to_uppercase() }));
+        }
+        let contexts = json!({ "totalCount": nodes.len(), "nodes": nodes });
+        let rollup = json!({ "contexts": contexts });
+        Ok((json!({ "oid": head, "statusCheckRollup": rollup }), turns))
+    }
+
+    /// The suites of a commit, asked only when its base requires no check.
+    pub async fn suites(&self, head: &str, turns: &Turns) -> Result<Vec<Value>, Unread> {
+        let place = format!("/commits/{head}/check-suites?");
+        let suites = self.all(&place, "check_suites").await?;
+        let suites: Option<Vec<Value>> = suites.iter().map(|told| suite(told, turns)).collect();
+        suites.ok_or_else(|| lacks("workflow run of a suite"))
+    }
+}

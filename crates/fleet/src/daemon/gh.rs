@@ -71,20 +71,86 @@ pub fn unreachable(error: &str) -> bool {
         && (error.contains("error connecting to ") || error.contains("dial tcp"))
 }
 
+/// A limit that GitHub put on the calls of this account.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Limit {
+    /// When it ends, in milliseconds, if GitHub said it.
+    pub back: Option<i64>,
+    /// Whether GitHub asks for no call at all until then.
+    pub secondary: bool,
+}
+
+impl Limit {
+    /// When one of two APIs can answer again: the first one back, unless GitHub
+    /// asked for no call at all.
+    pub fn or(self, other: Self) -> Self {
+        let secondary = self.secondary || other.secondary;
+        let known = self.back.into_iter().chain(other.back);
+        Self {
+            back: if secondary { known.max() } else { known.min() },
+            secondary,
+        }
+    }
+}
+
+/// Whether an error is a limit, and then whether it is a secondary one.
+fn limited(error: &str) -> Option<bool> {
+    let lower = error.to_lowercase();
+    let secondary = lower.contains("secondary rate limit");
+    (secondary || lower.contains("api rate limit")).then_some(secondary)
+}
+
+/// The limit behind the error of `gh api -i`, with the headers it printed.
+pub fn limit(error: &str, headers: &str) -> Option<Limit> {
+    let secondary = limited(error)?;
+    let number = |name: &str| {
+        headers.lines().find_map(|line| {
+            let (known, value) = line.split_once(':')?;
+            let same = known.trim().eq_ignore_ascii_case(name);
+            value.trim().parse::<i64>().ok().filter(|_| same)
+        })
+    };
+    let after = number("retry-after")
+        .map(|seconds| now_ms().saturating_add(seconds.max(0).saturating_mul(1000)));
+    let used_up = number("x-ratelimit-remaining") == Some(0);
+    let reset = number("x-ratelimit-reset").filter(|_| used_up || !secondary);
+    let reset = reset.map(|at| at.saturating_mul(1000).saturating_add(RESET_MARGIN_MS));
+    Some(Limit {
+        back: after.or(reset),
+        secondary,
+    })
+}
+
+/// The headers and the body that `gh api -i` printed.
+pub fn headed(printed: &str) -> (&str, &str) {
+    if !printed.starts_with("HTTP/") {
+        return ("", printed);
+    }
+    let ends = ["\r\n\r\n", "\n\n"].map(|end| Some((printed.find(end)?, end.len())));
+    let first = ends.into_iter().flatten().min();
+    first.map_or((printed, ""), |(at, end)| {
+        (&printed[..at], &printed[at + end..])
+    })
+}
+
+/// Whether GitHub refused the login itself.
+pub fn signed_out(error: &str) -> bool {
+    let said = error.split_once('\n').map_or(error, |(_, said)| said);
+    said.contains("HTTP 401") || said.contains("gh auth login")
+}
+
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
-    if let Err(error) = &read {
-        let lower = error.to_lowercase();
-        let secondary = lower.contains("secondary rate limit");
-        if secondary || lower.contains("api rate limit") {
-            let tripped = !paused();
-            let until = pause_end(secondary);
-            PAUSED_UNTIL.set(until);
-            if tripped {
-                log(&format!(
-                    "gh: GitHub API rate limit reached; background reads pause until {}",
-                    iso_string(until)
-                ));
-            }
+    if let Err(error) = &read
+        && let Some(secondary) = limited(error)
+    {
+        let tripped = !paused();
+        let until = pause_end(secondary);
+        PAUSED_UNTIL.set(until);
+        if tripped {
+            log(&format!(
+                "gh: GitHub API rate limit reached; background reads pause until {}",
+                iso_string(until)
+            ));
         }
     }
     read
@@ -92,7 +158,54 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{in_orgs, transient, unreachable};
+    use super::{Limit, headed, in_orgs, limit, signed_out, transient, unreachable};
+
+    #[test]
+    fn a_limit_ends_when_the_headers_of_github_say() {
+        let hourly =
+            "gh failed: Command failed: gh api x\ngh: API rate limit exceeded for user ID 1.";
+        let printed = "HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: 1798734243\r\n\r\n{\"a\":\n\n1}";
+        let (headers, body) = headed(printed);
+        assert_eq!(body, "{\"a\":\n\n1}");
+        let told = limit(hourly, headers).expect("a limit");
+        assert_eq!(told.back, Some(1_798_734_248_000));
+        assert!(!told.secondary);
+        // Under a secondary limit, the hourly budget says nothing of its end.
+        let secondary = "gh failed: x\ngh: You have exceeded a secondary rate limit";
+        let left = "X-Ratelimit-Remaining: 12\nX-Ratelimit-Reset: 1798734243";
+        let told = limit(secondary, left).expect("a limit");
+        assert_eq!((told.back, told.secondary), (None, true));
+        let before = crate::time::now_ms();
+        let told = limit(secondary, "retry-after: 60").expect("a limit");
+        assert!(told.back.expect("a time") >= before + 60_000);
+        assert_eq!(
+            limit("gh failed: x\ngh: Bad credentials (HTTP 401)", headers),
+            None
+        );
+        assert_eq!(headed("{}"), ("", "{}"));
+    }
+
+    #[test]
+    fn the_first_api_back_is_asked_unless_github_wants_no_call() {
+        let of = |back, secondary| Limit { back, secondary };
+        assert_eq!(
+            of(Some(5), false).or(of(Some(9), false)),
+            of(Some(5), false)
+        );
+        assert_eq!(of(Some(5), false).or(of(Some(9), true)), of(Some(9), true));
+        assert_eq!(of(Some(5), false).or(Limit::default()), of(Some(5), false));
+    }
+
+    #[test]
+    fn a_refused_login_is_read_from_what_gh_says() {
+        assert!(signed_out("gh failed: x\ngh: Bad credentials (HTTP 401)"));
+        assert!(signed_out(
+            "gh failed: x\nTo get started, run:  gh auth login"
+        ));
+        assert!(!signed_out(
+            "gh failed: gh api HTTP 401\ngh: Not Found (HTTP 404)"
+        ));
+    }
 
     #[test]
     fn only_github_out_of_reach_is_an_outage() {

@@ -5,7 +5,7 @@ use super::drive::{lost, stalled, suspended};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, Turn, attack_tests, turn};
 use super::workflow::step_of;
-use super::{Evidence, WAY_OUT, last, plan_digest};
+use super::{Evidence, WAY_OUT, last, pending, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
 use serde::Serialize;
 use serde_json::Value;
@@ -19,6 +19,7 @@ pub const CHECKS: &str = "checks.required";
 pub const BASE: &str = "base.current";
 /// Only an order that touches one has it, whatever its recipe.
 pub const RESERVED: &str = "paths.reserved";
+const NO_PR: &str = "the branch has no PR";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -184,8 +185,9 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
 }
 
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.
-fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<String>) {
-    let of_now = |fact: &&OrderFact| fact.body["change"] == pull.change.as_str();
+fn submitted(facts: &[OrderFact], pull: Option<&Pull>, said: &str) -> (Standing, Option<String>) {
+    let change = pull.map(|pull| pull.change.as_str());
+    let of_now = |fact: &&OrderFact| change.is_some_and(|change| fact.body["change"] == change);
     if let Some(fact) = last(facts, "submit").filter(of_now) {
         let said = fact
             .body
@@ -194,10 +196,15 @@ fn submitted(facts: &[OrderFact], pull: &Pull, said: &str) -> (Standing, Option<
             .map(str::to_string);
         return (Standing::Declared, said);
     }
-    (
-        Standing::Missing,
-        Some("this version was not handed over with `fleet order submit`".into()),
-    )
+    if pending::kept(facts).is_some() {
+        let why = "it was handed over, and waits for GitHub to say how the PR stands";
+        return (Standing::Waiting, Some(why.into()));
+    }
+    let why = match pull {
+        Some(_) => "this version was not handed over with `fleet order submit`",
+        None => NO_PR,
+    };
+    (Standing::Missing, Some(why.into()))
 }
 
 fn axis_of(name: &str) -> Option<Axis> {
@@ -230,7 +237,7 @@ fn archived(facts: &[OrderFact]) -> bool {
 }
 
 fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
-    let no_pr = || (Standing::Missing, Some("the branch has no PR".to_string()));
+    let no_pr = || (Standing::Missing, Some(NO_PR.to_string()));
     let mut contested = 0;
     let (state, why) = match asked.name.as_str() {
         PLAN if plan_digest(facts).is_some() => (Standing::Given, None),
@@ -239,7 +246,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             Some("no READY plan was handed over with `fleet order plan`".into()),
         ),
         CHECKS => pull.map_or_else(no_pr, checks),
-        LOCAL => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/checks")),
+        LOCAL => submitted(facts, pull, "/checks"),
         SPEC if last(facts, "submit").is_some_and(|fact| {
             // It answers one plan.
             fact.body["plan"].as_str() != plan_digest(facts)
@@ -253,7 +260,7 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
                 ),
             )
         }
-        SPEC => pull.map_or_else(no_pr, |pull| submitted(facts, pull, "/spec")),
+        SPEC => submitted(facts, pull, "/spec"),
         TESTS => pull.map_or_else(no_pr, |pull| standing(attack_tests(facts, pull), pull)),
         name if axis_of(name).is_some() => match (axis_of(name), pull) {
             (Some(axis), Some(pull)) => {
@@ -265,10 +272,10 @@ fn piece(asked: &Evidence, facts: &[OrderFact], pull: Option<&Pull>) -> Piece {
             }
             _ => no_pr(),
         },
-        name if step_of(name).is_some() => pull.map_or_else(no_pr, |pull| {
+        name if step_of(name).is_some() => {
             let said = format!("/steps/{}", step_of(name).unwrap_or_default());
             submitted(facts, pull, &said)
-        }),
+        }
         ARCHIVE if archived(facts) => (Standing::Given, None),
         ARCHIVE => (
             Standing::Missing,

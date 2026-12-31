@@ -38,6 +38,8 @@ mod judge;
 mod lessons;
 mod look;
 mod page;
+pub(crate) mod pending;
+mod rest;
 mod review;
 mod study;
 mod workflow;
@@ -578,6 +580,7 @@ impl Orders {
         if self.storage.paused()? {
             return Ok(());
         }
+        self.hand_over_kept().await?;
         self.look_over(|_| true).await?;
         // A study that cannot start holds back nothing of the orders.
         if let Err(error) = self.study_due() {
@@ -592,6 +595,7 @@ impl Orders {
         if self.storage.paused()? {
             return Ok(());
         }
+        self.hand_over_kept().await?;
         self.look_over(|order| [OrderPhase::Checking, OrderPhase::Ready].contains(&order.phase))
             .await?;
         self.tell()
@@ -659,7 +663,7 @@ impl Orders {
         let pull = self
             .look(order, &asked.floors)
             .await
-            .map_err(Look::Unread)?;
+            .map_err(|unread| Look::Unread(unread.why))?;
         self.settle(order, &asked, pull)
     }
 
@@ -760,6 +764,12 @@ impl Orders {
         let (who, action) = match self.looks.borrow().get(&order.id) {
             _ if judgement.suspended.is_some() && order.closed_at.is_none() => next()?,
             _ if starts => ("fleet", "starts its agent".to_string()),
+            _ if order.closed_at.is_none()
+                && judgement.hold.is_none()
+                && let Some(told) = pending::told(facts) =>
+            {
+                ("fleet", told)
+            }
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
@@ -806,6 +816,11 @@ impl Orders {
             OrderPhase::Delivered => !pull.behind,
             _ => !stale,
         });
+        if order.closed_at.is_none()
+            && let Some(kept) = pending::shown(facts)
+        {
+            shown["submission"] = kept;
+        }
         let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
@@ -998,11 +1013,22 @@ impl Orders {
 
     /// Hands the pushed change of `thread`'s order over: its agent says it is
     /// done, checked and what was asked. Fleet binds that to the change it reads
-    /// itself, so it stops counting at the next one.
+    /// itself, so it stops counting at the next one. While GitHub limits the calls
+    /// that it takes, Fleet keeps what was said, and hands it over again by itself.
     pub async fn submit(
         self: &Rc<Self>,
         thread: &ThreadRecord,
         params: Option<&Value>,
+    ) -> CallResult<Value> {
+        self.hand_over(thread, params, None).await
+    }
+
+    /// `kept` is the submission that this one takes up again, if it does.
+    async fn hand_over(
+        self: &Rc<Self>,
+        thread: &ThreadRecord,
+        params: Option<&Value>,
+        kept: Option<&OrderFact>,
     ) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
         let fields = record(params)?;
@@ -1041,20 +1067,52 @@ impl Orders {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
+            if let Some(kept) = kept {
+                // Its agent handed over another one meanwhile.
+                if pending::kept(&facts) != Some(kept) {
+                    return self.status(thread);
+                }
+                if let Some(why) = pending::outdated(kept, &facts) {
+                    return Err(refused(why));
+                }
+            }
             let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
             if review::any(&facts) && body["findings"].is_null() {
                 return Err(refused(
                     "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
                 ));
             }
-            let pull = self.look(&order, &asked.floors).await.map_err(|why| {
-                self.unread(&order.id, &why);
-                refused(format!("the PR is not read, run it again: {why}"))
-            })?;
+            let looked = self.look(&order, &asked.floors).await;
             // After the read, which left time for an edit.
             let here = self.pushed(&thread.dir).await;
+            let moved = |now: &str| {
+                let then = kept.and_then(|kept| kept.body["head"].as_str());
+                let then = then.filter(|then| *then != now);
+                then.map(|then| format!("the change is at {now}: it changed since {then}"))
+            };
+            let pull = match looked {
+                Ok(pull) => pull,
+                Err(unread) => {
+                    self.unread(&order.id, &unread.why);
+                    let Some(limit) = unread.wait else {
+                        let why = unread.why;
+                        return Err(refused(format!("the PR is not read, run it again: {why}")));
+                    };
+                    let here = here.map_err(refused)?;
+                    if let Some(why) = moved(&here) {
+                        return Err(refused(why));
+                    }
+                    let said = (&json!(fields), here.as_str());
+                    if self.keep(&order, &facts, said, (&unread, limit), kept)? {
+                        return self.status(thread);
+                    }
+                    continue;
+                }
+            };
+            let changed = pull.as_ref().and_then(|pull| moved(&pull.head));
             let ready = match (&pull, here) {
                 (_, Err(why)) => Err(why),
+                _ if changed.is_some() => Err(changed.unwrap_or_default()),
                 (Some(pull), Ok(here)) if pull.state == "OPEN" => match &pull.opened {
                     _ if pull.head != here => Err(format!(
                         "GitHub has {} and this folder {here}: push, then run it again",

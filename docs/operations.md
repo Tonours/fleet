@@ -49,7 +49,7 @@ The line is `friction <source> rule=<rule> [method=<m> | tool=<t>] caller=<kind>
 
 Each entry fits on one line: a newline shows as ` ⏎ `, and an entry past 2000 characters is cut with `… (<n> more chars)`. A pane that fails to start names its subject: `pane session <id> for thread <thread> failed to start: <error>`, or `for agent <name>`. The same error back within 2 minutes, its numbers aside, is counted, not repeated: `failed to start: the same error 4 times in a row`, at 2, 4, 8 times and so on.
 
-When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub API rate limit reached; background reads pause until <time>`. For 15 minutes, or until the hourly budget is back if that comes first, the thread PR reads, your own PRs' pass and the PR reviews make no `gh` call. Commands you run still call `gh`.
+When `gh` answers with the GitHub API rate limit, the log says once `gh: GitHub API rate limit reached; background reads pause until <time>`. For 15 minutes, or until the hourly budget is back if that comes first, the thread PR reads, your own PRs' pass and the PR reviews make no `gh` call. Commands you run still call `gh`. A [submission of an order](cli.md#fleet-order-submit---checks-text---spec-text---findings-text---tests-text---no-threat-reason---step-nametext) that waits for GitHub does not wait for that pause: it is tried again at the time GitHub gave.
 
 ## Health counters
 

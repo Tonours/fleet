@@ -1,0 +1,200 @@
+//! A submission that waits for GitHub: its limit on calls kept Fleet from reading the
+//! PR. The record keeps the words of the agent with the commit they are of, and Fleet
+//! hands them over again by itself, as if they had just been sent.
+
+use super::look::Unread;
+use super::{Orders, plan_digest};
+use crate::daemon::gh::Limit;
+use crate::daemon::socket::{CallError, CallResult};
+use crate::storage::db::{Order, OrderFact};
+use crate::time::{iso_string, now_ms, parse_ms};
+use serde_json::{Value, json};
+use std::rc::Rc;
+
+const PENDING: &str = "pending";
+const DROPPED: &str = "dropped";
+/// How many times Fleet asks again before it gives the submission back.
+const TRIES: u32 = 10;
+/// How long before it asks when GitHub does not say, doubled each time.
+const FIRST_MS: i64 = 60_000;
+const LONGEST_MS: i64 = 3_600_000;
+/// No limit of GitHub lasts longer: a later time is a mistake.
+const HORIZON_MS: i64 = 24 * LONGEST_MS;
+
+/// What became last of what the agent handed over.
+fn last(facts: &[OrderFact]) -> Option<&OrderFact> {
+    let of = |fact: &&OrderFact| [PENDING, DROPPED, "submit"].contains(&fact.kind.as_str());
+    facts.iter().rev().find(of)
+}
+
+/// The submission that waits, when the last one does.
+pub fn kept(facts: &[OrderFact]) -> Option<&OrderFact> {
+    last(facts).filter(|fact| fact.kind == PENDING)
+}
+
+/// Whether the agent still has to hand over again what Fleet gave back.
+pub fn given_back(facts: &[OrderFact]) -> bool {
+    last(facts).is_some_and(|fact| fact.kind == DROPPED)
+}
+
+/// What the status of an order says of it.
+pub fn shown(facts: &[OrderFact]) -> Option<Value> {
+    let body = &kept(facts)?.body;
+    Some(json!({
+        "state": PENDING,
+        "head": body["head"],
+        "why": body["why"],
+        "next": body["next"],
+    }))
+}
+
+/// What `next` says of it: nobody but Fleet has anything to do.
+pub fn told(facts: &[OrderFact]) -> Option<String> {
+    let body = &kept(facts)?.body;
+    let [head, why, next] = ["head", "why", "next"].map(|key| body[key].as_str());
+    Some(format!(
+        "hands {} over again by itself, not before {}: {}",
+        head.unwrap_or_default(),
+        next.unwrap_or_default(),
+        why.unwrap_or_default()
+    ))
+}
+
+fn reviews(facts: &[OrderFact]) -> usize {
+    facts
+        .iter()
+        .filter(|fact| fact.kind == "review_end")
+        .count()
+}
+
+/// Why words kept at `kept` no longer answer what they were said of.
+pub fn outdated(kept: &OrderFact, facts: &[OrderFact]) -> Option<String> {
+    if kept.body["plan"].as_str() != plan_digest(facts) {
+        return Some("the plan changed since it was handed over".into());
+    }
+    (kept.body["reviews"] != json!(reviews(facts)))
+        .then(|| "a review ended since it was handed over".into())
+}
+
+/// When to ask again: at the time that GitHub gives, and less and less often.
+fn next_try(limit: Limit, tries: u32, now: i64) -> i64 {
+    let delay = FIRST_MS.saturating_mul(1 << tries.min(16)).min(LONGEST_MS);
+    let sure = tries == 0 && !limit.secondary && limit.back.is_some();
+    let soonest = if sure { now } else { now + delay };
+    let back = limit.back.unwrap_or(soonest);
+    back.clamp(soonest, now + HORIZON_MS)
+}
+
+impl Orders {
+    /// Keeps what an agent said of the commit `head` until GitHub answers. False, and
+    /// nothing is kept, when the order moved meanwhile.
+    pub(super) fn keep(
+        &self,
+        order: &Order,
+        facts: &[OrderFact],
+        (said, head): (&Value, &str),
+        (unread, limit): (&Unread, Limit),
+        again: Option<&OrderFact>,
+    ) -> CallResult<bool> {
+        let tries = again.map_or(0, |kept| {
+            let tries = kept.body["tries"].as_u64().unwrap_or_default();
+            u32::try_from(tries).unwrap_or(TRIES).saturating_add(1)
+        });
+        if tries >= TRIES {
+            return Err(CallError::refused(format!(
+                "GitHub limited {TRIES} tries in a row: {}",
+                unread.why
+            )));
+        }
+        let body = json!({
+            "said": said,
+            "head": head,
+            "plan": plan_digest(facts),
+            "reviews": reviews(facts),
+            "why": unread.why,
+            "next": iso_string(next_try(limit, tries, now_ms())),
+            "tries": tries,
+        });
+        let by = if again.is_some() { "daemon" } else { "agent" };
+        Ok(self
+            .storage
+            .step_order(order, order.phase, PENDING, by, &body)?)
+    }
+
+    /// Hands over again each submission whose time has come.
+    pub(super) async fn hand_over_kept(self: &Rc<Self>) -> CallResult<()> {
+        for order in self.storage.open_orders()? {
+            let facts = self.storage.order_facts(&order.id)?;
+            let Some(kept) = kept(&facts) else {
+                continue;
+            };
+            let next = kept.body["next"].as_str().and_then(parse_ms);
+            if next.is_some_and(|next| next > now_ms()) {
+                continue;
+            }
+            // The one before took time: Fleet can have been paused or stopped.
+            if (self.stopping)() || self.storage.paused()? {
+                return Ok(());
+            }
+            let Some(thread) = self.storage.thread(&order.thread)? else {
+                continue;
+            };
+            match self
+                .hand_over(&thread, Some(&kept.body["said"]), Some(kept))
+                .await
+            {
+                Ok(_) => {}
+                Err(CallError::Storage(error)) => return Err(CallError::Storage(error)),
+                Err(error) => self.give_back(&order.id, kept, error.message())?,
+            }
+        }
+        Ok(())
+    }
+
+    /// Drops a submission that no longer holds, and wakes its agent for another.
+    fn give_back(&self, id: &str, dropped: &OrderFact, why: &str) -> CallResult<()> {
+        let order = self.known(id)?;
+        let facts = self.storage.order_facts(id)?;
+        // A merge closed it, or its agent handed over another meanwhile.
+        if order.closed_at.is_some() || kept(&facts) != Some(dropped) {
+            return Ok(());
+        }
+        let Some(thread) = self.storage.thread(&order.thread)? else {
+            return Ok(());
+        };
+        let head = &dropped.body["head"];
+        let why = why.trim_start_matches("order submit refused: ");
+        let event = format!(
+            "your submission of {} waited for GitHub, and Fleet dropped it: {why}. Nothing of it counts. Mend that if it is yours to mend, then run `fleet order submit` again.",
+            head.as_str().unwrap_or_default()
+        );
+        // First: the wake is sorted at once, and holds only once this is on record. A
+        // stop between the two leaves the agent to the wakes of an order at rest.
+        if self.note(id, DROPPED, &json!({ "head": head, "why": why }))? {
+            let name = format!("order-submit:{id}:{}", facts.len());
+            self.threads.record_run_wake(&thread, &name, event);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Limit, next_try};
+
+    #[test]
+    fn github_says_when_to_ask_again_and_a_limit_that_lasts_is_asked_less() {
+        let at = |back: Option<i64>, secondary, tries| {
+            next_try(Limit { back, secondary }, tries, 1_000) - 1_000
+        };
+        assert_eq!(at(Some(601_000), false, 0), 600_000);
+        assert_eq!(at(Some(0), false, 0), 0, "it is over");
+        assert_eq!(at(Some(0), false, 1), 120_000);
+        assert_eq!(at(Some(601_000), false, 1), 600_000);
+        assert_eq!(at(None, false, 0), 60_000);
+        assert_eq!(at(None, false, 9), 3_600_000);
+        assert_eq!(at(Some(2_000), true, 0), 60_000);
+        assert_eq!(at(Some(301_000), true, 0), 300_000);
+        assert_eq!(at(Some(i64::MAX), false, 0), 24 * 3_600_000);
+    }
+}

@@ -4,7 +4,7 @@
 use super::judge::{BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, cut, unended};
-use super::{Orders, WAKES, asked};
+use super::{Orders, WAKES, asked, pending};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
@@ -162,6 +162,14 @@ impl Orders {
             return Ok(());
         };
         let (judgement, pull) = self.judged(&order)?;
+        // What it handed over waits for GitHub. Only a check that failed on its change
+        // asks it for another one.
+        let red = |piece: &Piece| piece.name == CHECKS && piece.state == Standing::Missing;
+        if pending::kept(&facts).is_some()
+            && !(pull.is_some() && judgement.evidence.iter().any(red))
+        {
+            return Ok(());
+        }
         let owed = owed(&judgement.evidence, pull.as_ref());
         if owed.is_empty() || judgement.hold.is_some() || judgement.suspended.is_some() {
             return Ok(());

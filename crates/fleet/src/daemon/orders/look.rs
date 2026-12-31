@@ -2,9 +2,11 @@
 //! itself is read from the local repository by commit, so no page is cut short.
 
 use super::Orders;
+use super::rest::Rest;
+use crate::daemon::gh::{self, Limit};
 use crate::daemon::reviews::ORIGIN;
 use crate::daemon::threads::env_with_gh;
-use crate::harness::run::{ReadCommandOptions, read_command};
+use crate::harness::run::{ReadCommandOptions, read_command, read_command_up_to};
 use crate::json::sha256_hex;
 use crate::storage::db::Order;
 use crate::time::{now_ms, parse_ms};
@@ -16,14 +18,18 @@ use std::path::PathBuf;
 use std::sync::LazyLock;
 
 const TIMEOUT_MS: u64 = 30_000;
-const PAGE: u64 = 100;
+pub(super) const PAGE: u64 = 100;
+/// A page of REST holds each entry whole, a hundred times what is read of it.
+const ANSWER_BYTES: usize = 16 * 1024 * 1024;
+/// How much of an error of GitHub an order repeats.
+const SAID_CHARS: usize = 300;
 const SHOWN: usize = 5;
 
 const READ: &str = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){defaultBranchRef{name rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} pullRequests(headRefName:$branch,first:100,orderBy:{field:CREATED_AT,direction:DESC}){totalCount nodes{number url state isDraft isCrossRepository createdAt headRefName headRefOid baseRefName mergeCommit{oid} baseRef{target{oid} rules(first:100){totalCount nodes{type parameters{... on RequiredStatusChecksParameters{requiredStatusChecks{context integrationId}}}}} branchProtectionRule{requiredStatusChecks{context app{databaseId}}} refUpdateRule{requiredStatusCheckContexts}} commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}}";
 /// The checks of one PR past the first page.
 const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:String!){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(last:1){nodes{commit{oid statusCheckRollup{contexts(first:100,after:$after){totalCount pageInfo{endCursor} nodes{... on CheckRun{name status conclusion checkSuite{databaseId app{databaseId}}} ... on StatusContext{context state}}}}}}}}}}";
 /// A PR with more pages of checks than this has none that is read.
-const MORE_PAGES: usize = 9;
+pub(super) const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
@@ -178,6 +184,70 @@ impl Pull {
             ..self
         }
     }
+}
+
+/// Why GitHub did not say how a PR stands.
+#[derive(Debug)]
+pub struct Unread {
+    pub why: String,
+    /// Set when time alone mends it: GitHub limits the calls.
+    pub wait: Option<Limit>,
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Self {
+        Self { why, wait: None }
+    }
+}
+
+impl From<&str> for Unread {
+    fn from(why: &str) -> Self {
+        why.to_string().into()
+    }
+}
+
+impl Unread {
+    /// What another try can bring, at a time that nobody gave.
+    pub fn later(why: String) -> Self {
+        Self {
+            why,
+            wait: Some(Limit::default()),
+        }
+    }
+
+    /// What GitHub said, without the command that asked.
+    fn said(&self) -> String {
+        let said = self
+            .why
+            .split_once('\n')
+            .map_or(&*self.why, |(_, said)| said);
+        let words: Vec<&str> = said.split_whitespace().collect();
+        words.join(" ").chars().take(SAID_CHARS).collect()
+    }
+
+    /// Neither API said it: `self` for the limit of GraphQL, `rest` for what REST
+    /// lacked. What REST refuses for good is refused.
+    fn and(self, rest: Self) -> Self {
+        let Some((graph, other)) = self.wait.zip(rest.wait) else {
+            return rest;
+        };
+        let (limit, lack) = (self.said(), rest.said());
+        Self {
+            why: format!(
+                "GitHub limits the calls to its GraphQL API ({limit}), and its REST API does not say all that is needed ({lack})"
+            ),
+            wait: Some(graph.or(other)),
+        }
+    }
+}
+
+/// What GitHub says of the PRs of an order.
+struct Told {
+    found: Option<Read>,
+    /// Its default branch, which an order with no PR starts from.
+    base: Value,
+    /// Whether a check still runs, when the base requires none.
+    running: bool,
 }
 
 /// One entry of the answer, before git is asked.
@@ -412,6 +482,52 @@ fn others(asked: &[(String, Option<i64>)], commit: &Value) -> Optional {
     }
 }
 
+/// Counts whatever reported on the head of a PR whose base requires no check, and says
+/// whether one still runs.
+fn count_all(pull: &mut Pull, commit: &Value, suites: Option<&Vec<Value>>) -> Result<bool, String> {
+    let (Some(runs), Some(suites)) = (runs(commit), suites) else {
+        return Err("not all the checks of its last commit were read".into());
+    };
+    let running;
+    (pull.checks, running) = every(runs, suites)?;
+    Ok(running)
+}
+
+/// The PRs of the branches of an order, as they are read.
+#[derive(Default)]
+struct Lists {
+    now: Vec<Value>,
+    earlier: Vec<Value>,
+    unread: Option<Unread>,
+}
+
+impl Lists {
+    /// Adds the PRs of one branch. False once a limit makes the other reads vain.
+    fn add(&mut self, order: &Order, branch: &String, prs: Result<Vec<Value>, Unread>) -> bool {
+        match prs {
+            Ok(prs) if order.branch.as_ref() == Some(branch) => self.now = prs,
+            Ok(prs) => self.earlier.extend(prs),
+            Err(why) => {
+                let limited = why.wait.is_some();
+                self.unread = Some(why);
+                return !limited;
+            }
+        }
+        true
+    }
+
+    fn read(&mut self) -> Result<Option<Read>, Unread> {
+        let found = read(&self.now, &self.earlier)?;
+        // A merge is final, whatever another branch would have said.
+        let merged = found.as_ref();
+        let merged = merged.is_some_and(|found| found.pull.state == "MERGED");
+        match self.unread.take() {
+            Some(why) if !merged => Err(why),
+            _ => Ok(found),
+        }
+    }
+}
+
 /// Whether the checks of `pull` can still change, against the PR as last read.
 fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled {
     let seen = seen.filter(|seen| seen.head == pull.head);
@@ -438,8 +554,7 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
 /// The PRs of one branch opened since the order began, the newest first. A fork
 /// can have a branch of the same name, and earlier work can have used it: their
 /// PRs are none of this order's.
-fn own(answer: &Value, since: &str) -> Result<Vec<Value>, String> {
-    let list = &answer["data"]["repository"]["pullRequests"];
+fn own(list: &Value, since: &str) -> Result<Vec<Value>, String> {
     let since = parse_ms(since);
     let recent = |pr: &&Value| pr["createdAt"].as_str().and_then(parse_ms) >= since;
     let nodes = list["nodes"].as_array();
@@ -457,14 +572,16 @@ fn own(answer: &Value, since: &str) -> Result<Vec<Value>, String> {
 
 /// The PR that speaks for the order: one merged from any of its branches, else
 /// the open one, else the newest, of the branch it works on now.
-fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
+fn speaks<'a>(now: &'a [Value], earlier: &'a [Value]) -> Option<&'a Value> {
     let is = |state: &'static str| move |pr: &&Value| pr["state"] == state;
-    let all = || now.iter().chain(earlier);
-    let Some(pr) = all()
-        .find(is("MERGED"))
+    let mut all = now.iter().chain(earlier);
+    all.find(is("MERGED"))
         .or_else(|| now.iter().find(is("OPEN")))
         .or(now.first())
-    else {
+}
+
+fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
+    let Some(pr) = speaks(now, earlier) else {
         return Ok(None);
     };
     let base = &pr["baseRef"];
@@ -487,8 +604,10 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
     };
-    let named = all()
-        .filter(is("OPEN"))
+    let named = now
+        .iter()
+        .chain(earlier)
+        .filter(|pr| pr["state"] == "OPEN")
         .map(|pr| Ok(format!("#{} ({})", pr["number"], text(&pr["headRefName"])?)));
     let named: Vec<String> = named.collect::<Result<_, String>>()?;
     Ok(Some(Read {
@@ -872,45 +991,69 @@ impl Orders {
         Ok(id.trim().to_string())
     }
 
-    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, String> {
-        let mut args = vec!["api".to_string(), "graphql".into()];
+    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, Unread> {
+        let mut args = vec!["graphql".to_string()];
         args.extend(fields.iter().map(ToString::to_string));
-        args.extend(["--hostname".into(), "github.com".into()]);
         args.extend(["-f".into(), format!("query={query}")]);
+        self.api(gh, args).await
+    }
+
+    /// Asks `gh api`, whose headers say when a limit ends.
+    pub(super) async fn api(&self, gh: &str, asked: Vec<String>) -> Result<Value, Unread> {
+        let mut args = vec!["api".to_string()];
+        args.extend(asked);
+        args.extend(["-i", "--hostname", "github.com"].map(String::from));
         let options = ReadCommandOptions {
             health: self.storage.health_recorder(),
             env: Some(env_with_gh()),
             ..ReadCommandOptions::default()
         };
-        let answer = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
-        let answer = crate::daemon::gh::checked(answer, |line| (self.log)(line))?;
-        serde_json::from_str(&answer).map_err(|error| error.to_string())
+        let answer = read_command_up_to(gh, &args, TIMEOUT_MS, ANSWER_BYTES, Some(&options)).await;
+        let (answer, printed) = match answer {
+            Ok(answer) => (Ok(answer), String::new()),
+            Err((why, printed)) => (Err(why), printed),
+        };
+        let answer = gh::checked(answer, |line| (self.log)(line));
+        let answer = answer.map_err(|why| Unread {
+            wait: gh::limit(&why, gh::headed(&printed).0),
+            why,
+        })?;
+        serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
     }
 
     /// Adds the checks of a PR that its first page left out. One that cannot be read
-    /// leaves the list short, and a short list proves nothing.
-    async fn complete(&self, gh: &str, owner: &str, name: &str, pr: &mut Value) {
+    /// leaves the list short, and a short list proves nothing. A limit is told apart:
+    /// REST can still have the whole list.
+    async fn complete(
+        &self,
+        gh: &str,
+        owner: &str,
+        name: &str,
+        pr: &mut Value,
+    ) -> Result<(), Unread> {
         let number = format!("number={}", pr["number"]);
         for _ in 0..MORE_PAGES {
             let commit = &mut pr["commits"]["nodes"][0]["commit"];
             let contexts = &commit["statusCheckRollup"]["contexts"];
             let Some(after) = contexts["pageInfo"]["endCursor"].as_str() else {
-                return;
+                return Ok(());
             };
             if whole(contexts).is_some() {
-                return;
+                return Ok(());
             }
             let after = format!("after={after}");
             let fields = ["-F", &number, "-f", &after, "-f", owner, "-f", name];
-            let Ok(answer) = self.ask(gh, MORE, &fields).await else {
-                return;
+            let answer = match self.ask(gh, MORE, &fields).await {
+                Ok(answer) => answer,
+                Err(limited) if limited.wait.is_some() => return Err(limited),
+                Err(_) => return Ok(()),
             };
             let next =
                 &answer["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"];
             let page = &next["statusCheckRollup"]["contexts"];
             let (true, Some(more)) = (next["oid"] == commit["oid"], page["nodes"].as_array())
             else {
-                return;
+                return Ok(());
             };
             let known = &mut commit["statusCheckRollup"]["contexts"];
             known["totalCount"] = page["totalCount"].clone();
@@ -919,6 +1062,7 @@ impl Orders {
                 nodes.extend(more.iter().cloned());
             }
         }
+        Ok(())
     }
 
     /// Reads the checks of a head whose base requires none, whatever reported on it,
@@ -929,17 +1073,12 @@ impl Orders {
         (owner, name): (&str, &str),
         pull: &mut Pull,
         commit: &Value,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Unread> {
         let head = format!("head={}", pull.head);
         let fields = ["-f", &head, "-f", owner, "-f", name];
         let answer = self.ask(gh, SUITES, &fields).await?;
         let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"]);
-        let (Some(runs), Some(suites)) = (runs(commit), suites) else {
-            return Err("not all the checks of its last commit were read".into());
-        };
-        let running;
-        (pull.checks, running) = every(runs, suites)?;
-        Ok(running)
+        Ok(count_all(pull, commit, suites)?)
     }
 
     /// Keeps the name of the branch an order starts from when it requires no check.
@@ -957,19 +1096,12 @@ impl Orders {
         }
     }
 
-    /// The order's PR as it stands, none when its branches have none.
-    pub(super) async fn look(&self, order: &Order, floors: &Reach) -> Result<Option<Pull>, String> {
-        let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
-        let repo = &order.repo;
-        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
-        let slug = ORIGIN
-            .captures(origin.trim())
-            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
-            .to_string();
+    /// What GraphQL says of the PRs of an order.
+    async fn graph(&self, gh: &str, order: &Order, slug: &str) -> Result<Told, Unread> {
         let (owner, name) = slug.split_once('/').unwrap_or_default();
         let (owner, name) = (format!("owner={owner}"), format!("name={name}"));
-        let (mut now, mut earlier, mut unread) = (Vec::new(), Vec::new(), None);
         let mut base = Value::Null;
+        let mut lists = Lists::default();
         for branch in &order.branches {
             let on = format!("branch={branch}");
             let mut answer = self
@@ -978,42 +1110,117 @@ impl Orders {
             if let Ok(answer) = &mut answer {
                 base = answer["data"]["repository"]["defaultBranchRef"].take();
             }
-            let mut prs = answer.and_then(|answer| own(&answer, &order.created_at));
-            for pr in prs.iter_mut().flatten() {
-                self.complete(gh, &owner, &name, pr).await;
+            let mut prs = answer.and_then(|answer| {
+                let list = &answer["data"]["repository"]["pullRequests"];
+                Ok(own(list, &order.created_at)?)
+            });
+            if let Ok(found) = &mut prs {
+                for pr in found {
+                    if let Err(limited) = self.complete(gh, &owner, &name, pr).await {
+                        prs = Err(limited);
+                        break;
+                    }
+                }
             }
-            match prs {
-                Ok(prs) if order.branch.as_ref() == Some(branch) => now = prs,
-                Ok(prs) => earlier.extend(prs),
-                Err(why) => unread = Some(why),
+            if !lists.add(order, branch, prs) {
+                break;
             }
         }
-        let found = read(&now, &earlier)?;
-        // A merge is final, whatever another branch would have said.
-        if let Some(why) = unread
-            && found
-                .as_ref()
-                .is_none_or(|found| found.pull.state != "MERGED")
+        let mut found = lists.read()?;
+        let mut running = false;
+        if let Some(Read { pull, commit, .. }) = &mut found
+            && pull.unruled.is_some()
+        {
+            running = match self.read_unruled(gh, (&owner, &name), pull, commit).await {
+                // A merge closes the order, whatever its checks said.
+                Err(why) if pull.state != "MERGED" => return Err(why),
+                read => read.unwrap_or(false),
+            };
+        }
+        Ok(Told {
+            found,
+            base,
+            running,
+        })
+    }
+
+    /// The same through REST. The base and the checks of a PR take several calls: they
+    /// are read for the one that speaks for the order alone.
+    async fn rest(&self, gh: &str, order: &Order, slug: &str) -> Result<Told, Unread> {
+        let rest = Rest::open(self, gh, slug).await?;
+        let mut lists = Lists::default();
+        for branch in &order.branches {
+            let prs = rest.prs(branch).await;
+            let prs = prs.and_then(|list| Ok(own(&list, &order.created_at)?));
+            if !lists.add(order, branch, prs) {
+                break;
+            }
+        }
+        let Some(pr) = speaks(&lists.now, &lists.earlier).cloned() else {
+            let found = lists.read()?;
+            let base = rest.base(&rest.main).await?;
+            return Ok(Told {
+                found,
+                base,
+                running: false,
+            });
+        };
+        // An open PR may not be the one that speaks: another branch is not read.
+        if pr["state"] != "MERGED"
+            && let Some(why) = lists.unread.take()
         {
             return Err(why);
         }
-        let Some(Read {
-            mut pull,
-            commit,
-            onto,
-        }) = found
-        else {
+        let (base, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
+        let (commit, turns) = rest.commit(&head).await?;
+        let base = rest.base(&base).await?;
+        let mut all = lists.now.iter_mut().chain(&mut lists.earlier);
+        if let Some(spoken) = all.find(|one| one["number"] == pr["number"]) {
+            spoken["baseRef"] = base;
+            spoken["commits"] = serde_json::json!({ "nodes": [{ "commit": commit }] });
+        }
+        let mut found = lists.read()?;
+        let mut running = false;
+        if let Some(Read { pull, commit, .. }) = &mut found
+            && pull.unruled.is_some()
+        {
+            let suites = rest.suites(&head, &turns).await?;
+            running = count_all(pull, commit, Some(&suites))?;
+        }
+        Ok(Told {
+            found,
+            base: Value::Null,
+            running,
+        })
+    }
+
+    /// The order's PR as it stands, none when its branches have none.
+    pub(super) async fn look(&self, order: &Order, floors: &Reach) -> Result<Option<Pull>, Unread> {
+        let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
+        let repo = &order.repo;
+        let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
+        let slug = ORIGIN
+            .captures(origin.trim())
+            .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
+            .to_string();
+        let told = match self.graph(gh, order, &slug).await {
+            Err(limited) if limited.wait.is_some() => self
+                .rest(gh, order, &slug)
+                .await
+                .map_err(|rest| limited.and(rest)),
+            told => told,
+        };
+        let Told {
+            found,
+            base,
+            running,
+        } = told?;
+        let Some(Read { mut pull, onto, .. }) = found else {
             self.starts_from(&order.id, &base);
             return Ok(None);
         };
         let seen = super::seen(order);
         if pull.unruled.is_some() {
-            let read = self.read_unruled(gh, (&owner, &name), &mut pull, &commit);
-            let running = match read.await {
-                // A merge closes the order, whatever its checks said.
-                Err(why) if pull.state != "MERGED" => return Err(why),
-                read => read.unwrap_or(false),
-            };
             pull.unruled = Some(unruled(seen.clone(), &pull, running, now_ms()));
         }
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;

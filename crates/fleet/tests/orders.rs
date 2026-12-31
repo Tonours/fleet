@@ -7784,3 +7784,554 @@ fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_
         );
     });
 }
+
+/// GitHub as its REST API tells it: each path and its answer.
+type Rest = Vec<(String, Value)>;
+
+const LIMITED: &str = "gh: API rate limit already exceeded for user ID 1.";
+
+/// The answer of `gh api -i` to a call over the limit, which ends at `reset`.
+fn limited(argv: &[&str], reset: i64) -> Value {
+    let head = format!(
+        "HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 0\r\nX-Ratelimit-Reset: {}\r\n\r\n{{}}",
+        reset / 1000
+    );
+    json!({"argv": argv, "stdout": head, "stderr": LIMITED, "exit": 1})
+}
+
+fn rest_of<'a>(rest: &'a mut Rest, part: &str) -> &'a mut Value {
+    let found = rest.iter_mut().find(|(path, _)| path.contains(part));
+    &mut found.expect("a path").1
+}
+
+fn rest_routes(rest: &Rest) -> Vec<Value> {
+    let routes = rest.iter().map(|(path, answer)| {
+        let told = format!("HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n{answer}");
+        json!({"argv": ["api", path], "stdout": told})
+    });
+    routes.collect()
+}
+
+impl Line {
+    /// What REST says of the PR that [`Line::pull`] gives. A workflow that answers a
+    /// comment has a check of the same name, which GraphQL leaves out.
+    fn rest(&self) -> Rest {
+        let head = self.head();
+        let run = |id: i64, suite: i64, name: &str, end: &str| {
+            json!({"id": id, "name": name, "status": "completed", "conclusion": end,
+                "check_suite": {"id": suite}, "app": {"id": 15, "slug": "github-actions"}})
+        };
+        let suite = |id: i64| json!({"id": id, "status": "completed", "conclusion": "success", "app": {"id": 15}});
+        let turn = |suite: i64, event: &str| {
+            json!({"check_suite_id": suite, "run_number": 1, "event": event,
+                "workflow_id": suite, "name": "ci"})
+        };
+        let at = |path: String| format!("repos/acme/web{path}");
+        let of = |path: &str| at(format!("/commits/{head}/{path}"));
+        vec![
+            (
+                at(format!(
+                    "/pulls?state=all&sort=created&direction=desc&per_page=100&head=acme%3A{}",
+                    self.branch.replace('/', "%2F")
+                )),
+                json!([{"number": 7, "html_url": "https://github.com/acme/web/pull/7",
+                    "state": "open", "draft": true, "merged_at": null, "merge_commit_sha": "0",
+                    "created_at": "2999-01-01T00:00:00Z",
+                    "head": {"ref": self.branch, "sha": head, "repo": {"id": 1}},
+                    "base": {"ref": "main", "repo": {"id": 1}}}]),
+            ),
+            (
+                at("/branches/main".into()),
+                json!({"name": "main",
+                    "commit": {"sha": git(&self.made.seed, &["rev-parse", "HEAD"])},
+                    "protection": {"enabled": false, "required_status_checks": {"contexts": [], "checks": []}}}),
+            ),
+            (
+                at("/rules/branches/main?per_page=100".into()),
+                json!([{"type": "deletion"}, {"type": "required_status_checks", "parameters":
+                    {"required_status_checks": [{"context": "test", "integration_id": 15}]}}]),
+            ),
+            (
+                of("check-runs?filter=latest&per_page=100&page=1"),
+                json!({"total_count": 2, "check_runs":
+                    [run(1, 11, "test", "success"), run(2, 12, "test", "failure")]}),
+            ),
+            (
+                of("status?per_page=100&page=1"),
+                json!({"total_count": 1, "statuses": [{"context": "lint", "state": "failure"}]}),
+            ),
+            (
+                at(format!("/actions/runs?head_sha={head}&per_page=100&page=1")),
+                json!({"total_count": 2, "workflow_runs":
+                    [turn(11, "pull_request"), turn(12, "issue_comment")]}),
+            ),
+            (
+                of("check-suites?per_page=100&page=1"),
+                json!({"total_count": 2, "check_suites": [suite(11), suite(12)]}),
+            ),
+            (
+                at(String::new()),
+                json!({"full_name": "acme/web", "default_branch": "main",
+                    "owner": {"login": "acme"}, "permissions": {"admin": false}}),
+            ),
+        ]
+    }
+
+    /// The same PR as GraphQL tells it.
+    fn graph(&self, base: &Value) -> Value {
+        self.pull(|pull| {
+            for (key, value) in base.as_object().expect("a base") {
+                pull["baseRef"][key] = value.clone();
+            }
+            set_runs(
+                pull,
+                json!({"totalCount": 2, "nodes": [
+                    {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
+                        "checkSuite": {"databaseId": 11, "app": {"databaseId": 15}}},
+                    {"context": "lint", "state": "FAILURE"}]}),
+            );
+        })
+    }
+
+    /// GraphQL is over its limit until `reset`, and REST answers.
+    fn only_rest(&self, rest: &Rest, reset: i64) {
+        let mut routes = vec![limited(&["api", "graphql"], reset)];
+        routes.extend(rest_routes(rest));
+        self.gh.set(&json!({ "routes": routes }));
+    }
+
+    /// Both are over their limit.
+    fn no_api(&self, reset: i64) {
+        let routes = [limited(&["api"], reset)];
+        self.gh.set(&json!({ "routes": routes }));
+    }
+
+    async fn hand(&self, orders: &Rc<Orders>, checks: &str) -> Result<Value, CallError> {
+        let said = json!({"checks": checks, "spec": "as asked"});
+        orders.submit(&self.thread(), Some(&said)).await
+    }
+
+    fn facts(&self, kind: &str) -> Vec<Value> {
+        let facts = self.env.storage.order_facts(&self.id).expect("facts");
+        let of = facts.into_iter().filter(|fact| fact.kind == kind);
+        of.map(|fact| fact.body).collect()
+    }
+
+    /// What the agent was told of a submission that was given up.
+    fn dropped(&self) -> Vec<String> {
+        let db = db(&self.env);
+        let sql = "SELECT event FROM wakes WHERE key LIKE '%:order-submit:%' ORDER BY id";
+        let mut read = db.prepare(sql).expect("query");
+        let rows = read.query_map([], |row| row.get(0)).expect("wakes");
+        rows.collect::<Result<_, _>>().expect("events")
+    }
+}
+
+const MINUTE: i64 = 60_000;
+
+#[test]
+fn a_change_handed_over_while_graphql_is_limited_is_read_through_rest() {
+    run(async {
+        let none = json!({"totalCount": 0, "nodes": []});
+        let classic = |admin: bool| {
+            let app = |id: i64| {
+                if admin {
+                    json!({"databaseId": id})
+                } else {
+                    json!(null)
+                }
+            };
+            let rule = json!({"requiredStatusChecks": [{"context": "test", "app": app(15)}]});
+            if admin {
+                json!({"rules": none, "branchProtectionRule": rule})
+            } else {
+                json!({"rules": none, "refUpdateRule": {"requiredStatusCheckContexts": ["test"]}})
+            }
+        };
+        for (what, base, checks) in [
+            (
+                "rules",
+                json!({}),
+                json!([{"name": "test", "app": 15, "state": "passed"}]),
+            ),
+            (
+                "owner",
+                classic(true),
+                json!([{"name": "test", "app": 15, "state": "passed"}]),
+            ),
+            (
+                "writer",
+                classic(false),
+                json!([{"name": "test", "app": null, "state": "passed"}]),
+            ),
+            (
+                "bare",
+                json!({ "rules": none }),
+                json!([{"name": "lint", "app": null, "state": "failed"},
+                    {"name": "test", "app": 15, "state": "passed"}]),
+            ),
+        ] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let mut rest = line.rest();
+            if what != "rules" {
+                *rest_of(&mut rest, "/rules/") = json!([]);
+            }
+            if ["owner", "writer"].contains(&what) {
+                rest_of(&mut rest, "/branches/main")["protection"] = json!({"enabled": true,
+                    "required_status_checks": {"contexts": ["test"],
+                        "checks": [{"context": "test", "app_id": 15}]}});
+            }
+            let repo = rest.last_mut().expect("the repository");
+            repo.1["permissions"]["admin"] = json!(what == "owner");
+            line.only_rest(&rest, now_ms() + 10 * MINUTE);
+            let orders = line.orders();
+            let shown = line.hand(&orders, "all pass").await.expect(what);
+            assert!(shown["submission"].is_null(), "{shown}");
+            assert_eq!(state_of(&shown, "checks.local"), "declared", "{what}");
+            assert!(line.gh.calls().len() <= 9, "{what}");
+            let read = show(&orders, &line.id)["pull"].clone();
+            assert_eq!(read["checks"], checks, "{what}");
+
+            // GraphQL says the same of it, once it answers again.
+            let graph = line.graph(&base);
+            let suites: Vec<Value> = [(11, "pull_request"), (12, "issue_comment")]
+                .iter()
+                .map(|(id, event)| {
+                    let mut told = suite(*id, 1, "SUCCESS");
+                    told["workflowRun"]["event"] = json!(event);
+                    told["workflowRun"]["workflow"]["databaseId"] = json!(id);
+                    told
+                })
+                .collect();
+            line.shows(graph, &suites);
+            line.hand(&orders, "again").await.expect("handed over");
+            assert_eq!(show(&orders, &line.id)["pull"], read, "{what}");
+            assert_eq!(line.facts("submit").len(), 2);
+        }
+    });
+}
+
+#[test]
+fn a_change_handed_over_while_github_is_limited_goes_on_by_itself() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let reset = now_ms() + 10 * MINUTE;
+        line.no_api(reset);
+        let orders = line.orders();
+        line.gh.forget_calls();
+        let told = line.hand(&orders, "all pass").await.expect("kept");
+        assert_eq!(line.gh.calls().len(), 2, "one call for each API");
+        let status = orders.status(&line.thread()).expect("status");
+        for shown in [&told, &status, &show(&orders, &line.id)] {
+            let kept = &shown["submission"];
+            assert_eq!(kept["state"], "pending");
+            assert_eq!(kept["head"], line.head());
+            assert!(
+                kept["why"].as_str().expect("why").contains("rate limit"),
+                "{kept}"
+            );
+            let next = parse_ms(kept["next"].as_str().expect("next")).expect("a time");
+            assert!((reset..reset + 10_000).contains(&(next + 1000)), "{kept}");
+            assert_eq!(shown["next"]["who"], "fleet");
+            assert_eq!(state_of(shown, "checks.local"), "waiting");
+        }
+        assert!(line.facts("submit").is_empty());
+
+        // Nothing is asked before that time, and nobody is woken for it.
+        line.gh.forget_calls();
+        for _ in 0..3 {
+            skew_clock(3 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            orders.sweep_soon().await.expect("sweep");
+        }
+        assert!(line.gh.calls().is_empty(), "{:?}", line.gh.calls());
+
+        // Another daemon goes on with it.
+        skew_clock(MINUTE + 10_000);
+        let runs = |pull: &mut Value| set_runs(pull, runs(&[("test", 15, "")]));
+        line.answer(&[line.pull(runs)]);
+        let orders = line.orders();
+        orders.sweep_soon().await.expect("sweep");
+        let shown = orders.status(&line.thread()).expect("status");
+        assert_eq!(shown["phase"], "checking", "{shown}");
+        assert!(shown["submission"].is_null());
+        assert_eq!(state_of(&shown, "checks.local"), "declared");
+        assert_eq!(line.facts("submit")[0]["checks"], "all pass");
+        let asked = line.gh.calls().len();
+        assert!(asked <= 2, "{asked} calls");
+        orders.sweep().await.expect("sweep");
+        assert_eq!(line.facts("submit").len(), 1);
+        assert!(line.dropped().is_empty());
+    });
+}
+
+#[test]
+fn a_kept_submission_that_no_longer_holds_is_dropped_and_its_agent_told() {
+    run(async {
+        let push = |line: &Line| {
+            line.commit("later.txt");
+            line.answer(&[line.pull(|_| {})]);
+        };
+        let elsewhere = |line: &Line| {
+            let mut pull = line.pull(|_| {});
+            let other = json!(line.made.commit("other"));
+            pull["headRefOid"] = other.clone();
+            pull["commits"]["nodes"][0]["commit"]["oid"] = other;
+            line.answer(&[pull]);
+        };
+        let dirty = |line: &Line| {
+            std::fs::write(Path::new(&line.dir).join("draft.txt"), "x").expect("write");
+        };
+        let plan = |line: &Line| {
+            let file = Path::new(&line.dir).join("PLAN.md");
+            std::fs::write(file, "- Status: READY\n- more\n").expect("plan");
+            line.orders().plan(&line.thread()).expect("go");
+        };
+        let review = |line: &Line| {
+            let order = line
+                .env
+                .storage
+                .order(&line.id)
+                .expect("read")
+                .expect("order");
+            let body = json!({"axis": "logic", "status": "complete", "findings": []});
+            let storage = &line.env.storage;
+            let step = storage.step_order(&order, order.phase, "review_end", "daemon", &body);
+            assert!(step.expect("a review ended"));
+        };
+        let refused = |line: &Line| {
+            let stderr = "gh: Bad credentials (HTTP 401)";
+            line.gh.set(&json!({"stderr": stderr, "exit": 1}));
+        };
+        type Change<'a> = &'a dyn Fn(&Line);
+        for (change, why) in [
+            (&push as Change, "changed since"),
+            (&elsewhere, "changed since"),
+            (&dirty, "neither committed nor ignored"),
+            (&plan, "the plan changed"),
+            (&review, "a review ended"),
+            (&refused, "HTTP 401"),
+        ] {
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            line.no_api(now_ms() + MINUTE);
+            let orders = line.orders();
+            line.hand(&orders, "all pass").await.expect("kept");
+            line.answer(&[line.pull(|_| {})]);
+            change(&line);
+            skew_clock(2 * MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+            assert!(line.facts("submit").is_empty(), "{why}");
+            assert_eq!(line.facts("dropped").len(), 1, "{why}");
+            let told = line.dropped();
+            assert_eq!(told.len(), 1, "{why}");
+            assert!(
+                told[0].contains(why) && told[0].contains("fleet order submit"),
+                "{told:?}"
+            );
+            let status = orders.status(&line.thread()).expect("status");
+            assert!(status["submission"].is_null());
+            skew_clock(2 * MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+            assert_eq!(line.dropped().len(), 1, "{why}");
+        }
+    });
+}
+
+#[test]
+fn a_refusal_that_is_no_limit_keeps_no_submission() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let refused = async |why: &str| {
+            let error = line.hand(&orders, "all pass").await.expect_err(why);
+            assert!(error.message().contains(why), "{}", error.message());
+            assert!(line.facts("pending").is_empty(), "{why}");
+        };
+        let bad = "gh: Bad credentials (HTTP 401)";
+        line.gh.set(&json!({"stderr": bad, "exit": 1}));
+        refused("HTTP 401").await;
+        assert_eq!(line.gh.calls().len(), 1, "REST is not asked");
+        let reset = now_ms() + MINUTE;
+        let graph = limited(&["api", "graphql"], reset);
+        line.gh
+            .set(&json!({"routes": [graph, {"argv": ["api"], "stderr": bad, "exit": 1}]}));
+        refused("HTTP 401").await;
+        let mut rest = line.rest();
+        *rest_of(&mut rest, "/pulls?") = json!([]);
+        line.only_rest(&rest, reset);
+        refused("open the draft PR").await;
+        // A change that is not committed waits for nothing.
+        line.no_api(reset);
+        std::fs::write(Path::new(&line.dir).join("draft.txt"), "x").expect("write");
+        refused("neither committed nor ignored").await;
+    });
+}
+
+#[test]
+fn a_fact_that_rest_does_not_give_is_never_taken_as_read() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let reset = now_ms() + 10 * MINUTE;
+        type Change<'a> = &'a dyn Fn(&mut Rest);
+        let short = |rest: &mut Rest| rest_of(rest, "check-runs")["total_count"] = json!(3);
+        let unnamed = |rest: &mut Rest| {
+            rest_of(rest, "actions/runs")["workflow_runs"] = json!([]);
+        };
+        let foreign = |rest: &mut Rest| {
+            rest_of(rest, "/pulls?")[0]["head"]["ref"] = json!("another");
+        };
+        let open = |rest: &mut Rest| {
+            let branch = rest_of(rest, "/branches/main");
+            branch
+                .as_object_mut()
+                .expect("a branch")
+                .remove("protection");
+        };
+        let ruled = |rest: &mut Rest| *rest_of(rest, "/rules/") = json!({"message": "?"});
+        for change in [&short as Change, &unnamed, &foreign, &open, &ruled] {
+            let mut rest = line.rest();
+            change(&mut rest);
+            line.only_rest(&rest, reset);
+            let shown = line.hand(&line.orders(), "all pass").await.expect("kept");
+            assert_eq!(shown["submission"]["state"], "pending", "{shown}");
+        }
+        for part in [
+            "/pulls?",
+            "/branches/",
+            "/rules/",
+            "check-runs",
+            "/status",
+            "actions/runs",
+        ] {
+            let mut rest = line.rest();
+            rest.retain(|(path, _)| {
+                !path.contains(part) || path.contains("/rules/") != part.contains("/rules/")
+            });
+            let mut routes = vec![limited(&["api", "graphql"], reset)];
+            routes.extend(rest_routes(&rest));
+            routes.push(json!({"argv": ["api"], "stderr": "gh: HTTP 502", "exit": 1}));
+            line.gh.set(&json!({ "routes": routes }));
+            let shown = line.hand(&line.orders(), "all pass").await.expect("kept");
+            assert_eq!(shown["submission"]["state"], "pending", "{part}");
+        }
+        assert!(line.facts("submit").is_empty());
+    });
+}
+
+#[test]
+fn a_limit_on_a_later_page_is_no_partial_read() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let mut page = runs(&[("test", 15, "SUCCESS")]);
+        page["totalCount"] = json!(101);
+        page["pageInfo"] = json!({"endCursor": "c1"});
+        line.answer(&[line.pull(|pull| set_runs(pull, page))]);
+        let first = line.gh.state()["stdout"].clone();
+        line.gh.set(&json!({"routes": [
+            {"argv": ["api", "graphql", "-f"], "stdout": first},
+            limited(&["api"], now_ms() + MINUTE),
+        ]}));
+        let shown = line.hand(&line.orders(), "all pass").await.expect("kept");
+        assert_eq!(shown["submission"]["state"], "pending", "{shown}");
+        assert!(line.facts("submit").is_empty());
+    });
+}
+
+#[test]
+fn a_new_submission_takes_the_place_of_the_kept_one() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        line.no_api(now_ms() + MINUTE);
+        let orders = line.orders();
+        line.hand(&orders, "first").await.expect("kept");
+        line.hand(&orders, "second").await.expect("kept");
+        skew_clock(2 * MINUTE);
+        // A third one lands while the second is on its way.
+        line.answer(&[line.pull(|_| {})]);
+        let read = line.gh.state()["stdout"].clone();
+        line.gh.set(&json!({"routes": [
+            {"argv": ["api", "graphql"], "stdout": read, "delayMs": 1500, "once": true},
+            {"argv": ["api", "graphql"], "stdout": read},
+        ]}));
+        let third = async {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            line.hand(&orders, "third").await.expect("handed over")
+        };
+        let (swept, shown) = tokio::join!(orders.sweep_soon(), third);
+        swept.expect("sweep");
+        assert!(shown["submission"].is_null());
+        let said: Vec<Value> = line.facts("submit");
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert_eq!(said[0]["checks"], "third");
+        assert!(line.dropped().is_empty());
+
+        // Without it, the last one kept is the one that counts.
+        line.no_api(now_ms() + MINUTE);
+        line.hand(&orders, "fourth").await.expect("kept");
+        line.hand(&orders, "fifth").await.expect("kept");
+        skew_clock(2 * MINUTE);
+        line.answer(&[line.pull(|_| {})]);
+        orders.sweep_soon().await.expect("sweep");
+        let said = line.facts("submit");
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[1]["checks"], "fifth");
+    });
+}
+
+#[test]
+fn a_limit_that_lasts_is_asked_less_and_less_then_given_back_to_the_agent() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        // GitHub gives no time with it.
+        line.gh.set(&json!({"stderr": LIMITED, "exit": 1}));
+        let orders = line.orders();
+        line.hand(&orders, "all pass").await.expect("kept");
+        line.gh.forget_calls();
+        for _ in 0..24 * 60 {
+            skew_clock(MINUTE);
+            orders.sweep_soon().await.expect("sweep");
+        }
+        let calls = line.gh.calls().len();
+        assert!((10..=22).contains(&calls), "{calls} calls in a day");
+        assert_eq!(line.dropped().len(), 1);
+        let status = orders.status(&line.thread()).expect("status");
+        assert!(status["submission"].is_null());
+        assert_eq!(status["next"]["who"], "agent");
+    });
+}
+
+#[test]
+fn a_kept_submission_waits_for_a_secondary_limit_and_for_a_paused_fleet() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let head = "HTTP/2.0 403 Forbidden\r\nRetry-After: 300\r\n\r\n{}";
+        let said = "gh: You have exceeded a secondary rate limit.";
+        let graph = json!({"argv": ["api", "graphql"], "stdout": head, "stderr": said, "exit": 1});
+        // REST is back sooner, and GitHub asked for no call at all before that.
+        let rest = limited(&["api"], now_ms() + MINUTE);
+        line.gh.set(&json!({"routes": [graph, rest]}));
+        let orders = line.orders();
+        line.hand(&orders, "all pass").await.expect("kept");
+        line.answer(&[line.pull(|_| {})]);
+        line.gh.forget_calls();
+        skew_clock(4 * MINUTE);
+        orders.sweep_soon().await.expect("sweep");
+        assert!(line.gh.calls().is_empty());
+        skew_clock(2 * MINUTE);
+        line.env.storage.set_paused(true).expect("paused");
+        orders.sweep_soon().await.expect("sweep");
+        assert!(line.gh.calls().is_empty());
+        line.env.storage.set_paused(false).expect("resumed");
+        orders.sweep_soon().await.expect("sweep");
+        assert_eq!(line.facts("submit").len(), 1);
+    });
+}

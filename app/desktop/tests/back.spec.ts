@@ -143,13 +143,13 @@ test('the back button goes back from a new order to the orders, with what was ty
       void Object.assign(factory, { enabled: true, acts: true, orders: [order('export', 'reviewing', now, { title: 'Exporter' })] }),
   });
   await tab(page, /^Usine/).tap();
-  const form = page.getByRole('form', { name: 'Nouvel ordre' });
-  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  const form = page.getByRole('form', { name: 'Nouveau travail' });
+  await page.getByRole('button', { name: 'Nouveau travail' }).tap();
   await form.getByLabel('Demande').fill('Réparer la redirection');
   await goBack(page);
   await expect(form).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
-  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  await page.getByRole('button', { name: 'Nouveau travail' }).tap();
   await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
   await goBack(page);
   await goBack(page);

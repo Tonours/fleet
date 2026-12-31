@@ -318,7 +318,7 @@ test('With nothing that waits, the day says so and offers to write a work', { ta
   await expect(space(page, /^Aujourd’hui$/)).toBeVisible();
   expect(await names(pane(page))).toEqual(['Exporter les factures en CSV', 'Thème sombre du site vitrine', 'Factures en double']);
   await lead(page).getByRole('button', { name: 'Nouveau travail' }).click();
-  await expect(factory(page).getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
+  await expect(factory(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
 });
 
 test('Every key of the day leads somewhere, and Escape comes back from it', { tag: '@flow' }, async ({ page }) => {
@@ -1300,7 +1300,7 @@ test.describe('on a phone', () => {
     await pocket(page);
     await start(page, [invoices()], nothing);
     await lead(page).getByRole('button', { name: 'Nouveau travail' }).tap();
-    const form = factory(page).getByRole('form', { name: 'Nouvel ordre' });
+    const form = factory(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Réparer la redirection');
     await goBack(page);
     await expect(title(page)).toBeVisible();

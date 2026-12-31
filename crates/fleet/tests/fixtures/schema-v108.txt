@@ -153,6 +153,7 @@ index|sqlite_autoindex_desktop_missions_1|desktop_missions|
 index|sqlite_autoindex_desktop_reads_1|desktop_reads|
 index|sqlite_autoindex_desktop_turns_1|desktop_turns|
 index|sqlite_autoindex_desktop_watches_1|desktop_watches|
+index|sqlite_autoindex_dispatch_past_branches_1|dispatch_past_branches|
 index|sqlite_autoindex_dispatch_receipts_1|dispatch_receipts|
 index|sqlite_autoindex_dispatches_1|dispatches|
 index|sqlite_autoindex_factory_facts_1|factory_facts|
@@ -449,6 +450,11 @@ table|desktop_watches|desktop_watches|CREATE TABLE desktop_watches (
         label TEXT NOT NULL, deadline INTEGER, source TEXT, action TEXT,
         checked INTEGER NOT NULL, success INTEGER NOT NULL, state TEXT NOT NULL
     )
+table|dispatch_past_branches|dispatch_past_branches|CREATE TABLE dispatch_past_branches (
+    branch TEXT NOT NULL,
+    dispatch TEXT NOT NULL,
+    PRIMARY KEY (branch, dispatch)
+)
 table|dispatch_receipts|dispatch_receipts|CREATE TABLE dispatch_receipts (
     dispatch TEXT PRIMARY KEY,
     thread TEXT,

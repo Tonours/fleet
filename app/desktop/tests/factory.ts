@@ -143,7 +143,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     phases: work, own: waits('its thread failed: `fleet thread resolve web-1`, `fleet order abandon <id> --reason <text>`, then start it again'),
     word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent s’est arrêté sur un échec.',
   },
-  { phases: work, own: waits('its agent is blocked: look at the pane of web-1'), word: 'Au terminal', act: 'Débloquer', mark: 'destructive', now: 'Il attend dans son terminal.' },
+  { phases: work, own: waits('its agent is blocked: look at the pane of web-1'), word: 'Au terminal', act: 'Débloquer', mark: 'attention', now: 'Il attend dans son terminal.' },
   { phases: work, own: waits('Fleet is paused: `fleet resume` starts its agent'), word: 'En pause', mark: 'resting', now: 'Fleet est en pause.' },
   {
     phases: pr, own: waits('Fleet is paused: `fleet resume` wakes its agent for checks.required: CI requires no status check, lint failed'),

@@ -98,7 +98,7 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
         </div>
         <p>
           <Sigil tone={mark} />
-          <span>{word}</span>
+          <span>{order.suspended != null && open && !late ? `Suspendu : ${order.suspended}` : word}</span>
           {/* The page itself says since when it is held. */}
           {open && !late && gave !== 'goes on' && !(state.cause && blocks(state.cause)) && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
         </p>

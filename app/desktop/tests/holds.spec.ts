@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { FullOrder, OrderFact, Piece } from '../src/factory';
-import { now } from './beside';
+import { day, now } from './beside';
+import { find, open, openCheck, request } from './rig';
 import { evidence, order } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { act, agent, other, part, passed, pr, read, sheet, step, stepsAre, title, worker } from './sheet';
@@ -318,3 +319,59 @@ test.describe('on a phone', () => {
     expect(await sheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 });
+
+test('A silent agent can be nudged once, with a visible message and without an order retry', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await day(page, {
+    subjects: [{ id: 't0', project: 'portail', slug: 'importer-les-contacts', agent: 'Iris', activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } }],
+    adjust: ({ desktop }) => void Object.assign(desktop, { jump: true }),
+  });
+  await find(page, 'Iris');
+  const stop = page.getByRole('region', { name: 'Plus rien ne bouge depuis 14 min' });
+  await expect(stop.getByRole('button', { name: 'Ouvrir son terminal' })).toBeVisible();
+  const wake = stop.getByRole('button', { name: 'Relancer' });
+  const message = 'Où en es-tu ? Reprends le travail si tu peux.';
+  await expect(stop).toContainText(message);
+  const call = rig.holdRequest('agent-message');
+  await wake.click();
+  await expect.poll(call.waiting).toBe(true);
+  await expect(stop.getByRole('button', { name: 'Relance…' })).toBeDisabled();
+  call.pass();
+  await expect(stop).toContainText('Message envoyé');
+  await expect.poll(() => rig.calls.flatMap((call) => call['agent-message']?.message ?? [])).toEqual([message]);
+  expect(rig.chat.factory.acted).toEqual([]);
+});
+
+test('An unknown effect gives the exact commands to check it and settle it, never a second send', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ id: 'p-41', agent: 'Iris', summary: 'Publier un commentaire sur GitHub' }], more: 0 };
+  }, true, true);
+  await openCheck(page);
+  const check = request(page);
+  await expect(check).toContainText('Fleet ne sait pas si c’est fait');
+  await expect(check.getByRole('region', { name: /^Commande/ })).toHaveText(['fleet context --proposal p-41', 'fleet settle p-41 done', 'fleet settle p-41 failed']);
+  await expect(check.getByRole('button', { name: 'Copier', exact: true })).toHaveCount(3);
+  await expect(check.getByRole('button', { name: /Approuver|Renvoyer/ })).toHaveCount(0);
+  expect(chat.factory.acted).toEqual([]);
+});
+
+for (const reducedMotion of ['reduce', 'no-preference'] as const)
+  test(`A restart lays the move over the new state with motion set to ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.addInitScript(() => {
+      const { animate } = Element.prototype;
+      Element.prototype.animate = function (...args) {
+        const move = animate.apply(this, args);
+        if (this.matches('.order-body')) move.pause();
+        return move;
+      };
+    });
+    await read(page, stalled(), hears);
+    await relaunch(page).click();
+    await expect(ways(page)).toHaveCount(0);
+    const body = sheet(page).locator('.order-body');
+    await expect.poll(() => body.evaluate((el) => el.getAnimations().map((move) => (move.effect as KeyframeEffect).getKeyframes()[0].opacity)))
+      .toEqual(reducedMotion === 'reduce' ? [] : ['0.3']);
+    await expect(title(page)).toBeFocused();
+  });

@@ -148,7 +148,7 @@ function asking([first, ...others]: readonly Waiting[]) {
   const same = 1 + others.filter((one) => !!one.question === !!question && one.check?.kind === check?.kind).length;
   return {
     ...ofState[answers ? 'Répondre' : 'Débloquer'],
-    mark: check?.kind === 'blocked' ? 'destructive' : 'attention',
+    mark: 'attention' as const,
     says: others.length ? `${words}${/[?!…]$/.test(words) ? '' : point(words)} ${more}` : words,
     word: question ? capital(some(same, 'question')) : checked[check!.kind](same),
     since: Number.isFinite(at) ? at : undefined,

@@ -173,7 +173,7 @@ export interface Around {
 }
 
 /** Any text as one word of a command. */
-const quoted = (text: string) => (/^[\w./@%+=:,-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
+export const quoted = (text: string) => (/^[\w./@%+=:,-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`);
 
 interface Tool {
   name: string;

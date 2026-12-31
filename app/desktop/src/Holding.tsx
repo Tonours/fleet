@@ -1,13 +1,14 @@
 import { ArrowUpRight, CornerDownLeft, MessageSquare } from 'lucide-react';
 import { useEffect, useId, useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
-import { CopyButton } from '#components/copy-button';
-import { Button } from '#components/ui/button';
+import { Command } from '#components/command';
+import { Button, useFalls } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
-import { targetOf } from './AgentDialogue';
+import { matches, targetOf } from './AgentDialogue';
 import { dated, hostOf, inSentence } from './board';
 import { hears, type Member, type Scope } from './desktop';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import { draftAt, Unkept } from './draft';
+import { silence } from './facts';
 import type { FullOrder, OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { holdOf, sentence, waysOut, type Cause, type Does, type Hold, type Way } from './holds';
@@ -74,16 +75,6 @@ function Seen({ says, url, open }: { says: string; url?: string; open?: () => vo
   );
 }
 
-/** A command, whole: it slides, and what copies it stays in sight. */
-function Command({ text, of }: { text: string; of: string }) {
-  return (
-    <div className="order-command">
-      <pre tabIndex={0} role="region" aria-label={`Commande : ${of}`}>{text || 'Lecture du fichier…'}</pre>
-      {text && <CopyButton value={text} label="Copier" inPlace />}
-    </div>
-  );
-}
-
 interface Row extends Held {
   way: Way;
   /** The likeliest: its act is the one that is filled. */
@@ -128,7 +119,7 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
         );
       case 'abandon':
         return (
-          <Button {...look} aria-haspopup="dialog" {...acts.during('abandon', 'Abandon…')} onClick={() => acts.ask('abandon', does)}>
+          <Button {...look} ref={acts.stopping} aria-haspopup="dialog" {...acts.during('abandon', 'Abandon…')} onClick={() => acts.ask('abandon', does)}>
             {does.label}
           </Button>
         );
@@ -173,6 +164,48 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
   );
 }
 
+const nudge = 'Où en es-tu ? Reprends le travail si tu peux.';
+
+/** A running agent cannot be retried. The same silence gets the same message, even after a lost reply. */
+export function Silent({ scope, member, offline, onSent, jump }: Pick<Held, 'scope' | 'member' | 'offline' | 'onSent'> & { jump?: () => Promise<void> }) {
+  const title = useId();
+  const target = agentOf(scope, member);
+  const at = member?.activity?.stalled && member.state === 'working' && member.pane?.state !== 'blocked' ? member.activity.at : undefined;
+  const falls = useFalls(at);
+  const kept = draftAt<{ at: string; operation: string; sent?: boolean }>(`${cachePrefix(scope)}agent:${JSON.stringify(target)}:wake:draft`);
+  const last = kept.use();
+  const [problem, fail] = useState('');
+  if (!at || !member) return null;
+  const sent = last?.at === at && last.sent;
+  const name = silence(member.activity, scope.board.at).replace('Sans activité', 'Plus rien ne bouge');
+  async function wake() {
+    if (!target || !at || sent) return;
+    const operation = last?.at === at ? last.operation : operationId();
+    kept.set({ at, operation });
+    fail('');
+    try {
+      const { message } = await exchange(scope, 'agent-message', { target, epoch: scope.board.desktop.feed.cursor.epoch, operation, message: nudge });
+      if (!message || !matches(target, message) || message.operation !== operation || message.message !== nudge) throw new Error();
+      if (kept.get()?.operation === operation) kept.set({ at, operation, sent: true });
+      onSent();
+    } catch (error) {
+      fail(`Envoi non confirmé : ${inSentence(whyNot(error))}.`);
+    }
+  }
+  return (
+    <section aria-labelledby={title} className="order-held grid gap-2 text-sm/5" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
+      <h3 id={title} className="font-semibold">{name}</h3>
+      <p>Une commande prend peut-être du temps. Vérifie son terminal sur {hostOf(scope.target)}.</p>
+      {target && <p>Relancer lui envoie ce message : « {nudge} »</p>}
+      <div className="flex flex-wrap gap-2">
+        {target && <Button variant="default" className="phone:min-h-11" disabled={offline || !!sent} atOnce during="Relance…" onClick={wake}>Relancer</Button>}
+        {jump && <Button variant="outline" className="phone:min-h-11" disabled={offline} onClick={jump}>Ouvrir son terminal</Button>}
+      </div>
+      <p role="status" className="empty:hidden">{sent ? 'Message envoyé. Fleet attend un signe de son agent.' : problem}</p>
+    </section>
+  );
+}
+
 /** What unblocks its agent, in the words of its owner, who can also say nothing. `late` once the work went on without them. */
 function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says, does }, main, late }: Row & { late: boolean }) {
   const id = useId();
@@ -193,7 +226,7 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
     if (sent) return;
     kept.set({ text, operation });
     const { message } = await exchange(scope, 'agent-message', { target: target!, epoch: scope.board.desktop.feed.cursor.epoch, operation, message: words });
-    if (!message) throw new Error();
+    if (!message || !matches(target!, message) || message.operation !== operation || message.message !== words) throw new Error();
     kept.set({ text, operation, sent: true });
     onSent();
   }

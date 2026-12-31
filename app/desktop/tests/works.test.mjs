@@ -271,7 +271,7 @@ test('a check goes with the agent that it names, and has its own row when nobody
   });
   assert.deepEqual(day.waits.map(({ key, gesture, mark, leads }) => [key, gesture, mark, leads.to]), [
     ['tva', 'answer', 'attention', 'request'],
-    ['x1', 'free', 'destructive', 'request'],
+    ['x1', 'free', 'attention', 'request'],
     ['ask:unknown:u1', 'free', 'attention', 'request'],
     ['ask:trust:d1', 'free', 'attention', 'request'],
   ]);

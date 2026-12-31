@@ -13,7 +13,7 @@ import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } 
 import { useActs } from './FactoryLine';
 import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
-import { Choose, heldBy, Holding } from './Holds';
+import { Choose, heldBy, Holding, Silent } from './Holding';
 import { Act, actOf, adrift, Margin } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
@@ -304,7 +304,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const parts: Entry[] = [
     ...(cause
       ? [
-          { id: 'held' as const, name: 'Ce qui bloque', look: cause.kind === 'paused' ? ('resting' as const) : ('destructive' as const), says: '' },
+          { id: 'held' as const, name: 'Ce qui bloque', look: state.mark, says: '' },
           { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
         ]
       : []),
@@ -383,7 +383,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     held.current = cause?.kind;
     if (freed.current) {
       still.toTop();
-      heading.current!.focus({ preventScroll: true });
+      const pending = acts.waits && box.current!.querySelector<HTMLElement>('[data-part=act] [data-part=does] > button:last-child');
+      if (pending) pending.focus();
+      else heading.current!.focus({ preventScroll: true });
     }
     freed.current = false;
     const timed = shown ? moving() : undefined;
@@ -474,6 +476,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             {children}
           </header>
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
+          {!closed && order.who === 'agent' && !cause && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go, falls }} />}
           <div className="order-body" data-wide={wide || undefined}>
             <div>

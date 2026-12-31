@@ -28,6 +28,7 @@ import type { AnswerKeys } from './Decision';
 import type { Scope } from './desktop';
 import { composing, directOnly, exchange, type AgentTarget } from './dialogue';
 import { extractOriginalDraftFromBody } from './dialogueState';
+import { Silent } from './Holding';
 import { Markdown } from './Markdown';
 import { columns, phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
@@ -693,6 +694,10 @@ export const Subject = memo(
           className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
+            {!finished && !asked && (
+              <Silent scope={scope} member={member} offline={!!stopped} onSent={onSent}
+                jump={board.desktop.jump && session && !small && !roster.offline ? () => jump(session) : undefined} />
+            )}
             <Exchange
               key={JSON.stringify(target)}
               scope={scope}

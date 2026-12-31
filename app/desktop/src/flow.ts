@@ -274,8 +274,7 @@ export function stateOf(order: OrderRow, by: string): State {
   if (order.closedAt !== null)
     return { word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.', then: 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.' };
   if (aside(order)) {
-    const why = order.suspended!.replace(/[.\s]+$/, '');
-    return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: `Pourquoi : ${why}. Fleet ne réveille plus son agent et ne lance plus de relecture.` };
+    return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: 'Fleet ne réveille plus son agent et ne lance plus de relecture.' };
   }
   if (isHalted(order)) {
     const why = order.action.split('; its PR was not read: ')[1];
@@ -299,7 +298,7 @@ export function stateOf(order: OrderRow, by: string): State {
     if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: `${more} ${weak}`.trim() };
     const cause = causeOf(order);
     if (!cause) return { word: 'Démarre', mark: 'running', now, then: more };
-    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : { mark: 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
+    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : { mark: cause.kind === 'terminal' ? 'attention' : 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
   }
 
   const flow = flowOf(order);

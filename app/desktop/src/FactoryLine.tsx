@@ -222,6 +222,7 @@ export function useActs({ scope, order, listed, offline, recalled, acted }: { sc
     waits,
     send,
     ask,
+    stopping,
     during,
     /** The one that waits, or did not leave. */
     about: stops.find(({ act }) => of(act).act)?.act ?? (of('retry').act && ('retry' as const)),

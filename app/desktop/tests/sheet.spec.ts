@@ -83,8 +83,8 @@ test('What another agent read, or what waits for its owner, stands in two column
     await expect.poll(beside, 'its first checks again').toBe(false);
   }
   show({ ...starting(), who: 'owner', phase: 'planning', action: 'answer its agent', hold: stuck });
-  await expect(sheet(page)).toContainText('pas encore de version');
-  expect(await beside(), 'nothing of it is written').toBe(false);
+  await expect(sheet(page)).toContainText('Son plan n’arrive pas');
+  await expect.poll(beside, 'nothing of it is written').toBe(false);
 });
 
 test('While Fleet reads a PR again, nothing that it had given is told as sure', { tag: '@flow' }, async ({ page }) => {
@@ -309,7 +309,7 @@ test('What held an order is offered to its owner only while it is theirs to lift
 
   const broken = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry redirection`';
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 1, who: 'owner', hold: broken, action: broken })];
-  await expect(act(page).getByRole('button')).toHaveText(['Relancer']);
+  await expect(sheet(page).getByRole('button', { name: 'Relancer la relecture' })).toBeVisible();
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 2, who: 'nobody', hold: broken, suspended: 'Plus tard.', action: 'suspended, `fleet order resume redirection` takes it up again: Plus tard.', acts: ['resume'] })];
   await expect(act(page).getByRole('button')).toHaveText(['Reprendre']);
 });
@@ -921,7 +921,8 @@ test.describe('on a phone', () => {
     await expect(agent(page).getByText('Fais vérifier sa réponse')).toHaveCount(0);
 
     show(reviewing({ who: 'owner', hold: stuck, action: stuck }));
-    await seen('Son agent a été réveillé 3 fois sans rien apporter de nouveau.', agent(page).getByRole('button', { name: 'Relancer' }));
+    await expect(sheet(page)).toContainText(/Fleet a réveillé .* trois fois.*rien de nouveau/);
+    await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
 
     show(merged());
     await expect(line(/^Fusionné/)).toBeInViewport({ ratio: 1 });

@@ -30,6 +30,7 @@ use std::time::Duration;
 use workflow::Workflow;
 
 mod answers;
+mod comparison;
 mod cost;
 pub(crate) mod drive;
 pub(crate) mod expected;

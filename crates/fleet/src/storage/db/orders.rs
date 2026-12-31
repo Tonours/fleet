@@ -293,6 +293,31 @@ impl Storage {
         })
     }
 
+    /// Scan nearest the boundary on each side, even after newer work
+    /// elsewhere has filled the main window. Scope comes from cited orders.
+    pub fn comparable_orders(
+        &self,
+        one: &Improvement,
+        boundary: &str,
+        after: bool,
+        limit: usize,
+    ) -> Result<Vec<Order>, StorageError> {
+        self.with("read comparison window", |conn| {
+            let (when,sort)=if after {("o.created_at > ?3","o.created_at,o.rowid")}else{
+                ("o.closed_at < ?3","o.closed_at DESC,o.rowid DESC")};
+            query_all(conn,&format!(
+                "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
+                 AND o.id IS NOT ?2
+                 AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq=?1)))
+                 AND (o.project,o.repo) IN (
+                    SELECT q.project,q.repo FROM factory_orders q
+                    JOIN json_each((SELECT body FROM factory_improvements WHERE id=?4),'$.evidence') e
+                    ON q.id=json_extract(e.value,'$.order'))
+                 ORDER BY {sort} LIMIT ?5"
+            ), params![one.study,one.work,boundary,one.id,i64::try_from(limit).unwrap_or(i64::MAX)],order_row)
+        })
+    }
+
     /// ADR 0066 counts planned orders in the first thirteen admissions.
     pub fn pilot_orders(&self) -> Result<Vec<Order>, StorageError> {
         self.with("read pilot orders", |conn| {

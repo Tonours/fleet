@@ -309,6 +309,7 @@ impl Orders {
             told.push(json!({
                 "id": order.id, "project": order.project, "slug": order.slug,
                 "phase": order.phase, "request": request, "facts": facts, "sessions": sessions,
+                "outcome": self.outcome(&order)?, "signals":self.reading(&order)?.measures,
             }));
             from.insert((order.project, order.repo));
         }
@@ -323,20 +324,29 @@ impl Orders {
                 json!({ "name": place.project.slug, "about": place.about, "repo": place.repo })
             })
             .collect();
-        let settled: Vec<Value> = self
-            .storage
-            .improvements(SHOWN)?
-            .iter()
-            .map(|one| {
-                let state = match one.state {
-                    ImprovementState::Open => "waiting",
-                    other => other.as_str(),
-                };
-                json!({ "title": one.body["title"], "state": state })
-            })
-            .collect();
+        let mut settled = Vec::new();
+        for one in self.storage.improvements(SHOWN)? {
+            if self.scope(&one)?.is_disjoint(&from) {
+                continue;
+            }
+            let state = match one.state {
+                ImprovementState::Open => "waiting",
+                other => other.as_str(),
+            };
+            let record = self.storage.learning(Subject::Improvement(&one.id))?;
+            let progress = self.progress(&one, &record)?;
+            settled.push(json!({
+                "id":one.id, "title":one.body["title"],"target":one.body["target"],"state":state,
+                "stage":progress["stage"],"metric":one.body["metric"],"remedy":one.body["remedy"],
+                "reason":progress["reason"],"verdict":progress["verdict"],
+                "comparison":progress["comparison"],
+            }));
+            if settled.len() == SHOWN {
+                break;
+            }
+        }
         Ok((
-            json!({ "targets": targets, "settled": settled, "orders": told }),
+            json!({ "targets": targets, "settled": settled, "orders": told, "diagnostics":self.diagnostics()? }),
             bindings,
         ))
     }

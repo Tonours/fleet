@@ -122,7 +122,8 @@ impl Orders {
             "pr":work.pr,"pruned":work.pruned,"edited":launch["edited"],
             "reason":record.get("dismiss")["reason"],"activatedAt":active,"verdict":verdict,
             "judgedAt":record.at("verdict").and_then(parse_ms),"rollback":verdict["value"]=="harmed",
-            "horizon":10,"guardrails":["rework","tests"],
+            "horizon":super::comparison::HORIZON,"guardrails":["rework","tests"],
+            "comparison":self.comparison(one,record)?,
         }))
     }
 

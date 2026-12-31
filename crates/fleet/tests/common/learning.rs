@@ -553,3 +553,117 @@ fn partial_or_conflicting_trace_coverage_never_counts_as_a_clean_run() {
         assert!(body["coverage"]["o-n3"].is_null());
     });
 }
+
+fn measured(metric: &str) -> Value {
+    let mut found = improvement("repair", "p1");
+    found["metric"] = json!(metric);
+    found["remedy"] = json!("test");
+    found
+}
+
+fn dated(made: &Studied, repo: &str, slug: &str, at: &str, facts: &[(&str, Value)]) {
+    closed(&made.env, repo, slug, None, facts);
+    db(&made.env)
+        .execute(
+            "UPDATE factory_orders SET created_at=?1,closed_at=?1 WHERE slug=?2",
+            [at, slug],
+        )
+        .unwrap();
+}
+
+#[test]
+fn the_whole_discovery_batch_is_excluded_and_the_first_ten_comparable_orders_stay_put() {
+    run(async {
+        let mut found = measured("check");
+        found["evidence"] = json!([{"order":"o-n0","quote":"failure in npm test"},{"order":"o-n1","quote":"failure in npm test"},{"order":"o-n2","quote":"failure in npm test"}]);
+        let made = Studied::new(0, true, Some(&[found]));
+        let early = "2026-10-01T00:00:00.000Z";
+        let pass = handed_over(&json!([{"name":"test","state":"passed"}]), &json!([]));
+        dated(&made, &made.repo, "old", early, &failed("test"));
+        dated(&made, "elsewhere", "foreign", early, &pass);
+        for n in 0..10 {
+            closed(&made.env, &made.repo, &format!("n{n}"), None, &pass);
+        }
+        let id = work(&made).await;
+        let reply = proposal(&made).await;
+        let comparison = &reply["learning"]["comparison"];
+        assert_eq!(comparison["trigger"], 10);
+        assert_eq!(comparison["before"]["ids"], json!(["o-old"]));
+        assert_eq!(comparison["before"]["metrics"]["check"]["affected"], 1);
+        assert!(comparison["after"].is_null());
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        made.call(record("i1-1", revision(&reply), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        let active = proposal(&made).await;
+        let at = active["learning"]["activatedAt"].as_i64().unwrap();
+        let next = fleet::time::iso_string(at + 1);
+        dated(&made, &made.repo, "absent", &next, &[]);
+        dated(&made, "elsewhere", "other", &next, &failed("test"));
+        for n in 0..11 {
+            let at = fleet::time::iso_string(at + 2 + n);
+            let fail = failed("test");
+            dated(
+                &made,
+                &made.repo,
+                &format!("a{n}"),
+                &at,
+                if n == 10 { &fail } else { &pass },
+            );
+        }
+        let after = &proposal(&made).await["learning"]["comparison"]["after"];
+        assert_eq!(after["metrics"]["check"]["affected"], 0, "{after}");
+        assert_eq!(after["metrics"]["check"]["eligible"], 10);
+        assert_eq!(after["unknown"], 1);
+        assert_eq!(after["scanned"], 11);
+        assert_eq!(after["truncated"], true);
+        assert_eq!(after["cost"]["missing"], 10);
+        assert_eq!(after["ids"][9], "o-a9");
+    });
+}
+
+#[test]
+fn a_new_study_gets_scoped_decisions_and_outcomes_without_copying_unrelated_briefs() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("rework")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        made.call(record(
+            "i1-1",
+            0,
+            json!({"kind":"dismiss","reason":"costly"}),
+        ))
+        .await
+        .unwrap();
+        made.answers(&json!([]), &[]);
+        let read = async || {
+            made.call(json!({"act":"run"})).await.unwrap();
+            made.settled().await;
+            serde_json::from_slice::<Value>(
+                &std::fs::read(made.scripts.join("asked.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        closed(&made.env, "elsewhere", "other", None, &[]);
+        assert_eq!(read().await["settled"], json!([]));
+        closed(&made.env, &made.repo, "again", None, &failed("test"));
+        made.call(record(
+            "o-again",
+            0,
+            json!({"kind":"outcome","outcome":"corrected","cause":"execution"}),
+        ))
+        .await
+        .unwrap();
+        let asked = read().await;
+        assert_eq!(asked["settled"][0]["reason"], "costly");
+        assert_eq!(asked["settled"][0]["metric"], "rework");
+        assert_eq!(asked["orders"][0]["outcome"]["cause"], "execution");
+        assert_eq!(asked["orders"][0]["signals"]["check"], 1);
+        assert!(asked["diagnostics"]["metrics"]["check"]["eligible"].is_u64());
+    });
+}

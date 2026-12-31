@@ -468,7 +468,7 @@ that rule measurable, though the overall result is still unknown.
 A recorded failure still counts after a successful retry. A known test
 deletion also counts when Fleet could read only part of the diff.
 
-### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\>]
+### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\> | --record-file \<file\> | --experiment \<improvement-id\>]
 
 Shows the last study, its proposals and how many closed orders have new evidence.
 An observation or correction after a study makes the order eligible again.
@@ -615,6 +615,12 @@ This prints a task and a control without calling a model. The export has
 only the schema version, id, revision, binding, suite digest, target class, metric and
 counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
 explain the trusted baseline, variants, trial limits and paid run.
+
+For Fleet and Etabli to suggest a variant, run at least three trials. The
+variant must fix at least two failures. Every variant must keep all previous
+successes and pass every control, with complete measurements. For `cost`,
+the answer must fit within four tool calls and the variant must also use
+fewer fresh tokens in total. Savings alone do not qualify.
 
 Inspect the generated record. The owner can import a trusted result with
 `fleet order study --record-file "$dir/record.json"`. Fleet checks the case,

@@ -344,8 +344,10 @@ GitHub nothing and moves nothing.
   explains the windows. Diagnostics, each window and the combined comparison
   can include `provenance`. Each of `rules`, `recipe`, `model` and `effort`
   reports `distinct` known values and `unknown` orders at admission. Model and
-  effort describe requests. `comparison.from` is the exclusive cutoff for the
-  reference orders, in milliseconds since the Unix epoch.
+  effort describe requests. `comparison.from` gives the reference cutoff in
+  milliseconds since the Unix epoch. An earlier admission closed in that
+  millisecond counts unless the facts show that it was still in progress.
+  For a corrections-only study the cutoff is exclusive.
 - A measured improvement has a `metric` and a `remedy`. Its `learning` object
   has its own `revision`, `bound` target flag, `route`, `stage`, comparison,
   guardrails, experiment summary and owner decisions. Stages are `open`,
@@ -392,6 +394,10 @@ If the agent then fails to start, follow that work id. Other writes return the
 subject id. Only the owner terminal's `order-study`
 accepts the changes `report` and `launchLegacy` and the separate `act: "experiment"` with
 an improvement id. The latter returns the [case](cli.md#test-a-proposal).
+Fleet recomputes the summary with Etabli's paired trial rules. On the
+`cost` task a suggestion requires both two recovered failures and lower
+total fresh token use, including controls.
+
 An older client can still send `improve` and `dismiss`. Neither `improve` nor
 `launch` can start an unbound proposal. When `learning.needsConfirmation` is
 true, the terminal also gets `learning.legacyTarget` with the route and
@@ -595,7 +601,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
-| `order-study` | `owner-terminal` | Nothing, `act` of `run`, `start`, `dismiss` or `experiment` (the last three take `id`), or `learn` with `id`, `revision` and `change` | The [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id), a case or the `id` acted on | `internal` |
+| `order-study` | `owner-terminal` | Nothing, `act` of `run`, `start`, `dismiss` or `experiment` (the last three take `id`), or `learn` with `id`, `revision` and `change` | The [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id----record-file-file----experiment-improvement-id), a case or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo`, `expected` and `mustNotChange` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |

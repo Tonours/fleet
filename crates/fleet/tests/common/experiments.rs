@@ -4,8 +4,8 @@ use super::*;
 const CASE: &str = include_str!("../fixtures/factory/case.json");
 const REPORT: &str = include_str!("../fixtures/factory/report.json");
 
-async fn study(takes: bool) -> (Studied, Value) {
-    let made = Studied::new(1, takes, Some(&[measured("tests")]));
+async fn study(takes: bool, metric: &str) -> (Studied, Value) {
+    let made = Studied::new(1, takes, Some(&[measured(metric)]));
     made.call(json!({"act":"run"})).await.unwrap();
     made.settled().await;
     let case = made
@@ -29,7 +29,7 @@ fn reported(case: &Value) -> Value {
 #[test]
 fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_report() {
     run(async {
-        let (made, case) = study(true).await;
+        let (made, case) = study(true, "tests").await;
         let good = reported(&case);
         let before = made.orders.page(None).unwrap()["mark"].clone();
         for (path, bad) in [
@@ -90,10 +90,62 @@ fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_repo
 }
 
 #[test]
+fn factory_experiment_cost_needs_both_recovered_failures_and_savings() {
+    run(async {
+        for (wins, fresh) in [(0, 3), (2, 5), (2, 3)] {
+            let (made, case) = study(true, "cost").await;
+            let mut input: Value = serde_json::from_str(REPORT).unwrap();
+            input["act"] = json!("learn");
+            let report = &mut input["change"]["report"];
+            report["metric"] = json!("cost");
+            report["binding"] = case["binding"].clone();
+            if wins == 0 {
+                report["variants"][1]["pairs"] = report["variants"][0]["pairs"].clone();
+            }
+            for pair in report["variants"][1]["pairs"].as_array_mut().unwrap() {
+                pair["task"]["fresh"] = json!(fresh);
+            }
+            let score = &mut report["summary"]["scores"][1];
+            score["wins"] = json!(wins);
+            score["passed"] = json!(1 + wins);
+            score["fresh"] = json!(3 * (fresh + 5));
+            if wins == 0 || fresh == 5 {
+                report["summary"]["status"] = json!("no_gain");
+                report["summary"]["reason"] = json!("insufficient_wins");
+                report["summary"]["suggestion"] = Value::Null;
+            }
+            if let Some(dir) = lab() {
+                let result = std::process::Command::new("node")
+                    .current_dir(dir)
+                    .args([
+                        "--input-type=module",
+                        "-e",
+                        "import {compare} from './agent-evals/factory/report.mjs';
+                         console.log(JSON.stringify(compare(JSON.parse(process.argv[1]))))",
+                    ])
+                    .arg(report.to_string())
+                    .output()
+                    .unwrap();
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+                    report["summary"]
+                );
+            }
+            made.call(input).await.unwrap();
+        }
+    });
+}
+
+#[test]
 fn factory_experiment_the_owner_decides_whether_to_put_a_replay_in_the_brief() {
     run(async {
         for include in [false, true] {
-            let (made, case) = study(false).await;
+            let (made, case) = study(false, "tests").await;
             let act = |rev| {
                 record(
                     "i1-1",
@@ -137,7 +189,7 @@ fn factory_experiment_round_trip_through_the_isolated_etabli_runner() {
         );
     }
     run(async {
-        let (made, case) = study(true).await;
+        let (made, case) = study(true, "tests").await;
         let rules = Command::new("git")
             .arg("-C")
             .arg(&lab)

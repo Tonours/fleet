@@ -253,9 +253,13 @@ impl Report {
         if scores[0].passed == self.trials {
             return stop("no_failure");
         }
+        // Match Etabli's agent-evals/factory/report.mjs. The cost task tests
+        // whether the answer fits four tool calls. Savings alone cannot turn
+        // a failed answer into a win.
         let winner = scores[1..]
             .iter()
-            .filter(|s| s.wins >= 2 && (self.metric != Metric::Cost || s.fresh < scores[0].fresh))
+            .filter(|s| s.wins >= 2)
+            .filter(|s| self.metric != Metric::Cost || s.fresh < scores[0].fresh)
             .min_by_key(|s| (std::cmp::Reverse(s.wins), s.cost_micros));
         match winner {
             Some(s) => ("promising", None, Some(&s.id)),

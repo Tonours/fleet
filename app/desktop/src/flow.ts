@@ -62,7 +62,7 @@ function evidenceOf(order: OrderRow): Piece[] {
   return order.evidence.map((piece) => (piece.name === name ? { ...piece, why } : piece));
 }
 
-/** Still to give, but for the base and the archive of the plan: they come after all the rest, even the decision of its owner. */
+/** Still to give, but for the base and the archive of the plan: they come after a decision of its owner, and `endOf` tells them. */
 const isOpen = (piece: Piece) => !isGiven(piece) && !['base.current', 'plan.archived'].includes(piece.name);
 /** What the reviews still have to give, whose names a newer recipe can add to. */
 const openOf = ({ steps }: Flow) => steps[3].pieces.filter(isOpen);
@@ -165,8 +165,6 @@ const ahead = [
   'Ensuite : le code, les contrôles de GitHub, puis la relecture.',
   'Ensuite : les contrôles de GitHub, puis la relecture.',
   'Ensuite : un autre agent relit le changement.',
-  'Sans défaut, la PR sera à toi.',
-  '',
 ];
 
 /** Where an order stands, said once for each place that shows it: its line, its page, a screen reader. */
@@ -197,6 +195,14 @@ const stops: [RegExp, Partial<State>][] = [
   [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
 ];
 
+/** The end of the way, once no review nor decision is left. A branch that takes its base in is checked again. */
+function endOf(order: OrderRow, agent: string): string {
+  const [now] = awaited(order);
+  const lacks = (name: string) => name !== now && order.evidence.some((piece) => piece.name === name && !isGiven(piece));
+  const before = [lacks('plan.archived') && `${agent} archive le plan`, lacks('base.current') && 'la branche est mise à jour et vérifiée à nouveau'].filter(Boolean);
+  return `Sans défaut, ${before.length ? `${before.join(', ')}, puis ` : ''}la PR sera à toi.`;
+}
+
 /**
  * What comes once what goes on now is done, in the daemon's own order: its owner is asked once nothing else is open. Its
  * agent gives at once all that it owes, and what it mends is another version. A review that runs can still find something.
@@ -204,26 +210,29 @@ const stops: [RegExp, Partial<State>][] = [
 function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decision: string): string {
   // What an earlier daemon read may not hold any more.
   if (/^reads the PR again/.test(order.action)) return '';
-  if (at === 0 || at === 4) return ahead[at];
+  if (at === 0) return ahead[0];
+  if (at === 4) return '';
   const [now] = awaited(order);
   const left = evidenceOf(order).filter(isOpen);
   if (at === 1) {
     const owed = owedOf(order);
     if (from || left.some((piece) => piece.name === now && fails(piece)))
       return `Ensuite : nouveaux contrôles, puis ${owed === 'decision' ? decision : from === 'reviewing' && owed === 'review' ? 'une autre relecture' : 'la relecture'}.`;
-    if (owed !== 'decision') return ahead[owed === 'nothing' ? 3 : 1];
-    return `Ensuite : ${left.some(({ name }) => name === 'checks.required') ? 'les contrôles de GitHub, puis ' : ''}${decision}.`;
+    if (owed === 'review' || owed === 'unsure') return ahead[1];
+    const checks = now === 'base.current' ? 'nouveaux contrôles' : left.some(({ name }) => name === 'checks.required') ? 'les contrôles de GitHub' : '';
+    if (owed === 'decision') return `Ensuite : ${checks && `${checks}, puis `}${decision}.`;
+    return `${checks && `Ensuite : ${checks}. `}${endOf(order, agent)}`;
   }
   const others = left.filter(({ name }) => name !== now);
   const first = others.find((piece) => !isContested(piece));
-  if (!first) return others.length ? `Ensuite${at === 3 ? ', sans autre défaut' : ''} : ${decision}.` : ahead[3];
+  if (!first) return others.length ? `Ensuite${at === 3 ? ', sans autre défaut' : ''} : ${decision}.` : endOf(order, agent);
   const ofAgent = ({ name }: Piece) => name === 'review.attack_tests' || steps[1].pieces.some((piece) => piece.name === name);
   if (ofAgent(first)) {
     const then = others.filter((piece) => !ofAgent(piece));
     return `Ensuite : ${agent} complète la PR${then.length && then.every(isContested) ? `, puis ${decision}` : ''}.`;
   }
   if (fails(first)) return `Ensuite : ${agent} corrige ce qu’une relecture a déjà trouvé.`;
-  if (at === 3) return first.state === 'waiting' ? ahead[3] : '';
+  if (at === 3) return first.state === 'waiting' ? endOf(order, agent) : '';
   return first.why ? ahead[2] : 'Ensuite : la relecture.';
 }
 

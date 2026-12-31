@@ -54,6 +54,8 @@ export const blocks = (axis: string, round: 1 | 2) => ({
 });
 const runs = (round: number) => ({ state: 'waiting' as const, why: `round ${round} runs` });
 const replan = { state: 'missing' as const, why: 'the plan changed: say how the change answers it with `fleet order submit`' };
+const behind = { state: 'missing' as const, why: 'main moved: merge it into the branch' };
+const unarchived = { state: 'missing' as const, why: 'the plan is not archived with `fleet order archive <path>`' };
 const reserved = { name: 'paths.reserved', state: 'missing' as const, why: 'it changes docs/a.md, which no order may: put it back as it is on main' };
 /** Until it is read again, all that its PR had given is only what an earlier daemon read. */
 const unread = (reviews: Record<string, Omit<Piece, 'name'>>) =>
@@ -169,6 +171,24 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
   },
   {
+    phases: ['checking'], own: checked({ 'base.current': behind }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Sans défaut, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': only('logic'), 'plan.archived': unarchived, 'base.current': behind }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'plan.archived': unarchived }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.', then: 'Sans défaut, Claude archive le plan, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'],
+    own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.threat': runs(1), 'plan.archived': unarchived, 'base.current': behind }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Sans défaut, Claude archive le plan, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
     phases: [...pr, 'ready'], own: { who: 'fleet', action: 'reads the PR again after its start', evidence: unread({}) },
     word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.', then: 'Tu n’as rien à faire.',
   },
@@ -204,6 +224,16 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   {
     phases: pr, own: { action: 'plan.archived: the plan is not archived with `fleet order archive <path>`' },
     word: 'Complète la PR', mark: 'running', now: 'Plan archivé : l’agent n’a pas encore archivé le plan.', then: 'Sans défaut, la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `base.current: ${behind.why}`, evidence: evidence({ 'base.current': behind }) },
+    word: 'Complète la PR', mark: 'running', now: 'Branche à jour : main a avancé, la branche doit la reprendre.', then: 'Ensuite : nouveaux contrôles. Sans défaut, la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'],
+    own: { action: 'checks.required: Tests has not run on this commit', evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests has not run on this commit' }, 'base.current': behind }) },
+    word: 'Complète la PR', mark: 'running', now: 'Contrôles de GitHub : tests n’a pas tourné sur ce commit.',
+    then: 'Ensuite : les contrôles de GitHub. Sans défaut, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
   },
   {
     phases: ['reviewing'], own: { action: `review.spec: ${replan.why}`, evidence: evidence({ 'review.spec': replan, 'review.logic': only('logic') }) },

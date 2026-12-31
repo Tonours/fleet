@@ -320,6 +320,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, missin
 }) {
   const id = useId();
   const falls = useFalls(button?.key);
+  const pen = useRef<HTMLButtonElement>(null);
   const closed = order.closedAt !== null;
   const named = !!(act || button) || closed;
   /** What comes next is not known without a connection. */
@@ -388,9 +389,12 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, missin
       <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
       {brief && acts.says && <div className="sr-only">{acts.says}</div>}
       {button && (
-        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => (falls(e) || (decides && e.detail > 1)) && e.stopPropagation()}>
+        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => {
+          if (pen.current?.contains(e.target as Node)) return;
+          if (falls(e) || (decides && e.detail > 1)) e.stopPropagation();
+        }}>
           {folds && write && (
-            <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
+            <Button ref={pen} variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
               <MessageSquare aria-hidden className="size-4" />
             </Button>
           )}

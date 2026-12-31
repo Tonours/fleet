@@ -12,6 +12,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 const TIMEOUT_MS: u64 = 30_000;
@@ -152,6 +153,10 @@ pub struct Pull {
     /// nothing wrong: it is what the reviewer and the owner look at first.
     #[serde(default)]
     pub weakened: Vec<String>,
+    /// True only when a required check is missing while an optional upstream
+    /// check still runs, so `Checking` phase keeps waiting across `kept(false)`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits_optional: bool,
 }
 
 impl Pull {
@@ -161,8 +166,15 @@ impl Pull {
     /// the base requires no check, none is optional: each one counts.
     pub fn kept(self, merges: bool) -> Self {
         let told = merges && self.unruled.is_none();
+        let waits_optional = self.unruled.is_none()
+            && self
+                .checks
+                .iter()
+                .any(|check| check.state == CheckState::Missing)
+            && (self.waits_optional || self.optional.as_ref().is_some_and(|opt| opt.running));
         Self {
             optional: told.then(|| self.optional.unwrap_or_default()),
+            waits_optional,
             ..self
         }
     }
@@ -509,6 +521,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             raised: None,
             opened: None,
             weakened: Vec::new(),
+            waits_optional: false,
         },
         commit: commit.clone(),
         onto,
@@ -763,7 +776,11 @@ impl Orders {
             .chain(args)
             .map(ToString::to_string)
             .collect();
-        read_command(&self.git, &args, TIMEOUT_MS, None).await
+        let options = ReadCommandOptions {
+            cwd: Some(PathBuf::from(repo)),
+            ..ReadCommandOptions::default()
+        };
+        read_command(&self.git, &args, TIMEOUT_MS, Some(&options)).await
     }
 
     async fn holds(&self, repo: &str, commit: &str) -> bool {

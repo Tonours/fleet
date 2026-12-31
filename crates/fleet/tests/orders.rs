@@ -7478,6 +7478,127 @@ fn an_etabli_without_the_script_studies_nothing_and_says_so() {
 }
 
 #[test]
+fn a_missing_required_check_waits_while_an_upstream_optional_check_still_runs() {
+    run(async {
+        let line = Line::new(PROVEN).await;
+        line.hand_plan();
+
+        let waiting = line.pull(|pull| set_runs(pull, runs(&[("macos-tests", 15, "")])));
+        let shown = line.look(&[waiting]).await;
+        assert_eq!(shown["next"]["who"], "github");
+        assert_eq!(state_of(&shown, "checks.required"), "waiting");
+        assert!(
+            shown["next"]["action"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("waits for earlier checks"),
+            "{shown}"
+        );
+        // Persisted order state stays Waiting (and never wakes a sleeping agent).
+        let persisted = show(&line.orders(), &line.id);
+        assert_eq!(
+            state_of(&persisted, "checks.required"),
+            "waiting",
+            "{persisted}"
+        );
+
+        let done = line.pull(|pull| set_runs(pull, runs(&[("macos-tests", 15, "SUCCESS")])));
+        let shown = line.look(&[done]).await;
+        assert_eq!(shown["next"]["who"], "agent");
+        assert_eq!(state_of(&shown, "checks.required"), "missing");
+        assert!(
+            shown["next"]["action"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("has not run on this commit"),
+            "{shown}"
+        );
+    });
+}
+
+#[test]
+fn review_since_excludes_unrelated_files_merged_from_base_between_rounds() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.answer("round 1").await;
+        assert_eq!(made.read("logic"), 1);
+
+        // Land an unrelated commit on origin/main and merge it into the order branch.
+        made.line.made.commit("unrelated_main.txt");
+        git(&made.line.dir, &["fetch", "--quiet", "origin", "main"]);
+        git(
+            &made.line.dir,
+            &["merge", "--quiet", "--no-edit", "origin/main"],
+        );
+        made.line.commit("pr_fix.txt");
+
+        made.reports("logic", Some(&settles(&["answered"])));
+        made.answer("fixed after merge").await;
+        assert_eq!(made.read("logic"), 2);
+
+        let r2 = made.intent("logic");
+        assert!(
+            r2.contains("\"pr_fix.txt\""),
+            "PR edit must be listed in since(): {r2}"
+        );
+        assert!(
+            !r2.contains("unrelated_main.txt"),
+            "file merged solely from main must not leak into since(): {r2}"
+        );
+    });
+}
+
+#[test]
+fn contested_retries_do_not_reset_the_five_review_cap_and_r3_focuses_on_objections() {
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&["high"], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.answer("r1").await;
+        assert_eq!(made.read("logic"), 1);
+
+        made.reports("logic", Some(&settles(&["stands"])));
+        made.line.commit("fix2.txt");
+        made.answer("r2").await;
+        assert_eq!(made.read("logic"), 2);
+
+        let mut r3_intent = String::new();
+        for round in 3..=5 {
+            made.line.commit(&format!("fix{round}.txt"));
+            made.answer(&format!("r{round}")).await;
+            made.reports("logic", Some(&settles(&["stands"])));
+            let shown = made.retry().await;
+            assert_eq!(made.read("logic"), round, "{shown}");
+            if round == 3 {
+                r3_intent = made.intent("logic");
+            }
+        }
+
+        assert!(
+            r3_intent.contains("follow-up check after round 2"),
+            "R3+ should narrow reviewer scope: {r3_intent}"
+        );
+
+        // After 5 completed reviews on this axis, the next change hits the global cap.
+        made.line.commit("fix6.txt");
+        let shown = made.answer("r6").await;
+        let hold = shown["hold"].as_str().unwrap_or_default();
+        assert!(
+            hold.contains("the change still moves after 5 logic reviews"),
+            "expected global 5-review cap to trip: {shown}"
+        );
+
+        // One explicit retry on Stuck resets the cap and starts R6 directly.
+        made.reports("logic", Some(&settles(&["answered"])));
+        let shown = made.retry().await;
+        assert_eq!(made.read("logic"), 6);
+        assert_eq!(shown["phase"], "ready", "{shown}");
+    });
+}
+
+#[test]
 fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_orders() {
     run(async {
         let made = Reviewed::new().await;

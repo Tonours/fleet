@@ -195,7 +195,8 @@ for (const [name, { open, act, texts, message }] of Object.entries(places)) {
       await expect(field, text).toHaveValue('Un mot\n');
       const heights: number[] = [];
       for (const lines of [3, 12, 60]) {
-        await field.fill('Une ligne\n'.repeat(lines - 1) + 'La dernière');
+        await field.fill('Une ligne\n'.repeat(lines - 1) + 'La dernièr');
+        await field.press('e');
         await expect.poll(() => shown(field), `${text}, ${lines} lines`).toEqual({ whole: true, end: true });
         heights.push((await field.boundingBox())!.height);
       }

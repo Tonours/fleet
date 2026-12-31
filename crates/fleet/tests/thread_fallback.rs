@@ -8,7 +8,7 @@ use fleet::daemon::exchange::TurnFn;
 use fleet::harness::transcripts::{Failed, Turn};
 use fleet::json::sha256_hex;
 use fleet::storage::db::{
-    ANOTHER_HANDOVER, DeferredHandoverState, Handover, NewDeferredHandover, PaneFields,
+    ANOTHER_HANDOVER, DeferredHandoverState, Handover, NewDeferredHandover, NewWake, PaneFields,
     SessionOutcome, ThreadFields, ThreadState, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms, skew_clock};
@@ -591,6 +591,78 @@ fn a_fallback_whose_family_fleet_cannot_name_is_never_used() {
             )),
             1
         );
+    });
+}
+
+/// Hands the thread to the fallback `glm` of `main`, whose limit has reset.
+fn on_a_fallback(t: &T, id: &str) {
+    let past = iso_string(now_ms() - 60_000);
+    let next = Handover {
+        harness: Some(HarnessKind::Pi),
+        profile: Some("glm".into()),
+        model: None,
+        effort: None,
+        step: None,
+        from: None,
+        key: format!("{id}:fallback:test"),
+        event: "handed over to profile glm".into(),
+        primary: Some(("main".into(), past)),
+    };
+    t.env.storage.hand_over(id, &next).expect("handover");
+}
+
+#[test]
+fn an_awake_thread_gets_its_primary_back_after_the_wake_that_waits_for_a_slot() {
+    run(async {
+        let t = setup();
+        let fields = [("profile", json!("main"))];
+        let id = t.start(&owner(), "login", &fields).await;
+        t.screens();
+        let session = t.env.thread(&id).session_id.expect("session");
+        let gate = t.env.take_slots();
+        on_a_fallback(&t, &id);
+        for wake in t.env.storage.pending_wakes(&id).expect("wakes") {
+            t.env.storage.drop_wake(&wake.key).expect("drop");
+        }
+        t.env.storage.clear_handover(&id).expect("handed over");
+        let job = NewWake {
+            head: None,
+            key: format!("{id}:job:1"),
+            rule: WakeRuleName::JobDone,
+            event: "The job ended.".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        t.env.storage.record_wakes(&id, &[job]).expect("record");
+        t.sweep().await;
+        assert_eq!(t.env.thread(&id).profile.as_deref(), Some("glm"));
+        assert!(t.env.panes.ends.borrow().is_empty());
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        assert!(t.typed(&session).contains("The job ended."));
+        t.sweep().await;
+        assert_eq!(t.env.thread(&id).profile.as_deref(), Some("main"));
+    });
+}
+
+#[test]
+fn a_sleeping_thread_whose_wake_waits_for_a_slot_starts_on_its_primary() {
+    run(async {
+        let t = setup();
+        let fields = [("profile", json!("main"))];
+        let id = t.start(&owner(), "login", &fields).await;
+        let gate = t.env.take_slots();
+        on_a_fallback(&t, &id);
+        t.env.sleep(&id);
+        t.sweep().await;
+        assert_eq!(t.env.thread(&id).profile.as_deref(), Some("main"));
+        t.env.free_slots(gate).await;
+        let started = t.env.panes.starts.borrow().len();
+        t.sweep().await;
+        let starts = t.env.panes.starts.borrow();
+        let kinds: Vec<_> = starts[started..].iter().map(|one| &one.kind).collect();
+        assert_eq!(kinds, ["claude"]);
     });
 }
 

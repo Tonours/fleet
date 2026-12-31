@@ -6,7 +6,8 @@ export const SIZES = Object.freeze([
 
 export const THEMES = Object.freeze(['light', 'dark']);
 
-function defineManifest({ id, description, fontSelectors, spaces, tasks }) {
+/** `bar` is the name of what leads from one page to another. */
+function defineManifest({ id, description, bar = 'Espaces', fontSelectors, spaces, tasks }) {
   const frozenSpaces = Object.freeze(spaces.map((space) => Object.freeze({ ...space })));
   const frozenTasks = Object.freeze([...tasks]);
   const navigation = Object.freeze(frozenSpaces.map((space) => space.label));
@@ -15,6 +16,7 @@ function defineManifest({ id, description, fontSelectors, spaces, tasks }) {
   return Object.freeze({
     id,
     description,
+    bar,
     navigation,
     fontSelectors: Object.freeze([...fontSelectors]),
     spaces: frozenSpaces,
@@ -28,6 +30,10 @@ const chiefSpaces = [
   { key: 'chief', label: 'Fleet', main: 'Fleet · Fleet', expectReturn: true, expectComposer: true },
   { key: 'personal', label: 'Mes PR', main: 'Fleet · Mes PR' },
   { key: 'reviews', label: 'Reviews', main: 'Fleet · Reviews' },
+];
+const daySpaces = [
+  { key: 'day', label: 'Aujourd’hui', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=day]' },
+  ...chiefSpaces,
 ];
 const chiefTasks = [
   'help',
@@ -82,8 +88,16 @@ export const MANIFESTS = Object.freeze({
     id: 'four-space',
     description: 'Four-space Fleet desktop that opens on the day',
     fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
-    spaces: [{ key: 'day', label: 'Aujourd’hui', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=day]' }, ...chiefSpaces],
+    spaces: daySpaces,
     tasks: chiefTasks,
+  }),
+  'in-hand': defineManifest({
+    id: 'in-hand',
+    description: 'Fleet desktop with the works in hand along its top',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: daySpaces,
+    tasks: [...chiefTasks, 'works'],
   }),
 });
 
@@ -140,9 +154,17 @@ export const DAY_SCENES = Object.freeze({
   }),
 });
 
+export const WORKS_SCENES = Object.freeze({
+  works: Object.freeze({
+    replaces: Object.freeze([]),
+    reason: 'A work that its owner opens keeps its place along the top. The four spaces stay, in one menu.',
+  }),
+});
+
 const TRANSITIONS = Object.freeze({
   'five-space -> three-space': Object.freeze({ retired: RETIRED_SCENES, added: ADDED_SCENES }),
   'three-space -> four-space': Object.freeze({ retired: Object.freeze({}), added: DAY_SCENES }),
+  'four-space -> in-hand': Object.freeze({ retired: Object.freeze({}), added: WORKS_SCENES }),
 });
 
 // Self-check the static transition maps at module load so drift fails immediately.
@@ -159,11 +181,12 @@ for (const [role, entry] of Object.entries(ADDED_SCENES)) {
     throw new Error('Invalid replaced role for added scene: ' + role);
 }
 
-export function detectManifest(navLabels) {
+export function detectManifest(navLabels, bar = 'Espaces') {
   if (!Array.isArray(navLabels) || !navLabels.length) throw new Error('Empty navigation labels');
   const normalized = navLabels.map((label) => String(label).trim());
   for (const manifest of Object.values(MANIFESTS)) {
     if (
+      manifest.bar === bar &&
       manifest.navigation.length === normalized.length &&
       manifest.navigation.every((label, index) => normalized[index] === label)
     ) {

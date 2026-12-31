@@ -97,7 +97,8 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('empty');
   await page.keyboard.press('Escape');
   await page.clock.runFor(100);
-  await page.getByRole('navigation').getByRole('button', { name: 'Mes PR' }).click();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('p');
   await page.getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Les droits suivent le rôle.')).toBeVisible();
   const longName = page.getByRole('button', { name: /Navigation mobile/ });

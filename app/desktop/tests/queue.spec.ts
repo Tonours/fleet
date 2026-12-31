@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { appWindow, choose, faint, filled, find, headline, journal, open, reviewChoices, tab } from './rig';
+import { appWindow, choose, faint, filled, find, headline, journal, open, places, reviewChoices, visit } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -398,7 +398,7 @@ test('G5a · a refusal removes the list and its entry', { tag: '@flow' }, async 
   await more(page).click();
   await expect(view(page)).toHaveCount(0);
   await expect(opener(page)).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
+  await expect(places(page)).toBeVisible();
 });
 
 test('G5a · another source starts without the previous list', { tag: '@flow' }, async ({ page }) => {
@@ -409,7 +409,7 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await choose(page, 'macbook-work');
-  await tab(page, 'Fleet').click();
+  await visit(page, 'Fleet');
   await expect(others(page)).toBeVisible();
   held.release(old);
   await page.waitForTimeout(150);

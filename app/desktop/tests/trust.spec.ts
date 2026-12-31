@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { repositories, type AccessItem } from './access';
 import { entries } from './queue';
-import { choose, faint, filled, find, journal, menu, open, openCheck, request, source, tool, unmarked } from './rig';
+import { choose, faint, filled, find, journal, menu, open, openCheck, places, request, source, tool, unmarked } from './rig';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -468,7 +468,7 @@ test('G5b · a refusal removes the list and every entry to it', { tag: '@flow' }
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /accès par dépôt/i })).toHaveCount(0);
   expect(await offered(page)).toBe(false);
-  await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
+  await expect(places(page)).toBeVisible();
 });
 
 test('G5b · another source starts empty and names its own host', { tag: '@flow' }, async ({ page }) => {

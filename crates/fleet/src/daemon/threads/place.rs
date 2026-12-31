@@ -45,7 +45,7 @@ impl Threads {
     }
 
     /// Refuses a named branch that already has a PR.
-    async fn without_pr(&self, repo: &str, branch: Option<&str>) -> CallResult<()> {
+    pub(super) async fn without_pr(&self, repo: &str, branch: Option<&str>) -> CallResult<()> {
         let (Some(branch), Some(gh)) = (branch, &self.gh) else {
             return Ok(());
         };
@@ -89,6 +89,23 @@ impl Threads {
             fetched
         })
         .await
+    }
+
+    /// Where a named branch that is not here starts from, when a thread on
+    /// another machine worked on it: what that thread pushed, if anything.
+    async fn pushed_elsewhere(&self, repo: &str, branch: &str) -> CallResult<Option<String>> {
+        let origin = self.checkout_upstream(repo).await;
+        if !self.storage.branch_was_sent(origin.as_deref(), branch)? {
+            return Ok(None);
+        }
+        match self.fetch_branch(repo, branch, || self.halted()).await {
+            Ok(_) => Ok(Some(format!("origin/{branch}"))),
+            Err(error) if error.contains("couldn't find remote ref") => Ok(None),
+            Err(error) => Err(CallError::Other(format!(
+                "cannot read {branch}, which a thread on another machine worked on: {}",
+                short(&error)
+            ))),
+        }
     }
 
     /// Runs a git command that changes the worktrees of `repo`.
@@ -163,7 +180,12 @@ impl Threads {
             self.git_worktrees(repo, &["worktree", "add", &thread.dir, &branch])
                 .await
         } else {
-            *created = true;
+            let pushed = if named {
+                self.pushed_elsewhere(repo, &branch).await?
+            } else {
+                None
+            };
+            *created = pushed.is_none();
             self.git_worktrees(
                 repo,
                 &[
@@ -173,7 +195,7 @@ impl Threads {
                     "-b",
                     &branch,
                     &thread.dir,
-                    &base,
+                    pushed.as_deref().unwrap_or(&base),
                 ],
             )
             .await

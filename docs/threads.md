@@ -44,6 +44,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 - Before it creates the worktree, the daemon checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread. The thread is already recorded then, so a hit fails it: `branch <name> already has PR #<n>`.
 - A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued).
 - Checked out anywhere else, the start is refused and nothing is recorded: `branch <name> is checked out by thread <project>/<slug> (<id>) at <path>: resolve that thread first`, `… at <path> (the repo's own checkout): switch it to another branch first` or `… at <path> (not a fleet thread): finish or remove that worktree first`, each ending `, or start with another --branch`.
+- Held by a thread on [another machine](configuration.md#several-machines), the start is refused too, with `--pr` as well: `thread start refused: branch <name> is held by thread <project>/<slug> on another machine: steer that thread or resolve it first`. Once that thread is over, the next start on the branch takes what it pushed on origin, when the branch is not here.
 
 #### On an open PR
 
@@ -385,6 +386,8 @@ A sleeping thread wakes on these rules:
 
 A wake starts a fresh pane named `<id>` and types the wake handoff: the thread's handoff, `You are woken for:` with one line per event, its handoff note, and for a branch the output of `git log`, `git diff --stat` and `git status` against its base. The thread is then `working`, logged `thread <id> woken: <rules>`.
 
+The 10 s sweep starts up to 4 waiting wakes side by side, oldest thread first, and starts the next one as soon as one ends. It does not wait for them, so an agent that does not come up holds no other thread. A thread whose last start failed goes after the others. With 4 starts in flight, the asks, answers and handovers that the sweep finds wait for one to end. Meanwhile the sweep neither ends such a thread, nor hands it over, nor moves its relay on, as if its agent were starting; after a pause or a restart too, until the first try. A steer, an answer, a handover or a job result that just came in starts its thread at once, above the 4 if needed.
+
 Keep the note concise: objective, decisions, progress, checks, blockers and next
 action, with paths to detailed evidence instead of copied logs or transcripts.
 The complete wake prompt is capped at 256 KiB. Notes up to 64 KiB are included
@@ -419,6 +422,8 @@ A discussion gets no nudge and no handover. When its pane is `idle` or `done` fo
 ### Done claim
 
 A thread that is not a discussion and has no open PR ends by claiming it is done: `fleet thread done --evidence "<what proves it>"`, from its own open session while it is `working` or `blocked`. Evidence is 1 to 4096 bytes. The daemon stores it and records one question from the thread to the chief, chain `done`, with the `--done` condition and the evidence. A new claim while one is open updates the evidence and raises no second question. The chief checks it, then runs `fleet thread resolve <id> --reason done`, or answers with what is missing, which types the answer into the pane. A thread with an open PR is refused: its PR ends it. A discussion is refused too: it ends with its report.
+
+A thread that [another machine](configuration.md#several-machines) placed here claims it the same way. The chief of the machine that runs it checks the claim. Without one there, the claim goes to the owner, among the questions of the machine that placed it.
 
 ### A mode switch
 

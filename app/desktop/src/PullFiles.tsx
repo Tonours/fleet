@@ -61,12 +61,27 @@ function goesOn(lines: HTMLElement | null) {
   };
 }
 
-/** Whether something, however long, is on the screen: one of its ends, or the middle of what the window has of it. */
-function shows(part: HTMLElement | null) {
-  if (!part || inView(part)) return !!part;
-  const { left, right, top, bottom } = part.getBoundingClientRect();
-  return part.contains(document.elementFromPoint((left + right) / 2, (Math.max(top, 0) + Math.min(bottom, innerHeight)) / 2));
+/** The lines of a file that is unfolded, or what is said in their place. */
+const linesOf = (file: HTMLElement | null) => file?.querySelector<HTMLElement>('pre, p');
+
+/** Whether one of these lines can be read: nothing covers its middle. The count of those that did not change is not one. */
+function shows(file: HTMLElement | null) {
+  const all = linesOf(file);
+  if (!all) return false;
+  const { left, width } = all.getBoundingClientRect();
+  const lines = all.querySelectorAll('[data-part=code-line]');
+  return [...(lines.length ? lines : [all])].some((line) => {
+    const { top, height } = line.getBoundingClientRect();
+    return line.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  });
 }
+
+type Version = { file: string; version: string };
+/**
+ * The file that the hand is on, by its button, and the one that the keyboard is in, each in the version that was there
+ * when it came.
+ */
+export type Came = { hand?: Version; keys?: Version };
 
 /** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
 const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
@@ -211,6 +226,7 @@ export function FileChanges({
   chosen,
   fold,
   active,
+  came,
   next,
   ref,
 }: {
@@ -229,6 +245,8 @@ export function FileChanges({
   /** Without a value, a row is again as it would be at first. */
   fold: (rows: [string, boolean | undefined][]) => void;
   active: boolean;
+  /** It outlives the list: another commit draws it again under the hand and the keyboard. */
+  came: RefObject<Came>;
   /** The way to the files that are not received yet. */
   next?: RefObject<HTMLElement | null>;
   ref?: Ref<HTMLElement>;
@@ -250,6 +268,7 @@ export function FileChanges({
   const groupOf = (file: ChangedFile) => groups.find(({ files }) => files.includes(file))!;
   /** From what this device keeps: a second press can come before the page has drawn the first one. */
   const toRead = (among = own) => among.filter((file) => !filesRead().has(versions.get(file)!));
+  const now = (file: ChangedFile): Version => ({ file: `${id} ${file.path}`, version: versions.get(file)! });
 
   /**
    * Unfolds a file by its row and gives the keyboard to its lines. Unless it already shows whole, the page starts at the
@@ -263,12 +282,15 @@ export function FileChanges({
     const row = shown.querySelector('summary')!;
     if (!shown.querySelector('details')!.open) flushSync(() => row.click());
     (shown.querySelector('pre') ?? row).focus({ preventScroll: true });
+    came.current.keys = now(file);
     if (inView(row) && inView(shown.querySelector<HTMLElement>('[data-part=mark]')!)) return;
     const previous = shown.previousElementSibling;
     const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section')!;
-    (over === previous && over.querySelector('[open]') ? shown : over).scrollIntoView({ block: 'start' });
-    /** A long name can be higher than the page. */
-    if (!inView(row)) shown.scrollIntoView({ block: 'start' });
+    /** A long name can be higher than the page, over this file or its own: in the end its lines show. */
+    for (const start of [over === previous && over.querySelector('[open]') ? shown : over, shown, linesOf(shown)!]) {
+      start.scrollIntoView({ block: 'start' });
+      if (shows(shown)) return;
+    }
   }
 
   /** What was read folds, with its folder once nothing is left in it. The next one to read unfolds: the first one below, or else the first one. */
@@ -285,6 +307,15 @@ export function FileChanges({
     (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
   }
 
+  /** A press counts for the version that was there when the hand or the keyboard came. What took its place since shows first. */
+  function press(file: ChangedFile, by: 'hand' | 'keys') {
+    const [was, is] = [came.current[by], now(file)];
+    came.current[by] = is;
+    if (was?.file === is.file && was.version !== is.version) return lead(file);
+    if (isRead(file)) markRead([is.version], false);
+    else goOn([file]);
+  }
+
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (!active || e.key.toLowerCase() !== 'l' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
     if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
@@ -293,17 +324,16 @@ export function FileChanges({
     e.preventDefault();
     if (e.repeat) return;
     const row = e.target.closest<HTMLElement>('[data-row]')?.dataset.row;
-    const held = own.find(({ path }) => path === row);
-    /** The one that has the keyboard, by any part of it, or else the first one whose lines are there. */
-    const one = rest.find((file) => {
-      const shown = at(file.path);
-      return held ? file === held && shows(shown) : open.has(file.path) && shows(shown?.querySelector('pre') ?? shown);
-    });
+    /** The one that has the keyboard, by any part of it or by its folder, or that had it when the page was drawn again. */
+    const held =
+      own.find(({ path }) => path === row) ??
+      rest.find((file) => folderRow(groupOf(file)) === row) ??
+      own.find((file) => now(file).file === came.current.keys?.file);
+    /** Or else the first. Without its lines on the page, or in the place of one that is gone, it is not read. */
+    const one = rest.find((file) => (held ? file === held : !came.current.keys) && shows(at(file.path)));
     if (!one) return lead(rest.find((file) => held && own.indexOf(file) >= own.indexOf(held)) ?? rest[0]);
     /** The key presses the button of the file, as a hand does: a page that follows its end stops there too. */
-    const shown = at(one.path)!;
-    if (!open.has(one.path)) flushSync(() => shown.querySelector('summary')!.click());
-    shown.querySelector<HTMLElement>('[data-part=mark]')!.click();
+    at(one.path)!.querySelector<HTMLElement>('[data-part=mark]')!.click();
   });
   /** With the list: a key pressed at its first frame counts. */
   useLayoutEffect(() => {
@@ -321,7 +351,12 @@ export function FileChanges({
         aria-label={`${words}, ${file.path}`}
         aria-keyshortcuts={letters && !done ? 'L' : undefined}
         className="-ml-3 phone:min-h-11"
-        onClick={firstClick(() => (done ? markRead([versions.get(file)!], false) : goOn([file])))}
+        onPointerEnter={({ pointerType, currentTarget }) => {
+          /** Another commit puts the same button under a hand at rest: it did not come again. A finger always does. */
+          const rests = pointerType !== 'touch' && 'still' in currentTarget.dataset && came.current.hand?.file === now(file).file;
+          if (!rests) came.current.hand = now(file);
+        }}
+        onClick={firstClick(({ detail }) => press(file, detail ? 'hand' : 'keys'))}
       >
         {done ? <Undo2 aria-hidden className="size-4" /> : <Check aria-hidden className="size-4" />}
         {words}
@@ -384,7 +419,16 @@ export function FileChanges({
         </p>
         <Size files={files} all={all} className="ml-auto text-sm text-muted-foreground" />
       </div>
-      <ul ref={list} aria-label="Fichiers changés" className="m-0 list-none border-b p-0">
+      <ul
+        ref={list}
+        aria-label="Fichiers changés"
+        onFocus={({ target }) => {
+          const row = target.closest<HTMLElement>('[data-row]')!.dataset.row;
+          const file = own.find(({ path }) => path === row);
+          came.current.keys = file && now(file);
+        }}
+        className="m-0 list-none border-b p-0"
+      >
         {groups.map((group) => {
           if (group.folder === undefined) return group.files.map(row(group));
           const name = folderRow(group);

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { about, journal, open, openCheck, request, seedMessages, stopped } from './rig';
+import { about, journal, open, openCheck, request, seedMessages, stopped, visit } from './rig';
 import { syntheticEligibleCapability, syntheticFingerprint } from './scenario';
 import type { MessageCapability, Reading } from '../src/desktop';
 
@@ -219,10 +219,10 @@ test('Steer · waits for each answer even in another space', { tag: '@flow' }, a
   };
   await rig.enqueue('Étape 1');
   await rig.enqueue('Étape 2');
-  await page.getByRole('navigation', { name: 'Espaces' }).getByText('Mes PR').click();
+  await visit(page, 'Mes PR');
   rig.answer();
   await expect.poll(() => rig.sent().length).toBe(1);
-  await page.getByRole('navigation', { name: 'Espaces' }).getByText('Fleet').click();
+  await visit(page, 'Fleet');
   await unfold(page);
   await expect(queue(page)).toContainText('Étape 2');
   await expect(queue(page)).not.toContainText('Étape 1');

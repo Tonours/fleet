@@ -12,7 +12,7 @@ import {
   GitBranch,
   RefreshCw,
 } from 'lucide-react';
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { memo, useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Button } from '#components/ui/button';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
@@ -119,9 +119,11 @@ function CheckRow({ check }: { check: { name: string; status: string; url: strin
   );
 }
 
-export function PersonalDetail({
+/** What GitHub says of a pull request. A hidden one is drawn again when it shows. */
+export const PersonalDetail = memo(function PersonalDetail({
   scope,
   pr,
+  hidden,
   active,
   inspect,
   discuss,
@@ -131,6 +133,8 @@ export function PersonalDetail({
 }: {
   scope: Scope;
   pr: Personal;
+  /** Its owner has it in hand, and reads another one. */
+  hidden: boolean;
   active: boolean;
   omitted: boolean;
   outsideHour: boolean;
@@ -220,6 +224,7 @@ export function PersonalDetail({
   const sample = received ? received + (received === 1 ? ' contrôle reçu' : ' contrôles reçus') : 'Aucun contrôle reçu';
   return (
     <div
+      hidden={hidden}
       className="min-w-0 min-[64rem]:grid min-[64rem]:grid-cols-[minmax(0,1fr)_var(--state)]"
       onFocusCapture={(event) => {
         focused.current = event.target;
@@ -590,4 +595,4 @@ export function PersonalDetail({
       </aside>
     </div>
   );
-}
+}, (was, now) => was.hidden && now.hidden);

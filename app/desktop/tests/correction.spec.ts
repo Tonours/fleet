@@ -834,7 +834,7 @@ test('A page that was opened again while its text waited for the Chief does not 
   await expect(itsPage, 'it leaves with its agent').toHaveCount(0);
   rig.subjects.splice(filters, 0, gone);
   await poll(page);
-  await page.getByRole('button', { name: 'Filtres de recherche' }).click();
+  await page.getByRole('main').getByRole('button', { name: 'Filtres de recherche' }).click();
   await expect(goesOn(page)).toBeVisible();
 
   settle();

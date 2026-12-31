@@ -499,6 +499,8 @@ fn removes_only_a_project_that_nothing_uses() {
         machine: "mini".into(),
         ssh: "mini".into(),
         fleet: "there".into(),
+        repo: "acme/web".into(),
+        branch: None,
     };
     unit.storage.record_dispatch(&away).expect("dispatch");
     throws(

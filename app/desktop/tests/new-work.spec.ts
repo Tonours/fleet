@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order, type factoryPeer } from './factory';
 import { pocket, small } from './phone';
-import { here, open, places, visit } from './rig';
+import { here, open, otherViews, places, viewOf, visit } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
@@ -56,6 +56,26 @@ test('N pressed while the space before is still being drawn has the sentence rea
     await null;
     press('n');
   });
+  await expect(request(page)).toBeFocused();
+});
+
+test('N pressed while a menu leaves has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await visit(page, 'Usine');
+  await otherViews(page).click();
+  /** It is closed, still drawn, and still has the focus. */
+  const pressed = page.getByRole('menu').evaluate((menu) => new Promise<boolean>((done) => {
+    new MutationObserver((_, watch) => {
+      if (!menu.matches('[data-closed]')) return;
+      watch.disconnect();
+      const held = menu.contains(document.activeElement);
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
+      done(held);
+    }).observe(menu, { attributes: true });
+  }));
+  await viewOf(page, 'Usine').click();
+  expect(await pressed, 'the menu had the focus').toBe(true);
+  await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(request(page)).toBeFocused();
 });
 

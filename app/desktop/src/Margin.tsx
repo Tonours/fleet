@@ -388,7 +388,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, missin
       <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
       {brief && acts.says && <div className="sr-only">{acts.says}</div>}
       {button && (
-        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => falls(e) && e.stopPropagation()}>
+        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => (falls(e) || (decides && e.detail > 1)) && e.stopPropagation()}>
           {folds && write && (
             <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
               <MessageSquare aria-hidden className="size-4" />

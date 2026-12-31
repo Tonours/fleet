@@ -375,7 +375,13 @@ for (const [how, one, then, reads, says] of [
     await expect(decide).toHaveCount(0);
     /** The act has taken the place of another one. The owner reads what came before pressing it. */
     await page.clock.fastForward(1000);
-    await first.dblclick();
+    if (how === 'merges a commit') {
+      await first.click();
+      await expect(decide).toBeVisible();
+      /** A busy window can deliver the second click after the guard against an unexpected new act has expired. */
+      await page.clock.fastForward(1000);
+      await decide.dispatchEvent('click', { detail: 2 });
+    } else await first.dblclick();
     await expect(decide).toBeVisible();
     await expect(version(page).getByRole('button')).toHaveCount(0);
     /** The second press of a double one was not for it, the next one is. */

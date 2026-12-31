@@ -54,6 +54,15 @@ function waiting(key: string): Writing {
 /** The words that would show in it, or that wait under a proposal without a word. */
 export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
 
+/** Until its receipt, the message on its way stays on disk. Only what follows it belongs to the field. */
+export function hasAgentDraft(scope: Scope, target: AgentTarget) {
+  const key = threadKey(scope, target);
+  const ahead = draftAt<string>(key + ':next:draft').get();
+  if (typeof ahead === 'string' && ahead.trim()) return true;
+  const writing = waiting(key);
+  return !(pendingOperation(key + ':pending') && letterOf(writing)) && !!inField(uncovered(writing)).trim();
+}
+
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
   const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
@@ -298,12 +307,13 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     }
   }
   useLayoutEffect(() => {
-    if (!ahead || busy || pending) return;
+    /** Another view of this agent can be sending even while this one is at rest. */
+    if (!ahead || busy || pending || pendingOperation(receipt)) return;
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
     const kept = waiting(key);
     write(typed(kept, goingOn(inField(kept), ahead)));
-  }, [ahead, busy, pending]);
+  }, [ahead, busy, pending, shown]);
   /** A message to verify is sent again as it was: a reference waits for its receipt. What is typed ahead goes under it. */
   useLayoutEffect(() => {
     if (!reference || !target || pending || ahead) return;

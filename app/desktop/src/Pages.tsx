@@ -127,6 +127,7 @@ export function usePages(
   waits: readonly Waiting[],
   /** Nothing else takes the third column. */
   spare: boolean,
+  closed?: string,
 ) {
   const columns = useMedia('(min-width: 75rem)');
   const three = useMedia('(min-width: 137.5rem)');
@@ -293,7 +294,7 @@ export function usePages(
   const recent = [...used.filter((key) => key !== shows), ...(shows ? [shows] : [])].filter((key) => wanted.some((page) => page.key === key));
   const isKept = (key: string) => {
     const thread = wanted.find((page) => page.key === key)?.ref?.memberId;
-    return inHands.some((tab) => tab.thread === thread);
+    return (!!thread && thread === closed) || inHands.some((tab) => tab.thread === thread);
   };
   const old = recent.filter((key) => key !== subject?.key && key !== rest && !isKept(key)).slice(0, -most);
   const left = wanted.filter(({ key }) => !old.includes(key));

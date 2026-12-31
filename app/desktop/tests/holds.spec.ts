@@ -88,11 +88,11 @@ test('A hint reaches the agent, then the work starts again', { tag: '@flow' }, a
 
   await expect(ways(page)).toHaveCount(0);
   await expect(title(page)).toBeFocused();
-  expect(await top(page)).toBe(0);
+  await expect.poll(() => top(page)).toBe(0);
   await expect(sheet(page).locator('[data-part=name] > p')).toHaveText(/^Repartià \d\d:\d\d$/);
   await stepsAre(page).toEqual(expect.arrayContaining(['Fusion, à venir']));
-  expect(letters(rig)).toEqual([words]);
-  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+  await expect.poll(() => letters(rig)).toEqual([words]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 
   rig.chat.factory.orders = [stalled({ movedAt: now + minute })];
   await expect(hint(page), 'the next one starts empty').toHaveValue('');
@@ -119,7 +119,7 @@ test('A hint that did not leave stays, and one that arrived never leaves twice',
   await relaunch(page).click();
   await expect(ways(page)).toHaveCount(0);
   expect(letters(rig), 'what Fleet refused never reached its agent').toEqual(['Regarde login.spec.ts.']);
-  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
 test('A lost hint reply is checked before retrying the order', { tag: '@flow' }, async ({ page }) => {
@@ -157,8 +157,8 @@ test('Without a word the work starts again as it is, and a hint too long waits',
   await hint(page).fill('');
   await relaunch(page).click();
   await expect(ways(page)).toHaveCount(0);
-  expect(letters(rig)).toEqual([]);
-  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+  await expect.poll(() => letters(rig)).toEqual([]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
 test('A work that goes on by itself leaves to its owner what they were writing', { tag: '@flow' }, async ({ page }) => {
@@ -178,8 +178,8 @@ test('A work that goes on by itself leaves to its owner what they were writing',
   await expect(written.getByRole('button', { name: 'Retirer' })).toBeDisabled();
   sent.pass();
   await expect(ways(page)).toHaveCount(0);
-  expect(letters(rig)).toEqual(['Regarde login.']);
-  expect(rig.chat.factory.acted).toEqual([]);
+  await expect.poll(() => letters(rig)).toEqual(['Regarde login.']);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([]);
 });
 
 test('A command is written whole, is copied, and its act checks that it worked', { tag: '@flow' }, async ({ page }) => {
@@ -199,8 +199,8 @@ test('A command is written whole, is copied, and its act checks that it worked',
   const wide = await copy.evaluate((el) => el.getBoundingClientRect().width);
   await copy.click();
   await expect(first.getByRole('button', { name: 'Copié' })).toBeVisible();
-  expect(await first.getByRole('button', { name: 'Copié' }).evaluate((el) => el.getBoundingClientRect().width)).toBe(wide);
-  expect(copied).toEqual(['fleet order retry redirection --allow config/routes.yml']);
+  await expect.poll(() => first.getByRole('button', { name: 'Copié' }).evaluate((el) => el.getBoundingClientRect().width)).toBe(wide);
+  await expect.poll(() => copied).toEqual(['fleet order retry redirection --allow config/routes.yml']);
 
   await first.getByRole('button', { name: 'Vérifier' }).click();
   await expect(first).toContainText('Ordre relu à 08:45.');
@@ -212,7 +212,7 @@ test('A command is written whole, is copied, and its act checks that it worked',
   rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
   await first.getByRole('button', { name: 'Vérifier' }).click();
   await expect(ways(page)).toHaveCount(0);
-  expect(rig.chat.factory.acted).toEqual([]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([]);
 });
 
 test('A review that nobody could do says what stopped each try, and how to sign in again', { tag: '@flow' }, async ({ page }) => {
@@ -224,7 +224,7 @@ test('A review that nobody could do says what stopped each try, and how to sign 
   await expect(ways(page).first().locator('pre')).toHaveText('codex login');
   await ways(page).first().getByRole('button', { name: 'Relancer la relecture' }).click();
   await expect(ways(page)).toHaveCount(0);
-  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
 test('A work is given up from its ways out: a question says what that does, and nothing leaves before its act', { tag: '@flow' }, async ({ page }) => {
@@ -238,7 +238,7 @@ test('A work is given up from its ways out: a question says what that does, and 
   await page.keyboard.press('Escape');
   await expect(ask).toHaveCount(0);
   await expect(last).toBeFocused();
-  expect(rig.chat.factory.acted).toEqual([]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([]);
 
   await last.click();
   await expect(ask.getByLabel('Pourquoi'), 'what was written is still there').toHaveValue('Je finis à la main.');
@@ -254,7 +254,7 @@ test('A work is given up from its ways out: a question says what that does, and 
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(act(page)).toContainText('Cet ordre est abandonné');
   await expect(ways(page)).toHaveCount(0);
-  expect(rig.chat.factory.acted).toEqual([{ act: 'abandon', id: 'redirection', reason: 'Je finis à la main.' }]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'abandon', id: 'redirection', reason: 'Je finis à la main.' }]);
 });
 
 test('A suspension of a held work waits in its foot, and leaves it its ways out', { tag: '@flow' }, async ({ page }) => {
@@ -270,6 +270,8 @@ test('A suspension of a held work waits in its foot, and leaves it its ways out'
   sent.release('rejected');
   await expect(act(page).getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
   await expect(relaunch(page)).toBeEnabled();
+  await (await other(page, 'Suspendre…')).click();
+  await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après jeudi');
 });
 
 const others = 'Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on';
@@ -331,13 +333,13 @@ test.describe('on a phone', () => {
     await expect(part(page, 'Trois façons de repartir').getByRole('heading', { level: 2 })).toBeFocused();
     await expect(hint(page)).toBeInViewport();
     await expect(choose, 'one act is filled at a time').toHaveAttribute('data-variant', 'outline');
-    expect(await unfit(page)).toEqual([]);
+    await expect.poll(() => unfit(page)).toEqual([]);
     await expect(relaunch(page).locator('kbd'), 'no key is shown to a finger').toBeHidden();
     await hint(page).fill('Regarde login.spec.ts.');
     await relaunch(page).click();
     await expect(ways(page)).toHaveCount(0);
     await expect(title(page)).toBeFocused();
-    expect(await top(page)).toBe(0);
+    await expect.poll(() => top(page)).toBe(0);
   });
 
   test('A command slides, and what copies it stays in sight', { tag: '@flow' }, async ({ page }) => {
@@ -357,11 +359,11 @@ test.describe('on a phone', () => {
       const verify = await first.getByRole('button', { name: 'Vérifier' }).boundingBox();
       return Math.abs((await copy.boundingBox())!.y - verify!.y);
     }).toBeLessThan(2);
-    expect(await unfit(page)).toEqual([]);
+    await expect.poll(() => unfit(page)).toEqual([]);
     await enlarge(page, 1.5);
     await command.scrollIntoViewIfNeeded();
     await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
-    expect(await sheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect.poll(() => sheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
 });
 
@@ -384,7 +386,7 @@ test('A silent agent can be nudged once, with a visible message and without an o
   call.pass();
   await expect(stop).toContainText('Message envoyé');
   await expect.poll(() => rig.calls.flatMap((call) => call['agent-message']?.message ?? [])).toEqual([message]);
-  expect(rig.chat.factory.acted).toEqual([]);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([]);
 });
 
 test('A later silence does not inherit a failed nudge', { tag: '@flow' }, async ({ page }) => {
@@ -415,7 +417,7 @@ test('An unknown effect gives the exact commands to check it and settle it, neve
   await expect(check.getByRole('region', { name: /^Commande/ })).toHaveText(['fleet context --proposal p-41', 'fleet settle p-41 done', 'fleet settle p-41 failed']);
   await expect(check.getByRole('button', { name: 'Copier', exact: true })).toHaveCount(3);
   await expect(check.getByRole('button', { name: /Approuver|Renvoyer/ })).toHaveCount(0);
-  expect(chat.factory.acted).toEqual([]);
+  await expect.poll(() => chat.factory.acted).toEqual([]);
 });
 
 for (const reducedMotion of ['reduce', 'no-preference'] as const)

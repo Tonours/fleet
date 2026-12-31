@@ -265,7 +265,7 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
     }
   }
   const paused = scope.board.paused || scope.disabled;
-  const said = paused ? 'Fleet est en pause. Ton indice reste ici.' : offline ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
+  const said = offline || scope.disabled ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : paused ? 'Fleet est en pause. Ton indice reste ici.' : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
   const press = acts.during('retry', 'Relance…');
   const label = limit.past ? 'Indice trop long' : late ? 'Envoyer' : 'Relancer';
   return (

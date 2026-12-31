@@ -371,7 +371,7 @@ test('The act that opens a PR says then that it waits for GitHub, and opens it a
   await expect(act(page).getByRole('status')).toHaveText(`Ouverture impossible · ${pr.url}`);
   await page.clock.runFor(300);
   await expect(merge, 'nothing is on its way').toHaveAccessibleName('Fusionner #241 sur GitHub');
-  expect(browser.opened).toHaveLength(2);
+  await expect.poll(() => browser.opened).toHaveLength(2);
 });
 
 const tri = contested({ id: 'tri', title: 'Garder le tri', threadId: 't9' });
@@ -461,7 +461,7 @@ test('An order that is merged closes its ring over its new title, where its owne
   const { chat } = await followed(page);
   chat.factory.orders = [merged(), tri];
   await expect(closed(page)).toBeVisible();
-  expect(await moves()).toEqual([...ringOf('foot').slice(0, 2), 'foot: h2', 'foot: path', ...ringOf('place')]);
+  await expect.poll(moves).toEqual([...ringOf('foot').slice(0, 2), 'foot: h2', 'foot: path', ...ringOf('place')]);
 });
 
 test('With less motion a merge is there at once', { tag: '@flow' }, async ({ page }) => {
@@ -470,7 +470,7 @@ test('With less motion a merge is there at once', { tag: '@flow' }, async ({ pag
   const { chat } = await followed(page);
   chat.factory.orders = [merged(), tri];
   await expect(closed(page)).toBeVisible();
-  expect(await moves()).toEqual([]);
+  await expect.poll(moves).toEqual([]);
 });
 
 test('An order that was merged behind another page is found so', { tag: '@flow' }, async ({ page }) => {
@@ -481,7 +481,7 @@ test('An order that was merged behind another page is found so', { tag: '@flow' 
   await expect(inHand(page, 'Corriger la redirection')).toContainText('Fusionné');
   await inHand(page, 'Corriger la redirection').click();
   await expect(closed(page)).toBeVisible();
-  expect(await moves()).toEqual([]);
+  await expect.poll(moves).toEqual([]);
 });
 
 test('A daemon that takes no act is asked for none', { tag: '@flow' }, async ({ page }) => {
@@ -1166,7 +1166,7 @@ test.describe('on a phone', () => {
     await expect(act(page).getByRole('link')).toBeVisible();
     chat.factory.orders = [merged({ missingAtMerge: [], evidence: evidence() }), tri];
     await expect(onward(page)).toBeVisible();
-    expect(await moves()).toEqual(['foot: h2', ...ringOf('place')]);
+    await expect.poll(moves).toEqual(['foot: h2', ...ringOf('place')]);
     await expect(act(page).getByRole('button')).toHaveText(['Fusionné', 'Fermer l’onglet', 'Suivant : Garder le tri']);
     for (const [width, height] of [[390, 844], [844, 390]]) {
       await page.setViewportSize({ width, height });
@@ -1182,9 +1182,11 @@ test.describe('on a phone', () => {
     await read(page, ready());
     const merge = act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' });
     await expect(merge).toBeInViewport({ ratio: 1 });
-    const { lines, where } = await merge.evaluate((el) => ({ lines: (el as HTMLElement).innerText.split('\n').length, where: el.querySelector('[data-part=where]')!.getBoundingClientRect().width }));
-    expect(lines).toBe(1);
-    expect(where, 'it is heard, for want of room').toBeLessThanOrEqual(1);
+    await expect.poll(() => merge.evaluate((el) => {
+      const text = el.querySelector('span')!;
+      return text.getClientRects().length;
+    })).toBe(1);
+    await expect.poll(() => merge.locator('[data-part=where]').evaluate((el) => el.getBoundingClientRect().width), 'it is heard, for want of room').toBeLessThanOrEqual(1);
   });
 
   test('However large its text, the act of an open foot stays whole under its words', { tag: '@flow' }, async ({ page }) => {

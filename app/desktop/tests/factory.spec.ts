@@ -91,7 +91,7 @@ test('What a review leaves without blocking is counted beside each merge, and re
   await expect(noteOf('connexion')).toHaveText('Un fichier de tests supprimé, 3 remarques à lire');
   await expect(noteOf('tarifs')).toHaveText('Compare et visual en échec, des contrôles facultatifs en cours, 1 remarque à lire');
   await page.setViewportSize({ width: 390, height: 900 });
-  expect(await noteOf('tarifs').evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]), 'whole on a phone').toEqual([0, 0]);
+  await expect.poll(() => noteOf('tarifs').evaluate((el) => [el.scrollWidth - el.clientWidth, el.scrollHeight - el.clientHeight]), 'whole on a phone').toEqual([0, 0]);
   await look(page, 'redirection');
   await expect(act(page).getByText('Un fichier de tests supprimé, 3 remarques à lire')).toBeInViewport({ ratio: 1 });
   await act(page).getByRole('button', { name: 'Prêt, à regarder' }).click();
@@ -168,17 +168,17 @@ test('A check that failed without being required is named before the merge, in o
   const said = act(page).getByRole('button', { name: 'Contrôles facultatifs en échec : compare, visual. Des contrôles facultatifs sont encore en cours, dans Contrôles', exact: true });
   const before = (one: Node, other: Node | null) => !!(one.compareDocumentPosition(other!) & Node.DOCUMENT_POSITION_FOLLOWING);
   await expect(short).toHaveAttribute('data-tone', 'attention');
-  expect(await short.evaluate(before, await list(page).getByRole('link', { name: 'Fusionner #7' }).elementHandle())).toBe(true);
+  await expect.poll(async () => short.evaluate(before, await list(page).getByRole('link', { name: 'Fusionner #7' }).elementHandle())).toBe(true);
   await rows(page).first().click();
   await expect(said).toHaveAttribute('data-tone', 'attention');
   await expect(act(page).getByRole('heading'), 'it calls for a look').toHaveText('Prêt, à regarder');
-  expect(await said.evaluate(before, await act(page).getByRole('link', { name: 'Fusionner #7' }).elementHandle())).toBe(true);
+  await expect.poll(async () => said.evaluate(before, await act(page).getByRole('link', { name: 'Fusionner #7' }).elementHandle())).toBe(true);
 
   const none = { ...optional, failed: [], running: false };
   chat.factory.orders = [{ ...merge, pr: { ...pull, optional: { ...none, whole: false } } }, over];
   await page.clock.runFor(21_000);
   await expect(act(page).getByRole('button', { name: 'Ses contrôles facultatifs n’ont pas tous été lus, dans Contrôles' })).toHaveAttribute('data-tone', 'attention');
-  await expect(page.locator('#factory-pane').getByText('Des contrôles facultatifs non lus')).toHaveAttribute('data-tone', 'attention');
+  await expect(list(page).getByText('Des contrôles facultatifs non lus', { exact: true })).toHaveAttribute('data-tone', 'attention');
   chat.factory.orders = [{ ...merge, pr: { ...pull, optional: none } }, over];
   await page.clock.runFor(21_000);
   await expect(page.locator('#factory-pane').getByText('facultatif')).toHaveCount(0);
@@ -945,7 +945,7 @@ test('A change merged on the word of its agent alone goes on saying so', { tag: 
   await expect(part(page, 'Relecture')).not.toContainText(/n’a plus rien de bloquant contre cette version|par un autre modèle/);
   await expect(disputed(page)).toHaveCount(1);
   await expect(disputed(page).locator('.text-success, .text-warning'), 'neither given nor waited for').toHaveCount(0);
-  await expect(act(page).getByRole('button'), 'nothing is left to settle').toHaveText(['Fermer l’onglet']);
+  await expect(act(page).getByRole('button'), 'nothing is left to settle').toHaveText(['Fermer l’onglet', 'Suivant : MCP']);
 });
 
 test('A change merged before its review was given never says that it was reviewed', { tag: '@flow' }, async ({ page }) => {

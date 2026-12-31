@@ -389,7 +389,7 @@ const settles = '1 blocking objection that only its agent answered: `fleet order
 
 test('a merge is offered on the word of the daemon, and never on the phase alone', () => {
   assert.equal(stateOf(merging(), 'Claude').act, 'Fusionner');
-  // The phase can be the one of a moment before: what holds an order is judged as it is read.
+  /** The phase can predate the decision the daemon makes when it reads the order. */
   for (const [action, act, own] of [
     ['PR #7 is closed: reopen it or abandon the order', 'Débloquer'],
     ['its thread is gone: `fleet order abandon x --reason <text>`, then start it again', 'Débloquer'],
@@ -536,7 +536,7 @@ test('an order whose base requires no check says that its proof is weaker', () =
     'Preuve plus faible : main n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un.',
   );
   assert.match(cautionOf(order('checking', { caution, pr })), / Cette PR change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
-  // Once it is ready, what is left to look at names them.
+  /** Once the order is ready, the foot names the files. */
   const ready = merging({ caution, pr });
   assert.doesNotMatch(cautionOf(ready), /change sa CI/);
   assert.deepEqual(lines(ready), ['La PR supprime un fichier de tests : a.test.ts', 'La PR change sa CI : .github/workflows/ci.yml', 'main n’exige aucun contrôle']);

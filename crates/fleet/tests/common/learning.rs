@@ -1462,23 +1462,23 @@ fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
 #[path = "experiments.rs"]
 mod experiments;
 
+async fn correct_outcome(made: &Studied, id: &str) {
+    let change = json!({"kind":"outcome","outcome":"clear","cause":"unknown"});
+    made.call(record(id, 0, change)).await.unwrap();
+}
+
 #[test]
 fn a_correction_does_not_hide_new_work_after_a_failed_study() {
     run(async {
         let made = Studied::new(10, true, None);
         assert_eq!(made.sweep().await["last"]["status"], "failed");
-        let correct = |id| {
-            record(
-                id,
-                0,
-                json!({"kind":"outcome","outcome":"clear","cause":"unknown"}),
-            )
-        };
-        made.call(correct("o-n0")).await.unwrap();
+        correct_outcome(&made, "o-n0").await;
         made.sweep().await;
         assert_eq!(made.runs(), 1, "same failed batch");
-        dated(&made, &made.repo, "new", "2026-12-02T00:00:00.000Z", &[]);
-        made.call(correct("o-n1")).await.unwrap();
+        skew_clock(1_000);
+        dated(&made, &made.repo, "new", &iso_string(now_ms()), &[]);
+        skew_clock(1_000);
+        correct_outcome(&made, "o-n1").await;
         let unread = made.env.storage.unstudied_orders(10).unwrap();
         assert_ne!(unread[0], "o-new");
         assert!(unread.iter().any(|id| id == "o-new"));
@@ -1486,6 +1486,68 @@ fn a_correction_does_not_hide_new_work_after_a_failed_study() {
         assert_eq!(made.runs(), 2);
         made.sweep().await;
         assert_eq!(made.runs(), 2, "the new failed batch also waits");
+    });
+}
+
+#[test]
+fn a_failed_study_retries_when_corrections_push_a_new_closure_off_the_page() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        assert_eq!(made.sweep().await["last"]["status"], "failed");
+        skew_clock(1_000);
+        dated(&made, &made.repo, "new", &iso_string(now_ms()), &[]);
+        skew_clock(1_000);
+        for n in 0..10 {
+            correct_outcome(&made, &format!("o-n{n}")).await;
+        }
+        let page = made.env.storage.unstudied_orders(10).unwrap();
+        assert_eq!(page.len(), 10);
+        assert!(!page.iter().any(|id| id == "o-new"));
+        let retried = made.sweep().await;
+        assert_eq!(made.runs(), 2);
+        assert_eq!(retried["last"]["orders"], 10);
+        assert_eq!(retried["unread"], 11);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2, "one closure unlocks only one retry");
+    });
+}
+
+#[test]
+fn a_failed_study_of_one_older_order_still_waits_after_nine_corrections() {
+    run(async {
+        let made = Studied::new(10, true, Some(&[]));
+        dated(&made, &made.repo, "older", "2026-11-30T00:00:00.000Z", &[]);
+        assert_eq!(made.sweep().await["unread"], 1);
+        std::fs::remove_file(made.scripts.join("study.json")).unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        assert_eq!(made.settled().await["last"]["status"], "failed");
+        let last = made.env.storage.last_study().unwrap().unwrap();
+        assert_eq!(last.orders, ["o-older"]);
+        for n in 0..9 {
+            correct_outcome(&made, &format!("o-n{n}")).await;
+        }
+        assert_eq!(made.sweep().await["unread"], 10);
+        assert_eq!(made.runs(), 2, "corrections cannot start a paid retry");
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        assert_eq!(made.runs(), 3, "the owner can still retry");
+    });
+}
+
+#[test]
+fn a_failed_study_ignores_orders_closed_at_or_before_its_end() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let failed = made.sweep().await;
+        assert_eq!(failed["last"]["status"], "failed");
+        let end = failed["last"]["endedAt"].as_i64().unwrap();
+        dated(&made, &made.repo, "during", &iso_string(end - 1), &[]);
+        dated(&made, &made.repo, "same", &iso_string(end), &[]);
+        made.sweep().await;
+        assert_eq!(made.runs(), 1);
+        dated(&made, &made.repo, "after", &iso_string(end + 1), &[]);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2);
     });
 }
 

@@ -7075,10 +7075,12 @@ fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
         assert_eq!(shown["unread"], 10);
         made.sweep().await;
         assert_eq!(made.runs(), 1, "it is not paid for twice");
+        skew_clock(1_000);
         db(&made.env)
-            .execute_batch(
+            .execute(
                 "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
-                 SELECT 'o-new', 'o-new', project, 'new', repo, tier, recipe, 'd', phase, 'o-new', 1, created_at, '2026-12-02T00:00:00.000Z' FROM factory_orders LIMIT 1",
+                 SELECT 'o-new', 'o-new', project, 'new', repo, tier, recipe, 'd', phase, 'o-new', 1, created_at, ? FROM factory_orders LIMIT 1",
+                [iso_string(now_ms())],
             )
             .expect("another order");
         made.sweep().await;

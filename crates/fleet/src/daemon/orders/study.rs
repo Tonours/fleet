@@ -309,14 +309,14 @@ impl Orders {
                 .end_study(last.seq, StudyStatus::Failed, &why, &[])?;
             return Ok(());
         }
-        let unread = self.storage.unstudied_orders(EVERY)?;
-        if unread.len() < EVERY {
+        if let Some(last) = &last
+            && last.status == StudyStatus::Failed
+            && !self.storage.order_closed_after(last)?
+        {
             return Ok(());
         }
-        if let Some(last) = last
-            && last.status == StudyStatus::Failed
-            && !self.storage.new_closure(&last.orders, &unread)?
-        {
+        let unread = self.storage.unstudied_orders(EVERY)?;
+        if unread.len() < EVERY {
             return Ok(());
         }
         self.study(&unread).map(|_| ())

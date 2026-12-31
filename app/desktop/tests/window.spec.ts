@@ -299,7 +299,7 @@ test('switching a live source clears its snapshot and cancels its scheduled poll
   await expect(page.getByRole('article')).toHaveCount(3);
   await choose(page, 'macbook-work');
   await expect(source(page)).toHaveAccessibleName('Machine : macbook-work, connexion en cours');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+  await expect(page.getByRole('heading', { level: 1, name: 'Connexion à macbook-work…', exact: true })).toBeVisible();
   await expect(page.getByRole('article')).toHaveCount(0);
   // Nothing of the other source is left, its dates included.
   await expect(page.locator('time')).toHaveCount(0);

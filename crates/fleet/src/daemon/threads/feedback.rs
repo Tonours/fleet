@@ -564,6 +564,9 @@ impl Threads {
         let Some(thread) = self.storage.thread(id)? else {
             return Ok(true);
         };
+        if self.storage.open_order_of(&thread.id)?.is_some() {
+            return Ok(true);
+        }
         if thread.kind != ThreadKind::Thread
             || !matches!(
                 thread.state,

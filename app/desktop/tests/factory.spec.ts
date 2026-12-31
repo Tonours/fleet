@@ -107,15 +107,14 @@ test('What a review leaves without blocking is counted beside each merge, and re
   const left = act(page).getByRole('button', { name: '3 remarques à lire dans Relecture' });
   const [said, button] = [(await left.boundingBox())!, (await act(page).getByRole('link', { name: 'Fusionner #7' }).boundingBox())!];
   expect(said.y + said.height, 'over its button on a phone').toBeLessThanOrEqual(button.y);
-  const thread = await exchange(page);
-  await expect(thread).toContainText('Relecture de la logique, tour 1 : rien de bloquant, 3 remarques');
-  await expect(thread.locator('[data-part=happened] span').filter({ hasText: 'sécurité' })).toHaveText(/ : rien de bloquant$/);
-  await agent(page).getByRole('button', { name: 'Fermer l’échange' }).click();
   await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, 3 remarques, fait');
   await left.click();
   await expect(part(page, 'Relecture').getByRole('heading', { level: 2 })).toBeFocused();
   await expect(part(page, 'Relecture').getByRole('list', { name: 'Relectures' }).getByRole('listitem').first()).toHaveText('Logiquetour 1, rien de bloquant');
   await expect(review(page, 'Logique').getByRole('listitem')).toHaveText(['MoyenAn empty list writes no header.', 'MineurWho reads the last line?']);
+  const thread = await exchange(page);
+  await expect(thread).toContainText('Relecture de la logique, tour 1 : rien de bloquant, 3 remarques');
+  await expect(thread.locator('[data-part=happened] span').filter({ hasText: 'sécurité' })).toHaveText(/ : rien de bloquant$/);
 });
 
 test('What has waited longest for the owner comes first, and says since when', { tag: '@flow' }, async ({ page }) => {

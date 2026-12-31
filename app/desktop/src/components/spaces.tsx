@@ -4,7 +4,7 @@ import { keyOf, spaces, type Space } from '../desktop';
 import { ToolLine, ToolMenu } from './tool-menu';
 import { Button } from './ui/button';
 
-const mac = () => /Mac|iP/.test(navigator.userAgent);
+export const mac = () => /Mac|iP/.test(navigator.userAgent);
 /** ⌘ on a Mac, Ctrl elsewhere. */
 export const command = (key: string) => (mac() ? `⌘${key}` : `Ctrl ${key}`);
 /** ⌥ on a Mac, Alt elsewhere. */

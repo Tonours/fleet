@@ -60,6 +60,28 @@ test('a tab keeps its place while its work moves on, under the name of now', () 
   assert.equal(fresh(moved, nothingNewNorLost), moved);
 });
 
+test('two works that turn out to be one have one tab, the first one or the one that its owner reads', () => {
+  const { tabs } = hand({ order: 'o', thread: 't1', pr: 'p1' }, { thread: 't2' }, { pr: 'p2', page: { to: 'pull', space: 'reviews' } });
+  const read = [work({ order: 'o', thread: 't1', pr: 'p2', at: 3 }), work({ thread: 't2' })];
+  const refs = (all) => all.map(({ id, order, thread, pr }) => [id, order, thread, pr]);
+  assert.deepEqual(refs(fresh(tabs, read)), [['order:o', 'o', 't1', 'p2'], ['thread:t2', undefined, 't2', undefined]]);
+  const shown = fresh(tabs, read, false, 'pr:p2');
+  assert.deepEqual(refs(shown), [['thread:t2', undefined, 't2', undefined], ['pr:p2', 'o', 't1', 'p2']]);
+  assert.deepEqual(shown[1].page, { to: 'pull', space: 'reviews' });
+  assert.equal(fresh(shown, read, false, 'pr:p2'), shown);
+  // The same once one opens the first of the two.
+  const opened = open(tabs, tab({ order: 'o', thread: 't1', pr: 'p2' }));
+  assert.deepEqual([ids(opened), opened.id], [['order:o', 'thread:t2'], 'order:o']);
+});
+
+test('two agents of one PR keep their two tabs, whoever follows it', () => {
+  const { tabs } = hand({ pr: 'p' }, { thread: 't1' }, { thread: 't2' });
+  const read = [work({ thread: 't1', pr: 'p' }), work({ thread: 't2', pr: 'p' })];
+  assert.deepEqual(ids({ tabs: fresh(tabs, read) }), ['pr:p', 'thread:t2']);
+  assert.deepEqual(ids({ tabs: fresh(tabs, read, false, 'thread:t2') }), ['pr:p', 'thread:t2']);
+  assert.deepEqual(ids({ tabs: fresh(tabs, read, false, 'thread:t1') }), ['thread:t1', 'thread:t2']);
+});
+
 test('while the orders are not read, the agent of one does not give it its name', () => {
   const { tabs } = hand({ order: 'o1', thread: 't1' }, { thread: 't2' });
   const read = [work({ thread: 't1', name: 'Nora' }), work({ thread: 't2', name: 'Iris' })];

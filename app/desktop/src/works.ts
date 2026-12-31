@@ -167,6 +167,12 @@ const rowOf = (space: 'personal' | 'reviews', pr: { repo: string; number: number
   leads: { to: 'pull', space, target: pullKey(space, pr) } as const,
 });
 
+/** The PR of an order. */
+function pullOf({ pr }: OrderRow) {
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
+  return repo ? { repo, number: pr!.number } : undefined;
+}
+
 /** Every work of the reading, once. */
 export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
   const { missions } = board.desktop;
@@ -234,10 +240,9 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     const { id, project, slug, pr } = order;
     const thread = threadOfOrder(order);
     const agent = members.get(thread);
-    const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
     threads.add(thread);
     // Its agent can have the PR before it. When it has another one, that one is another work.
-    const its = repo ? { repo, number: pr!.number } : agent && memberPull(agent);
+    const its = pullOf(order) ?? (agent && memberPull(agent));
     if (its) pulls.add(prOf(its));
     const review = reviewOf(its);
     const { word, mark, act } = stateOf(order, 'Son agent');
@@ -341,11 +346,12 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
   }
 
   for (const order of past) {
-    const { id, project, slug, title, threadId: thread, pr } = order;
+    const { id, project, slug, title, pr } = order;
+    const [thread, its] = [threadOfOrder(order), pullOf(order)];
     const { word, mark } = stateOf(order, 'Son agent');
     day.aside.push({
-      key: `order:${id}`, name: title ?? slug, project, pull: pr?.number,
-      order: id, thread, at: flowOf(order).at, mark, says: word, word, leads: { to: 'order', id },
+      key: `order:${id}`, name: title ?? slug, project, pull: pr?.number, pr: its && prOf(its),
+      order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, mark, says: word, word, leads: { to: 'order', id },
     });
   }
 
@@ -374,7 +380,7 @@ export interface Held extends Day {
  */
 export function holding(drawn: Day, now: Day, open = ''): Held {
   const rows = [...drawn.waits, ...drawn.going, ...drawn.halted];
-  const works = new Set<Work>([...now.waits, ...now.going, ...now.halted]);
+  const works = new Set(worksIn(now));
   /** What became of each row: the work of the same key, else one of the same PR that has no row. */
   const become = new Map<string, Work>();
   for (const id of ['key', 'pr'] as const)

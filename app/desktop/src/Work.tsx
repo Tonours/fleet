@@ -14,6 +14,7 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
+import type { Tabs } from './inHand';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { host } from './phone';
@@ -58,8 +59,10 @@ type PersonalProps = Scope & {
   resetFilter?: number;
   /** Synchronously select a PR before layout focus runs (e.g. from the palette on compact screens). */
   jump?: { pull: string; seq: number };
-  /** The ones that the owner has in hand: their pages stay as they were left. */
-  held: readonly string[];
+  /** What the owner has in hand: the page of each pull request stays as it was left. */
+  held: Tabs;
+  /** The one that this view shows. */
+  tab?: string;
   /** The owner chooses another pull request. */
   chose: () => void;
   inspect?: ReviewResult;
@@ -76,6 +79,7 @@ export function Personal({
   resetFilter = 0,
   jump,
   held,
+  tab,
   chose,
   inspect,
   consult,
@@ -127,10 +131,10 @@ export function Personal({
   const rows = groups.flatMap((group) => group.items);
   const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
-  /** The pages that are drawn: the one that shows, and those of the works in hand. */
-  const [drawn, draw] = useState<readonly (typeof rows)[number][]>([]);
+  /** The pages that are drawn: the one that shows, and those of the works in hand. Two works of one pull request have each their own. */
+  const [drawn, draw] = useState<readonly { key: number; tab?: string; pr: (typeof rows)[number] }[]>([]);
   const chosen = prs?.groups?.flatMap(group => group.items).find(row => identity(row) === picked);
-  const known = [...drawn, ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
+  const known = [...drawn.map(({ pr }) => pr), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
   const missing = !prs || (prs.read < prs.total && !chosen && known);
   /** One that a tab leads to can have left before this list ever had it. */
@@ -138,9 +142,19 @@ export function Personal({
   const removed = !missing && !chosen && (known || led);
   const selected = missing ? (known ?? (led ? undefined : last)) : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
-  const kept = drawn.flatMap((pr) => (selected && identity(pr) === selection ? [selected] : held.includes(identity(pr)) ? [pr] : []));
-  if (selected && !kept.includes(selected)) kept.push(selected);
-  if (kept.length !== drawn.length || kept.some((pr, i) => pr !== drawn[i])) draw(kept);
+  const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
+  /** A page goes with the tab that its owner closes, unless this view shows it by itself. */
+  const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && identity(one.pr) === selection));
+  const page =
+    left.find((one) => identity(one.pr) === selection && one.tab === tab) ??
+    left.find((one) => identity(one.pr) === selection && !(one.tab && tab));
+  const kept = left.flatMap((one) => {
+    if (one !== page) return workOf(one)?.pr === pullKey('personal', one.pr) ? one : [];
+    const owner = one.tab ? workOf(one)?.id : tab;
+    return owner === one.tab && selected === one.pr ? one : { ...one, tab: owner, pr: selected! };
+  });
+  if (selected && !page) kept.push({ key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, pr: selected });
+  if (kept.length !== drawn.length || kept.some((one, i) => one !== drawn[i])) draw(kept);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs) {
       if (!removed) remember(selected);
@@ -296,15 +310,15 @@ export function Personal({
             {picked.replace('#', ' #')} sera lue au prochain relevé de GitHub.
           </p>
         ))}
-        {kept.map((pr) => (
+        {kept.map(({ key, pr }) => (
           <PersonalDetail
-            key={identity(pr)}
+            key={key}
             scope={scope}
             omitted={!!missing}
             outsideHour={!missing && recent && !isRecent(pr, at)}
             pr={pr}
-            hidden={pr !== selected}
-            active={active && pr === selected}
+            hidden={key !== page?.key}
+            active={active && key === page?.key}
             inspect={missing ? undefined : inspect}
             discuss={discuss}
             talkAbout={talkAbout}

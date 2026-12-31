@@ -104,8 +104,10 @@ export function Page({
       if (!current) return;
       arrival.met = true;
       arrival.back ??= holdFocus();
-      if (arrival.to?.getClientRects().length) arrival.to.focus({ preventScroll: true });
-      else if (!(arrival.writes && enter?.())) heading.current?.focus({ preventScroll: true });
+      arrival.to?.focus({ preventScroll: true });
+      /** One that is hidden or off by now does not take it. */
+      const took = !!arrival.to && document.activeElement === arrival.to;
+      if (!took && !(arrival.writes && enter?.())) heading.current?.focus({ preventScroll: true });
       meet(arrival);
     });
     return () => {

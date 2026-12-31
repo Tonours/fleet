@@ -25,7 +25,7 @@ import { Notice } from '#components/notice';
 import { LostDecision } from '#components/lost-decision';
 import { Acts, Asked, Beside, prose } from '#components/request';
 import type { Tool } from '#components/tool-menu';
-import { Find, Views } from '#components/spaces';
+import { Find, mac, Views } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
 import { Run, Stopped, type Stop } from '#components/stopped';
 import { Check } from '#components/verifications';
@@ -40,7 +40,7 @@ import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
 import { placeOfKey, singleKeys, useSingleKeys } from './singleKeys';
-import { comeBack, leave, type Left } from './spot';
+import { comeBack, leave, takes, type Left } from './spot';
 import { holdTracking, trackingPlace } from './ReviewTracking';
 import {
   type Detail,
@@ -239,7 +239,7 @@ function restore(main: HTMLElement, position?: Position) {
       element = comment;
     }
   }
-  const target = element?.isConnected && element.getClientRects().length
+  const target = takes(element)
     ? element
     : main.querySelector<HTMLElement>('section:not([hidden])[aria-label="Mes PR"] [data-part=missing-pull]') ?? main;
   target.focus({ preventScroll: true });
@@ -432,9 +432,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const loaded = useRef<Loaded[]>([]);
   /** What had the focus last in a page: neither the bar nor a dialog takes it from there. */
   const touched = useRef<HTMLElement>(null);
+  /** The same without the rows of other works: one that is pressed has the focus before the work that shows is left. */
+  const within = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const touch = ({ target }: FocusEvent) => {
-      if (target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane')) touched.current = target;
+      if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane'))) return;
+      touched.current = target;
+      if (!target.matches('.desk-row:not([aria-current=true])')) within.current = target;
     };
     document.addEventListener('focusin', touch);
     return () => document.removeEventListener('focusin', touch);
@@ -675,6 +679,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   ]), [d.watch, d.history.items]);
   const inHand = useInHand(props.target, works, {
     today: day,
+    tab,
     /** In Fleet the app can show another subject than the one that its owner opened. */
     shows: ({ id, thread = '' }: Taken) => id === tab && (space !== 'chief' || thread === pages.thread),
     launched,
@@ -688,8 +693,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
-  function keepPlace() {
-    const [from, work, last] = [shown.current, shownTab.current, touched.current];
+  function keepPlace(last = touched.current) {
+    const [from, work] = [shown.current, shownTab.current];
     if (!main.current) return;
     const key = placeOf(from, work);
     const pane = from === 'day' ? daySlot : main.current;
@@ -965,7 +970,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** In a view its owner chooses something else than the work in hand that it showed. */
   function chose() {
     if (shownTab.current === undefined) return;
-    keepPlace();
+    keepPlace(within.current);
     leaveTab();
   }
   /** The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had. */
@@ -1198,7 +1203,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         // The day is drawn again each time: its row is another element.
         const row = day && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
         const last = row ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`) : left?.focus;
-        const shows = last?.isConnected && last.getClientRects().length ? last : undefined;
+        const shows = takes(last) ? last : undefined;
         // Meanwhile the row can have moved, or left: the title then takes the focus.
         if (day) page.scrollTo(0, row && !shows ? 0 : (left?.top ?? 0));
         if (row) shows?.scrollIntoView({ block: 'nearest' });
@@ -1310,7 +1315,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     pointed(false);
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     if (behindModal(e)) return;
-    const figure = placeOfKey(e);
+    /** On a Mac the same keys write signs, `{` and `«` among them: a field keeps them. */
+    const figure = mac() && e.target.matches('input, textarea') ? undefined : placeOfKey(e);
     if (figure !== undefined) {
       const to = figure ? inHand.tabs[figure - 1]?.id : 'day';
       if (to) flushSync(() => bar.open(to, false));
@@ -1974,7 +1980,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               setRecent={setRecent}
               resetFilter={personalReset}
               jump={personalJump}
-              held={inHand.tabs.flatMap(({ page, pr }) => (pr && page.to === 'pull' && page.space === 'personal' ? [pr.slice('personal:'.length)] : []))}
+              held={inHand.tabs}
+              tab={space === 'personal' ? tab : undefined}
               chose={chose}
               inspect={inspect}
               consult={consult}

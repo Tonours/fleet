@@ -5,9 +5,15 @@ function invalidate() {
 }
 if (typeof window !== 'undefined') window.addEventListener('storage', invalidate);
 
+const none: readonly string[] = [];
+/** None when this device refuses its storage. */
 export function localKeys() {
-  if (!keys || keys.length !== localStorage.length) keys = Object.keys(localStorage);
-  return keys;
+  try {
+    if (!keys || keys.length !== localStorage.length) keys = Object.keys(localStorage);
+    return keys;
+  } catch {
+    return none;
+  }
 }
 
 export const localStore = {

@@ -476,6 +476,13 @@ test('under a hand every row keeps its place, and says what became of its work',
   assert.equal(held.waits.filter(({ left }) => !left).length + held.more, now.waits.length);
 });
 
+test('under a hand a work that is put aside or over says so, and not only that it is no longer there', () => {
+  const pr = { number: 7, url: url(7), weakened: [] };
+  const suspended = { who: 'nobody', suspended: 'Plus tard', action: 'suspended, `fleet order resume a` takes it up again: Plus tard' };
+  const held = holding(read({ orders: [order('a'), order('b', { pr })] }), read({ orders: [order('a', suspended)], past: [order('b', { phase: 'delivered', pr })] }));
+  assert.deepEqual(held.going.map(({ key, says, left }) => [key, says, left]), [['t-a', 'Suspendu', true], ['t-b', 'Fusionné', true]]);
+});
+
 test('orders that are read late keep the rows of their agents, under a hand too', () => {
   const seen = { members: [agent('t-a', asks), agent('t-b')], needs: { questions: [ask('q', 'portail/t-a')] } };
   const held = holding(read(seen), read({ ...seen, orders: [order('a', mine('answer its question')), order('b')] }));
@@ -571,6 +578,16 @@ test('a work tells its order, its agent and its PR, and how far it is', () => {
   const requests = [{ repo: 'Atelier/portail', number: 7, title: 'docs: corriger les exemples', author: 'camille' }];
   assert.deepEqual(found({ orders: [order('a', { pr })], requests }), [['a', 't-a', key(7), 1]]);
   assert.deepEqual(found({ members: [agent('ci', { pr: { number: 7, state: 'OPEN', url: url(7) } })], requests }), [[undefined, 'ci', key(7), undefined]]);
+});
+
+test('an order that is closed is still one work with its agent and its PR', () => {
+  const pr = { number: 7, url: url(7), weakened: [] };
+  const past = [order('a', { phase: 'delivered', pr }), order('b', { phase: 'abandoned', threadId: undefined })];
+  const members = [agent('t-9', { slug: 'b' })];
+  const refs = worksIn(read({ past, members })).filter(({ order }) => order).map(({ order, thread, pr, pull }) => [order, thread, pr, pull]);
+  assert.deepEqual(refs, [['a', 't-a', 'personal:atelier/portail#7', 7], ['b', 't-9', undefined, undefined]]);
+  // An older daemon does not say who worked on it, and nobody in this reading has its name.
+  assert.equal(worksIn(read({ past: [past[1]] }))[0].thread, undefined);
 });
 
 test('what is over or put aside is in no row, and says so to who still has it in hand', () => {

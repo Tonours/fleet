@@ -19,6 +19,8 @@ export interface Left {
 
 const words = (el: Element) => el.getAttribute('aria-label') ?? el.textContent ?? '';
 const shows = (el: Element) => el.getClientRects().length > 0;
+/** It still shows, and can have the focus. */
+export const takes = (el?: HTMLElement | null): el is HTMLElement => !!el?.isConnected && shows(el) && !el.matches(':disabled');
 const twins = (page: Element, { tag, says }: Pick<Spot, 'tag' | 'says'>) =>
   [...page.querySelectorAll<HTMLElement>(tag)].filter((el) => words(el) === says && shows(el));
 
@@ -38,12 +40,13 @@ export const leave = (page: Element, focus?: HTMLElement): Left => ({
   folded: [...page.querySelectorAll<HTMLDetailsElement>('details:not([open])')],
 });
 
-/** Folds and unfolds what was, then says what takes the focus, if it still shows. */
+/** Folds and unfolds what was, then says what takes the focus, if it still shows and can. */
 export function comeBack(page: Element, { focus, spot, unfolded, folded }: Left) {
   for (const one of folded) one.open = false;
   for (const one of unfolded) {
     const details = found(page, one)?.parentElement;
     if (details instanceof HTMLDetailsElement) details.open = true;
   }
-  return focus?.isConnected && shows(focus) ? focus : spot && found(page, spot);
+  const last = focus?.isConnected && shows(focus) ? focus : spot && found(page, spot);
+  return takes(last) ? last : undefined;
 }

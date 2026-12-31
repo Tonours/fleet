@@ -10,12 +10,15 @@ export function useInHand(
   day: Day,
   {
     today,
+    tab: read,
     shows,
     orders,
     ...known
   }: {
     /** Its owner looks at the day, which shows them all. */
     today: boolean;
+    /** The tab of what they read, even under a list. */
+    tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
     /** The order that they have just launched, and the one that its page could not read. */
@@ -34,9 +37,9 @@ export function useInHand(
   const tabs = store.use();
   const works = useMemo(() => worksIn(day), [day]);
   useLayoutEffect(() => {
-    const now = fresh(store.get(), works, !!orders);
+    const now = fresh(store.get(), works, !!orders, read);
     if (now !== store.get()) store.set(now);
-  }, [store, works, orders]);
+  }, [store, works, orders, read]);
 
   const on = tabs.find(shows);
   const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));

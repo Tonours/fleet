@@ -56,12 +56,27 @@ export function same<T extends Refs>(all: readonly T[], one: Refs): T | undefine
   );
 }
 
+/**
+ * One work has one tab. Two can turn out to be the same, once an order takes the pull request of the other: the one that
+ * its owner reads stays, else the first, where it is.
+ */
+function single(tabs: Tabs, read?: string): Tabs {
+  const kept: Tab[] = [];
+  for (const tab of tabs) {
+    const twin = same(kept, tab);
+    if (twin && tab.id !== read) continue;
+    if (twin) kept.splice(kept.indexOf(twin), 1);
+    kept.push(tab);
+  }
+  return kept;
+}
+
 /** Takes a work in hand, after the others, or opens another page of one that is there. */
 export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab, 'id'>): { tabs: Tabs; id: string } {
   const had = same(tabs, { order, thread, pr });
   if (had) {
     const now = { ...had, order: order ?? had.order, thread: thread ?? had.thread, pr: pr ?? had.pr, name, at: at ?? had.at, page };
-    return { tabs: tabs.map((tab) => (tab === had ? now : tab)), id: had.id };
+    return { tabs: single(tabs.map((tab) => (tab === had ? now : tab)), had.id), id: had.id };
   }
   let id = order ? `order:${order}` : thread ? `thread:${thread}` : `pr:${pr}`;
   while (tabs.some((tab) => tab.id === id)) id += '+';
@@ -70,17 +85,19 @@ export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab
 
 /**
  * The same tabs with what this reading knows of their works. One that it does not have keeps what was known. While the
- * orders are not read, an agent does not give its name to the order that it works for.
+ * orders are not read, an agent does not give its name to the order that it works for. `read` is the one that its owner
+ * reads.
  */
-export function fresh(tabs: Tabs, works: readonly Work[], unread = false): Tabs {
-  const now = tabs.map((tab) => {
+export function fresh(tabs: Tabs, works: readonly Work[], unread = false, read?: string): Tabs {
+  const all = tabs.map((tab) => {
     const work = unread && tab.order ? undefined : same(works, tab);
     if (!work) return tab;
     const { name, order = tab.order, thread = tab.thread, pr = tab.pr, at = tab.at } = work;
     const known = tab.name === name && tab.order === order && tab.thread === thread && tab.pr === pr && tab.at === at;
     return known ? tab : { ...tab, name, order, thread, pr, at };
   });
-  return now.every((tab, i) => tab === tabs[i]) ? tabs : now;
+  const now = single(all, read);
+  return now.length === tabs.length && now.every((tab, i) => tab === tabs[i]) ? tabs : now;
 }
 
 const text = (value: unknown) => (typeof value === 'string' && value ? value : undefined);

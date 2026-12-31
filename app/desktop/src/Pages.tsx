@@ -344,13 +344,13 @@ export function usePages(
     arrive({ key: atRest, arrival: {} });
   }
   const pageOf = (ref: AgentExactRef) => left.find((page) => !page.invalid && same(ref, page.ref));
-  function put(ref: AgentExactRef, { walked, ...how }: Omit<OpenSubject, 'key'> & Pick<Open, 'walked'>, invalid = false) {
+  function put(ref: AgentExactRef, { walked, last = 'subject', ...how }: Omit<OpenSubject, 'key'> & Partial<Pick<Open, 'walked' | 'last'>>, invalid = false) {
     const page = invalid ? undefined : pageOf(ref);
     const key = page?.key ?? (invalid ? `left:${++count}` : JSON.stringify([ref.missionId, ref.memberId, ref.generation]));
     const now = { key, ref, invalid, shown: mine(ref) ? request!.id : null };
     draw(page ? left.map((one) => (one === page ? now : one)) : [...left, now]);
     if (page?.key === rest && now.shown) take();
-    set((open) => ({ ...open, subject: { ...how, key }, last: 'subject', walked }));
+    set((open) => ({ ...open, subject: { ...how, key }, last, walked }));
     if (how.arrival) arrive({ key, arrival: how.arrival });
   }
   /** Nothing has to be opened to show it. */
@@ -380,7 +380,8 @@ export function usePages(
   }
   const { gone } = subject ?? {};
   const returned = gone && find(gone.thread);
-  if (returned) put(returned, { from: subject?.from });
+  /** The list that its owner opened over it since stays over it. */
+  if (returned) put(returned, { from: subject?.from, last });
 
   return {
     columns,

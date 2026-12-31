@@ -1004,6 +1004,99 @@ test.describe('place', () => {
     expect(await names(page)).toEqual(['Filtres de recherche', 'Droits des invites']);
   });
 
+  test('Two agents of one pull request keep each their section of it', { tag: '@flow' }, async ({ page }) => {
+    const idle = (own: typeof search) => ({
+      ...own, state: 'sleeping', pane: { agent: own.agent, state: 'idle', harness: 'Codex' },
+      pr: { number: 239, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/239' },
+    });
+    await start(page, [], { ...pulls, subjects: [idle(search), idle(guests)] });
+    await pane(page).getByRole('button', { name: 'Lire le retour' }).click();
+    await section(page, 'Fichiers').click();
+    await place(page, 'Aujourd’hui').click();
+    await row(page, 'Droits des invites').click();
+    await expect(lit(page)).toContainText('Droits des invites');
+    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+    await section(page, 'CI').click();
+    await place(page, 'Filtres de recherche').click();
+    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await place(page, 'Droits des invites').click();
+    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('The section of a pull request waits while one reads the agent of the same work', { tag: '@flow' }, async ({ page }) => {
+    await start(page, [], { ...pulls, subjects: [{ ...search, pr: { ...search.pr!, number: 239, url: pull(239).url } }] });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await find(page, 'Affiner les droits');
+    await section(page, 'Fichiers').click();
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await expect(lit(page)).toContainText('Filtres de recherche');
+    await visit(page, 'Mes PR');
+    await pullRow(page, 'Partager un lien').click();
+    await expect(detail).toContainText('PR 241');
+    await find(page, 'Affiner les droits');
+    await expect(lit(page)).toContainText('Filtres de recherche');
+    await expect(detail).toContainText('#239');
+    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('A pull request that one closed and opens again starts anew', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several(), pulls);
+    for (const elsewhere of [false, true]) {
+      await find(page, 'Affiner les droits');
+      await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+      await section(page, 'Fichiers').click();
+      if (elsewhere) await place(page, 'Aujourd’hui').click();
+      await cross(page, 'Affiner les droits').click();
+      await expect(pane(page)).toBeVisible();
+      expect(await names(page)).toEqual([]);
+    }
+    await find(page, 'Affiner les droits');
+    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+
+    // Its tab goes while « Mes PR » shows it by itself: what one reads there stays.
+    await section(page, 'CI').click();
+    await visit(page, 'Mes PR');
+    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await cross(page, 'Affiner les droits').click();
+    await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
+    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('The row that one presses takes no place in the work that one leaves', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
+    await start(page, several(), pulls);
+    await place(page, 'Affiner les droits').click();
+    await section(page, 'Fichiers').focus();
+    await pullRow(page, 'Partager un lien').click();
+    await expect(page.getByRole('region', { name: 'Détail GitHub' })).toContainText('PR 241');
+    await place(page, 'Affiner les droits').click();
+    await expect(section(page, 'Fichiers')).toBeFocused();
+
+    await place(page, 'Corriger les exemples').click();
+    const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
+    await older.focus();
+    await pullRow(page, 'Traduire la page').click();
+    await expect(page.getByRole('region', { name: 'Détail de la review' })).toContainText('raduire la page');
+    await place(page, 'Corriger les exemples').click();
+    await expect(older).toBeFocused();
+  });
+
+  test('An order that takes the pull request of another tab is one work with it, where one reads it', { tag: '@flow' }, async ({ page }) => {
+    const [dark, csv] = [(number: number) => one('dark', 'building', 'Thème sombre', { pr: pull(number) }), one('csv', 'planning', 'Exporter en CSV')];
+    const { chat } = await start(page, [dark(239), csv], pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await hold(page, 'Thème sombre', 'Exporter en CSV');
+    await find(page, 'Partager un lien');
+    await section(page, 'Fichiers').click();
+    expect(await names(page)).toEqual(['Thème sombre', 'Exporter en CSV', 'Partager un lien']);
+    chat.factory.orders = [dark(241), csv];
+    await expect.poll(() => names(page)).toEqual(['Exporter en CSV', 'Thème sombre']);
+    await expect(lit(page)).toHaveText('Thème sombreÉcrit le code');
+    await expect(detail).toContainText('#241');
+    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   test('An order that takes another pull request leads to it from its place, and what one reads stays', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, [merge(239)], pulls);
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
@@ -1168,6 +1261,84 @@ test.describe('place', () => {
     expect(await names(page)).toEqual(['Reparer la ci']);
   });
 
+  test('Without storage too an agent that has left keeps what one wrote to it', { tag: '@flow' }, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', {
+        get() {
+          throw new DOMException('denied', 'SecurityError');
+        },
+      });
+    });
+    const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
+    await row(page, 'Filtres de recherche').click();
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
+    await place(page, 'Aujourd’hui').click();
+    subjects.pop();
+    await poll(page);
+    await expect(place(page, 'Filtres de recherche')).toHaveText('Filtres de rechercheIntrouvable');
+    await place(page, 'Filtres de recherche').click();
+    await expect(beside(page)).toContainText('Pas encore envoyé :Pense aussi au tri par date.');
+  });
+
+  test('An agent that is back does not cover the list that one reads meanwhile', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
+    const { subjects } = await start(page, several(), { subjects: [{ ...portal, state: 'working' }] });
+    await place(page, 'Filtres de recherche').click();
+    await expect(beside(page)).toContainText('Introuvable à la dernière lecture');
+    const list = await every(page);
+    await expect(beside(page)).toHaveCount(0);
+    subjects.push({ ...search });
+    await poll(page);
+    await expect(place(page, 'Filtres de recherche')).not.toContainText('Introuvable');
+    await expect(list.getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(beside(page)).toHaveCount(0);
+    await list.getByRole('button', { name: /^Fermer/ }).click();
+    await expect(name(page)).toHaveText('Nora');
+    await expect(lit(page)).toContainText('Filtres de recherche');
+  });
+
+  test('A button that can no longer be pressed leaves the keyboard to its page', { tag: '@flow' }, async ({ page }) => {
+    const { state } = await start(page, several(), {
+      ...pulls,
+      subjects: [{ ...search }],
+      prepare(chat) {
+        pulls.prepare!(chat);
+        chat.stream.push(...Array.from({ length: 61 }, (_, i) => ({ thread: search.id, id: `typed-${i}`, source: 'terminal' as const, at: now - 3_000_000 + i, text: 'Continue.' })));
+      },
+    });
+    const again = page.getByRole('region', { name: 'Détail GitHub' }).getByRole('button', { name: 'Actualiser le détail' });
+    await find(page, 'Affiner les droits');
+    await again.focus();
+    await find(page, 'Nora');
+    await beside(page).locator('[data-target=fold]').click();
+    const before = beside(page).getByRole('button', { name: 'Messages précédents' });
+    await before.focus();
+    await visit(page, 'Mes PR');
+    await pullRow(page, 'Partager un lien').click();
+    await again.focus();
+    await visit(page, 'Fleet');
+    const send = page.getByRole('main').getByRole('button', { name: 'Envoyer' });
+    await page.getByRole('main').locator('[data-part=composer] textarea').fill('Bonjour.');
+    await send.focus();
+    await place(page, 'Aujourd’hui').click();
+    state.offline = true;
+    await poll(page);
+
+    await visit(page, 'Mes PR');
+    await expect(again).toHaveJSProperty('disabled', true);
+    await expect(page.getByRole('main')).toBeFocused();
+    await visit(page, 'Fleet');
+    await expect(send).toHaveJSProperty('disabled', true);
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeFocused();
+    await place(page, 'Affiner les droits').click();
+    await expect(again).toHaveJSProperty('disabled', true);
+    await expect(page.getByRole('main')).toBeFocused();
+    await place(page, 'Filtres de recherche').click();
+    await expect(before).toHaveJSProperty('disabled', true);
+    await expect(name(page)).toBeFocused();
+  });
+
   test('An older order that its owner follows from a link has its name and what became of it', { tag: '@flow' }, async ({ page }) => {
     const { chat } = await start(page, several());
     const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu');
@@ -1230,6 +1401,20 @@ test.describe('keys', () => {
   });
 
   /** There the same keys write `{`, `[` and `«` on a French keyboard. */
+  test('On a Mac a field keeps the signs that Option writes, and the same keys lead to a place from anywhere else', { tag: '@flow' }, async ({ page }) => {
+    await on(page, 'Macintosh');
+    await start(page, several());
+    await hold(page, 'Thème sombre');
+    await field(page).focus();
+    for (const key of [{ code: 'Digit1', key: '' }, { code: 'Digit5', key: '{' }, { code: 'Digit5', key: '[', shiftKey: true }, { code: 'Digit7', key: '«' }])
+      expect(await press(page, key), key.key).toBe(true);
+    await expect(lit(page)).toContainText('Aujourd’hui');
+    await page.keyboard.press('Escape');
+    await expect(field(page)).not.toBeFocused();
+    expect(await press(page, { code: 'Digit1', key: '' })).toBe(false);
+    await expect(lit(page)).toContainText('Thème sombre');
+  });
+
   test('Who dictates turns the keys of one letter off, and keeps the ones with Alt', { tag: '@flow' }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('fleet:single-keys', 'off'));
     await start(page, several());

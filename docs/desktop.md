@@ -150,7 +150,7 @@ An order, an agent or a pull request that you open takes a place along the top, 
 
 A place has the mark of its work, its name and two or three words, such as **Un retour** or **Prêt à fusionner**. The mark of an order is a ring of five parts, one for each step from **Plan** to **Fusion**, with a bead on the current one. A place whose work begins to wait for you takes a light tint, until you look at it or at the day.
 
-- **Order.** Places follow the order in which you opened them, whatever happens in their works. They stay on this device, apart for each source. The window still opens on the day.
+- **Order.** Places follow the order in which you opened them, whatever happens in their works. Two that turn out to be one work, once an order takes the pull request of the other, become one. They stay on this device, apart for each source. The window still opens on the day.
 - **Coming back.** A place shows the page that you left there, on the same lines, with what you had unfolded, the focus and the text that you were writing.
 - **Closing.** **×** or Delete closes a place. Its agent goes on, and what you wrote to it stays.
 - **Once it is over**, a work keeps its place and says **Fusionné**, or **Relue** for a review that came to its end and that nobody asks for any more. **Suivie** says that this review still runs, or that it failed. One that the last reading does not have says **Introuvable**, and no other one opens in its place.
@@ -166,7 +166,7 @@ A place has the mark of its work, its name and two or three words, such as **Un 
 | `2` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and the two next ones answer to `2` and `3` |
 | `3` or `P` | Anywhere | Go to **Mes PR** |
 | `4` or `R` | Anywhere | Go to **Reviews** |
-| Alt `1` to `9`, Alt `0` | Anywhere, a field too | Go to the first to the ninth work in hand, to **Aujourd’hui**. On a Mac, Option. The place of the key counts, not its sign: a French keyboard needs no Shift |
+| Alt `1` to `9`, Alt `0` | Anywhere, a field too | Go to the first to the ninth work in hand, to **Aujourd’hui**. The place of the key counts, not its sign, with or without Shift. On a Mac, Option, from anywhere but a field, which keeps the signs that Option writes |
 | Left, Right | Every space but **Fleet** | Previous, next place along the top. After the last one comes the first |
 | Delete | A work in hand, along the top | Close it |
 | `N` | Anywhere | Open **Nouveau travail**. Without a project that takes orders, write to the Chief |
@@ -228,7 +228,7 @@ The phone then opens **Aujourd’hui**. The head of the day has the name of that
 
 ### What changes there
 
-- **The bar is under your thumb**, on one line at the foot of the screen. It holds the day, then as many [works in hand](#the-works-in-hand) as fit with their whole place, the last one that you opened among them. **3 autres, 1 pour toi** stands for the others and opens **Travaux ouverts**, which lists them all and where you close one. So does a press on the work that shows. With a larger text, this number takes the place of every work. **+** starts a new one. The search, **Autres vues** and the source are in the head of the day. What a computer says under its bar is at the top of the screen.
+- **The bar is under your thumb**, on one line at the foot of the screen. It holds the day, then as many [works in hand](#the-works-in-hand) as fit with their whole place, the last one that you opened among them. **3 autres, 1 pour toi** stands for the others and opens **Travaux ouverts**, which lists them all and where you close one. So does a press on the work that shows. On a narrow screen with a larger text, this number takes the place of every work. **+** starts a new one. The search, **Autres vues** and the source are in the head of the day. What a computer says under its bar is at the top of the screen.
 - **Your fingerprint.** The phone asks for it when you approve a proposal, and when you start or abandon an order, one of **Améliorer** included. Everything else leaves as soon as the phone is unlocked.
 - **When the phone does not sign, nothing leaves.** You get back what you were deciding, with your words, and the buttons work again. **Empreinte annulée** means that you left the prompt, or let two minutes go by. After **Téléphone verrouillé**, unlock it. **Les empreintes de ce téléphone ont changé** means that a finger was added there, which ends the key of these decisions: choose **Oublier cet ordinateur**, then pair again. A message that waited its turn starts again with **Reprendre**.
 - **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. A work in hand leads back to **Aujourd’hui** at once, and so does the form of a new one that you opened from there. From **Aujourd’hui**, it leaves the app.

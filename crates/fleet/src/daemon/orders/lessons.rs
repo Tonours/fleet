@@ -6,6 +6,7 @@ use super::workflow::{Step, Workflow, added};
 use super::{Orders, WAKES};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
+use crate::time::parse_ms;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -19,7 +20,12 @@ const READ: usize = 40;
 const MAX_SHOWN: usize = 20;
 
 /// What went wrong in the closed orders of a project that count, by order.
-pub type Known = HashMap<String, Rc<BTreeSet<Trouble>>>;
+pub type Known = HashMap<String, Rc<Evidence>>;
+
+pub struct Evidence {
+    hits: BTreeSet<Trouble>,
+    measured: BTreeSet<Trouble>,
+}
 
 /// The file a finding is about: the one its `file:` line names, else the first
 /// path in it. A name goes on to its end, so that `a.ts.backup` is not `a.ts`.
@@ -169,7 +175,8 @@ impl Answer {
 }
 
 /// What went wrong in one order, each thing once however often it did.
-fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
+fn troubles(facts: &[OrderFact]) -> Evidence {
+    let mut measured = BTreeSet::new();
     let of = |kind: &'static str| facts.iter().filter(move |fact| fact.kind == kind);
     let handed: HashSet<&str> = of("submit")
         .filter_map(|fact| fact.body["head"].as_str())
@@ -180,6 +187,16 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
     for pull in pulls.filter(|pull| handed.contains(pull.head.as_str())) {
         // The owner chose the name of a check their base requires, and of no other.
         let ruled = pull.unruled.is_none();
+        if ruled {
+            for check in &pull.checks {
+                if matches!(check.state, CheckState::Passed | CheckState::Failed) {
+                    measured.insert(Trouble::Check(check.name.clone()));
+                }
+            }
+        }
+        if pull.weakened.iter().all(|test| test != UNREAD_MARKS) {
+            measured.insert(Trouble::Tests);
+        }
         let failed = pull.checks.into_iter().filter(|_| ruled);
         // A name that could end the quotes around it stays out of a proposal.
         let failed = failed.filter(|check| {
@@ -192,10 +209,16 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
             found.insert(Trouble::Tests);
         }
     }
+    if of("wake").next().is_some() {
+        measured.insert(Trouble::Stall);
+    }
     if of("stalled").next().is_some() {
         found.insert(Trouble::Stall);
     }
     for end in of("review_end").filter(|end| end.body["status"] == "complete") {
+        if end.body["axis"] == "threat" {
+            measured.insert(Trouble::Threat);
+        }
         for one in end.body["findings"].as_array().into_iter().flatten() {
             if one["severity"] == "high" && end.body["axis"] == "threat" {
                 found.insert(Trouble::Threat);
@@ -208,19 +231,25 @@ fn troubles(facts: &[OrderFact]) -> BTreeSet<Trouble> {
             }
         }
     }
-    found
+    measured.extend(found.iter().cloned());
+    Evidence {
+        hits: found,
+        measured,
+    }
 }
 
 /// A closed order: the line it followed, and what went wrong in it.
 struct Told {
     order: Order,
     line: Workflow,
-    troubles: Rc<BTreeSet<Trouble>>,
+    troubles: Rc<Evidence>,
 }
 
 /// In how many of these orders a trouble came.
 fn count(told: &[&Told], trouble: &Trouble) -> Value {
-    let seen = told.iter().filter(|one| one.troubles.contains(trouble));
+    let seen = told
+        .iter()
+        .filter(|one| one.troubles.hits.contains(trouble));
     json!({ "seen": seen.count(), "of": told.len() })
 }
 
@@ -254,13 +283,20 @@ impl Orders {
 
     /// What came back in the last orders and `line` has no answer to, then what
     /// came of the answers it has.
-    pub(super) fn lessons(&self, project: &str, line: &Workflow) -> CallResult<(Value, Value)> {
+    pub(super) fn lessons(
+        &self,
+        project: &str,
+        line: &Workflow,
+    ) -> CallResult<(Value, Value, Value)> {
         let told = self.told(project)?;
         // An order follows the line of the day it started, whenever it closed.
         let mut started: Vec<&Told> = told.iter().collect();
         started.sort_by(|a, b| b.order.created_at.cmp(&a.order.created_at));
-        let all: BTreeSet<&Trouble> = told.iter().flat_map(|one| one.troubles.iter()).collect();
-        let (mut lessons, mut effects) = (Vec::new(), Vec::new());
+        let all: BTreeSet<&Trouble> = told
+            .iter()
+            .flat_map(|one| one.troubles.hits.iter())
+            .collect();
+        let (mut lessons, mut effects, mut blocked) = (Vec::new(), Vec::new(), Vec::new());
         for trouble in all {
             let answer = trouble.answer();
             let id = trouble.id();
@@ -283,25 +319,122 @@ impl Orders {
                 continue;
             }
             let last: Vec<&Told> = told.iter().take(LAST).collect();
-            let seen = last.iter().filter(|one| one.troubles.contains(trouble));
+            let seen = last
+                .iter()
+                .filter(|one| one.troubles.hits.contains(trouble));
             let orders: Vec<&str> = seen.map(|one| one.order.slug.as_str()).collect();
             let same = |other: &String| other.to_lowercase() == id.to_lowercase();
-            if orders.len() < trouble.often()
-                || line.dismissed.iter().any(same)
-                || !answer.fits(line)
-            {
+            if orders.len() < trouble.often() || line.dismissed.iter().any(same) {
                 continue;
             }
             let mut shown = about;
             shown["orders"] = json!(orders);
             shown["of"] = json!(last.len());
+            if !answer.fits(line) {
+                blocked.push(shown);
+                continue;
+            }
             shown["add"] = answer.shown();
             lessons.push(shown);
         }
         lessons.truncate(MAX_SHOWN);
         effects.truncate(MAX_SHOWN);
-        Ok((json!(lessons), json!(effects)))
+        blocked.truncate(MAX_SHOWN);
+        Ok((
+            json!(lessons),
+            json!(effects),
+            rule_health(line, &started, &blocked),
+        ))
     }
+}
+
+/// The dates below describe closed orders that carried an addition. They do
+/// not establish when someone first wrote it or whether an agent followed it.
+fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
+    let capacity = line.capacity();
+    let mut rules = Vec::new();
+    let all: BTreeSet<_> = started
+        .iter()
+        .flat_map(|one| one.troubles.hits.iter())
+        .collect();
+    let mut show = |field: &str,
+                    label: &str,
+                    held: &dyn Fn(&Workflow) -> bool,
+                    matched: Option<&Trouble>| {
+        let runs: Vec<_> = started
+            .iter()
+            .copied()
+            .take_while(|one| held(&one.line))
+            .collect();
+        let mut eligible = 0;
+        let mut recurrences = 0;
+        let mut last_hit = None;
+        if let Some(trouble) = matched {
+            for run in runs.iter().take(LAST) {
+                if run.troubles.measured.contains(trouble) {
+                    eligible += 1;
+                }
+                if run.troubles.hits.contains(trouble) {
+                    recurrences += 1;
+                    if last_hit.is_none() {
+                        last_hit = parse_ms(&run.order.created_at);
+                    }
+                }
+            }
+        }
+        let full = capacity[field]["used"].is_number()
+            && capacity[field]["used"] == capacity[field]["max"];
+        let suggestion = if recurrences >= 2 {
+            Some("promote")
+        } else if eligible == LAST && recurrences == 0 && field == "guidance" {
+            Some("retire")
+        } else if full {
+            Some("consolidate")
+        } else {
+            None
+        };
+        rules.push(json!({"field":field,"label":label,"exposures":runs.len(),
+            "since":runs.last().and_then(|r|parse_ms(&r.order.created_at)),
+            "lastUsed":runs.first().and_then(|r|parse_ms(&r.order.created_at)),
+            "eligible":eligible,"recurrences":recurrences,"lastHit":last_hit,"suggestion":suggestion}));
+    };
+    for text in &line.guidance {
+        let problem = all
+            .iter()
+            .copied()
+            .find(|t| t.answer().guidance.as_ref() == Some(text));
+        show("guidance", text, &|l| l.guidance.contains(text), problem);
+    }
+    for step in &line.steps {
+        let problem = all
+            .iter()
+            .copied()
+            .find(|t| t.answer().step.as_ref() == Some(step));
+        show("steps", &step.name, &|l| l.steps.contains(step), problem);
+    }
+    if line.threat_always {
+        show(
+            "threatAlways",
+            "threat",
+            &|l| l.threat_always,
+            Some(&Trouble::Threat),
+        );
+    }
+    if let Some(wakes) = line.wakes {
+        show(
+            "wakes",
+            &wakes.to_string(),
+            &|l| l.wakes == Some(wakes),
+            Some(&Trouble::Stall),
+        );
+    }
+    for path in &line.keep {
+        show("keep", path, &|l| l.keep.contains(path), None);
+    }
+    for family in &line.reviewers {
+        show("reviewers", family, &|l| l.reviewers.contains(family), None);
+    }
+    json!({"capacity":capacity,"rules":rules,"blocked":blocked,"sample":started.len(),"limit":READ})
 }
 
 #[cfg(test)]

@@ -667,3 +667,77 @@ fn a_new_study_gets_scoped_decisions_and_outcomes_without_copying_unrelated_brie
         assert!(asked["diagnostics"]["metrics"]["check"]["eligible"].is_u64());
     });
 }
+
+#[test]
+fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_rule() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for n in 0..2 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("lint{n}"),
+                None,
+                &failed("lint"),
+            );
+        }
+        let line = line_of(&made.orders);
+        let text = line["lessons"][0]["add"]["guidance"].clone();
+        let full: Vec<_> = (0..10).map(|n| format!("Read file {n}")).collect();
+        let full = set_line(&made.orders, &line["revision"], &json!({"guidance":full})).unwrap();
+        assert_eq!(full["lessons"], json!([]));
+        assert_eq!(
+            full["health"]["capacity"]["guidance"],
+            json!({"used":10,"max":10})
+        );
+        assert_eq!(full["health"]["blocked"][0]["id"], "check:lint");
+        assert_eq!(full["health"]["rules"][0]["suggestion"], "consolidate");
+        assert!(full["health"]["rules"][0]["lastUsed"].is_null());
+        assert_eq!(made.orders.page(None).unwrap()["lessons"]["p1"], 1);
+        let active = json!({"guidance":[text]});
+        set_line(&made.orders, &full["revision"], &active).unwrap();
+        for n in 0..10 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("unread{n}"),
+                Some(&active),
+                &[],
+            );
+        }
+        let health = || line_of(&made.orders)["health"].clone();
+        let rule = || health()["rules"][0].clone();
+        assert_eq!(rule()["exposures"], 10);
+        assert!(
+            rule()["suggestion"].is_null(),
+            "missing checks cannot prove a rule obsolete"
+        );
+        let pass = handed_over(&json!([{"name":"lint","state":"passed"}]), &json!([]));
+        for n in 0..10 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("passed{n}"),
+                Some(&active),
+                &pass,
+            );
+        }
+        assert_eq!(rule()["suggestion"], "retire");
+        assert!(rule()["lastUsed"].is_i64());
+        for n in 0..2 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("again{n}"),
+                Some(&active),
+                &failed("lint"),
+            );
+        }
+        assert_eq!(rule()["suggestion"], "promote");
+        assert_eq!(rule()["recurrences"], 2);
+        assert_eq!(
+            line_of(&made.orders)["workflow"]["guidance"],
+            active["guidance"]
+        );
+    });
+}

@@ -104,6 +104,17 @@ fn at_most(what: &str, all: &[&str], most: usize) -> Result<(), String> {
 }
 
 impl Workflow {
+    pub(super) fn capacity(&self) -> Value {
+        let room = |used: usize, max: usize| json!({"used":used,"max":max});
+        json!({
+            "guidance":room(self.guidance.len(),MAX_GUIDANCE),
+            "steps":room(self.steps.len(),MAX_STEPS),
+            "reviewers":room(self.reviewers.len(),MAX_REVIEWERS),
+            "keep":room(self.keep.len(),MAX_KEEP),
+            "dismissed":room(self.dismissed.len(),MAX_DISMISSED),
+        })
+    }
+
     pub(super) fn check(&self) -> Result<(), String> {
         fn all(list: &[String]) -> Vec<&str> {
             list.iter().map(String::as_str).collect()
@@ -352,8 +363,9 @@ impl Orders {
         else {
             return Ok(0);
         };
-        let (lessons, _) = self.lessons(project, &line)?;
-        Ok(lessons.as_array().map_or(0, Vec::len))
+        let (lessons, _, health) = self.lessons(project, &line)?;
+        Ok(lessons.as_array().map_or(0, Vec::len)
+            + health["blocked"].as_array().map_or(0, Vec::len))
     }
 
     /// The families that can review.
@@ -391,9 +403,9 @@ impl Orders {
         let own = self.own(project)?;
         let recipe = self.installed_recipe("order workflow")?;
         let base = asked(&recipe).map_err(CallError::other)?;
-        let (lessons, effects) = match &own.added {
+        let (lessons, effects, health) = match &own.added {
             Ok(line) => self.lessons(project, line)?,
-            Err(_) => (json!([]), json!([])),
+            Err(_) => (json!([]), json!([]), Value::Null),
         };
         let families = self.families();
         let unknown = own.added.as_ref().ok();
@@ -409,6 +421,7 @@ impl Orders {
             "project": project,
             "lessons": lessons,
             "effects": effects,
+            "health":health,
             "file": own.path.display().to_string(),
             "revision": own.revision,
             "problem": problem,

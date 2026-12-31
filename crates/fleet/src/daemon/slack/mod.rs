@@ -785,6 +785,9 @@ impl Slack {
             );
         }
         for thread in self.storage.undelivered_local_review_diagnostics()? {
+            if !self.settle_local_error_sources(&thread).await? {
+                continue;
+            }
             want(
                 SlackKind::Review,
                 thread.clone(),

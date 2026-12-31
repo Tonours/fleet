@@ -1006,47 +1006,52 @@ impl Slack {
             }
         }
         let mut unavailable = orphaned;
-        for source in &sources {
-            match self.reset_review_source(item, source).await? {
-                Reaction::Pending => return Ok(()),
-                Reaction::Unavailable => unavailable = true,
-                Reaction::Done => {}
-            }
-        }
-        for (channel, ts) in targets {
-            let Some(shown) = self.message_reaction(item, channel, ts)? else {
-                continue;
-            };
-            if let Some(name) = shown {
-                let reaction = self.react(channel, ts, name).await?;
-                if reaction == Reaction::Pending {
-                    return Ok(());
+        let skip_local_error_sources = local && result.is_error() && !self.reaches_slack().await;
+        if skip_local_error_sources {
+            unavailable = true;
+        } else {
+            for source in &sources {
+                match self.reset_review_source(item, source).await? {
+                    Reaction::Pending => return Ok(()),
+                    Reaction::Unavailable => unavailable = true,
+                    Reaction::Done => {}
                 }
-                if !self.review_target_current(item, channel, ts)? {
+            }
+            for (channel, ts) in targets {
+                let Some(shown) = self.message_reaction(item, channel, ts)? else {
                     continue;
+                };
+                if let Some(name) = shown {
+                    let reaction = self.react(channel, ts, name).await?;
+                    if reaction == Reaction::Pending {
+                        return Ok(());
+                    }
+                    if !self.review_target_current(item, channel, ts)? {
+                        continue;
+                    }
+                    let removed = self.remove_reaction(channel, ts, "eyes").await?;
+                    if removed == Reaction::Pending {
+                        return Ok(());
+                    }
+                    unavailable |=
+                        reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
                 }
-                let removed = self.remove_reaction(channel, ts, "eyes").await?;
-                if removed == Reaction::Pending {
-                    return Ok(());
+                // A message adopted from a `Review` button may still carry the
+                // chief's ✅: only an approval keeps one on the anchor.
+                if shown != Some(APPROVED_REACTION)
+                    && channel == run.channel
+                    && ts == run.request_ts
+                    && self
+                        .storage
+                        .slack_inbox(channel, ts)?
+                        .is_some_and(|row| row.kind == SlackInboxKind::Chief)
+                {
+                    let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
+                    if cleared == Reaction::Pending {
+                        return Ok(());
+                    }
+                    unavailable |= cleared == Reaction::Unavailable;
                 }
-                unavailable |=
-                    reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
-            }
-            // A message adopted from a `Review` button may still carry the
-            // chief's ✅: only an approval keeps one on the anchor.
-            if shown != Some(APPROVED_REACTION)
-                && channel == run.channel
-                && ts == run.request_ts
-                && self
-                    .storage
-                    .slack_inbox(channel, ts)?
-                    .is_some_and(|row| row.kind == SlackInboxKind::Chief)
-            {
-                let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
-                if cleared == Reaction::Pending {
-                    return Ok(());
-                }
-                unavailable |= cleared == Reaction::Unavailable;
             }
         }
         if !local
@@ -1083,6 +1088,43 @@ impl Slack {
         )?;
         self.orphaned.borrow_mut().remove(item);
         Ok(())
+    }
+
+    /// Replays source reactions skipped while Slack was unreachable for a local
+    /// definitive failure, before its delayed owner diagnostic is posted.
+    pub(super) async fn settle_local_error_sources(
+        &self,
+        item: &str,
+    ) -> std::result::Result<bool, StorageError> {
+        let sources = self.storage.slack_review_sources(item)?;
+        for source in &sources {
+            if self.reset_review_source(item, source).await? == Reaction::Pending {
+                return Ok(false);
+            }
+        }
+        let mut seen = Vec::new();
+        for source in &sources {
+            let target = (source.channel.as_str(), source.ts.as_str());
+            if seen.contains(&target) {
+                continue;
+            }
+            seen.push(target);
+            let Some(shown) = self.message_reaction(item, target.0, target.1)? else {
+                continue;
+            };
+            if let Some(name) = shown {
+                if self.react(target.0, target.1, name).await? == Reaction::Pending {
+                    return Ok(false);
+                }
+                if !self.review_target_current(item, target.0, target.1)? {
+                    continue;
+                }
+                if self.remove_reaction(target.0, target.1, "eyes").await? == Reaction::Pending {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
     /// A review that the owner asked for opens the follow-up of its PR once it has a verdict, or
     /// starts it again. A follow-up run leaves it as it is, and own reviews skip it.

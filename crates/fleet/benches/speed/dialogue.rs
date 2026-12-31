@@ -91,9 +91,16 @@ fn body(snapshot: &Value, index: usize) -> Value {
     }})
 }
 
-/// Reads every dialogue at the same moment, `READS` times, after `grow` more
-/// bytes in each. The last line written must be in the answer.
-fn measure_reads(socket: &Path, name: &str, bodies: &[Value], files: &[PathBuf], grow: usize) {
+/// Reads every dialogue at the same moment, `READS` times. With `grow`, each
+/// gains that many bytes of work and one last line before a read, and that line
+/// must be in the answer.
+fn measure_reads(
+    socket: &Path,
+    name: &str,
+    bodies: &[Value],
+    files: &[PathBuf],
+    grow: Option<usize>,
+) {
     let gate = Barrier::new(bodies.len() + 1);
     let (mut times, mut used) = (Vec::new(), Vec::new());
     std::thread::scope(|scope| {
@@ -108,8 +115,8 @@ fn measure_reads(socket: &Path, name: &str, bodies: &[Value], files: &[PathBuf],
                     let (mut times, mut spent, mut fresh) = (Vec::new(), Vec::new(), true);
                     for read in 0..=READS {
                         let last = format!("Read {read}");
-                        if grow > 0 {
-                            work(&mut out, index, grow);
+                        if let Some(bytes) = grow {
+                            work(&mut out, index, bytes);
                             std::thread::sleep(Duration::from_millis(2));
                             out.write_all(said(index, &last).as_bytes())
                                 .expect("write a line");
@@ -126,7 +133,7 @@ fn measure_reads(socket: &Path, name: &str, bodies: &[Value], files: &[PathBuf],
                         let shown = reply["result"]["lines"].as_array().and_then(|l| l.last());
                         let text = shown.and_then(|line| line["text"].as_str());
                         fresh &= reply["result"]["matched"] == true
-                            && text.is_some_and(|t| grow == 0 || t.starts_with(&last));
+                            && text.is_some_and(|t| grow.is_none() || t.starts_with(&last));
                     }
                     (times, spent, fresh)
                 })
@@ -174,7 +181,11 @@ pub fn measure(bench: &Bench) {
         let bodies: Vec<Value> = (0..MOST).map(|index| body(&snapshot, index)).collect();
         tokio::task::spawn_blocking(move || {
             for size in [1, 10, 43] {
-                for (growth, grow) in [("idle", 0), ("a line added", 1), ("1 MB added", MB)] {
+                for (growth, grow) in [
+                    ("idle", None),
+                    ("a line added", Some(0)),
+                    ("1 MB added", Some(MB)),
+                ] {
                     for open in [1, MOST] {
                         let files: Vec<_> = (0..open).map(|i| transcript(i, size * MB)).collect();
                         let name = format!("P8 {size} MB, {growth}, open: {open}");

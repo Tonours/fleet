@@ -113,7 +113,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={offline || busy || scope.board.paused} onClick={() => void send({ act: 'study' })}>
+            <Button variant="outline" disabled={offline || busy || scope.board.paused} during="Lancement…" onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
@@ -154,10 +154,10 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
                         learning && <Decide scope={scope} one={one} progress={one.learning} offline={offline} acted={acted} />
                       ) : (
                         <div className="mt-1 flex flex-wrap gap-2">
-                          <Button variant="default" disabled={offline || busy || scope.board.paused} onClick={() => void send({ act: 'improve', id: one.id })}>
+                          <Button variant="default" disabled={offline || busy || scope.board.paused} during="Lancement…" onClick={() => send({ act: 'improve', id: one.id })}>
                             Lancer sur {one.target}
                           </Button>
-                          <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
+                          <Button variant="ghost" disabled={offline || busy} during="Classement…" onClick={() => send({ act: 'dismiss', id: one.id })}>
                             Écarter
                           </Button>
                         </div>

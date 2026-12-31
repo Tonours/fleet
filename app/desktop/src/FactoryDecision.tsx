@@ -33,7 +33,7 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
   const extra = excess(draft?.request.trim() ?? '', { characters: 4000 });
   const launch = () => {
     const request = draft?.request.trim();
-    void send({ act: 'learn', id: one.id, revision, change: {
+    return send({ act: 'learn', id: one.id, revision, change: {
       kind: 'launch',
       ...(request && request !== one.request.trim() ? { request } : {}),
       ...(draft?.attach ? { includeReport: true } : {}),
@@ -73,11 +73,11 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
       <div className="flex flex-wrap gap-2">
         {draft?.mode === 'dismiss' ? (
           <Button variant="default" disabled={closed || stale || !draft.reason}
-            onClick={() => draft.reason && void send({ act: 'learn', id: one.id, revision, change: { kind: 'dismiss', reason: draft.reason } })}>
+            during="Classement…" onClick={() => draft.reason && send({ act: 'learn', id: one.id, revision, change: { kind: 'dismiss', reason: draft.reason } })}>
             Confirmer le classement
           </Button>
         ) : (
-          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!extra)} onClick={launch}>
+          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!extra)} during="Lancement…" onClick={launch}>
             Lancer sur {one.target}
           </Button>
         )}
@@ -139,7 +139,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
       <Problem>{stale ? staleDraft : !valid ? 'Vérifie les identifiants. Il en faut au plus dix et chacun ne doit apparaître qu’une fois.' : problem}</Problem>
       <div className="flex flex-wrap gap-2">
         <Button variant="default" disabled={offline || stale || busy || !enough || !valid}
-          onClick={() => value && void send({ act: 'learn', id: one.id, revision, change: { kind: 'verdict', verdict: value, finding: finding.trim(), orders: ids } })}>
+          during="Enregistrement…" onClick={() => value && send({ act: 'learn', id: one.id, revision, change: { kind: 'verdict', verdict: value, finding: finding.trim(), orders: ids } })}>
           Enregistrer le bilan
         </Button>
         <Button variant="ghost" disabled={busy} onClick={close}>Annuler</Button>
@@ -170,7 +170,7 @@ export function Follow(props: Props & { now: string }) {
               : 'La PR est fusionnée. Confirme seulement quand le changement est utilisé. Les ordres démarrés ensuite compteront dans le bilan.'}
           </p>
           <Button variant="default" className="h-auto max-w-full whitespace-normal" disabled={offline || busy || !progress.bound}
-            onClick={() => void send({ act: 'learn', id: one.id, revision: progress.revision, change: { kind: 'activate' } })}>
+            during="Confirmation…" onClick={() => send({ act: 'learn', id: one.id, revision: progress.revision, change: { kind: 'activate' } })}>
             {stage === 'unknown' ? 'Vérifier la fusion et confirmer la mise en service' : 'Confirmer la mise en service'}
           </Button>
           <Problem>{problem}</Problem>

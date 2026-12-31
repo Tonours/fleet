@@ -153,7 +153,6 @@ function DiagnosticsDialog({
   error,
   freshness,
   hasLocalDraft,
-  loading,
   retry,
   close,
 }: {
@@ -162,8 +161,7 @@ function DiagnosticsDialog({
   error: Failure | null;
   freshness: SourceFreshness;
   hasLocalDraft: boolean;
-  loading: boolean;
-  retry: () => void;
+  retry: () => unknown;
   close: () => void;
 }) {
   const { at } = usePoll();
@@ -181,7 +179,7 @@ function DiagnosticsDialog({
       label="Diagnostic"
       header={<h1 className="m-0 text-base font-semibold">Diagnostic</h1>}
       footer={
-        <Button variant="outline" aria-disabled={loading} onClick={retry}>
+        <Button variant="outline" during="Lecture…" onClick={retry}>
           Actualiser
         </Button>
       }
@@ -298,7 +296,7 @@ export default function App({ forgotten }: {
   const refresh = useCallback(() => {
     asked.current = true;
     setRefreshed('');
-    retry();
+    return retry();
   }, [retry]);
   useEffect(() => {
     if (loading) return;
@@ -322,8 +320,8 @@ export default function App({ forgotten }: {
   );
   const cause = board ? obstacle(board, target, error, at) : '';
   const stopped = useMemo<Stop | undefined>(
-    () => (cause ? { cause, retry: error ? refresh : undefined, busy: loading } : undefined),
-    [cause, error, refresh, loading],
+    () => (cause ? { cause, retry: error ? refresh : undefined } : undefined),
+    [cause, error, refresh],
   );
   const late = !board
     ? ''
@@ -433,7 +431,6 @@ export default function App({ forgotten }: {
           error={error}
           freshness={freshness}
           hasLocalDraft={hasLocalDraft}
-          loading={loading}
           retry={retry}
           close={() => setDiagnosticsOpen(false)}
         />
@@ -490,7 +487,7 @@ export default function App({ forgotten }: {
                         Oublier cet ordinateur
                       </Button>
                     ) : (
-                      <Button variant="default" className="mt-4" aria-disabled={loading} onClick={retry}>
+                      <Button variant="default" className="mt-4" during="Nouvel essai…" onClick={retry}>
                         Réessayer
                       </Button>
                     )}

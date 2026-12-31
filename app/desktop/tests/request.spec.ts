@@ -23,6 +23,7 @@ const questions = {
     title: 'Envoyer la demande à Léa Martin ?',
     says: 'ne peut plus être rappelé',
     yes: 'Envoyer la demande',
+    during: 'Envoi…',
     prepare: async () => {},
   },
   revoke: {
@@ -30,6 +31,7 @@ const questions = {
     title: 'Arrêter le suivi de la demande à Léa Martin ?',
     says: 'Un message déjà parti peut encore arriver',
     yes: 'Confirmer le retrait',
+    during: 'Retrait…',
     prepare: (page: Page, rig: Rig) => deliver(page, rig),
   },
   retire: {
@@ -37,13 +39,14 @@ const questions = {
     title: 'Retirer cette question sans y répondre ?',
     says: 'suivi avec Léa Martin',
     yes: 'Confirmer le retrait de la question',
+    during: 'Retrait…',
     prepare: async (page: Page, rig: Rig) => {
       await deliver(page, rig, 'obsolete');
       await rig.panel.getByText('Examiner la question précédente').click();
     },
   },
 };
-for (const [action, { trigger, title, says, yes, prepare }] of Object.entries(questions))
+for (const [action, { trigger, title, says, yes, during, prepare }] of Object.entries(questions))
   test(`T25 · ${action} asks its own question and runs once`, { tag: '@flow' }, async ({ page }) => {
     const rig = await invitation(page);
     const { panel, dialog, chat } = rig;
@@ -69,8 +72,16 @@ for (const [action, { trigger, title, says, yes, prepare }] of Object.entries(qu
     }
     expect(sent()).toEqual([]);
 
+    const held = rig.holdRequest('review');
     await opener.click();
     await confirm(page, yes);
+    // What asked waits in its place, with the keyboard, for as long as the answer takes.
+    const waits = panel.locator('button[data-waiting]');
+    await expect(waits).toHaveAccessibleName(during);
+    await expect(waits).toBeFocused();
+    await expect(panel.getByRole('button', { name: 'Consulter le reçu' })).toHaveCount(0);
+    expect(held.calls()).toBe(1);
+    held.pass();
     await expect.poll(sent).toEqual([action]);
     await expect(panel.getByText('Vérification en cours…')).toHaveCount(0);
     expect(sent()).toEqual([action]);

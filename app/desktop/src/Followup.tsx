@@ -196,7 +196,7 @@ export function ActivityLog({
       ))}
       {failed && <p>Lecture impossible. Réessaie plus tard.</p>}
       {hasMore && (
-        <Button variant="outline" disabled={busy} onClick={load}>
+        <Button variant="outline" disabled={busy} during="Lecture…" onClick={load}>
           Activité plus ancienne
         </Button>
       )}

@@ -1346,6 +1346,30 @@ test(
   },
 );
 
+for (const [name, says] of [['Recharger', 'Lecture…'], ['Vérifier l’envoi', 'Vérification…']] as const)
+  test(`What is asked again about a message on its way waits for the whole answer: ${name}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    rig.chat.state.failAck = true;
+    const first = rig.holdRequest('operation');
+    await composer(page).fill('Classe le dossier');
+    await composer(page).press('Enter');
+    await expect.poll(first.waiting).toBe(true);
+    first.release('timeout');
+    rig.chat.state.failAck = false;
+    await expect(page.getByText(/Lecture à vérifier/)).toBeVisible();
+    const held = rig.holdRequest('operation');
+    await page.getByRole('button', { name, exact: true }).press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    const waits = page.locator('button[data-waiting]');
+    await expect(waits).toHaveAccessibleName(says);
+    await expect(waits).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(held.calls()).toBe(1);
+    held.pass();
+    await expect(page.getByText('Envoi à vérifier')).toHaveCount(0);
+    await expect(waits).toHaveCount(0);
+  });
+
 test('keyboard navigation keeps long v2 profile lists inside a short 900x420 window with single scrollbar', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 420 });
   const profiles = Array.from({ length: 16 }, (_, i) =>
@@ -1974,7 +1998,7 @@ for (const [gap, changed] of [[155, true], [0, false], [0, true]] as const) {
       if (changed) rig.state.latest++;
       await page.clock.fastForward(5100);
       await expect.poll(retry.waiting).toBe(true);
-      await expect(warning).toBeHidden();
+      await expect(warning, 'it is true until Fleet answers').toBeVisible();
       expect.soft(await drift()).toBeLessThanOrEqual(1);
       retry.release(recover ? rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }) : 'timeout');
       await expect(recover ? card.getByRole('radio', { name: /Griser/ }) : warning).toBeVisible();

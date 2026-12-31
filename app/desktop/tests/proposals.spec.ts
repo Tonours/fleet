@@ -82,6 +82,23 @@ test('a proposal is read whole before it is approved, once', { tag: '@flow' }, a
   expect(queue.proposals!.p2.status).toBe('pending');
 });
 
+test('a verdict on its way waits on its button and holds the other one', { tag: '@flow' }, async ({ page }) => {
+  const { queue, holdRequest } = await start(page);
+  await read(page);
+  const held = holdRequest('proposal');
+  await approve(page);
+  const waits = detail(page).locator('button[data-waiting]');
+  await expect(waits).toHaveAccessibleName('Envoi…');
+  await expect(waits).toBeFocused();
+  const other = detail(page).getByRole('button', { name: 'Refuser…' });
+  await expect(other).toBeDisabled();
+  await other.click({ force: true });
+  await expect(ask(page)).toHaveCount(0);
+  held.pass();
+  await expect(view(page).getByText('Proposition approuvée. Son action attend que Fleet l’exécute.')).toBeVisible();
+  expect(queue.verdicts).toEqual([{ act: 'read', id: 'p1' }, { act: 'approve', id: 'p1' }]);
+});
+
 test('a rejection needs a reason and carries the note', { tag: '@flow' }, async ({ page }) => {
   const { queue } = await start(page);
   await read(page);

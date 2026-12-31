@@ -1,0 +1,217 @@
+import { expect, test, type Page } from '@playwright/test';
+import { order } from './factory';
+import { entries } from './queue';
+import { find, open, poll, stopped } from './rig';
+import type { FullOrder } from '../src/factory';
+
+test.use({ timezoneId: 'Europe/Paris' });
+
+const now = Date.parse('2026-12-15T10:00:00Z');
+const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
+const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+/** The button whose own press is on its way. */
+const waits = (page: Page) => page.locator('button[data-waiting]');
+/** The mark on a button. What goes on has its own, beside its words. */
+const turning = (page: Page) => page.locator('button [data-part=turning]');
+
+async function factory(page: Page, orders: FullOrder[] = [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]) {
+  const rig = await open(page, undefined, true, true, {
+    now,
+    prepare: (chat) => {
+      Object.assign(chat.factory, { enabled: true, acts: true, orders });
+    },
+  });
+  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  return rig;
+}
+
+test('What goes on turns beside its words, as long as Fleet can say so', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { state } = await factory(page, [order('asks', 'reviewing', now, { who: 'owner', hold: why, action: why }), order('starts', 'admitted', now, { who: 'fleet', action: 'starts its agent' })]);
+  const marks = (id: string) => view(page).locator(`[data-order=${id}]`).locator('[data-part=turning]');
+  const title = view(page).getByRole('heading', { level: 2 });
+  await expect(title).toHaveText(/a échoué 2 fois/);
+  await expect(title.locator('[data-part=turning]')).toHaveCount(0);
+  await expect(marks('asks')).toHaveCount(0);
+  await view(page).locator('[data-order=starts] [data-item]').click();
+  await expect(title).toHaveText('Son agent démarre.');
+  for (const mark of [marks('starts'), title.locator('[data-part=turning]')]) {
+    await expect(mark).toHaveCSS('animation-name', 'spin');
+    await expect(mark).toHaveCSS('animation-duration', '1.8s');
+  }
+  state.offline = true;
+  await page.clock.runFor(61_000);
+  await expect(marks('starts')).toHaveCSS('animation-name', 'none');
+  await expect(title.locator('[data-part=turning]')).toHaveCSS('animation-name', 'none');
+});
+
+/** Presses with the keyboard, then reads the page two frames later: long before an answer is late. */
+const pressed = (page: Page, name: string, other: string) =>
+  page.evaluate(
+    async ([name, other]) => {
+      const named = (text: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === text)!;
+      const [asked, beside] = [named(name), named(other)];
+      asked.focus();
+      asked.click();
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      return {
+        says: asked.textContent, waits: 'waiting' in asked.dataset, inks: [asked, beside].map((one) => getComputedStyle(one).opacity),
+        off: beside.disabled, turns: !!document.querySelector('[data-part=turning]'),
+      };
+    },
+    [name, other],
+  );
+
+test('A press shows on its own button once its answer is late, and moves nothing', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest, chat } = await factory(page);
+  const other = view(page).getByRole('button', { name: 'Abandonner…' });
+  const places = async () => [await view(page).getByRole('button', { name: 'Relancer' }).or(waits(page)).boundingBox(), await other.boundingBox()];
+  const before = await places();
+  const held = holdRequest('order');
+  // At once it takes no other press, and nothing blinks.
+  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, inks: ['1', '1'], off: true, turns: false });
+  await expect(turning(page)).toBeVisible();
+  await expect(waits(page)).toHaveAccessibleName('Relance…');
+  await expect(waits(page)).toBeFocused();
+  await expect(waits(page)).toHaveCSS('opacity', '1');
+  await expect(other).toHaveCSS('opacity', '0.5');
+  expect(await places()).toEqual(before);
+  await page.keyboard.press('Enter');
+  await waits(page).click({ force: true });
+  expect(held.calls()).toBe(1);
+  // It turns, unless its owner asked for less motion, as the other tests do.
+  await expect(turning(page)).toHaveCSS('animation-name', 'none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(turning(page)).toHaveCSS('animation-name', 'spin');
+
+  held.release(chat.factory.act({ act: 'retry', id: 'export' }));
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();
+  await expect(turning(page)).toHaveCount(0);
+  await expect(other).toHaveCSS('opacity', '1');
+});
+
+test('The word of a wait shows where it has room beside its mark, and nowhere else', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page);
+  const seen = () =>
+    waits(page).evaluate((el) => {
+      const line = el.querySelector('[data-part=waits]')!;
+      const mark = line.querySelector('[data-part=turning]')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNode(line.lastChild!);
+      const [box, word, own] = [line, range, el].map((one) => one.getBoundingClientRect());
+      const shows = word.top < box.bottom - 1;
+      const [left, right] = [mark.left - own.left, own.right - (shows ? word.right : mark.right)];
+      return { shows, inside: left > 0 && right > 0, centred: Math.abs(left - right) <= 2 };
+    });
+  const held = holdRequest('order');
+  await view(page).getByRole('button', { name: 'Relancer' }).click();
+  await expect(turning(page)).toBeVisible();
+  expect(await seen()).toEqual({ shows: false, inside: true, centred: true });
+  held.release('timeout');
+  await expect(view(page).getByRole('alert')).toContainText('La demande est peut-être passée quand même');
+  await expect(waits(page)).toHaveCount(0);
+
+  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');
+  holdRequest('order');
+  await form.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(turning(page)).toBeVisible();
+  await expect(waits(page)).toHaveAccessibleName('Lancement…');
+  expect(await seen()).toEqual({ shows: true, inside: true, centred: true });
+});
+
+test('A button that asked first waits for what was confirmed, and has the focus back', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest, chat } = await factory(page);
+  const held = holdRequest('order');
+  await view(page).getByRole('button', { name: 'Abandonner…' }).click();
+  const ask = page.getByRole('alertdialog');
+  await ask.getByLabel('Pourquoi').fill('Plus utile');
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(turning(page)).toBeVisible();
+  await expect(waits(page)).toHaveAccessibleName('Abandon…');
+  await expect(waits(page)).toBeFocused();
+  await waits(page).click({ force: true });
+  await expect(ask).toHaveCount(0);
+  expect(held.calls()).toBe(1);
+  held.release(chat.factory.act({ act: 'abandon', id: 'export', reason: 'Plus utile' }));
+  await expect(waits(page)).toHaveCount(0);
+  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toHaveCount(0);
+});
+
+/** What could not be read, where that is said, and what Fleet is asked again. */
+const failures = {
+  'the conversation': { key: 'conversation', says: '[data-part=transcript] [role=alert]', name: 'Recharger' },
+  'the requests that are followed': { key: 'conversation', says: '[data-part=requests]', name: 'Réessayer', goes: 'p' },
+  'the return': { key: 'read', says: '[data-part=return-error]', name: 'Recharger' },
+  'a decision': { key: 'decision', says: '[data-part=ask-decision]', name: 'Recharger' },
+} as const;
+for (const [what, { key, says, name, ...more }] of Object.entries(failures))
+  test(`A reading that failed is asked for once more by the button that says so: ${what}`, { tag: '@flow' }, async ({ page }) => {
+    let fails = true;
+    const { holdRequest } = await open(page, undefined, true, true, {
+      eligible: false,
+      prepare: (chat) => {
+        const { handle } = chat;
+        chat.handle = (request) => (fails && request[key] ? 'timeout' : handle(request));
+      },
+    });
+    if ('goes' in more) await page.keyboard.press(more.goes);
+    const again = page.locator(says).getByRole('button', { name });
+    await expect(again).toBeVisible();
+    fails = false;
+    const held = holdRequest(key);
+    await again.click();
+    await expect(waits(page)).toHaveAccessibleName('Lecture…');
+    await expect(waits(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    expect(held.calls()).toBe(1);
+    held.pass();
+    await expect(waits(page)).toHaveCount(0);
+    await expect(page.locator(says).getByRole('button', { name })).toHaveCount(0);
+  });
+
+test('A button that tries again turns for its own press, not for what the window reads by itself', { tag: '@flow' }, async ({ page }) => {
+  const { state, holdRequest } = await open(page, undefined, true, true);
+  state.offline = true;
+  await poll(page);
+  const again = stopped(page).getByRole('button', { name: 'Réessayer' });
+  await expect(again).toBeVisible();
+  state.offline = false;
+  const held = holdRequest('snapshot');
+  await poll(page);
+  await expect(waits(page)).toHaveCount(0);
+  await again.click();
+  await expect(waits(page)).toHaveAccessibleName('Nouvel essai…');
+  await expect(waits(page)).toBeFocused();
+  held.pass();
+  await expect(stopped(page)).toHaveCount(0);
+});
+
+test('A line of a list turns beside its words, and none of them moves', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await open(page, undefined, true, true, {
+    now,
+    eligible: false,
+    prepare: (chat) => {
+      chat.queue.enabled = true;
+      chat.queue.items = entries('question', 4, now, 'n');
+    },
+  });
+  await find(page, 'Toutes les demandes');
+  const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  const rows = list.locator('[data-reference]');
+  await expect(rows).toHaveCount(4);
+  const words = () => rows.evaluateAll((all) => all.map((one) => [...one.querySelectorAll('span')].map((part) => JSON.stringify(part.getBoundingClientRect()))));
+  const before = await words();
+  const held = holdRequest('attention');
+  await rows.nth(1).click();
+  await expect(rows.nth(1).locator('[data-part=turning]')).toBeVisible();
+  await expect(turning(page)).toHaveCount(1);
+  expect(await words()).toEqual(before);
+  // It keeps its own name: the words are still there.
+  await expect(rows.nth(1)).not.toHaveAccessibleName('Un instant…');
+  held.release('timeout');
+  await expect(turning(page)).toHaveCount(0);
+});

@@ -215,6 +215,8 @@ export function ReviewRequest({
     };
   });
   const [pending, remember] = useState<Pending | undefined>(() => read<Pending>(receiptKey));
+  /** What was confirmed is on its way: the button that asked for it waits in its place. */
+  const [sending, send] = useState(false);
   const [known, recall] = useState(() => !!read(knownKey));
   const [unread, doubt] = useState(false);
   const [busy, wait] = useState(false),
@@ -267,6 +269,11 @@ export function ReviewRequest({
     // The button of a confirmed action is gone: the keyboard stays in this view.
     if (!busy && document.activeElement === document.body) panel.current?.focus({ preventScroll: true });
   }, [busy]);
+  const outcome = useRef<HTMLParagraphElement>(null);
+  /** What came of a press shows, from wherever in the request it was made. */
+  useLayoutEffect(() => {
+    if (note && !busy) outcome.current?.scrollIntoView({ block: 'nearest' });
+  }, [note, busy]);
   // An open form survives an outage until it is folded.
   const kept = useRef(false);
   if (offer === 'new') kept.current = unfolded;
@@ -313,9 +320,8 @@ export function ReviewRequest({
                   title="Retirer cette question sans y répondre ?"
                   action="Confirmer le retrait de la question"
                   disabled={blocked}
-                  confirm={() =>
-                    void run({ action: 'retire', target: row.operation, preview: earlier.preview })
-                  }
+                  during="Retrait…"
+                  confirm={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
                 >
                   <p>
                     Elle disparaît définitivement et l’intervenant ne reçoit aucune réponse. Fleet reprendra
@@ -360,6 +366,7 @@ export function ReviewRequest({
             <Button
               variant="outline"
               disabled={blocked}
+              during="Lecture…"
               onClick={() => run({ action: 'inspect', target: row.operation })}
             >
               Examiner le retour
@@ -392,6 +399,7 @@ export function ReviewRequest({
   const reassigned = audience && (!chosen || chosen.id !== audience.id || chosen.key !== audience.key);
   const unsendable = disabled || blocked || !!changed || !!reassigned || !result;
   const newHead = prepared && result && result.head !== prepared.proposal.head;
+  const confirmed = sending && !!prepared;
   useLayoutEffect(() => {
     if (!reassigned && !newHead) return;
     preview(undefined);
@@ -481,10 +489,9 @@ export function ReviewRequest({
     running.current = true;
     wait(true);
     notify('');
-    inspect(undefined);
-    examine(undefined);
     const started = reading.current;
     let outstanding = pending;
+    let inspected: typeof inspection;
     let settled = '';
     try {
       if (cmd.action === 'detail') {
@@ -502,13 +509,14 @@ export function ReviewRequest({
           return;
         }
         remember(claim);
+        send(true);
         outstanding = claim;
         cmd.operation = claim.operation;
       }
       const r = await call(cmd);
       if (!alive.current) return;
       if (r.state === 'inspection' && r.preview && r.reference && cmd.target) {
-        inspect({ target: cmd.target, preview: r.preview, url: r.reference });
+        inspected = { target: cmd.target, preview: r.preview, url: r.reference };
         return;
       }
       if (r.state === 'prepared' && r.proposal && r.preview) {
@@ -564,6 +572,10 @@ export function ReviewRequest({
         notify('Réponse perdue. Consulte le reçu avant de continuer.');
       else notify(status('unavailable'));
     } finally {
+      /** Until now, the one of them that asked has waited in its place. */
+      inspect(inspected);
+      examine(undefined);
+      send(false);
       finish();
     }
   }
@@ -589,7 +601,7 @@ export function ReviewRequest({
             <StatusLabel tone="warning" role="status">
               Demandes existantes non vérifiées
             </StatusLabel>
-            <Button variant="outline" disabled={blocked} onClick={lookup}>
+            <Button variant="outline" disabled={blocked} during="Vérification…" onClick={lookup}>
               Vérifier les demandes
             </Button>
           </>
@@ -599,17 +611,18 @@ export function ReviewRequest({
   }
   return (
     <section ref={panel} tabIndex={-1} aria-label="Première demande de review" className="outline-none">
-      <p role="status" className="text-foreground empty:m-0">
+      <p ref={outcome} role="status" className="text-foreground empty:m-0">
         {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
       </p>
       <div className={actions}>
-        <Button variant="ghost" disabled={blocked} onClick={() => run({ action: 'detail' })}>
+        <Button variant="ghost" disabled={blocked} during="Lecture…" onClick={() => run({ action: 'detail' })}>
           Actualiser la demande
         </Button>
-        {pending && (
+        {pending && !confirmed && (
           <Button
             variant="outline"
             disabled={blocked}
+            during="Lecture…"
             onClick={() => run({ action: 'operation', operation: pending.operation })}
           >
             Consulter le reçu
@@ -635,6 +648,7 @@ export function ReviewRequest({
                 <Button
                   variant="outline"
                   disabled={blocked}
+                  during="Vérification…"
                   onClick={() => run({ action: 'check', target: last.operation, ts: ts.trim() || undefined })}
                 >
                   Vérifier dans Slack
@@ -663,9 +677,8 @@ export function ReviewRequest({
                 title={`Arrêter le suivi de la demande à ${recipient(last.proposal.audience)} ?`}
                 action="Confirmer le retrait"
                 disabled={blocked}
-                confirm={() =>
-                  void run({ action: 'revoke', operation: operationId(), target: last.operation })
-                }
+                during="Retrait…"
+                confirm={() => run({ action: 'revoke', operation: operationId(), target: last.operation })}
               >
                 <p>
                   Le suivi s’arrête définitivement. Fleet ne relancera plus cette audience et ne traitera plus
@@ -691,7 +704,7 @@ export function ReviewRequest({
           <p>Aucune demande enregistrée pour cette PR.</p>
         ))}
       {!active &&
-        !pending &&
+        (!pending || confirmed) &&
         (offer === 'new' || kept.current) &&
         (!routes.length ? (
           <p>Aucune destination Slack configurée ou disponible.</p>
@@ -725,7 +738,8 @@ export function ReviewRequest({
                 title={`Envoyer la demande à ${recipient(prepared.proposal.audience)} ?`}
                 action="Envoyer la demande"
                 disabled={unsendable}
-                confirm={() => void run({ action: 'confirm', ...body, preview: prepared.preview })}
+                during="Envoi…"
+                confirm={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
               >
                 <p>
                   Le message part dans Slack ({prepared.proposal.audience.workspace}) et ne peut plus être
@@ -781,6 +795,7 @@ export function ReviewRequest({
               <Button
                 variant={lead}
                 disabled={disabled || blocked || !result || !chosen || !text || !!extra}
+                during="Préparation…"
                 onClick={() => run({ action: 'preview', ...body })}
               >
                 Relire la demande
@@ -813,6 +828,7 @@ export function ReviewRequest({
             <Button
               variant="outline"
               disabled={blocked}
+              during="Lecture…"
               onClick={() => run({ action: 'detail', before: rows.at(-1)?.id })}
             >
               Demandes plus anciennes

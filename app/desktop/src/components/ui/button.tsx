@@ -1,5 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import { useEffect, useState, type ComponentProps, type MouseEvent } from 'react';
+import { Turning } from '#components/turning';
 import { cn } from '#lib/utils';
 
 /** The tint of a line goes past its words, on both sides. */
@@ -8,7 +9,7 @@ export const bleed =
 
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 data-waiting:opacity-100!',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 data-waiting:relative data-waiting:opacity-100!',
   {
     variants: {
       variant: {
@@ -39,9 +40,20 @@ export type Variant = NonNullable<Variants['variant']>;
  * For an action that cannot be taken back, when its button takes the place of the one just pressed:
  * the second click of a double click is not the answer. The keyboard reports no count.
  */
-export const firstClick = (act: () => void) => (e: MouseEvent) => {
-  if (e.detail < 2) act();
-};
+export const firstClick = (act: () => unknown) => (e: MouseEvent) => (e.detail < 2 ? act() : undefined);
+
+/** True while what an act gave is on its way. One that gives no promise is over at once. */
+export function useFollowed(): [boolean, (given: unknown) => void] {
+  const [going, set] = useState(false);
+  return [
+    going,
+    (given) => {
+      if (!(given instanceof Promise)) return;
+      set(true);
+      void given.finally(() => set(false));
+    },
+  ];
+}
 
 /** A reply that comes at once changes no word. */
 function useLate(waits: boolean) {
@@ -58,42 +70,61 @@ function useLate(waits: boolean) {
 }
 
 /** The variant is required: a surface names its one `default` action, nothing becomes it by position.
- *  `waiting` is what it says while what it asked for is on its way: it stays full, as wide, and takes no other click. */
+ *  A press that gives a promise makes the button wait for it. A surface that sends otherwise, as a form does, says so
+ *  with `waiting`. It then stays full, as wide, and takes no other click, and it keeps the focus. Past a moment a mark
+ *  turns on it, beside the word (`waiting`, or `during`) when there is room for both. */
 export function Button({
   variant,
   size,
   className,
   type = 'button',
   waiting,
+  during = 'Un instant…',
+  onClick,
   children,
   ...props
-}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false }) {
-  const late = useLate(!!waiting);
+}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false; during?: string }) {
+  const [going, follow] = useFollowed();
+  const word = waiting || (going && during);
+  const late = useLate(!!word);
+  const row = size === 'row';
   return (
     <button
       data-variant={variant}
       type={type}
       className={cn(styles({ variant, size }), className)}
       {...props}
-      {...(waiting && {
-        'data-waiting': '',
-        'aria-disabled': true,
-        'aria-label': late ? undefined : props['aria-label'],
-        onClick: (e: MouseEvent) => e.preventDefault(),
-      })}
+      {...(word
+        ? {
+            'data-waiting': '',
+            disabled: undefined,
+            'aria-disabled': true,
+            'aria-label': late && !row ? undefined : props['aria-label'],
+            onClick: (e: MouseEvent) => e.preventDefault(),
+          }
+        : { onClick: (e: MouseEvent<HTMLButtonElement>) => follow(onClick?.(e)) })}
     >
-      {late ? (
-        <span className="relative inline-flex">
+      {!late ? (
+        children
+      ) : row ? (
+        <>
+          {children}
+          {/* In the tint past its words, so that none of them moves. */}
+          <Turning className="absolute top-1/2 -right-2.75 size-2.5 -translate-y-1/2" />
+        </>
+      ) : (
+        <>
           <span aria-hidden className="invisible inline-flex items-center justify-center gap-2">
             {children}
           </span>
-          {/* Longer words go over the sides of the button. They never widen it. */}
-          <span className="absolute inset-0 flex items-center justify-center whitespace-nowrap">
-            <span className="appear">{waiting}</span>
+          {/* One line. A word that has no room beside the mark goes to a second one, which nobody sees. */}
+          <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-1.5 overflow-hidden whitespace-nowrap">
+            <span className="flex h-lh items-center">
+              <Turning />
+            </span>
+            {word}
           </span>
-        </span>
-      ) : (
-        children
+        </>
       )}
     </button>
   );

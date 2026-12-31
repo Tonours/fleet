@@ -944,6 +944,38 @@ test('Agent discussion refreshes older pending replies and stops revisiting sett
   expect(calls.some(c => c['agent-message'])).toBe(false);
 });
 
+test('A pause of Fleet ends the wait for older messages, which come once it is over', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  let paused = false;
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentSend: true, agentStream: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+    b.paused = paused;
+  }, true, true, { now });
+  for (let seq = 1; seq <= 21; seq++) {
+    const sent = now - (22 - seq) * 1000;
+    rig.chat.direct.push({
+      mission: 'parent', thread: 't0', generation: '1'.repeat(64), operation: 'op' + seq,
+      seq, sent, message: 'Consigne ' + seq, received: sent, answered: sent + 100, reply: 'Terminé',
+    });
+  }
+  await discuss(page, /Iris · App/);
+  const log = pane(page).getByRole('region', { name: 'Conversation de l’agent' });
+  await fold(page).click();
+  const lost = rig.holdRequest('agent-history');
+  await log.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(log.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+  paused = true;
+  await poll(page);
+  await expect(log.locator('button[data-waiting]')).toHaveCount(0);
+  await expect(log.getByRole('button', { name: 'Messages précédents' })).toBeDisabled();
+  lost.release('timeout');
+  paused = false;
+  await poll(page);
+  await expect(log.getByText('Consigne 1', { exact: true })).toHaveCount(1);
+});
+
 test('Agent discussion interleaves peer exchanges, terminal and direct replies without activity or duplicate delivery', {tag:'@flow'}, async ({page}) => {
   await page.setViewportSize({width:1680,height:910});
   await page.clock.install({time:now});

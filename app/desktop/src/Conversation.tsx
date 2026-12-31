@@ -51,6 +51,7 @@ import { columns, useMedia } from './media';
 import { MovedMessage, type Reach } from './Moved';
 import type { Telling } from './opening';
 import type { Place } from './place';
+import { presses } from './presses';
 import {
   answersOf,
   cachePrefix,
@@ -540,7 +541,7 @@ function WatchLine({
   setting: string;
   /** The line is the last one received, not a check in progress. */
   offline: boolean;
-  stop: () => void;
+  stop: () => unknown;
   busy: boolean;
 }) {
   const trouble =
@@ -563,6 +564,7 @@ function WatchLine({
           title={`Arrêter le suivi de « ${name} » ?`}
           action="Arrêter le suivi"
           disabled={busy}
+          during="Arrêt…"
           confirm={stop}
         >
           <p>
@@ -630,7 +632,7 @@ function Tracking({
   disabled: boolean;
   offline: boolean;
   alertsVisit?: number;
-  change: (c: Change) => void;
+  change: (c: Change) => unknown;
 }) {
   const [dated, setDated] = useState(false);
   const [due, setDue] = useState('');
@@ -871,6 +873,7 @@ export function Conversation({
   /** The first turn of each page that the owner left behind on the way to older ones. */
   const [before, setBefore] = useState<Turn[]>([]);
   const [revision, reload] = useState(0);
+  const [asked] = useState(presses);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [writing, setWriting] = useState<Writing>({ own: '', proposals: [] });
@@ -1154,7 +1157,7 @@ export function Conversation({
   }, [reference, page, busy, uncertain, ahead]);
 
   useEffect(() => {
-    if (!active || scope.disabled || busy || (!id.current && paused)) return;
+    if (!active || scope.disabled || busy || (!id.current && paused)) return asked.end();
     const n = ++sequence.current;
     const current = () => alive.current && sequence.current === n;
     async function load() {
@@ -1175,7 +1178,6 @@ export function Conversation({
       const answers = answersOf(data.answers);
       setPage({ ...data, answers, loadedBefore: before.at(-1) });
       if (!before.length) onRead(answers);
-      setError('');
       let pending: string | null;
       try {
         if (!page) {
@@ -1247,13 +1249,18 @@ export function Conversation({
     }
     loading.current = true;
     load()
+      .then(() => {
+        if (current()) setError('');
+      })
       .catch((reason) => {
         if (!current()) return;
         issue(reason);
         if (!before.length) onRead(undefined);
       })
       .finally(() => {
-        if (current()) loading.current = false;
+        if (!current()) return;
+        loading.current = false;
+        asked.end();
       });
     return () => {
       loading.current = false;
@@ -2038,7 +2045,14 @@ export function Conversation({
           error && (
             <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
               {error}{' '}
-              <Button variant="outline" onClick={() => reload((v) => v + 1)}>
+              <Button
+                variant="outline"
+                during="Lecture…"
+                onClick={() => {
+                  reload((v) => v + 1);
+                  return asked.wait();
+                }}
+              >
                 Recharger
               </Button>
             </StatusLabel>
@@ -2085,11 +2099,13 @@ export function Conversation({
             Envoi à vérifier. Aucun renvoi automatique.{' '}
             <Button
               variant="outline"
+              during="Vérification…"
               onClick={() => {
                 setHoldRecovery(false);
                 setFeedback('');
                 settle();
                 reload((v) => v + 1);
+                return asked.wait();
               }}
             >
               Vérifier l’envoi
@@ -2331,8 +2347,8 @@ export function Conversation({
                   aria-keyshortcuts="Control+. Meta+."
                   title="Arrêter la réponse (Ctrl/⌘ .)"
                   className="ml-auto phone:size-11"
-                  disabled={halting}
-                  onClick={() => void halt()}
+                  waiting={halting && 'Arrêt…'}
+                  onClick={halt}
                 >
                   <Square aria-hidden className="size-3 fill-current" />
                 </Button>

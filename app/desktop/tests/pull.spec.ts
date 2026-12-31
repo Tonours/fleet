@@ -370,10 +370,11 @@ test('Files read on another base are read again, and never join the ones before'
   await poll(page);
   await expect.poll(() => pull.parts()).toEqual(['detail', 'files 1', 'files 2']);
   await expect(after, 'they all stay until the others are there').toHaveCount(40);
+  await expect(section(page).locator('button[data-waiting]'), 'nobody pressed it this time').toHaveCount(0);
   reading.go();
   await expect(rows(page).filter({ hasText: 'more last' })).toHaveCount(40);
   await expect(rows(page)).toHaveCount(40);
-  await expect(more(page), 'nobody pressed it this time').toBeFocused();
+  await expect(more(page)).toBeFocused();
 });
 
 test('Files asked for once the base moved come in the end, and a digit answers meanwhile', { tag: '@flow' }, async ({ page }) => {
@@ -467,8 +468,10 @@ test('A base that keeps moving stops the reading and leaves a way to the files',
   const reading = held();
   pull.state.answer = reading.answer;
   await read.press('Enter');
-  await expect(section(page).getByRole('status')).toHaveText('Lecture des fichiers…');
-  await expect(name(page)).toBeFocused();
+  const waits = section(page).locator('button[data-waiting]');
+  await expect(waits).toHaveAccessibleName('Lecture…');
+  await expect(waits).toBeFocused();
+  await expect(section(page).getByRole('status')).toHaveCount(0);
   const chosen = await digit(page, 2);
   reading.go();
   await expect(rows(page)).toHaveCount(20);

@@ -350,6 +350,30 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
   await expect(answered(page).last()).toContainText('C’est transmis à l’agent.');
 });
 
+test('A decision that is left and read again keeps no button waiting for the first reading', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
+  const rig = await open(page, undefined, true, true, {
+    prepare: (chat) => {
+      const { handle } = chat;
+      chat.handle = (request) => (request.decision ? 'timeout' : handle(request));
+    },
+  });
+  const space = (name: string) => page.getByRole('navigation').getByRole('button', { name });
+  const again = card(page).getByRole('button', { name: 'Recharger' });
+  await expect(again).toBeVisible();
+  const lost = rig.holdRequest('decision');
+  await again.click();
+  await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+  await space('Mes PR').click();
+  const next = rig.holdRequest('decision');
+  await space('Fleet').click();
+  await expect.poll(next.waiting).toBe(true);
+  next.release('timeout');
+  await expect(again).toBeEnabled();
+  await expect(card(page).locator('button[data-waiting]')).toHaveCount(0);
+  lost.release('timeout');
+});
+
 test('An off-list successor is read by exact ID and never replaced by another decision', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
@@ -368,6 +392,8 @@ test('An off-list successor is read by exact ID and never replaced by another de
   await follow.click();
   await expect.poll(delayed.waiting).toBe(true);
   await expect(card(page).getByText('Envoi suspendu', { exact: true })).toBeVisible();
+  await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Ouverture…');
+  await expect(card(page).locator('button[data-waiting]')).toBeFocused();
   delayed.release(rig.chat.handle({ decision: { epoch: 'test', id: 'q1' } }));
   await expect(card(page).getByText(/Version demandée indisponible/)).toBeVisible();
   await expect(card(page).getByRole('radio')).toHaveCount(0);

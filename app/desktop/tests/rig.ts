@@ -291,15 +291,17 @@ export async function open(
   const demo = scenario(now);
   const options = { failPage: false, legacy: false, refuse: false, failure: '' };
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
-  const delayed = new Map<string, () => Promise<unknown>>();
+  const delayed = new Map<string, (answer: () => unknown) => Promise<unknown>>();
   function holdRequest(method: string) {
     let resolve!: (reason: unknown) => void;
     const promise = new Promise<unknown>((done) => {
       resolve = done;
     });
     let calls = 0;
-    delayed.set(method, () => {
+    let last!: () => unknown;
+    delayed.set(method, (answer) => {
       calls++;
+      last = answer;
       return promise;
     });
     return {
@@ -309,13 +311,18 @@ export async function open(
         delayed.delete(method);
         resolve(reason);
       },
+      /** Fleet answers what it was asked last, as if nothing had held it. */
+      pass: () => {
+        delayed.delete(method);
+        resolve(last());
+      },
     };
   }
   const rpc: Rpc = (method, query) => {
     if (method === 'snapshot') readings.set(page, (readings.get(page) ?? 0) + 1);
     const key = method === 'exchange' ? Object.keys((query as { request: object }).request)[0] : method;
     const hold = delayed.get(key);
-    if (hold) return hold();
+    if (hold) return hold(() => rpc(method, query));
     /** A computer. `tests/phone.ts` answers before this for a phone. */
     if (method === 'phone_status') return null;
     if (demo.state.offline) return 'offline';

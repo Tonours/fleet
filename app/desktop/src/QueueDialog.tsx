@@ -55,7 +55,7 @@ const mark = (row: QueueRow) => 'Réf. ' + row.reference.slice(0, 8);
 const since = (row: QueueRow, at: number) =>
   row.since == null ? 'Date inconnue' : dated('Depuis', row.since, new Date(at).toISOString());
 
-function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; at: number; busy: boolean; open: () => void }) {
+function Entry({ board, row, at, busy, open }: { board: Reading; row: QueueRow; at: number; busy: boolean; open: () => unknown }) {
   const { tone, title } = kinds[row.kind];
   const way =
     row.route === 'decision'
@@ -298,15 +298,16 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
               variant="outline"
               data-part="reload"
               aria-disabled={busy || !connection}
+              during="Lecture…"
               onClick={() => {
                 setOutcome(undefined);
-                void first();
+                return first();
               }}
             >
               Recharger la liste
             </Button>
             {list?.next && (
-              <Button variant="outline" aria-disabled={busy} onClick={() => void next()}>
+              <Button variant="outline" aria-disabled={busy} during="Lecture…" onClick={next}>
                 Afficher la suite
               </Button>
             )}
@@ -340,7 +341,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
           proposal={exact.proposal}
           at={exact.at}
           busy={busy}
-          decide={(verdict) => exact.proposal && void settle(exact.proposal, verdict)}
+          decide={(verdict) => exact.proposal && settle(exact.proposal, verdict)}
         />
       ) : (
         exact && <Exact scope={scope} selection={exact} />
@@ -356,7 +357,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
                   row={row}
                   at={list.at}
                   busy={busy}
-                  open={() => void activate(row)}
+                  open={() => activate(row)}
                 />
               ))}
             </ul>

@@ -5,8 +5,7 @@ import { Button } from './ui/button';
 export interface Stop {
   cause: string;
   /** Only when reading again can help. */
-  retry?: () => void;
-  busy?: boolean;
+  retry?: () => unknown;
 }
 
 /** What stops Fleet, above the field or over a list: the cause, what is kept, and the way out. */
@@ -14,7 +13,6 @@ export function Stopped({
   cause,
   kept = false,
   retry,
-  busy,
   children,
 }: Stop & {
   /** A draft of the owner waits here. */
@@ -30,7 +28,7 @@ export function Stopped({
         {kept && <span data-part="draft-preserved"> Ton brouillon est gardé.</span>}
       </p>
       {retry && (
-        <Button variant="link" className="border-0 p-0 text-foreground" aria-disabled={busy} onClick={retry}>
+        <Button variant="link" className="border-0 p-0 text-foreground" during="Nouvel essai…" onClick={retry}>
           Réessayer
         </Button>
       )}

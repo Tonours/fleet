@@ -2,6 +2,7 @@ import { ArrowUpRight, Check, Circle, CircleDot, Minus, X } from 'lucide-react';
 import { Fragment, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SVGProps } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
+import { Running } from '#components/turning';
 import { Button, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
@@ -400,7 +401,7 @@ interface Props {
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, state: { now: head, then }, member, by, now, skew, offline, work, acts, outcome, up, aim, talk }: Props) {
+export function OrderFlow({ order, full, state: { mark, now: head, then }, member, by, now, skew, offline, work, acts, outcome, up, aim, talk }: Props) {
   const flow = flowOf(order);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
@@ -445,6 +446,7 @@ export function OrderFlow({ order, full, state: { now: head, then }, member, by,
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0 flex-1 basis-96">
           <h2 key={head} className={cn('m-0 text-2xl font-semibold tracking-tight text-balance text-foreground', head !== first && 'arrive')}>
+            {mark === 'running' && <Running className="mr-2.5 inline size-[0.8em] align-[-0.05em] text-muted-foreground" />}
             {head}
           </h2>
           <p className="mt-0.5 mb-0 max-w-[75ch] text-base text-pretty text-muted-foreground">

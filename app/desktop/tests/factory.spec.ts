@@ -1837,3 +1837,27 @@ test('Factory learning offers an inconclusive verdict after a month without meas
   await item.getByRole('button', { name: 'Enregistrer le bilan' }).click();
   await expect(item.getByRole('button', { name: 'Revoir le bilan' })).toBeVisible();
 });
+
+test('Factory learning sends the edited launch once while waiting for the daemon', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, [], learned);
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const draft = first.getByLabel('Demande à l’agent');
+  const message = 'Garder les exemples existants.';
+  await draft.fill(message);
+  const held = holdRequest('order');
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  const waiting = first.locator('button[data-waiting]');
+  await expect(waiting).toHaveAccessibleName('Lancement…');
+  await expect(waiting).toBeFocused();
+  await page.keyboard.press('Enter');
+  await waiting.click({ force: true });
+  expect(held.calls()).toBe(1);
+  held.release({ version: 1, order: null, refused: 'the observations changed, repeat the experiment' });
+  await expect(first.getByRole('alert')).toContainText('Relance l’essai');
+  await expect(waiting).toHaveCount(0);
+  await expect(draft).toHaveValue(message);
+});

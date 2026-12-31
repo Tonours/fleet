@@ -31,7 +31,7 @@ function OutcomeForm({ scope, order, record, offline, acted, close }: Props & { 
   const number = Number(pr);
   const invalid = incident && !!pr && (!/^[1-9]\d*$/.test(pr) || number > 2147483647 || number === order.pr?.number);
   const wrong = abandoned && !!restart.trim() && (!/^[a-zA-Z0-9-]{1,128}$/.test(restart.trim()) || restart.trim() === order.id);
-  const save = () => void send({
+  const save = () => send({
     act: 'learn', id: order.id, revision,
     change: {
       kind: 'outcome', outcome: result, cause: incident || abandoned ? cause : 'unknown',
@@ -82,7 +82,7 @@ function OutcomeForm({ scope, order, record, offline, acted, close }: Props & { 
         {stale ? staleDraft : invalid ? 'Indique un numéro positif différent de la PR initiale.' : wrong ? 'Vérifie l’identifiant de la reprise.' : problem}
       </Problem>
       <div className="flex flex-wrap gap-2">
-        <Button variant="default" disabled={offline || stale || busy || invalid || wrong} onClick={save}>Enregistrer le résultat</Button>
+        <Button variant="default" disabled={offline || stale || busy || invalid || wrong} during="Enregistrement…" onClick={save}>Enregistrer le résultat</Button>
         <Button variant="ghost" disabled={busy} onClick={close}>Annuler</Button>
       </div>
     </div>

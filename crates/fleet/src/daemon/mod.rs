@@ -34,6 +34,7 @@ pub mod jump;
 pub mod ladder;
 pub mod linear;
 pub mod machine;
+pub mod machine_link;
 mod methods;
 pub mod modes;
 pub mod notification_groups;

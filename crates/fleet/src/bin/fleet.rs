@@ -44,6 +44,15 @@ fn main() {
         }
         return;
     }
+    if argv == ["machine", "serve"] {
+        let env = |name: &str| std::env::var_os(name).map(|v| v.to_string_lossy().into_owned());
+        let served = fleet::daemon::machine_link::serve(&fleet::paths::socket_path(&env));
+        if let Err(error) = served {
+            Terminal.stderr(&format!("fleet: {error}\n"));
+            std::process::exit(1);
+        }
+        return;
+    }
     if argv == ["hook-write"] {
         std::process::exit(run_hook_write());
     }

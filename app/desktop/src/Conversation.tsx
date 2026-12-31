@@ -33,6 +33,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { About, Sent, useItsEnd } from '#components/about';
 import { Answered, bubble } from '#components/answered';
@@ -342,6 +343,7 @@ function optionMetaLine(item: ProfileOption, state?: EvaluatedCapability): strin
 }
 
 function ProfilePicker({
+  field,
   profiles,
   profileStates,
   selected,
@@ -351,6 +353,8 @@ function ProfilePicker({
   onClearSelection,
   disabled,
 }: {
+  /** The message it is for. */
+  field: RefObject<HTMLTextAreaElement | null>;
   profiles: ProfileOption[];
   profileStates: Map<string, EvaluatedCapability>;
   selected?: ProfileOption;
@@ -361,6 +365,7 @@ function ProfilePicker({
   disabled: boolean;
 }) {
   const root = useRef<Select.Root.Actions>(null);
+  const chosen = useRef(false);
   if (!profiles.length && !staleProfileId) return null;
   const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
   for (const item of profiles) {
@@ -387,6 +392,7 @@ function ProfilePicker({
         if (id === '') onClearSelection();
         else if (id) onSelect(id);
       }}
+      onOpenChange={(_, { reason }) => (chosen.current = reason === 'item-press')}
     >
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
@@ -413,6 +419,8 @@ function ProfilePicker({
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
+            // One is chosen to be written to. On a phone the field would open its keyboard.
+            finalFocus={() => (chosen.current && !host ? field.current : true)}
             className="picker-list w-[23rem]"
           >
             <Back close={() => root.current?.close()} />
@@ -1124,6 +1132,10 @@ export function Conversation({
   }
   /** From a button that leaves once it is pressed: the next letter is for the message. */
   const toMessage = () => (wake ? wake() : onToField(composerInput.current));
+  function takeOut(file: string) {
+    setAttachments((all) => all.filter((item) => item.id !== file));
+    toMessage();
+  }
   /** The files being read, by what they are for. */
   const reads = useRef(new Set<{ about?: string }>());
   /** What is in the field leaves with its files, even with those that are still being read. */
@@ -2279,7 +2291,7 @@ export function Conversation({
                       <button
                         type="button"
                         aria-label={`Retirer ${item.name}`}
-                        onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                        onClick={() => takeOut(item.id)}
                         className="group/remove absolute top-1 right-1 flex outline-none pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1"
                       >
                         <X
@@ -2302,7 +2314,7 @@ export function Conversation({
                       <button
                         type="button"
                         aria-label={`Retirer ${item.name}`}
-                        onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
+                        onClick={() => takeOut(item.id)}
                         className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-secondary motion-safe:transition-[color,background-color] hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
@@ -2398,6 +2410,7 @@ export function Conversation({
               </ToolMenu>
               {(profiles.length > 0 || !!resolvedCapability.staleProfileId) && (
                 <ProfilePicker
+                  field={composerInput}
                   profiles={profiles}
                   profileStates={resolvedCapability.profileStates}
                   selected={activeProfile}

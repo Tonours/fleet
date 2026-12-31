@@ -2102,7 +2102,7 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
              session_id, text, options, status, created_at, factory_order)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?,
              (SELECT id FROM factory_orders WHERE thread = ?3 AND closed_at IS NULL
-              AND pruned_owner_questions IS NULL))",
+              AND (?4 IS NULL OR project = ?4) AND pruned_owner_questions IS NULL))",
         params![
             question.id,
             from_agent,

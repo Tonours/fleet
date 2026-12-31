@@ -1085,6 +1085,10 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
                 };
                 assert!(storage.answer_question_by(id, &answer, by).unwrap());
             }
+            // A pruned thread in another project can leave its answers
+            // behind when its id is reused by this order.
+            asks(&line, "prior", |q| q.project = Some("p2".into()));
+            answered(&line, "prior", 1, [None, Some("prior answer")], "owner");
             // Questions from before the upgrade must keep their association too.
             if !general {
                 upgrade_learning(&line.env);

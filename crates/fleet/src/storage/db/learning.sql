@@ -10,7 +10,8 @@ UPDATE questions AS q SET factory_order = o.id
 FROM factory_orders o JOIN threads t ON t.id = o.thread
     AND t.created_at = o.created_at AND t.project = o.project
     AND t.slug = o.slug AND t.repo = o.repo
-WHERE o.closed_at IS NULL AND q.from_thread = t.id;
+WHERE o.closed_at IS NULL AND q.from_thread = t.id
+    AND (q.project IS NULL OR q.project = t.project);
 
 CREATE TABLE factory_learning (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -213,7 +213,7 @@ It also names the pane in herdr's sidebar: the thread's slug, else the session's
 
 ## Interruptions
 
-The daemon checks at start, then every minute. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. On Linux it uses `notify-send`, whose banner shows the link as text instead of opening it. Each item interrupts once. Several new items about the same subject make one notification, `fleet: <n> updates`, with the request sound if one of them has it.
+The daemon checks at start, then every minute. New PR events do not wait for that check: they show 2 seconds after they are stored, with what is already pending on the same subject. Questions, stuck work and budgets keep the minute, so one you settle at once often interrupts nobody. On macOS it uses native Fleet notifications once Fleet is authorized; otherwise it keeps the existing Herdr or osascript sender. On Linux it uses `notify-send`, whose banner shows the link as text instead of opening it. Each item interrupts once. Several new items about the same subject make one notification, `fleet: <n> updates`, with the request sound if one of them has it.
 
 Native banners show Fleet's apricot `f_` icon, a short action with a status emoji such as **👀 Ready for review**, **✅ PR approved**, **❓ Question for you** or **❌ CI failed**, then the PR or topic as a subtitle. Their body, grouping and request/done sound classes stay the same. macOS controls their appearance, previews, Focus behavior and sound settings.
 
@@ -252,7 +252,7 @@ Then enable banners and sounds under **System Settings > Notifications > Fleet**
 
 A question that is not escalated gets no notification in its first 15 minutes. Proposals and unknown effects get no herdr notification. They appear in the needs list of `fleet topo` once the decider leaves them to you.
 
-- While herdr is not running, the daemon logs `interruptions: <n> not shown, retried next sweep` and shows them once it is back.
+- While herdr is not running, the daemon logs `interruptions: <n> not shown, retried next sweep` and shows them once it is back. After a failed notification, new PR events also wait for the check of the minute.
 - Pausing the fleet does not silence interruptions.
 - **Silence coordonné** in the desktop app, off by default, holds ordinary notifications; budget, token and other operational alerts still show ([Desktop](desktop.md#watches-and-silence)).
 

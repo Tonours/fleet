@@ -481,6 +481,21 @@ string_enum!(EventKind {
     Report => "report",
 });
 
+impl EventKind {
+    /// True for the events the PR watch stores.
+    pub fn is_pr(self) -> bool {
+        matches!(
+            self,
+            Self::Approved
+                | Self::Ready
+                | Self::Feedback
+                | Self::Red
+                | Self::Conflict
+                | Self::Ended
+        )
+    }
+}
+
 string_enum!(SlackMode {
     Buttons => "buttons",
     Confirm => "confirm",
@@ -2762,6 +2777,8 @@ pub struct Storage {
     /// Why the daemon holds launches after a mode fallback at boot. Memory
     /// only: the owner's pause flag is untouched and a restart clears it.
     mode_hold: RefCell<Option<String>>,
+    /// Holds one permit once a commit stored new PR events.
+    pr_events: tokio::sync::Notify,
 }
 
 impl fmt::Debug for Storage {
@@ -2793,6 +2810,7 @@ impl Storage {
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),
+            pr_events: tokio::sync::Notify::new(),
         })
     }
 

@@ -29,7 +29,8 @@ impl Storage {
         changes: &EventChanges,
         at: &str,
     ) -> Result<Vec<String>, StorageError> {
-        self.with("apply owner events", |conn| {
+        let mut pr_added = false;
+        let added = self.with("apply owner events", |conn| {
             transaction(conn, true, || {
                 for repo in &changes.repos {
                     execute(
@@ -102,7 +103,8 @@ impl Storage {
                         ],
                     )? > 0
                     {
-                        if matches!(event.kind, EventKind::Approved | EventKind::Ready | EventKind::Feedback | EventKind::Red | EventKind::Conflict | EventKind::Ended | EventKind::Thread) {
+                        pr_added |= event.kind.is_pr();
+                        if event.kind.is_pr() || event.kind == EventKind::Thread {
                             journal::journal_in(conn, "event", event.thread.as_deref(), &event.subject, event.kind.as_str())?;
                         }
                         added.push(id);
@@ -110,7 +112,17 @@ impl Storage {
                 }
                 Ok(added)
             })
-        })
+        })?;
+        if pr_added {
+            self.pr_events.notify_one();
+        }
+        Ok(added)
+    }
+
+    /// Waits until a commit stored new PR events. One stored while nobody waits ends the
+    /// next wait at once; only the notification loop may wait.
+    pub(crate) async fn pr_events_stored(&self) {
+        self.pr_events.notified().await;
     }
 
     pub fn event(&self, id: &str) -> Result<Option<OwnerEvent>, StorageError> {

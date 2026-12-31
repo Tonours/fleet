@@ -41,7 +41,8 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune` |
+| Owner, the interlocutor's exchange pane or Desktop turn, or a live order thread for its own open order | `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `phone test`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
@@ -385,7 +386,7 @@ When the task names something the recipe or the project reserves, the answer say
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
-`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
+`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too. A live thread carrying an open order may also read its own order (`fleet order show` or `fleet order show <own-id>`), and no other order. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 
@@ -516,7 +517,7 @@ The branch, the PR and the thread stay as they are. The time spent aside is left
 
 ### fleet order archive \<path\>
 
-The agent of an order hands over the archive of the built plan, a path inside its folder. Fleet refuses it unless the file has the line `- Status: IMPLEMENTED` and a `- Source plan SHA-256:` line with the digest of the `PLAN.md` last handed over, which must still be there. Its text is kept with the order, so it outlives the folder.
+The agent of an order hands over the archive of the built plan, a path inside its folder. Fleet refuses it unless the file has the line `- Status: IMPLEMENTED` and a `- Source plan SHA-256:` line with the digest of the `PLAN.md` last handed over. If `PLAN.md` still exists at the root it must match that digest unchanged; if it was already moved or deleted, Fleet validates against the digest recorded by `fleet order plan`. Its text is kept with the order, so it outlives the folder.
 
 ### fleet order status
 

@@ -1551,60 +1551,87 @@ impl Asks {
 
     pub fn report_work(&self, session_id: &str, params: Option<&Value>) -> CallResult<Value> {
         use crate::storage::db::work_results::WorkUpdate;
-        let invalid = || CallError::range("Invalid activity report");
+        let bad = |why: &str| CallError::range(format!("Invalid activity report: {why}"));
         let work: WorkUpdate =
-            serde_json::from_value(params.cloned().ok_or_else(invalid)?).map_err(|_| invalid())?;
+            serde_json::from_value(params.cloned().ok_or_else(|| bad("missing JSON object"))?)
+                .map_err(|error| bad(&format!("malformed payload ({error})")))?;
         let text = |s: &str| !s.trim().is_empty() && s.len() <= 240 && s == clean(s);
         let now = now_ms();
-        if !matches!(work.phase.as_str(), "code" | "tests" | "review" | "waiting")
-            || !text(&work.next_step)
-            || work.correction.as_deref().is_some_and(|s| !text(s))
-            || work.dependencies.len() > 12
-            || (work.phase == "waiting" && work.dependencies.is_empty())
-            || work.success.as_ref().is_some_and(|s| {
-                !text(&s.reference)
-                    || !text(&s.label)
-                    || !text(&s.revision)
-                    || s.completed <= 0
-                    || s.completed > now
-            })
-        {
-            return Err(invalid());
+        if !matches!(work.phase.as_str(), "code" | "tests" | "review" | "waiting") {
+            return Err(bad("phase must be one of code, tests, review, waiting"));
+        }
+        if !text(&work.next_step) {
+            return Err(bad(
+                "nextStep must be a non-empty normalized single line up to 240 UTF-8 bytes",
+            ));
+        }
+        if work.correction.as_deref().is_some_and(|s| !text(s)) {
+            return Err(bad(
+                "correction must be a non-empty normalized single line up to 240 UTF-8 bytes",
+            ));
+        }
+        if work.dependencies.len() > 12 {
+            return Err(bad("at most 12 dependencies are allowed"));
+        }
+        if work.phase == "waiting" && work.dependencies.is_empty() {
+            return Err(bad("waiting phase requires at least one dependency"));
+        }
+        if let Some(s) = &work.success {
+            if !text(&s.reference) || !text(&s.label) || !text(&s.revision) {
+                return Err(bad(
+                    "success reference, label and revision must be non-empty normalized single lines up to 240 UTF-8 bytes",
+                ));
+            }
+            if s.completed <= 0 || s.completed > now {
+                return Err(bad(
+                    "success completed must be a Unix millisecond timestamp in the past",
+                ));
+            }
         }
         self.storage.snapshot(true, || {
             let (_, thread) =
                 self.thread_caller(session_id, &[ThreadState::Working, ThreadState::Blocked])?;
             if let Some(check) = &work.success {
-                let started = parse_ms(&thread.created_at).ok_or_else(invalid)?;
+                let started = parse_ms(&thread.created_at)
+                    .ok_or_else(|| bad("thread creation timestamp unreadable"))?;
                 if check.completed < started {
-                    return Err(invalid());
+                    return Err(bad("success completed predates thread creation"));
                 }
             }
             let mut seen = std::collections::BTreeSet::new();
             for dep in &work.dependencies {
-                if !text(&dep.reason)
-                    || !text(&dep.target)
-                    || !seen.insert((&dep.kind, &dep.target))
-                {
-                    return Err(invalid());
+                if !text(&dep.reason) || !text(&dep.target) {
+                    return Err(bad("each dependency target and reason must be a non-empty normalized single line up to 240 UTF-8 bytes"));
+                }
+                if !seen.insert((&dep.kind, &dep.target)) {
+                    return Err(bad("duplicate dependency kind and target"));
                 }
                 match dep.kind.as_str() {
-                    "agent" if dep.target != thread.id => {
-                        let other = self.storage.thread(&dep.target)?.ok_or_else(invalid)?;
+                    "agent" if dep.target == thread.id => {
+                        return Err(bad("agent dependency cannot target your own thread"));
+                    }
+                    "agent" => {
+                        let other = self
+                            .storage
+                            .thread(&dep.target)?
+                            .ok_or_else(|| bad("agent dependency target thread not found"))?;
                         if super::desktop::mission(&self.storage, &thread.id)?["id"]
                             != super::desktop::mission(&self.storage, &other.id)?["id"]
                         {
-                            return Err(invalid());
+                            return Err(bad("agent dependency target must belong to the same mission (use kind \"external\" for another order or thread)"));
                         }
                     }
                     "owner" => {
-                        let question = self.storage.question(&dep.target)?.ok_or_else(invalid)?;
+                        let question = self
+                            .storage
+                            .question(&dep.target)?
+                            .ok_or_else(|| bad("owner dependency target question not found"))?;
                         if question.from != QuestionFrom::Thread(thread.id.clone()) {
-                            return Err(invalid());
+                            return Err(bad("owner dependency target question does not belong to this thread"));
                         }
                     }
                     "external" => {}
-                    _ => return Err(invalid()),
+                    _ => return Err(bad("dependency kind must be one of agent, owner, external")),
                 }
             }
             self.storage.replace_work(&thread.id, &work, now)?;

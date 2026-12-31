@@ -418,18 +418,49 @@ fn work_reports_only_link_live_members_of_the_same_mission() {
         {"kind":"agent","target":"t2","reason":"Confirm exports"}]});
     asks.report_work("s-t1", Some(&data)).unwrap();
     assert!(asks.report_work("old", Some(&data)).is_err());
-    for id in ["t1", "t3", "absent"] {
+    for (id, expected) in [
+        ("t1", "cannot target your own thread"),
+        ("t3", "same mission"),
+        ("absent", "thread not found"),
+    ] {
         data["dependencies"][0]["target"] = json!(id);
-        assert!(asks.report_work("s-t1", Some(&data)).is_err());
+        let err = asks.report_work("s-t1", Some(&data)).unwrap_err();
+        assert!(
+            err.message().starts_with("Invalid activity report:")
+                && err.message().contains(expected),
+            "{id}: {}",
+            err.message()
+        );
     }
     data["dependencies"] = json!([]);
     data["success"] =
         json!({"reference":"run-2","label":"Export","revision":"rev","completed":i64::MAX});
-    assert!(asks.report_work("s-t1", Some(&data)).is_err());
+    let future_err = asks.report_work("s-t1", Some(&data)).unwrap_err();
+    assert!(
+        future_err.message().contains("success completed"),
+        "{}",
+        future_err.message()
+    );
     data["success"]["completed"] = json!(1);
-    assert!(asks.report_work("s-t1", Some(&data)).is_err());
+    let old_err = asks.report_work("s-t1", Some(&data)).unwrap_err();
+    assert!(
+        old_err.message().contains("success completed"),
+        "{}",
+        old_err.message()
+    );
     data["success"]["completed"] = json!(fleet::time::now_ms());
     asks.report_work("s-t1", Some(&data)).unwrap();
+    let bad_phase = asks
+        .report_work(
+            "s-t1",
+            Some(&json!({"phase":"unknown","nextStep":"x","dependencies":[]})),
+        )
+        .unwrap_err();
+    assert!(
+        bad_phase.message().contains("phase must be one of"),
+        "{}",
+        bad_phase.message()
+    );
 }
 
 #[test]

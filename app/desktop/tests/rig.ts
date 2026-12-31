@@ -158,14 +158,78 @@ export const roll = (box: Locator, from: number, steps: number, busy = false) =>
     }
   }, [from, steps, busy] as const);
 
-/** The scroll bar: the page moves, and nothing says why. */
+/**
+ * A mouse whose wheel is turned slowly up while a reply is written: a line comes at its end with the last notch of
+ * each of these `turns`, before the browser tells of the scroll, or after a `rest`. How far down that reply went in the
+ * window, and how far its end is then.
+ */
+export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, line = 28 } = {}) =>
+  box.evaluate(async (el, [reply, turns, rest, line]) => {
+    const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
+    const { top } = last.getBoundingClientRect();
+    for (const notches of turns) {
+      for (let n = 0; n < notches; n++) {
+        if (n) await drawn();
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true }));
+        el.scrollTop -= 4;
+      }
+      if (rest) await new Promise((done) => setTimeout(done, rest));
+      last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
+      await drawn();
+    }
+    return {
+      by: Math.round(last.getBoundingClientRect().top - top),
+      left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
+    };
+  }, [reply, turns, rest, line] as const);
+
+/**
+ * A key that leads up, pressed while a reply is written. A Mac takes the page up by these `steps`, from a moment later,
+ * and leaves it there as soon as something says where it is. A line comes before each step. What `climb` tells.
+ */
+export const lift = (box: Locator, reply: string, steps: number[], line = 28) =>
+  box.evaluate(async (el, [reply, steps, line]) => {
+    const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+    const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
+    const { top } = last.getBoundingClientRect();
+    let ends = false;
+    Object.defineProperty(el, 'scrollTop', { configurable: true, get, set: (to) => ((ends = true), set!.call(el, to)) });
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    for (const step of steps) {
+      last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
+      await new Promise(requestAnimationFrame);
+      if (!ends) set!.call(el, get!.call(el) - step);
+    }
+    /** What they do next is another act. */
+    await new Promise((done) => setTimeout(done, 500));
+    Reflect.deleteProperty(el, 'scrollTop');
+    return {
+      by: Math.round(last.getBoundingClientRect().top - top),
+      left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
+    };
+  }, [reply, steps, line] as const);
+
+/** The scroll bar: a press on it, then the page moves. */
 export const drag = (box: Locator, by: number, steps: number) =>
   box.evaluate(async (el, [by, steps]) => {
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     for (let i = 0; i < steps; i++) {
       el.scrollTop += by;
       await new Promise(requestAnimationFrame);
     }
   }, [by, steps]);
+
+/** Safari can lay a page out in the middle of a change, once what leaves is gone: here it always is. */
+export const laidOut = (page: Page) =>
+  page.addInitScript(() => {
+    const { removeChild } = Node.prototype;
+    Node.prototype.removeChild = function <T extends Node>(child: T) {
+      removeChild.call(this, child);
+      document.querySelector('main')?.scrollTop;
+      return child;
+    };
+  });
 
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)

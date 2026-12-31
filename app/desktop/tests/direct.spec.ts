@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { beside, day, morning, name, now, put } from './beside';
-import { drag, faint, filled, poll, raw, roll, shapes, tinted, unmarked } from './rig';
+import { climb, drag, faint, filled, lift, poll, raw, roll, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -190,7 +190,7 @@ for (const width of [1512, 900])
 
     /** A scroll begun before a message leaves ends after it. */
     await field(page).fill('Encore un point.');
-    const rolls = roll(talk(page), -60, 40);
+    const rolls = roll(talk(page), -200, 40);
     await expect.poll(async () => (await view()).left).toBeGreaterThan(100);
     await field(page).press('Enter');
     await rolls;
@@ -213,6 +213,24 @@ for (const width of [1512, 900])
     await view(1e6);
     expect((await more('Je pousse.')).left).toBeLessThan(2);
 
+    /** Who goes up slowly as it writes is not taken back, even if a busy window tells of it once more has come. */
+    for (const rest of [0, 700]) {
+      expect((await climb(talk(page), '[data-target]', [2, 1], { rest })).by).toBe(12);
+      await roll(talk(page), 60, 5);
+    }
+    expect(await lift(talk(page), '[data-target]', [0])).toEqual({ by: -28, left: 0 });
+    expect((await lift(talk(page), '[data-target]', [0, 1, 9, 30, 60])).by).toBe(100);
+    await view(1e6);
+    await talk(page).evaluate((el) => {
+      addEventListener('scroll', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -30 }));
+      el.scrollTop -= 30;
+      const content = el.lastElementChild as HTMLElement;
+      content.style.minHeight = `${content.offsetHeight + 40}px`;
+    });
+    expect((await view()).left).toBe(70);
+    await view(1e6);
+
     /** A busy window tells that they are back there after the agent went on. */
     await view((await view()).top - 300);
     await talk(page).evaluate((el) => {
@@ -228,7 +246,7 @@ for (const width of [1512, 900])
     await view(ended - 300);
     await talk(page).evaluate((el, to) => {
       addEventListener('scroll', (event) => event.stopImmediatePropagation(), { capture: true, once: true });
-      (el.firstElementChild as HTMLElement).style.minHeight = `${el.scrollHeight + 4000}px`;
+      (el.lastElementChild as HTMLElement).style.minHeight = `${el.scrollHeight + 4000}px`;
       el.scrollTop = to;
     }, ended + 1000);
     expect((await view()).top).toBe(ended + 1000);

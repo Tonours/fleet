@@ -446,7 +446,7 @@ export default function App({ forgotten }: {
             tabIndex={0}
             aria-busy={loading}
             aria-label={factory ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-            className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none]"
+            className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere [overflow-anchor:none]"
           >
             {board?.desktop ? (
               <ReferenceScope board={board as Reading}>

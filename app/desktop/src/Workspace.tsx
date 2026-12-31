@@ -1236,7 +1236,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const recall = waits.length > 0 && (
     <Button variant="link" data-part="recall" className="gap-2 border-0 p-0 text-foreground" onClick={() => toRequest(lost && next[0])}>
-      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-xs bg-attention" />
+      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-full bg-attention" />
       {reminder(waits)}
     </Button>
   );

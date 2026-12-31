@@ -29,7 +29,7 @@ function Line({ row, kind, current, open }: { row: Row; kind?: Kind; current: bo
         e.currentTarget.focus({ preventScroll: true });
         open(row);
       }}
-      className={cn(line, 'cursor-pointer hover:bg-accent aria-[current=true]:bg-accent')}
+      className={cn(line, 'cursor-pointer -outline-offset-2 hover:bg-accent aria-[current=true]:bg-accent')}
     >
       {text}
     </button>

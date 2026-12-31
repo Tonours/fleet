@@ -27,9 +27,14 @@
   --popover: var(--background); /* what floats over the page */
   --popover-foreground: var(--foreground);
   --primary: #1c1c20; /* the one filled button */
+  --primary-hover: #333339;
   --primary-foreground: #ffffff;
+  --control: #ffffff; /* a plain button, an answer */
+  --control-hover: #f7f7f8;
+  --chip: #f1f1f3; /* a key */
+  --switched: #ffffff; /* the chosen half of a switch */
   --surface-subtle: #f5f5f6; /* the bar, the foot of a dialog, a block of code */
-  --surface-strong: #e6e6ea; /* the control that has the keyboard */
+  --surface-strong: #e6e6ea; /* what is pressed, the line of a menu that Enter would choose */
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
@@ -39,19 +44,32 @@
   --border: #e8e8eb; /* a line that divides */
   --edge: #d4d4da; /* around a choice or an image, the thumb of a scroller */
   --input: #888893; /* around a control, 3:1 or more */
-  --ring: var(--foreground); /* only when the system asks for more contrast */
+  --ring: #5b5b66; /* around what has the keyboard */
   --attention: #da5a10; /* a choice waits for the person, nothing else */
   --warning: #a34a10;
   --destructive: #b53b31;
   --success: #26734e;
   --rail: #ededf0; /* the row in use on the grey ground of a list */
-  --rail-strong: #e4e4e8; /* and the one that has the keyboard there */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
-  /* What answers a gesture takes `quick`, what arrives over the page or in it takes `settle`. Nothing else moves. */
+  /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
+  --control-edge: #dedee3;
+  --off-edge: #e4e4e8; /* an act that cannot be done yet */
+  --control-depth: 0 1px 1px -1px rgb(20 20 30 / 0.04);
+  --main-depth: 0 1px 2px rgb(20 20 30 / 0.1); /* the filled button */
+  --switched-depth: 0 0 0 1px rgb(20 20 30 / 0.07), 0 1px 2px rgb(20 20 30 / 0.04);
+  /* What sits inside a shape has a smaller corner. A mark is round. */
+  --radius-card: 0.5625rem;
+  --radius-control: 0.5rem;
+  --radius-inside: 0.375rem;
+  --radius-key: 0.3125rem;
+  /* What answers a gesture takes `quick`. What arrives over the page or in it takes `settle` and slows down, what
+     leaves takes `leave` and speeds up. Nothing else moves. */
   --quick: 100ms;
-  --settle: 160ms;
-  --out: cubic-bezier(0.2, 0, 0, 1);
+  --leave: 120ms;
+  --settle: 180ms;
+  --out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --in: cubic-bezier(0.4, 0, 1, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
   --alone: 60rem; /* the conversation once the second column is hidden: its tables need more than a line */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
@@ -82,22 +100,40 @@
     --foreground: #ececef;
     --popover: #1f1f23;
     --primary: #d8d9de;
+    --primary-hover: #e8e8ec;
     --primary-foreground: #131316;
+    --control: #26262b;
+    --control-hover: #2f2f35;
+    --chip: #303035;
+    --switched: #303035;
     --surface-subtle: #0b0b0d;
     --surface-strong: #303035;
     --secondary: #222226;
     --muted-foreground: #9d9da7;
     --border: #2e2e34;
-    --edge: #44444d;
+    --edge: #44444c;
     --input: #72727e;
+    --ring: #a5a5b0;
     --attention: #f1935a;
     --warning: #ffab78;
     --destructive: #f0968c;
     --success: #7fcaa2;
     --rail: #1c1c20;
-    --rail-strong: #303035;
     --scrim: rgb(0 0 0 / 0.55);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
+    --control-edge: rgb(255 255 255 / 0.1);
+    --off-edge: #2a2a2f;
+    --control-depth: inset 0 1px rgb(255 255 255 / 0.04);
+    --main-depth: 0 0 transparent;
+    --switched-depth: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.4);
+  }
+}
+/* A system that asks for more contrast gets the ring in ink, and an outline that shows around each control. */
+@media (prefers-contrast: more), (forced-colors: active) {
+  :root {
+    --ring: var(--foreground);
+    --control-edge: var(--input);
+    --off-edge: var(--input);
   }
 }
 
@@ -125,7 +161,12 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
+  --color-control: var(--control);
+  --color-control-hover: var(--control-hover);
+  --color-chip: var(--chip);
+  --color-switched: var(--switched);
   --color-surface-subtle: var(--surface-subtle);
   --color-surface-strong: var(--surface-strong);
   --color-secondary: var(--secondary);
@@ -143,13 +184,12 @@
   --color-destructive: var(--destructive);
   --color-success: var(--success);
   --shadow-overlay: var(--overlay);
-  /* 6 px for a surface, a field or a choice, 4 px for a button or a key, 2 px for a mark. */
-  --radius-xs: 0.125rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.375rem;
-  --radius-lg: 0.375rem;
-  --radius-xl: 0.375rem;
-  --radius-2xl: 0.375rem;
+  --radius-xs: var(--radius-key);
+  --radius-sm: var(--radius-inside);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-card);
 }
 
 /* A scroller is as wide as its column, what it holds keeps its distance from the edges. */
@@ -192,12 +232,10 @@
   time { font-variant-numeric: tabular-nums; white-space: nowrap }
   label { font-size: 0.875rem; color: var(--muted-foreground) }
   strong { font-weight: var(--font-weight-semibold) }
-  /* The tint of a control, the outline of a field and the line of the reading area say it (at the end).
-     « Increase contrast » brings the ring back. */
-  :focus-visible { outline: none }
-  @media (prefers-contrast: more), (forced-colors: active) {
-    :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-  }
+  /* What has the keyboard says it by a ring. Where it stands otherwise is at the end. */
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+  /* A control that comes into view leaves room for its ring. */
+  :where(button, a, summary, input, textarea, select, [tabindex]) { scroll-margin-block: 0.25rem }
   :where(button, summary, [role=option], [role=combobox]) { -webkit-tap-highlight-color: transparent }
   :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
     scrollbar-width: thin;
@@ -231,29 +269,33 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0.25rem;
-    border-radius: 0.375rem;
+    border-radius: var(--radius-card);
     background: var(--popover);
     box-shadow: var(--overlay);
   }
   .choice-row {
-    background: var(--background);
-    border: 1px solid var(--edge);
-    border-radius: 0.375rem;
+    border: 1px solid var(--control-edge);
+    border-radius: var(--radius-card);
+    background: var(--control) padding-box;
+    box-shadow: var(--control-depth);
   }
-  .choice-row:not(:has(textarea)):is(:hover, :focus-visible, :has(:focus-visible)) { background: var(--secondary) }
-  .choice-row:not(:has(textarea)):active {
+  .choice-row:where(:not(:has(textarea))):hover { background-color: var(--control-hover) }
+  .choice-row:has(:checked) {
+    border-color: var(--primary);
+    background-color: var(--secondary);
+    box-shadow: inset 0 0 0 0.5px var(--primary);
+  }
+  .choice-row:where(:not(:has(textarea))):active {
     --muted-foreground: var(--foreground);
-    background: var(--surface-strong);
+    background-color: var(--surface-strong);
   }
-  .choice-row:has(:checked) { border-color: var(--primary) }
-  .choice-row:has(textarea) { border-color: var(--input) }
-  .choice-row:has(textarea:focus) { border-color: var(--primary) }
+  .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   /* One shape for every field: its text, then its tools on a line of their own. */
   .composer-box {
     padding: 0.4375rem;
     border: 1px solid var(--input);
-    border-radius: 0.375rem;
-    background: var(--background);
+    border-radius: var(--radius-card);
+    background: var(--popover);
   }
   .composer-box textarea {
     display: block;
@@ -273,18 +315,14 @@
   textarea { max-height: min(24rem, 60dvh) }
   .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.25rem }
   .composer-box textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
-  .composer-box:has(textarea:focus) { border-color: var(--muted-foreground) }
-  @media (prefers-contrast: more), (forced-colors: active) {
-    :is(.choice-row, .composer-box):has(:is(input, textarea):focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px }
-  }
 }
 
 @layer utilities {
-  /* Pointer navigation and the editor have their own focus treatment. */
-  main[data-pointer-focus]:focus-visible,
-  .choice-row :is(input, textarea):focus-visible,
-  .composer-box textarea:focus-visible { outline: none }
-  :is([role=option], [role=tabpanel], .composer-box button, .desk-row):focus-visible { outline-offset: -2px }
+  /* A key needs a firmer ground on a grey one: what is in use, the foot of a dialog. */
+  :is(.choice-row:is(:hover, :has(:checked)), [cmdk-item][data-selected=true], [data-highlighted], [data-part=dialog-foot]) kbd {
+    background: color-mix(in srgb, var(--foreground) 8%, transparent);
+    color: var(--foreground);
+  }
   /* One line of a list, from one edge of its column to the other. */
   .desk-row {
     display: block;
@@ -293,7 +331,6 @@
     padding: 0.75rem var(--inset);
   }
   .desk-row:is(:hover, [aria-current]) { background: var(--accent) }
-  .desk-row:is(:hover, :focus-visible) { box-shadow: none }
   /* The heads of the columns are on one line. Its rule turns to ink when a key gave the focus to a title. */
   [data-part=head] {
     display: flex;
@@ -348,18 +385,43 @@
   [data-part=split]:is(
       :not(:has([data-factory])):has([data-part=priority] [data-variant=default]),
       :has([data-factory]):has(#factory-pane [data-variant=default])
-    ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default] {
-    border-color: var(--input);
-    background: var(--background);
+    ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
+    border-color: var(--control-edge);
+    background: var(--control) padding-box;
     color: var(--foreground);
-    box-shadow: none;
+    box-shadow: var(--control-depth);
+    &:hover { background-color: var(--control-hover) }
   }
-  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:hover { background: var(--accent) }
-  [data-part=split]:has(:is([data-part=priority], #factory-pane) [data-variant=default]) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:focus-visible { background: var(--surface-strong) }
+  /* An act that cannot be done yet is a line and a quiet word. One that waits for its reply keeps its look. */
+  [data-variant]:not([data-variant=ghost], [data-variant=link], [data-waiting]):is(:disabled, [aria-disabled=true]) {
+    border-color: var(--off-edge);
+    background: none;
+    color: var(--muted-foreground);
+    box-shadow: none;
+    opacity: 1;
+    .composer-box & { border-color: transparent; background: var(--chip) }
+  }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
     .appear { animation: appear var(--settle) var(--out) }
     .arrive { animation: arrive var(--settle) var(--out) }
+  }
+  /* What opens over the page. A dialog is opaque long before it is in its place, a menu always is. */
+  .veil, .layer { animation: appear 100ms }
+  @media (prefers-reduced-motion: no-preference) {
+    .veil { animation: appear var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
+    .layer { animation: open var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
+    .picker-list { animation: hang var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
+    .picker-list[data-side=top] { --from: 0.25rem }
+  }
+  /* Closing waits for the end of nothing. */
+  :is(.veil, .layer, .picker-list)[data-closed] { animation: none }
+  /* What was closed, while it fades from where it had come (`fades.ts`). */
+  [data-part=left] {
+    --plays: paused;
+    position: fixed;
+    inset: 0;
+    :not(.veil, .layer, .picker-list) { animation: none !important }
   }
   .decision-desk > aside { background: var(--background) }
   /* Nothing is pinned in a window too low to read between them. */
@@ -433,7 +495,7 @@
   [data-part=split] > #side-pane { display: contents }
   [data-part=split]:not([data-columns]) > #side-pane, [data-part=split] > #list-pane { display: none }
   /* It is one grey darker than what is read, like the bar. */
-  [data-part=split] > #list-pane { min-width: 0; min-height: 0; --background: var(--surface-subtle); --accent: var(--rail); --surface-strong: var(--rail-strong); background: var(--background) }
+  [data-part=split] > #list-pane { min-width: 0; min-height: 0; --background: var(--surface-subtle); --accent: var(--rail); background: var(--background) }
   @media (min-width: 75rem) {
     /* `Split` gives the parts of the window that the owner chose. Each column keeps room for a short line. */
     [data-part=split][data-columns] {
@@ -464,7 +526,7 @@
       > :first-child { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
     }
     [data-part=split][data-columns] > #list-pane { display: block; grid-area: 1 / 3 }
-    #side-pane > aside[data-list] { grid-area: 1 / 3; --background: var(--surface-subtle); --accent: var(--rail); --surface-strong: var(--rail-strong) }
+    #side-pane > aside[data-list] { grid-area: 1 / 3; --background: var(--surface-subtle); --accent: var(--rail) }
     [data-part=split]:has(> #side-pane > aside[data-list]) > #list-pane { visibility: hidden }
   }
   @media (width < 75rem) {
@@ -513,7 +575,7 @@
   }
   /* Its list has the ground of the lists of Fleet. */
   @media (min-width: 64rem) {
-    .decision-desk > aside:first-child { --background: var(--surface-subtle); --accent: var(--rail); --surface-strong: var(--rail-strong) }
+    .decision-desk > aside:first-child { --background: var(--surface-subtle); --accent: var(--rail) }
   }
   @media (min-width: 64rem) {
     .decision-desk { min-height: 100cqh }
@@ -586,7 +648,7 @@
     gap: 1rem;
     min-height: 2.625rem;
     padding: 0 0.75rem;
-    border-radius: 6px;
+    border-radius: var(--radius-control);
     &:not(.order-heads, [data-chosen]):hover { background: var(--surface-subtle) }
     &[data-chosen] { background: var(--secondary) }
     & + &:not([data-chosen], [data-chosen] + *, [data-halted])::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
@@ -600,9 +662,9 @@
     text-align: left;
     cursor: pointer;
     /* The whole line is its target. */
-    &::after { content: ""; position: absolute; inset: 0; border-radius: 6px }
-    &:focus-visible { background: none }
-    &:focus-visible::after { box-shadow: inset 0 0 0 2px var(--foreground) }
+    &::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-control) }
+    &:focus-visible { outline: none }
+    &:focus-visible::after { outline: 2px solid var(--ring); outline-offset: -2px }
     [data-chosen] > & > :first-child { font-weight: var(--font-weight-semibold) }
   }
   .order-marks {
@@ -641,7 +703,7 @@
       inset: 1.5rem calc(var(--step) * 1.5 + var(--gap)) 0.25rem;
       border: 1.5px solid var(--trace);
       border-bottom: 0;
-      border-radius: 6px 6px 0 0;
+      border-radius: var(--radius-card) var(--radius-card) 0 0;
       &::after {
         content: "";
         position: absolute;
@@ -680,7 +742,7 @@
     min-height: 8.5rem;
     padding: 0.75rem 0.875rem;
     border: 1px solid var(--edge);
-    border-radius: 6px;
+    border-radius: var(--radius-card);
     text-align: left;
     cursor: pointer;
     &:hover { background: var(--surface-subtle) }
@@ -713,7 +775,7 @@
   .order-cursor {
     inset-block: 0 1.25rem;
     border: 2px solid var(--foreground);
-    border-radius: 6px;
+    border-radius: var(--radius-card);
     translate: calc(var(--at) * (100% + var(--gap)));
     &[data-mine] { border-color: var(--attention) }
   }
@@ -804,8 +866,13 @@
   .reading-copy li > p + p { margin-top: 0.5rem }
   .reading-copy strong { font-weight: var(--font-weight-semibold) }
 
-  /* What another press holds for a moment does not blink. It greys if that lasts, and comes back at once. */
-  [data-variant]:is(:disabled, [aria-disabled=true]) { transition: opacity 0s 300ms }
+  /* What another press holds for a moment does not blink. It greys if that lasts, and comes back at once.
+     Its ring has its colour before it shows: it waits for nothing. */
+  :root:has([data-waiting]) [data-variant]:is(:disabled, [aria-disabled=true]) {
+    outline-color: var(--ring);
+    transition: 0s 300ms;
+    transition-property: color, background-color, border-color, box-shadow, opacity, outline-color;
+  }
   /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
   @media (prefers-reduced-motion: no-preference) {
     [data-variant],
@@ -815,8 +882,6 @@
         border-color var(--quick) var(--out), text-decoration-color var(--quick) var(--out),
         box-shadow var(--quick) var(--out), scale var(--quick) var(--out);
     }
-    /* The keyboard moves faster than the pointer: its mark is there at once. */
-    :is([data-variant], .desk-row, summary, [data-part=web-link], [data-part=door]):focus-visible { transition-duration: 0s }
     summary svg { transition: rotate var(--quick) var(--out) }
     [data-part=follow-latest]:active, [data-part=web-link].inline-block:active { scale: 0.98 }
     .reference-preview {
@@ -829,33 +894,44 @@
   }
 }
 
-/* Where the keyboard is. A control, or the line of a menu that Enter would choose, takes a grey tint
-   and its muted words turn to ink. A field takes a darker outline, the reading area a line at its top. */
+/* Where the keyboard is. A control has a ring around it, a field on its line, what goes to the edges of its list
+   inside them. What is only read has a line at its top, and the ring once the system asks for more contrast. */
 @layer utilities {
-  :is(button:not(.choice-row), a, summary, [role=option]):focus-visible,
-  :is([cmdk-item][data-selected=true], [data-highlighted]),
-  label:not(.choice-row):has(> input:is([type=checkbox], [type=radio]):focus-visible) {
-    --muted-foreground: var(--foreground);
-    background: var(--surface-strong);
-  }
-  :is(a, [data-part=web-link]):focus-visible { box-shadow: 2px 0 0 var(--surface-strong), -2px 0 0 var(--surface-strong) }
-  [data-variant=default]:focus-visible {
-    background: var(--primary);
-    box-shadow: inset 0 0 0 1px var(--primary), inset 0 0 0 2px var(--primary-foreground);
-  }
-  :is(input:not(:checked), textarea, select):focus-visible { border-color: var(--muted-foreground) }
-  select:focus-visible { background: var(--surface-strong) }
-  .choice-row:is(:hover, :focus-visible, :has(:focus-visible)) kbd {
-    background: var(--surface-strong);
-    color: var(--foreground);
+  :is(input:not([type=checkbox], [type=radio]), textarea, select):focus-visible { outline-offset: -1px }
+  :is([role=option], [role^=menuitem], .desk-row):focus-visible { outline-offset: -2px }
+  /* What is off and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
+  :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])) { outline-color: var(--foreground) }
+  /* A choice and a message show it on their box. */
+  .choice-row :is(input, textarea):focus-visible, .composer-box textarea:focus-visible { outline: none }
+  .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }
+  :is(.choice-row, .composer-box):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
+  /* The ground of a line goes past its words, on both sides, and so does its ring. */
+  .bleed:not(.desk-row) {
+    --bleed: min(0.75rem, 3.5vw);
+    position: relative;
+    &:hover { box-shadow: var(--bleed) 0 var(--accent), calc(-1 * var(--bleed)) 0 var(--accent) }
+    &:focus-visible { outline-style: none }
+    &:focus-visible::after {
+      content: "";
+      position: absolute;
+      inset: 0 calc(-1 * var(--bleed));
+      border-radius: inherit;
+      outline: 2px solid;
+      outline-color: inherit;
+      outline-offset: -2px;
+      pointer-events: none;
+    }
   }
   /* A title, a line or a part of a page that an action leads to, on the page or in a message.
      One that needs no mark says so with `outline-none`. */
-  [tabindex="-1"]:is(:not([role]), [role=status]):not(button, a, summary, input, .outline-none):focus-visible {
-    --tint: color-mix(in srgb, var(--foreground) 5%, transparent);
-    background: var(--tint);
-    box-shadow: 0 0 0 0.25rem var(--tint);
+  :where([tabindex="-1"]:is(:not([role]), [role=status]):not(button, a, summary, input)):focus-visible { border-radius: var(--radius-inside); outline-offset: 4px }
+  /* The line of a menu that Enter would choose. */
+  :is([cmdk-item][data-selected=true], [data-highlighted]) {
+    --muted-foreground: var(--foreground);
+    background: var(--surface-strong);
   }
+  :is(main, [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: none }
+  :is([role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
   [data-part=split] > :has(> main:focus-visible:not([data-pointer-focus]))::before {
     content: "";
     position: absolute;
@@ -864,7 +940,9 @@
     height: 1px;
     background: var(--foreground);
   }
-  :is([role=tabpanel], ul[tabindex="0"]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
+  @media (prefers-contrast: more), (forced-colors: active) {
+    :is(main:not([data-pointer-focus]), [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px }
+  }
 }
 
 /* Every control has its 44 px under a finger, and a field its text of 16 px: a phone zooms on a smaller one. */
@@ -908,7 +986,15 @@
 @keyframes appear {
   from { opacity: 0 }
 }
-/* What floats comes from 4 px under its place. */
+/* A line that is new comes from 4 px under its place. */
 @keyframes arrive {
   from { opacity: 0; translate: 0 0.25rem }
+}
+@keyframes open {
+  from { opacity: 0; translate: 0 0.5rem }
+  25% { opacity: 1 }
+}
+/* Out of the button that it hangs from, or that it stands on. */
+@keyframes hang {
+  from { translate: 0 var(--from, -0.25rem) }
 }

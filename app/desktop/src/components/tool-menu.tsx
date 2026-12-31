@@ -1,6 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
 import { createContext, useContext, useRef, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../back';
+import { fades } from '../fades';
 import { phone } from '../media';
 import { Kbd } from './ui/kbd';
 
@@ -80,8 +81,8 @@ export function ToolMenu({
     >
       <Menu.Trigger ref={button} render={trigger} />
       <Menu.Portal>
-        <Menu.Positioner side={side} align={align} sideOffset={4} className="z-30">
-          <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list arrive w-60">
+        <Menu.Positioner ref={fades} side={side} align={align} sideOffset={4} className="z-30">
+          <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list w-60">
             <Back close={() => root.current?.close()} />
             <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
           </Menu.Popup>

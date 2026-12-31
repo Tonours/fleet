@@ -1,6 +1,7 @@
 import { AlertDialog as Base } from '@base-ui/react/alert-dialog';
 import { cloneElement, useRef, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../../back';
+import { fades } from '../../fades';
 import { Button, useFollowed } from './button';
 
 /**
@@ -42,8 +43,8 @@ export function AlertDialog({
       {trigger && <Base.Trigger render={going ? cloneElement(trigger, { waiting: during }) : trigger} />}
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
-        <Base.Backdrop forceRender className="appear fixed inset-0 z-50 bg-(--scrim)" />
-        <Base.Popup className="arrive layer fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-md border border-transparent text-foreground shadow-overlay">
+        <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
+        <Base.Popup className="layer fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay">
           <Back close={() => root.current?.close()} />
           <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-4 wrap-anywhere">
             <Base.Title className="m-0 text-base font-semibold text-foreground">{title}</Base.Title>
@@ -51,7 +52,7 @@ export function AlertDialog({
               {children}
             </Base.Description>
           </div>
-          <div className="flex flex-wrap justify-end gap-2 rounded-b-md bg-surface-subtle px-4 py-3">
+          <div className="flex flex-wrap justify-end gap-2 rounded-b-lg bg-surface-subtle px-4 py-3">
             <Base.Close render={<Button variant="outline" />}>Annuler</Base.Close>
             <Base.Close
               render={<Button variant={variant} disabled={disabled} />}

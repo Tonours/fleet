@@ -10,7 +10,7 @@ import { Door, prose } from './request';
 
 /** What the owner wrote, at the right. Nobody else has a bubble. */
 export const bubble =
-  'ml-auto w-fit max-w-[min(80%,33.75rem)] rounded-md bg-secondary px-3 py-2 text-base wrap-anywhere text-foreground';
+  'ml-auto w-fit max-w-[min(80%,33.75rem)] rounded-lg bg-secondary px-3 py-2 text-base wrap-anywhere text-foreground';
 
 /** A question that got its answer, told as an exchange: what was asked, the owner's words, what became of them. */
 export const Answered = memo(function Answered({

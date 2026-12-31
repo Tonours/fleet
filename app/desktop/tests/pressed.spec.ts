@@ -52,11 +52,16 @@ const pressed = (page: Page, name: string, other: string) =>
     async ([name, other]) => {
       const named = (text: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === text)!;
       const [asked, beside] = [named(name), named(other)];
+      const look = (one: Element) => {
+        const { color, backgroundColor, borderColor, opacity } = getComputedStyle(one);
+        return [color, backgroundColor, borderColor, opacity].join();
+      };
+      const before = [asked, beside].map(look);
       asked.focus();
       asked.click();
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       return {
-        says: asked.textContent, waits: 'waiting' in asked.dataset, inks: [asked, beside].map((one) => getComputedStyle(one).opacity),
+        says: asked.textContent, waits: 'waiting' in asked.dataset, same: [asked, beside].map((one, i) => look(one) === before[i]),
         off: beside.disabled, turns: !!document.querySelector('[data-part=turning]'),
       };
     },
@@ -68,16 +73,25 @@ test('A press shows on its own button once its answer is late, and moves nothing
   const other = view(page).getByRole('button', { name: 'Abandonner…' });
   const places = async () => [await view(page).getByRole('button', { name: 'Relancer' }).or(waits(page)).boundingBox(), await other.boundingBox()];
   const before = await places();
+  const ink = await other.evaluate((el) => getComputedStyle(el).color);
   const held = holdRequest('order');
   // At once it takes no other press, and nothing blinks.
-  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, inks: ['1', '1'], off: true, turns: false });
+  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, same: [true, true], off: true, turns: false });
   await expect(turning(page)).toBeVisible();
   await expect(waits(page)).toHaveAccessibleName('Relance…');
   await expect(waits(page)).toBeFocused();
   await expect(waits(page)).toHaveCSS('opacity', '1');
-  await expect(other).toHaveCSS('opacity', '0.5');
+  await expect(other).not.toHaveCSS('color', ink);
   expect(await places()).toEqual(before);
   await page.keyboard.press('Enter');
+  // The keyboard finds it again at once, whatever its words are written in.
+  const ring = await waits(page).evaluate((el: HTMLElement) => {
+    el.blur();
+    el.focus();
+    const { outlineStyle, outlineColor, color } = getComputedStyle(el);
+    return { outlineStyle, stands: outlineColor !== color };
+  });
+  expect(ring).toEqual({ outlineStyle: 'solid', stands: true });
   await waits(page).click({ force: true });
   expect(held.calls()).toBe(1);
   // It turns, unless its owner asked for less motion, as the other tests do.
@@ -88,7 +102,7 @@ test('A press shows on its own button once its answer is late, and moves nothing
   held.release(chat.factory.act({ act: 'retry', id: 'export' }));
   await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();
   await expect(turning(page)).toHaveCount(0);
-  await expect(other).toHaveCSS('opacity', '1');
+  await expect(other).toHaveCSS('color', ink);
 });
 
 test('The word of a wait shows where it has room beside its mark, and nowhere else', { tag: '@flow' }, async ({ page }) => {

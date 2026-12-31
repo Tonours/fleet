@@ -336,7 +336,7 @@ test('Live streaming displays thinking and tool steps while pending and collapse
 });
 
 test(
-  'T3 Code composer · zero focus rings, auto-grow without resize handle, file upload & drag-and-drop',
+  'T3 Code composer · one focus ring, auto-grow without resize handle, file upload & drag-and-drop',
   { tag: '@flow' },
   async ({ page }) => {
     await open(
@@ -364,7 +364,7 @@ test(
         resize: ts.resize,
       };
     });
-    expect(styles).toEqual({ formOutline: 'none', taOutline: 'none', resize: 'none' });
+    expect(styles).toEqual({ formOutline: 'solid', taOutline: 'none', resize: 'none' });
 
     // Attach files via the file picker input (image + log file).
     const fileInput = page.locator('input[type=file]');
@@ -714,7 +714,7 @@ test(
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(trigger).toBeFocused();
-    expect(await focusMark(page, trigger)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+    expect(await focusMark(page, trigger)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
 
     await page.keyboard.press('Enter');
     const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
@@ -731,7 +731,7 @@ test(
     await page.keyboard.press('ArrowDown');
     const focusedOption = page.locator('[role=option]:focus');
     await expect(focusedOption).toBeVisible();
-    expect(await focusMark(page, focusedOption)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+    expect(await focusMark(page, focusedOption)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
 
     // Selecting the empty-model missing-identity profile keeps its reason visible without crashing.
     await menu.getByRole('option', { name: /Modèle non configuré/ }).click();
@@ -1741,7 +1741,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       const others = check.getByRole('button', { name: 'onze autres' });
       await page.keyboard.press('Shift');
       await others.focus();
-      expect(await focusMark(page, others)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+      expect(await focusMark(page, others)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
 
       await others.press('Enter');
       const rest = page.getByRole('complementary', { name: 'Ce qui t’attend' });

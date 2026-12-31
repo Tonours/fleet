@@ -569,9 +569,11 @@ export async function tour(page: Page, visit: Visit) {
   await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
   await visit('Résultat', 'Préparer la section Vérifications');
   await dialog.getByText('Compléter', { exact: true }).click();
-  await visit('Résultat · observation', 'Enregistrer mon observation');
+  await visit('Résultat · observation', null);
   await dialog.getByText('Plus tard').click();
   await dialog.getByText('Demander une correction').click();
+  await visit('Résultat · correction vide', null);
+  await dialog.getByLabel('Ce qui doit changer').fill('Revoir la marge');
   await visit('Résultat · correction', 'Envoyer à l’agent');
   await dialog.getByText('Plus tard').click();
   await dialog.getByText('Voir les captures').click();
@@ -608,9 +610,17 @@ export async function tour(page: Page, visit: Visit) {
   return rig;
 }
 
+/** What opens, or goes off after a moment, is measured once it is there. A mark that turns has no end. */
+const settled = (page: Page) =>
+  page.evaluate(async () => {
+    const ending = document.getAnimations().filter((one) => one.effect?.getComputedTiming().endTime !== Infinity);
+    await Promise.allSettled(ending.map((one) => one.finished));
+  });
+
 /** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
   await page.mouse.move(0, 0);
+  await settled(page);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const probe = document.body.appendChild(document.createElement('i'));
@@ -625,8 +635,9 @@ export async function filled(page: Page) {
 
 /**
  * What falls short of the contrast it needs in the top surface: 3:1 for the outline
- * of a control, 4.5:1 for a text or the hint of an empty field, against what is drawn
- * behind it. Without a dialog, the controls of the bar and of the other columns count too.
+ * of a field, 4.5:1 for a text or the hint of an empty field, against what is drawn
+ * behind it. A button has its word. Without a dialog, the fields of the bar and of the
+ * other columns count too.
  */
 export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
   return page.evaluate((what) => {
@@ -683,8 +694,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
       return [...hints, ...texts];
     }
     const surfaces = top ? [top] : [...document.querySelectorAll('header:has(nav), main, #side-pane, #list-pane')];
-    const fields =
-      'input:not([type=checkbox], [type=radio], [type=file]), textarea, select, button[data-variant=outline]';
+    const fields = 'input:not([type=checkbox], [type=radio], [type=file]), textarea, select';
     return surfaces.flatMap((surface) =>
       [...surface.querySelectorAll<HTMLElement>(fields)]
         .filter(
@@ -711,52 +721,46 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
 }
 
 /**
- * What takes the focus in the top surface, a control or not, without showing it. Something it
- * draws changes, without a ring. A system that asks for more contrast gets the ring back.
+ * What takes the focus in the top surface without showing it well: a control has a whole ring of 2 px at 3:1, what is
+ * only read has a line. A system that asks for more contrast gets the ring everywhere, in ink.
  */
 export async function unmarked(page: Page) {
   await page.mouse.move(0, 0);
   // A script moves the focus like the keyboard once a key was the last thing pressed.
   await page.keyboard.press('Shift');
-  const bare = await marks(page, false);
+  await settled(page);
+  const usual = await marks(page, false);
   await page.emulateMedia({ contrast: 'more' });
-  const ringless = await marks(page, true);
+  const asked = await marks(page, true);
   await page.emulateMedia({ contrast: 'no-preference' });
-  return [...bare, ...ringless];
+  return [...usual, ...asked];
 }
 
 /**
- * How one control says that it has the keyboard: the grey behind it, no ring, then the ring once
- * the system asks for more contrast, as its width, its offset and whether it is in ink.
+ * How one control says that it has the keyboard: its ring, then the one it has once the system asks for more contrast,
+ * as its width, its offset and whether it is in ink. A ring of another colour than `--ring` is none.
  */
 export async function focusMark(page: Page, control: Locator) {
   const read = () =>
     control.evaluate((el) => {
-      // The ground of a list has its own tint.
-      const probe = el.parentElement!.appendChild(document.createElement('i'));
-      probe.style.color = 'var(--surface-strong)';
-      const tint = getComputedStyle(probe).color;
+      const probe = document.body.appendChild(document.createElement('i'));
+      probe.style.color = 'var(--ring)';
+      const own = getComputedStyle(probe).color;
       probe.remove();
-      const { backgroundColor, outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(el);
+      const { outlineStyle, outlineWidth, outlineOffset, outlineColor } = getComputedStyle(el);
+      if (outlineStyle !== 'solid' || outlineColor !== own) return null;
       return {
-        tinted: backgroundColor === tint,
-        ring:
-          outlineStyle === 'none'
-            ? null
-            : {
-                width: parseFloat(outlineWidth),
-                offset: parseFloat(outlineOffset),
-                ink: outlineColor === getComputedStyle(document.body).color,
-              },
+        width: parseFloat(outlineWidth),
+        offset: parseFloat(outlineOffset),
+        ink: outlineColor === getComputedStyle(document.body).color,
       };
     });
-  // The tint may still be on its way.
-  await expect.poll(async () => (await read()).tinted).toBe(true);
-  const calm = await read();
+  await expect.poll(read).not.toBeNull();
+  const ring = await read();
   await page.emulateMedia({ contrast: 'more' });
   const asked = await read();
   await page.emulateMedia({ contrast: 'no-preference' });
-  return { ring: calm.ring, asked: asked.ring };
+  return { ring, asked };
 }
 
 /** The line that the reading area draws at its top when the keyboard is in it, or null. */
@@ -767,20 +771,34 @@ export const readingLine = (page: Page) =>
     return { height: line.height, ink: line.backgroundColor === getComputedStyle(document.body).color };
   });
 
-function marks(page: Page, ringed: boolean) {
-  return page.evaluate((ringed) => {
+function marks(page: Page, asked: boolean) {
+  return page.evaluate((asked) => {
     const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
-    function over(colors: string[]) {
+    /** The last colour is as strong as what is drawn there. */
+    function over(colors: string[], strength = 1) {
       canvas.globalCompositeOperation = 'copy';
       canvas.fillStyle = 'white';
       canvas.fillRect(0, 0, 1, 1);
       canvas.globalCompositeOperation = 'source-over';
-      for (const color of colors) {
+      colors.forEach((color, i) => {
+        canvas.globalAlpha = i === colors.length - 1 ? strength : 1;
         canvas.fillStyle = color;
         canvas.fillRect(0, 0, 1, 1);
-      }
+      });
+      canvas.globalAlpha = 1;
       return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
     }
+    const strengthOf = (el: Element | null): number =>
+      el ? parseFloat(getComputedStyle(el).opacity) * strengthOf(el.parentElement) : 1;
+    const light = (rgb: number[]) =>
+      rgb
+        .map((v) => v / 255)
+        .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const ratio = (a: number[], b: number[]) => {
+      const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
+      return (high + 0.05) / (low + 0.05);
+    };
     const backdrop = (el: Element | null): string[] =>
       el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -793,20 +811,59 @@ function marks(page: Page, ringed: boolean) {
     const still = document.head.appendChild(document.createElement('style'));
     still.textContent = '*, *::before, *::after { transition: none !important }';
 
-    // A field shows it on the box around it, a choice on its row, the reading area over its column,
-    // the edge of a pane on the line inside.
+    // A field shows it on the box around it, a choice on its row, a line of the factory on what covers it, the
+    // reading area over its column.
     const boxes = (el: HTMLElement) =>
       [el, el.parentElement, el.parentElement?.parentElement, el.firstElementChild].filter((box) => !!box);
-    const ringOf = (el: HTMLElement) =>
-      boxes(el).some((box) => {
-        const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(box);
-        return outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor === ink;
-      });
-    const anyRing = (el: HTMLElement) =>
-      boxes(el).some((box) => {
-        const { outlineStyle, outlineWidth } = getComputedStyle(box);
-        return outlineStyle !== 'none' && parseFloat(outlineWidth) > 0;
-      });
+    const parts = (el: HTMLElement) =>
+      boxes(el).flatMap((box) =>
+        ['', '::before', '::after']
+          .map((part) => ({ box, part, style: getComputedStyle(box, part) }))
+          .filter(({ part, style }) => !part || style.content !== 'none'),
+      );
+    /** The side of a ring that its scroller or the window hides, although that side of its box shows. */
+    const isCut = (box: Element, part: string, style: CSSStyleDeclaration) => {
+      const own = box.getBoundingClientRect();
+      /** How far it goes past its box, more so when what covers the box draws it. */
+      const out = (side: 'left' | 'top' | 'right' | 'bottom') =>
+        parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) - 0.5 - ((part && parseFloat(style[side])) || 0);
+      const { clientWidth, clientHeight } = document.documentElement;
+      const hides = (left: number, top: number, right: number, bottom: number, more = [false, false, false, false]) =>
+        [
+          own.left >= left && own.left - out('left') < left,
+          own.top >= top && own.top - out('top') < top,
+          own.right <= right && own.right + out('right') > right,
+          own.bottom <= bottom && own.bottom + out('bottom') > bottom,
+        ].some((side, i) => side && !more[i]);
+      for (let at: Element | null = box; at; at = at.parentElement) {
+        const { overflowX, overflowY, position } = getComputedStyle(at);
+        if ((part || at !== box) && (overflowX !== 'visible' || overflowY !== 'visible')) {
+          const area = at.getBoundingClientRect();
+          const [x, y] = [area.left + at.clientLeft, area.top + at.clientTop];
+          // Where the scroller goes on, the browser brings the control into view.
+          const [across, down] = [at.scrollWidth - at.clientWidth, at.scrollHeight - at.clientHeight];
+          const more = [at.scrollLeft > 0, at.scrollTop > 0, at.scrollLeft < across - 1, at.scrollTop < down - 1];
+          if (hides(x, y, x + at.clientWidth, y + at.clientHeight, more)) return true;
+        }
+        if (position === 'fixed') break;
+      }
+      return hides(0, 0, clientWidth, clientHeight);
+    };
+    const rings = (el: HTMLElement) =>
+      parts(el).filter(({ style }) => style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2);
+    const fault = (el: HTMLElement) => {
+      const [ring] = rings(el);
+      if (!ring) return 'sans anneau';
+      const { box, part, style } = ring;
+      if (asked && style.outlineColor !== ink) return 'sans anneau';
+      const around = backdrop(box.parentElement);
+      const strength = strengthOf(box) * (part ? parseFloat(style.opacity) : 1);
+      const drawn = over([...around, style.outlineColor], strength);
+      const grounds = [over(around), ...(parseFloat(style.outlineOffset) < 0 ? [over(backdrop(box), strength)] : [])];
+      const least = Math.min(...grounds.map((ground) => ratio(drawn, ground)));
+      if (least < 3) return 'anneau pâle ' + least.toFixed(2);
+      return isCut(box, part, style) ? 'anneau coupé' : undefined;
+    };
     const look = (el: HTMLElement) =>
       boxes(el).flatMap((box) =>
         ['', '::before', '::after'].map((part) => {
@@ -837,10 +894,13 @@ function marks(page: Page, ringed: boolean) {
       .flatMap((el) => {
         const name = el.getAttribute('aria-label') || el.textContent || el.tagName;
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        if (parts(el).some(({ style }) => style.outlineStyle !== 'none' && parseFloat(style.outlineWidth))) return [name + ' · anneau sans clavier'];
         const rest = look(el);
         el.focus({ preventScroll: true });
-        if (ringed) return ringOf(el) ? [] : [name + ' · sans anneau'];
-        if (anyRing(el)) return [name + ' · anneau'];
+        if (asked || !el.matches('main, [role=tabpanel], ul, [data-part=subject]')) {
+          const found = fault(el);
+          return found ? [`${name} · ${found}`] : [];
+        }
         const seen = look(el).some(
           ({ colors, shadow }, i) =>
             colors.some((color, side) => differs(color, rest[i].colors[side] ?? [])) ||
@@ -854,13 +914,13 @@ function marks(page: Page, ringed: boolean) {
     if (pointer) main.setAttribute('data-pointer-focus', '');
     main.scrollTop = top;
     return bare;
-  }, ringed);
+  }, asked);
 }
 
 /**
- * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 6 px, 4 px for a small
- * control and 2 px for a mark, and a shadow under what floats over the page, nowhere else. A large
- * screen has them all one eighth larger.
+ * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
+ * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
+ * a hairline has one of 2 px at most. A large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
@@ -878,25 +938,29 @@ export function shapes(page: Page) {
         const style = getComputedStyle(el);
         const { width, height } = el.getBoundingClientRect();
         const name = el.tagName.toLowerCase() + ' · ' + (el.getAttribute('aria-label') || el.textContent!.slice(0, 40));
-        const mark = width <= 12 * root && height <= 12 * root && !el.textContent!.trim();
-        const allowed = (mark ? [0, 2] : [0, 4, 6]).map((radius) => radius * root + 'px');
+        const [short, long] = [width, height].sort((a, b) => a - b);
+        const drawn = style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.borderTopWidth !== '0px';
+        const mark = drawn && short >= 4 * root && long <= 12 * root && !el.textContent!.trim();
+        const allowed = (mark ? [] : [0, 5, 6, 8, 9]).map((radius) => radius * root + 'px');
+        const round = (radius: string) =>
+          (mark || el.matches('[type=radio]')) && parseFloat(radius) >= (radius.endsWith('%') ? 50 : long / 2);
         const corner = [
           style.borderTopLeftRadius,
           style.borderTopRightRadius,
           style.borderBottomRightRadius,
           style.borderBottomLeftRadius,
-        ].find((radius) => !allowed.includes(radius));
+        ].find((radius) => !allowed.includes(radius) && !round(radius));
         // Each shadow reads « colour x y blur spread », with `inset` at its end when it is one.
         const cast = style.boxShadow
           .split(/,(?![^(]*\))/)
           .filter((shadow) => shadow !== 'none' && !shadow.includes('inset'))
           .some((shadow) => {
-            const [, y, blur] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
-            return y !== 0 || blur > 0;
+            const [, y, blur, spread] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
+            return Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
           ...(writes(el) && !sizes.includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
-          ...(corner && !el.matches('input[type=radio]') ? [name + ' · coin ' + corner] : []),
+          ...(corner ? [name + ' · coin ' + corner] : []),
           ...(cast && !el.matches(floating) ? [name + ' · ombre'] : []),
         ];
       });

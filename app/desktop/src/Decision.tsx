@@ -55,7 +55,7 @@ import { distinctNames, wholeName } from './names';
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
 const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
-const card = 'grid gap-1 rounded-md border border-border p-3';
+const card = 'grid gap-1 rounded-lg border border-border p-3';
 
 /** What a digit, an arrow or Enter does to the question that shows. The headline shares it with the answers. */
 export type AnswerKeys = RefObject<((e: KeyboardEvent<HTMLElement>) => void) | null>;
@@ -336,8 +336,8 @@ function Question({
                     data-enter={multiple || checked ? '' : undefined}
                     aria-disabled={frozen}
                     className={cn(
-                      'peer col-start-1 row-start-1 m-0 my-1 size-4 cursor-pointer appearance-none border border-input bg-background checked:border-primary',
-                      multiple ? 'rounded-sm checked:bg-primary' : 'rounded-full checked:border-[5px]',
+                      'peer col-start-1 row-start-1 m-0 my-1 size-4 cursor-pointer appearance-none border border-input bg-transparent checked:border-primary',
+                      multiple ? 'rounded-xs checked:bg-primary' : 'rounded-full checked:border-[5px]',
                     )}
                     checked={checked}
                     onChange={() => toggleOption(o.key)}

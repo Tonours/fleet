@@ -23,7 +23,7 @@ export default defineConfig({
   use: {
     trace: ci ? { mode: 'retain-on-failure-and-retries', screenshots: false } : 'off',
     browserName: 'chromium',
-    // A test measures where things stand, not the 160 ms they take to get there. The tests of the motion ask for it.
+    // A test measures where things stand, not the 180 ms they take to get there. The tests of the motion ask for it.
     contextOptions: { reducedMotion: 'reduce' },
     launchOptions: { executablePath: process.env.CHROMIUM_PATH },
   },

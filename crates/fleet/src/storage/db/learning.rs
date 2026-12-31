@@ -4,6 +4,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The work and the decision to launch it share one admission transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +29,15 @@ pub(crate) struct Launch {
 impl Launch {
     /// A checkout can move or be replaced while admission prepares its base.
     pub fn checkout(project: &str, repo: &str, route: &str) -> Option<(String, u64)> {
+        Self::fingerprint(project, repo, route, None)
+    }
+
+    fn fingerprint(
+        project: &str,
+        repo: &str,
+        route: &str,
+        legacy_admission: Option<u128>,
+    ) -> Option<(String, u64)> {
         use std::os::unix::fs::MetadataExt;
         let root = std::fs::canonicalize(repo).ok()?;
         let meta = root.metadata().ok()?;
@@ -41,16 +51,62 @@ impl Launch {
             other => other,
         };
         let stamp = |m: &std::fs::Metadata| (m.ino(), m.created().ok());
+        let directory = stamp(&meta);
         let git = match root.join(".git").metadata() {
             Ok(m) => Some(stamp(&m)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return None,
         };
+        if let Some(at) = legacy_admission
+            && !matches_admission(at, [directory.1, git?.1])
+        {
+            return None;
+        }
         // A configured UTF-8 link may resolve to an unrepresentable path.
         // Refuse the binding without losing bytes in the checkout identity.
-        let binding = json!([project, root.to_str()?, role, stamp(&meta), git]);
+        let binding = json!([project, root.to_str()?, role, directory, git]);
         Some((crate::json::sha256_hex(&binding.to_string()), meta.dev()))
     }
+
+    fn legacy_binding(launch: &Value) -> Option<String> {
+        let at = crate::time::parse_ms(launch["createdAt"].as_str()?)?;
+        let (binding, _) = Self::fingerprint(
+            launch["project"].as_str()?,
+            launch["legacyRepo"].as_str()?,
+            "project",
+            Some(u128::try_from(at).ok()?),
+        )?;
+        Some(binding)
+    }
+}
+
+/// Reject a known replacement. Some filesystems provide only the canonical
+/// path and inodes, which we can still check after the upgrade.
+fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
+    created.into_iter().flatten().all(|time| {
+        time.duration_since(UNIX_EPOCH)
+            .is_ok_and(|since| since.as_millis() <= at)
+    })
+}
+
+/// Migration 106 recovers only unambiguous launches. Capture their checkout
+/// once, inside the migration, even if a different repository appears later.
+pub(super) fn bind_legacy_launches(conn: &Connection) -> Res<()> {
+    let rows = query_all(
+        conn,
+        "SELECT improvement, body FROM factory_learning WHERE kind = 'launch'",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, json_column::<Value>(row, "body")?)),
+    )?;
+    for (id, launch) in rows {
+        execute(
+            conn,
+            "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
+             WHERE id = ? AND state = 'started'",
+            params![Launch::legacy_binding(&launch), id],
+        )?;
+    }
+    Ok(())
 }
 
 impl FactoryWork {
@@ -261,5 +317,22 @@ impl Storage {
                 decide_on(conn, id, revision, None, body, &now())
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn legacy_checkout_checks_every_available_creation_time() {
+        let at = Some(UNIX_EPOCH + Duration::from_millis(100));
+        let later = Some(UNIX_EPOCH + Duration::from_millis(101));
+        assert!(matches_admission(100, [None, None]));
+        assert!(matches_admission(100, [at, None]));
+        assert!(matches_admission(100, [None, at]));
+        assert!(!matches_admission(100, [later, None]));
+        assert!(!matches_admission(100, [at, later]));
     }
 }

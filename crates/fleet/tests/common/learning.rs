@@ -394,6 +394,83 @@ fn revision(one: &Value) -> i64 {
     one["learning"]["revision"].as_i64().unwrap()
 }
 
+/// Run the upgrade on a real admission with only the fields recorded by schema 105.
+fn upgrade_started_work(made: &Studied) {
+    db(&made.env)
+        .execute_batch(
+            "DROP TABLE factory_learning;
+             DROP INDEX factory_improvement_work;
+             UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute');
+             PRAGMA user_version=105;",
+        )
+        .unwrap();
+    fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))
+        .unwrap()
+        .close()
+        .unwrap();
+}
+
+#[test]
+fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let link = Path::new(&made.repo);
+        let original = link.with_extension("original");
+        std::fs::rename(link, &original).unwrap();
+        symlink(&original, link).unwrap();
+        let other = repos();
+        let id = work(&made).await;
+        upgrade_started_work(&made);
+        let one = proposal(&made).await;
+        assert_eq!(one["learning"]["bound"], true);
+        assert!(!one.to_string().contains(&made.repo));
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let activate = record("i1-1", revision(&one), json!({"kind":"activate"}));
+        std::fs::remove_file(link).unwrap();
+        symlink(&other.clone, link).unwrap();
+        assert_eq!(proposal(&made).await["learning"]["bound"], false);
+        assert!(made.call(activate.clone()).await.is_err());
+        std::fs::remove_file(link).unwrap();
+        symlink(&original, link).unwrap();
+        made.call(activate).await.unwrap();
+        assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+    });
+}
+
+#[test]
+fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let id = work(&made).await;
+        let root = Path::new(&made.repo);
+        let away = root.with_extension("before");
+        std::fs::rename(root, &away).unwrap();
+        upgrade_started_work(&made);
+        std::fs::rename(away, root).unwrap();
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let one = proposal(&made).await;
+        assert_eq!(one["learning"]["stage"], "merged");
+        assert_eq!(one["learning"]["bound"], false);
+        assert!(
+            made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+                .await
+                .is_err()
+        );
+    });
+}
+
 #[test]
 fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
     run(async {
@@ -401,18 +478,7 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
-            // Replay migration 106 with a real admission and just the fields
-            // that a schema 105 daemon recorded for this proposal.
-            conn.execute_batch(
-                "DROP TABLE factory_learning;
-                 DROP INDEX factory_improvement_work;
-                 UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute');
-                 PRAGMA user_version=105;",
-            ).unwrap();
-            fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))
-                .unwrap()
-                .close()
-                .unwrap();
+            upgrade_started_work(&made);
             let one = proposal(&made).await;
             let kind = if takes { "order" } else { "thread" };
             assert_eq!(one["learning"]["workKind"], kind);

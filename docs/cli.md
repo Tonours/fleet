@@ -493,10 +493,12 @@ An improvement names its `study`, and each quote the `order` and `project` it co
 
 On upgrade, Fleet can follow a previously started improvement when the work
 id, project, slug and admission time identify one order or thread. If the
-work was removed or cannot be identified, its status stays unknown. Before
-activation, Fleet also checks the recorded repository path and that the
-checkout and its Git metadata existed at launch. When the file system lacks
-creation times, the old work remains visible but cannot be activated.
+work was removed or cannot be identified, its status stays unknown. During
+the upgrade Fleet resolves symlinks and records the canonical path and inode
+identities of the checkout and its Git metadata in a fingerprint. When
+creation times are available, Fleet rejects a checkout created after launch.
+Without them, Fleet can detect replacements only from the upgrade onward.
+A missing or changed checkout prevents activation.
 
 The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli

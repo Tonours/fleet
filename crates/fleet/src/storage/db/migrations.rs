@@ -1420,6 +1420,9 @@ pub(super) fn migrate(conn: &Connection) -> Res<()> {
                 .copied()
                 .unwrap_or("");
             conn.execute_batch(migration)?;
+            if next + 1 == 106 {
+                learning::bind_legacy_launches(conn)?;
+            }
             let mut check = conn.prepare("PRAGMA foreign_key_check")?;
             let broken = check.query_map([], |_| Ok(()))?.count();
             drop(check);

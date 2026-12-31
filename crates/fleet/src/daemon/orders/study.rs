@@ -211,27 +211,10 @@ impl Place {
         let Some(repo) = launch["legacyRepo"].as_str() else {
             return self.matches(one);
         };
-        // The old daemon did not fingerprint checkouts. Never extend this
-        // fallback to an open proposal or to a checkout created since launch.
-        let Some(at) = launch["createdAt"]
-            .as_str()
-            .and_then(parse_ms)
-            .and_then(|ms| u128::try_from(ms).ok())
-        else {
-            return false;
-        };
-        let root = Path::new(repo);
         one.state == ImprovementState::Started
             && repo == self.repo
-            && root.is_dir()
-            && [root.to_owned(), root.join(".git")].iter().all(|path| {
-                path.symlink_metadata()
-                    .ok()
-                    .filter(|m| !m.is_symlink())
-                    .and_then(|m| m.created().ok())
-                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                    .is_some_and(|created| created.as_millis() <= at)
-            })
+            && Launch::checkout(&self.project.slug, repo, "project")
+                .is_some_and(|(key, _)| one.body["binding"] == key)
     }
 
     fn route(&self) -> &'static str {

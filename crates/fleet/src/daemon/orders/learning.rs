@@ -178,9 +178,7 @@ impl Orders {
                         "confirm the checkout with fleet order study",
                     ));
                 }
-                return self
-                    .launch(&id, revision, None, false, Some(target), &|_| Ok(()))
-                    .await;
+                return self.launch_legacy(&id, revision, target).await;
             }
             Change::Launch {
                 request,

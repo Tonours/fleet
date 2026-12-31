@@ -157,9 +157,9 @@ struct StudyInput {
     tools: BTreeMap<String, usize>,
 }
 
-/// Until schema 109 a pending proposal only named a project. Require the
-/// owner to identify the checkout and confirm the offer they read.
-#[derive(Deserialize, Serialize)]
+/// Before schema 109 neither a proposal nor a launch identified the checkout.
+/// The owner supplies its canonical path separately from the offer.
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LegacyTarget {
     repo: String,
@@ -599,16 +599,20 @@ impl Orders {
         for one in self.storage.improvements(SHOWN)? {
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
             let mut progress = self.progress(&one, &record, &mut readings)?;
-            let route = if legacy_pending(&one) {
-                if let Some(place) = self.target(&one)?
-                    && let Some(key) = place.binding()
-                {
-                    progress["needsConfirmation"] = json!(true);
-                    if method == METHOD {
-                        progress["legacyTarget"] = json!({
-                            "route": place.route(), "confirmation": place.confirmation(&one.id, &key)
-                        });
-                    }
+            let offer = if legacy_pending(&one) {
+                self.target(&one)?.and_then(|place| {
+                    let key = place.binding()?;
+                    Some((place.route().to_owned(), place.confirmation(&one.id, &key)))
+                })
+            } else {
+                self.legacy_work(&one, &record)
+                    .map(|(target, _)| (target.route, target.confirmation))
+            };
+            let route = if let Some((route, confirmation)) = offer {
+                progress["needsConfirmation"] = json!(true);
+                if method == METHOD {
+                    progress["legacyTarget"] =
+                        json!({"route": route, "confirmation": confirmation});
                 }
                 None
             } else {
@@ -707,6 +711,76 @@ impl Orders {
             })
     }
 
+    /// The stored path can only suggest a checkout for the owner to inspect.
+    /// A recovered work kind says nothing about the original launch route.
+    fn legacy_work(&self, one: &Improvement, record: &Learning) -> Option<(LegacyTarget, String)> {
+        let launch = record.get("launch");
+        if one.state != ImprovementState::Started
+            || one.body.get("binding").is_some()
+            || one.work.as_deref()? != launch["id"].as_str()?
+            || launch["project"] != one.body["target"]
+            || !record.get("confirm").is_null()
+        {
+            return None;
+        }
+        let route = launch["kind"]
+            .as_str()
+            .filter(|kind| matches!(*kind, "order" | "thread"))?;
+        let root = std::fs::canonicalize(launch["legacyRepo"].as_str()?).ok()?;
+        let repo = root.to_str()?;
+        let binding = Launch::legacy_checkout(launch, repo)?;
+        let held = self.projects.snapshot().iter().any(|project| {
+            launch["project"] == project.slug
+                && project
+                    .repos
+                    .iter()
+                    .any(|path| std::fs::canonicalize(path).ok().as_ref() == Some(&root))
+        });
+        if !held {
+            return None;
+        }
+        let confirmation = super::sha256_hex(&json!([one.id, launch, binding]).to_string());
+        Some((
+            LegacyTarget {
+                repo: repo.into(),
+                route: route.into(),
+                confirmation,
+            },
+            binding,
+        ))
+    }
+
+    pub(super) async fn launch_legacy(
+        &self,
+        id: &str,
+        revision: i64,
+        target: LegacyTarget,
+    ) -> CallResult<Value> {
+        let Some(one) = self
+            .storage
+            .improvement(id)?
+            .filter(|one| one.state == ImprovementState::Started)
+        else {
+            return self
+                .launch(id, revision, None, false, Some(target), &|_| Ok(()))
+                .await;
+        };
+        let record = self.storage.learning(Subject::Improvement(id))?;
+        if record.revision != revision {
+            return Err(super::learning::changed());
+        }
+        let (_, binding) = self
+            .legacy_work(&one, &record)
+            .filter(|(current, _)| *current == target)
+            .ok_or_else(|| {
+                CallError::refused("the legacy target does not match, read the study again")
+            })?;
+        if !self.storage.confirm_legacy_work(&one, &record, &binding)? {
+            return Err(super::learning::changed());
+        }
+        Ok(json!({"id": one.work}))
+    }
+
     pub(super) fn bound_route<'a>(
         &self,
         one: &Improvement,
@@ -731,7 +805,12 @@ impl Orders {
         };
         let legacy = launch["legacyRepo"].as_str();
         let route = match (legacy, launch["route"].as_str()) {
-            (Some(_), None) => "project",
+            (Some(_), None)
+                if record.get("confirm")["id"] == launch["id"]
+                    && record.get("confirm")["binding"] == one.body["binding"] =>
+            {
+                "project"
+            }
             (None, Some(route @ ("order" | "thread" | "fleet" | "etabli")))
                 if launch["binding"] == one.body["binding"] =>
             {
@@ -740,8 +819,8 @@ impl Orders {
             _ => return Ok(None),
         };
         let held = project.repos.iter().any(|repo| {
-            // Migration recorded the canonical checkout. A new alias to
-            // that directory is valid, a replacement at the old name is not.
+            // A new alias to the checkout recorded at launch or explicitly
+            // confirmed by the owner is valid. A replacement is not.
             Launch::checkout(&project.slug, repo, route)
                 .is_some_and(|(key, _)| one.body["binding"] == key)
         });

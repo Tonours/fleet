@@ -68,7 +68,7 @@ CREATE TABLE factory_learning (
     body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) <= 65536 AND json_valid(body) AND json_type(body) = 'object'),
     recorded_at TEXT NOT NULL,
     CHECK ((order_id IS NOT NULL AND improvement IS NULL AND kind = 'outcome')
-        OR (order_id IS NULL AND improvement IS NOT NULL AND kind IN ('launch','dismiss','receipt','activate','verdict','report')))
+        OR (order_id IS NULL AND improvement IS NOT NULL AND kind IN ('launch','confirm','dismiss','receipt','activate','verdict','report')))
 );
 CREATE INDEX factory_learning_order ON factory_learning(order_id, seq DESC) WHERE order_id IS NOT NULL;
 CREATE INDEX factory_learning_improvement ON factory_learning(improvement, seq DESC) WHERE improvement IS NOT NULL;
@@ -87,6 +87,8 @@ END;
 -- Threads can be pruned and their ids reused. Recover only a unique admission
 -- for this proposal between completion of the study and the decision.
 -- Its work kind is known, but these versions did not record the route.
+-- The original path is only a hint for an explicit owner confirmation.
+-- Even an older checkout could have replaced the original before upgrade.
 WITH work AS (
     SELECT 'order' AS kind, id, project, slug, repo, created_at FROM factory_orders
     UNION ALL

@@ -677,6 +677,81 @@ fn upgraded_open_proposals_require_the_owner_to_confirm_the_checkout_and_route()
     });
 }
 
+fn confirm_work(one: &Value, repo: &Path) -> Value {
+    let offer = &one["learning"]["legacyTarget"];
+    record(
+        "i1-1",
+        revision(one),
+        json!({
+            "kind":"launchLegacy","repo":repo.canonicalize().unwrap(),
+            "route":offer["route"],"confirmation":offer["confirmation"]
+        }),
+    )
+}
+
+#[test]
+fn an_older_replacement_at_upgrade_cannot_inherit_a_launch() {
+    use std::os::unix::fs::symlink;
+
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let link = Path::new(&made.repo);
+        let original = link.with_extension("original");
+        std::fs::rename(link, &original).unwrap();
+        symlink(&original, link).unwrap();
+        let other = repos();
+        let work = work(&made).await;
+        std::fs::remove_file(link).unwrap();
+        symlink(&other.clone, link).unwrap();
+        upgrade_learning(&made.env);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&work],
+            )
+            .unwrap();
+        let old = proposal(&made).await;
+        assert_eq!(old["learning"]["stage"], "merged");
+        assert_eq!(old["learning"]["bound"], false);
+        assert_eq!(old["learning"]["needsConfirmation"], true);
+        assert!(
+            made.call(record("i1-1", revision(&old), json!({"kind":"activate"})))
+                .await
+                .is_err()
+        );
+        let stale = confirm_work(&old, link);
+        std::fs::remove_file(link).unwrap();
+        symlink(&original, link).unwrap();
+        assert!(made.call(stale).await.is_err());
+        let current = proposal(&made).await;
+        assert_ne!(
+            old["learning"]["legacyTarget"],
+            current["learning"]["legacyTarget"]
+        );
+        let confirm = confirm_work(&current, link);
+        assert_eq!(made.call(confirm).await.unwrap()["id"], work);
+        let confirmed = proposal(&made).await;
+        assert!(revision(&confirmed) > revision(&current));
+        assert_eq!(confirmed["learning"]["stage"], "merged");
+        assert_eq!(confirmed["learning"]["bound"], true);
+        assert!(confirmed["learning"].get("legacyTarget").is_none());
+        std::fs::remove_file(link).unwrap();
+        symlink(&other.clone, link).unwrap();
+        let changed = proposal(&made).await;
+        assert_eq!(changed["learning"]["bound"], false);
+        assert!(changed["learning"].get("legacyTarget").is_none());
+        assert!(
+            made.call(record(
+                "i1-1",
+                revision(&changed),
+                json!({"kind":"activate"})
+            ))
+            .await
+            .is_err()
+        );
+    });
+}
+
 #[test]
 fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
     use std::os::unix::fs::symlink;
@@ -690,6 +765,9 @@ fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
         let other = repos();
         let id = work(&made).await;
         upgrade_learning(&made.env);
+        let offer = proposal(&made).await;
+        assert_eq!(offer["learning"]["bound"], false);
+        made.call(confirm_work(&offer, link)).await.unwrap();
         let one = proposal(&made).await;
         assert_eq!(one["learning"]["bound"], true);
         assert!(!one.to_string().contains(&made.repo));
@@ -727,6 +805,11 @@ fn upgraded_work_accepts_a_new_alias_for_the_same_checkout() {
         let alias = Path::new(&made.repo).with_extension("alias");
         std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
         let reopened = orders(&made.env, spec(alias.to_str().unwrap()));
+        reopened
+            .study_call(Some(&confirm_work(&one, &alias)))
+            .await
+            .unwrap();
+        let one = proposal(&made).await;
         let action = record("i1-1", revision(&one), json!({"kind":"activate"}));
         reopened.study_call(Some(&action)).await.unwrap();
         assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
@@ -748,6 +831,9 @@ fn upgraded_work_can_bind_a_directory_without_git_metadata() {
                 [&id],
             )
             .unwrap();
+        let offer = proposal(&made).await;
+        assert_eq!(offer["learning"]["bound"], false);
+        made.call(confirm_work(&offer, root)).await.unwrap();
         let one = proposal(&made).await;
         assert_eq!(one["learning"]["bound"], true);
         made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
@@ -758,7 +844,7 @@ fn upgraded_work_can_bind_a_directory_without_git_metadata() {
 }
 
 #[test]
-fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
+fn upgraded_work_requires_confirmation_when_a_missing_checkout_returns() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
         let id = work(&made).await;
@@ -766,6 +852,9 @@ fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
         let away = root.with_extension("before");
         std::fs::rename(root, &away).unwrap();
         upgrade_learning(&made.env);
+        let missing = proposal(&made).await;
+        assert_eq!(missing["learning"]["bound"], false);
+        assert!(missing["learning"].get("legacyTarget").is_none());
         std::fs::rename(away, root).unwrap();
         db(&made.env)
             .execute(
@@ -781,6 +870,8 @@ fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
                 .await
                 .is_err()
         );
+        made.call(confirm_work(&one, root)).await.unwrap();
+        assert_eq!(proposal(&made).await["learning"]["bound"], true);
     });
 }
 
@@ -797,6 +888,59 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             assert_eq!(one["learning"]["workKind"], kind);
             assert!(one["learning"]["route"].is_null());
             assert_eq!(one["learning"]["stage"], "working");
+            assert_eq!(one["learning"]["bound"], false);
+            assert_eq!(one["learning"]["legacyTarget"]["route"], kind);
+            assert_eq!(one["learning"]["needsConfirmation"], true);
+            let page = made.orders.page(None).unwrap();
+            let window = &page["study"]["improvements"][0]["learning"];
+            assert_eq!(window["needsConfirmation"], true);
+            assert!(window.get("legacyTarget").is_none());
+            assert!(!one.to_string().contains(&made.repo));
+            let confirm = confirm_work(&one, Path::new(&made.repo));
+            assert!(made.orders.act(Some(&confirm)).await.unwrap()["refused"].is_string());
+            for (field, wrong) in [
+                (
+                    "repo",
+                    json!(Path::new(&made.repo).with_extension("another")),
+                ),
+                ("route", json!(if takes { "thread" } else { "order" })),
+                ("confirmation", json!("a".repeat(64))),
+            ] {
+                let mut invalid = confirm.clone();
+                invalid["change"][field] = wrong;
+                assert!(made.call(invalid).await.is_err());
+            }
+            let mut stale = confirm.clone();
+            stale["revision"] = json!(0);
+            assert!(made.call(stale).await.is_err());
+            conn.execute_batch(
+                "CREATE TRIGGER refusal BEFORE UPDATE ON factory_improvements BEGIN
+                     SELECT RAISE(ABORT, 'no binding'); END;",
+            )
+            .unwrap();
+            assert!(made.call(confirm.clone()).await.is_err());
+            conn.execute_batch("DROP TRIGGER refusal").unwrap();
+            assert_eq!(proposal(&made).await, one);
+            let before = (
+                count(&made.env, "factory_orders"),
+                count(&made.env, "threads"),
+            );
+            assert_eq!(made.call(confirm.clone()).await.unwrap()["id"], work);
+            assert!(made.call(confirm.clone()).await.is_err());
+            assert_eq!(
+                (
+                    count(&made.env, "factory_orders"),
+                    count(&made.env, "threads")
+                ),
+                before
+            );
+            assert_eq!(made.runs(), 1);
+            let one = proposal(&made).await;
+            let mut repeat = confirm;
+            repeat["revision"] = json!(revision(&one));
+            assert!(made.call(repeat).await.is_err());
+            assert_eq!(one["learning"]["stage"], "working");
+            assert!(one["learning"]["route"].is_null());
             assert_eq!(one["learning"]["bound"], true);
             assert!(one["learning"]["edited"].is_null());
             assert!(!one.to_string().contains(&made.repo));

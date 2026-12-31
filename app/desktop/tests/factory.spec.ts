@@ -2523,7 +2523,22 @@ test('Factory learning can cite a checkout alias but refuses a different checkou
   expect(cite('alias')).toMatchObject({ refused: null });
 });
 
-test('Factory learning asks the owner to check a migrated target before confirming activation', { tag: '@flow' }, async ({ page }) => {
+test('Factory learning keeps a migrated launch inactive until its checkout is confirmed in the terminal', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { bound: false, needsConfirmation: true, route: null });
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('fusionnée, dépôt à confirmer');
+  await expect(item).toContainText('fleet order study');
+  await expect(item).toContainText('Le travail ne sera pas relancé');
+  await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeDisabled();
+});
+
+test('Factory learning keeps activation separate from confirmation of a migrated checkout', { tag: '@flow' }, async ({ page }) => {
   await factory(page, [], peer => {
     learned(peer);
     peer.study!.improvements.at(-1)!.learning!.route = null;
@@ -2532,7 +2547,7 @@ test('Factory learning asks the owner to check a migrated target before confirmi
   await show(page, /^Améliorer/);
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
   const item = decision(page, 'Préserver les cas limites');
-  await expect(item).toContainText('Vérifie que le travail a bien été fait dans ce dépôt');
+  await expect(item).toContainText('Dépôt confirmé dans le terminal');
   await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeEnabled();
 });
 

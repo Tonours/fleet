@@ -172,13 +172,10 @@ export function Follow(props: Props & { now: string }) {
       </p>
       {(stage === 'merged' || (stage === 'unknown' && progress.canVerify)) && (
         <div className="grid justify-items-start gap-2">
-          {progress.bound && progress.workKind && !progress.route && (
-            <StatusLabel tone="warning">
-              Fleet a identifié le dépôt lors de la mise à jour. Vérifie que le travail a bien été fait dans ce dépôt avant de confirmer.
-            </StatusLabel>
-          )}
+          {progress.bound && progress.workKind && !progress.route && <p className="m-0">Dépôt confirmé dans le terminal.</p>}
           <p className="m-0">
-            {!progress.bound ? 'Le dépôt initial est indisponible. Impossible de confirmer la mise en service.'
+            {progress.needsConfirmation ? 'Vérifie le dépôt d’origine avec fleet order study dans le terminal. Le travail ne sera pas relancé.'
+              : !progress.bound ? 'Le dépôt initial est indisponible. Impossible de confirmer la mise en service.'
               : stage === 'unknown' ? 'La dernière lecture de la PR est ancienne. Fleet vérifiera la fusion. Confirme seulement si le changement est déjà utilisé.'
               : 'La PR est fusionnée. Confirme seulement quand le changement est utilisé. Les ordres démarrés ensuite compteront dans le bilan.'}
           </p>

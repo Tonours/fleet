@@ -169,6 +169,7 @@ export interface Progress {
 
 export function stageOf(progress: Progress) {
   if (progress.verdict) return verdicts[progress.verdict.value].toLocaleLowerCase('fr');
+  if (progress.stage === 'merged' && progress.needsConfirmation) return 'fusionnée, dépôt à confirmer';
   if (progress.stage === 'merged' && !progress.bound) return 'fusionnée, cible indisponible';
   return stages[progress.stage];
 }
@@ -182,7 +183,7 @@ export function mayLinkWork(one?: Progress) {
 
 export function awaitsReview(one?: Progress, now?: number) {
   if (!one) return false;
-  if (one.stage === 'merged' || (one.stage === 'unknown' && one.canVerify)) return one.bound;
+  if (one.stage === 'merged' || (one.stage === 'unknown' && one.canVerify)) return one.bound || !!one.needsConfirmation;
   if (one.stage !== 'observing') return false;
   const sample = one.comparison?.after;
   return (sample?.orders ?? 0) >= one.horizon || !!sample?.truncated || (sample?.scanned ?? 0) >= 40

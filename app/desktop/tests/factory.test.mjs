@@ -795,6 +795,7 @@ test('an absent denominator or partial cost never looks like a measured zero', a
   assert.equal(stageOf(merged), 'à activer');
   assert.equal(awaitsReview(merged), true);
   assert.equal(awaitsReview({ ...merged, bound: false }), false);
+  assert.equal(awaitsReview({ ...merged, bound: false, needsConfirmation: true }), true);
   assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 9 } } }), false);
   assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 10 } } }), true);
   const active = { stage: 'observing', activatedAt: 1, horizon: 10 };
@@ -806,6 +807,7 @@ test('an absent denominator or partial cost never looks like a measured zero', a
   assert.equal(awaitsReview({ ...active, comparison: { after: { orders: 0, truncated: true } } }, day), true);
   assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: true }), true);
   assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: false }), false);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: false, needsConfirmation: true }), true);
   assert.equal(stageOf({ stage: 'evaluated', verdict: { value: 'harmed' } }), 'effet négatif');
   assert.equal(awaitsReview(undefined), false);
 });

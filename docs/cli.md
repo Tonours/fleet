@@ -502,13 +502,11 @@ An improvement names its `study`, and each quote the `order` and `project` it co
 
 On upgrade, Fleet can follow a previously started improvement when the work
 id, project, slug and admission time identify one order or thread. If the
-work was removed or cannot be identified, its status stays unknown. During
-the upgrade Fleet resolves symlinks and records the canonical path and inode
-identities of the checkout and its Git metadata, if present, in a fingerprint. When
-creation times are available, Fleet rejects a checkout created after launch.
-This fingerprint pins the target from the upgrade onward. An older folder
-could already have replaced the original. Check the target yourself before
-confirming activation. A missing or changed checkout prevents activation.
+work was removed or cannot be identified, its status stays unknown. The
+recorded path may now point to a different directory, even one older than
+the work. The upgrade leaves the checkout unbound. Before activation,
+[confirm the original checkout](#launch-an-older-proposal) from the owner
+terminal. If you cannot verify it, leave the work unbound.
 
 Older open proposals recorded only a project. Fleet cannot infer the
 checkout from the orders quoted in the study, which may concern a different
@@ -576,17 +574,22 @@ before correcting it. Each call appends one revision.
 | Closed order, `outcome` | `outcome` is `corrected`, `reverted`, `escaped` (a defect found after delivery), `clear` or `unknown`. Give one `cause` from `plan`, `execution`, `base`, `ci`, `review`, `changed-request`, `unknown`. Optional `pr` is a different, positive follow-up number in this repository. For a clear or unknown delivery use `cause: "unknown"` and omit the PR. For an abandonment use `outcome: "unknown"`, give the cause if known and optionally set `restart` to an order begun later in the same project and repository. |
 | Open improvement, `dismiss` | `reason` is `fixed`, `false-positive`, `costly`, `alternative`, `later` or `scope`. This closes the proposal. A later study can consider new evidence. |
 | Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If that target changed, study fresh work. |
-| Older open improvement, `launchLegacy` | Confirm the checkout and route for a proposal created before schema 109. This [starts the original brief](#launch-an-older-proposal). |
+| Improvement from before schema 109, `launchLegacy` | [Confirm the checkout](#launch-an-older-proposal). This starts an open proposal. For work already started, it records the checkout and returns the existing work id. |
 | Merged improvement, `activate` | No other fields. Record that the change is now in use. If the thread ended while its PR was open, Fleet checks the original GitHub repository and PR number on demand. An unavailable or unconfirmed merge leaves the observation unchanged. |
 | Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a project and repository that supplied evidence. Only an inconclusive finding may have an empty array. |
 
 ### Launch an older proposal
 
-Read `fleet order study` and check the request, its proof and the target
-project. Only an older proposal that still has an eligible checkout offers
-`learning.legacyTarget`. Verify that checkout yourself. Run `pwd -P` in
-its root to get the absolute path. Check the route. An `order` runs the
-factory, while `thread`, `fleet` and `etabli` leave the merge to you.
+Read `fleet order study` and check the request, its proof, the target
+project and the state. Only older work with an eligible checkout offers
+`learning.legacyTarget`. Run `pwd -P` in its root to get the absolute path.
+
+- For an open proposal, check the route. An `order` runs the factory, while
+  `thread`, `fleet` and `etabli` leave the merge to you.
+- For started work, verify the original order or thread and its repository.
+  The offer uses the recovered work kind (`order` or `thread`). The original
+  route is unknown. Fleet requires the project to hold the checkout at the
+  recorded path and rejects a known creation date after launch.
 
 Copy the proposal id, its `learning.revision`, and the `route` and
 `confirmation` from `learning.legacyTarget` into a private file. Replace
@@ -605,12 +608,14 @@ the example path with the one you checked.
 }
 ```
 
-Run `fleet order study --record-file launch.json` to start the work.
-Fleet records the binding and work together. If the checkout or route
-changes after you read the offer, read the study again before deciding.
+Run `fleet order study --record-file launch.json`. For an open proposal,
+Fleet records the binding and starts the work together. For work already
+started, Fleet records only your confirmation. Read the new revision and
+use `activate` separately once the merged change is in service.
+
+If the checkout or offer changes, read the study again before deciding.
 The usual `--start` cannot confirm a missing binding. You can still dismiss
-the suggestion. A proposal that already had a binding cannot use this
-action to switch targets.
+an open proposal. A confirmed target cannot be switched.
 
 ### Test a proposal
 

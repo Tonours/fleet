@@ -72,6 +72,14 @@ impl Launch {
         let checkout = Checkout::read(project, repo, route)?;
         Some((checkout.key, checkout.device))
     }
+
+    /// Creation times may rule out a candidate. Only the owner can establish
+    /// that an older directory was also the one used by the original work.
+    pub(crate) fn legacy_checkout(launch: &Value, repo: &str) -> Option<String> {
+        let checkout = Checkout::read(launch["project"].as_str()?, repo, "project")?;
+        let at = u128::try_from(crate::time::parse_ms(launch["createdAt"].as_str()?)?).ok()?;
+        matches_admission(at, checkout.created).then_some(checkout.key)
+    }
 }
 
 struct Checkout {
@@ -110,11 +118,6 @@ impl Checkout {
             created: [directory.1, git.and_then(|stamp| stamp.1)],
         })
     }
-
-    fn at(&self, admission: &str) -> Option<&str> {
-        let at = u128::try_from(crate::time::parse_ms(admission)?).ok()?;
-        matches_admission(at, self.created).then_some(&self.key)
-    }
 }
 
 /// Reject a known replacement. Some filesystems provide only the canonical
@@ -124,42 +127,6 @@ fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
         time.duration_since(UNIX_EPOCH)
             .is_ok_and(|since| since.as_millis() <= at)
     })
-}
-
-/// Pin the candidate for the owner's activation of work already started.
-/// Never infer the checkout of an earlier order from today's filesystem:
-/// even a directory older than the order could be a different symlink target.
-pub(super) fn pin_legacy_launches(conn: &Connection) -> Res<()> {
-    let rows = query_all(
-        conn,
-        "SELECT improvement, json_extract(body, '$.project'),
-                json_extract(body, '$.legacyRepo'), json_extract(body, '$.createdAt')
-         FROM factory_learning WHERE kind = 'launch'",
-        [],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        },
-    )?;
-    let mut checkouts = BTreeMap::new();
-    for (id, project, repo, at) in rows {
-        let key = checkouts
-            .entry((project, repo))
-            .or_insert_with_key(|(project, repo)| Checkout::read(project, repo, "project"))
-            .as_ref()
-            .and_then(|checkout| checkout.at(&at));
-        execute(
-            conn,
-            "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
-             WHERE id = ? AND state = 'started'",
-            params![key, id],
-        )?;
-    }
-    Ok(())
 }
 
 impl FactoryWork {
@@ -330,6 +297,50 @@ const FOLLOW_UPS: &str = "
           later.created_at >= original.closed_at)";
 
 impl Storage {
+    /// Confirm existing work without admitting a second order or thread.
+    /// Its launch remains immutable and activation is a separate decision.
+    pub(crate) fn confirm_legacy_work(
+        &self,
+        one: &Improvement,
+        record: &Learning,
+        binding: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("confirm the checkout of a legacy launch", |conn| {
+            transaction(conn, true, || {
+                let launch = record.get("launch");
+                let current = launch["legacyRepo"]
+                    .as_str()
+                    .and_then(|repo| Launch::legacy_checkout(launch, repo));
+                if current.as_deref() != Some(binding) || !record.get("confirm").is_null() {
+                    return Ok(false);
+                }
+                if !append(
+                    conn,
+                    Subject::Improvement(&one.id),
+                    record.revision,
+                    "confirm",
+                    &json!({"id": one.work, "binding": binding}),
+                    &now(),
+                )? {
+                    return Ok(false);
+                }
+                if execute(
+                    conn,
+                    "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
+                     WHERE id = ? AND state = 'started' AND work = ?
+                        AND json_type(body,'$.binding') IS NULL",
+                    params![binding, one.id, one.work],
+                )? != 1
+                {
+                    return Err(Failure::Refused(
+                        "the legacy work changed during confirmation".into(),
+                    ));
+                }
+                Ok(true)
+            })
+        })
+    }
+
     pub(crate) fn replay_observations(&self, id: &str) -> Result<Observations, StorageError> {
         self.with("read the observations for a replay", |conn| {
             observations(conn, id)

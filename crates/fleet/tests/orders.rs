@@ -8601,6 +8601,9 @@ fn the_app_of_a_check_and_the_event_of_its_run_are_never_guessed() {
         let untold = |rest: &mut Rest| classic(rest, json!({"context": "test"}));
         let open = |rest: &mut Rest| classic(rest, json!({"context": "test", "app_id": null}));
         let other = |rest: &mut Rest| ran(rest, 99);
+        let red = |rest: &mut Rest| {
+            rest_of(rest, "check-runs")["check_runs"][0]["conclusion"] = json!("failure");
+        };
         // The rollup of GraphQL holds no job of a workflow started by hand.
         let by_hand = |rest: &mut Rest| {
             rest_of(rest, "actions/runs")["workflow_runs"][1]["event"] = json!("workflow_dispatch");
@@ -8611,6 +8614,7 @@ fn the_app_of_a_check_and_the_event_of_its_run_are_never_guessed() {
             ("classic, app left out", &untold, None),
             ("classic, any app", &open, Some("passed")),
             ("another app", &other, Some("missing")),
+            ("failed", &red, Some("failed")),
             ("failed by hand", &by_hand, Some("passed")),
         ] {
             let line = Line::new(HANDED).await;
@@ -8864,6 +8868,7 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
         };
         type Change<'a> = &'a dyn Fn(&mut Rest);
         let same = |_: &mut Rest| {};
+        let fork = |rest: &mut Rest| rest_of(rest, "/pulls?")[0]["head"]["repo"]["id"] = json!(2);
         for (part, stderr, change, why) in [
             ("check-runs", sso, &same as Change, Some("SAML")),
             ("acme/web", gone, &same, Some("HTTP 404")),
@@ -8871,6 +8876,7 @@ fn what_rest_denies_or_shows_closed_is_refused_at_once() {
             ("check-runs", LIMITED, &closed, Some("PR #7 is closed")),
             ("/branches/main", LIMITED, &merged, Some("PR #7 is merged")),
             ("check-runs", LIMITED, &same, None),
+            ("check-runs", LIMITED, &fork, Some("open the draft PR")),
         ] {
             let line = Line::new(HANDED).await;
             line.hand_plan();

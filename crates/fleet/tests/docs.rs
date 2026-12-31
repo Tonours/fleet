@@ -160,6 +160,7 @@ fn protocol_document_has_a_method_table() {
         "desktop-attention",
         "desktop-blockages",
         "desktop-decision",
+        "desktop-orders",
         "order-start",
         "order-abandon",
         "order-suspend",

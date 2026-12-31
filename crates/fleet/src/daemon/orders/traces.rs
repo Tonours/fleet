@@ -29,7 +29,10 @@ fn digest(file: &Path) -> Option<String> {
 /// Changes in the installed parser or measurement vocabulary affect the
 /// evidence even when the entry point itself has not changed.
 pub(super) fn reader_digest(script: &Path) -> Option<String> {
-    let entry = digest(script)?;
+    // Node resolves relative imports from the real entry point, even when
+    // the installed script is a link into another checkout.
+    let script = script.canonicalize().ok()?;
+    let entry = digest(&script)?;
     let lib = script.parent()?.join("lib");
     let modules = [
         "factory-events.mjs",

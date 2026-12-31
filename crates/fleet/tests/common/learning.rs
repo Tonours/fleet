@@ -1092,6 +1092,38 @@ fn study_guard_does_not_attribute_a_reader_changed_while_running() {
 }
 
 #[test]
+fn a_symlinked_reader_tracks_the_modules_beside_its_target() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let entry = made.scripts.join("factory-study");
+        let target = made.scripts.join("checkout/factory-study");
+        let module = "lib/factory-events.mjs";
+        for dir in [&made.scripts, target.parent().unwrap()] {
+            std::fs::create_dir_all(dir.join("lib")).unwrap();
+            std::fs::write(dir.join(module), "initial").unwrap();
+        }
+        std::fs::rename(&entry, &target).unwrap();
+        std::os::unix::fs::symlink("checkout/factory-study", &entry).unwrap();
+        let change = |path: &str| {
+            let script = format!("{STUDY}\necho changed > \"$here/{path}\"\n");
+            std::fs::write(&target, script).unwrap();
+        };
+        change(&format!("checkout/{module}"));
+        made.call(json!({"act":"run"})).await.unwrap();
+        let changed = made.settled().await;
+        assert_eq!(changed["last"]["status"], "complete");
+        assert!(changed["last"]["reader"].is_null());
+
+        // Only the file beside the link changes on the second run.
+        closed(&made.env, &made.repo, "again", None, &[]);
+        change(module);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let stable = made.settled().await;
+        assert_eq!(stable["last"]["reader"].as_str().unwrap().len(), 64);
+    });
+}
+
+#[test]
 fn partial_or_conflicting_trace_coverage_never_counts_as_a_clean_run() {
     run(async {
         let made = Studied::new(4, true, None);

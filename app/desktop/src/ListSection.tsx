@@ -1,9 +1,10 @@
 import { useEffectEvent, useId, useLayoutEffect, useRef, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { StatusLabel } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { covered } from './back';
 import { behindModal } from './modal';
 import type { useTraversal } from './traversal';
+import { Leaving, WaitingLine } from './waiting-line';
 
 /** An act on a line of facts: the line stays as high, a finger has its room around it, and its ring stands by its words. */
 export const LineAct = (props: Omit<ComponentProps<typeof Button>, 'variant' | 'className'>) => (
@@ -25,13 +26,19 @@ export const Unchanged = ({ note }: { note: string | false | undefined }) => (
   </div>
 );
 
+/** For how long the last gesture has been read, on the line of what was pressed: nothing under it moves. */
+export const Reads = ({ wait }: { wait: Wait | false | undefined }) => (
+  <WaitingLine wait={wait || undefined} className="my-0 phone:order-none phone:basis-60" />
+);
+
 /** How much of a list shows, and the act that reads its next page. */
-export const Rest = ({ shown, busy, next }: { shown: string; busy: boolean; next: () => unknown }) => (
+export const Rest = ({ shown, busy, wait, next }: { shown: string; busy: boolean; wait: Wait | false | undefined; next: () => unknown }) => (
   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2">
     <span className="fact">{shown}</span>
     <Button variant="outline" aria-disabled={busy} during="Lecture…" onClick={next}>
       Afficher la suite
     </Button>
+    <Reads wait={wait} />
   </div>
 );
 
@@ -56,11 +63,13 @@ export interface ListProps {
  * finds its name as close to the top as the page allows, even as the list above grows, until they move. When a list
  * ends and the focused row leaves, the act that reads it again takes focus.
  */
-export function ListSection({ title, part, words, reading, can, first, unchanged, led, says, facts, openQueue, detail, children }: {
+export function ListSection({ title, part, words, reading, wait, can, first, unchanged, led, says, facts, openQueue, detail, children }: {
   title: string;
   part: string;
   words: Record<'reads' | 'none' | 'again' | 'during', string>;
   reading: Pick<ReturnType<typeof useTraversal>, 'list' | 'end' | 'lost' | 'busy' | 'body' | 'back'>;
+  /** It is read, for the first time or again. */
+  wait: Wait | false | undefined;
   /** It can be read again. */
   can: boolean;
   first: () => unknown;
@@ -124,7 +133,9 @@ export function ListSection({ title, part, words, reading, can, first, unchanged
               {list ? (
                 says
               ) : busy ? (
-                <p>{words.reads}</p>
+                <p>
+                  <Leaving wait={wait || undefined}>{words.reads}</Leaving>
+                </p>
               ) : end && !lost ? (
                 <StatusLabel as="p" tone="warning">
                   {end}
@@ -133,7 +144,7 @@ export function ListSection({ title, part, words, reading, can, first, unchanged
                 <p>{end ?? (!can && words.none)}</p>
               )}
             </div>
-            <p className="fact flex min-h-4.5 flex-wrap gap-x-4">
+            <div className="fact flex min-h-4.5 flex-wrap gap-x-4">
               {facts && <span>{facts}</span>}
               {can && (list || end) && (
                 <LineAct data-part="reload" aria-disabled={busy} during={words.during} onClick={first}>
@@ -141,7 +152,8 @@ export function ListSection({ title, part, words, reading, can, first, unchanged
                 </LineAct>
               )}
               {openQueue && <LineAct onClick={openQueue}>Retour aux demandes</LineAct>}
-            </p>
+              <Reads wait={list && wait} />
+            </div>
           </div>
           <Unchanged note={unchanged} />
           {children}

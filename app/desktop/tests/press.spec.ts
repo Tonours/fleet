@@ -293,9 +293,9 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   await ask.getByLabel('Pourquoi').fill('Plus utile');
   await page.clock.pauseAt(now + 60_000);
   await ask.getByRole('button', { name: 'Abandonner' }).click();
-  await expect(act(page).locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
+  await expect(ask.locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
   await page.clock.runFor(300);
-  await expect(act(page).locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');
+  await expect(ask.locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');
 });
 
 test('The pointer shades at once, what it leaves goes back in 100 ms, and what changes its kind takes no time', { tag: '@flow' }, async ({ page }) => {

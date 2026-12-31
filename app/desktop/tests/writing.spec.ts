@@ -1178,9 +1178,10 @@ for (const [how, what] of [
     await question.getByLabel('Pourquoi').fill('Après la livraison.');
     Object.assign(chat.factory, what);
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await expect(act(page).getByRole('alert')).toBeVisible();
+    await expect(question.getByRole('alert')).toBeVisible();
     Object.assign(chat.factory, { refusal: undefined, failure: undefined });
-    if ('failure' in what) await act(page).getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    if ('failure' in what) await question.getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    await question.getByRole('button', { name: 'Annuler' }).press('Enter');
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();

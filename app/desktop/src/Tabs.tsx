@@ -51,7 +51,7 @@ const keyOf = (at: number) => (at < 9 ? `Alt+${at + 1}` : undefined);
 /** A press on a cross takes nothing from the field where its owner writes. */
 const leavesFocus = (press: MouseEvent) => press.preventDefault();
 
-const markOf = ({ at, mark }: Hand) => (at === undefined ? <StatusMark tone={mark} className="size-4.5 animate-none" /> : <Ring at={at} tone={mark} />);
+const markOf = ({ at, mark }: Hand, lit?: boolean) => (at === undefined ? <StatusMark tone={mark} className="size-4.5 animate-none" /> : <Ring at={at} tone={mark} seen={lit} />);
 const toneOf = ({ mark, waits }: Hand) => (mark === 'destructive' ? 'text-destructive' : waits && 'text-foreground');
 const closes = (name: string) => `Fermer l’onglet ${name}, son agent continue`;
 const leaves = 'Fermer, revenir à la journée';
@@ -198,7 +198,7 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
                   name={name}
                   word={word}
                   tone={toneOf(hand)}
-                  mark={markOf(hand)}
+                  mark={markOf(hand, lit === id)}
                   lit={lit === id}
                   calls={calls}
                   line={alone(id)}
@@ -320,7 +320,7 @@ export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create }
           name={hand.name}
           word={hand.word}
           tone={toneOf(hand)}
-          mark={markOf(hand)}
+          mark={markOf(hand, lit === hand.id)}
           lit={lit === hand.id}
           calls={hand.calls}
           line={alone(hand.id)}

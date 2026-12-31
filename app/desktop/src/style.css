@@ -296,6 +296,18 @@
   scroll-padding-top: 1.5rem;
   background: none;
 }
+/* A message on a phone held sideways, including the time it travels over the keyboard. */
+@utility one-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
+  > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
+  /* With less than that for its words, they take a row of their own. */
+  > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
+  > small { padding-bottom: 0.25rem }
+  > textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
+}
 /* What sends a form, once it stays over the keyboard. */
 @utility pinned {
   position: sticky;
@@ -2087,11 +2099,16 @@
       }
     }
     @media (height < 30rem) { textarea { --room: 7rem } }
+    /* The old row keeps its room in the page until the inset arrives. */
+    .foot[data-compact] {
+      :is(form, div).composer-box { @apply one-row; margin-bottom: var(--fold) }
+      [data-part=profile-picker][data-usual] { @apply sr-only }
+      > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { visibility: hidden }
+    }
     @variant thin {
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
       textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
-      .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
@@ -2100,16 +2117,7 @@
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea, input:is(:focus, [data-writes])) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
       .foot:has(textarea:is(:focus, [data-writes])) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
-      :is(form, div).composer-box {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: end;
-        > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
-        > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
-        /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
-        > small { padding-bottom: 0.25rem }
-      }
+      :is(form, div).composer-box { @apply one-row }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:is(:focus-within, [data-writes]):not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
       /* What is said over the button of an answer leaves it its room too, except how far the text is from its limit. */

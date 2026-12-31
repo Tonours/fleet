@@ -21,11 +21,10 @@ const tell = (page: Page, from: number, to: number, duration = time, done = 0) =
 
 const draw = (page: Page, fraction: number) =>
   page.evaluate(async ([time, fraction]) => {
-    for (const move of document.getAnimations()) {
-      if (move.effect?.getTiming().duration !== time) continue;
-      move.pause();
-      move.currentTime = fraction * time;
-    }
+    const moves = document.getAnimations().filter((move) => move.effect?.getTiming().duration === time);
+    for (const move of moves) move.pause();
+    await Promise.all(moves.map((move) => move.ready));
+    for (const move of moves) move.currentTime = fraction * time;
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }, [time, fraction]);
 
@@ -57,7 +56,7 @@ for (const phone of [upright, sideways]) {
     await tell(page, full, left);
     await draw(page, 0.5);
     await expect.poll(() => top(field(page))).toBeLessThan(before);
-    await expect.poll(() => bottom(send(page))).toBeLessThanOrEqual(Math.ceil(full - (full - left) * 0.6));
+    await expect.poll(() => bottom(box(page).locator('.composer-box'))).toBeLessThanOrEqual(Math.ceil(full - (full - left) * 0.6));
     await expect.poll(() => page.evaluate(() => innerHeight)).toBe(full);
     await draw(page, 1);
     await expect.poll(() => bottom(send(page))).toBeLessThanOrEqual(left);

@@ -19,7 +19,6 @@ interface Part {
   within?: Part;
   /** Where the top of the keyboard reaches it: from there on they go as one. */
   floor: number;
-  shorter?: number;
   /** What one reads or writes there, and where that was drawn last. */
   mark: Element;
   at: number;
@@ -70,11 +69,26 @@ const part = (el: HTMLElement, floor: number, mark: Element = el, within?: Part)
 /** What a phone held sideways, and any phone, have less of over their keyboard, in pixels (`thin` and `half` in style.css). */
 const [thin, half] = [320, 640];
 
-/** What the words of a field lose of their way once their box is laid out for the room that is left: as it was the last time. */
-const learned = new WeakMap<Element, { width: number; height: number; by: number }>();
+/** Fold the message before its journey. Its lost row stays underneath, so the talk keeps its height. */
+function fold(field: Element | undefined) {
+  const box = field?.closest<HTMLElement>('.composer-box');
+  const foot = box?.closest<HTMLElement>('.foot');
+  if (!box || !foot) return;
+  const before = box.offsetHeight;
+  foot.setAttribute('data-compact', '');
+  const by = before - box.offsetHeight;
+  foot.style.setProperty('--fold', by + 'px');
+  return {
+    by,
+    release() {
+      foot.removeAttribute('data-compact');
+      foot.style.removeProperty('--fold');
+    },
+  };
+}
 
 /** A column goes up under what stands over it: as far as what it follows does, or as its field needs. Its foot goes with the keyboard. */
-function inPage(page: HTMLElement, field: Element | undefined, to: number): Part[] {
+function inPage(page: HTMLElement, field: Element | undefined, to: number, folded: number): Part[] {
   const { top, bottom, left, width } = place(page);
   const seen = (y: number) => {
     const el = document.elementFromPoint(left + width / 2, y);
@@ -84,23 +98,9 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number): Part
   if (!seen((top + bottom) / 2)) return [];
   const foot = pinned(page, field, 'bottom') ?? pinned(page, seen(bottom - 1), 'bottom');
   const words = foot && field && foot.contains(field) ? field : undefined;
-  const was = words && learned.get(words);
-  /** Sideways the two rows of a message become one, as high as the button and its padding. */
-  const box = words?.closest('.composer-box');
-  const row = 3.25 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const shorter = was?.width === innerWidth && was.height === box?.clientHeight
-    ? was.by
-    : box && to < thin && innerHeight >= thin ? Math.max(0, box.clientHeight - row) : 0;
-  const floor = bottom - shorter;
-  /** Until the two rows become one, the send button reaches the keyboard before the words do. */
-  const message = (el: HTMLElement, within?: Part) => {
-    const row = { ...part(el, floor, words ?? el, within), shorter };
-    const controls = box?.lastElementChild;
-    if (!(controls instanceof HTMLElement) || to >= thin) return [row];
-    return [row, part(controls, Math.max(floor, place(controls).bottom + 2), controls.lastElementChild ?? controls, row)];
-  };
+  const floor = bottom - (words ? folded : 0);
   /** Under the day, all that is left of the talk is its foot: its column goes over the day. */
-  if (foot && foot.offsetHeight >= page.clientHeight) return message(page.parentElement!);
+  if (foot && foot.offsetHeight >= page.clientHeight) return [part(page.parentElement!, floor, words ?? foot)];
   const head = pinned(page, seen(top + 1), 'top');
   const pins = (whole: Part) => (head ? [part(head, 0, head, whole)] : []);
   const by = Math.max(0, floor - to);
@@ -111,7 +111,7 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number): Part
     const own = talk && getComputedStyle(talk).overflowY !== 'visible' && rises.get(talk);
     return [
       whole,
-      ...(foot ? message(foot, whole) : []),
+      ...(foot ? [part(foot, floor, words ?? foot, whole)] : []),
       ...(own ? [part(talk.lastElementChild as HTMLElement, to + own(by), talk.lastElementChild!, whole)] : []),
       ...pins(whole),
     ];
@@ -160,10 +160,10 @@ function inDialog(dialog: HTMLElement, field: Element, to: number): Part[] {
 }
 
 /** All that the keyboard moves once its top goes up to `to`: the dialog of the field, or each column. */
-function cast(field: Element | undefined, to: number) {
+function cast(field: Element | undefined, to: number, folded = 0) {
   const dialog = field?.closest<HTMLElement>('[role=dialog], [role=alertdialog]');
   if (field && dialog) return inDialog(dialog, field, to);
-  return [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => inPage(page, field, to));
+  return [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => inPage(page, field, to, folded));
 }
 
 /** How far from its place in the page something was drawn last. */
@@ -183,6 +183,7 @@ export function listenToKeyboard() {
   let moves: Animation[] = [];
   let field: Element | undefined;
   let writing: Element[] = [];
+  let folded: ReturnType<typeof fold>;
   let full = innerHeight;
   /** Keep the room of a field that loses focus before Android takes the keyboard away. */
   function writes(el?: Element) {
@@ -213,6 +214,8 @@ export function listenToKeyboard() {
   }
   function rest() {
     stop();
+    folded?.release();
+    folded = undefined;
     if (innerHeight >= full) writes();
     way = undefined;
     parts = [];
@@ -253,39 +256,30 @@ export function listenToKeyboard() {
       wait = window.setTimeout(rest, detail.time + late);
       return;
     }
-    parts = cast(field, Math.min(detail.to, innerHeight));
+    if (detail.to < thin && innerHeight >= thin) folded = fold(field);
+    parts = cast(field, Math.min(detail.to, innerHeight), folded?.by);
     go(detail);
   }
   function laid() {
     const [turned, had] = [innerWidth !== width, height];
     [width, height] = [innerWidth, innerHeight];
-    if (turned || innerHeight >= full) writes();
+    if (turned || (!way && innerHeight >= full)) writes();
     if (turned) rest();
     if (!way) return keepFieldInView();
     const on = way;
     stop();
+    folded?.release();
+    folded = undefined;
     /** Before it is drawn, and after all that finds its place again in the new size. */
     const sizes = new ResizeObserver(() => {
       sizes.disconnect();
       if (on !== way) return;
+      if (had < thin && innerHeight >= thin) folded = fold(field);
       const words = parts.find((part) => part.mark === field);
-      if (words && field && innerHeight < had) {
-        if (field.closest('.foot')) {
-          const box = field.closest('.composer-box');
-          if (box && words.shorter !== undefined) learned.set(field, { width, height: box.clientHeight + words.shorter, by: words.shorter - off(words) });
-        } else {
-          const page = field.closest<HTMLElement>('.scroller, [data-part=dialog-body], [role$=dialog]');
-          const scroll = page && getComputedStyle(page).overflowY === 'visible' ? page.closest<HTMLElement>('[role$=dialog]') : page;
-          if (scroll) scroll.scrollTop -= off(words);
-        }
-      }
-      if (words && field && innerHeight > had) {
-        const foot = field.closest('.foot');
-        const page = foot?.closest('.scroller');
-        if (page && foot && getComputedStyle(foot).position !== 'sticky') {
-          const under = place(foot).bottom - place(page).bottom;
-          if (under > 0 && under < foot.clientHeight) page.scrollTop += under;
-        }
+      if (words && field && innerHeight < had && !field.closest('.foot')) {
+        const page = field.closest<HTMLElement>('.scroller, [data-part=dialog-body], [role$=dialog]');
+        const scroll = page && getComputedStyle(page).overflowY === 'visible' ? page.closest<HTMLElement>('[role$=dialog]') : page;
+        if (scroll) scroll.scrollTop -= off(words);
       }
       showField();
       const away = new Map(parts.map((part) => [part, off(part)]));

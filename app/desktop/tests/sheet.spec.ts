@@ -1,0 +1,999 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { FullOrder } from '../src/factory';
+import { news, now, says } from './beside';
+import { evidence, said } from './factory';
+import { act, agent, checking, contested, lineOf, merged, other, part, passed, pr, read, ready, rereading, reviewing, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
+import { enlarge, goBack, pocket } from './phone';
+import { changed } from './pull';
+import { caretAt, here, places, poll, scrolls, source, today, visit } from './rig';
+
+test.use({ timezoneId: 'Europe/Paris' });
+
+const stuck = 'its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry redirection`';
+/** The step whose part is read. */
+const current = (page: Page) => steps(page).and(page.locator('[aria-current]'));
+const field = (page: Page) => agent(page).getByRole('textbox');
+const top = (page: Page) => sheet(page).evaluate((el) => el.scrollTop);
+/** The place of a work in hand, along the top. */
+const inHand = (page: Page, name: string) => places(page).locator('[data-tab]').filter({ hasText: name });
+/** Where each of these starts in the window, from the first one down. */
+const tops = (page: Page, parts: string[]) =>
+  sheet(page).evaluate((el, parts) => parts.map((part) => Math.round(el.querySelector(part)!.getBoundingClientRect().top)), parts);
+
+test('A sheet says what its order is worth, who works on it, and the one act that is left', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready());
+  await expect(title(page)).toHaveText('Corriger la redirection après la connexion');
+  await expect(title(page)).toBeFocused();
+  await stepsAre(page).toEqual(['Résultat, montré', 'Changement, 3 à lire, fait', 'Contrôles, fait', 'Relecture, 2 remarques, fait', 'Fusion, à toi']);
+  await expect(part(page, 'Résultat').getByRole('listitem')).toHaveText([
+    'Résultat attendu : On revient à la page demandée.montré, tests/login.spec.ts, ligne 18', 'À ne pas changer : L’accueil reste la page de qui se connecte sans rien demander.montré',
+  ]);
+  for (const words of ['afterLogin.ts', 'more login', 'login.spec.ts', 'more test']) await expect(part(page, 'Changement')).toContainText(words);
+  await expect(part(page, 'Contrôles').getByRole('listitem')).toHaveText(['buildréussi', 'typesréussi', 'testsréussi', 'Branche à jouracquis']);
+  await expect(part(page, 'Relecture')).toContainText('par un autre modèle');
+  await expect(part(page, 'Relecture').getByRole('region', { name: 'Logique' }).getByRole('listitem')).toHaveText([/^MoyenLa fin de l’adresse/, /^MineurUne adresse sans page/]);
+
+  await expect(agent(page)).toContainText('Claude');
+  await expect(agent(page)).toContainText(/A fini, 1 h 20 en tout\s*il y a 20 min/);
+  await expect(agent(page).getByRole('region', { name: 'Ce que dit Claude' })).toContainText('Les trois corrections sont faites.');
+  const act = agent(page).getByRole('region', { name: 'Prêt à fusionner' });
+  await expect(act).toContainText('Il ne manque que ta fusion.');
+  await expect(act.getByRole('link')).toHaveAccessibleName('Fusionner #241');
+  await act.getByRole('button', { name: '2 remarques à lire dans Relecture' }).click();
+  await expect(part(page, 'Relecture').getByRole('heading', { level: 2 })).toBeFocused();
+});
+
+test('Before a version, a sheet says what comes and asks for nothing', { tag: '@flow' }, async ({ page }) => {
+  await read(page, starting());
+  await expect(sheet(page)).toContainText('pas encore de version');
+  await stepsAre(page).toEqual(['Plan, en cours', 'Code, à venir', 'Contrôles, à venir', 'Relecture, à venir', 'Fusion, à venir']);
+  await expect(agent(page)).toContainText('Démarre');
+  for (const name of ['Code', 'Contrôles', 'Relecture']) await expect(part(page, name).getByRole('listitem')).toHaveCount(0);
+  await expect(agent(page).getByRole('region', { name: 'La suite' })).toContainText('Tu n’as rien à faire.');
+  await expect(agent(page).getByRole('button')).toHaveCount(0);
+});
+
+test('What another agent read, or what waits for its owner, stands in two columns, and a first version in one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat } = await read(page, checking());
+  /** What others say of the change is at its right. */
+  const beside = () =>
+    sheet(page).evaluate((el) => {
+      const [change, checks] = ['building', 'checking'].map((step) => el.querySelector(`[data-part=order-part][data-step=${step}]`)!.getBoundingClientRect());
+      return checks.left >= change.right;
+    });
+  await expect(part(page, 'Contrôles')).toContainText('en cours');
+  expect(await beside(), 'its first checks').toBe(false);
+  const first = checking();
+  const cases: Record<string, Partial<FullOrder>> = {
+    'read by another agent': reviewing(),
+    'checked again after a review': { tally: { ...first.tally, logic: 1 } },
+    'sent back by its checks': { who: 'agent', action: 'checks.required: tests failed', evidence: evidence({ 'checks.required': { state: 'missing', why: 'tests failed' }, 'review.logic': { state: 'missing' } }) },
+    'to be settled': contested(),
+    'to be freed': { who: 'owner', action: stuck, hold: stuck },
+    'to be merged': ready(),
+    'merged': merged(),
+  };
+  let moves = 0;
+  const show = (one: FullOrder) => (chat.factory.orders = [{ ...one, movedAt: Date.now() + moves++ }]);
+  for (const [when, own] of Object.entries(cases)) {
+    show({ ...first, ...own });
+    await expect.poll(beside, when).toBe(true);
+    show(first);
+    await expect.poll(beside, 'its first checks again').toBe(false);
+  }
+  show({ ...starting(), who: 'owner', phase: 'planning', action: 'answer its agent', hold: stuck });
+  await expect(sheet(page)).toContainText('pas encore de version');
+  expect(await beside(), 'nothing of it is written').toBe(false);
+});
+
+test('While Fleet reads a PR again, nothing that it had given is told as sure', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, rereading());
+  await stepsAre(page).toEqual(['Résultat, à relire par Fleet', 'Changement, 3 à lire, à relire par Fleet', 'Contrôles, à relire par Fleet', 'Relecture, 2 remarques, à relire par Fleet', 'Fusion, en cours']);
+  await expect(part(page, 'Résultat')).toContainText('tes attentes, que Fleet relit avec la PR');
+  await expect(part(page, 'Résultat').getByRole('listitem')).toHaveText([/ à relire$|demandée\.à relire$/, /à relire$/]);
+  await expect(part(page, 'Contrôles')).toContainText('Fleet relit la PR, et ses contrôles avec elle.');
+  await expect(part(page, 'Contrôles').getByRole('listitem')).toHaveText(['buildà relire', 'typesà relire', 'testsà relire', 'Branche à jourà relire']);
+  for (const name of ['Résultat', 'Changement', 'Contrôles', 'Relecture']) await expect(part(page, name).getByRole('list').locator('[data-tone=success]'), name).toHaveCount(name === 'Relecture' ? 1 : 0);
+  await expect(steps(page).locator('[data-tone=success]')).toHaveCount(0);
+  await expect(steps(page).locator('[data-tone=muted]'), 'what is left to read too').toHaveCount(4);
+  chat.factory.orders = [ready({ movedAt: Date.now() })];
+  await stepsAre(page).toEqual(['Résultat, montré', 'Changement, 3 à lire, fait', 'Contrôles, fait', 'Relecture, 2 remarques, fait', 'Fusion, à toi']);
+});
+
+test('What was expected says who looked at it: amber once a review left it aside, and no more where none answered', { tag: '@flow' }, async ({ page }) => {
+  const one = contested();
+  const { chat } = await read(page, { ...one, tally: { ...one.tally, logic: 0, threat: 0 } });
+  const result = part(page, 'Résultat');
+  await expect(steps(page).first()).toHaveAccessibleName('Résultat, non vérifié');
+  await expect(result.getByRole('listitem').last().locator('svg')).toHaveAttribute('data-tone', 'warning');
+  chat.factory.orders = [merged()];
+  await expect(steps(page).first()).toHaveAccessibleName('Résultat, sans réponse');
+  await expect(result).toContainText('tes attentes, sans réponse de la relecture');
+  await expect(result.locator('[data-tone=warning]')).toHaveCount(0);
+});
+
+test('The files on a sheet are those of its own PR, with their commit when it is not the one that was checked', { tag: '@flow' }, async ({ page }) => {
+  const checks = passed('build', 'types', 'tests');
+  const { chat } = await read(page, ready({ pr: { ...pr, checks, head: '2'.repeat(40) } }));
+  const change = part(page, 'Changement');
+  await expect(change).toContainText('afterLogin.ts');
+  await expect(change).toContainText('Ces fichiers sont ceux de 11111111. Les contrôles et la relecture portent sur 22222222.');
+  chat.factory.orders = [checking({ movedAt: Date.now() - 1, who: 'agent', phase: 'building', action: 'checks.required: tests failed', pr: { ...pr, checks, head: '2'.repeat(40) } })];
+  await expect(step(page, 'Changement')).toHaveAccessibleName('Changement, 3 à lire, en cours');
+  await expect(change.getByText('Ces fichiers sont ceux'), 'its agent is writing others').toHaveCount(0);
+  chat.factory.orders = [ready({ movedAt: Date.now() })];
+  await expect(change.getByText('Ces fichiers sont ceux')).toHaveCount(0);
+  await expect(change).toContainText('afterLogin.ts');
+  chat.factory.orders = [ready({ movedAt: Date.now() + 1, pr: { ...pr, checks, number: 242, url: pr.url.replace('241', '242') } })];
+  await expect(change.getByRole('link', { name: 'Lire les fichiers de la PR 242 sur GitHub' })).toBeVisible();
+  await expect(change).not.toContainText('afterLogin.ts');
+});
+
+test('A change is read file by file under its own title, and its step says what is left', { tag: '@flow' }, async ({ page }) => {
+  const { chat, pull, github } = await read(page, ready());
+  const change = part(page, 'Changement');
+  const own = step(page, 'Changement');
+  await expect(change).toContainText('Changement3 fichiers à lire+6 −3');
+  await expect(change.getByRole('heading'), 'what the sheet says of its PR is not said again').toHaveText(['Changement']);
+  await expect(change).not.toContainText(/PR 241|en échec|GitHub|contrôles? |rouge|verts?/);
+  await expect(change).not.toContainText(/attendre la page/i);
+  await expect(own.locator('[data-tone]')).toHaveAttribute('data-tone', 'read');
+  for (const [words, left] of [['3 fichiers, 2 à lire', '2 à lire'], ['3 fichiers, 1 à lire', '1 à lire'], ['3 fichiers, tous lus', 'tout lu']]) {
+    await page.keyboard.press('l');
+    await expect(change).toContainText(words);
+    await expect(own).toHaveAccessibleName(`Changement, ${left}, fait`);
+  }
+  await expect(own.locator('[data-tone]')).toHaveAttribute('data-tone', 'success');
+  await change.getByText('routes.ts').click();
+  await change.getByRole('button', { name: 'Remettre à lire, src/routes.ts' }).click();
+  await expect(own).toHaveText('Changement, 1 à lire');
+  /** A version that is being mended is not done, whatever is left to read of it. */
+  chat.factory.orders = [checking({ movedAt: Date.now(), who: 'agent', phase: 'building', action: 'checks.required: tests failed' })];
+  await expect(own).toHaveAccessibleName('Changement, 1 à lire, en cours');
+  await expect(own.locator('[data-part=turning]')).toHaveCount(1);
+  /** Another commit has other files: until they are here, nothing is counted. */
+  let answers = () => {};
+  const held = new Promise<void>((done) => (answers = done));
+  github.answer = () => held;
+  pull.head = '2'.repeat(40);
+  await poll(page);
+  await expect(change).toContainText('Lecture en cours…');
+  await expect(own).toHaveText('Changement');
+  answers();
+  await expect(own, 'the files that it left as they were stay read').toHaveText('Changement, 1 à lire');
+});
+
+test('Files that could not be read say so in their place, and are asked for again there', { tag: '@flow' }, async ({ page }) => {
+  const { github } = await works(page, [reviewing()]);
+  github.answer = (part) => (part === 'files 1' ? 'timeout' : undefined);
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  const change = part(page, 'Changement');
+  await expect(change).toContainText('ChangementLa lecture de cette PR a échoué.');
+  await expect(step(page, 'Changement')).toHaveText('Changement');
+  github.answer = undefined;
+  await change.getByRole('button', { name: 'Réessayer' }).press('Enter');
+  await expect(change).toContainText('3 fichiers à lire');
+  await expect(title(page), 'the button that asked again has left').toBeFocused();
+});
+
+for (const key of ['Enter', 'Space'])
+  test(`On a sheet too, ${key} marks nothing out of view: it brings its button back`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 600 });
+    await read(page, ready());
+    const change = part(page, 'Changement');
+    const mark = change.getByRole('button', { name: 'Marquer lu, src/routes.ts' });
+    await mark.focus();
+    await expect(mark).toBeInViewport({ ratio: 1 });
+    await scrolls(sheet(page), 0);
+    await expect(mark).not.toBeInViewport();
+    await page.keyboard.press(key);
+    await expect(mark).toBeInViewport({ ratio: 1 });
+    await expect(change).toContainText('3 fichiers à lire');
+    await page.keyboard.press(key);
+    await expect(change).toContainText('3 fichiers, 2 à lire');
+  });
+
+test('Where Fleet reads no file of a PR, a link leads to them', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready(), { adjust: (board) => void (board.desktop.personalDetail = false) });
+  await expect(part(page, 'Changement').getByRole('link', { name: 'Lire les fichiers de la PR 241 sur GitHub' })).toBeVisible();
+  await expect(step(page, 'Changement')).toHaveText('Changement');
+});
+
+test('What a tool alone made is neither to read nor read', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await works(page, [ready()]);
+  pull.files = [changed('package-lock.json')];
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await expect(part(page, 'Changement')).toContainText('package-lock.json');
+  await expect(step(page, 'Changement')).toHaveText('Changement');
+});
+
+test('In one column L does nothing under the talk', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await read(page, ready());
+  const change = part(page, 'Changement');
+  await expect(change).toContainText('3 fichiers à lire');
+  await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+  await expect(change).toBeHidden();
+  await page.keyboard.press('l');
+  await agent(page).getByRole('button', { name: 'Fermer l’échange' }).click();
+  await expect(change).toBeVisible();
+  await expect(change.locator('pre')).toHaveCount(0);
+  await page.keyboard.press('l');
+  await expect(change.locator('pre')).toBeFocused();
+});
+
+test('The round of a review is told of the version that it read, and of no other', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, ready());
+  const logic = part(page, 'Relecture').getByRole('list', { name: 'Relectures' }).getByRole('listitem').first();
+  await expect(logic).toHaveText('Logiquetour 1, rien de bloquant');
+  chat.factory.lost = 'redirection';
+  chat.factory.orders = [ready({ movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests'), head: '2'.repeat(40) } })];
+  await expect(logic).toHaveText('Logiqueacquis');
+  /** Nor when it was given since that reading. */
+  const before = reviewing({ movedAt: Date.now() + 1, reviews: ready().reviews });
+  chat.factory.lost = undefined;
+  chat.factory.orders = [before];
+  await expect(part(page, 'Relecture').getByRole('region', { name: 'Logique' })).toContainText('La fin de l’adresse');
+  await expect(logic).toHaveText('LogiqueTour 1 en cours');
+  chat.factory.lost = 'redirection';
+  chat.factory.orders = [ready({ movedAt: Date.now() + 2 })];
+  await expect(logic).toHaveText('Logiqueacquis');
+});
+
+test('An agent that goes on once its order is ready is not said to be done', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready(), { subjects: [{ ...worker, activity: { tool: 'Bash', at: new Date().toISOString(), stalled: false } }] });
+  await expect(agent(page)).toContainText('Travaille encore');
+  await expect(agent(page)).toContainText('Bash');
+  await expect(agent(page)).not.toContainText(/A fini|20 min/);
+});
+
+test('An order that is over says so where its act was, with what its merge did not wait for', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, ready());
+  /** It is as far as its place along the top says. */
+  const rings = () => Promise.all([act(page), here(page)].map((one) => one.locator('[data-part=ring]').innerHTML()));
+  const asItsPlace = () => expect.poll(async () => new Set(await rings()).size).toBe(1);
+  await asItsPlace();
+  chat.factory.orders = [merged()];
+  const end = agent(page).getByRole('region', { name: 'Fusionné' });
+  await expect(end.getByRole('heading', { name: 'Fusionné' })).toBeVisible();
+  await asItsPlace();
+  await expect(end).toContainText('Fleet s’arrête là et ne déploie rien.');
+  await expect(end).toContainText('Fusionné alors qu’il manquait encore ceci : relecture de la logique.');
+  await expect(sheet(page).locator('header').first()).toContainText(/fusionné à \d\d:\d\d/);
+  await (await other(page, 'Temps et jetons')).waitFor();
+  await expect(page.getByRole('menuitem'), 'nothing is left to stop').toHaveText(['Temps et jetons', 'Voir son travail', 'En parler à Fleet']);
+  await page.keyboard.press('Escape');
+  chat.factory.orders = [{ ...merged(), phase: 'abandoned' }];
+  await expect(agent(page).getByRole('region', { name: 'Abandonné' }).getByRole('heading', { name: 'Abandonné' })).toBeVisible();
+  await asItsPlace();
+  await expect(sheet(page).locator('header').first()).toContainText(/abandonné à \d\d:\d\d/);
+  await expect(steps(page).first(), 'nothing is told of what it was to show').toHaveAccessibleName('Résultat, sans réponse');
+});
+
+test('A daemon that takes no act is asked for none', { tag: '@flow' }, async ({ page }) => {
+  await read(page, contested(), { prepare: ({ factory }) => void (factory.acts = false) });
+  await expect(act(page)).toContainText('Une objection');
+  await expect(act(page).getByRole('button')).toHaveCount(0);
+  await (await other(page, 'Temps et jetons')).waitFor();
+  await expect(page.getByRole('menuitem')).toHaveText(['Temps et jetons', 'Voir son travail', 'En parler à Fleet']);
+});
+
+test('An act that did not leave says why, over what it stands on', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, contested({ caution: 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.' }));
+  chat.factory.refusal = 'order redirection moved';
+  await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
+  await expect(act(page)).toContainText('order redirection moved');
+  await expect(act(page)).toContainText('Preuve plus faible');
+  await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeFocused();
+});
+
+test('The question that puts an order aside leaves once another one did it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, ready());
+  await (await other(page, 'Suspendre…')).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  chat.factory.orders = [ready({ movedAt: Date.now(), who: 'nobody', suspended: 'Plus tard.', action: 'suspended, `fleet order resume redirection` takes it up again: Plus tard.', acts: ['resume'] })];
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(act(page).getByRole('button', { name: 'Reprendre' })).toBeVisible();
+});
+
+test('An act that waits shows over the talk where its page is small, then leaves the focus to it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const { chat, holdRequest } = await read(page, ready());
+  await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).click();
+  await expect(act(page)).toBeHidden();
+  await (await other(page, 'Suspendre…')).click();
+  const ask = page.getByRole('alertdialog');
+  await ask.getByLabel('Pourquoi').fill('Plus tard.');
+  const held = holdRequest('order');
+  await ask.getByRole('button', { name: 'Suspendre' }).click();
+  const waits = act(page).getByRole('button', { name: 'Suspension…' });
+  await expect(waits).toBeInViewport({ ratio: 1 });
+  await expect(waits).toBeFocused();
+  held.pass();
+  await expect.poll(() => chat.factory.acted.length).toBe(1);
+  await expect(act(page)).toBeHidden();
+  await expect(agent(page).getByRole('region', { name: 'Échange avec Claude' })).toBeFocused();
+});
+
+test('What takes the place of an act that is done leaves the focus on it', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await read(page, contested());
+  const held = holdRequest('order');
+  await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
+  await expect(act(page).getByRole('button', { name: 'Demande…' })).toBeFocused();
+  held.pass();
+  await expect(act(page).getByRole('button')).toHaveCount(0);
+  await expect(act(page)).toBeFocused();
+});
+
+test('An agent that ends while its owner writes to it leaves the focus to its words, and keeps the message', { tag: '@flow' }, async ({ page }) => {
+  const { subjects } = await read(page, reviewing());
+  await field(page).fill('Garde aussi le tri');
+  await expect(field(page)).toBeFocused();
+  Object.assign(subjects[0], { state: 'resolved', pane: null });
+  await poll(page);
+  await expect(agent(page)).toContainText('Cet agent a fini.');
+  await expect(field(page)).toHaveCount(0);
+  await expect(agent(page).getByRole('region', { name: /^Ce que dit / })).toBeFocused();
+});
+
+test('A step leads to its part under the steps, and the part that is read names its step', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await read(page, checking());
+  await stepsAre(page).toEqual(['Résultat, à venir', 'Changement, 3 à lire, fait', 'Contrôles, en cours', 'Relecture, à venir', 'Fusion, à venir']);
+  await expect(current(page)).toHaveText(/^Résultat/);
+  await step(page, 'Contrôles').click();
+  await expect(part(page, 'Contrôles').getByRole('heading', { level: 2 })).toBeFocused();
+  await expect(current(page)).toHaveText(/^Contrôles/);
+  await expect.poll(async () => {
+    const [row, name] = await Promise.all([sheet(page).locator('.order-steps').boundingBox(), part(page, 'Contrôles').boundingBox()]);
+    return Math.round(name!.y - row!.y - row!.height);
+  }, 'just under them').toBe(0);
+  const there = await top(page);
+  await scrolls(sheet(page), 0);
+  await expect(current(page)).toHaveText(/^Résultat/);
+  await scrolls(sheet(page), there);
+  await expect(current(page), 'by hand too').toHaveText(/^Contrôles/);
+  /** The page ends before this one can go under them. */
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await step(page, 'Relecture').click();
+  await expect(current(page)).toHaveText(/^Relecture/);
+  await expect(part(page, 'Relecture')).toBeInViewport({ ratio: 1 });
+  await scrolls(sheet(page), 0);
+  await expect(current(page)).toHaveText(/^Résultat/);
+  await steps(page).last().click();
+  await expect(agent(page).getByRole('region', { name: 'La suite' })).toBeFocused();
+  await expect(current(page)).toHaveText(/^Fusion/);
+});
+
+/** The control that has the focus on the sheet, and what of the page hides some of it. Nothing once the focus is out. */
+const reached = (page: Page) =>
+  sheet(page).evaluate((box) => {
+    const el = document.activeElement!;
+    if (!box.contains(el) || el === box) return null;
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    const view = box.getBoundingClientRect();
+    const over = [...box.querySelectorAll('.order-steps, .order-who, .order-foot')].filter((one) => {
+      const at = one.getBoundingClientRect();
+      return getComputedStyle(one).position === 'sticky' && !one.contains(el) && at.left < right - 1 && at.right > left + 1 && at.top < bottom - 1 && at.bottom > top + 1;
+    });
+    const name = el.getAttribute('aria-label') ?? el.textContent!.trim().slice(0, 40);
+    return { name, hidden: [...over.map((one) => one.className), ...(top < view.top - 1 || bottom > view.bottom + 1 ? ['edge'] : [])] };
+  });
+for (const [width, height] of [[1440, 900], [1024, 700], [390, 844], [844, 390]])
+  test(`What Tab reaches on a sheet shows whole, both ways, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await read(page, ready());
+    await expect(part(page, 'Changement')).toContainText('routes.ts');
+    for (const key of ['Tab', 'Shift+Tab']) {
+      const names: string[] = [];
+      for (let i = 0; i < 60; i++) {
+        await page.keyboard.press(key);
+        const one = await reached(page);
+        if (!one) break;
+        names.push(one.name);
+        await expect.poll(async () => (await reached(page))?.hidden, `${key} to ${one.name}`).toEqual([]);
+      }
+      expect(names, key).toEqual(expect.arrayContaining(['Résultat, montré', 'Fusion, à toi', ...(key === 'Tab' ? [] : ['Usine', 'Autres actions'])]));
+      expect(names.length, key).toBeGreaterThan(11);
+    }
+  });
+
+test('What stays in place takes the focus without moving the page', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await read(page, ready());
+  await expect(part(page, 'Changement')).toContainText('routes.ts');
+  await scrolls(sheet(page), 300);
+  for (const one of [steps(page).first(), steps(page).last(), agent(page).getByRole('button', { name: 'Échange', exact: true }), field(page), agent(page).getByRole('link', { name: 'Fusionner #241' })]) {
+    await one.focus();
+    await expect(one).toBeFocused();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await top(page), await one.evaluate((el) => el.ariaLabel ?? el.textContent!)).toBe(300);
+  }
+});
+
+test('Writing to the agent of an order moves nothing of its sheet, and one button is filled at a time', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready());
+  const merge = agent(page).getByRole('link', { name: 'Fusionner #241' });
+  const send = agent(page).getByRole('button', { name: 'Envoyer à Claude' });
+  const ink = await merge.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(send).not.toHaveCSS('background-color', ink);
+  await scrolls(sheet(page), 120);
+  await field(page).focus();
+  await expect(field(page)).toBeFocused();
+  expect(await top(page), 'at the focus').toBe(120);
+  for (const line of ['Garde aussi le tri dans l’adresse,', 'sinon un lien partagé', 'ne montre pas le même ordre.']) {
+    await page.keyboard.type(line);
+    await page.keyboard.press('Shift+Enter');
+  }
+  await expect(send).toHaveCSS('background-color', ink);
+  await expect(merge).not.toHaveCSS('background-color', ink);
+  expect(await top(page), 'after a few lines').toBe(120);
+  await field(page).fill('');
+  await expect(merge).toHaveCSS('background-color', ink);
+});
+
+test('The whole talk opens in the place of the last words, beside the sheet, and shows the message that leaves', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, ready());
+  const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+  const open = agent(page).getByRole('button', { name: 'Échange', exact: true });
+  await open.click();
+  await expect(talk).toContainText('Les trois corrections sont faites.');
+  await expect(part(page, 'Résultat')).toBeInViewport();
+  await page.keyboard.press('Escape');
+  await expect(talk).toHaveCount(0);
+  await expect(title(page), 'the sheet stays').toBeVisible();
+
+  await field(page).fill('Garde aussi le tri dans l’adresse.');
+  await field(page).press('Enter');
+  await expect(talk).toContainText('Garde aussi le tri dans l’adresse.');
+  await expect(field(page)).toHaveValue('');
+  says(rig, worker.id, 'C’est fait, le tri est gardé lui aussi.');
+  await poll(page);
+  await expect(talk).toContainText('C’est fait, le tri est gardé lui aussi.');
+  await agent(page).getByRole('button', { name: 'Fermer l’échange' }).click();
+  await expect(agent(page).getByRole('region', { name: 'Ce que dit Claude' })).toContainText('C’est fait, le tri est gardé lui aussi.');
+});
+
+for (const [width, height] of [[1280, 700], [800, 700]])
+  test(`A long talk opens on its last words, at ${width} × ${height}, and each new one shows`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await works(page, [ready()]);
+    const words = (n: number) => `Réponse ${n}. ` + 'Le filtre reste dans l’adresse de la page, et un lien partagé montre la même liste. '.repeat(4);
+    const say = (n: number) => says(rig, worker.id, words(n), now + n);
+    for (let n = 1; n < 12; n++) say(n);
+    await visit(page, 'Usine');
+    await lineOf(page, 'redirection').click();
+    await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+    const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+    const last = (n: number) => talk.getByText(`Réponse ${n}.`);
+    await expect(last(11)).toBeInViewport();
+    await expect(last(1)).not.toBeInViewport();
+    if (width > 900) expect(await top(page), 'the sheet stays beside it').toBe(0);
+    say(12);
+    await poll(page);
+    await expect(last(12)).toBeInViewport();
+  });
+
+test('Escape leaves the message, then the whole talk, then the sheet', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready());
+  const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+  await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+  await field(page).fill('Garde le tri');
+  await page.keyboard.press('Escape');
+  await expect(title(page)).toBeFocused();
+  await expect(talk).toBeVisible();
+  await expect(field(page)).toHaveValue('Garde le tri');
+  await page.keyboard.press('Escape');
+  await expect(talk).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+});
+
+test('What leads to a part of a sheet takes the talk from over it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  await read(page, ready(), { prepare: (chat) => void chat.turns.push(said('Lis `redirection:reviewing`.', now)) });
+  const write = agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' });
+  await write.click();
+  await expect(field(page), 'ready to be written in').toBeFocused();
+  await expect(part(page, 'Relecture')).toBeHidden();
+  await visit(page, 'Fleet');
+  await page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion, Relecture' }).click();
+  await expect(part(page, 'Relecture').getByRole('heading', { level: 2 })).toBeFocused();
+
+  /** Beside it, the talk covers the act alone. */
+  await page.setViewportSize({ width: 844, height: 390 });
+  await write.click();
+  await expect(act(page)).toBeHidden();
+  await steps(page).last().click();
+  await expect(act(page)).toBeFocused();
+  await expect(act(page)).toBeInViewport({ ratio: 1 });
+});
+
+/** Which lines of the list slid to another place since the window opened. */
+async function slides(page: Page) {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const slid: string[] = [];
+    Object.assign(window, { slid });
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (...how) {
+      if (this instanceof HTMLElement && this.dataset.order) slid.push(this.dataset.order);
+      return animate.apply(this, how);
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { slid: string[] }).slid);
+}
+
+test('A line that changes place slides there, and the ones that stay do not, in a list that was drawn before it showed', { tag: '@flow' }, async ({ page }) => {
+  const slid = await slides(page);
+  const [first, second, last] = ['un', 'deux', 'trois'].map((id) => reviewing({ id, title: `Travail ${id}`, threadId: undefined, pr: null }));
+  const { chat } = await works(page, [first, second, last]);
+  await visit(page, 'Usine');
+  const lines = page.getByRole('list', { name: 'Ordres' }).locator('[data-order]');
+  await expect(lines).toHaveCount(3);
+  chat.factory.orders = [first, { ...second, ...contested(), id: 'deux', title: 'Travail deux' }, last];
+  await poll(page);
+  await expect(lines.first()).toContainText('Travail deux');
+  expect(await slid()).toEqual(['deux', 'un']);
+});
+
+test('Leaving a sheet leads back to its line, where the list was', { tag: '@flow' }, async ({ page }) => {
+  const slid = await slides(page);
+  const others = Array.from({ length: 24 }, (_, i) => reviewing({ id: `autre-${i}`, title: `Autre travail ${i}`, threadId: undefined, pr: null }));
+  await works(page, [...others, checking()]);
+  await visit(page, 'Usine');
+  const line = lineOf(page, 'redirection');
+  const place = () => line.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  await line.scrollIntoViewIfNeeded();
+  const before = await place();
+  for (const leave of [() => page.keyboard.press('Escape'), () => sheet(page).getByRole('button', { name: 'Usine' }).click()]) {
+    await line.click();
+    await expect(title(page)).toBeFocused();
+    await expect(line).toBeHidden();
+    await leave();
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(line).toBeFocused();
+    await expect.poll(place).toBe(before);
+  }
+  expect(await slid(), 'no line moved').toEqual([]);
+});
+
+test('The way back to the list is there for who came from it, and the others go back to their day', { tag: '@flow' }, async ({ page }) => {
+  await works(page, [ready()]);
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  const list = sheet(page).getByRole('button', { name: 'Usine' });
+  await expect(list).toBeVisible();
+  await visit(page, 'Fleet');
+  await inHand(page, 'Corriger la redirection').click();
+  await expect(title(page)).toBeFocused();
+  await expect(list).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(today(page)).toHaveAttribute('aria-current', 'page');
+});
+
+for (const [width, height] of [[1440, 640], [800, 640]])
+  test(`A sheet comes back as its owner left it, at ${width} × ${height}: its lines, its files, its talk and half a sentence with its caret`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await works(page, [ready(), reviewing({ id: 'menu', title: 'Garder le menu', threadId: undefined, pr: null })]);
+    for (let n = 1; n < 12; n++) says(rig, worker.id, `Réponse ${n}. ` + 'Un lien partagé montre la même liste. '.repeat(8), now + n);
+    for (const id of ['menu', 'redirection']) {
+      await visit(page, 'Usine');
+      await lineOf(page, id).click();
+    }
+    const mine = sheet(page).getByRole('article', { name: 'Corriger la redirection' });
+    const leaves = { 'another work': () => inHand(page, 'Garder le menu').click(), 'the day': () => today(page).click(), 'the list': () => visit(page, 'Usine') };
+    /** What is read is in its place from the first frame, before anything else can put it there. */
+    const keeps = async (read: Locator, own: (to: string) => Promise<void>) => {
+      const one = await read.elementHandle();
+      const place = await one!.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+      for (const [to, leave] of Object.entries(leaves)) {
+        await leave();
+        await expect(mine, to).toHaveCount(0);
+        const again = await inHand(page, 'Corriger la redirection').evaluate(async (tab: HTMLElement, one) => {
+          tab.click();
+          await new Promise(requestAnimationFrame);
+          return Math.round(one!.getBoundingClientRect().top);
+        }, one);
+        expect(again, to).toBe(place);
+        await own(to);
+      }
+    };
+
+    const file = mine.locator('[data-row="src/routes.ts"]');
+    const folded = () => file.locator('details').evaluate((el: HTMLDetailsElement) => !el.open);
+    await file.locator('summary').click();
+    const before = await folded();
+    const files = () => rig.calls.filter(({ personal }) => personal?.files).length;
+    const read = files();
+    await scrolls(sheet(page), 280);
+    await keeps(file, async (to) => expect(await folded(), to).toBe(before));
+
+    await agent(page).getByRole('button', { name: /[Éé]change/ }).first().click();
+    const said = agent(page).getByRole('region', { name: 'Échange avec Claude' }).getByText('Réponse 5.');
+    await field(page).fill('Garde aussi le tri');
+    await caretAt(field(page), 5);
+    await said.scrollIntoViewIfNeeded();
+    await keeps(said, async (to) => {
+      await expect(said, to).toBeInViewport();
+      await expect(field(page), to).toBeFocused();
+      await expect(field(page), to).toHaveValue('Garde aussi le tri');
+      expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), to).toBe(5);
+    });
+    expect(files(), 'they were not read again').toBe(read);
+  });
+
+for (const reducedMotion of ['no-preference', 'reduce'] as const)
+  test(`A check that is given and a review that objects are drawn in their place${reducedMotion === 'reduce' ? ', at once with less motion' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    const { chat } = await read(page, checking());
+    const drawn = reducedMotion === 'reduce' ? 'none' : 'draw';
+    const stroke = (name: string, words: string) => part(page, name).getByRole('listitem').filter({ hasText: words }).locator('svg > :not(circle)').first();
+    const whole = (line: Locator) =>
+      expect.poll(() => line.evaluate((el: SVGGeometryElement) => parseFloat(getComputedStyle(el).strokeDasharray) < el.getTotalLength()), 'its line is whole').toBe(false);
+    await expect(stroke('Contrôles', 'build'), 'there from the start').toHaveCSS('animation-name', 'none');
+    chat.factory.orders = [reviewing({ movedAt: Date.now() })];
+    await expect(part(page, 'Contrôles').getByRole('listitem').filter({ hasText: 'tests' })).toContainText('réussi');
+    await expect(stroke('Contrôles', 'tests')).toHaveCSS('animation-name', drawn);
+    await whole(stroke('Contrôles', 'tests'));
+    chat.factory.orders = [contested({ movedAt: Date.now() + 1 })];
+    await expect(steps(page).nth(3)).toHaveAccessibleName('Relecture, 1 objection, à toi');
+    await expect(steps(page).first()).toHaveAccessibleName('Résultat, non vérifié');
+    const objects = steps(page).nth(3).locator('svg > :not(circle)').first();
+    await expect(objects).toHaveCSS('animation-name', drawn);
+    await whole(objects);
+  });
+
+test('A sheet stays where it is read while its order moves', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  const { reviews } = ready();
+  const { chat } = await read(page, reviewing({ reviews }));
+  await step(page, 'Relecture').click();
+  const place = () => part(page, 'Relecture').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const before = await place();
+  chat.factory.orders = [reviewing({ reviews, movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests', 'visuel', 'licences') } })];
+  await expect(part(page, 'Contrôles')).toContainText('licences');
+  await expect.poll(place).toBe(before);
+  await expect(current(page)).toHaveText(/^Relecture/);
+  /** What it had to say leaves: the page ends sooner, and its last part comes down. */
+  chat.factory.orders = [reviewing({ reviews: [], movedAt: Date.now() + 1 })];
+  await expect(part(page, 'Relecture')).not.toContainText('La fin de l’adresse');
+  await expect(current(page)).toHaveText(/^Relecture/);
+});
+
+test('A part that is asked for at the end of its page stays in place while another one grows', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const { chat } = await read(page, reviewing());
+  await expect(part(page, 'Changement')).toContainText('routes.ts');
+  await sheet(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const end = await top(page);
+  await step(page, 'Relecture').click();
+  await expect(current(page)).toHaveText(/^Relecture/);
+  expect(await top(page), 'the page does not go further').toBe(end);
+  const place = () => part(page, 'Relecture').evaluate((el) => Math.round(el.getBoundingClientRect().top));
+  const before = await place();
+  chat.factory.orders = [reviewing({ movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests', 'visuel', 'licences') } })];
+  await expect(part(page, 'Contrôles')).toContainText('licences');
+  await expect.poll(place).toBe(before);
+  /** In a taller window the page ends sooner, and its last part comes down. */
+  await page.setViewportSize({ width: 1200, height: 1100 });
+  await expect.poll(place).toBeGreaterThan(before);
+  await expect(current(page)).toHaveText(/^Relecture/);
+  /** Where the whole page shows nothing holds it: it moves with what is over it. */
+  await page.setViewportSize({ width: 1200, height: 2400 });
+  await expect.poll(() => sheet(page).evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+  const here = await place();
+  chat.factory.orders = [reviewing({ movedAt: Date.now() + 1 })];
+  await expect.poll(place).toBeLessThan(here);
+  await expect(current(page)).toHaveText(/^Relecture/);
+});
+
+test('The widest window gives a sheet all its room, that of the third column too', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2400, height: 1200 });
+  await works(page, [ready()]);
+  const third = page.locator('#list-pane');
+  await expect(third).toBeVisible();
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await expect.poll(() => sheet(page).evaluate((el) => el.getBoundingClientRect().width)).toBe(2400);
+  await expect(third).toBeHidden();
+  await up(page);
+  await visit(page, 'Fleet');
+  await expect(third).toBeVisible();
+});
+
+for (const width of [1440, 2400])
+  test(`What the Chief tells under a sheet is not read once a message leaves from it, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    await page.setViewportSize({ width, height: 1200 });
+    const rig = await works(page, [checking()], { moved: news([worker]) });
+    const reads = () => rig.calls.flatMap(({ read }) => (read?.space === 'feed' ? [read] : []));
+    const marks = () => reads().filter(({ mark }) => mark).length;
+    await visit(page, 'Usine');
+    await lineOf(page, 'redirection').click();
+    /** Its owner comes back half an hour later, on this same page. */
+    const before = reads().length;
+    rig.state.latest = 1210;
+    rig.chat.state.moved!.threads = news([worker], {}, 1210).threads;
+    await page.evaluate(() => void window.dispatchEvent(new Event('blur')));
+    await page.clock.fastForward(30 * 60_000);
+    await page.evaluate(() => void window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => reads().length).toBeGreaterThan(before);
+    await field(page).fill('Garde aussi le tri dans l’adresse.');
+    await field(page).press('Enter');
+    const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+    await expect(talk).toContainText('Garde aussi le tri dans l’adresse.');
+    await expect(talk).not.toContainText('Envoi');
+    expect(marks()).toBe(0);
+    await visit(page, 'Fleet');
+    const chief = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await chief.fill('Où en est la recherche ?');
+    await chief.press('Enter');
+    await expect.poll(marks).toBe(1);
+  });
+
+test('A title that a key leads to has a line over its page, and none under the hand', { tag: '@flow' }, async ({ page }) => {
+  await works(page, [ready()]);
+  await visit(page, 'Usine');
+  const line = () => sheet(page).evaluate((el) => getComputedStyle(el, '::before').content !== 'none');
+  await lineOf(page, 'redirection').click();
+  await expect(title(page)).toBeFocused();
+  expect(await line()).toBe(false);
+  await up(page);
+  await lineOf(page, 'redirection').press('Enter');
+  await expect(title(page)).toBeFocused();
+  await expect.poll(line).toBe(true);
+  /** On a Mac a press leaves the focus where it was. */
+  await title(page).dispatchEvent('pointerdown');
+  await expect.poll(line).toBe(false);
+  await expect(title(page)).toBeFocused();
+});
+
+test('An order that is read late leaves the focus to who went elsewhere meanwhile', { tag: '@flow' }, async ({ page }) => {
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await works(page, [checking(), merged({ id: 'recent' }), merged({ id: 'o7k2m9x4qa', title: 'Ranger les factures' })], {
+    prepare(chat) {
+      chat.turns.push(said('Voir `o7k2m9x4qa`.', now));
+      const { handle } = chat.factory;
+      Object.assign(chat.factory, { size: 1, async handle(q: Parameters<typeof handle>[0]) {
+        if ('order' in q) await held;
+        return handle(q);
+      } });
+    },
+  });
+  await visit(page, 'Fleet');
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await source(page).press('Enter');
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  read();
+  await expect(page.locator('[data-part=sheet]:visible h1')).toHaveText('Ranger les factures');
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+});
+
+test('Without a connection a sheet says of when it is, and nothing turns on it', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const { state } = await read(page, checking());
+  await expect(sheet(page).locator('[data-part=turning]').first()).toHaveCSS('animation-name', 'turn');
+  state.offline = true;
+  await poll(page);
+  await expect(agent(page)).toContainText(/Ce que tu lis date de \d\d:\d\d\. Son agent continue peut-être\./);
+  await expect(agent(page), 'nothing of what comes').not.toContainText('Tu n’as rien à faire.');
+  for (const one of await sheet(page).locator('[data-part=turning]').all()) await expect(one).toHaveCSS('animation-name', 'none');
+  await expect(title(page)).toBeVisible();
+  await steps(page).last().click();
+  await expect(agent(page).getByRole('region', { name: 'Ce que dit Claude' }), 'where the hour is told').toBeFocused();
+});
+
+test.describe('on a phone', () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('A missing order says what one can do of it, all in view, however the phone is held', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await works(page, [checking(), merged({ id: 'recent' }), merged({ id: 'o7k2m9x4qa', title: 'Ranger les factures' })], {
+      prepare(chat) {
+        chat.turns.push(said('Voir `o7k2m9x4qa`.', now));
+        Object.assign(chat.factory, { size: 1, lost: 'o7k2m9x4qa' });
+      },
+    });
+    await visit(page, 'Fleet');
+    await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).tap();
+    const ways = sheet(page).getByRole('button');
+    for (const [width, height] of [[390, 844], [360, 640], [844, 390]]) {
+      await page.setViewportSize({ width, height });
+      await expect(ways).toHaveText(['Lire à nouveau', 'Fermer l’onglet', 'Chercher dans les travaux finis']);
+      for (const one of await ways.all()) await expect(one, `${width} × ${height}`).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test('A sheet is one column: its agent under its title, its steps that slide, its act under the thumb', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, ready());
+    const order = ['h1', '.order-who', '.order-steps', '.order-notes', '[data-step=result]', '.order-foot'];
+    await expect.poll(() => tops(page, order)).toEqual((await tops(page, order)).sort((a, b) => a - b));
+    await expect.poll(() => sheet(page).locator('.order-foot').evaluate((el) => Math.round(document.querySelector('header:has(#bar)')!.getBoundingClientRect().top - el.getBoundingClientRect().bottom)), 'on the works in hand').toBe(0);
+    await expect(part(page, 'Changement').getByText('more login'), 'its files are folded').toBeHidden();
+
+    const last = steps(page).last();
+    const row = sheet(page).getByRole('navigation', { name: 'Dans ce travail' });
+    await expect(last).not.toBeInViewport();
+    await expect(row, 'it fades where it goes on').toHaveAttribute('data-more');
+    await step(page, 'Contrôles').tap();
+    await expect(part(page, 'Contrôles').getByRole('heading', { level: 2 })).toBeInViewport();
+    await step(page, 'Relecture').tap();
+    await expect(current(page)).toHaveText(/^Relecture/);
+    await expect(last, 'the next one comes in view').toBeInViewport();
+    await row.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+    await expect(row).not.toHaveAttribute('data-more');
+    await last.tap();
+    await expect(agent(page).getByText('Il ne manque que ta fusion.')).toBeInViewport({ ratio: 1 });
+  });
+
+  test('Folded, its act still says what is not plain, over its button, and opens on the rest', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await read(page, ready());
+    const line = (name: RegExp) => agent(page).getByRole('button', { name });
+    const plain = agent(page).getByText('Il ne manque que ta fusion.');
+    const checks = passed('build', 'types', 'tests');
+    let moves = 0;
+    const show = (one: FullOrder) => (chat.factory.orders = [{ ...one, movedAt: Date.now() + moves++ }]);
+    /** Its first words are whole, and over what the owner does. */
+    const seen = async (words: string, does: Locator) => {
+      const said = agent(page).getByText(words);
+      await expect(said).toBeInViewport({ ratio: 1 });
+      const [one, button] = [(await said.boundingBox())!, (await does.boundingBox())!];
+      expect(one.y + one.height, words).toBeLessThanOrEqual(button.y);
+      expect(one.height, 'two lines at most').toBeLessThanOrEqual(40);
+    };
+    const merge = agent(page).getByRole('link', { name: 'Fusionner #241' });
+    await expect(line(/^Prêt à fusionner/)).toHaveText('Prêt à fusionner 2 remarques à lire');
+    await expect(plain).toHaveCount(0);
+
+    show(ready({ pr: { ...pr, checks, weakened: ['tests/login.test.ts (deleted)'], optional: { failed: ['compare', 'visual'], more: 0, running: false, whole: true } } }));
+    await expect(line(/^Prêt, à regarder/)).toHaveAttribute('aria-expanded', 'false');
+    await seen('La PR supprime un fichier de tests.', merge);
+    await seen('Contrôles facultatifs en échec : compare, visual.', merge);
+    await expect(plain).toHaveCount(0);
+    await line(/^Prêt, à regarder/).tap();
+    await expect(plain).toContainText('Cette version supprime un fichier de tests : tests/login.test.ts. Commence par là.');
+
+    show(contested({ caution: 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.' }));
+    await line(/^Une objection/).tap();
+    await expect(line(/^Une objection/)).toHaveAttribute('aria-expanded', 'false');
+    const check = agent(page).getByRole('button', { name: 'Faire vérifier' });
+    await seen('Seul son agent a répondu à 1 objection grave.', check);
+    await expect(check, 'what it does is said all the same').toHaveAccessibleDescription(/^Faire vérifier lance une relecture de plus/);
+    await seen('Preuve plus faible : main n’exige aucun contrôle sur GitHub.', check);
+    await expect(agent(page).getByText('Fais vérifier sa réponse')).toHaveCount(0);
+
+    show(reviewing({ who: 'owner', hold: stuck, action: stuck }));
+    await seen('Son agent a été réveillé 3 fois sans rien apporter de nouveau.', agent(page).getByRole('button', { name: 'Relancer' }));
+
+    show(merged());
+    await expect(line(/^Fusionné/)).toBeInViewport({ ratio: 1 });
+    const lacked = agent(page).getByText('Fusionné alors qu’il manquait encore ceci : relecture de la logique.');
+    await expect(lacked).toBeInViewport({ ratio: 1 });
+    await expect(agent(page).getByText('Fleet s’arrête là')).toHaveCount(0);
+    /** Where each line of its words starts, past its sign. */
+    const starts = await lacked.evaluate((el) => {
+      const words = document.createRange();
+      words.setStartAfter(el.querySelector('svg')!);
+      words.setEndAfter(el.lastChild!);
+      const lines = new Map<number, number>();
+      for (const { top, left } of words.getClientRects()) lines.set(Math.round(top), Math.min(left, lines.get(Math.round(top)) ?? Infinity));
+      return [...lines.values()];
+    });
+    expect(starts).toHaveLength(2);
+    expect(Math.abs(starts[0] - starts[1]), 'its words go on under its words').toBeLessThan(1);
+  });
+
+  test('However large its text, the act of an open foot stays whole under its words', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await pocket(page);
+    const failed = { failed: ['compare', 'visual'], more: 0, running: true, whole: true };
+    await read(page, ready({
+      caution: 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.',
+      pr: { ...pr, checks: passed('build', 'types', 'tests'), weakened: ['tests/login.test.ts (deleted)'], optional: failed },
+    }));
+    await enlarge(page, 2);
+    const axis = part(page, 'Relecture').locator('[data-part=name]').first();
+    const lines = () =>
+      axis.evaluate((el) => {
+        const words = document.createRange();
+        words.selectNodeContents(el);
+        return words.getClientRects().length;
+      });
+    await expect(axis).toHaveText('Logique');
+    expect(await lines(), 'a name of Fleet is not cut').toBe(1);
+    const line = agent(page).getByRole('button', { name: /^Prêt, à regarder/ });
+    await line.tap();
+    await expect(line).toHaveAttribute('aria-expanded', 'true');
+    for (const one of [line, agent(page).getByRole('link', { name: 'Fusionner #241' })]) await expect(one).toBeInViewport({ ratio: 1 });
+    const last = act(page).getByRole('button', { name: /remarques à lire dans Relecture$/ });
+    await last.scrollIntoViewIfNeeded();
+    await expect(last, 'its words go on under the finger').toBeInViewport({ ratio: 1 });
+    expect(await last.evaluate((el) => el.scrollHeight - el.clientHeight), 'each on its own lines').toBeLessThan(2);
+  });
+
+  test('What the Chief led to goes back to him at once', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await works(page, [ready()], { prepare: (chat) => void chat.turns.push(said('`redirection` attend ta fusion.', now)) });
+    await visit(page, 'Fleet');
+    const link = page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion' });
+    await link.tap();
+    await expect(title(page)).toBeFocused();
+    await goBack(page);
+    await expect(link).toBeVisible();
+    await expect(sheet(page)).toBeHidden();
+  });
+
+  test('A page comes back where it was read once its talk closes, however it closes', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, ready());
+    const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+    const write = agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' });
+    await expect(part(page, 'Changement')).toContainText('routes.ts');
+    await scrolls(sheet(page), 420);
+    const place = await top(page);
+    expect(place).toBeGreaterThan(300);
+    for (const close of [() => goBack(page), () => agent(page).getByRole('button', { name: 'Fermer l’échange' }).tap(), () => page.keyboard.press('Escape')]) {
+      await write.press('Enter');
+      await expect(talk).toBeInViewport();
+      await close();
+      await expect(talk).toHaveCount(0);
+      await expect.poll(() => top(page)).toBe(place);
+    }
+  });
+
+  test('Escape in the field of a talk closes it, and the title of the page has the focus', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, ready());
+    const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+    const write = agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' });
+    for (const close of [() => page.keyboard.press('Escape'), () => goBack(page)]) {
+      await write.tap();
+      await field(page).focus();
+      await close();
+      await expect(talk).toHaveCount(0);
+      await expect(title(page)).toBeFocused();
+      await expect(title(page)).toBeVisible();
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet(page), 'then the sheet').toHaveCount(0);
+  });
+
+  test('Its act is one line that opens, its message has the page, and the back button closes them one by one', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, ready());
+    const line = agent(page).getByRole('button', { name: 'Prêt à fusionner' });
+    const why = agent(page).getByText('Il ne manque que ta fusion.');
+    await expect(line).toHaveAttribute('aria-expanded', 'false');
+    await expect(why).toHaveCount(0);
+    await expect(field(page)).toBeHidden();
+    await line.tap();
+    await expect(why).toBeVisible();
+    await line.tap();
+    await expect(why).toHaveCount(0);
+
+    await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).tap();
+    await expect(agent(page).getByRole('region', { name: 'Échange avec Claude' })).toBeVisible();
+    await expect(agent(page)).toContainText('Corriger la redirection après la connexion');
+    for (const hidden of [title(page), part(page, 'Résultat'), agent(page).getByRole('link', { name: 'Fusionner #241' })]) await expect(hidden).toBeHidden();
+    await field(page).tap();
+    await field(page).fill('Garde aussi le tri');
+    await goBack(page);
+    await expect(title(page)).toBeVisible();
+    await expect(agent(page).getByRole('link', { name: 'Fusionner #241' })).toBeVisible();
+    await expect(field(page), 'what is begun stays in sight').toHaveValue('Garde aussi le tri');
+    await goBack(page);
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(lineOf(page, 'redirection')).toBeVisible();
+  });
+});

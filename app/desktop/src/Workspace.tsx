@@ -66,7 +66,6 @@ import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldA
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
 import { Factory, type Aim } from './FactorySpace';
-import type { StepPhase } from './flow';
 import { Drafts } from './OrderDraft';
 import { line, ordersOf, outageOf, waitingIn } from './factory';
 import { useOrders } from './useOrders';
@@ -259,12 +258,13 @@ function restore(main: HTMLElement, position?: Position) {
 
 /** The page of a work in a view, which can draw another one in its place meanwhile. The one of an agent keeps its lines by itself. */
 const pageOf = (space: Space) =>
-  document.querySelector<HTMLElement>(space === 'factory' ? '#factory-pane .order-one' : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`);
+  [...document.querySelectorAll<HTMLElement>(space === 'factory' ? '#factory-pane .order-one' : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`)]
+    .find((page) => page.getClientRects().length);
 
-/** What stands beside a work in its view and shows something else there: the list, the head. The row of the work itself is a part of it. */
+/** What stands beside a work in its view and shows something else there: the list, the head, the way back to them. The row of the work itself is a part of it. */
 const isBeside = (el: Element) =>
   !el.matches('[data-item][aria-current=true]') &&
-  !!(el.closest('#factory-pane') ? !el.closest('.order-one') : el.closest('.decision-desk > aside:first-child'));
+  !!(el.closest('#factory-pane') ? !el.closest('.order-one') || el.matches('[data-part=up]') : el.closest('.decision-desk > aside:first-child'));
 
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, offer, tools: slot, entries, stopped } = props;
@@ -406,7 +406,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The conversation is beside the factory: the window has room for both. */
   const roomy = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
-  const flanked = roomy && space === 'factory';
+  /** The sheet of an order takes the whole window. */
+  const [alone, setAlone] = useState(false);
+  const flanked = roomy && space === 'factory' && !alone;
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
   const sided = useMedia(beside) && sheet;
   const home = space === 'chief' || sheet || flanked;
@@ -634,7 +636,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   /** A title that takes the focus shows it once a key was used: not when the app opens, nor after a click. */
   const pointed = (on = true) => {
-    for (const pane of [main.current, document.getElementById('day-pane')]) pane?.toggleAttribute('data-pointer-focus', on);
+    for (const pane of [main.current, ...['day-pane', 'factory-pane'].map((id) => document.getElementById(id))]) pane?.toggleAttribute('data-pointer-focus', on);
   };
   /** The answers that the owner gave before this visit. */
   const [earlier, forget] = useState(0);
@@ -662,7 +664,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     title.current?.focus({ preventScroll: true });
   });
   /** The third column, which the day and the factory take the place of. */
-  const following = useMedia('(min-width: 137.5rem)') && !flanked && !sheet;
+  const following = useMedia('(min-width: 137.5rem)') && space !== 'factory' && !sheet;
   const asked = { raised, visit: visit.count };
   const recap = useReturn(props, space, asked, (decided) => openList({ kind: 'decided', decided, board }));
   const moved = useMoved(props, asked, recap, following);
@@ -718,19 +720,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     const left = page ? leave(page, focus) : undefined;
     if (isSheet(from)) positions.current[key] = { top: dayPage()?.scrollTop ?? 0, focus };
     else if (from !== 'factory' || !work) positions.current[key] = { ...remember(main.current, focus), left };
-    else if (page) positions.current[key] = { top: 0, left, offset: page.getBoundingClientRect().top - page.closest('.scroller')!.getBoundingClientRect().top };
+    else if (page) positions.current[key] = { top: 0, left };
   }
 
-  /** The page of an order, once on the lines where its owner left it. One that they open shows from its first line. */
+  /** The sheet of an order gives the focus back to what had it when its owner left. It keeps its lines by itself. */
   function toOrder(page: HTMLElement) {
-    const box = page.closest<HTMLElement>('.scroller')!;
     const key = placeOf('factory', tab);
-    const { left, offset } = positions.current[key] ?? {};
+    const left = positions.current[key]?.left;
     positions.current[key] = undefined;
-    const focus = left && comeBack(page, left);
-    const line = offset === undefined ? clearing(box).top : box.getBoundingClientRect().top + offset;
-    box.scrollTop += page.getBoundingClientRect().top - line;
-    (focus ?? page).focus({ preventScroll: true });
+    ((left && comeBack(page, left)) ?? page.querySelector('h1'))?.focus({ preventScroll: true });
   }
 
   /** The focus is out of Usine: what comes there by itself leaves it where it is. */
@@ -897,23 +895,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const take = (refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) =>
     inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
   /**
-   * A link that names a step leads there, wherever its owner left the order, and beside it too. Going there first draws
-   * what is still being drawn: the order is told after, so that it comes with its page on screen.
+   * A link that names a step leads there, wherever its owner left the order. Going there first draws what is still being
+   * drawn: the order is told after, so that it comes with its page on screen.
    */
-  function openOrder({ id, step, create }: Aim, name = id) {
-    const work = id && take({ order: id }, { to: 'order', step }, name!);
-    if (step) positions.current[placeOf('factory', work)] = undefined;
-    const there = step && shown.current === 'factory' && shownTab.current === work && pageOf('factory');
+  function openOrder(to: Aim, name = to.id) {
+    const work = to.id ? take({ order: to.id }, { to: 'order' }, name!) : undefined;
     go('factory', false, true, work);
-    const lead = () => setLed({ id, step, create });
-    if (!there) return lead();
-    flushSync(lead);
-    toOrder(there);
-  }
-  /** The step that its owner reads is a part of its place. */
-  function readStep(step?: StepPhase) {
-    const { on } = inHand;
-    if (on?.page.to === 'order') inHand.turn(on.id, { ...on.page, step });
+    setLed(to);
   }
   /** One that could be answered here is told lost in its own place, with its draft. */
   const answerable = (question: Waiting['question']) =>
@@ -964,7 +952,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const was = positions.current[placeOf(spaceOf(page), id)];
     if (page.to === 'order') {
       go('factory', false, true, id);
-      setLed({ id: order, step: page.step });
+      setLed({ id: order });
     } else if (page.to === 'pull') {
       go(page.space, false, true, id);
       seek(page.space, target);
@@ -1220,7 +1208,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const work = tab && !sheet && space !== 'chief' ? pageOf(space) : undefined;
       if (space === 'factory') {
         if (flanked) place.back();
-        const first = factorySlot?.querySelector<HTMLElement>('[data-item][aria-current=true]') ?? factorySlot?.querySelector('h1');
+        const first = factorySlot?.querySelector<HTMLElement>('[data-item]') ?? factorySlot?.querySelector('h1');
         if (work) toOrder(work);
         else if (!factorySlot?.contains(focus)) first?.focus({ preventScroll: true });
       } else if (space !== 'chief' && !sheet) {
@@ -1245,6 +1233,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     move.current = settled !== space;
     if (!move.current) late.current.delete(space);
   }, [space, tab, settled, main, place]);
+  /** The conversation is back beside the orders, on the lines where it was. */
+  useLayoutEffect(() => {
+    if (flanked) place.back();
+  }, [alone]);
   /** Nothing pinned in the window may move with its page: only what this space shows comes from its side. */
   const came = useRef(space);
   useLayoutEffect(() => {
@@ -1443,7 +1435,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       e.preventDefault();
       e.stopPropagation();
     };
-    const scrollers = [main.current, daySlot, document.getElementById('side-pane')];
+    const scrollers = [main.current, daySlot, document.getElementById('side-pane'), document.getElementById('factory-pane')];
     for (const scroller of scrollers) scroller?.addEventListener('keydown', show, true);
     return () => {
       for (const scroller of scrollers) scroller?.removeEventListener('keydown', show, true);
@@ -1759,6 +1751,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-gone={pages.gone || undefined}
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
+      data-sheet={(space === 'factory' && alone) || undefined}
       data-day={sheet || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -1909,35 +1902,38 @@ export const Workspace = memo(function Workspace(props: Props) {
               return asked ? reach(asked) : undefined;
             }}
             work={(thread) => (thread && threadLink(thread)?.open) || undefined}
+            order={inHand.on?.order}
+            held={inHand.tabs.flatMap(({ order }) => order ?? [])}
             aim={led}
-            open={(id) => openOrder({ id })}
+            open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
               begin(id, name);
-              if (left) return;
-              if (shown.current !== 'factory') return setLed({ id });
-              acts.current.openOrder({ id }, name);
-              if (elsewhere()) move.current = false;
+              if (!left) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
-            looked={readStep}
             arrived={(page) => {
               if (!move.current && !elsewhere()) toOrder(page);
             }}
             creates={setCreates}
             loses={lose}
-            missing={inHand.on && (
-              <Missing
-                scope={props}
-                thread={inHand.on.thread}
-                read={() => {
-                  factory.act();
-                  return retry();
-                }}
-                drop={() => closeTab(inHand.on!.id)}
-                search={search}
-              />
-            )}
+            missing={inHand.on && {
+              name: inHand.on.name,
+              page: (
+                <Missing
+                  scope={props}
+                  thread={inHand.on.thread}
+                  read={() => {
+                    factory.act();
+                    return retry();
+                  }}
+                  drop={() => closeTab(inHand.on!.id)}
+                  search={search}
+                />
+              ),
+            }}
             talk={discussion}
+            alone={setAlone}
+            onSent={moved.act}
           />
         </Tab>,
         factorySlot,
@@ -1986,7 +1982,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               given={given}
               onRead={learn}
               since={following || moved.here ? undefined : recap.summary}
-              spoken={moved.spoken && (sheet && !sided ? { ...moved.spoken, drew: () => {} } : moved.spoken)}
+              spoken={moved.spoken && ((sheet ? sided : flanked || space !== 'factory') ? moved.spoken : { ...moved.spoken, drew: () => {} })}
               reach={reachTold}
               onSent={() => {
                 moved.act();

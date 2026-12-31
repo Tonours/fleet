@@ -90,7 +90,7 @@ test('while the orders are not read, the agent of one does not give it its name'
 });
 
 test('a work has a page in every view that tells it, the one that was left there first', () => {
-  const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order', step: 'building' } });
+  const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order' } });
   assert.equal(spaceOf(one.page), 'factory');
   assert.equal(pageIn(one, 'factory'), one.page);
   assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
@@ -110,13 +110,13 @@ test('its page is the one of the pull request that its work has now', () => {
 
 test('what is kept on this device finds the work again, and has nothing of its session', () => {
   const { tabs } = hand(
-    { order: 'o1', thread: 't1', at: 2, page: { to: 'order', step: 'building' }, session: 's', epoch: 'e', privateRoot: '/x' },
+    { order: 'o1', thread: 't1', at: 2, page: { to: 'order' }, session: 's', epoch: 'e', privateRoot: '/x' },
     { pr: 'p', page: { to: 'pull', space: 'reviews' } },
   );
   const text = writeTabs(tabs);
   assert.doesNotMatch(text, /session|epoch|privateRoot/);
   assert.deepEqual(readTabs(text), [
-    { id: 'order:o1', order: 'o1', thread: 't1', name: 'Exporter en CSV', at: 2, page: { to: 'order', step: 'building' } },
+    { id: 'order:o1', order: 'o1', thread: 't1', name: 'Exporter en CSV', at: 2, page: { to: 'order' } },
     { id: 'pr:p', pr: 'p', name: 'Exporter en CSV', page: { to: 'pull', space: 'reviews' } },
   ]);
   assert.equal(writeTabs([]), null);
@@ -130,6 +130,8 @@ test('a record that this app cannot read opens nothing, and takes no other one a
     assert.deepEqual(readTabs(JSON.stringify([{ id: 'a', name: 'A', ...refs, page }])), []);
   const good = { id: 'a', name: 'A', thread: 't', page: { to: 'agent' } };
   assert.deepEqual(readTabs(JSON.stringify([{ id: 1 }, good, { ...good, name: 'B' }, { ...good, id: 'b', order: 4, at: 'x' }])), [good, { ...good, id: 'b' }]);
+  const order = { id: 'a', name: 'A', order: 'o', page: { to: 'order' } };
+  assert.deepEqual(readTabs(JSON.stringify([{ ...order, page: { to: 'order', step: 'building' } }])), [order], 'the step that an older window kept');
 });
 
 test('a tab whose work has no such page opens nothing', () => {

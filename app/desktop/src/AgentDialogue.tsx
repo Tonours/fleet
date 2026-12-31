@@ -35,7 +35,7 @@ function saved(key: string) {
 const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
 
 /** Where the owner writes to this agent, if this host lets them. */
-export const targetOf = ({ board }: Scope, ref?: AgentExactRef | null): AgentTarget | null =>
+export const targetOf = ({ board }: Scope, ref?: Pick<AgentExactRef, 'memberId' | 'generation' | 'privateRoot'> | null): AgentTarget | null =>
   ref?.privateRoot && board.desktop.agentDialogue
     ? { thread: ref.memberId, generation: ref.generation, root: ref.privateRoot }
     : null;

@@ -1,4 +1,4 @@
-//! Thread starts sent to another machine (migration 105): `dispatches` on the
+//! Thread starts sent to another machine (migrations 105 and 107): `dispatches` on the
 //! hub that sends them, `dispatch_receipts` on the machine that runs them.
 use super::*;
 
@@ -23,6 +23,10 @@ pub struct NewDispatch {
     pub machine: String,
     pub ssh: String,
     pub fleet: String,
+    /// `owner/name`, lowercased.
+    pub repo: String,
+    /// The branch the start names. Without one, the machine makes it.
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +163,19 @@ pub(super) fn slug_free_on(conn: &Connection, project: &str, slug: &str) -> Res<
     Ok(())
 }
 
+/// The open dispatch whose thread has `branch`, as its id and `project/slug`. A
+/// repository unknown on either side counts as the same one.
+fn branch_on(conn: &Connection, repo: Option<&str>, branch: &str) -> Res<Option<(String, String)>> {
+    query_one(
+        conn,
+        "SELECT id, project || '/' || slug AS holder FROM dispatches
+         WHERE state IN ('sent','started') AND branch = ?1 AND (?2 IS NULL OR repo IS NULL OR repo = ?2)
+         ORDER BY created_at, rowid LIMIT 1",
+        params![branch, repo],
+        |row| Ok((row.get("id")?, row.get("holder")?)),
+    )
+}
+
 /// Refuses a slug that a thread of this machine holds. An ordinary start asks
 /// before it records; one between two machines asks again in its transaction.
 pub(super) fn no_thread_on(conn: &Connection, project: &str, slug: &str) -> Res<()> {
@@ -188,18 +205,26 @@ pub(super) fn replace_failed_on(conn: &Connection, project: &str, slug: &str) ->
 
 impl Storage {
     /// Records a start before it is sent. A thread or a dispatch that holds
-    /// the slug refuses it.
+    /// the slug refuses it, and so does a dispatch that holds the branch. The
+    /// caller asks about the branches of this machine.
     pub fn record_dispatch(&self, new: &NewDispatch) -> Result<(), StorageError> {
         self.with("record dispatch", |conn| {
             transaction(conn, true, || {
                 no_thread_on(conn, &new.project, &new.slug)?;
                 slug_free_on(conn, &new.project, &new.slug)?;
+                if let Some(branch) = &new.branch
+                    && let Some((_, holder)) = branch_on(conn, Some(&new.repo), branch)?
+                {
+                    return Err(Failure::Refused(format!(
+                        "branch {branch} is held by thread {holder} on another machine"
+                    )));
+                }
                 replace_failed_on(conn, &new.project, &new.slug)?;
                 let at = now();
                 execute(
                     conn,
-                    "INSERT INTO dispatches (id, project, slug, kind, machine, ssh, fleet, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    params![new.id, new.project, new.slug, new.kind, new.machine, new.ssh, new.fleet, at, at],
+                    "INSERT INTO dispatches (id, project, slug, kind, machine, ssh, fleet, repo, branch, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    params![new.id, new.project, new.slug, new.kind, new.machine, new.ssh, new.fleet, new.repo, new.branch, at, at],
                 )?;
                 Ok(())
             })
@@ -223,6 +248,42 @@ impl Storage {
                  WHERE id = ?5 AND (state = 'sent' OR (state = 'started' AND thread = ?1))",
                 params![thread, state, error, at, id],
             )? == 1)
+        })
+    }
+
+    /// The branch that the thread of an open dispatch works on now.
+    pub fn follow_dispatch_branch(&self, id: &str, branch: &str) -> Result<(), StorageError> {
+        self.with("record dispatched branch", |conn| {
+            execute(
+                conn,
+                "UPDATE dispatches SET branch = ?1 WHERE id = ?2 AND state = 'started' AND branch IS NOT ?1",
+                params![branch, id],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The open dispatch whose thread holds `branch` of `repo` (`owner/name`,
+    /// lowercased), as its id and `project/slug`. Without a repo, of any one.
+    pub fn dispatch_on_branch(
+        &self,
+        repo: Option<&str>,
+        branch: &str,
+    ) -> Result<Option<(String, String)>, StorageError> {
+        self.with("read dispatched branch", |conn| {
+            branch_on(conn, repo, branch)
+        })
+    }
+
+    /// Whether another machine has had a thread on `branch`, over or not: its
+    /// commits may be on origin and not here.
+    pub fn branch_was_sent(&self, repo: Option<&str>, branch: &str) -> Result<bool, StorageError> {
+        self.with("read sent branch", |conn| {
+            exists(
+                conn,
+                "SELECT 1 FROM dispatches WHERE read_at IS NOT NULL AND branch = ?1 AND (?2 IS NULL OR repo IS NULL OR repo = ?2)",
+                params![branch, repo],
+            )
         })
     }
 

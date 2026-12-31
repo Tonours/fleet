@@ -289,6 +289,8 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
                 machine: "mini".into(),
                 ssh: "mini".into(),
                 fleet: "f1".into(),
+                repo: "acme/web".into(),
+                branch: None,
             })
             .unwrap();
     };

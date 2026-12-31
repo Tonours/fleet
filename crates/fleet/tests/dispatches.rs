@@ -40,6 +40,8 @@ fn dispatch(id: &str, slug: &str) -> NewDispatch {
         machine: "mini".to_string(),
         ssh: "mini".to_string(),
         fleet: "f1".to_string(),
+        repo: "acme/web".into(),
+        branch: None,
     }
 }
 
@@ -248,6 +250,68 @@ fn keeps_a_freed_review_resolved_while_a_thread_on_another_machine_has_its_name(
         .postpone_slack_review_retry("t1", "2030-01-01T00:00:00.000Z")
         .unwrap();
     assert_eq!(state(), ThreadState::Failed);
+}
+
+// it: holds the branch of a thread on another machine, in its repository, until that thread is over
+#[test]
+fn holds_the_branch_of_a_thread_on_another_machine_in_its_repository_until_it_is_over() {
+    let dir = temp_dir();
+    let path = dir.path().join("fleet.sqlite");
+    let storage = open(&path);
+    let on = |id: &str, repo: &str, branch: Option<&str>| NewDispatch {
+        repo: repo.to_string(),
+        branch: branch.map(str::to_string),
+        ..dispatch(id, id)
+    };
+    let holder = |repo: Option<&str>, branch: &str| {
+        let held = storage.dispatch_on_branch(repo, branch).unwrap();
+        held.map(|(id, _)| id)
+    };
+    let web = Some("acme/web");
+    storage
+        .record_dispatch(&on("d1", "acme/web", Some("feat/x")))
+        .unwrap();
+    let twice = storage.record_dispatch(&on("d2", "acme/web", Some("feat/x")));
+    assert_eq!(
+        twice.unwrap_err().message(),
+        "branch feat/x is held by thread p1/d1 on another machine"
+    );
+    storage
+        .record_dispatch(&on("d3", "acme/api", Some("feat/x")))
+        .unwrap();
+    assert_eq!(holder(web, "feat/x").as_deref(), Some("d1"));
+    assert_eq!(holder(Some("acme/api"), "feat/x").as_deref(), Some("d3"));
+    assert_eq!(holder(Some("acme/other"), "feat/x"), None);
+    assert_eq!(holder(None, "feat/x").as_deref(), Some("d1"));
+    assert!(!storage.branch_was_sent(web, "feat/x").unwrap());
+
+    storage.fail_dispatch("d1", "gone").unwrap();
+    assert_eq!(holder(web, "feat/x"), None);
+    storage
+        .record_dispatch(&on("d4", "acme/web", None))
+        .unwrap();
+    storage.follow_dispatch_branch("d4", "fleet/t1-d4").unwrap();
+    assert_eq!(holder(web, "fleet/t1-d4"), None, "no thread yet");
+    storage
+        .dispatch_started("d4", "t1", ThreadState::Working, None)
+        .unwrap();
+    storage.follow_dispatch_branch("d4", "fleet/t1-d4").unwrap();
+    assert_eq!(holder(web, "fleet/t1-d4").as_deref(), Some("d4"));
+    assert!(storage.close_dispatch("d4").unwrap());
+    assert_eq!(holder(web, "fleet/t1-d4"), None);
+    assert!(storage.branch_was_sent(web, "fleet/t1-d4").unwrap());
+    assert!(
+        !storage
+            .branch_was_sent(Some("acme/api"), "fleet/t1-d4")
+            .unwrap()
+    );
+
+    raw(&path, "UPDATE dispatches SET repo = NULL WHERE id = 'd3'");
+    assert_eq!(
+        holder(web, "feat/x").as_deref(),
+        Some("d3"),
+        "sent before its repository was kept"
+    );
 }
 
 // it: starts one thread for a dispatch, none once settled, and writes both rows or neither

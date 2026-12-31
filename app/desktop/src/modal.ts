@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 
 const layers = '[role=dialog][data-open], [role=alertdialog][data-open]';
 const shielded = new WeakSet<Event>();
@@ -26,13 +26,34 @@ for (const type of ['keydown', 'click', 'wheel', 'touchmove'])
 /** A modal is open right now. */
 export const modalOpen = () => !!document.querySelector(layers);
 
-/** For what ends by itself: a modal opened since keeps the keyboard, or what is written in it would go behind. */
-export function giveFocus(el: HTMLElement | null) {
-  if (!modalOpen()) el?.focus({ preventScroll: true });
-}
-
 /** The event belongs to an open modal: the page behind it must not react. */
 export const behindModal = (e: Event) => shielded.has(e);
+
+const highest = () => [...document.querySelectorAll<HTMLElement>(layers)].at(-1);
+
+/** What ends by itself asks for the keyboard: a reply that stops, a file that was read. An open modal keeps it. */
+window.addEventListener('focusin', ({ target, relatedTarget: had }) => {
+  const modal = highest();
+  if (!modal || !(target instanceof HTMLElement) || !document.getElementById('app')?.contains(target)) return;
+  if (had instanceof HTMLElement && modal.contains(had)) had.focus({ preventScroll: true });
+  else target.blur();
+});
+
+/**
+ * Goes in a modal: as it opens, the keyboard leaves what is behind, for `first` if there is one. The library gives it
+ * a frame later. In a busy window, what was written until then went to the message behind, and Enter sent it.
+ */
+export function Keyboard({ first }: { first?: RefObject<HTMLElement | null> }) {
+  useLayoutEffect(() => {
+    /** The library notes in this same update what had it, to give it back. */
+    queueMicrotask(() => {
+      const had = document.activeElement;
+      if (first?.current) first.current.focus();
+      else if (had instanceof HTMLElement && highest()?.contains(had) === false) had.blur();
+    });
+  }, []);
+  return null;
+}
 
 const visible = '[data-part=workspace] > section:not([hidden]) ';
 

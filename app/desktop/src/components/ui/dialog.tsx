@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { cn } from '#lib/utils';
 import { useBack } from '../../back';
 import { fades } from '../../fades';
-import { useReturnFocus } from '../../modal';
+import { Keyboard, useReturnFocus } from '../../modal';
 import { Button } from './button';
 
 // A large text leaves little width: the margins stop growing with it.
@@ -68,10 +68,6 @@ export function Dialog({
     measure();
     return () => observer.disconnect();
   }, [popup, hasHeader, hasFooter]);
-  /** The library does it a frame later. In a busy window, what is written until then would go to the field behind. */
-  useLayoutEffect(() => {
-    if (popup) focus?.current?.focus();
-  }, [popup]);
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
@@ -89,6 +85,7 @@ export function Dialog({
             className,
           )}
         >
+          <Keyboard first={focus} />
           {header != null && (
             <div className={cn('flex shrink-0 flex-wrap items-start justify-between gap-x-3 border-b border-border py-3', inset)}>
               <div className="min-w-0 flex-[1_1_9rem] py-1">{header}</div>

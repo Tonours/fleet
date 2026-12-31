@@ -392,6 +392,21 @@ test('What is written before the search is drawn goes to it, and sends no messag
   expect(rig.chat.turns).toHaveLength(sent);
 });
 
+test('Enter pressed before a dialog chosen in the search is drawn sends nothing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, adjust, true, true);
+  const message = page.getByPlaceholder('Écrire au Chief…');
+  await message.fill('Un début');
+  const sent = rig.chat.turns.length;
+  await find(page, 'diagnostic');
+  await page.evaluate(() => void (window.requestAnimationFrame = () => 0));
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(message).toHaveValue('Un début');
+  expect(rig.chat.turns).toHaveLength(sent);
+});
+
 test('The alerts that a busy window is late to show leave the keyboard to a search opened since', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
   await page.evaluate(() => {

@@ -291,6 +291,16 @@ for (const size of ['two', 'three'] as const)
 
 const long = (what: string) => Array.from({ length: 60 }, (_, i) => `${what} ${i + 1}.`).join('\n\n');
 
+test('A window made narrower leaves the keyboard to the search that is open over its page', { tag: '@flow' }, async ({ page }) => {
+  await day(page, morning());
+  await opens(page, 'Filtres de recherche');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('searchbox')).toBeFocused();
+  await resize(page, 'one');
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('searchbox')).toBeFocused();
+});
+
 test('A page that shows again has the last text on top, unless the owner was reading further down', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });
   const top = beside(page).locator('[data-target=top]');

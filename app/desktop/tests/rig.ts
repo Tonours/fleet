@@ -48,10 +48,12 @@ export async function pressTool(page: Page, name: string | RegExp) {
 export const choose = async (page: Page, name: string) =>
   (await menu(page)).getByRole('menuitem', { name }).click();
 
-/** The page of a machine, from the menu. */
+/** The page of a machine, from the menu. The menu closes before it acts, and keeps the keys until then. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  return page.getByRole('region', { name, exact: true });
+  const opened = page.getByRole('region', { name, exact: true });
+  await opened.waitFor();
+  return opened;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */

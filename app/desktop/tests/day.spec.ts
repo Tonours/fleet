@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import type { FullOrder, OrderPhase } from '../src/factory';
-import { beside, cause, day, every, guests, name, now, place, portal, put, rule, search, subjects, type Subject } from './beside';
+import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, goBack, large, pocket, small, unfit } from './phone';
 import { about, faint, headline, poll, raw, request, seedMessages, shapes, stopped, tinted, unmarked } from './rig';
@@ -540,11 +540,45 @@ test('Without orders too, how long a work waits is told by the clock of Fleet', 
   await expect(work(page, 'Droits des invites')).toContainText('depuis 35 min');
 });
 
+test('Once Fleet takes no orders any more, its clock still tells how long a work waits', { tag: '@flow' }, async ({ page }) => {
+  const { adjust, ...setup } = morning();
+  let ahead = 0;
+  const { options } = await start(page, all(), { ...setup, adjust: (board) => (adjust(board), void (board.at = new Date(now + ahead * minute).toISOString())) });
+  await expect(work(page, 'Droits des invites')).toContainText('depuis 25 min');
+  options.refuse = true;
+  await poll(page);
+  await expect(space(page, /^Usine/)).toHaveCount(0);
+  ahead = 10;
+  await poll(page);
+  await expect(work(page, 'Droits des invites')).toContainText('depuis 35 min');
+});
+
 test('A Fleet that takes no orders lacks none of them', { tag: '@flow' }, async ({ page }) => {
   await start(page, [], { ...morning(), prepare: ({ factory }) => void (factory.enabled = false) });
   await expect(title(page)).toHaveText('Six travaux t’attendent, dont trois questions');
   await expect(space(page, /^Usine/)).toHaveCount(0);
   await expect(pane(page).locator('[data-part=top]')).not.toContainText(/Connexion|ordres/);
+});
+
+test('An enlarged picture gives the focus back in sight, when a line came over the day meanwhile', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 560 });
+  const { adjust, ...setup } = morning();
+  let paused = false;
+  await start(page, all(), {
+    ...setup,
+    asks: [{ ...place, renders: await renders(page) }],
+    adjust: (board) => (adjust(board), void (board.paused = paused)),
+  });
+  const picture = lead(page).getByRole('button', { name: 'Agrandir · À gauche de la liste' });
+  await picture.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+  await picture.click();
+  await expect(page.getByRole('dialog', { name: 'À gauche de la liste' })).toBeVisible();
+  paused = true;
+  await poll(page);
+  await expect(page.locator('[data-part=strip]')).toContainText('Fleet est en pause');
+  await page.keyboard.press('Escape');
+  await expect(picture).toBeFocused();
+  await expect(picture).toBeInViewport({ ratio: 1 });
 });
 
 test('A question that stands open in the day takes nothing from the conversation', { tag: '@flow' }, async ({ page }) => {
@@ -710,7 +744,7 @@ test('A question that comes and leaves under a hand is not told lost: its owner 
   await poll(page);
   await expect(title(page)).toHaveText('Six travaux t’attendent');
   await title(page).hover();
-  await expect(pane(page)).not.toHaveAttribute('data-held');
+  await expect(pane(page)).not.toHaveAttribute('data-hand');
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
 });
 
@@ -744,6 +778,21 @@ test('While the list holds a question back, the digits lead to the spaces', { ta
   await expect(request(page).getByRole('radio', { checked: true })).toHaveCount(0);
 });
 
+test('A hand on the list shows no digit of the answers, and stays there when a press slides off its row', { tag: '@flow' }, async ({ page }) => {
+  await start(page, all());
+  const digit = lead(page).locator('[data-part=choice-key]').first();
+  await expect(digit).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(digit).toBeHidden();
+  await work(page, 'Importer les contacts').hover();
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  await expect(digit).toBeHidden();
+  await page.mouse.down();
+  await work(page, 'Navigation au clavier').hover();
+  await page.mouse.up();
+  await expect(pane(page)).toHaveAttribute('data-hand');
+});
+
 test('A question that takes the top once the hand has left is told lost, if it leaves before its answer', { tag: '@flow' }, async ({ page }) => {
   const { asks } = await start(page, all(), { ...morning(), asks: [] });
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
@@ -772,7 +821,7 @@ test('A question that its owner opens from the search takes the top at once, eve
   await expect(page.getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
-  await expect(pane(page)).toHaveAttribute('data-held');
+  await expect(pane(page)).toHaveAttribute('data-hand');
   await expect.poll(() => names(group(page, 'Répondre'))).toEqual(['Reparer la ci', 'Filtres de recherche']);
 });
 
@@ -791,7 +840,7 @@ test('A question that came under a hand is no longer counted once its owner open
   await expect(page.getByRole('option')).toHaveCount(1);
   await page.keyboard.press('Enter');
   await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
-  await expect(pane(page)).toHaveAttribute('data-held');
+  await expect(pane(page)).toHaveAttribute('data-hand');
   await expect(more(page)).toHaveCount(0);
 });
 
@@ -900,7 +949,7 @@ test('The rows that a hand unfolds keep their height under it', { tag: '@flow' }
   await work(page, 'Travail 5').focus();
   await page.keyboard.press('Tab');
   await expect(group(page, 'Fusionner').getByRole('button', { name: '2 autres' })).toBeFocused();
-  await expect(pane(page)).toHaveAttribute('data-held');
+  await expect(pane(page)).toHaveAttribute('data-hand');
   await page.keyboard.press('Enter');
   await expect(work(page, 'Travail 6')).toBeFocused();
   await drawn(page);
@@ -1164,7 +1213,11 @@ test.describe('on a phone', () => {
       await start(page, all(), { ...morning(), prepare: (chat) => seedMessages(chat, 12) });
       await go(page, false);
       const read = page.locator('main article').nth(5);
-      await read.evaluate((el) => el.scrollIntoView());
+      // The app keeps the place that the browser has told it.
+      await read.evaluate(async (el) => {
+        el.scrollIntoView();
+        await new Promise((told) => el.closest('main')!.addEventListener('scroll', told, { once: true }));
+      });
       const top = () => read.evaluate((el) => Math.round(el.getBoundingClientRect().top));
       const stands = await top();
       await go(page, true);
@@ -1279,6 +1332,25 @@ test.describe('on a phone', () => {
     await expect(chosen(page)).toHaveText(/Importer les contacts/);
   });
 
+  test('The list is held until the last finger has left it', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await page.clock.install({ time: now });
+    await start(page, all());
+    const row = work(page, 'Importer les contacts');
+    await row.scrollIntoViewIfNeeded();
+    const { x, y } = (await row.boundingBox())!;
+    const hand = await page.context().newCDPSession(page);
+    const fingers = (type: 'touchStart' | 'touchEnd', ...ids: number[]) =>
+      hand.send('Input.dispatchTouchEvent', { type, touchPoints: ids.map((id) => ({ x: x + 40 + 100 * id, y: y + 10, id })) });
+    await fingers('touchStart', 0, 1);
+    await fingers('touchEnd', 0);
+    await page.clock.runFor(2_000);
+    await expect(pane(page)).toHaveAttribute('data-hand');
+    await fingers('touchEnd');
+    await page.clock.runFor(2_000);
+    await expect(pane(page)).not.toHaveAttribute('data-hand');
+  });
+
   test('What waited for Fleet and starts again under a finger says so, and moves nothing', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const held = (...ids: string[]) => [session(), contacts(), ...[theme(), starting(), invoices()].map((one) => (ids.includes(one.id) ? { ...one, ...halts() } : one))];
@@ -1383,6 +1455,24 @@ test.describe('on a phone', () => {
     await expect(name(page)).toBeVisible();
     await arrives();
     await expect(name(page)).toBeVisible();
+  });
+
+  test('A message that arrives late leaves its owner on a page where nothing has the focus any more', { tag: '@flow' }, async ({ page }) => {
+    const arrives = await sends(page, /^Aujourd’hui/);
+    await space(page, /^Mes PR/).tap();
+    await expect(space(page, /^Mes PR/)).toHaveAttribute('aria-current', 'page');
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await arrives();
+    await expect(space(page, /^Mes PR/)).toHaveAttribute('aria-current', 'page');
+  });
+
+  test('A message that arrives late leaves its owner on the question that they have opened since', { tag: '@flow' }, async ({ page }) => {
+    const arrives = await sends(page, /^Aujourd’hui/);
+    await work(page, 'Droits des invites').tap();
+    await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
+    await arrives();
+    await expect(space(page, /^Aujourd’hui/)).toHaveAttribute('aria-current', 'page');
+    await expect(title(page)).toBeFocused();
   });
 
   test('A draft that this phone refuses to keep is told beside the field', { tag: '@flow' }, async ({ page }) => {

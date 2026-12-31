@@ -27,11 +27,11 @@ export function useOrders(scope: Scope, connection: string | null) {
   /** Counts what the owner did here, which is read at once. */
   const [acted, setActed] = useState(0);
   const [busy, setBusy] = useState(false);
-  /** The hour of the daemon, against the one of this window. Without a page of orders, the last reading tells it. */
+  /** The hour of the daemon, against the one of this window. Without orders, the last reading tells it. */
   const [skew, setSkew] = useState(0);
   const { at } = scope.board;
   useEffect(() => {
-    if (!page) setSkew(Date.parse(at) - Date.now());
+    if (!page || !connection) setSkew(Date.parse(at) - Date.now());
   }, [at]);
 
   useEffect(() => onReturn(() => setActed((n) => n + 1)), []);

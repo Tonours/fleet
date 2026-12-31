@@ -239,7 +239,7 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 - **An outage goes first.** When Fleet's own command no longer runs, it stands open in the place of the first work and counts for one, however many orders it holds. A request that already stands open keeps its place, and a line under the bar tells the outage, until you come back to the day.
 - **What the reading leaves out** is said under the title, with what leads to it. The title then speaks of this reading only: **Rien ne t’attend dans ce relevé**.
 - **From seven rows** in a group, or ten that go on alone, five or eight of them show and the others are behind their number.
-- **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes.
+- **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes, unless you turn to something else before it arrives.
 - **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
 

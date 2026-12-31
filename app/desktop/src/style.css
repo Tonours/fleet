@@ -751,7 +751,7 @@
     > [data-part=says] { grid-column: 2 }
   }
   /* Under a hand each text keeps the lines that it had. */
-  [data-part=day][data-held] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  [data-part=day][data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }

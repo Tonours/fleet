@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  type TouchEvent,
 } from 'react';
 import { flushSync } from 'react-dom';
 import { Go } from '#components/request';
@@ -92,6 +93,9 @@ function useHand(anew: unknown) {
     clearTimeout(later.current);
     later.current = setTimeout(hold, after, false);
   };
+  /** Another finger can still be there. */
+  const lifts = ({ touches, currentTarget }: TouchEvent) =>
+    !Array.from(touches).some(({ target }) => currentTarget.contains(target as Node)) && leaves('finger', 1200);
   useLayoutEffect(release, [anew]);
   useEffect(() => () => clearTimeout(later.current), []);
   return {
@@ -101,8 +105,8 @@ function useHand(anew: unknown) {
       onPointerMove: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && comes('mouse'),
       onPointerLeave: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && leaves('mouse', 350),
       onTouchStart: () => comes('finger'),
-      onTouchEnd: () => leaves('finger', 1200),
-      onTouchCancel: () => leaves('finger', 1200),
+      onTouchEnd: lifts,
+      onTouchCancel: lifts,
       onFocus: ({ target }: FocusEvent) => target.matches(':focus-visible') && comes('keys'),
       onBlur: ({ currentTarget, relatedTarget }: FocusEvent) => !currentTarget.contains(relatedTarget) && leaves('keys', 350),
     },
@@ -341,7 +345,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
       ref={page}
       aria-label="Aujourd’hui"
       data-part="day"
-      data-held={hand.on || undefined}
+      data-hand={hand.on || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       onFocus={({ target }) => void (focused.current = target)}
       onKeyDown={(e: KeyboardEvent) => {

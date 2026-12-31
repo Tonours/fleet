@@ -66,6 +66,9 @@ pub struct Judgement {
     pub hold: Option<String>,
     /// The axes whose objections they arbitrate, while that is what stops it.
     pub contested: Vec<&'static str>,
+    /// The axes currently in `Turn::Stuck`, whose review cap or failure count
+    /// an explicit owner retry resets.
+    pub stuck: Vec<&'static str>,
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
@@ -127,11 +130,23 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
         (CheckState::Failed, "failed"),
         (CheckState::Skipped, "was skipped, which is no pass"),
         (CheckState::Unread, "is among too many checks to read"),
-        (CheckState::Missing, "has not run on this commit"),
         (CheckState::Running, "runs"),
+        (CheckState::Missing, "has not run on this commit"),
     ] {
         let names = named(state);
         if !names.is_empty() {
+            if state == CheckState::Missing
+                && (pull.waits_optional
+                    || pull
+                        .optional
+                        .as_ref()
+                        .is_some_and(|optional| optional.running))
+            {
+                return (
+                    Standing::Waiting,
+                    Some(format!("{} waits for earlier checks", names.join(", "))),
+                );
+            }
             let standing = if state == CheckState::Running {
                 Standing::Waiting
             } else {
@@ -395,16 +410,23 @@ pub fn judge(
         && given(PLAN)
         && given(CHECKS)
         && pull.is_some_and(|pull| pull.state == "OPEN");
-    let stuck = |pull: &Pull| {
-        let axes = asked.iter();
-        let axes = axes.filter_map(|asked| Some((axis_of(&asked.name)?, asked.each)));
-        let mut turns = axes.map(|(axis, each)| turn(axis, each, facts, pull));
-        turns.find_map(|turn| match turn {
-            Turn::Stuck(why) => Some(format!("{why}. Mend it, then `fleet order retry <id>`")),
-            _ => None,
+    let stuck_turns: Vec<(&'static str, String)> = pull
+        .map(|pull| {
+            asked
+                .iter()
+                .filter_map(|asked| Some((axis_of(&asked.name)?, asked.each)))
+                .filter_map(|(axis, each)| match turn(axis, each, facts, pull) {
+                    Turn::Stuck(why) => Some((
+                        axis.as_str(),
+                        format!("{why}. Mend it, then `fleet order retry <id>`"),
+                    )),
+                    _ => None,
+                })
+                .collect()
         })
-    };
-    let other = outside.or_else(|| pull.and_then(stuck));
+        .unwrap_or_default();
+    let stuck: Vec<&'static str> = stuck_turns.iter().map(|(axis, _)| *axis).collect();
+    let other = outside.or_else(|| stuck_turns.into_iter().next().map(|(_, why)| why));
     let contested = if other.is_none() && suspended.is_none() {
         contested(&evidence)
     } else {
@@ -433,6 +455,7 @@ pub fn judge(
         phase,
         hold: hold.filter(|_| suspended.is_none()),
         contested,
+        stuck,
         suspended,
         evidence,
         reviewable,

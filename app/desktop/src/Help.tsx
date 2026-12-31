@@ -26,6 +26,7 @@ const groupsOf = (all: Space[]): Group[] => [
         [
           'Usine',
           [
+            [['N'], 'Nouveau travail, depuis toute page'],
             [['↑', '↓'], 'Ordre précédent, suivant'],
             [['←', '→'], 'Étape précédente, suivante'],
             [['Échap'], 'Revenir à l’ordre, puis à Aujourd’hui'],

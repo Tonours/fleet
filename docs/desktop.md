@@ -153,6 +153,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `2` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and the two next ones answer to `2` and `3` |
 | `3` or `P` | Anywhere | Go to **Mes PR** |
 | `4` or `R` | Anywhere | Go to **Reviews** |
+| `N` | Anywhere | Open **Nouveau travail**, once a project takes orders |
 | `J`, `K` | **Aujourd’hui** | Next, previous work |
 | Up, Down, `J`, `K` | **Usine** | Next, previous order. From the steps, Up returns to the orders and Down goes to what the step shows |
 | Left, Right | **Usine** | From an order, Right goes to its steps. On the steps, previous, next one |
@@ -407,7 +408,9 @@ The orders are read from any space. A daemon that can tell of a change does it a
 When the daemon lets you act:
 
 - The Chief can write an order for you ([ADR 0060](adr/0060-the-chief-writes-an-order-and-the-owner-starts-it.md)). It shows whole in its reply, with the reserved names it writes as a path, and nothing starts before **Lancer**. Then **Voir l’ordre** leads to it.
-- **Nouvel ordre** starts one from a request. It lists the files and folders that no order of the project may change, then says which of them the request names ([how a name counts](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon)). You can start it all the same. The name of the order comes from the first words of the request, and you can change it. What you typed stays after a refusal, when you go elsewhere and when the window closes. The same request sent twice is one order.
+- **Nouveau travail** starts one from a sentence, with `N` from any page. Name the project there, as a word of its own: the page says that it read it, and starts the work in it. When the sentence names none, or more than one, the page asks you and starts nothing. The project that you take in the list wins over the sentence.
+- That page lists the files and folders that no order of the project may change, then says which of them the request names ([how a name counts](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon)). You can start it all the same. The name of the work comes from the first words of the request, and you can change it. What you typed stays after a refusal, when you go elsewhere and when the window closes. You can leave the page while the work starts: once back there, you read what came of it.
+- The words of an order that goes on lead to it, and start nothing. An order that is only close to what you write is named beside the button, and you can start yours all the same.
 - Under the request, **Résultat attendu** and **À ne pas changer** take one sentence each, if you want. The agent reads them with the request, and they cannot change once it started. An older daemon takes none: the two fields are not there.
 - **Suspendre…** asks why, then [Fleet starts nothing more for the order](cli.md#fleet-order-suspend-and-fleet-order-resume). Its line says **Suspendu** and it no longer waits for you. **Reprendre** takes it up where it is.
 - **Relancer** shows on an order that stopped for a cause you can mend. On an order to arbitrate, **Faire vérifier** starts one more review of the present version, by another model than its agent's. **Abandonner…** asks why, then leaves the agent, the branch and the PR as they are. What you wrote there, or under **Suspendre…**, stays until it is done.

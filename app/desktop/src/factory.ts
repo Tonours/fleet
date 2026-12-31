@@ -642,7 +642,7 @@ export function draftOf(raw: string, text: string): OrderDraft | undefined {
 }
 
 /** The first line of a request names its order, as in the daemon. */
-const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
+export const titleOf = (task: string) => [...(task.split('\n').map((line) => line.trim()).find(Boolean) ?? '').replace(/^[# ]+/, '')].slice(0, 200).join('');
 
 /** Whether a draft became this order. One that was given up can be started again. */
 export const sameAs = ({ project, repo, slug, asked, title, phase }: OrderRow, draft: OrderDraft) =>

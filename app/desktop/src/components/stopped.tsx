@@ -1,12 +1,24 @@
 import { CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { host } from '../phone';
+import { CopyButton } from './copy-button';
 import { Button } from './ui/button';
 
 export interface Stop {
   cause: string;
   /** Only when reading again can help. */
   retry?: () => unknown;
+  /** What the owner can run where Fleet is, and what for. The day says it. */
+  run?: { to: string; command: string };
 }
+
+/** The command that this window cannot run. The computer has it to paste: a phone only shows it. */
+export const Run = ({ to, command, on }: NonNullable<Stop['run']> & { on: string }) => (
+  <p className="m-0 min-w-0 text-sm/5">
+    {to}, lance <code className="text-foreground select-all">{command}</code> sur {on}.
+    {!host && <CopyButton compact value={command} label={`Copier ${command}`} />}
+  </p>
+);
 
 /** What stops Fleet, above the field or over a list: the cause, what is kept, and the way out. */
 export function Stopped({

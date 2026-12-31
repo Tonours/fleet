@@ -322,10 +322,12 @@ export default function App({ forgotten }: {
     [board, error, at, pending, day],
   );
   const cause = board ? obstacle(board, target, error, at) : '';
-  const stopped = useMemo<Stop | undefined>(
-    () => (cause ? { cause, retry: error ? refresh : undefined } : undefined),
-    [cause, error, refresh],
-  );
+  const paused = !!board?.paused;
+  const stopped = useMemo<Stop | undefined>(() => {
+    if (!cause) return;
+    if (error) return { cause, retry: refresh, run: error === 'tooLarge' ? { to: 'Pour lire la suite', command: 'fleet topo' } : undefined };
+    return { cause, run: paused ? { to: 'Pour reprendre', command: 'fleet resume' } : undefined };
+  }, [cause, error, paused, refresh]);
   const late = !board
     ? ''
     : old
@@ -377,15 +379,17 @@ export default function App({ forgotten }: {
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
   const factory = !!board?.desktop && space === spaces.factory;
+  const today = !!board?.desktop && space === spaces.day;
   const beside = useMedia('(min-width: 75rem)');
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
-  const over = board?.desktop && space && !columns && !(factory && beside) && (error || board.paused) ? stopped : undefined;
+  // The day says it itself, over its title.
+  const over = board?.desktop && space && !columns && !today && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
       <header ref={followBar} className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
-        <div className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:gap-0">
+        <div id="bar" className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:justify-start phone:gap-0 phone:pl-[calc(var(--inset)-0.5rem)]">
           <div id="spaces" className="contents" />
-          {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground">Fleet</p>}
+          {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground phone:ml-2">Fleet</p>}
           <SourceMenu
             names={names}
             target={target}
@@ -440,12 +444,12 @@ export default function App({ forgotten }: {
       )}
       <Split columns={columns}>
         {/* Its height is the one of its columns: what is pinned in them counts from it, not from the window. */}
-        <div className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+        <div id="main-pane" className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
           <main
             ref={feed}
             tabIndex={0}
             aria-busy={loading}
-            aria-label={factory ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
+            aria-label={factory || today ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
             className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere [overflow-anchor:none]"
           >
             {board?.desktop ? (

@@ -5,7 +5,7 @@ Use an isolated daemon and the [verification commands](desktop.md#verify-r01-thr
 ## Stages
 
 1. Save a separate database copy, check its integrity and record the schema and head. Run the [migration and restore drill](../crates/fleet/tests/storage.rs) before changing any existing installation. Start the compatible daemon first. Leave review follow-up and coordinated silence off.
-2. Open the window in observation only. Compare **Fleet**, **Mes PR** and **Reviews** with the daemon board. Confirm the selected host, last successful read and negotiated methods. This is an operator procedure. Opening a compatible window does not enforce a read-only role.
+2. Open the window in observation only. Compare **Aujourd’hui**, **Fleet**, **Mes PR** and **Reviews** with the daemon board. Confirm the selected host, last successful read and negotiated methods. This is an operator procedure. Opening a compatible window does not enforce a read-only role.
 3. Exercise conversation and choices. On a private test repository check the proposed PR body and capture links. Only with separate permission test an actual publication, a first message and then delegated follow-up. Enabling follow-up requires a restart and fresh consent for a new request. An earlier enabled delegation can resume when re-enabled.
 4. Verify local alert delivery, the updated mod and the alternative channels. Enable coordinated silence last. Test a dated risk before depending on it. A missing source or unconfirmed notification needs attention.
 5. [Return to the previous controls](#return-to-the-previous-controls). Retain pre- and post-run records, the exact revision and any unverified conditions. Stop at a failed check.

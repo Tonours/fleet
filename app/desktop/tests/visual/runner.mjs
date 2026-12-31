@@ -145,9 +145,10 @@ export async function runComparison({
   }
 
   async function photograph(page, dir, label, key, space, scenes, isFiveSpace) {
-    const main = page.locator('main');
+    const scroller = space.scroller ?? 'main';
+    const main = page.locator(scroller);
     await settle(page);
-    const geometry = await page.evaluate(() => {
+    const geometry = await page.evaluate((scroller) => {
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
       return {
         header: rect('header'),
@@ -155,10 +156,10 @@ export async function runComparison({
         font: getComputedStyle(document.body).font,
         dark: matchMedia('(prefers-color-scheme: dark)').matches,
         overflow: document.documentElement.scrollWidth - innerWidth,
-        height: document.querySelector('main').scrollHeight,
-        viewport: document.querySelector('main').clientHeight,
+        height: document.querySelector(scroller).scrollHeight,
+        viewport: document.querySelector(scroller).clientHeight,
       };
-    });
+    }, scroller);
     const id = label + '/' + key;
     manifest.geometry[id] = geometry;
     const notes = notesFor(label);
@@ -268,10 +269,10 @@ export async function runComparison({
             },
             true,
             true,
-            { dist, now, compare: true, due: now + 45 * 60_000 },
+            { dist, now, compare: true, due: now + 45 * 60_000, today: true },
           );
           await read(page);
-          await expect(page.locator('[data-part=priority]')).toBeVisible();
+          await expect(page.locator('[data-part=priority], [data-part=lead]')).toBeVisible();
 
           const detected = detectManifest(await readNavigation(page));
           if (!buildManifest) {
@@ -313,9 +314,10 @@ export async function runComparison({
 
           for (const [i, space] of buildManifest.spaces.entries()) {
             key = prefix + '-' + space.key;
+            // The day says how many works wait after its name.
             const tab = page
               .getByRole('navigation', { name: 'Espaces' })
-              .getByRole('button', { name: space.label, exact: true });
+              .getByRole('button', { name: new RegExp('^' + space.label) });
             if (i) await tab.click();
             await expect(tab).toHaveAttribute('aria-current', 'page');
             await expect(page.getByRole('main', { name: space.main })).toBeVisible();

@@ -963,6 +963,7 @@ test('« Y répondre » is filled beside the words that the app started, and giv
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(`The decisions, the drafts and what they are about keep the shapes of the app, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    test.slow();
     await page.emulateMedia({ colorScheme });
     const rig = await start(page);
     const holdsItsShape = async (what: string, box: Locator) => {

@@ -59,6 +59,7 @@ test('AC-4 · every kind of check is counted beside the decisions', () => {
   assert.deepEqual(head({ needsYou }), {
     text: 'Huit décisions et quatre vérifications t’attendent.',
     leftOut: 'Une demande n’est pas dans ce relevé.',
+    complete: false,
   });
 });
 
@@ -106,7 +107,7 @@ test('AC-5 · a request left out of the reading is said in a sentence, even besi
   const left = (questions, trust) => ({
     needsYou: { questions: page(ask(1), questions), trust: page([], trust) },
   });
-  assert.deepEqual(head(left(0, 0)), { text: 'Une décision t’attend.', leftOut: null });
+  assert.deepEqual(head(left(0, 0)), { text: 'Une décision t’attend.', leftOut: null, complete: true });
   assert.equal(head(left(1, 0)).leftOut, 'Une demande n’est pas dans ce relevé.');
   assert.equal(head(left(2, 1)).leftOut, 'Trois demandes ne sont pas dans ce relevé.');
 });

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   ADDED_SCENES,
+  DAY_SCENES,
   MANIFESTS,
   RETIRED_SCENES,
   SIZES,
@@ -62,6 +63,7 @@ test('one level on any single channel fails the gate and unequal sizes throw', (
 test('manifests use stable roles, detect exact navigation layouts and reject unknown ones', () => {
   assert.equal(detectManifest(['Fil', 'Avec Fleet', 'Flotte', 'Mes PR', 'Reviews']), MANIFESTS['five-space']);
   assert.equal(detectManifest(['Fleet', 'Mes PR', 'Reviews']), MANIFESTS['three-space']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']), MANIFESTS['four-space']);
   assert.throws(() => detectManifest([]), /Empty navigation/);
   assert.throws(() => detectManifest(['Fleet', 'Mes PR']), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest(['Mes PR', 'Fleet', 'Reviews']), /Unknown desktop navigation layout/);
@@ -278,4 +280,26 @@ test('five-space to three-space transition records retired replacements and keep
     () => planComparison({ baseManifest, headManifest, baseScenes, headScenes: wrongRoleHead }),
     /does not match manifest three-space/,
   );
+});
+
+test('the day is added to the three spaces, which are still compared one by one', () => {
+  const [baseManifest, headManifest] = [MANIFESTS['three-space'], MANIFESTS['four-space']];
+  const [baseScenes, headScenes] = [baseManifest, headManifest].map((manifest) => expectedManifestScenes(manifest, SIZES, THEMES));
+  const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+  assert.equal(plan.reviewRequired, true);
+  assert.deepEqual(plan.comparable, [...baseScenes].sort());
+  assert.deepEqual(plan.retired, {});
+  assert.deepEqual(Object.keys(plan.added), Object.keys(DAY_SCENES));
+  assert.equal(plan.added.day.scenes.length, SIZES.length * THEMES.length);
+
+  const counts = zeroCounts(plan.comparable);
+  const result = evaluateComparison({ plan, repeatCounts: zeroCounts(baseScenes), headRepeatCounts: zeroCounts(headScenes), changeCounts: counts });
+  assert.equal(comparisonExitCode(result), 2, 'a new scene needs eyes even when nothing else changed');
+  delete counts['1440-dark-chief'];
+  assert.throws(
+    () => evaluateComparison({ plan, repeatCounts: zeroCounts(baseScenes), headRepeatCounts: zeroCounts(headScenes), changeCounts: counts }),
+    /1440-dark-chief/,
+  );
+  assert.throws(() => planComparison({ baseManifest: MANIFESTS['five-space'], headManifest, baseScenes: expectedManifestScenes(MANIFESTS['five-space']), headScenes }), /Unsupported manifest transition/);
+  assert.throws(() => planComparison({ baseManifest, headManifest, baseScenes, headScenes, addedMap: {} }), /Unmapped added scene role: day/);
 });

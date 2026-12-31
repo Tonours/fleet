@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   afterWorkspaceResize,
   attention,
-  dot,
   faint,
   filled,
   focusMark,
@@ -14,6 +13,7 @@ import {
   seedMessages,
   source,
   stopped,
+  tab,
   tinted,
   tool,
 } from './rig';
@@ -143,8 +143,8 @@ test(
     expect(msgSize).toBe(16);
     await expect(page.getByRole('button', { name: 'Dernier message' })).toBeVisible();
 
-    // The dot of Fleet stays absent inside Fleet.
-    await expect(dot(page, 'Fleet')).toHaveCount(0);
+    // What waits is counted on the day, from every space.
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 17 pour toi');
 
     await expect(headline(page)).toHaveText(/Huit décisions et quatre vérifications t’attendent\.$/);
     await expect(page.locator('[data-part=opening]')).toContainText('Une demande n’est pas dans ce relevé.');
@@ -206,14 +206,14 @@ test(
     await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
     await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
     await expect(request(page)).toHaveCount(0);
-    expect(await attention(page)).toEqual([]);
+    expect(await attention(page), 'the dot of the day').toEqual(['pastille']);
     await openCheck(page, 'Slack');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
     await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
-    expect(await attention(page)).toEqual(['pastille']);
+    expect(await attention(page)).toEqual(['pastille', 'pastille']);
     expect(await tinted(page)).toEqual([]);
 
     await request(page).getByRole('button', { name: 'api', exact: true }).click();
@@ -226,13 +226,11 @@ test(
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
-    // Outside Fleet, tab dot still signals verifications.
+    // Outside Fleet, the day still counts verifications.
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(dot(page, 'Fleet')).toBeVisible();
-    await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
-      'Vérifications en attente',
-    );
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 7 pour toi');
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleDescription('Deux demandes ne sont pas dans ce relevé.');
     expect(rig.chat.state.dispatches).toBe(seededDispatches);
   },
 );
@@ -451,7 +449,7 @@ for (const [width, height, colorScheme] of [
       const reach = wide ? request(page).locator('[data-part=door]').first() : recall(page);
       await expect(reach).toBeInViewport({ ratio: 1 });
       await expect(reach).toHaveCSS('transition-duration', '0s');
-      await expect(page.locator('[data-part=priority] > .appear')).toHaveCSS('animation-name', 'none');
+      await expect(page.locator('[data-part=priority] .appear')).toHaveCSS('animation-name', 'none');
       await expect(lastMessage).toBeVisible();
       const latest = (await lastMessage.boundingBox())!;
       const column = (await page.locator('[data-part=transcript]').boundingBox())!;

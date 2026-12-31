@@ -106,6 +106,8 @@ test('Escape never hides the column', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());
   await expect(name(page)).toBeVisible();
   for (let i = 0; i < 3; i++) await page.keyboard.press('Escape');
+  /** It goes to the day, and Fleet is as it was. */
+  await page.keyboard.press('f');
   await expect(hide(page)).toBeVisible();
 });
 

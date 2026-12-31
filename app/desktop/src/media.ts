@@ -2,6 +2,8 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 /** Two columns side by side, high enough for the request to stay at the top of the first one. */
 export const columns = '(min-width: 75rem) and (min-height: 30rem)';
+/** The day has room for the conversation at its side, and not only for its field (`beside` in style.css). */
+export const beside = '(min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem)';
 /** The `phone` of style.css. */
 export const phone = '(width <= 32.5rem), (pointer: coarse)';
 

@@ -3,7 +3,6 @@ import { cn } from '#lib/utils';
 import { dateLabel } from '../board';
 import type { AnswerKeys } from '../Decision';
 import { singleKeys } from '../singleKeys';
-import { Beside } from './request';
 
 /** The mark of the Chief: 28 px beside the headline, 20 px before each of its messages. */
 function Mark({ large }: { large?: boolean }) {
@@ -43,7 +42,6 @@ export function Opening({
   leftOut,
   told,
   label,
-  beside,
   brief,
   write,
   end,
@@ -60,8 +58,7 @@ export function Opening({
   /** What became of the last answer, once another request took its place. */
   told?: string | null;
   /** The name of the request, for a screen reader. */
-  label: string;
-  beside: Beside;
+  label?: string;
   /** What moved is told in the same column: the request has fewer words. */
   brief?: boolean;
   /** Goes to the field under it, which comes alive. */
@@ -95,7 +92,7 @@ export function Opening({
       {told && <p className="m-0 border-b border-border px-(--inset) py-3">{told}</p>}
       {children && (
         <section data-part="priority" aria-label={label} className="border-b border-border px-(--inset) pt-6 pb-4">
-          <Beside.Provider value={beside}>{children}</Beside.Provider>
+          {children}
         </section>
       )}
     </section>

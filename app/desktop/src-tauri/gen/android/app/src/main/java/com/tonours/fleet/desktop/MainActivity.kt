@@ -1,5 +1,6 @@
 package com.tonours.fleet.desktop
 
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -21,6 +22,7 @@ fun covers(webView: String): Int {
 
 class MainActivity : TauriActivity() {
   private lateinit var back: OnBackPressedCallback
+  private lateinit var page: WebView
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -50,8 +52,15 @@ class MainActivity : TauriActivity() {
     window.setBackgroundDrawableResource(R.color.bars)
   }
 
+  /** What waits is on the day. Fleet starts there by itself: only an app that was left on another page has to be told. */
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.action == TAPPED && ::page.isInitialized) page.evaluateJavascript("dispatchEvent(new Event('fleet:day'))", null)
+  }
+
   /** Tauri only hears the back button of the first activity, and Android makes another one for a new size of text. */
   override fun onWebViewCreate(webView: WebView) {
+    page = webView
     back = onBackPressedDispatcher.addCallback(this, enabled = false) { webView.goBack() }
   }
 

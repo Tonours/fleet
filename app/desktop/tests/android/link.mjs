@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, dismiss, enroll, finger, keep, lock, see, shell, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -37,7 +37,7 @@ async function approve(id) {
   return reply.status ?? reply;
 }
 const prompt = () => see('the prompt', ({ name }) => name === 'Confirme ta décision');
-const letItSee = () => touch('the question about the camera', ({ id }) => id.endsWith('/permission_allow_foreground_only_button'));
+const letItSee = () => dismiss('the question about the camera', ({ id }) => id.endsWith('/permission_allow_foreground_only_button'));
 
 await step('the app is installed, with a finger enrolled', async () => {
   adb('install', '-r', apk);

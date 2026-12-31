@@ -50,7 +50,22 @@ export const see = (what, test) => until(what, async () => (await screen()).find
 
 /** As long as a finger stays: some buttons miss a shorter one. */
 const press = ([x, y]) => shell(`input swipe ${x} ${y} ${x} ${y} 90`);
-export const touch = async (what, test) => press((await see(what, test)).at);
+
+/** Android can ignore a press as the permission dialog opens. Find the button afresh until it goes away. */
+export async function dismiss(what, test) {
+  let pressed = false;
+  await until(
+    `${what} to open and close`,
+    async () => {
+      const button = (await screen()).find(test);
+      if (!button) return pressed;
+      press(button.at);
+      pressed = true;
+      return false;
+    },
+    40_000,
+  );
+}
 
 export async function finger(which) {
   adb('emu', 'finger', 'touch', String(which));

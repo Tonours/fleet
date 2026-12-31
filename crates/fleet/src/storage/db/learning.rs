@@ -87,7 +87,7 @@ fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
     })
 }
 
-/// Resolve each recorded path once in migration 108. A later symlink edit
+/// Resolve each recorded path once in migration 109. A later symlink edit
 /// cannot change which orders can witness an improvement.
 pub(super) fn bind_legacy_checkouts(conn: &Connection) -> Res<()> {
     let rows = query_all(
@@ -153,7 +153,7 @@ impl FactoryWork {
                 "the target changed during admission".into(),
             ));
         }
-        // A pre-108 proposal gains its first binding only with the explicit
+        // A pre-109 proposal gains its first binding only with the explicit
         // owner decision. Roll it back together with a failed admission.
         if launch.confirmed_legacy
             && execute(

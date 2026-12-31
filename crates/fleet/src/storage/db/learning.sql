@@ -50,7 +50,7 @@ END;
 -- Earlier open proposals named a project without its checkout or route.
 -- Leave these unbound until the owner confirms the current target with
 -- launchLegacy. An evidence order may belong to a different project.
--- For started work, schemas 104 through 107 kept the work id and decision time.
+-- For started work, schemas 104 through 108 kept the work id and decision time.
 -- Threads can be pruned and their ids reused. Recover only a unique admission
 -- for this proposal between completion of the study and the decision.
 -- Its work kind is known, but these versions did not record the route.

@@ -5142,8 +5142,8 @@ fn tables_and_triggers(dump: &str) -> &str {
 fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let old = seed_at(&path, 107);
-    let previous = fs::read_to_string(fixture("schema-v107.txt")).expect("previous schema");
+    let old = seed_at(&path, 108);
+    let previous = fs::read_to_string(fixture("schema-v108.txt")).expect("previous schema");
     let before = schema_dump(&old);
     assert_eq!(tables_and_triggers(&before), tables_and_triggers(&previous));
     old.execute_batch(
@@ -5151,6 +5151,8 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
          VALUES ('key','channel','hash','attempt','sending','a');
          INSERT INTO dispatch_receipts(dispatch,thread,created_at) VALUES ('sent','worker','a');
          INSERT INTO dispatch_past_branches(branch,dispatch) VALUES ('topic','sent');
+         INSERT INTO relays(thread,plan_profile,implement_profile,phase,authors,created_at,updated_at,go)
+         VALUES ('worker','plan','build','planning','[]','a','a','owner');
          INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
          INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');"
     ).unwrap();
@@ -5177,6 +5179,13 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
         })
         .unwrap()
     };
+    let relay_go = |db: &Connection| {
+        db.query_row("SELECT go FROM relays WHERE thread='worker'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap()
+    };
+    assert_eq!(relay_go(&raw(&path)), "owner");
     assert_eq!(count(&raw(&path), "factory_learning"), 1);
     assert_eq!(count(&raw(&path), "slack_says"), 1);
     assert_eq!(count(&raw(&path), "dispatch_receipts"), 1);
@@ -5184,11 +5193,12 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
     let restore = dir.path().join("restore.sqlite");
     fs::copy(&pre_migration_backups(&dir)[0], &restore).unwrap();
     let restored = raw(&restore);
-    assert_eq!(user_version(&restored), 107);
+    assert_eq!(user_version(&restored), 108);
     assert_eq!(schema_dump(&restored), before);
     assert_eq!(count(&restored, "slack_says"), 1);
     assert_eq!(count(&restored, "dispatch_receipts"), 1);
     assert_eq!(count(&restored, "dispatch_past_branches"), 1);
+    assert_eq!(relay_go(&restored), "owner");
     assert_eq!(count(&restored, "factory_improvements"), 1);
     assert!(restored.prepare("SELECT * FROM factory_learning").is_err());
 }
@@ -5199,7 +5209,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v108.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v109.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5226,7 +5236,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     );
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v108.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v109.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 
@@ -11681,7 +11691,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     for sql in v69.iter().filter(|sql| sql.starts_with("owner_events")) {
         back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
     }
-    back.execute_batch(undo_desktop!("ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;"))
+    back.execute_batch(undo_desktop!("ALTER TABLE relays DROP COLUMN go; ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;"))
         .unwrap();
     // Every v69 object comes back as it was (open also adds its own
     // runtime indexes, which a v69 daemon recreates anyway).

@@ -2,6 +2,7 @@
 //! implement profile, and the questions only the owner answers.
 
 use super::*;
+use crate::config::schema::RelayGo;
 
 /// One row of `relays`. The sweep is its only writer of transitions; a
 /// running adversary only stores its verdict under its attempt.
@@ -27,6 +28,9 @@ pub struct RelayRecord {
     pub contests: i64,
     pub returns: i64,
     pub runs: i64,
+    /// The `go` of the project relay on the machine that placed the thread
+    /// here; none: the project of this machine says it.
+    pub go: Option<RelayGo>,
 }
 
 impl RelayRecord {
@@ -48,6 +52,7 @@ impl RelayRecord {
             contests: 0,
             returns: 0,
             runs: 0,
+            go: None,
         }
     }
 }
@@ -70,6 +75,9 @@ fn relay_row(row: &Row<'_>) -> rusqlite::Result<RelayRecord> {
         contests: row.get("contests")?,
         returns: row.get("returns")?,
         runs: row.get("runs")?,
+        go: row
+            .get::<_, Option<String>>("go")?
+            .and_then(|go| RelayGo::parse(&go)),
     })
 }
 
@@ -126,13 +134,14 @@ impl Storage {
             let at = now();
             execute(
                 conn,
-                "INSERT INTO relays (thread, plan_profile, implement_profile, phase, authors, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO relays (thread, plan_profile, implement_profile, phase, authors, go, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     relay.thread,
                     relay.plan_profile,
                     relay.implement_profile,
                     relay.phase,
                     json_text(&relay.authors)?,
+                    relay.go.map(RelayGo::as_str),
                     at,
                     at,
                 ],

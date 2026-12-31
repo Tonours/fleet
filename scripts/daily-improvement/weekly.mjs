@@ -60,7 +60,7 @@ function learningCounts(rows, db, decisions) {
   const latest = kind => facts.filter(row => row.latest && row.kind === kind);
   const observations = latest('outcome');
   const dismissals = counts(latest('dismiss'), 'reason', dismissalReasons);
-  // Before schema 108 only the decision survived. Exclude every dismissal
+  // Before schema 109 only the decision survived. Exclude every dismissal
   // with an event, even when that event belongs to another audit window.
   dismissals.unspecified += rows('factory_improvements i', 'i.decided_at', `
     i.state = 'dismissed' AND NOT EXISTS (

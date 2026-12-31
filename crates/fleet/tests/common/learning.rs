@@ -1,6 +1,7 @@
 //! Coverage of the owner boundary, including the two RPC entry points.
 
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 fn record(id: &str, revision: i64, change: Value) -> Value {
     json!({"act":"learn","id":id,"revision":revision,"change":change})
@@ -840,5 +841,87 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
         assert_eq!(known["study"].as_str().unwrap().len(), 64);
         std::fs::write(made.scripts.join("factory-study"), "changed").unwrap();
         assert_eq!(read(), known);
+    });
+}
+
+fn lab() -> Option<std::path::PathBuf> {
+    let dir = std::env::var_os("FLEET_ETABLI_EVALS")?;
+    Some(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(dir)
+            .canonicalize()
+            .unwrap(),
+    )
+}
+
+#[test]
+fn factory_experiment_shares_the_study_reader_with_etabli() {
+    let Some(lab) = lab() else { return };
+    run(async {
+        let made = Studied::new(0, true, None);
+        closed(&made.env, &made.repo, "port", None, &[]);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET id='ofeedbeef1',thread='ofeedbeef1'",
+                [],
+            )
+            .unwrap();
+        made.session("ofeedbeef1", "pi", "2026-12-01", "ended");
+        let dir = Path::new(&made.env.dir).join("pi/sessions/--work--");
+        std::fs::create_dir_all(&dir).unwrap();
+        let event = json!({"type":"message","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"assistant","model":"author-1","content":"The fixture is missing."}});
+        std::fs::write(
+            dir.join("log.jsonl"),
+            format!("{}\n{event}\n", json!({"type":"session","cwd":"/work"})),
+        )
+        .unwrap();
+
+        // Run Etabli, with two local reviewer executables and an isolated home.
+        let bin = made.scripts.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let mut measured = measured("tests");
+        measured["evidence"] = json!([{"order":"ofeedbeef1","quote":"The fixture is missing."}]);
+        let text = format!(
+            "```json\n{}\n```\n\nSTATUS: complete",
+            json!({"improvements":[measured]})
+        );
+        let answer = json!({"type":"assistant","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":text}]}});
+        let done = json!({"type":"result","subtype":"success","is_error":false,"result":text,"usage":{"input_tokens":5,"output_tokens":3}});
+        std::fs::write(made.scripts.join("reply"), format!("{answer}\n{done}\n")).unwrap();
+        for (name, script) in [
+            ("claude", "cat >/dev/null; cat \"$HOME/reply\""),
+            ("codex", "exit 1"),
+        ] {
+            let path = bin.join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::os::unix::fs::symlink(
+            lab.join("scripts/factory-study"),
+            made.scripts.join("reader"),
+        )
+        .unwrap();
+        std::fs::write(
+            made.scripts.join("factory-study"),
+            r#"#!/bin/sh
+set -eu
+export HOME="$(dirname "$0")"
+export PATH="$HOME/bin:$PATH"
+exec node "$HOME/reader" "$@"
+"#,
+        )
+        .unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["last"]["status"], "complete", "{reply}");
+        assert_eq!(reply["improvements"][0]["metric"], "tests", "{reply}");
+        assert_eq!(reply["last"]["traces"]["whole"], 1);
+        let counts = made.env.storage.trace_counts("ofeedbeef1").unwrap();
+        assert_eq!(counts["effectiveModels"], json!(["author-1"]));
+        assert_eq!(counts["harnesses"], json!(["pi"]));
+        assert!(counts["requestedModels"].as_array().unwrap().is_empty());
+        assert!(!counts.to_string().contains("fixture"));
+        assert!(made.env.storage.open_orders().unwrap().is_empty());
     });
 }

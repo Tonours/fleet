@@ -175,6 +175,7 @@ impl Orders {
 
     pub(super) fn assessment(&self, order: &Order) -> CallResult<Value> {
         let mut outcome = self.outcome(order)?;
+        outcome["traces"] = self.storage.trace_counts(&order.id)?;
         outcome["suggestions"] = json!(self.storage.later_pulls(order)?);
         Ok(outcome)
     }

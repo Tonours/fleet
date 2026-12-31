@@ -63,9 +63,37 @@ struct Coverage {
     repeated_reads: Option<u32>,
     repeated_calls: Option<u32>,
     failed_calls: Option<u32>,
+    #[serde(default)]
+    harnesses: Vec<String>,
+    #[serde(default)]
+    requested_models: Vec<String>,
+    #[serde(default)]
+    effective_models: Vec<String>,
 }
 
 impl Coverage {
+    fn valid(&self) -> bool {
+        self.harnesses
+            .iter()
+            .all(|h| matches!(h.as_str(), "codex" | "claude" | "pi"))
+            && [
+                &self.harnesses,
+                &self.requested_models,
+                &self.effective_models,
+            ]
+            .iter()
+            .all(|labels| {
+                labels.len() <= 12
+                    && labels.iter().all(|s| {
+                        !s.is_empty()
+                            && s.len() <= 120
+                            && s.bytes()
+                                .all(|c| c.is_ascii_alphanumeric() || b"-_.:/".contains(&c))
+                            && !s.starts_with('/')
+                    })
+            })
+    }
+
     /// `none`: the order had its record alone.
     fn read(&self) -> &'static str {
         match self.traces {
@@ -706,7 +734,9 @@ fn found(
             .coverage
             .iter()
             .filter(|c| c.order.as_ref() == Some(id));
-        if let (Some(row), None) = (entries.next(), entries.next()) {
+        if let (Some(row), None) = (entries.next(), entries.next())
+            && row.valid()
+        {
             coverage.insert(id.clone(), row);
         }
     }

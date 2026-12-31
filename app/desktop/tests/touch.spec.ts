@@ -37,6 +37,9 @@ const proposal = (id: string) => ({
   expiresAt: new Date(now + 3_600_000).toISOString(),
 });
 
+/** The one of Usine: the bar has another of the same name. */
+const writes = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).getByRole('button', { name: 'Nouveau travail' });
+
 type Adjust = Parameters<typeof open>[1];
 type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
 
@@ -139,8 +142,8 @@ for (const [held, viewport] of [
         await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
         await fits(page, String(name));
       }
-      await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-      await expect(page.getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
+      await writes(page).tap();
+      await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
     });
 
@@ -316,8 +319,18 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   async 'a new order'(page, _, adjust) {
     await factory(page, adjust);
     await visit(page, 'Usine');
-    await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-    const form = page.getByRole('form', { name: 'Nouvel ordre' });
+    await writes(page).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
+  },
+  /** What is said of the other one takes a line of its own, over the button. */
+  async 'a work close to another'(page, _, adjust) {
+    await factory(page, adjust);
+    await visit(page, 'Usine');
+    await writes(page).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    await form.getByLabel('Demande').fill('Exporter les factures en PDF. ');
+    await expect(form).toContainText('Un travail proche avance déjà');
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
   },
   async 'an answer completed'(page) {
@@ -515,8 +528,8 @@ test('what comes over a form, and what leaves, moves neither the field nor what 
   await bars(page);
   const { state } = await factory(page);
   await visit(page, 'Usine');
-  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-  const field = page.getByRole('form', { name: 'Nouvel ordre' }).getByLabel('Résultat attendu');
+  await writes(page).tap();
+  const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Résultat attendu');
   await field.tap();
   await type(page, upright);
   await page.keyboard.insertText('Un mot');
@@ -715,11 +728,11 @@ for (const high of [456, 590]) {
     await bars(page);
     const { chat } = await factory(page);
     await visit(page, 'Usine');
-    await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+    await writes(page).tap();
     const send = page.getByRole('form').getByRole('button', { name: /^Lancer/ });
-    for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom']) {
-      const field = page.getByRole('form').getByLabel(name);
-      await field.tap();
+    for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom du travail']) {
+      const field = page.getByRole('form').getByRole('textbox', { name });
+      await field.or(page.getByRole('form').getByRole('button', { name })).tap();
       await page.keyboard.insertText('mot');
       await expect.poll(() => clear(field), name).toBe(true);
       await expect.poll(() => clear(send), name).toBe(true);

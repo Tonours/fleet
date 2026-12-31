@@ -36,8 +36,14 @@ const factory = (page: Page) =>
 
 async function newOrder(page: Page) {
   await visit(page, 'Usine');
-  await usine(page).getByRole('button', { name: 'Nouvel ordre' }).click();
-  return page.getByRole('form', { name: 'Nouvel ordre' });
+  await usine(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  return page.getByRole('form', { name: 'Nouveau travail' });
+}
+
+/** Opens the name of a work that is not launched yet, and leads to its field. */
+async function rename(form: Locator) {
+  await form.getByRole('button', { name: /^Nom du travail/ }).click();
+  return form.getByRole('textbox', { name: 'Nom du travail' });
 }
 
 async function ends(page: Page, how: string) {
@@ -266,13 +272,13 @@ for (const [name, one] of Object.entries(places))
     const written = (text: string) => `${text}, en deux\nlignes`;
     const is = async (caret?: number) => {
       const place = await one.reach(page);
-      for (const text of names) await expect(place.getByLabel(text)).toHaveValue(written(text));
-      const last = place.getByLabel(names.at(-1)!);
+      for (const text of names) await expect(place.getByRole('textbox', { name: text })).toHaveValue(written(text));
+      const last = place.getByRole('textbox', { name: names.at(-1)! });
       await expect.poll(() => last.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(caret ?? written(names.at(-1)!).length);
     };
     const place = await one.reach(page);
-    for (const text of names) await place.getByLabel(text).fill(written(text));
-    await caretAt(place.getByLabel(names.at(-1)!), 4);
+    for (const text of names) await place.getByRole('textbox', { name: text }).fill(written(text));
+    await caretAt(place.getByRole('textbox', { name: names.at(-1)! }), 4);
     const over = page.getByRole('dialog').or(page.getByRole('alertdialog'));
     await expect(async () => {
       if (await over.count()) await page.keyboard.press('Escape');
@@ -873,7 +879,8 @@ for (const on of ['a computer', 'a phone'])
     expect(await told(page.getByLabel('Message à Fleet'))).toEqual(prose);
     const form = await newOrder(page);
     expect(await told(form.getByLabel('Demande'))).toEqual(prose);
-    expect(await told(form.getByLabel('Nom'))).toEqual(verbatim);
+    await form.getByLabel('Demande').fill('Réparer la page');
+    expect(await told(await rename(form))).toEqual(verbatim);
     const line = await places['the line of a project'].reach(page);
     expect(await told(line.getByLabel('Consignes pour l’agent'))).toEqual(prose);
     expect(await told(line.getByLabel('Nom de l’étape 1'))).toEqual(verbatim);
@@ -1053,19 +1060,20 @@ for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Flee
     await expect(page.locator('textarea:focus')).toHaveCount(0);
   });
 
-test('Enter in the name of an order launches nothing, and still takes a candidate', { tag: '@flow' }, async ({ page }) => {
+test('Enter in the name of a work keeps it and launches nothing, and still takes a candidate', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page);
   const form = await newOrder(page);
   await form.getByLabel('Demande').fill('Réparer la page');
-  const goesOn = await form.getByLabel('Nom').evaluate((el) =>
+  const name = await rename(form);
+  const goesOn = await name.evaluate((el) =>
     [{ isComposing: true }, { keyCode: 229 }, {}].map((state) =>
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...state })),
     ),
   );
   expect(goesOn).toEqual([true, true, false]);
-  await form.getByLabel('Nom').press('Enter');
-  await expect(form.getByLabel('Nom')).toHaveValue('reparer-la-page');
-  await form.getByLabel('Nom').press('Control+Enter');
+  await expect(form.getByRole('button', { name: /^Nom du travail/ })).toHaveText('reparer-la-page');
+  expect(chat.factory.acted).toEqual([]);
+  await (await rename(form)).press('Control+Enter');
   await expect.poll(() => chat.factory.acted.filter(({ act }) => act === 'start').length).toBe(1);
 });
 
@@ -1087,6 +1095,7 @@ test('A request keeps the project that it was written for', { tag: '@flow' }, as
   chat.factory.projects = ['web', 'api'];
   await page.reload();
   await (await newOrder(page)).getByLabel('Demande').fill('Réparer la page');
+  await page.getByRole('form').getByLabel('Projet').selectOption('web');
   chat.factory.projects = ['api', 'web'];
   await page.reload();
   const form = await newOrder(page);

@@ -550,7 +550,8 @@ test(
     const places = await page.locator('header').boundingBox();
     const words = async () => (await page.locator('header').innerText()).split('\n').filter(Boolean);
     const resting = await words();
-    expect(resting).toEqual(['Aujourd’hui', '13 pour toi', 'Fleet', 'Nouveau travail', 'Autres vues', 'Chercher', 'Ctrl K', 'Ce poste']);
+    const search = process.platform === 'darwin' ? '⌘K' : 'Ctrl K';
+    expect(resting).toEqual(['Aujourd’hui', '13 pour toi', 'Fleet', 'Nouveau travail', 'Autres vues', 'Chercher', search, 'Ce poste']);
 
     // The key of a place is in its tooltip, and beside its name in the menu.
     await expect(today(page)).toHaveAttribute('title', /^Touche 0$/m);

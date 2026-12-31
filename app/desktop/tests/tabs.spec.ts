@@ -476,37 +476,42 @@ test.describe('bar', () => {
     const { holdRequest, chat } = await start(page, several());
     await hold(page, 'Thème sombre');
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-    const form = inUsine(page).getByRole('form', { name: 'Nouvel ordre' });
+    const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Relire le guide de mise en route');
-    await form.getByLabel('Nom').fill('guide');
     const orders = holdRequest('orders');
     await form.getByRole('button', { name: 'Lancer sur portail' }).click();
-    await expect(lit(page)).toHaveText('guideDémarre');
-    await expect(lit(page).locator('svg')).toHaveCSS('animation-name', 'none');
-    expect(await names(page)).toEqual(['Thème sombre', 'guide']);
-    orders.pass();
     await expect(lit(page)).toHaveText('Relire le guide de mise en routeDémarre');
+    await expect(lit(page).locator('svg')).toHaveCSS('animation-name', 'none');
+    expect(await names(page)).toEqual(['Thème sombre', 'Relire le guide de mise en route']);
+    orders.pass();
+    await expect(inUsine(page).getByRole('article', { name: 'Relire le guide de mise en route' })).toBeFocused();
     chat.factory.orders = several();
     await expect(place(page, 'Relire le guide')).toContainText('Introuvable');
   });
 
-  test('An order that starts once one reads something else is in hand, and takes nobody away', { tag: '@flow' }, async ({ page }) => {
-    const { holdRequest } = await start(page, several());
-    await hold(page, 'Thème sombre');
-    await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
-    const form = inUsine(page).getByRole('form', { name: 'Nouvel ordre' });
-    await form.getByLabel('Demande').fill('Relire le guide de mise en route');
-    const act = holdRequest('order');
-    await form.getByRole('button', { name: 'Lancer sur portail' }).click();
-    await expect.poll(act.waiting).toBe(true);
-    await visit(page, 'Mes PR');
-    act.pass();
-    await expect(place(page, 'Relire le guide')).toBeVisible();
-    expect(await names(page)).toEqual(['Thème sombre', 'Relire le guide de mise en route']);
-    await expect(lit(page)).toContainText('Mes PR');
-    await visit(page, 'Usine');
-    await expect(inUsine(page).getByRole('article')).toHaveAccessibleName('Relire le guide de mise en route');
-  });
+  for (const [elsewhere, there] of [['another view', 'Relire le guide de mise en route'], ['another order', 'Garder la session']] as const)
+    test(`An order that starts once one reads ${elsewhere} is in hand, and takes nobody away`, { tag: '@flow' }, async ({ page }) => {
+      const { holdRequest } = await start(page, several());
+      await hold(page, 'Thème sombre');
+      await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+      const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+      await form.getByLabel('Demande').fill('Relire le guide de mise en route');
+      const act = holdRequest('order');
+      await form.getByRole('button', { name: 'Lancer sur portail' }).click();
+      await expect.poll(act.waiting).toBe(true);
+      if (elsewhere === 'another view') await visit(page, 'Mes PR');
+      else {
+        await inUsine(page).getByRole('button', { name: 'En cours' }).click();
+        await inUsine(page).locator('[data-item]').filter({ hasText: there }).click();
+      }
+      const reads = elsewhere === 'another view' ? 'Mes PR' : 'Usine';
+      act.pass();
+      await expect(place(page, 'Relire le guide')).toBeVisible();
+      expect(await names(page)).toEqual(['Thème sombre', 'Relire le guide de mise en route']);
+      await expect(lit(page)).toContainText(reads);
+      if (reads !== 'Usine') await visit(page, 'Usine');
+      await expect(inUsine(page).getByRole('article')).toHaveAccessibleName(there);
+    });
 
   test('An agent and its order are one work, whichever of their pages one opens', { tag: '@flow' }, async ({ page }) => {
     await start(page, [one('dark', 'building', 'Thème sombre', { threadId: search.id })], { subjects: [{ ...search }, { ...portal, state: 'working' }] });
@@ -935,6 +940,10 @@ test.describe('place', () => {
     },
   };
 
+  /** A section of the pull request that shows, and the row of another one. */
+  const section = (page: Page, name: string) => page.getByRole('region', { name: 'Détail GitHub' }).getByRole('button', { name, exact: true });
+  const pullRow = (page: Page, name: string) => page.locator('main [data-item]').filter({ hasText: name, visible: true });
+
   test('Two pull requests of one view keep each their section, their lines and what had the keyboard', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'personal:atelier/portail#241', name: 'Partager un lien', to: 'pull' }]);
     const { chat } = await start(page, several(), pulls);
@@ -1178,7 +1187,18 @@ test.describe('place', () => {
 test.describe('keys', () => {
   const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 
+  /** The same window on another computer. */
+  const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
+    page.addInitScript((system) => {
+      const { userAgent } = navigator;
+      Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, `(${system})`) });
+    }, system);
+  /** A key with `Alt`, as the keyboard of its owner tells it. True when what has the focus keeps it. */
+  const press = (page: Page, key: Pick<KeyboardEventInit, 'code' | 'key' | 'ctrlKey' | 'shiftKey'>) =>
+    page.evaluate((key) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { ...key, altKey: true, bubbles: true, cancelable: true })), key);
+
   test('Alt and a figure lead to a place, even while one writes, and wherever the figure is printed', { tag: '@flow' }, async ({ page }) => {
+    await on(page, 'X11; Linux x86_64');
     await start(page, several());
     await hold(page, 'Thème sombre', 'Garder la session');
     await field(page).fill('Une phrase');
@@ -1189,15 +1209,15 @@ test.describe('keys', () => {
     await expect(lit(page)).toContainText('Thème sombre');
     await page.keyboard.press('Alt+9');
     await expect(lit(page)).toContainText('Thème sombre');
-    // A French keyboard writes another sign there, and so does a Mac.
-    const press = (code: string, ctrlKey = false) =>
-      page.evaluate((key) => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { ...key, key: '“', altKey: true, bubbles: true, cancelable: true })), { code, ctrlKey });
-    await press('Digit2');
+    // A French keyboard writes its figures with « Maj », and another sign there without it.
+    await press(page, { code: 'Digit2', key: 'é' });
     await expect(lit(page)).toContainText('Garder la session');
+    await press(page, { code: 'Digit1', key: '1', shiftKey: true });
+    await expect(lit(page)).toContainText('Thème sombre');
     // « AltGr » writes a sign: it is no shortcut.
-    await press('Digit1', true);
-    await expect(lit(page)).toContainText('Garder la session');
-    await press('Digit0');
+    await press(page, { code: 'Digit2', key: '~', ctrlKey: true });
+    await expect(lit(page)).toContainText('Thème sombre');
+    await press(page, { code: 'Digit0', key: 'à' });
     await expect(pane(page)).toBeVisible();
     await expect(field(page)).toHaveValue('Une phrase');
     // Nothing moves under what is open over the page.
@@ -1209,6 +1229,7 @@ test.describe('keys', () => {
     await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
+  /** There the same keys write `{`, `[` and `«` on a French keyboard. */
   test('Who dictates turns the keys of one letter off, and keeps the ones with Alt', { tag: '@flow' }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem('fleet:single-keys', 'off'));
     await start(page, several());
@@ -1379,6 +1400,23 @@ test.describe('thumb', () => {
     await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
+  test('The way back from a work that starts is the one that led to its page last', { tag: '@flow' }, async ({ page }) => {
+    const { holdRequest } = await phone(page, undefined, [one('guide', 'building', 'Guide')]);
+    await visit(page, 'Fleet');
+    await bar(page).getByRole('button', { name: 'Nouveau travail' }).tap();
+    const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+    await form.getByLabel('Demande').fill('Garder la session');
+    const act = holdRequest('order');
+    await form.getByRole('button', { name: 'Lancer sur portail' }).tap();
+    await expect.poll(act.waiting).toBe(true);
+    await place(page, 'Aujourd’hui').tap();
+    await visit(page, 'Usine');
+    act.pass();
+    await expect(lit(page)).toContainText('Garder la session');
+    await goBack(page);
+    await expect(lit(page)).toContainText('Aujourd’hui');
+  });
+
   test('A finger closes the works in the list, one after the other', { tag: '@flow' }, async ({ page }) => {
     await phone(page, undefined, several());
     await place(page, 'Exporter les factures').tap();
@@ -1454,7 +1492,7 @@ test.describe('thumb', () => {
       await leave.tap();
       await others(page).tap();
       await create.tap();
-      await expect(inUsine(page).getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
+      await expect(inUsine(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
     });
 
   test('It leaves its room to the keyboard until the keyboard has gone, not until the field has', { tag: '@flow' }, async ({ page }) => {

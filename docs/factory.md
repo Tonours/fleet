@@ -24,9 +24,9 @@ No model decides where an order stands. The daemon reads the plan, the PR, the c
 
 ## Follow an order
 
-Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouvel ordre** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change. You can also say each in one sentence of its own: at the merge, both come back with what the review saw of them ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)).
+Start one with [`fleet order start`](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon), or with **Nouveau travail** in [**Usine**](desktop.md#usine). Write the request as you would write a ticket: what must be true once it is done, and what must not change. You can also say each in one sentence of its own: at the merge, both come back with what the review saw of them ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)).
 
-Some files and folders are out of reach of an order, such as `.github`, even when the request allows the change: have it made outside an order. **Nouvel ordre** lists them, and both ways to start say when your request names one. Neither holds the start back.
+Some files and folders are out of reach of an order, such as `.github`, even when the request allows the change: have it made outside an order. **Nouveau travail** lists them, and both ways to start say when your request names one. Neither holds the start back.
 
 Etabli's recipe opens `.claude` to orders, with all that it holds. Each version of such a change gets a Threat review ([ADR 0070](adr/0070-an-order-may-change-claude-for-a-threat-review.md)). To close it for a project, reserve it in the [line of that project](cli.md#fleet-order-workflow-project).
 

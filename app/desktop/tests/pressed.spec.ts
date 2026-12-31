@@ -140,8 +140,8 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   await expect(view(page).getByRole('alert')).toContainText('La demande est peut-être passée quand même');
   await expect(waits(page)).toHaveCount(0);
 
-  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
-  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');
   holdRequest('order');
   await form.getByRole('button', { name: 'Lancer sur web' }).click();

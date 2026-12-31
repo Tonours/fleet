@@ -181,7 +181,7 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
   },
   async 'a new order'(page) {
     const { rig, view } = await factory(page);
-    await view.getByRole('button', { name: 'Nouvel ordre' }).tap();
+    await view.getByRole('button', { name: 'Nouveau travail' }).tap();
     const text = view.getByLabel('Demande');
     await text.fill('Réparer la redirection');
     return {

@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
-import { StatusLabel } from '#components/status-label';
+import { StatusLabel, StatusMark } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
@@ -11,7 +11,7 @@ import { failureOf, failures, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { expectationNames, line as stations, pieceName, type OrderRow } from './factory';
+import { line as stations, pieceName, type OrderRow } from './factory';
 import { objections } from './flow';
 import {
   adds,
@@ -21,7 +21,6 @@ import {
   mistakes,
   refusal,
   seenIn,
-  slugOf,
   taught,
   troubleOf,
   written,
@@ -32,7 +31,6 @@ import {
   type ProjectLine,
   type Workflow,
 } from './line';
-import { onToField } from './phone';
 import { excess, inOne } from './writing';
 
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
@@ -40,9 +38,9 @@ const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
 const list = new Intl.ListFormat('fr');
 
-export function Problem({ children, ref }: { children?: ReactNode; ref?: Ref<HTMLDivElement> }) {
+export function Problem({ children }: { children?: ReactNode }) {
   return (
-    <div ref={ref} role="alert" className="text-sm/5 empty:hidden">
+    <div role="alert" className="text-sm/5 empty:hidden">
       {children && (
         <StatusLabel as="p" tone="warning" className="m-0 whitespace-pre-line">
           {children}
@@ -52,28 +50,42 @@ export function Problem({ children, ref }: { children?: ReactNode; ref?: Ref<HTM
   );
 }
 
+/** What is said of a request over its act. The sign alone has the colour: the words stay in ink. */
+export const Caution = ({ tone, children }: { tone: 'warning' | 'destructive'; children: ReactNode }) => (
+  <p className="m-0 flex gap-2.5 text-foreground">
+    <StatusMark tone={tone} className="h-lh" />
+    <span className="min-w-0 wrap-break-word">{children}</span>
+  </p>
+);
+
 /** Sends one act, and says what came of it. Without an answer, nobody knows: the list tells. */
 export function useAct(scope: Scope, done: (order: string) => void) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
+  /** Fleet answered that it did not do it. */
+  const [refused, setRefused] = useState(false);
   /** Whether it is done, for sure. */
   async function send(act: Act) {
     if (busy) return false;
     setBusy(true);
     setProblem(undefined);
+    setRefused(false);
     let order: string | null | undefined;
     try {
       const reply = await exchange(scope, 'order', act);
       order = reply.order;
       if (order) done(order);
-      else setProblem(`${refusal(reply.refused ?? 'Fleet a refusé')}.`);
+      else {
+        setProblem(`${refusal(reply.refused ?? 'Fleet a refusé')}.`);
+        setRefused(true);
+      }
     } catch (error) {
       setProblem(unsent(error) ?? `${why(error)}. La demande est peut-être passée quand même : regarde la liste avant de recommencer.`);
     }
     setBusy(false);
     return !!order;
   }
-  return { busy, problem, send };
+  return { busy, problem, refused, send, forget: () => setProblem(undefined) };
 }
 
 /** What ends or stops an order asks why first. The reason, kept at `at`, stays until it is done. */
@@ -152,7 +164,7 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
  * The line of a project. With a `task`, asked about once its owner pauses, it says which reserved
  * names the task writes as a path. An older daemon refuses the question: nothing is said then.
  */
-function useLine(scope: Scope, offline: boolean, project: string, task?: string) {
+export function useLine(scope: Scope, offline: boolean, project: string, task?: string) {
   const [line, setLine] = useState<ProjectLine>();
   useEffect(() => {
     if (offline) return;
@@ -178,136 +190,11 @@ export function Named({ scope, offline, project, task }: { scope: Scope; offline
   return (
     <div role="status" className="text-sm/5 empty:hidden">
       {named.length > 0 && (
-        <StatusLabel as="p" tone="warning" className="m-0">
-          Cette demande nomme {list.format(named)}. Aucun ordre n’y touche, même si elle l’autorise : si c’est ce qui doit changer, fais-le faire hors d’un ordre.
-        </StatusLabel>
+        <Caution tone="warning">
+          Cette demande nomme {list.format(named)}. Aucun travail lancé d’ici n’y touche, même si elle l’autorise : si c’est ce qui doit changer, passe par un terminal.
+        </Caution>
       )}
     </div>
-  );
-}
-
-type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; project?: string };
-
-/** A request to carry to a PR. */
-export function NewOrder({ scope, projects, expects, offline, started }: { scope: Scope; projects: string[]; expects: boolean; offline: boolean; started: (order: string, slug: string) => void }) {
-  const draft = draftAt<Typed>(`${cachePrefix(scope)}order:draft`);
-  const typed = draft.use();
-  const form: Typed = { task: '', ...typed };
-  const project = form.project && projects.includes(form.project) ? form.project : projects[0];
-  // With the project that shows: another one can be the first of the list once this opens again.
-  const change = (part: Partial<Typed>) => draft.set({ ...form, project, ...part });
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => {
-      here.current = false;
-    };
-  }, []);
-  const { busy, problem, send } = useAct(scope, (order) => {
-    // The form can have been left, and what it held changed since: then it stays as it is.
-    if (draft.get() !== typed) return;
-    change({ task: '', expected: undefined, mustNotChange: undefined, slug: undefined });
-    if (here.current) started(order, slug.trim());
-  });
-  const refused = useRef<HTMLDivElement>(null);
-  const from = useRef<HTMLElement>(null);
-  /** On a phone the button stays in sight, and its answer can come lower than the page shows. */
-  useEffect(() => {
-    if (!problem) return;
-    refused.current?.scrollIntoView({ block: 'nearest' });
-    // Closed while the order started, the field has lost the focus.
-    if (document.activeElement === document.body) onToField(from.current);
-  }, [problem]);
-  const slug = form.slug ?? slugOf(form.task);
-  const said = (text = '') => (expects ? inOne(text) : '');
-  const extra = {
-    task: excess(form.task.trim(), { bytes: 64 * 1024 }),
-    expected: excess(said(form.expected), { characters: 300 }),
-    mustNotChange: excess(said(form.mustNotChange), { characters: 300 }),
-  };
-  const line = useLine(scope, offline, project);
-  const kept = line && [...new Set([...line.recipe.keep, ...line.workflow.keep])];
-  const open = line ? opens(line) : [];
-  const id = useId();
-  return (
-    <form
-      aria-label="Nouvel ordre"
-      className="grid content-start gap-5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        from.current = document.activeElement as HTMLElement;
-        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim(), expected: said(form.expected) || undefined, mustNotChange: said(form.mustNotChange) || undefined });
-      }}
-    >
-      <header className="grid gap-1.5">
-        <h3 className="m-0 text-lg/6 font-semibold">Nouvel ordre</h3>
-        <p className="m-0 text-sm/5 text-muted-foreground">
-          Une demande, un changement, une PR. Un agent la porte jusqu’à ce qu’elle soit prête, et tu fusionnes.
-        </p>
-      </header>
-      {/* What is typed while it starts would go with it. */}
-      <fieldset disabled={busy} className="m-0 grid gap-5 border-0 p-0">
-        {projects.length > 1 && (
-          <label className={label}>
-            Projet
-            <NativeSelect value={project} onChange={(e) => change({ project: e.currentTarget.value })}>
-              {projects.map((one) => (
-                <option key={one}>{one}</option>
-              ))}
-            </NativeSelect>
-          </label>
-        )}
-        <label className={label}>
-          Demande
-          <Textarea
-            rows={9}
-            required
-            excess={extra.task}
-            value={form.task}
-            placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
-            aria-describedby={id}
-            onChange={(e) => change({ task: e.currentTarget.value })}
-          />
-          <span id={id} className={`${hint} empty:hidden`}>
-            {!!kept?.length && `Fichiers et dossiers réservés : ${list.format(kept)}. Un ordre n’y touche pas, même si la demande l’autorise. Fais-les changer hors d’un ordre.`}
-            {!!open.length && ` Exception : sous ${list.format(open)}, un ordre change ce que la demande dit. Chaque version reçoit alors une relecture de sécurité.`}
-          </span>
-        </label>
-        {draft.refused() && <Unkept />}
-        <Named scope={scope} offline={offline} project={project} task={form.task} />
-        {expects && (
-          <>
-            <label className={label}>
-              {expectationNames.expected}
-              <Textarea rows={1} excess={extra.expected} value={form.expected ?? ''} onChange={(e) => change({ expected: e.currentTarget.value })} />
-              <span className={hint}>Facultatif. Une chose qu’on peut voir ou tester une fois le changement fait.</span>
-            </label>
-            <label className={label}>
-              {expectationNames.mustNotChange}
-              <Textarea rows={1} excess={extra.mustNotChange} value={form.mustNotChange ?? ''} onChange={(e) => change({ mustNotChange: e.currentTarget.value })} />
-              <span className={hint}>Facultatif. La relecture dit si le changement respecte ces deux phrases, et tu les revois avant de fusionner.</span>
-            </label>
-          </>
-        )}
-        <label className={label}>
-          Nom
-          <Input
-            required
-            pattern="[a-z0-9][a-z0-9\-]{0,29}"
-            title="Minuscules, chiffres et tirets, 30 au plus"
-            value={slug}
-            onChange={(e) => change({ slug: e.currentTarget.value || undefined })}
-          />
-          <span className={hint}>Il nomme la branche et l’espace de travail.</span>
-        </label>
-      </fieldset>
-      <Problem ref={refused}>{problem}</Problem>
-      <div data-part="sends">
-        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={offline || !form.task.trim() || Object.values(extra).some(Boolean)}>
-          Lancer sur {project}
-        </Button>
-      </div>
-    </form>
   );
 }
 

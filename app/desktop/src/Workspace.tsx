@@ -714,6 +714,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     (focus ?? page).focus({ preventScroll: true });
   }
 
+  /** The focus is out of Usine: what comes there by itself leaves it where it is. */
+  const elsewhere = () => document.activeElement !== document.body && !factorySlot?.contains(document.activeElement);
+
   /** The view shows this work from here on. Its own place goes with the pull request that it was reading, or is over. */
   function handOver(to: Space, work: string, target?: string) {
     const reads = target && main.current?.querySelector(`[data-target="${CSS.escape(target)}"][aria-current=true]`);
@@ -870,12 +873,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Takes in hand the work that these tell, on one of its pages. */
   const take = (refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) =>
     inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
-  /** A link that names a step leads there, wherever its owner left the order. */
+  /**
+   * A link that names a step leads there, wherever its owner left the order. Going there first draws what is still being
+   * drawn: the order is told after, so that it comes with its page on screen.
+   */
   function openOrder({ id, step, create }: Aim, name = id) {
     const work = id && take({ order: id }, { to: 'order', step }, name!);
     if (step) positions.current[placeOf('factory', work)] = undefined;
-    setLed({ id, step, create });
     go('factory', false, true, work);
+    setLed({ id, step, create });
   }
   /** The step that its owner reads is a part of its place. */
   function readStep(step?: StepPhase) {
@@ -930,8 +936,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (id === inHand.on?.id && (page.to !== 'pull' || target === soughtIn(page.space))) return;
     const was = positions.current[placeOf(spaceOf(page), id)];
     if (page.to === 'order') {
-      setLed({ id: order, step: page.step });
       go('factory', false, true, id);
+      setLed({ id: order, step: page.step });
     } else if (page.to === 'pull') {
       go(page.space, false, true, id);
       seek(page.space, target);
@@ -1371,7 +1377,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const next = index === -1 ? (key === 'j' ? 0 : items.length - 1) : index + (key === 'j' ? 1 : -1);
       items[next]?.focus();
     } else if (key === '/') toField();
-    else if (key === 'n' && bar.create) bar.create();
+    else if (key === 'n' && create) create();
     else if ((key === 'arrowleft' || key === 'arrowright') && !e.shiftKey && !slides(at)) {
       const places = ['day', ...inHand.tabs.map(({ id }) => id), ...(lit === 'apart' ? ['apart'] : [])];
       const to = places[(places.indexOf(lit) + (key === 'arrowleft' ? -1 : 1) + places.length) % places.length];
@@ -1600,11 +1606,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     },
     close: closeTab,
     leave: () => go('day'),
-    /** One writes at once. Under a finger the keyboard would cover the page before one has read it. */
-    create: writes || !create ? undefined : () => {
-      flushSync(create);
-      if (!thumb) factorySlot?.querySelector<HTMLElement>('form textarea')?.focus({ preventScroll: true });
-    },
+    create: writes ? undefined : create,
   };
   const views = (
     <Views
@@ -1842,17 +1844,20 @@ export const Workspace = memo(function Workspace(props: Props) {
             work={(thread) => (thread && threadLink(thread)?.open) || undefined}
             aim={led}
             open={(id) => openOrder({ id })}
-            started={(id, slug) => {
+            started={(id, name, left) => {
               launch(id);
-              if (shown.current === 'factory') return openOrder({ id }, slug);
-              take({ order: id }, { to: 'order' }, slug);
-              setLed({ id });
+              if (!left && shown.current === 'factory') {
+                acts.current.openOrder({ id }, name);
+                if (elsewhere()) move.current = false;
+                return;
+              }
+              take({ order: id }, { to: 'order' }, name);
+              if (!left) setLed({ id });
             }}
             chose={chose}
             looked={readStep}
             arrived={(page) => {
-              const { activeElement: active } = document;
-              if (!move.current && (active === document.body || factorySlot.contains(active))) toOrder(page);
+              if (!move.current && !elsewhere()) toOrder(page);
             }}
             creates={setCreates}
             loses={lose}

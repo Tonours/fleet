@@ -1954,8 +1954,9 @@ export const Workspace = memo(function Workspace(props: Props) {
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
+              const closed = inHand.met(id) && !same(inHand.tabs, { order: id });
               begin(id, name);
-              if (!left) acts.current.openOrder({ id, starts: true }, name);
+              if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
             arrived={(page) => {

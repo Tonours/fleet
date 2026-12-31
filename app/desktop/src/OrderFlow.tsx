@@ -6,9 +6,10 @@ import { Button, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Member } from './desktop';
-import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, type Flow, type Heard, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
+import { ToFiles } from './PullSection';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
 import { useWebLink, WebLink } from './WebLink';
@@ -236,12 +237,47 @@ const said = ({ phase, mark }: Step) => leads[phase][mark] ?? leads[phase].next;
 /** Before a step starts, all that it owes is said in one sentence. */
 const quiet = ({ mark, pieces }: Step) => mark === 'next' && pieces.every((piece) => !isGiven(piece) && !isContested(piece) && !fails(piece));
 
-/** The plan, as long as no version follows from it. */
-export const Plan = ({ step }: { step: Step }) => (
-  <Part step="planning" name={step.name} says={said(step)}>
-    {!quiet(step) && <Proofs pieces={step.pieces} mark={step.mark} />}
-  </Part>
-);
+/** Its agent is there, as far as the daemon says. */
+const isThere = ({ thread }: OrderRow) => !!thread && thread !== 'starting';
+/** Which of its two steps the plan is at: its agent starts, then writes it. */
+export const planAt = ({ mark }: Step, order: OrderRow) => (mark === 'now' || mark === 'mine' ? `étape ${isThere(order) ? 2 : 1} sur 2` : undefined);
+
+/** A start that goes on longer than most of them. */
+function Slow({ since, skew }: { since: number; skew: number }) {
+  return useSecond() + skew - since < 30_000 ? null : (
+    <p role="status" className="arrive m-0 text-muted-foreground">
+      Plus long que d’habitude. Fleet essaie encore tout seul, tu n’as rien à faire.
+    </p>
+  );
+}
+
+/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. */
+export function Plan({ step, order, by, skew }: Shown & { by: string; skew: number }) {
+  const starts = isStarting(order);
+  const agent = by === 'Son agent' ? 'son agent' : by;
+  const there = isThere(order);
+  const writes = step.mark === 'now' && order.who === 'agent';
+  return (
+    <Part step="planning" name={step.name} says={step.mark === 'now' ? 'pas encore écrit' : said(step)}>
+      <ul aria-label="Étapes du plan" className="order-facts">
+        <Fact
+          tone={starts ? 'running' : there ? 'success' : 'next'}
+          name={starts ? <b>Fleet lance {agent}</b> : there ? `${by} est lancé` : `Lancer ${agent}`}
+          says={starts && <Since at={order.createdAt} skew={skew} />}
+        />
+        {step.pieces.map((piece) => {
+          const words = 'Lire le code concerné et écrire le plan';
+          return (
+            <Fact key={piece.name} tone={writes && !isGiven(piece) && !fails(piece) ? 'running' : toneOf(piece, step.mark)} name={isGiven(piece) ? pieceName(piece.name) : writes ? <b>{words}</b> : words}>
+              {!isGiven(piece) && piece.why && say(piece.why)}
+            </Fact>
+          );
+        })}
+      </ul>
+      {starts && <Slow since={order.createdAt} skew={skew} />}
+    </Part>
+  );
+}
 
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
 export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
@@ -253,7 +289,7 @@ export function Change({ step, order, head, slot, children }: Shown & { head?: s
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
-      {children ?? (pr && <p className="m-0"><WebLink href={`${pr.url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${pr.number} sur GitHub`} /></p>)}
+      {children ?? (pr && <ToFiles pull={pr} />)}
     </Part>
   );
 }

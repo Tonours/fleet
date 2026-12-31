@@ -11,7 +11,7 @@ import { dated } from './board';
 import { isFinished, type Member, type Scope } from './desktop';
 import type { AgentTarget } from './dialogue';
 import { asks, cautionOf, flowOf, optionalOf, remarksLeft, weakness, type State } from './flow';
-import { pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
+import { isStarting, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
 import { moving } from './motion';
@@ -25,8 +25,10 @@ import type { ChatReference } from './writing';
 /** What had the focus is gone from the page, or hidden in it. */
 export const adrift = () => document.activeElement === document.body || !document.activeElement?.getClientRects().length;
 
-/** Its agent, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
-function doing({ phase, who, tally: { ms } }: OrderRow, { act, mark, word }: State, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+/** The agent of an order, `by` its name, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
+function doing(order: OrderRow, { act, mark, word }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+  const { phase, who, tally: { ms } } = order;
+  if (isStarting(order)) return { mark, word: `Fleet lance ${by === 'Son agent' ? 'son agent' : by}` };
   if (phase === 'delivered' || act === 'Fusionner') {
     if (member?.pane?.state === 'working') return { mark: 'running', word: 'Travaille encore', gave: 'goes on' };
     const work = (['planning', 'building', 'checking', 'reviewing'] as const).reduce((sum, step) => sum + (ms[step] ?? 0), 0);
@@ -80,7 +82,7 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
   const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
   const open = order.closedAt === null;
   const late = open && offline;
-  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, member);
+  const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, by, member);
   return (
     <aside aria-label="Son agent" className="order-margin">
       <header ref={head} className="order-who">

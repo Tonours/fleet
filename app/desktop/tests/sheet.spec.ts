@@ -195,11 +195,19 @@ for (const key of ['Enter', 'Space'])
     await expect(change).toContainText('3 fichiers, 2 à lire');
   });
 
-test('Where Fleet reads no file of a PR, a link leads to them', { tag: '@flow' }, async ({ page }) => {
-  await read(page, ready(), { adjust: (board) => void (board.desktop.personalDetail = false) });
-  await expect(part(page, 'Changement').getByRole('link', { name: 'Lire les fichiers de la PR 241 sur GitHub' })).toBeVisible();
-  await expect(step(page, 'Changement')).toHaveText('Changement');
-});
+for (const late of [false, true])
+  test(late ? 'While GitHub is not read, a link leads to the files of a PR' : 'Where Fleet reads no file of a PR, a link leads to them', { tag: '@flow' }, async ({ page }) => {
+    await works(page, [ready()], {
+      adjust(board) {
+        board.desktop.personalDetail = late;
+        board.sources[0].stale = late;
+      },
+    });
+    await visit(page, 'Usine');
+    await lineOf(page, 'redirection').click();
+    await expect(part(page, 'Changement').getByRole('link', { name: 'Lire les fichiers de la PR 241 sur GitHub' })).toBeVisible();
+    await expect(step(page, 'Changement')).toHaveText('Changement');
+  });
 
 test('What a tool alone made is neither to read nor read', { tag: '@flow' }, async ({ page }) => {
   const { pull } = await works(page, [ready()]);
@@ -241,6 +249,20 @@ test('The round of a review is told of the version that it read, and of no other
   chat.factory.lost = 'redirection';
   chat.factory.orders = [ready({ movedAt: Date.now() + 2 })];
   await expect(logic).toHaveText('Logiqueacquis');
+});
+
+test('The hour of a version is its own: a newer one that could not be read has none', { tag: '@flow' }, async ({ page }) => {
+  const facts: FullOrder['facts'] = [{ kind: 'submit', by: 'agent', at: now - 40 * 60_000 }];
+  const { chat } = await read(page, checking({ facts }));
+  const version = sheet(page).locator('[data-part=name] p');
+  await expect(version).toHaveText('Version 1arrivée à 08:05');
+  chat.factory.lost = 'redirection';
+  const next = checking({ facts, movedAt: now + 1 });
+  chat.factory.orders = [{ ...next, tally: { ...next.tally, versions: 2 } }];
+  await expect(version).toHaveText('Version 2');
+  chat.factory.lost = undefined;
+  chat.factory.orders = [{ ...next, movedAt: now + 2, facts: [...facts, { kind: 'submit', by: 'agent', at: now }], tally: { ...next.tally, versions: 2 } }];
+  await expect(version).toHaveText('Version 2arrivée à 08:45');
 });
 
 test('An agent that goes on once its order is ready is not said to be done', { tag: '@flow' }, async ({ page }) => {
@@ -801,29 +823,32 @@ test('A title that a key leads to has a line over its page, and none under the h
   await expect(title(page)).toBeFocused();
 });
 
-test('An order that is read late leaves the focus to who went elsewhere meanwhile', { tag: '@flow' }, async ({ page }) => {
-  let read = () => {};
-  const held = new Promise<void>((done) => (read = done));
-  await works(page, [checking(), merged({ id: 'recent' }), merged({ id: 'o7k2m9x4qa', title: 'Ranger les factures' })], {
-    prepare(chat) {
-      chat.turns.push(said('Voir `o7k2m9x4qa`.', now));
-      const { handle } = chat.factory;
-      Object.assign(chat.factory, { size: 1, async handle(q: Parameters<typeof handle>[0]) {
-        if ('order' in q) await held;
-        return handle(q);
-      } });
-    },
+for (const [link, read] of [['o7k2m9x4qa', 'Résultat'], ['o7k2m9x4qa:reviewing', 'Relecture']])
+  test(`An order that is read late leaves the focus to who went elsewhere meanwhile, from ${link}`, { tag: '@flow' }, async ({ page }) => {
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await works(page, [checking(), merged({ id: 'recent' }), merged({ id: 'o7k2m9x4qa', title: 'Ranger les factures' })], {
+      prepare(chat) {
+        chat.turns.push(said(`Voir \`${link}\`.`, now));
+        const { handle } = chat.factory;
+        Object.assign(chat.factory, { size: 1, async handle(q: Parameters<typeof handle>[0]) {
+          if ('order' in q) await held;
+          return handle(q);
+        } });
+      },
+    });
+    await visit(page, 'Fleet');
+    await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+    await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+    await source(page).press('Enter');
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem').first()).toBeFocused();
+    answer();
+    const shown = page.locator('[data-part=sheet]:visible');
+    await expect(shown.locator('h1')).toHaveText('Ranger les factures');
+    await expect(shown.locator('.order-steps [aria-current]'), 'and shows what it names').toContainText(read);
+    await expect(menu.getByRole('menuitem').first()).toBeFocused();
   });
-  await visit(page, 'Fleet');
-  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
-  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
-  await source(page).press('Enter');
-  const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem').first()).toBeFocused();
-  read();
-  await expect(page.locator('[data-part=sheet]:visible h1')).toHaveText('Ranger les factures');
-  await expect(menu.getByRole('menuitem').first()).toBeFocused();
-});
 
 test('Without a connection a sheet says of when it is, and nothing turns on it', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });

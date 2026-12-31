@@ -593,13 +593,19 @@ test.describe('bar', () => {
     };
   }
 
-  test('An order that one closed before its launch was confirmed stays closed', { tag: '@flow' }, async ({ page }) => {
-    const confirm = await unconfirmed(page);
-    await cross(page, 'Relire le guide').click();
-    await expect.poll(() => names(page)).toEqual([]);
-    await confirm();
-    expect(await names(page)).toEqual([]);
-  });
+  for (const next of ['the day', 'a new work'] as const)
+    test(`An order that one closed before its launch was confirmed stays closed, over ${next}`, { tag: '@flow' }, async ({ page }) => {
+      const confirm = await unconfirmed(page);
+      await cross(page, 'Relire le guide').click();
+      await expect.poll(() => names(page)).toEqual([]);
+      if (next === 'a new work') {
+        await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+        await expect(inUsine(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
+      }
+      await confirm();
+      expect(await names(page)).toEqual([]);
+      await expect(sheet(page)).toHaveCount(0);
+    });
 
   test('An order that one reads before its launch is confirmed stays on its step', { tag: '@flow' }, async ({ page }) => {
     const confirm = await unconfirmed(page);

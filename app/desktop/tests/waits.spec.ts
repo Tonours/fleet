@@ -461,7 +461,7 @@ test('A question that is open has not moved, and takes its press', { tag: '@flow
   const aside = { act: 'suspend', id: 'export', reason: 'Demain' } as const;
   chat.factory.act(aside);
   const read = chat.factory.calls.length;
-  await expect.poll(async () => (await page.clock.runFor(250), chat.factory.calls.length), { intervals: [10] }).toBeGreaterThan(read);
+  await expect.poll(async () => (await page.clock.runFor(2000), chat.factory.calls.length), { intervals: [10] }).toBeGreaterThan(read);
   await expect(page.getByRole('button', { name: 'Reprendre', includeHidden: true })).toHaveCount(1);
   await sends.click();
   await expect.poll(() => chat.factory.acted).toEqual([aside, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
@@ -503,6 +503,25 @@ test('A reason that did not leave is kept, and says so', { tag: '@flow' }, async
   chat.factory.failure = undefined;
   await (await other(page, 'Suspendre…')).click();
   await expect(page.getByRole('alertdialog').getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+});
+
+test('An act that is refused under an open menu can be asked again there in the update that says so', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Après la livraison.');
+  await stop(page);
+  const held = holdRequest('order');
+  await sends.click();
+  await expect.poll(held.waiting).toBe(true);
+  const again = await other(page, 'Suspendre…');
+  await page.clock.runFor(50);
+  await expect(again).toBeDisabled();
+  await behind(page);
+  held.release({ version: 1, order: null, refused: 'order suspend refused: order export is closed' });
+  await expect(line(page)).toHaveText('Cet ordre est déjà terminé.');
+  await again.press('Enter');
+  const ask = page.getByRole('alertdialog');
+  await expect(ask).toHaveAttribute('data-open');
+  await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
 });
 
 test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) => {

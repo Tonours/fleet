@@ -167,7 +167,10 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => {
-    if (whole && came?.starts && on) begins(on);
+    if (!whole || !came?.starts || !on) return;
+    /** Who turned to the Chief while it was read keeps their page. */
+    if (document.activeElement?.closest('#main-pane')) chose();
+    else begins(on);
   }, [whole, came, on, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
@@ -201,7 +204,6 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   };
   /** Who comes from elsewhere goes back there. */
   const back = came?.here ? up : undefined;
-  useBack(shown && !!row && !!back, up);
   const root = useRef<HTMLElement>(null);
   const launch = useLaunch(scope, (id, name) => {
     orders.act();

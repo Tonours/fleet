@@ -1861,8 +1861,8 @@
     padding: 0.75rem var(--inset) 1rem;
     &::before { height: 0.75rem }
     &:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--end) calc(-1 * var(--end)) }
-    &[data-hides=field] > :not([data-part=act]), &[data-hides=act] > [data-part=act] { display: none }
-    &[data-hides=field] > [data-part=act] { margin-top: 0 }
+    &[data-hides=field]:not(:has(textarea:focus)) > :not([data-part=act]), &[data-hides=act] > [data-part=act] { display: none }
+    &[data-hides=field]:not(:has(textarea:focus)) > [data-part=act] { margin-top: 0 }
     &[data-ready] [data-part=does] > [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
       --press-main: var(--press);
       border-color: var(--control-edge);

@@ -374,7 +374,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [
     /^a long wait on GitHub since (\S+): its CI has not ended on the last commit of PR #(\d+), .+$/s,
     (since, n) =>
-      `Longue attente de GitHub depuis le ${dated(since)}. La CI n’a pas fini sur le dernier commit de la PR #${n}, et son agent n’a rien à faire. Regarde ses contrôles sur GitHub. L’ordre repart seul dès qu’ils finissent`,
+      `Longue attente de GitHub depuis le ${dated(since)}. La CI n’a pas fini sur le dernier commit de la PR #${n}, que son agent attend aussi. Regarde ses contrôles sur GitHub. L’ordre repart seul dès qu’ils finissent`,
   ],
   // Who acts next, and on what.
   [/^(.+); its PR was not read: (.+)$/s, (work, why) => `${say(work)}. Sa PR n’a pas pu être lue : ${why}`],

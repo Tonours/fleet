@@ -7936,6 +7936,70 @@ fn a_check_of_another_app_holds_the_turn_and_never_passes() {
 }
 
 #[test]
+fn the_status_names_every_run_while_a_required_check_is_absent() {
+    run(async {
+        let all = [("lint", 15, ""), ("test", 15, "")];
+        for (required, left) in [
+            (&["macos", "test"][..], "test, lint"),
+            (&["macos"], "lint, test"),
+        ] {
+            let made = handed_to_macos().await;
+            made.line.answer(&[needs(&made.line, required, &all)]);
+            made.asleep(|_| true).await;
+            let shown = made.orders.status(&made.line.thread()).expect("status");
+            assert_eq!(shown["next"]["who"], "github", "{shown}");
+            let why = format!(
+                "checks.required: macos waits for earlier checks on this commit: {left}; awaited since "
+            );
+            assert!(action(&shown).starts_with(&why), "{shown}");
+            assert!(wakes(&made.line.env).is_empty());
+        }
+    });
+}
+
+#[test]
+fn a_wake_that_the_ci_canceled_is_none_of_those_before_a_stall() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let over = || needs_macos(&made.line, &[("lint", 15, "SUCCESS")]);
+        made.line.answer(&[over()]);
+        for woken in 1..=3 {
+            made.asleep(|_| wakes(env).len() == woken).await;
+        }
+        for _ in 0..500 {
+            if made.line.sleeps(300) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        // The third one is still on its way when a run of the same commit starts.
+        let last = "UPDATE wakes SET started_at = NULL WHERE id = (SELECT max(id) FROM wakes WHERE key LIKE '%:order:%')";
+        assert_eq!(db(env).execute(last, []).expect("on its way"), 1);
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.orders.sweep().await.expect("sweep");
+        for _ in 0..500 {
+            env.threads.sweep().await.expect("sweep");
+            if wakes(env).len() == 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(wakes(env).len(), 2, "dropped");
+
+        made.line.answer(&[over()]);
+        let shown = made
+            .asleep(|shown| wakes(env).len() == 3 || !shown["hold"].is_null())
+            .await;
+        assert!(shown["hold"].is_null(), "two wakes came: {shown}");
+        let shown = made.asleep(|shown| !shown["hold"].is_null()).await;
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.contains("woken 3 times"), "{hold}");
+        assert_eq!(wakes(env).len(), 3);
+    });
+}
+
+#[test]
 fn a_change_that_github_moved_past_is_not_handed_over_while_its_checks_run() {
     run(async {
         let made = handed_to_macos().await;

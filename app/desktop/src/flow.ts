@@ -211,7 +211,7 @@ export interface State {
 /** A count that stays short however far it goes. */
 const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
 
-/** What holds an order, by how the daemon says it. Its owner frees it, but for the last two: they do nothing of the order itself. */
+/** What holds an order, by how the daemon says it. Its owner frees it, but for the last three: they do nothing of the order itself. */
 const stops: [RegExp, Partial<State>][] = [
   [/^PR #\d+ is closed: /, { word: 'PR fermée' }],
   [/^no check ran on PR |^\S+ requires no status check, so /, { word: 'Sans contrôle' }],
@@ -220,6 +220,7 @@ const stops: [RegExp, Partial<State>][] = [
   [/^its thread (?:is gone|is resolved|failed): /, { word: 'Agent perdu' }],
   [/^its agent is blocked: /, { word: 'Au terminal' }],
   [/^Fleet is paused: /, { word: 'En pause', mark: 'resting', act: undefined }],
+  [/^a long wait on GitHub since /, { word: 'Longue attente', mark: 'warning', act: undefined }],
   [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
 ];
 

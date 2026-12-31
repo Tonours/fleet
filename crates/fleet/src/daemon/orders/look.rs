@@ -449,9 +449,14 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
     }
 }
 
-/// The names in `runs` that have not ended, each once, the first ones alone.
-fn unended<'a>(runs: impl Iterator<Item = &'a Value>) -> Vec<String> {
-    let names: BTreeSet<&str> = runs.filter_map(Value::as_str).collect();
+/// The names in `runs` that have not ended, each once, the first ones alone. Those of
+/// required checks go before the others.
+fn unended<'a>(runs: impl Iterator<Item = &'a Value>, required: &[&str]) -> Vec<String> {
+    let names = runs.filter_map(Value::as_str);
+    let names: BTreeSet<(bool, &str)> = names
+        .map(|name| (!required.contains(&name), name))
+        .collect();
+    let names: Vec<&str> = names.into_iter().map(|(_, name)| name).collect();
     let more = names.len().saturating_sub(SHOWN);
     let mut names: Vec<String> = names.into_iter().take(SHOWN).map(String::from).collect();
     if more > 0 {
@@ -999,16 +1004,19 @@ impl Orders {
         if pull.state != "OPEN" || any(CheckState::Unread) {
             return None;
         }
-        if any(CheckState::Running) {
-            return Some(Vec::new());
-        }
+        let running = any(CheckState::Running);
         if !any(CheckState::Missing) {
-            return None;
+            return running.then(Vec::new);
         }
-        let listed = runs(commit)?.iter();
+        let Some(listed) = runs(commit) else {
+            return running.then(Vec::new);
+        };
+        let listed = listed.iter();
         let listed = listed.filter(|run| ended(run) == CheckState::Running);
-        let left = unended(listed.flat_map(|run| [&run["name"], &run["context"]]));
-        if !left.is_empty() {
+        let required: Vec<&str> = pull.checks.iter().map(|check| &*check.name).collect();
+        let names = listed.flat_map(|run| [&run["name"], &run["context"]]);
+        let left = unended(names, &required);
+        if running || !left.is_empty() {
             return Some(left);
         }
         // A job that needs another is listed in its turn: only its workflow runs then.
@@ -1018,7 +1026,10 @@ impl Orders {
         let suites = whole(&answer["data"]["repository"]["object"]["checkSuites"])?.iter();
         // An app that runs nothing here leaves its suite open for ever.
         let left = suites.filter(|suite| turn(suite).is_some() && suite["status"] != "COMPLETED");
-        let left = unended(left.map(|suite| &suite["workflowRun"]["workflow"]["name"]));
+        let left = unended(
+            left.map(|suite| &suite["workflowRun"]["workflow"]["name"]),
+            &[],
+        );
         (!left.is_empty()).then_some(left)
     }
 

@@ -141,6 +141,11 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     phases: pr, own: waits('Fleet is paused: `fleet resume` wakes its agent for checks.required: CI requires no status check, lint failed'),
     word: 'En pause', mark: 'resting', now: 'Fleet est en pause.',
   },
+  {
+    phases: ['checking'],
+    own: holds('a long wait on GitHub since once: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end'),
+    word: 'Longue attente', mark: 'warning', now: 'Longue attente de GitHub depuis le once.',
+  },
   { phases: ['admitted', ...work], own: waits('its agent is starting; if this lasts, look for a dialog in the pane of web-1'), word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
   { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'a sentence of a newer daemon.' },
   { phases: ['admitted', 'planning'], own: { who: 'fleet', action: 'starts its agent' }, word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },

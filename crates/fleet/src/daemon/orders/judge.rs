@@ -144,6 +144,11 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
         let same = pull.checks.iter().filter(|check| check.state == state);
         same.map(|check| check.name.as_str()).collect()
     };
+    // Those that run are then among what the missing ones wait for.
+    let both = pull
+        .awaited
+        .as_ref()
+        .is_some_and(|wait| !wait.runs.is_empty() && !named(CheckState::Missing).is_empty());
     for (state, says) in [
         (CheckState::Failed, "failed"),
         (CheckState::Skipped, "was skipped, which is no pass"),
@@ -152,7 +157,7 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
         (CheckState::Missing, "has not run on this commit"),
     ] {
         let names = named(state);
-        if !names.is_empty() {
+        if !(names.is_empty() || both && state == CheckState::Running) {
             let names = names.join(", ");
             let since = pull.awaited.as_ref().map(|wait| iso_string(wait.since));
             let (standing, why) = match (state, &pull.awaited, since) {

@@ -126,6 +126,18 @@ pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
     })
 }
 
+/// Whether the agent never got the wake of this fact, nor will: it was dropped before it
+/// started, or is about to be. An earlier Fleet kept no key of a wake: it then counts.
+fn canceled(storage: &Storage, facts: &[OrderFact], fact: &OrderFact) -> CallResult<bool> {
+    let key = fact.body["key"].as_str().filter(|_| fact.kind == WAKE);
+    let Some((key, at)) = key.and_then(|key| Some((key, key.rsplit_once(':')?.1))) else {
+        return Ok(false);
+    };
+    Ok(storage
+        .wake(key)?
+        .is_none_or(|wake| wake.started_at.is_none() && !still_due(facts, at.parse().unwrap_or(0))))
+}
+
 /// What the agent has to give now, none while a review runs or something is unknown.
 /// While GitHub runs required checks: one that failed or was skipped, and what does not
 /// depend on them.
@@ -209,7 +221,13 @@ impl Orders {
         {
             return Ok(());
         }
-        let woken = given(&facts).take_while(|fact| is_about(fact, WAKE, &body));
+        let mut got = Vec::new();
+        for fact in &facts {
+            if !canceled(&self.storage, &facts, fact)? {
+                got.push(fact.clone());
+            }
+        }
+        let woken = given(&got).take_while(|fact| is_about(fact, WAKE, &body));
         let woken = woken.count();
         let patience = REST_MS * [1, 3, 9][woken.min(2)];
         if rested < patience
@@ -231,7 +249,7 @@ impl Orders {
             return Ok(());
         }
         // The last wake before a loss may have been in vain: one more is due.
-        let mut since = facts.iter().rev().map(|fact| fact.kind.as_str());
+        let mut since = got.iter().rev().map(|fact| fact.kind.as_str());
         let back = since.find(|kind| [WAKE, BACK].contains(kind)) == Some(BACK);
         if woken >= wakes && !back {
             body["woken"] = json!(woken);
@@ -248,8 +266,9 @@ impl Orders {
             event.push_str(&format!("\n  - {name}: {why}"));
         }
         // The same record wakes once, even if Fleet stops before the fact is written.
-        self.threads
-            .record_run_wake(&thread, &format!("order:{id}:{}", facts.len()), event);
+        let name = format!("order:{id}:{}", facts.len());
+        body["key"] = json!(format!("{}:{name}", thread.id));
+        self.threads.record_run_wake(&thread, &name, event);
         self.note(id, WAKE, &body)?;
         Ok(())
     }

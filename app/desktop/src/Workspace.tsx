@@ -1459,10 +1459,12 @@ export const Workspace = memo(function Workspace(props: Props) {
       held &&= e.repeat;
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
       /** This key was for the question before the one that has just come. */
-      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector('[data-part=ask-decision]:not([data-awake])');
+      const arriving = '[data-part=ask-decision]:not([data-awake])';
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector(arriving);
+      else if (e.target.matches('button, input[data-option-input]')) held ||= !!e.target.closest(arriving);
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
-        held = broughtBack(e.target);
+        held = broughtBack(e.target) !== 'visible';
         if (!held) return;
       }
       e.preventDefault();

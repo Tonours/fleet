@@ -13,6 +13,7 @@ import type { Reading, Scope } from './desktop';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
 import { ended, useTraversal } from './traversal';
+import { Leaving, WaitingLine } from './waiting-line';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
@@ -88,7 +89,7 @@ interface Props {
  */
 export function Blockages({ scope, connection, openQueue, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  const { list, end, note, busy, body, erase, ask, hold, open, extend } = useTraversal<
+  const { list, end, note, busy, asked, body, erase, ask, hold, open, extend } = useTraversal<
     BlockagePage<SeenBlockage>,
     never
   >(connection, () => void first());
@@ -117,6 +118,7 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
   const shown = list?.rows.length ?? 0;
   const words = states[list?.rows[0]?.state ?? 'blocked'];
   const until = list?.observedAt ?? 0;
+  const reads = { since: asked, says: 'Fleet relève l’état des agents.' };
   const since = list?.rows[0]?.seenAt ?? until;
 
   return (
@@ -180,11 +182,12 @@ export function Blockages({ scope, connection, openQueue, close }: Props) {
               Afficher la suite
             </Button>
           )}
+          <WaitingLine wait={list && busy ? reads : undefined} className="-order-1 my-0 basis-full" />
         </>
       }
     >
       <div role="status" className="text-sm/5 empty:hidden">
-        {busy && !list && 'Relevé des agents…'}
+        {busy && !list && <Leaving wait={reads}>Relevé des agents…</Leaving>}
         {end && (
           <StatusLabel as="p" tone="warning" className="m-0">
             {end}

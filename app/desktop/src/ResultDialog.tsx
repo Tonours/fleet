@@ -5,7 +5,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel, type BadgeTone } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, firstClick } from '#components/ui/button';
+import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
@@ -31,6 +31,7 @@ import {
   type Preview,
 } from './proofs';
 import { parts } from './tally';
+import { Leaving, underway, until, WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
 const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
@@ -70,6 +71,14 @@ function previousCorrections(prefix: string, current: string) {
   }
 }
 
+/** What goes on when nothing is sent. */
+const goesOn: Partial<Record<Command['action'], string>> = {
+  detail: 'Fleet relit le résultat.',
+  operation: 'Fleet relit son reçu.',
+  preview: 'Fleet prépare la section.',
+  prepare: 'Fleet prépare le partage.',
+  release: 'Fleet relit la PR.',
+};
 type Screen = Preview & { proof?: Proof; pair?: Pair; textOnly?: boolean };
 const field = 'mt-3 block';
 /** The bytes that the daemon takes of each text of a check. */
@@ -196,6 +205,12 @@ export function ResultDialog({
   const acknowledged = useRef('');
   const [quota, warn] = useState(false);
   const [busy, wait] = useState(false);
+  /** What is awaited, whether a button asked for it, and why that was not done: its foot says it, always in sight. */
+  const [sent, say] = useState<Wait>();
+  const [pressed, by] = useState(false);
+  const [problem, blame] = useState('');
+  /** The last receipt that stood for a reply. It can be of what left first, and not of what was changed since. */
+  const found = useRef<object>(undefined);
   const [asking, ask] = useState(asked);
   const title = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -267,20 +282,37 @@ export function ResultDialog({
     inputs.current = inputs.current.map((n) => n + 1);
     attach([]);
     notify('');
+    blame('');
   }
   function update(fields: Partial<Check>) {
     change({ ...editor!, check: { ...editor!.check, ...fields } });
   }
   async function send(q: Command) {
-    const result = await exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+    const reach = (q: Command) => exchange(scope, 'proof', { repo: pr.repo, number: pr.number, epoch, ...q });
+    const { operation } = q;
+    const result = await until(reach(q), {
+      says: goesOn[q.action],
+      told: say,
+      ...(!goesOn[q.action] && {
+        async receipt() {
+          const kept = await reach({ action: 'operation', operation });
+          if (kept.state === 'absent') return undefined;
+          if (kept.state === 'uncertain') throw 'timeout';
+          return kept.state === 'unknown' ? underway : (found.current = kept);
+        },
+      }),
+    });
     // Loss of the mission link applies across revisions, even during a command.
     if (alive.current && (result.state === 'unlinked' || result.state === 'ambiguous')) stand('gone');
     return result;
   }
-  async function run(q: Command = { action: 'detail' }) {
+  /** `false` when it was not done, for sure. */
+  async function run(q: Command = { action: 'detail' }, asked = true) {
     const mutation = ['record', 'correct', 'publish', 'share'].includes(q.action);
-    if (scope.disabled || running.current || (mutation && disabled)) return;
+    if (scope.disabled || running.current || (mutation && disabled)) return false;
     running.current = true;
+    by(asked);
+    blame('');
     /** The button of a release waits in its place. */
     if (q.action !== 'release') offer(undefined);
     wait(true);
@@ -301,8 +333,8 @@ export function ResultDialog({
           try {
             stored = reserve(q, v!.head, editor);
           } catch {
-            notify('Stockage local indisponible. Rien n’a été envoyé.');
-            return;
+            blame('Stockage local indisponible. Rien n’a été envoyé.');
+            return false;
           }
           q.operation = stored.operation;
         }
@@ -314,13 +346,14 @@ export function ResultDialog({
           review({ ...res, proof, pair: proof ? pairs[proof.id] : undefined, textOnly: q.textOnly });
           return;
         }
-        const entry = stored ?? pending.find((p) => p.operation === q.operation);
+        const first = pending.find((p) => p.operation === q.operation);
+        const entry = (res === found.current && first) || stored || first;
         if (res.state === 'unknown' || res.state === 'notObserved') {
           if (entry && res.operation === entry.operation) deferred = entry;
           else if (stored) settle('reserved', stored);
         } else if (entry) {
           // A refusal of a retry says nothing about the original attempt.
-          const retry = stored && pending.some((p) => p.operation === entry.operation);
+          const retry = stored && first;
           settle(retry && !res.operation && res.state !== 'uncertain' ? 'absent' : res.state, entry);
         }
         if (res.state === 'notObserved' && res.operation && res.preview) {
@@ -343,13 +376,10 @@ export function ResultDialog({
             attach([]);
           }
         } else {
-          notify(
-            res.state === 'absent'
-              ? 'Aucune trace pour l’instant. Tu peux reprendre avec la même clé.'
-              : message(res.state),
-          );
+          if (res.state === 'absent') notify('Aucune trace pour l’instant. Tu peux reprendre avec la même clé.');
+          else blame(message(res.state));
           if (res.state === 'changed' || res.state === 'conflict') review(undefined);
-          return;
+          return false;
         }
       }
       // A failure from here on concerns the refresh, not the write.
@@ -405,12 +435,12 @@ export function ResultDialog({
       const again = pending.some((p) => p.operation === stored?.operation);
       if (stored && !deferred && (kept || (!again && (error === 'rejected' || error === 'refused'))))
         settle(again ? 'absent' : 'rejected', stored);
-      notify(
-        kept ??
-          (stored && error !== 'rejected'
-            ? message('unknown')
-            : [note, message(String(error))].filter(Boolean).join(' · ')),
-      );
+      if (reading) notify([note, message(String(error))].filter(Boolean).join(' · '));
+      else if (kept || !stored || error === 'rejected') {
+        notify(note);
+        blame(kept ?? message(String(error)));
+        return false;
+      } else notify(message('unknown'));
     } finally {
       // Carry a write receipt across the scheduled reread, never a stale read error.
       if (started !== era.current && note) acknowledged.current = note;
@@ -425,15 +455,17 @@ export function ResultDialog({
     if (running.current || scope.disabled) return;
     running.current = true;
     wait(true);
+    by(true);
     notify('');
+    blame('');
     const started = era.current;
     const wanted = () => alive.current && started === era.current;
     try {
       const get = (side: 'before' | 'after') => picture(scope, pr, p, side, wanted);
-      const pair = await Promise.all([get('before'), get('after')]);
+      const pair = await until(Promise.all([get('before'), get('after')]), { says: 'Fleet lit les captures.', told: say });
       if (wanted()) display((old) => ({ ...old, [p.id]: pair }));
     } catch {
-      if (wanted()) notify('Captures incomplètes ou illisibles. Réessaie.');
+      if (wanted()) blame('Captures incomplètes ou illisibles. Réessaie.');
     } finally {
       running.current = false;
       wait(false);
@@ -453,7 +485,7 @@ export function ResultDialog({
   }, [proofs]);
   useLayoutEffect(() => {
     // On opening, and again once the proofs are back.
-    if (proofs && !busy && due.current) void run();
+    if (proofs && !busy && due.current) void run(undefined, false);
   }, [proofs, busy, scope.disabled]);
   useLayoutEffect(() => {
     // What was read to be shared or published belongs to that reading, even when the same result comes back.
@@ -590,6 +622,8 @@ export function ResultDialog({
           action="Partager les captures"
           disabled={disabled}
           during="Partage…"
+          wait={sent}
+          problem={problem}
           confirm={() => run({ action: 'share', proof: preview.proof!.id, preview: preview.preview })}
         >
           <p>
@@ -602,6 +636,7 @@ export function ResultDialog({
           variant="default"
           disabled={disabled}
           during="Publication…"
+          wait={sent}
           onClick={firstClick(() => run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly }))}
         >
           Publier sur la PR
@@ -617,6 +652,7 @@ export function ResultDialog({
         variant={live ? 'default' : 'outline'}
         disabled={disabled || !complete}
         during={correcting ? 'Envoi…' : 'Enregistrement…'}
+        wait={sent}
         onClick={firstClick(() =>
           run(
             correcting
@@ -714,6 +750,7 @@ export function ResultDialog({
           <>
             {reload}
             {step}
+            <WaitingLine wait={pressed ? sent : undefined} problem={problem || undefined} className="-order-1 my-0 basis-full" />
           </>
         )
       }
@@ -753,7 +790,11 @@ export function ResultDialog({
           {notice}
         </p>
       )}
-      {busy && <p role="status">Vérification en cours…</p>}
+      {busy && !pressed && (
+        <p role="status">
+          <Leaving wait={sent}>Vérification en cours…</Leaving>
+        </p>
+      )}
       {proofs && (home || requesting) && (shown || standing) && (
         <p data-part="tally" className="my-2 flex flex-wrap gap-2 pointer-coarse:items-center text-sm font-medium text-foreground">
           {shown
@@ -784,8 +825,9 @@ export function ResultDialog({
             : 'Bilan inconnu'}
         </p>
       )}
+      {/* What has just left says it in the foot. It is to be verified once its reply is lost. */}
       {proofs &&
-        pending.map((entry) => (
+        pending.filter((entry) => entry.absent || !sent?.check).map((entry) => (
           <div key={entry.operation} className={actions}>
             <span className="text-sm">
               {entry.absent ? 'Sans reçu' : 'Envoi à vérifier'} · {shortRevision(entry.head, heads)}
@@ -859,7 +901,8 @@ export function ResultDialog({
         )
       ) : editor && c ? (
         <>
-          <fieldset disabled={busy || unresolved}>
+          {/* What is on its way keeps its look, and takes no letter. */}
+          <fieldset inert={busy && pressed} disabled={!busy && unresolved}>
             {correcting ? (
               <label className={field}>
                 Ce qui doit changer

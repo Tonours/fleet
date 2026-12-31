@@ -6,6 +6,7 @@ import { dated, dateLabel, hostOf } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { ended, useTraversal } from './traversal';
+import { Leaving, WaitingLine } from './waiting-line';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
@@ -119,7 +120,7 @@ interface Props {
  */
 export function Access({ scope, connection, openQueue, close }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
+  const { list, exact, end, note, busy, asked, body, erase, ask, hold, open, extend, show, back } =
     useTraversal<AccessPage, AccessSelection>(connection, () => void first());
 
   async function first() {
@@ -157,6 +158,7 @@ export function Access({ scope, connection, openQueue, close }: Props) {
   const says = list && outcome(list, host);
   const unresolved = list?.counts.unresolved ?? 0;
   const read = list ? dated('de', list.at, scope.board.at) : '';
+  const reads = { since: asked, says: 'Fleet vérifie les accès.' };
 
   return (
     <Dialog
@@ -220,12 +222,13 @@ export function Access({ scope, connection, openQueue, close }: Props) {
                 Afficher la suite
               </Button>
             )}
+            <WaitingLine wait={list && busy ? reads : undefined} className="-order-1 my-0 basis-full" />
           </>
         )
       }
     >
       <div role="status" className="text-sm/5 empty:hidden">
-        {busy && !list && 'Vérification des accès…'}
+        {busy && !list && <Leaving wait={reads}>Vérification des accès…</Leaving>}
         {end && (
           <StatusLabel as="p" tone="warning" className="m-0">
             {end}

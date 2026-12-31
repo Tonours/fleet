@@ -1,8 +1,12 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { repositories } from './access';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
-import { order } from './factory';
-import { find, open, places, request, sends, visit } from './rig';
+import { sessions } from './blockages';
+import { order, plain } from './factory';
+import { small } from './phone';
+import { entries } from './queue';
+import { confirm, find, invitation, journal, open, places, request, result, seedMessages, sends, visit } from './rig';
 import { act, agent, look, other, sheet, title, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -17,6 +21,14 @@ const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau trava
 const here = (page: Page) => view(page).or(sheet(page));
 const button = (page: Page, name: string) => here(page).getByRole('button', { name, exact: true });
 const line = (page: Page) => here(page).locator('[data-part=waiting-line]');
+/** A question hides the page from who reads its roles. */
+const behind = (page: Page) => page.getByRole('region', { name: 'Ordre', exact: true, includeHidden: true });
+const ask = (page: Page) => page.getByRole('alertdialog');
+const inside = (page: Page, name: string) => ask(page).getByRole('button', { name, exact: true });
+const reason = (page: Page) => ask(page).getByLabel('Pourquoi');
+/** The act of a question by its place: its words change. */
+const does = (page: Page) => ask(page).locator('button').nth(1);
+const waited = (page: Page) => ask(page).locator('[data-part=waiting-line]');
 const check = 'Vérifier l’envoi';
 const unsure = 'Fleet l’a peut-être reçu. Le vérifier ne l’envoie pas une deuxième fois.';
 
@@ -39,10 +51,16 @@ async function onSheet(page: Page, orders = [stopped()]) {
 const stop = (page: Page) => page.clock.pauseAt(now + 60_000);
 /** What stops an order asks why: its question, with a reason, and the button that sends it. */
 async function asks(page: Page, name: 'Suspendre' | 'Abandonner', reason: string) {
-  await (await other(page, `${name}…`)).click();
-  const ask = page.getByRole('alertdialog');
-  await ask.getByLabel('Pourquoi').fill(reason);
-  return ask.getByRole('button', { name });
+  await opens(page, name);
+  await ask(page).getByLabel('Pourquoi').fill(reason);
+  return inside(page, name);
+}
+/** A menu and a question come with a frame of the window, which a test can have stopped. */
+async function opens(page: Page, name: 'Suspendre' | 'Abandonner') {
+  const tool = await other(page, `${name}…`);
+  await page.clock.runFor(50);
+  await tool.click();
+  await page.clock.runFor(50);
 }
 /** Whether the menu of an order still offers to stop it. */
 async function offers(page: Page, name: 'Suspendre' | 'Abandonner', can = true) {
@@ -54,6 +72,20 @@ async function offers(page: Page, name: 'Suspendre' | 'Abandonner', can = true) 
   await page.keyboard.press('Escape');
   await page.clock.runFor(50);
   await expect(tool).toHaveCount(0);
+}
+/** The clock stands still: a question leaves once it has moved. */
+async function closed(page: Page) {
+  await expect.poll(async () => (await page.clock.runFor(16), ask(page).count())).toBe(0);
+}
+/** A question whose act is on its way, and whose reply the test holds. */
+async function asked(page: Page) {
+  const rig = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Demain');
+  await stop(page);
+  const held = rig.holdRequest('order');
+  await sends.press('Enter');
+  await expect.poll(held.calls).toBe(1);
+  return { ...rig, held };
 }
 /** The reply is lost, and a second later, in the time of the window, Fleet is asked what it has: `asked` counts it. */
 async function lose(page: Page, held: { release: (how: string) => void }, asked: () => number, how = 'offline') {
@@ -125,15 +157,19 @@ test('What does not lead to a page says it after 300 ms', { tag: '@flow' }, asyn
   await sends.press('Enter');
   await expect.poll(held.calls).toBe(1);
   await page.clock.runFor(299);
-  await expect(button(page, 'Suspendre…')).toHaveAttribute('data-waiting', '');
+  await expect(inside(page, 'Suspendre')).toHaveAttribute('data-waiting', '');
   await page.clock.runFor(2);
+  await expect(inside(page, 'Suspension…')).toBeVisible();
+  await inside(page, 'Fermer').press('Enter');
+  await closed(page);
+  await page.clock.runFor(300);
   await expect(button(page, 'Suspension…')).toBeVisible();
-  await page.clock.runFor(2700);
+  await page.clock.runFor(2500);
   await expect(line(page)).toHaveText(/^3 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
   await page.clock.runFor(12_000);
   await button(page, check).press('Enter');
   await expect(line(page)).toContainText('Fleet n’a encore rien reçu');
-  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(ask(page)).toHaveCount(0);
   chat.factory.act({ act: 'suspend', id: 'export', reason: 'Demain' });
   await button(page, check).press('Enter');
   await expect(button(page, 'Reprendre')).toBeVisible();
@@ -312,6 +348,10 @@ for (const [what, did] of [
     await stop(page);
     const held = holdRequest('order');
     await sends.press('Enter');
+    if (did.act === 'suspend') {
+      await page.keyboard.press('Escape');
+      await closed(page);
+    }
     await expect.poll(held.calls).toBe(1);
     chat.factory.act(did);
     await page.clock.runFor(21_000);
@@ -440,6 +480,8 @@ test('So does the one that comes once another is over', { tag: '@flow' }, async 
   await stop(page);
   const held = holdRequest('order');
   await sends.press('Enter');
+  await page.keyboard.press('Escape');
+  await closed(page);
   await expect.poll(held.calls).toBe(1);
   await page.clock.runFor(15_000);
   await expect(button(page, check)).toBeVisible();
@@ -467,8 +509,183 @@ test('A question that is open has not moved, and takes its press', { tag: '@flow
   await expect.poll(() => chat.factory.acted).toEqual([aside, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
 });
 
+test('A question stays with its act, says for how long, and leaves once Fleet has done it', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held } = await asked(page);
+  /** Its last words are longer: it grows on the side of the other one, and stays under the finger. */
+  const place = async () => (({ x, y, width, height }) => ({ y, height, end: x + width }))((await does(page).boundingBox())!);
+  const before = await place();
+  const still = async () => expect(await place()).toEqual(before);
+  await page.clock.runFor(299);
+  await expect(inside(page, 'Annuler')).toBeVisible();
+  await page.clock.runFor(2);
+  await expect(inside(page, 'Fermer')).toBeVisible();
+  await expect(inside(page, 'Suspension…')).toBeFocused();
+  await expect(page.locator('[data-part=turning]'), 'one mark turns').toHaveCount(1);
+  await expect(reason(page)).toHaveValue('Demain');
+  expect(await reason(page).evaluate((el) => !!el.closest('[inert]')), 'what is on its way takes no letter').toBe(true);
+  await page.clock.runFor(2697);
+  await expect(waited(page)).toBeHidden();
+  await page.clock.runFor(2);
+  await expect(waited(page)).toHaveText(/^3 s ?Fleet n’a pas encore répondu\.$/);
+  await still();
+  await page.clock.runFor(12_000);
+  await expect(inside(page, check)).toBeFocused();
+  await expect(waited(page)).toHaveText(new RegExp(`^15 s ?${unsure}$`));
+  await still();
+  await page.keyboard.press('Enter');
+  await expect(waited(page)).toContainText('Fleet n’a encore rien reçu. L’envoi continue');
+  await still();
+  chat.factory.act({ act: 'suspend', id: 'export', reason: 'Demain' });
+  await page.keyboard.press('Enter');
+  await closed(page);
+  await expect(button(page, 'Reprendre')).toBeEnabled();
+  expect(held.calls()).toBe(1);
+});
+
+for (const [how, leave] of [
+  ['its button', (page: Page) => inside(page, 'Fermer').click()],
+  ['Escape', (page: Page) => page.keyboard.press('Escape')],
+] as const)
+  test(`A question that one closes with ${how} leaves its wait to its page`, { tag: '@flow' }, async ({ page }) => {
+    const { held } = await asked(page);
+    await page.clock.runFor(4000);
+    const says = behind(page).locator('[data-part=waiting-line]');
+    await expect(says, 'the page behind it does not repeat it').toHaveText('');
+    await expect(behind(page).locator('[data-part=does]')).toHaveText('Relancer');
+    await leave(page);
+    await expect(says, 'nor does it wait for the next second').toHaveText(/^4 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
+    await closed(page);
+    await page.clock.runFor(300);
+    await expect(button(page, 'Suspension…')).toBeFocused();
+    await button(page, 'Suspension…').click({ force: true });
+    await expect(ask(page)).toHaveCount(0);
+    held.pass();
+    await expect(button(page, 'Reprendre')).toBeEnabled();
+    expect(held.calls()).toBe(1);
+  });
+
+test('What is done in a question changes its page once, when the list has it', { tag: '@flow' }, async ({ page }) => {
+  const { held } = await asked(page);
+  await page.clock.runFor(4000);
+  const said = await behind(page).locator('[data-part=act]').evaluateHandle((stands) => {
+    const all = [stands.textContent];
+    new MutationObserver(() => all.at(-1) !== stands.textContent && all.push(stands.textContent)).observe(stands, { subtree: true, childList: true, characterData: true });
+    return all;
+  });
+  held.pass();
+  await closed(page);
+  await expect(button(page, 'Reprendre')).toBeEnabled();
+  expect((await said.jsonValue()).map((words) => words!.match(/Relancer$|Suspen[^.]*…$|Reprendre$/)?.[0])).toEqual(['Relancer', 'Reprendre']);
+});
+
+test('A list that comes late after a question is waited for on the page', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held } = await asked(page);
+  await page.clock.runFor(4000);
+  const done = chat.factory.act({ act: 'suspend', id: 'export', reason: 'Demain' });
+  chat.factory.failure = 'timeout';
+  held.release(done);
+  await closed(page);
+  await expect(button(page, 'Relancer')).toBeDisabled();
+  await page.clock.runFor(300);
+  await expect(button(page, 'Suspension…')).toBeVisible();
+  await offers(page, 'Abandonner', false);
+  chat.factory.failure = undefined;
+  await page.clock.runFor(21_000);
+  await expect(button(page, 'Reprendre')).toBeEnabled();
+  expect(chat.factory.acted).toHaveLength(1);
+});
+
+test('A question stays until its receipt is read, even once nothing reads its order', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await onSheet(page, [stopped(), order('menu', 'building', now, { title: 'Ouvrir le menu' })]);
+  const sends = await asks(page, 'Abandonner', 'Plus utile');
+  await stop(page);
+  const held = holdRequest('order');
+  await sends.press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  Object.assign(chat.factory, { orders: chat.factory.orders.filter(({ id }) => id !== 'export'), lost: 'export' });
+  await page.clock.runFor(21_000);
+  await expect(behind(page)).toContainText('n’a pas pu être lu');
+  await expect(waited(page)).toHaveText(`21 s${unsure}`);
+  held.release('rejected');
+  await closed(page);
+  await expect(line(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+});
+
+test('A question says why its act was not done, and one press tries again', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held } = await asked(page);
+  const place = await does(page).boundingBox();
+  await page.clock.runFor(5000);
+  held.release('rejected');
+  await expect(waited(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await expect(waited(page)).toHaveRole('alert');
+  await expect(inside(page, 'Annuler')).toBeVisible();
+  await expect(inside(page, 'Suspendre')).toBeFocused();
+  expect(await does(page).boundingBox()).toEqual(place);
+  await expect(reason(page)).toHaveValue('Demain');
+  await reason(page).press('End');
+  await page.keyboard.type(' matin');
+  await inside(page, 'Suspendre').click();
+  await expect.poll(() => chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Demain matin' }]);
+  await closed(page);
+  await expect(button(page, 'Reprendre')).toBeEnabled();
+});
+
+test('When nobody knows, a question still reads and does not send, and its words can be copied', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held } = await asked(page);
+  chat.factory.failure = 'offline';
+  await lose(page, held, () => chat.factory.calls.length);
+  await expect(waited(page)).toHaveText(`Hors connexion. ${unsure}`);
+  await expect(inside(page, 'Fermer')).toBeVisible();
+  expect(await reason(page).evaluate((el) => !!el.closest('[inert]'))).toBe(false);
+  chat.factory.failure = undefined;
+  await inside(page, check).press('Enter');
+  await expect(waited(page)).toHaveText('Pas parti : hors connexion. Ta raison est gardée.');
+  await expect(inside(page, 'Suspendre')).toBeEnabled();
+  expect(chat.factory.acted).toEqual([]);
+});
+
+for (const [when, leaves] of [
+  ['at once', async (page) => (await asked(page)).held.pass()],
+  [
+    'late',
+    async (page) => {
+      const { held } = await asked(page);
+      await page.clock.runFor(4000);
+      held.pass();
+    },
+  ],
+  [
+    'before anything was sent',
+    async (page) => {
+      const { chat, holdRequest } = await onSheet(page);
+      await asks(page, 'Suspendre', 'Demain');
+      await stop(page);
+      const reads = holdRequest('orders');
+      await page.clock.runFor(21_000);
+      await expect.poll(reads.waiting).toBe(true);
+      chat.factory.act({ act: 'suspend', id: 'export', reason: 'Demain' });
+      reads.pass();
+    },
+  ],
+] as [string, (page: Page) => Promise<void>][])
+  test(`A question that leaves by itself ${when} takes along the press that was meant for it`, { tag: '@flow' }, async ({ page }) => {
+    await leaves(page);
+    await closed(page);
+    const { x, y, width, height } = (await button(page, 'Usine').boundingBox())!;
+    const press = () => page.mouse.click(x + width / 2, y + height / 2);
+    await expect(button(page, 'Autres actions')).toBeFocused();
+    await press();
+    await page.clock.runFor(280);
+    await press();
+    await expect(sheet(page)).toBeVisible();
+    await expect(button(page, 'Autres actions')).toBeFocused();
+    await page.clock.runFor(20);
+    await press();
+    await expect(view(page)).toBeVisible();
+  });
+
 /** The browser has an image to show first: from here on, nothing that the window leaves to a task of its own is drawn. */
-const behind = (page: Page) => page.evaluate(() => void (MessagePort.prototype.postMessage = () => {}));
+const late = (page: Page) => page.evaluate(() => void (MessagePort.prototype.postMessage = () => {}));
 for (const [how, says, lost] of [
   ['is refused', 'Cet ordre est déjà terminé.', false],
   ['did not leave', 'Pas parti : hors connexion. Rien n’a changé.', true],
@@ -486,7 +703,7 @@ for (const [how, says, lost] of [
       await expect(line(page)).toHaveText(`Hors connexion. ${unsure}`);
       chat.factory.failure = undefined;
     }
-    await behind(page);
+    await late(page);
     if (lost) await button(page, check).press('Enter');
     else held.release({ version: 1, order: null, refused: 'order retry refused: order export is closed' });
     await expect(line(page)).toHaveText(says);
@@ -494,15 +711,27 @@ for (const [how, says, lost] of [
     await expect.poll(() => chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }]);
   });
 
+test('A question that is refused frees its button in the update that says so: the next press counts', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held } = await asked(page);
+  await expect.poll(held.waiting).toBe(true);
+  await late(page);
+  held.release({ version: 1, order: null, refused: 'order suspend refused: order export is closed' });
+  await expect(waited(page)).toHaveText('Cet ordre est déjà terminé.');
+  await inside(page, 'Suspendre').press('Enter');
+  await expect.poll(() => chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Demain' }]);
+});
+
 test('A reason that did not leave is kept, and says so', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await onSheet(page);
   const send = await asks(page, 'Suspendre', 'Après la livraison.');
   chat.factory.failure = 'rejected';
   await send.click();
-  await expect(line(page)).toHaveText(/^Pas parti : .+\. Ta raison est gardée\.$/);
+  await expect(waited(page)).toHaveText(/^Pas parti : .+\. Ta raison est gardée\.$/);
   chat.factory.failure = undefined;
-  await (await other(page, 'Suspendre…')).click();
-  await expect(page.getByRole('alertdialog').getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+  await inside(page, 'Annuler').click();
+  await expect(line(page)).toHaveText(/^Pas parti : .+\. Ta raison est gardée\.$/);
+  await opens(page, 'Suspendre');
+  await expect(reason(page)).toHaveValue('Après la livraison.');
 });
 
 test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) => {
@@ -675,6 +904,67 @@ for (const [what, name, act, over] of [
     await expect.poll(() => chat.factory.acted).toEqual([act, { act: 'improve', id: 'i1-2' }]);
   });
 
+for (const [name, act] of [
+  ['Lancer sur web', { act: 'improve', id: 'i1-1' }],
+  ['Écarter', { act: 'dismiss', id: 'i1-1' }],
+  ['Analyser maintenant', { act: 'study' }],
+] as const)
+  test(`In a study what is done takes no second press before the list is read again: ${name}`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
+    await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+    await expect(button(page, name).first()).toBeVisible();
+    await stop(page);
+    const reads = holdRequest('orders');
+    await button(page, name).first().press('Enter');
+    await expect.poll(reads.waiting).toBe(true);
+    await page.clock.runFor(1000);
+    const waits = view(page).locator('button[data-waiting]');
+    await expect(waits).toBeFocused();
+    await expect(view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Écarter' }), 'nor does another one').toBeDisabled();
+    await page.keyboard.press('Enter');
+    reads.pass();
+    await expect(waits).toHaveCount(0);
+    await expect(view(page).getByRole('button', { name: 'Écarter' }).last()).toBeEnabled();
+    expect(chat.factory.acted).toEqual([act]);
+  });
+
+test('In a study what waits is still there for who comes back, and is not asked twice', { tag: '@flow' }, async ({ page }) => {
+  const act = { act: 'improve', id: 'i1-1' } as const;
+  const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
+  const go = (name: RegExp) => view(page).getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).press('Enter');
+  const back = async () => {
+    await go(/^Lignes/);
+    await expect(view(page).getByRole('article', { name: 'Ligne de web' })).toBeVisible();
+    await go(/^Améliorer/);
+  };
+  const next = view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Lancer sur web' });
+  await go(/^Améliorer/);
+  await expect(next).toBeVisible();
+  await stop(page);
+  const held = holdRequest('order');
+  await button(page, 'Lancer sur web').first().press('Enter');
+  await expect.poll(held.calls).toBe(1);
+  chat.factory.act(act);
+  const read = chat.factory.calls.length;
+  await page.clock.runFor(21_000);
+  await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
+  await expect(view(page).getByRole('button', { name: /^Améliorer/ })).not.toContainText('2');
+  await back();
+  await expect(line(page).filter({ visible: true })).toHaveText(`21 s${unsure}`);
+  await expect(next).toBeDisabled();
+
+  const list = holdRequest('orders');
+  held.release({ version: 1, order: 'web-1', refused: null });
+  await expect(button(page, check)).toHaveCount(0);
+  await back();
+  await expect(next).toBeDisabled();
+  await next.press('Enter');
+  list.pass();
+  await expect(next).toBeEnabled();
+  expect(chat.factory.acted).toEqual([act]);
+  expect(held.calls()).toBe(1);
+});
+
 type Day = Awaited<ReturnType<typeof day>>;
 /** What this window keeps of what has left, until its receipt. */
 const pending = (page: Page, of = '') =>
@@ -789,4 +1079,999 @@ test('An answer says what it waits for in the place of its hint, and is never se
   await expect(page.getByText('Réception à vérifier')).toHaveCount(0);
   expect(held.calls()).toBe(1);
   expect(rig.calls.filter((call) => call.answer)).toEqual([]);
+});
+
+type Rig = Awaited<ReturnType<typeof open>>;
+/** An act, ready to be pressed. */
+interface Ready {
+  rig: Rig;
+  press: () => Promise<void>;
+  /** Where it says what it waits for. */
+  within: Locator;
+  /** What was typed for it. */
+  typed?: () => Promise<void>;
+}
+interface Act {
+  reach: (page: Page) => Promise<Ready>;
+  /** What is asked of Fleet, and what tells it from a reading. */
+  by: 'proposal' | 'proof' | 'review' | 'line';
+  sends: (call: ReturnType<typeof journal>[number]) => unknown;
+  /** What is known to have done nothing, and what is said of it. */
+  not?: string;
+  failed: string;
+  says?: string;
+  done: string | RegExp;
+}
+/** Presses `yes` in the question of `button`. It is still open when it was not done. */
+const through = (page: Page, button: Locator, yes: string, fill?: () => Promise<unknown>) => async () => {
+  if (!(await ask(page).count())) {
+    await button.press('Enter');
+    await page.clock.runFor(100);
+    await fill?.();
+  }
+  await inside(page, yes).press('Enter');
+};
+async function agreement(page: Page, body = 'Une ligne') {
+  const at = Date.now();
+  const rig = await open(page, undefined, true, true, {
+    now: at,
+    eligible: false,
+    prepare: ({ queue }) => {
+      queue.enabled = true;
+      queue.items = entries('proposal', 1, at, 'p');
+      queue.proposals = {
+        p0: {
+          ...{ id: 'p0', agent: 'ops', project: 'portail', tool: 'github.comment', summary: 'Répondre à la review' },
+          ...{ args: { body }, preconditions: [], status: 'pending' },
+          createdAt: new Date(at - 60_000).toISOString(),
+          expiresAt: new Date(at + 3_600_000).toISOString(),
+        },
+      };
+    },
+  });
+  await find(page, 'Toutes les demandes');
+  const all = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await all.locator('[data-reference]').click();
+  return { rig, within: ask(page), opener: (name: string) => all.getByRole('button', { name }) };
+}
+async function checked(page: Page) {
+  const { dialog, ...rig } = await result(page);
+  const press = (name: string) => dialog.getByRole('button', { name, exact: true });
+  return { rig, within: dialog, press };
+}
+async function edited(page: Page, lines: Rig['chat']['factory']['lines'] = {}) {
+  const lesson = { id: 'stall', kind: 'stall' as const, value: null, orders: ['menu', 'panier'], of: 6 };
+  const add = { threatAlways: false, wakes: 2, step: null, guidance: null };
+  const rig = await open(page, undefined, true, true, {
+    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, lines, lessons: [{ ...lesson, add }] }),
+  });
+  await visit(page, 'Usine');
+  await view(page).getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).click();
+  return { rig, within: view(page).getByRole('article', { name: 'Ligne de web' }) };
+}
+const refusedFields = 'Vérifie les champs et le format des captures.';
+const keyless = { not: 'canceled', failed: 'Empreinte annulée, rien n’est parti.' };
+const verdict = 'Fleet n’a pas encore répondu. Tu peux aller ailleurs, elle est en route.';
+/** In a question, « Fermer » says that one can leave. */
+const short = 'Fleet n’a pas encore répondu.';
+
+const acts: Record<string, Act> = {
+  'An agreement': {
+    by: 'proposal',
+    sends: (call) => call.proposal && call.proposal.act !== 'read',
+    async reach(page) {
+      const { opener, ...ready } = await agreement(page);
+      return { ...ready, press: through(page, opener('Approuver…'), 'Approuver') };
+    },
+    failed: 'Fleet refuse de l’appliquer en l’état, et la proposition attend toujours. Si ce qu’elle modifie a changé depuis, l’agent doit la proposer à nouveau.',
+    says: verdict,
+    done: 'Proposition approuvée. Son action attend que Fleet l’exécute.',
+  },
+  'A refusal': {
+    by: 'proposal',
+    sends: (call) => call.proposal && call.proposal.act !== 'read',
+    async reach(page) {
+      const { opener, ...ready } = await agreement(page);
+      const [reason, note] = [ask(page).getByRole('combobox', { name: 'Raison' }), ask(page).getByRole('textbox')];
+      return {
+        ...ready,
+        press: through(page, opener('Refuser…'), 'Refuser', async () => (await reason.selectOption('unneeded'), note.fill('Déjà fait'))),
+        typed: async () => (await expect(reason).toHaveValue('unneeded'), expect(note).toHaveValue('Déjà fait')),
+      };
+    },
+    failed: 'Fleet n’a pas pris cette décision. La proposition attend toujours.',
+    says: verdict,
+    done: 'Cette proposition est refusée. Rien ne confirme que ta raison a été gardée.',
+  },
+  'A correction': {
+    by: 'proof',
+    sends: (call) => call.proof?.action === 'correct',
+    async reach(page) {
+      const { press, ...ready } = await checked(page);
+      await press('Demander une correction').click();
+      const field = ready.within.getByLabel('Ce qui doit changer');
+      await field.fill('Garde le menu');
+      return { ...ready, press: () => press('Envoyer à l’agent').press('Enter'), typed: () => expect(field).toHaveValue('Garde le menu') };
+    },
+    failed: refusedFields,
+    done: 'Correction enregistrée · en attente de réponse',
+  },
+  'An observation': {
+    by: 'proof',
+    sends: (call) => call.proof?.action === 'record',
+    async reach(page) {
+      const { press, ...ready } = await checked(page);
+      await press('Ajouter une vérification').click();
+      const names = ['Scénario', 'Étapes suivies', 'Comportement observé'];
+      for (const name of names) await ready.within.getByLabel(name).fill(name);
+      return {
+        ...ready,
+        press: () => press('Enregistrer mon observation').press('Enter'),
+        typed: async () => {
+          for (const name of names) await expect(ready.within.getByLabel(name)).toHaveValue(name);
+        },
+      };
+    },
+    failed: refusedFields,
+    done: 'Observation enregistrée.',
+  },
+  'A publication': {
+    by: 'proof',
+    sends: (call) => call.proof?.action === 'publish',
+    async reach(page) {
+      const { press, ...ready } = await checked(page);
+      await press('Préparer la section Vérifications').click();
+      await expect(press('Publier sur la PR')).toBeEnabled();
+      return { ...ready, press: () => press('Publier sur la PR').press('Enter') };
+    },
+    failed: refusedFields,
+    done: 'Publication confirmée sur GitHub.',
+  },
+  'A share': {
+    by: 'proof',
+    sends: (call) => call.proof?.action === 'share',
+    async reach(page) {
+      const { press, rig } = await checked(page);
+      await press('Voir les captures').click();
+      await press('Préparer le partage des captures').click();
+      await expect(press('Partager ces deux captures')).toBeEnabled();
+      return { rig, within: ask(page), press: through(page, press('Partager ces deux captures'), 'Partager les captures') };
+    },
+    failed: refusedFields,
+    says: short,
+    done: 'Partage confirmé sur GitHub.',
+  },
+  'A request of a review': {
+    ...keyless,
+    by: 'review',
+    sends: (call) => call.review?.action === 'confirm',
+    async reach(page) {
+      const { send, ...rig } = await invitation(page);
+      return { rig, within: ask(page), press: through(page, send, 'Envoyer la demande') };
+    },
+    says: short,
+    done: /^Message livré dans Slack/,
+  },
+  'The end of a follow-up': {
+    ...keyless,
+    by: 'review',
+    sends: (call) => call.review?.action === 'revoke',
+    async reach(page) {
+      const { send, panel, ...rig } = await invitation(page);
+      await send.click();
+      await confirm(page, 'Envoyer la demande');
+      const stops = panel.getByRole('button', { name: 'Retirer le suivi' });
+      await expect(stops).toBeEnabled();
+      return { rig, within: ask(page), press: through(page, stops, 'Confirmer le retrait') };
+    },
+    says: short,
+    done: /^Suivi retiré\./,
+  },
+  'The line of a project': {
+    by: 'line',
+    sends: (call) => call.line?.workflow,
+    async reach(page) {
+      const { rig, within } = await edited(page);
+      await within.getByLabel('Consignes pour l’agent').fill('Utilise npm.');
+      await within.getByRole('button', { name: 'Revoir le changement' }).click();
+      return {
+        ...{ rig, within, press: () => within.getByRole('button', { name: 'Enregistrer' }).press('Enter') },
+        typed: () => expect(within).toContainText('Utilise npm.'),
+      };
+    },
+    failed: 'Pas enregistré : Fleet l’a refusé. Tes changements restent ici.',
+    says: 'Fleet écrit ces étapes.',
+    done: 'Enregistré. Les prochains ordres suivront cette ligne.',
+  },
+  'A lesson that is put aside': {
+    by: 'line',
+    sends: (call) => call.line?.workflow,
+    async reach(page) {
+      const { rig, within } = await edited(page);
+      const field = within.getByLabel('Consignes pour l’agent');
+      await field.fill('Utilise npm.');
+      return {
+        ...{ rig, within, press: () => within.getByRole('button', { name: 'Écarter' }).press('Enter') },
+        typed: () => expect(field).toHaveValue('Utilise npm.'),
+      };
+    },
+    failed: 'Pas enregistré : Fleet l’a refusé. Rien n’a changé.',
+    says: 'Fleet écarte cette proposition.',
+    done: 'Proposition écartée. Elle ne reviendra pas.',
+  },
+};
+/** Only one of them shows: in the question, or in the foot of the page. */
+const toldIn = (within: Locator) => within.locator('[data-part=waiting-line]').filter({ visible: true });
+for (const [what, act] of Object.entries(acts))
+  test(`${what} says in its place why it was not done and for how long it waits, and is never sent twice`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { rig, press, within, typed } = await act.reach(page);
+    const calls = journal(rig.chat);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const told = toldIn(within);
+
+    const refused = rig.holdRequest(act.by, true);
+    await press();
+    await expect.poll(refused.waiting).toBe(true);
+    refused.release(act.not ?? 'rejected');
+    await expect(told).toHaveText(act.failed);
+    await expect(told).toHaveRole('alert');
+    await typed?.();
+
+    const held = rig.holdRequest(act.by, true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    await page.clock.runFor(2999);
+    await expect(told).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expect(told).toHaveText(`3 s${act.says ?? `${short} Tu peux aller ailleurs.`}`);
+    await page.clock.runFor(12_000);
+    await expect(told).toHaveText(`15 s${unsure}`);
+    const checks = within.getByRole('button', { name: check });
+    await checks.press('Enter');
+    await expect(told).toContainText('Fleet n’a encore rien reçu. L’envoi continue, rien ne part deux fois.');
+    held.does();
+    await checks.press('Enter');
+    await expect(page.getByText(act.done).filter({ visible: true }).first()).toBeVisible();
+    await expect.poll(async () => (await page.clock.runFor(16), told.count())).toBe(0);
+    expect(calls.filter(act.sends)).toHaveLength(1);
+  });
+
+for (const [what, works] of [
+  ['A share', ({ proofs }) => void (proofs.flags.partial = true)],
+  ['A request of a review', ({ proofs }) => void (proofs.sending.unknown = true)],
+] as [string, (chat: Rig['chat']) => void][])
+  test(`${what} that Fleet has and still works on says so, and does not leave again`, { tag: '@flow' }, async ({ page }) => {
+    const { reach, by, sends } = acts[what];
+    await page.clock.install();
+    const { rig, press, within } = await reach(page);
+    const calls = journal(rig.chat);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    works(rig.chat);
+    const held = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    held.does();
+    await page.clock.runFor(15_000);
+    const checks = within.getByRole('button', { name: check });
+    await checks.press('Enter');
+    await expect(toldIn(within)).toHaveText('15 sFleet l’a reçu et y travaille encore. Rien ne part deux fois.');
+    await expect(checks).toBeEnabled();
+    expect(calls.filter(sends)).toHaveLength(1);
+    held.pass();
+    await expect(page.getByText(/^Envoi à vérifier/).filter({ visible: true }).first()).toBeVisible();
+  });
+
+for (const [what, says] of [
+  ['A share', 'Consulter l’opération'],
+  ['A request of a review', 'Réponse perdue. Consulte le reçu avant de continuer.'],
+])
+  for (const [how, leave] of [
+    ['leaves its question', async () => {}],
+    ['comes after its question was closed', async (page: Page) => (await page.keyboard.press('Escape'), closed(page))],
+  ] as const)
+    test(`${what} whose lost reply ${how} waits no more`, { tag: '@flow' }, async ({ page }) => {
+      const { reach, by } = acts[what];
+      await page.clock.install();
+      const { rig, press } = await reach(page);
+      await page.clock.pauseAt(Date.now() + 60_000);
+      const held = rig.holdRequest(by, true);
+      await press();
+      await expect.poll(held.waiting).toBe(true);
+      await page.clock.runFor(4000);
+      await leave(page);
+      await expect(page.locator('button[data-waiting]')).toHaveCount(1);
+      held.release('timeout');
+      await expect(page.getByText(says).filter({ visible: true }).first()).toBeVisible();
+      await closed(page);
+      await page.clock.runFor(1000);
+      await expect(page.locator('button[data-waiting]')).toHaveCount(0);
+      await expect(page.locator('[data-part=turning]:visible')).toHaveCount(0);
+    });
+
+for (const [what, reason, theirs] of [
+  ['The line of a project', 'Tes changements restent ici.', { wakes: 3 }],
+  ['A lesson that is put aside', 'Rien n’a changé.', { dismissed: ['tests'] }],
+] as const) {
+  test(`${what} is looked for when its reply was lost`, { tag: '@flow' }, async ({ page }) => {
+    const { reach, by, sends, done } = acts[what];
+    await page.clock.install();
+    const { rig, press, within, typed } = await reach(page);
+    const calls = journal(rig.chat);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const first = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(first.waiting).toBe(true);
+    first.release('timeout');
+    await expect(toldIn(within)).toHaveCount(0);
+    await page.clock.runFor(1000);
+    await expect(toldIn(within)).toHaveText(`Pas enregistré : Fleet ne répond pas. ${reason}`);
+    await typed?.();
+    const second = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(second.waiting).toBe(true);
+    second.does();
+    second.release('timeout');
+    await expect.poll(async () => (await page.clock.runFor(500), within.getByText(done).isVisible())).toBe(true);
+    await expect(toldIn(within)).toHaveCount(0);
+    expect(calls.filter(sends)).toHaveLength(1);
+  });
+
+  test(`${what} that another window wrote first is no receipt, and is to be compared`, { tag: '@flow' }, async ({ page }) => {
+    const { reach, by } = acts[what];
+    await page.clock.install();
+    const { rig, press, within } = await reach(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    rig.chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, ...theirs } as typeof plain };
+    held.release('timeout');
+    const changed = within.getByText('Cette ligne a changé depuis ton brouillon. Compare avant d’enregistrer, ou repars de la version actuelle.');
+    await expect.poll(async () => (await page.clock.runFor(500), changed.isVisible())).toBe(true);
+    await expect(toldIn(within)).toHaveCount(0);
+    await expect(within.getByLabel('Consignes pour l’agent')).toHaveValue('Utilise npm.');
+  });
+}
+
+for (const [where, gone] of [
+  ['at its act', false],
+  ['over the line that it has left', true],
+] as const)
+  test(`A lesson that another one was put aside before says so ${where}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: { ...plain, dismissed: ['tests'] } } });
+    const aside = within.getByRole('button', { name: 'Écarter' });
+    await expect(aside).toBeEnabled();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest('line', true);
+    await aside.press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    /** Two names that read as one once they are joined. */
+    rig.chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, dismissed: ['tests,stall'] } };
+    if (gone) rig.chat.factory.lessons = [];
+    held.release('timeout');
+    const says = within.getByText('Cette ligne a changé entre-temps.');
+    await expect.poll(async () => (await page.clock.runFor(500), says.count())).toBe(1);
+    await expect(aside).toHaveCount(gone ? 0 : 1);
+    await expect(toldIn(within)).toHaveCount(gone ? 0 : 1);
+  });
+
+test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: plain, problem: 'its file is damaged' } });
+  await within.getByRole('button', { name: 'Revoir le changement' }).click();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = rig.holdRequest('line', true);
+  await within.getByRole('button', { name: 'Enregistrer' }).press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(15_000);
+  const checks = within.getByRole('button', { name: check });
+  await checks.press('Enter');
+  await expect(toldIn(within)).toContainText('Fleet n’a encore rien reçu.');
+  held.does();
+  await checks.press('Enter');
+  await expect(within.getByText('Enregistré. Les prochains ordres suivront cette ligne.')).toBeVisible();
+  expect(rig.chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
+});
+
+test('A line that is damaged in another way since is no receipt of its repair', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: plain, problem: 'its file is damaged' } });
+  await within.getByRole('button', { name: 'Revoir le changement' }).click();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = rig.holdRequest('line', true);
+  await within.getByRole('button', { name: 'Enregistrer' }).press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  rig.chat.factory.lines.web = { revision: 'r9', workflow: plain, problem: 'it is not UTF-8' };
+  held.release('timeout');
+  await expect.poll(async () => (await page.clock.runFor(500), toldIn(within).count())).toBe(1);
+  await expect(toldIn(within)).toHaveText('Cette ligne a changé entre-temps.');
+  await expect(within.getByText('it is not UTF-8')).toBeVisible();
+  await expect(within.getByText('Enregistré. Les prochains ordres suivront cette ligne.')).toHaveCount(0);
+});
+
+test('A lesson that waits keeps its place when one writes it on the line meanwhile', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, press, within } = await acts['A lesson that is put aside'].reach(page);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = rig.holdRequest('line', true);
+  await press();
+  await expect.poll(held.waiting).toBe(true);
+  await within.getByRole('button', { name: 'Ajouter à la ligne' }).press('Enter');
+  await expect(within.getByLabel('Fleet t’appelle')).toHaveValue('2');
+  const review = within.getByRole('button', { name: 'Revoir les 2 changements' });
+  await expect(review, 'the line that says what waits is on this step').toBeDisabled();
+  await page.clock.runFor(15_000);
+  held.does();
+  await within.getByRole('button', { name: check }).press('Enter');
+  await expect(within.getByText('Proposition écartée. Elle ne reviendra pas.')).toBeVisible();
+  await expect(within.getByRole('region', { name: 'Propositions' })).toHaveCount(0);
+  await expect(within.getByLabel('Fleet t’appelle')).toHaveValue('2');
+  await expect(review).toBeEnabled();
+});
+
+test('Why a line was not saved leaves once one writes again', { tag: '@flow' }, async ({ page }) => {
+  const { rig, press, within } = await acts['A lesson that is put aside'].reach(page);
+  const refused = rig.holdRequest('line', true);
+  await press();
+  await expect.poll(refused.waiting).toBe(true);
+  refused.release('rejected');
+  await expect(toldIn(within)).toHaveText('Pas enregistré : Fleet l’a refusé. Rien n’a changé.');
+  await within.getByLabel('Consignes pour l’agent').press('End');
+  await page.keyboard.type(' Toujours');
+  await expect(toldIn(within)).toHaveCount(0);
+});
+
+test('A correction that leaves keeps its look, and takes no letter', { tag: '@flow' }, async ({ page }) => {
+  const { rig, press, within } = await acts['A correction'].reach(page);
+  const field = within.getByLabel('Ce qui doit changer');
+  const look = () => field.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el).opacity, getComputedStyle(el).backgroundColor, el.getBoundingClientRect().top]);
+  const before = await look();
+  const held = rig.holdRequest('proof', true);
+  await press();
+  await expect.poll(held.waiting).toBe(true);
+  await expect(within.locator('button[data-waiting=late]')).toBeVisible();
+  expect(await look()).toEqual(before);
+  await expect(within.getByText(/^Envoi à vérifier/)).toHaveCount(0);
+  expect(await field.evaluate((el) => !!el.closest('[inert]'))).toBe(true);
+  held.release('rejected');
+  await expect(toldIn(within)).toHaveText(refusedFields);
+  expect(await field.evaluate((el) => !!el.closest('[inert]'))).toBe(false);
+});
+
+test('The receipt of what left first takes nothing of what was written since', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, press, within } = await acts['A correction'].reach(page);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const field = within.getByLabel('Ce qui doit changer');
+  const first = rig.holdRequest('proof', true);
+  await press();
+  await expect.poll(first.waiting).toBe(true);
+  first.release('timeout');
+  const looks = within.getByRole('button', { name: 'Consulter l’opération' });
+  await expect.poll(async () => (await page.clock.runFor(500), looks.isVisible())).toBe(true);
+  await looks.press('Enter');
+  await expect(within.getByRole('button', { name: 'Revérifier cette demande' })).toBeVisible();
+  await field.fill('Garde le filtre');
+  const second = rig.holdRequest('proof', true);
+  await press();
+  await expect.poll(second.waiting).toBe(true);
+  /** Fleet did what left first after all. */
+  first.does();
+  await page.clock.runFor(15_000);
+  await within.getByRole('button', { name: check }).press('Enter');
+  await expect(within.getByText('Correction enregistrée · en attente de réponse').filter({ visible: true }).first()).toBeVisible();
+  await expect(field).toHaveValue('Garde le filtre');
+  expect(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.endsWith(':draft')).map(([, value]) => value).join())).toContain('Garde le filtre');
+});
+
+for (const [state, says] of [
+  ['conflict', 'La section gérée a été modifiée. Fleet a conservé le texte de la PR.'],
+  ['uncertain', `Fleet ne répond pas. ${unsure}`],
+])
+  test(`A receipt that is ${state} is not told as nothing received`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { rig, press, within } = await acts['A publication'].reach(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest('proof', true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    await page.clock.runFor(15_000);
+    const reads = rig.holdRequest('proof', true);
+    await within.getByRole('button', { name: check }).press('Enter');
+    await expect.poll(reads.waiting).toBe(true);
+    reads.release({ version: 1, state, operation: null });
+    await expect(toldIn(within)).toContainText(says);
+  });
+
+test('A question that is asked again does not repeat why it failed before', { tag: '@flow' }, async ({ page }) => {
+  const { held } = await asked(page);
+  held.release('rejected');
+  await expect(waited(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await inside(page, 'Annuler').press('Enter');
+  await closed(page);
+  await expect(line(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await opens(page, 'Suspendre');
+  await expect(reason(page)).toHaveValue('Demain');
+  await expect(waited(page)).toBeHidden();
+});
+
+/** What only reads, up to its button. */
+const readings: Record<string, { reach: (page: Page) => Promise<{ rig: Rig; within: Locator }>; by: string; says: string; then: string | RegExp }> = {
+  'Préparer la section Vérifications': { reach: checked, by: 'proof', says: 'Fleet prépare la section.', then: 'Section de la PR' },
+  'Voir les captures': { reach: checked, by: 'proof-file', says: 'Fleet lit les captures.', then: 'Préparer le partage des captures' },
+  'Préparer le partage des captures': {
+    async reach(page) {
+      const { press, ...ready } = await checked(page);
+      await press('Voir les captures').click();
+      await expect(press('Préparer le partage des captures')).toBeEnabled();
+      return ready;
+    },
+    ...{ by: 'proof', says: 'Fleet prépare le partage.', then: 'Partager les captures' },
+  },
+  'Relire la demande': {
+    async reach(page) {
+      const { press, ...ready } = await checked(page);
+      await press('Demander une review').click();
+      await ready.within.getByLabel('Destinataire Slack').selectOption('dm:lea');
+      await ready.within.getByLabel('Message de review').fill('Peux-tu vérifier les droits ?');
+      return ready;
+    },
+    ...{ by: 'review', says: 'Fleet prépare la demande.', then: 'Message privé à Léa Martin' },
+  },
+};
+for (const [name, { reach, by, says, then }] of Object.entries(readings))
+  test(`What only reads says what it reads, and has no send to check: ${name}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { rig, within } = await reach(page);
+    const reads = within.getByRole('button', { name, exact: true });
+    await expect(reads).toBeEnabled();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest(by);
+    await reads.press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    await page.clock.runFor(2999);
+    await expect(toldIn(within)).toHaveCount(0);
+    await page.clock.runFor(12_001);
+    await expect(toldIn(within)).toHaveText(`15 s${says}`);
+    await expect(toldIn(within)).toHaveRole('status');
+    await expect(within.getByRole('button', { name: check })).toHaveCount(0);
+    held.pass();
+    await expect(within.getByText(then).filter({ visible: true }).first()).toBeVisible();
+    await expect(within.getByText(says)).toHaveCount(0);
+  });
+
+test('A result that opens says for how long it is read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const rig = await open(page, undefined, true, true);
+  const held = rig.holdRequest('proof');
+  await page.keyboard.press('p');
+  await page.getByText('Affiner les droits').click();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await page.getByRole('button', { name: 'Voir le résultat' }).press('Enter');
+  await expect.poll(async () => (await page.clock.runFor(16), held.waiting()), { intervals: [10] }).toBe(true);
+  const says = page.getByRole('dialog', { name: 'Résultat de la PR' }).getByRole('status').filter({ visible: true });
+  await expect(says).toHaveText('Vérification en cours…');
+  await page.clock.runFor(3000);
+  await expect(says).toHaveText('3 sFleet relit le résultat.');
+  held.pass();
+  await expect(page.getByText('Exporter un contact sans permission')).toBeVisible();
+});
+
+for (const what of ['A request of a review', 'The end of a follow-up'])
+  test(`${what} that is done says for how long what follows is read`, { tag: '@flow' }, async ({ page }) => {
+    const { reach, by, done } = acts[what];
+    await page.clock.install();
+    const { rig, press } = await reach(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const says = page.getByRole('region', { name: 'Première demande de review', includeHidden: true }).getByRole('status', { includeHidden: true }).first();
+    const held = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    held.pass();
+    const reads = rig.holdRequest(by, true);
+    await expect.poll(reads.waiting).toBe(true);
+    await expect(says).toHaveText('Vérification en cours…');
+    await closed(page);
+    await page.clock.runFor(3000);
+    await expect(says).toHaveText(/^\d s ?Fleet relit les demandes\.$/);
+    reads.pass();
+    await expect(page.getByText(done).filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('Fleet relit les demandes.')).toHaveCount(0);
+  });
+
+test('A request that Slack refuses gives its words back, and says to read it again', { tag: '@flow' }, async ({ page }) => {
+  const { send, panel, peer } = await invitation(page);
+  peer.sending.refused = true;
+  await send.click();
+  await confirm(page, 'Envoyer la demande');
+  await expect(ask(page)).toHaveCount(0);
+  await expect(panel.getByRole('status').first()).toHaveText('Envoi refusé par Slack. Relis la demande avant de réessayer.');
+  await expect(panel.getByLabel('Message de review')).toHaveValue('Peux-tu vérifier les droits ?');
+  await expect(panel.getByRole('button', { name: 'Relire la demande' })).toBeEnabled();
+  expect(peer.sending.posts).toBe(1);
+});
+
+test('The older activity of a request says for how long it is read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { dialog, peer, holdRequest } = await result(page);
+  const at = Date.now();
+  peer.request('delivered', { activity: Array.from({ length: 12 }, (_, i) => ({ id: 12 - i, kind: 'reply', head: 'a'.repeat(40), at, outcome: 'verified' })) });
+  peer.follow('scheduled');
+  await dialog.getByText('Demander une review').click();
+  await dialog.getByText('Activité du suivi').click();
+  const lines = dialog.getByText(/^Réponse/);
+  const shown = await lines.count();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = holdRequest('review', true);
+  await dialog.getByRole('button', { name: 'Activité plus ancienne' }).press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(3000);
+  await expect(toldIn(dialog)).toHaveText('3 sFleet lit l’activité.');
+  held.pass();
+  await expect(dialog.getByRole('button', { name: 'Activité plus ancienne' })).toHaveCount(0);
+  await expect(toldIn(dialog)).toHaveCount(0);
+  expect(await lines.count()).toBeGreaterThan(shown);
+});
+
+test('What another act waits for stands still behind a question, then says its seconds at once', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { send, panel, dialog, holdRequest } = await invitation(page);
+  await send.click();
+  await confirm(page, 'Envoyer la demande');
+  const stops = panel.getByRole('button', { name: 'Retirer le suivi' });
+  await expect(stops).toBeEnabled();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = holdRequest('proof');
+  await dialog.getByRole('button', { name: 'Recharger le résultat' }).press('Enter');
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(2000);
+  await stops.press('Enter');
+  await page.clock.runFor(8000);
+  await expect(inside(page, 'Confirmer le retrait')).toBeVisible();
+  await expect(page.getByText('Fleet relit le résultat.')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await expect(toldIn(dialog)).toHaveText(/^10 s ?Fleet relit le résultat\.$/);
+});
+
+test('Back on its list, a verdict still says what it waits for, and its receipt can be read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, opener } = await agreement(page);
+  const calls = journal(rig.chat);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const held = rig.holdRequest('proposal', true);
+  await through(page, opener('Approuver…'), 'Approuver')();
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(4000);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  const all = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await all.getByRole('button', { name: 'Retour à la liste' }).press('Enter');
+  await expect(all.locator('[data-reference]')).toBeVisible();
+  await expect(toldIn(all)).toHaveText(`4 s${verdict}`);
+  await expect(all.getByRole('button', { name: 'Recharger la liste' })).toBeDisabled();
+  await page.clock.runFor(11_000);
+  await expect(toldIn(all)).toHaveText(`15 s${unsure}`);
+  const checks = all.getByRole('button', { name: check });
+  await expect(checks).toBeEnabled();
+  held.does();
+  await checks.press('Enter');
+  await expect(all.getByText(acts['An agreement'].done)).toBeVisible();
+  await expect(toldIn(all)).toHaveCount(0);
+  expect(calls.filter(acts['An agreement'].sends)).toHaveLength(1);
+});
+
+test('A verdict that was given up says nothing over the next one', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { rig, opener, within } = await agreement(page);
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const press = through(page, opener('Approuver…'), 'Approuver');
+  const first = rig.holdRequest('proposal', true);
+  await press();
+  await expect.poll(first.waiting).toBe(true);
+  rig.chat.queue.restart();
+  const all = page.getByRole('dialog', { name: 'Toutes les demandes' });
+  await expect.poll(async () => (await page.clock.runFor(1000), all.getByText(/la connexion a changé/).isVisible())).toBe(true);
+  await closed(page);
+  const reads = rig.holdRequest('attention');
+  await all.getByRole('button', { name: 'Recharger la liste' }).press('Enter');
+  await expect.poll(reads.waiting).toBe(true);
+  await page.clock.runFor(15_000);
+  await expect(all.getByRole('status')).toHaveText('15 sFleet lit la liste.');
+  await expect(all.getByRole('button', { name: check })).toHaveCount(0);
+  reads.pass();
+  await all.locator('[data-reference]').press('Enter');
+  await expect(opener('Approuver…')).toBeEnabled();
+  const second = rig.holdRequest('proposal', true);
+  await press();
+  await expect.poll(second.waiting).toBe(true);
+  first.release('rejected');
+  await page.clock.runFor(15_000);
+  await expect(toldIn(within)).toHaveText(`15 s${unsure}`);
+  await expect(inside(page, check)).toBeEnabled();
+});
+
+test('The end of a question of before says why it was refused, and has no receipt to read', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { send, panel, peer, ...rig } = await invitation(page);
+  await send.click();
+  await confirm(page, 'Envoyer la demande');
+  await expect(panel.getByRole('button', { name: 'Retirer le suivi' })).toBeEnabled();
+  peer.follow('obsolete');
+  await panel.getByRole('button', { name: 'Actualiser la demande' }).click();
+  await panel.getByText('Examiner la question précédente').click();
+  await page.clock.pauseAt(Date.now() + 60_000);
+  const press = through(page, panel.getByRole('button', { name: 'Retirer cette question' }), 'Confirmer le retrait de la question');
+  const refused = rig.holdRequest('review', true);
+  await press();
+  await expect.poll(refused.waiting).toBe(true);
+  refused.release('rejected');
+  await expect(waited(page)).toHaveText('Demande refusée. Vérifie les informations et actualise la demande.');
+  const held = rig.holdRequest('review', true);
+  await press();
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(15_000);
+  await expect(waited(page)).toHaveText(`15 s${short}`);
+  await expect(inside(page, check)).toHaveCount(0);
+  held.pass();
+  await closed(page);
+  await expect(panel.getByRole('status').first()).toContainText('Question retirée sans réponse.');
+  expect(peer.sending.retireCalls).toBe(1);
+});
+
+const many = Array.from({ length: 65 }, (_, i) => i);
+for (const [name, by, first, says] of [
+  ['Toutes les demandes', 'attention', 'Lecture de la liste…', 'Fleet lit la liste.'],
+  ['Accès par dépôt', 'access', 'Vérification des accès…', 'Fleet vérifie les accès.'],
+  ['Agents bloqués', 'blockages', 'Relevé des agents…', 'Fleet relève l’état des agents.'],
+] as const)
+  test(`A list says for how long it has been read, and has no send to check: ${name}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const { holdRequest } = await open(page, undefined, true, true, {
+      now,
+      prepare({ queue, access, blockages }) {
+        queue.enabled = access.enabled = blockages.enabled = true;
+        queue.items = entries('question', 130, now, 'q');
+        access.items = many.flatMap((i) => repositories(`p${i}`, false, false));
+        blockages.sessions = many.flatMap((i) => sessions(`a${i}`, now - 3_600_000, 'blocked', 'blocked'));
+      },
+    });
+    await stop(page);
+    const list = page.getByRole('dialog', { name });
+    const held = holdRequest(by);
+    await find(page, name);
+    await expect.poll(async () => (await page.clock.runFor(16), held.waiting()), { intervals: [10] }).toBe(true);
+    await expect(list.getByRole('status')).toHaveText(first);
+    await page.clock.runFor(3000);
+    await expect(list.getByRole('status')).toHaveText(`3 s${says}`);
+    await page.clock.runFor(12_000);
+    await expect(list.getByRole('status')).toHaveText(`15 s${says}`);
+    await expect(page.getByRole('button', { name: check })).toHaveCount(0);
+    held.pass();
+    await expect(list.locator('[data-reference]')).toHaveCount(100);
+
+    /** Its foot says it once there are lines to read. */
+    const next = list.getByRole('button', { name: 'Afficher la suite' });
+    const place = await next.boundingBox();
+    const slow = holdRequest(by);
+    await next.press('Enter');
+    await expect.poll(slow.waiting).toBe(true);
+    await page.clock.runFor(2999);
+    await expect(toldIn(list)).toHaveCount(0);
+    await page.clock.runFor(12_001);
+    await expect(toldIn(list)).toHaveText(`15 s${says}`);
+    await expect(page.getByRole('button', { name: check })).toHaveCount(0);
+    expect(await list.locator('button[data-waiting]').boundingBox()).toEqual(place);
+    slow.pass();
+    await expect(list.locator('[data-reference]')).toHaveCount(130);
+    await expect(toldIn(list)).toHaveCount(0);
+  });
+
+/** What the Chief follows, with the button that ends it. */
+async function followed(page: Page) {
+  await page.clock.install({ time: now });
+  const rig = await open(page, undefined, true, true, {
+    now,
+    prepare: ({ watches }) =>
+      void watches.push({
+        ...{ conversation: 'thread:t1', thread: 't1', label: 'Navigation', deadline: null, source: null, action: null },
+        ...{ checked: now - 6000, success: now - 6000, state: 'active', alert: null },
+      }),
+  });
+  const panel = page.locator('[data-part=tracking]');
+  await panel.locator(':scope > summary').click();
+  await stop(page);
+  return { rig, panel, press: through(page, panel.getByRole('button', { name: 'Arrêter le suivi' }), 'Arrêter le suivi') };
+}
+
+for (const [where, by, refusal, words, reach] of [
+  ['in the conversation', 'watch', 'rejected', 'Suivi refusé. Vérifie la mission et l’échéance.', followed],
+  ['in a request of a review', 'review', keyless.not, keyless.failed, async (page: Page) => (await page.clock.install(), acts['A request of a review'].reach(page))],
+] as const)
+  test(`What a question says is not said behind it before it closes, ${where}`, { tag: '@flow' }, async ({ page }) => {
+    const { rig, press } = await reach(page);
+    const refused = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(refused.waiting).toBe(true);
+    refused.release(refusal);
+    await expect(waited(page)).toHaveText(words);
+    await expect(page.getByText(words)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await expect(page.getByText(words)).toBeVisible();
+  });
+
+test('What the Chief follows says in its question how long its end takes, and why it was refused', { tag: '@flow' }, async ({ page }) => {
+  const { rig, panel, press } = await followed(page);
+  const calls = journal(rig.chat);
+  const refused = rig.holdRequest('watch');
+  await press();
+  await expect.poll(refused.waiting).toBe(true);
+  refused.release('rejected');
+  await expect(waited(page)).toHaveText('Suivi refusé. Vérifie la mission et l’échéance.');
+  await expect(waited(page)).toHaveRole('alert');
+
+  const held = rig.holdRequest('watch');
+  await press();
+  await expect.poll(held.waiting).toBe(true);
+  await page.clock.runFor(3000);
+  await expect(waited(page)).toHaveText(`3 s${short}`);
+  await page.clock.runFor(12_000);
+  await expect(waited(page)).toHaveText(`15 s${short}`);
+  await expect(inside(page, 'Fermer')).toBeVisible();
+  await expect(inside(page, check)).toHaveCount(0);
+  held.pass();
+  await closed(page);
+  await expect(panel.getByRole('button', { name: 'Arrêter le suivi' })).toHaveCount(0);
+  expect(calls.filter((call) => call.watch)).toHaveLength(1);
+});
+
+test('A message of the queue says what it waits for once it leaves, and is never sent twice', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat, refresh, holdRequest } = await open(page, undefined, true, true, { now });
+  seedMessages(chat, 1);
+  const [before] = chat.turns;
+  Object.assign(before, { state: 'pending', reply: null, finished: null });
+  await refresh();
+  await expect(page.getByRole('button', { name: 'Mettre en file' })).toBeVisible();
+  const box = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await box.fill('Et ensuite ?');
+  await box.press('Enter');
+  const queued = page.getByRole('region', { name: 'Messages en file' });
+  await expect(queued.getByRole('status')).toHaveText('Un message partira ensuite.');
+  const calls = journal(chat);
+  await stop(page);
+  const held = holdRequest('message');
+  Object.assign(before, { state: 'answered', reply: 'Terminé', finished: now });
+  await expect.poll(async () => (await page.clock.runFor(100), held.waiting()), { intervals: [10] }).toBe(true);
+  await page.clock.runFor(3000);
+  await expect(queued.getByRole('status')).toHaveText('3 sFleet n’a pas encore répondu. Tu peux aller ailleurs.');
+  await page.clock.runFor(12_000);
+  await expect(queued.getByRole('status')).toContainText(`15 s${unsure}`);
+  const checks = queued.getByRole('button', { name: check });
+  await checks.press('Enter');
+  await expect(queued.getByRole('status')).toContainText('Fleet n’a encore rien reçu. L’envoi continue');
+  held.does();
+  await checks.press('Enter');
+  await expect(queued).toHaveCount(0);
+  expect(chat.turns.at(-1)!.message).toBe('Et ensuite ?');
+  expect(calls.filter((call) => call.message)).toHaveLength(1);
+});
+
+for (const [how, viewport, stands] of [
+  ['upright', small.viewport, 'over'],
+  ['on its side', { width: 844, height: 390 }, 'over'],
+  ['with its keyboard open', { width: 844, height: 300 }, 'before'],
+] as const)
+  test.describe(`a phone ${how}`, () => {
+    test.use({ ...small, viewport });
+    test(`A question says ${stands} its buttons what it waits for, and they stay under the thumb`, { tag: '@flow' }, async ({ page }) => {
+      const { chat, held, holdRequest } = await asked(page);
+      const acts = async () => {
+        const [leaves, does] = await Promise.all([0, 1].map((n) => ask(page).locator('button').nth(n).boundingBox()));
+        return { y: [leaves!.y, does!.y], height: [leaves!.height, does!.height], end: does!.x + does!.width };
+      };
+      const before = await acts();
+      const still = async () => {
+        const row = (await waited(page).boundingBox())!;
+        const [first] = await ask(page).locator('button').all();
+        if (stands === 'over') expect(row.y + row.height).toBeLessThanOrEqual(before.y[0]);
+        else expect(row.x + row.width).toBeLessThanOrEqual((await first.boundingBox())!.x);
+        expect((await ask(page).boundingBox())!.y).toBeGreaterThanOrEqual(0);
+        expect(await acts()).toEqual(before);
+      };
+      await page.clock.runFor(3000);
+      await expect(waited(page)).toHaveText(`3 s${short}`);
+      await still();
+      await page.clock.runFor(12_000);
+      await expect(inside(page, check)).toBeVisible();
+      await still();
+      held.release('rejected');
+      await expect(waited(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+      await still();
+      const last = holdRequest('order');
+      await page.clock.runFor(300);
+      await inside(page, 'Suspendre').tap();
+      await expect.poll(last.waiting).toBe(true);
+      await page.clock.runFor(300);
+      await inside(page, 'Fermer').tap();
+      await closed(page);
+      last.pass();
+      await expect(button(page, 'Reprendre')).toBeEnabled();
+      expect(chat.factory.acted).toHaveLength(1);
+    });
+  });
+
+test.describe('a phone', () => {
+  test.use(small);
+  for (const [what, reach] of [
+    [
+      'an order',
+      async (page) => {
+        const rig = await onSheet(page);
+        await stop(page);
+        const press = async () => (await asks(page, 'Suspendre', 'Demain')).tap();
+        return { ...{ rig, by: 'order', stands: behind(page), place: behind(page).locator('[data-part=does]'), press }, refused: 'Pas parti : Fleet l’a refusé. Ta raison est gardée.', says: `${short} Tu peux aller ailleurs.` };
+      },
+    ],
+    [
+      'an agreement',
+      async (page) => {
+        await page.clock.install();
+        const { rig, opener } = await agreement(page, 'Une ligne\n'.repeat(80));
+        await page.clock.pauseAt(Date.now() + 60_000);
+        const stands = page.getByRole('dialog', { name: 'Toutes les demandes', includeHidden: true });
+        const press = async () => (await opener('Approuver…').tap(), await page.clock.runFor(300), inside(page, 'Approuver').tap());
+        return { ...{ rig, by: 'proposal', stands, place: stands.locator('button', { hasText: /^(Approuver…|Envoi…)$/ }), press }, refused: String(acts['An agreement'].failed), says: verdict };
+      },
+    ],
+  ] as [string, (page: Page) => Promise<{ rig: Rig; by: string; stands: Locator; place: Locator; press: () => Promise<unknown>; refused: string; says: string }>][])
+    test(`What stands behind a question stays as it was, then says what the question said, and its button has not moved: ${what}`, { tag: '@flow' }, async ({ page }) => {
+      const { rig, by, stands, place, press, refused, says } = await reach(page);
+      const first = rig.holdRequest(by, true);
+      await press();
+      await expect.poll(first.waiting).toBe(true);
+      const at = await place.boundingBox();
+      const tells = async (words: string) => {
+        await expect(stands.locator('[data-part=waiting-line]').last()).toHaveText(words);
+        expect(await place.boundingBox(), words).toEqual(at);
+      };
+      await page.clock.runFor(4000);
+      await expect(waited(page)).toHaveText(`4 s${says.replace(' Tu peux aller ailleurs.', '')}`);
+      await tells('');
+      first.release('rejected');
+      await expect(waited(page)).toHaveText(refused);
+      await tells('');
+      await inside(page, 'Annuler').tap();
+      await tells(refused);
+      await closed(page);
+      const last = rig.holdRequest(by, true);
+      await press();
+      await expect.poll(last.waiting).toBe(true);
+      await tells(refused);
+      await page.clock.runFor(4000);
+      await expect(waited(page)).toHaveText(`4 s${says.replace(' Tu peux aller ailleurs.', '')}`);
+      await tells(refused);
+      await inside(page, 'Fermer').tap();
+      await tells(`4 s${says}`);
+      await closed(page);
+      await tells(`4 s${says}`);
+    });
+});
+
+test('A question that leaves says the same until it has gone', { tag: '@flow' }, async ({ page }) => {
+  const { held } = await asked(page);
+  await page.clock.runFor(4000);
+  await expect(waited(page)).toBeVisible();
+  const words = await ask(page).evaluateHandle((question) => {
+    const others: (string | null)[] = [];
+    const text = question.textContent;
+    new MutationObserver(() => question.textContent !== text && others.push(question.textContent)).observe(question, { subtree: true, childList: true, characterData: true });
+    return others;
+  });
+  held.pass();
+  await closed(page);
+  expect(await words.jsonValue()).toEqual([]);
 });

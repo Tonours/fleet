@@ -5,7 +5,7 @@ import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
@@ -18,6 +18,7 @@ import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
 import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
+import { Leaving, underway, until, useBehind, WaitingLine } from './waiting-line';
 import { inOne, limited } from './writing';
 
 /** A row of buttons. */
@@ -74,7 +75,7 @@ type Reply = {
   more?: boolean;
   proposal?: Invitation;
   preview?: string;
-  request?: Entry;
+  request?: Entry | null;
 };
 type Command = {
   action: string;
@@ -93,6 +94,14 @@ type Draft = { text: string; route: string; edit: string };
 type Pending = { operation: string; edit: string };
 type Prepared = { seen?: string; proposal: Invitation; preview: string };
 
+/** What goes on when nothing is sent. */
+const goesOn: Record<string, string> = {
+  detail: 'Fleet relit les demandes.',
+  operation: 'Fleet relit son reçu.',
+  check: 'Fleet cherche le message dans Slack.',
+  inspect: 'Fleet relit la PR.',
+  preview: 'Fleet prépare la demande.',
+};
 const verifyRetirement =
   'Retrait à vérifier. Actualise la demande et consulte « Activité du suivi » avant de continuer.';
 
@@ -222,12 +231,16 @@ export function ReviewRequest({
   const [unread, doubt] = useState(false);
   const [busy, wait] = useState(false),
     [quota, warn] = useState(false);
+  /** What is awaited, and the row of buttons that asked for it, if one did. */
+  const [sent, say] = useState<{ by: string; wait?: Wait }>({ by: '' });
+  const line = (row: string) => <WaitingLine wait={sent.by === row ? sent.wait : undefined} />;
   const [rows, history] = useState<Entry[]>([]),
     [more, page] = useState(false);
   const [examined, examine] = useState<string>();
   const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
   const [note, notify] = useState('');
+  const told = useBehind(note);
   const [ts, at] = useState('');
   const running = useRef(false);
   const retry = useRef(false);
@@ -252,7 +265,7 @@ export function ReviewRequest({
     // Nothing can be read while disconnected: that is not an empty history.
     if (scope.disabled) doubt(true);
     else if (running.current) retry.current = true;
-    else void run({ action: 'detail' });
+    else void run({ action: 'detail' }, '');
   }, [unfolded, scope.disabled]);
   const away = offer === 'frozen' || offer === 'none';
   useEffect(() => {
@@ -273,8 +286,8 @@ export function ReviewRequest({
   const outcome = useRef<HTMLParagraphElement>(null);
   /** What came of a press shows, from wherever in the request it was made. */
   useLayoutEffect(() => {
-    if (note && !busy) outcome.current?.scrollIntoView({ block: 'nearest' });
-  }, [note, busy]);
+    if (told && !busy) outcome.current?.scrollIntoView({ block: 'nearest' });
+  }, [told, busy]);
   // An open form survives an outage until it is folded.
   const kept = useRef(false);
   if (offer === 'new') kept.current = unfolded;
@@ -322,6 +335,8 @@ export function ReviewRequest({
                   action="Confirmer le retrait de la question"
                   disabled={blocked}
                   during="Retrait…"
+                  wait={sent.wait}
+                  problem={note}
                   confirm={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
                 >
                   <p>
@@ -329,6 +344,7 @@ export function ReviewRequest({
                     le suivi avec {recipient(row.proposal.audience)} au prochain passage.
                   </p>
                 </AlertDialog>
+                {line('retire')}
               </div>
             </div>
           ) : (
@@ -361,17 +377,21 @@ export function ReviewRequest({
                 >
                   J’ai traité ce retour
                 </Button>
+                {line('inspect')}
               </div>
             </div>
           ) : (
-            <Button
-              variant="outline"
-              disabled={blocked}
-              during="Lecture…"
-              onClick={() => run({ action: 'inspect', target: row.operation })}
-            >
-              Examiner le retour
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={blocked}
+                during="Lecture…"
+                onClick={() => run({ action: 'inspect', target: row.operation })}
+              >
+                Examiner le retour
+              </Button>
+              {line('inspect')}
+            </div>
           ))}
         {!!row.activity?.length && (
           <ActivityLog
@@ -423,8 +443,21 @@ export function ReviewRequest({
       warn(true);
     }
   }
-  function call(cmd: Command) {
-    return exchange(scope, 'review', { ...pr, epoch: scope.board.desktop.feed.cursor.epoch, ...cmd });
+  function call(cmd: Command, by?: string) {
+    const reach = (cmd: Command) => exchange(scope, 'review', { ...pr, epoch: scope.board.desktop.feed.cursor.epoch, ...cmd });
+    const { action, operation } = cmd;
+    return until(reach(cmd), {
+      says: goesOn[action],
+      told: (wait) => by !== undefined && say({ by, wait }),
+      ...((action === 'confirm' || action === 'revoke') && {
+        /** The key of a withdrawal finds the request that it ends. */
+        async receipt() {
+          const found = await reach({ action: 'operation', operation });
+          if (!found.request) return undefined;
+          return action === 'confirm' && isWaiting(found.request) ? underway : found;
+        },
+      }),
+    });
   }
   function record(active: boolean) {
     const saved = mark(knownKey, active ? pr : undefined);
@@ -439,10 +472,10 @@ export function ReviewRequest({
     if (read<Pending>(receiptKey)?.operation === claim.operation) localStore.removeItem(receiptKey);
     remember(undefined);
   }
-  async function refresh(before?: number) {
+  async function refresh(by: string, before?: number) {
     let r: Reply;
     try {
-      r = await call({ action: 'detail', before });
+      r = await call({ action: 'detail', before }, by);
       if (r.state !== 'ok') throw Error('detail');
     } catch (error) {
       if (alive.current) doubt(true);
@@ -463,24 +496,25 @@ export function ReviewRequest({
     wait(false);
     if (alive.current && retry.current && current.current.unfolded && !current.current.disabled) {
       retry.current = false;
-      void run({ action: 'detail' });
+      void run({ action: 'detail' }, '');
     }
   }
   /** Look for existing requests without unfolding the panel. */
-  async function lookup() {
+  async function lookup(by = '') {
     if (running.current || scope.disabled) return;
     running.current = true;
     wait(true);
     try {
-      await refresh();
+      await refresh(by);
     } catch {
       // `refresh` has recorded that the history is unknown.
     } finally {
       finish();
     }
   }
-  async function run(cmd: Command) {
-    if (running.current || scope.disabled || (cmd.action === 'confirm' && unsendable)) return;
+  /** `false` when it was not done, for sure. */
+  async function run(cmd: Command, by = cmd.action) {
+    if (running.current || scope.disabled || (cmd.action === 'confirm' && unsendable)) return false;
     if (
       cmd.action === 'check' &&
       cmd.ts &&
@@ -496,9 +530,10 @@ export function ReviewRequest({
     let outstanding = pending;
     let inspected: typeof inspection;
     let settled = '';
+    let refused = false;
     try {
       if (cmd.action === 'detail') {
-        await refresh(cmd.before);
+        await refresh(by, cmd.before);
         if (!alive.current) return;
         if (!cmd.before && pending) cmd = { action: 'operation', operation: pending.operation };
         else return;
@@ -509,14 +544,14 @@ export function ReviewRequest({
           localStore.setItem(receiptKey, JSON.stringify(claim));
         } catch {
           notify('Impossible de conserver le reçu. Aucun envoi.');
-          return;
+          return false;
         }
         remember(claim);
         send(true);
         outstanding = claim;
         cmd.operation = claim.operation;
       }
-      const r = await call(cmd);
+      const r = await call(cmd, by);
       if (!alive.current) return;
       if (r.state === 'inspection' && r.preview && r.reference && cmd.target) {
         inspected = { target: cmd.target, preview: r.preview, url: r.reference };
@@ -551,7 +586,8 @@ export function ReviewRequest({
         outstanding = undefined;
       }
       if (cmd.action !== 'preview' || r.state === 'active') {
-        const updated = await refresh();
+        /** The row that asked can have left with what was done: the head of the request then says what is read again. */
+        const updated = await refresh(['confirm', 'revoke', 'detail'].includes(by) || r.state === 'delivered' ? '' : by);
         // A timeout can race a durable receipt. Hand recovery over to
         // the stored request only after the history has been read.
         const row = updated?.find((x) => x.operation === outstanding?.operation);
@@ -563,6 +599,7 @@ export function ReviewRequest({
     } catch (error) {
       if (!alive.current) return;
       const kept = unsent(error);
+      refused = !settled && (!!kept || error === 'rejected');
       if (settled) notify(settled + ' Actualisation impossible.');
       else if (kept) {
         if (outstanding && cmd.action === 'confirm') settle(outstanding, 'rejected');
@@ -577,10 +614,11 @@ export function ReviewRequest({
     } finally {
       /** Until now, the one of them that asked has waited in its place. */
       inspect(inspected);
-      examine(undefined);
+      if (!refused) examine(undefined);
       send(false);
       finish();
     }
+    return !refused;
   }
   const button = (
     <Button variant={main ? 'default' : 'outline'} disabled={busy} onClick={() => show(true)}>
@@ -604,9 +642,10 @@ export function ReviewRequest({
             <StatusLabel tone="warning" role="status">
               Demandes existantes non vérifiées
             </StatusLabel>
-            <Button variant="outline" disabled={blocked} during="Vérification…" onClick={lookup}>
+            <Button variant="outline" disabled={blocked} during="Vérification…" onClick={() => lookup('lookup')}>
               Vérifier les demandes
             </Button>
+            {line('lookup')}
           </>
         )}
       </div>
@@ -615,7 +654,7 @@ export function ReviewRequest({
   return (
     <section ref={panel} tabIndex={-1} aria-label="Première demande de review" className="outline-none">
       <p ref={outcome} role="status" className="text-foreground empty:m-0">
-        {busy ? 'Vérification en cours…' : active && note === status(last.state) ? '' : note}
+        {busy && !sent.by ? <Leaving wait={sent.wait}>Vérification en cours…</Leaving> : active && told === status(last.state) ? '' : told}
       </p>
       <div className={actions}>
         <Button variant="ghost" disabled={blocked} during="Lecture…" onClick={() => run({ action: 'detail' })}>
@@ -626,11 +665,12 @@ export function ReviewRequest({
             variant="outline"
             disabled={blocked}
             during="Lecture…"
-            onClick={() => run({ action: 'operation', operation: pending.operation })}
+            onClick={() => run({ action: 'operation', operation: pending.operation }, 'detail')}
           >
             Consulter le reçu
           </Button>
         )}
+        {line('detail')}
       </div>
       {last && active && (
         <>
@@ -656,6 +696,7 @@ export function ReviewRequest({
                 >
                   Vérifier dans Slack
                 </Button>
+                {line('check')}
               </div>
             </>
           )}
@@ -681,6 +722,8 @@ export function ReviewRequest({
                 action="Confirmer le retrait"
                 disabled={blocked}
                 during="Retrait…"
+                wait={sent.wait}
+                problem={note}
                 confirm={() => run({ action: 'revoke', operation: operationId(), target: last.operation })}
               >
                 <p>
@@ -688,6 +731,7 @@ export function ReviewRequest({
                   ses retours. Un message déjà parti peut encore arriver.
                 </p>
               </AlertDialog>
+              {line('revoke')}
             </div>
           )}
           <section className="mt-3 border-t border-border pt-4">
@@ -742,6 +786,8 @@ export function ReviewRequest({
                 action="Envoyer la demande"
                 disabled={unsendable}
                 during="Envoi…"
+                wait={sent.wait}
+                problem={note}
                 confirm={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
               >
                 <p>
@@ -749,6 +795,7 @@ export function ReviewRequest({
                   rappelé. {prepared.proposal.scopeVersion === 2 && 'Sa livraison autorise le suivi décrit.'}
                 </p>
               </AlertDialog>
+              {line('confirm')}
             </div>
           </>
         ) : (
@@ -799,6 +846,7 @@ export function ReviewRequest({
               >
                 Relire la demande
               </Button>
+              {line('preview')}
             </div>
           </>
         ))}
@@ -824,14 +872,17 @@ export function ReviewRequest({
             </Disclosure>
           ))}
           {more && (
-            <Button
-              variant="outline"
-              disabled={blocked}
-              during="Lecture…"
-              onClick={() => run({ action: 'detail', before: rows.at(-1)?.id })}
-            >
-              Demandes plus anciennes
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                disabled={blocked}
+                during="Lecture…"
+                onClick={() => run({ action: 'detail', before: rows.at(-1)?.id }, 'older')}
+              >
+                Demandes plus anciennes
+              </Button>
+              {line('older')}
+            </div>
           )}
         </Disclosure>
       )}

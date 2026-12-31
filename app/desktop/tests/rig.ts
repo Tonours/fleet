@@ -391,9 +391,13 @@ export async function open(
   const options = { failPage: false, legacy: false, refuse: false, failure: '' };
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, (answer: () => unknown) => Promise<unknown>>();
-  function holdRequest(method: string) {
+  /** With `once`, what is asked after it is answered: the receipt of a send goes by the same method. */
+  function holdRequest(method: string, once = false) {
     const held: { answer: () => unknown; give: (reply: unknown) => void }[] = [];
-    delayed.set(method, (answer) => new Promise((give) => held.push({ answer, give })));
+    delayed.set(method, (answer) => {
+      if (once) delayed.delete(method);
+      return new Promise((give) => held.push({ answer, give }));
+    });
     const end = (reply: (answer: () => unknown) => unknown) => {
       delayed.delete(method);
       for (const { answer, give } of held) give(reply(answer));
@@ -404,6 +408,15 @@ export async function open(
       release: (reason: unknown = 'refused') => end(() => reason),
       /** Fleet answers each one what it was asked, as if nothing had held it. */
       pass: () => end((answer) => answer()),
+      /** Fleet does what it was asked last, and its answer still does not come. */
+      does: () => {
+        const hold = delayed.get(method);
+        delayed.delete(method);
+        const last = held.at(-1)!;
+        const did = last.answer();
+        last.answer = () => did;
+        if (hold) delayed.set(method, hold);
+      },
     };
   }
   const rpc: Rpc = (method, query) => {

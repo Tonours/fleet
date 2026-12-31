@@ -1317,12 +1317,18 @@ test('A line saved by an editor that was left leaves the next one open to write'
 test('A line that was saved without an answer does not undo what the line becomes', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, []);
   const { handle } = chat;
-  chat.handle = (q) => (q.line?.workflow ? (handle(q), 'timeout') : handle(q));
+  let silent = false;
+  chat.handle = (q) => {
+    if (q.line?.workflow) handle(q);
+    silent ||= !!q.line?.workflow;
+    return q.line && silent ? 'timeout' : handle(q);
+  };
   await edit(page);
   await editor(page).getByLabel('Consignes pour l’agent').fill('Utilise pnpm.');
   await editor(page).getByRole('button', { name: 'Revoir le changement' }).click();
   await editor(page).getByRole('button', { name: 'Enregistrer' }).click();
   await expect(editor(page).getByRole('alert')).toBeVisible();
+  silent = false;
   for (const guidance of ['Utilise pnpm.', 'Utilise npm.']) {
     chat.factory.lines.web = { revision: 'r9', workflow: { ...plain, guidance: [guidance] } };
     await page.reload();

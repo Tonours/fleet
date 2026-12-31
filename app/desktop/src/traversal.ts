@@ -23,7 +23,9 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   const [exact, setExact] = useState<Selection>();
   const [end, setEnd] = useState<string>();
   const [note, setNote] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  /** When the gesture was made whose answer is awaited. */
+  const [asked, wait] = useState<number>();
+  const busy = asked !== undefined;
   const [seen, setSeen] = useState(connection);
   const body = useRef<HTMLDivElement>(null);
   /** The gesture whose answer is awaited. Aborted, nothing waits for it any more. */
@@ -34,7 +36,7 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     setList(undefined);
     setExact(undefined);
     setNote(undefined);
-    setBusy(false);
+    wait(undefined);
     setEnd(reason);
   }
   // Erased in the same render: no frame shows the rows of another daemon run.
@@ -46,14 +48,14 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   useLayoutEffect(() => () => request.current.abort(), [connection]);
 
   /** The answer to the latest gesture, or nothing once another one or an erasure took over. */
-  async function ask<T>(read: () => Promise<T>): Promise<T | undefined> {
+  async function ask<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
     request.current.abort();
     const { signal } = (request.current = new AbortController());
     const dropped = new Promise<undefined>((done) => signal.addEventListener('abort', () => done(undefined)));
-    setBusy(true);
+    wait(Date.now());
     setNote(undefined);
     try {
-      const reply = await Promise.race([read(), dropped]);
+      const reply = await Promise.race([read(signal), dropped]);
       if (!signal.aborted) return reply;
     } catch (error) {
       if (signal.aborted) return undefined;
@@ -67,12 +69,12 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   /** Keep what is shown, and say why the last gesture changed nothing. */
   function hold(reason: string) {
     setNote(reason);
-    setBusy(false);
+    wait(undefined);
   }
 
   function open(page: List) {
     setList(page);
-    setBusy(false);
+    wait(undefined);
   }
 
   function extend(from: List, page: List) {
@@ -83,7 +85,7 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   function show(selection: Selection) {
     focus.current = '[data-part=exact]';
     setExact(selection);
-    setBusy(false);
+    wait(undefined);
   }
 
   function back() {
@@ -106,5 +108,5 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     target?.focus();
   });
 
-  return { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back };
+  return { list, exact, end, note, busy, asked, body, erase, ask, hold, open, extend, show, back };
 }

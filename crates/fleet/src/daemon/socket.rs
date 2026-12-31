@@ -473,6 +473,8 @@ fn response(id: Option<&Value>, outcome: Result<Value, (&str, String)>) -> Value
 enum Item {
     Line {
         text: String,
+        /// When it was read, before those ahead of it were answered.
+        since: Instant,
         _bytes: OwnedSemaphorePermit,
     },
     TooLong,
@@ -551,7 +553,13 @@ impl Inner {
         reply
     }
 
-    async fn handle(&self, line: &str, connection: Connection, signal: Rc<AbortSignal>) -> Value {
+    async fn handle(
+        &self,
+        line: &str,
+        connection: Connection,
+        signal: Rc<AbortSignal>,
+        since: Instant,
+    ) -> Value {
         let parsed = serde_json::from_str::<Value>(line);
         let method = parsed
             .as_ref()
@@ -565,7 +573,7 @@ impl Inner {
         });
         let result = match parsed {
             Ok(message) => {
-                self.handle_inner(&message, connection, Rc::clone(&signal))
+                self.handle_inner(&message, connection, Rc::clone(&signal), since)
                     .await
             }
             Err(_) => response(None, Err(("bad_request", "malformed JSON".to_string()))),
@@ -585,8 +593,8 @@ impl Inner {
         message: &Value,
         connection: Connection,
         signal: Rc<AbortSignal>,
+        since: Instant,
     ) -> Value {
-        let since = Instant::now();
         let object = match message {
             Value::Object(map) => Some(map),
             Value::Array(_) => None,
@@ -879,6 +887,7 @@ async fn queue_line(
     queued_bytes: &Arc<Semaphore>,
     text: String,
 ) -> bool {
+    let since = Instant::now();
     increment_pending(pending);
     let bytes = u32::try_from(text.len()).expect("line length is capped below u32::MAX");
     let permit = tokio::select! {
@@ -895,6 +904,7 @@ async fn queue_line(
         destroy,
         Item::Line {
             text,
+            since,
             _bytes: permit,
         },
     )
@@ -1049,8 +1059,12 @@ async fn serve(
     }
     while let Some(item) = receiver.recv().await {
         let keep_serving = match item {
-            Item::Line { text, _bytes } => {
-                let handled = inner.handle(&text, connection, Rc::clone(&closed));
+            Item::Line {
+                text,
+                since,
+                _bytes,
+            } => {
+                let handled = inner.handle(&text, connection, Rc::clone(&closed), since);
                 let answer = crate::health::call(handled).await;
                 send(
                     &writer,
@@ -1457,7 +1471,12 @@ mod health_tests {
             let line = json!({"method": method}).to_string();
             let reply = server
                 .inner
-                .handle(&line, connection, Rc::new(AbortSignal::default()))
+                .handle(
+                    &line,
+                    connection,
+                    Rc::new(AbortSignal::default()),
+                    Instant::now(),
+                )
                 .await;
             assert_eq!(reply["code"], "forbidden", "{reply}");
         }
@@ -1616,6 +1635,48 @@ mod health_tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_queued_request_counts_from_when_it_was_read() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                use tokio::io::{AsyncBufReadExt, BufReader};
+                let dir = tempfile::tempdir().unwrap();
+                let options = SocketServerOptions::new(
+                    Rc::new(|_| Ok(Caller::Owner)),
+                    Rc::new(|error| panic!("{error}")),
+                );
+                let methods = HashMap::from([(
+                    "age".into(),
+                    Method {
+                        access: Access::Any,
+                        handler: Rc::new(|_, context| {
+                            Box::pin(async move {
+                                let age = context.since.elapsed() >= Duration::from_millis(100);
+                                tokio::time::sleep(Duration::from_millis(100)).await;
+                                Ok(json!(age))
+                            })
+                        }),
+                    },
+                )]);
+                let server = create_socket_server(methods, options);
+                let path = dir.path().join("socket");
+                server.listen(&path).unwrap();
+                let mut client = UnixStream::connect(&path).await.unwrap();
+                let both = b"{\"method\":\"age\"}\n{\"method\":\"age\"}\n";
+                client.write_all(both).await.unwrap();
+                let mut lines = BufReader::new(client).lines();
+                let mut last = Value::Null;
+                for _ in 0..2 {
+                    let line = lines.next_line().await.unwrap().unwrap();
+                    last = serde_json::from_str(&line).unwrap();
+                }
+                assert_eq!(last["result"], true, "{last}");
+                server.close();
+                server.destroy_connections();
+            })
+            .await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn half_closed_client_records_the_completed_result() {
         tokio::task::LocalSet::new()
             .run_until(async {
@@ -1709,7 +1770,12 @@ mod health_tests {
         ] {
             let response = server
                 .inner
-                .handle(line, connection, Rc::new(AbortSignal::default()))
+                .handle(
+                    line,
+                    connection,
+                    Rc::new(AbortSignal::default()),
+                    Instant::now(),
+                )
                 .await;
             assert_eq!(response["ok"], ok, "{response}");
         }
@@ -1883,7 +1949,12 @@ mod health_tests {
         };
         server
             .inner
-            .handle(line, connection, Rc::new(AbortSignal::default()))
+            .handle(
+                line,
+                connection,
+                Rc::new(AbortSignal::default()),
+                Instant::now(),
+            )
             .await
     }
 
@@ -2173,7 +2244,12 @@ mod health_tests {
         ] {
             let response = server
                 .inner
-                .handle(line, connection, Rc::new(AbortSignal::default()))
+                .handle(
+                    line,
+                    connection,
+                    Rc::new(AbortSignal::default()),
+                    Instant::now(),
+                )
                 .await;
             assert_eq!(response["ok"], code.is_none());
             assert_eq!(response.get("code").and_then(Value::as_str), code);
@@ -2184,7 +2260,8 @@ mod health_tests {
                 server.inner.handle(
                     r#"{"method":"slow"}"#,
                     connection,
-                    Rc::new(AbortSignal::default())
+                    Rc::new(AbortSignal::default()),
+                    Instant::now(),
                 )
             )
             .await
@@ -2238,6 +2315,7 @@ mod health_tests {
                     r#"{"id":1,"method":"boom"}"#,
                     connection,
                     Rc::new(AbortSignal::default()),
+                    Instant::now(),
                 )
                 .await;
             assert_eq!(failed["ok"], false);
@@ -2249,6 +2327,7 @@ mod health_tests {
                     r#"{"id":2,"method":"ok"}"#,
                     connection,
                     Rc::new(AbortSignal::default()),
+                    Instant::now(),
                 )
                 .await;
             assert_eq!(next["ok"], true);
@@ -2393,7 +2472,10 @@ mod access_recheck_tests {
         };
         let line = json!({"id":1,"method":method}).to_string();
         let signal = Rc::clone(&rig.signal);
-        let reply = server.inner.handle(&line, connection, signal).await;
+        let reply = server
+            .inner
+            .handle(&line, connection, signal, Instant::now())
+            .await;
         (reply, rig)
     }
 
@@ -2533,7 +2615,12 @@ mod access_recheck_tests {
                     let line = json!({"method":method}).to_string();
                     let reply = server
                         .inner
-                        .handle(&line, connection, Rc::new(AbortSignal::default()))
+                        .handle(
+                            &line,
+                            connection,
+                            Rc::new(AbortSignal::default()),
+                            Instant::now(),
+                        )
                         .await;
                     assert_eq!(reply["ok"], !restart, "{reply}");
                     if restart {

@@ -297,8 +297,12 @@ fn holds_the_branch_of_a_thread_on_another_machine_in_its_repository_until_it_is
         .unwrap();
     storage.follow_dispatch_branch("d4", "fleet/t1-d4").unwrap();
     assert_eq!(holder(web, "fleet/t1-d4").as_deref(), Some("d4"));
+    storage.follow_dispatch_branch("d4", "feat/y").unwrap();
+    assert_eq!(holder(web, "fleet/t1-d4"), None, "left for another one");
+    assert_eq!(holder(web, "feat/y").as_deref(), Some("d4"));
     assert!(storage.close_dispatch("d4").unwrap());
-    assert_eq!(holder(web, "fleet/t1-d4"), None);
+    assert_eq!(holder(web, "feat/y"), None);
+    assert!(storage.branch_was_sent(web, "feat/y").unwrap());
     assert!(storage.branch_was_sent(web, "fleet/t1-d4").unwrap());
     assert!(
         !storage

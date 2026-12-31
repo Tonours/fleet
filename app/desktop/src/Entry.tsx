@@ -20,7 +20,7 @@ export function Entry() {
     if (next) {
       listenToBack();
       listenToKeyboard();
-      for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
+      window.addEventListener('input', keepFieldInView);
     }
     pairWith(next?.paired ? next.name : undefined);
     /** This early reading failed, or belongs to the computer that was forgotten. */

@@ -1,5 +1,5 @@
 import { moving } from './motion.ts';
-import { actOf, toField } from './phone.ts';
+import { actOf, keepFieldInView, showField } from './phone.ts';
 
 /**
  * Where the top of the keyboard goes, from the top of the page, as the shell of a phone tells it before anything moves
@@ -19,6 +19,7 @@ interface Part {
   within?: Part;
   /** Where the top of the keyboard reaches it: from there on they go as one. */
   floor: number;
+  shorter?: number;
   /** What one reads or writes there, and where that was drawn last. */
   mark: Element;
   at: number;
@@ -70,7 +71,7 @@ const part = (el: HTMLElement, floor: number, mark: Element = el, within?: Part)
 const [thin, half] = [320, 640];
 
 /** What the words of a field lose of their way once their box is laid out for the room that is left: as it was the last time. */
-const learned = new WeakMap<Element, { width: number; by: number }>();
+const learned = new WeakMap<Element, { width: number; height: number; by: number }>();
 
 /** A column goes up under what stands over it: as far as what it follows does, or as its field needs. Its foot goes with the keyboard. */
 function inPage(page: HTMLElement, field: Element | undefined, to: number): Part[] {
@@ -84,9 +85,22 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number): Part
   const foot = pinned(page, field, 'bottom') ?? pinned(page, seen(bottom - 1), 'bottom');
   const words = foot && field && foot.contains(field) ? field : undefined;
   const was = words && learned.get(words);
-  const floor = bottom - (was?.width === innerWidth ? was.by : 0);
+  /** Sideways the two rows of a message become one, as high as the button and its padding. */
+  const box = words?.closest('.composer-box');
+  const row = 3.25 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const shorter = was?.width === innerWidth && was.height === box?.clientHeight
+    ? was.by
+    : box && to < thin && innerHeight >= thin ? Math.max(0, box.clientHeight - row) : 0;
+  const floor = bottom - shorter;
+  /** Until the two rows become one, the send button reaches the keyboard before the words do. */
+  const message = (el: HTMLElement, within?: Part) => {
+    const row = { ...part(el, floor, words ?? el, within), shorter };
+    const controls = box?.lastElementChild;
+    if (!(controls instanceof HTMLElement) || to >= thin) return [row];
+    return [row, part(controls, Math.max(floor, place(controls).bottom + 2), controls.lastElementChild ?? controls, row)];
+  };
   /** Under the day, all that is left of the talk is its foot: its column goes over the day. */
-  if (foot && foot.offsetHeight >= page.clientHeight) return [part(page.parentElement!, floor, words ?? foot)];
+  if (foot && foot.offsetHeight >= page.clientHeight) return message(page.parentElement!);
   const head = pinned(page, seen(top + 1), 'top');
   const pins = (whole: Part) => (head ? [part(head, 0, head, whole)] : []);
   const by = Math.max(0, floor - to);
@@ -97,22 +111,23 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number): Part
     const own = talk && getComputedStyle(talk).overflowY !== 'visible' && rises.get(talk);
     return [
       whole,
-      ...(foot ? [part(foot, floor, words ?? foot, whole)] : []),
+      ...(foot ? message(foot, whole) : []),
       ...(own ? [part(talk.lastElementChild as HTMLElement, to + own(by), talk.lastElementChild!, whole)] : []),
       ...pins(whole),
     ];
   }
   const act = actOf(field);
-  const acts = to < thin ? act?.closest<HTMLElement>('.acts') : undefined;
+  const acts = act?.closest<HTMLElement>('.acts');
   /** What stays over the keyboard: what sends a form, the acts of an answer that has only a few lines, or the message to Fleet. */
-  const stand = acts ?? pinned(page, act, 'bottom');
+  const stand = pinned(page, act, 'bottom');
   const over = foot && to >= half ? foot.offsetHeight : 0;
   const under = (el: Element, room = read(el, 'scrollMarginBottom')) => place(el).bottom + room + over - to;
-  const need = Math.max(0, under(field, acts && acts.offsetHeight + 4), act && !stand ? under(act) : 0);
+  const rowEnd = place(field.closest('.choice-row') ?? field).bottom;
+  const need = Math.max(0, acts ? rowEnd + acts.offsetHeight + 4 + over - to : under(field), act && !stand ? under(act) : 0);
   const whole = part(page, to + Math.max(0, Math.min(need, place(field).top - read(field, 'scrollMarginTop') - top)), field);
   return [
     whole,
-    ...(stand ? [part(stand, place(stand).bottom, stand, whole)] : []),
+    ...(stand ? [part(stand, place(stand).bottom, act, whole)] : []),
     ...(foot && foot !== stand ? [part(foot, over && bottom, foot, whole)] : []),
     ...pins(whole),
   ];
@@ -132,14 +147,14 @@ function inDialog(dialog: HTMLElement, field: Element, to: number): Part[] {
   const above = read(dialog, 'top');
   const end = onEdge ? to : (to + above + high) / 2;
   const whole = part(dialog, to + Math.max(0, top - end + high));
-  const foot = dialog.querySelector<HTMLElement>('[data-part=dialog-foot], [data-part=sends]');
-  const goes = foot ? place(foot).bottom - (onEdge ? bar : 0) - end : 0;
-  const need = place(field).bottom + 4 + (foot ? foot.offsetHeight - (onEdge ? bar : 0) : 0) - end;
-  const up = Math.max(whole.floor - to, need);
   const body = field.closest('[data-part=dialog-body]');
+  const foot = dialog.querySelector<HTMLElement>('[data-part=dialog-foot], [data-part=sends]') ?? body?.nextElementSibling;
+  const goes = foot ? place(foot).bottom - (onEdge ? bar : 0) - end : 0;
+  const need = place(field).bottom + 4 + (foot ? foot.clientHeight - (onEdge ? bar : 0) : 0) - end;
+  const up = Math.max(whole.floor - to, need);
   return [
     whole,
-    ...(foot && !foot.contains(field) ? [part(foot, to + goes, foot, whole)] : []),
+    ...(foot instanceof HTMLElement && !foot.contains(field) ? [part(foot, to + goes, foot, whole)] : []),
     ...[...(body?.children ?? [])].map((el) => part(el as HTMLElement, to + up, field, whole)),
   ];
 }
@@ -167,6 +182,20 @@ export function listenToKeyboard() {
   let parts: Part[] = [];
   let moves: Animation[] = [];
   let field: Element | undefined;
+  let writing: Element[] = [];
+  let full = innerHeight;
+  /** Keep the room of a field that loses focus before Android takes the keyboard away. */
+  function writes(el?: Element) {
+    for (const part of writing) part.removeAttribute('data-writes');
+    writing = [];
+    if (!el) return;
+    for (let part: Element | null = el; part; part = part.parentElement) {
+      if (part === el || part.matches('.foot, form, section, article, [data-part=ask-decision]')) {
+        writing.push(part);
+        part.setAttribute('data-writes', '');
+      }
+    }
+  }
   let [width, height] = [innerWidth, innerHeight];
   let frame = 0;
   let wait = 0;
@@ -184,6 +213,7 @@ export function listenToKeyboard() {
   }
   function rest() {
     stop();
+    if (innerHeight >= full) writes();
     way = undefined;
     parts = [];
   }
@@ -201,31 +231,63 @@ export function listenToKeyboard() {
       move.startTime = performance.now() - ago;
       return move;
     });
-    for (const { within } of parts) within?.el.parentElement?.setAttribute('data-clips', '');
+    for (const { el, within } of parts) if (!within) el.parentElement?.setAttribute('data-clips', '');
     watch();
     /** Once it stands, what it pushed stays there until the page has the size that it leaves. */
     wait = window.setTimeout(rest, time - ago + (to > innerHeight - 1 ? 50 : late));
   }
   function told({ detail }: CustomEvent<Way>) {
-    if (!moving()) return;
-    if (way) return go({ ...detail, from: reached(way, Date.now() - way.since) });
+    if (way) {
+      const elapsed = moves[0]?.currentTime;
+      return go({ ...detail, from: reached(way, typeof elapsed === 'number' ? elapsed : Date.now() - way.since) });
+    }
     const el = document.activeElement;
     if (el?.matches('textarea, input')) field = el;
     if (!field?.isConnected) field = undefined;
+    if (detail.to < innerHeight) {
+      if (!writing.length) full = innerHeight;
+      writes(field);
+    }
+    if (!moving()) {
+      clearTimeout(wait);
+      wait = window.setTimeout(rest, detail.time + late);
+      return;
+    }
     parts = cast(field, Math.min(detail.to, innerHeight));
     go(detail);
   }
   function laid() {
     const [turned, had] = [innerWidth !== width, height];
     [width, height] = [innerWidth, innerHeight];
-    if (turned) return rest();
-    if (!way) return;
+    if (turned || innerHeight >= full) writes();
+    if (turned) rest();
+    if (!way) return keepFieldInView();
     const on = way;
     stop();
     /** Before it is drawn, and after all that finds its place again in the new size. */
     const sizes = new ResizeObserver(() => {
       sizes.disconnect();
-      toField();
+      if (on !== way) return;
+      const words = parts.find((part) => part.mark === field);
+      if (words && field && innerHeight < had) {
+        if (field.closest('.foot')) {
+          const box = field.closest('.composer-box');
+          if (box && words.shorter !== undefined) learned.set(field, { width, height: box.clientHeight + words.shorter, by: words.shorter - off(words) });
+        } else {
+          const page = field.closest<HTMLElement>('.scroller, [data-part=dialog-body], [role$=dialog]');
+          const scroll = page && getComputedStyle(page).overflowY === 'visible' ? page.closest<HTMLElement>('[role$=dialog]') : page;
+          if (scroll) scroll.scrollTop -= off(words);
+        }
+      }
+      if (words && field && innerHeight > had) {
+        const foot = field.closest('.foot');
+        const page = foot?.closest('.scroller');
+        if (page && foot && getComputedStyle(foot).position !== 'sticky') {
+          const under = place(foot).bottom - place(page).bottom;
+          if (under > 0 && under < foot.clientHeight) page.scrollTop += under;
+        }
+      }
+      showField();
       const away = new Map(parts.map((part) => [part, off(part)]));
       if (innerHeight > had) {
         for (const part of parts) part.floor = had - away.get(part)!;
@@ -243,6 +305,12 @@ export function listenToKeyboard() {
     });
     sizes.observe(document.body);
   }
+  addEventListener('focusin', ({ target }) => {
+    if (writing.length && target instanceof HTMLElement && target.matches('textarea, input') && target !== field) {
+      field = target;
+      writes(field);
+    }
+  });
   addEventListener('fleet:keyboard', told as EventListener);
   addEventListener('resize', laid);
 }

@@ -1,7 +1,7 @@
 import { hand } from './hand';
 import { along, clearing, inView, isPinned, rowOf, says } from './inView';
 import { offscreen } from './offscreen';
-import { rises } from './softKeyboard';
+import { rises, spare } from './softKeyboard';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -205,8 +205,7 @@ export function createPlace() {
       const box = last.getBoundingClientRect();
       return Math.max(0, Math.min(box.top - first, box.bottom + 24 - bottom + by));
     }
-    const ends = [...list.children].filter((el) => el.clientHeight).at(-1)?.getBoundingClientRect().bottom ?? bottom;
-    return Math.max(0, by - Math.max(0, bottom - 24 - ends));
+    return Math.max(0, by - spare(foot));
   }
 
   /** The page got shorter than where it was: nobody scrolled it. */

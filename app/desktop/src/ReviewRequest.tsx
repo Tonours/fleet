@@ -239,8 +239,9 @@ export function ReviewRequest({
   const [examined, examine] = useState<string>();
   const [inspection, inspect] = useState<{ target: string; preview: string; url: string }>();
   const [routes, choices] = useState<Choice[]>([]);
-  const [note, notify] = useState('');
-  const told = useBehind(note);
+  const [notice, setNotice] = useState({ text: '', failed: false });
+  const notify = (text: string, failed = false) => setNotice({ text, failed });
+  const { text: told, failed } = useBehind(notice);
   const [ts, at] = useState('');
   const running = useRef(false);
   const retry = useRef(false);
@@ -336,7 +337,7 @@ export function ReviewRequest({
                   disabled={blocked}
                   during="Retrait…"
                   wait={sent.wait}
-                  problem={note}
+                  problem={notice.text}
                   confirm={() => run({ action: 'retire', target: row.operation, preview: earlier.preview })}
                 >
                   <p>
@@ -543,7 +544,7 @@ export function ReviewRequest({
         try {
           localStore.setItem(receiptKey, JSON.stringify(claim));
         } catch {
-          notify('Impossible de conserver le reçu. Aucun envoi.');
+          notify('Impossible de conserver le reçu. Aucun envoi.', true);
           return false;
         }
         remember(claim);
@@ -572,7 +573,7 @@ export function ReviewRequest({
         if (r.state === 'uncertain') settled = verifyRetirement;
         if (r.state === 'changed') settled = 'Cette question ne peut plus être retirée. Vérifie le suivi.';
       }
-      notify(settled);
+      notify(settled, r.state === 'refused');
       if (r.request) {
         const row = r.request;
         history((old) => [row, ...old.filter((x) => x.id !== row.id)].sort((a, b) => b.id - a.id));
@@ -603,9 +604,9 @@ export function ReviewRequest({
       if (settled) notify(settled + ' Actualisation impossible.');
       else if (kept) {
         if (outstanding && cmd.action === 'confirm') settle(outstanding, 'rejected');
-        notify(kept);
+        notify(kept, true);
       } else if (error === 'rejected')
-        notify('Demande refusée. Vérifie les informations et actualise la demande.');
+        notify('Demande refusée. Vérifie les informations et actualise la demande.', true);
       else if (cmd.action === 'retire') notify(verifyRetirement);
       else if (cmd.action === 'operation') notify('Lecture du reçu impossible. Réessaie de le consulter.');
       else if (outstanding && cmd.action === 'confirm')
@@ -654,7 +655,9 @@ export function ReviewRequest({
   return (
     <section ref={panel} tabIndex={-1} aria-label="Première demande de review" className="outline-none">
       <p ref={outcome} role="status" className="text-foreground empty:m-0">
-        {busy && !sent.by ? <Leaving wait={sent.wait}>Vérification en cours…</Leaving> : active && told === status(last.state) ? '' : told}
+        {busy && !sent.by ? <Leaving wait={sent.wait}>Vérification en cours…</Leaving> : active && told === status(last.state) ? '' : failed ? (
+          <StatusLabel tone="destructive">{told}</StatusLabel>
+        ) : told}
       </p>
       <div className={actions}>
         <Button variant="ghost" disabled={blocked} during="Lecture…" onClick={() => run({ action: 'detail' })}>
@@ -723,7 +726,7 @@ export function ReviewRequest({
                 disabled={blocked}
                 during="Retrait…"
                 wait={sent.wait}
-                problem={note}
+                problem={notice.text}
                 confirm={() => run({ action: 'revoke', operation: operationId(), target: last.operation })}
               >
                 <p>
@@ -787,7 +790,7 @@ export function ReviewRequest({
                 disabled={unsendable}
                 during="Envoi…"
                 wait={sent.wait}
-                problem={note}
+                problem={notice.text}
                 confirm={() => run({ action: 'confirm', ...body, preview: prepared.preview })}
               >
                 <p>

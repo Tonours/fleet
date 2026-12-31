@@ -1882,7 +1882,10 @@ export function Conversation({
       if (alive.current) setPage((p) => p && { ...p, ...data });
     } catch (reason) {
       if (!alive.current || reason === 'refused') return;
-      const refused = unsent(reason) ?? (reason === 'rejected' ? 'Suivi refusé. Vérifie la mission et l’échéance.' : undefined);
+      const rejection = input.kind === 'stop'
+        ? 'Arrêt du suivi refusé. Relis le suivi avant de réessayer.'
+        : 'Suivi refusé. Vérifie la mission et l’échéance.';
+      const refused = unsent(reason) ?? (reason === 'rejected' ? rejection : undefined);
       setFeedback(refused ?? 'Modification à vérifier. Relis le suivi avant de réessayer.');
       return !refused;
     } finally {

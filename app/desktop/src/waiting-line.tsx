@@ -8,9 +8,9 @@ import { clearing } from './inView';
 
 const unsure = 'Fleet l’a peut-être reçu. Le vérifier ne l’envoie pas une deuxième fois.';
 /** In a question, « Fermer » says it. */
-export const leave = ' Tu peux aller ailleurs.';
+export const leave = ' Tu peux aller ailleurs';
 /** What is said of an act that says nothing better. */
-export const silent = `Fleet n’a pas encore répondu.${leave}`;
+export const silent = `Fleet n’a pas encore répondu.${leave}.`;
 
 /** What a receipt gives when Fleet has what left, and still works on it. */
 export const underway = Symbol();

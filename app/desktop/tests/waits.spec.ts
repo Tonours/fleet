@@ -511,10 +511,9 @@ test('A question that is open has not moved, and takes its press', { tag: '@flow
 
 test('A question stays with its act, says for how long, and leaves once Fleet has done it', { tag: '@flow' }, async ({ page }) => {
   const { chat, held } = await asked(page);
-  /** Its last words are longer: it grows on the side of the other one, and stays under the finger. */
-  const place = async () => (({ x, y, width, height }) => ({ y, height, end: x + width }))((await does(page).boundingBox())!);
+  const place = () => does(page).boundingBox();
   const before = await place();
-  const still = async () => expect(await place()).toEqual(before);
+  const still = () => expect.poll(place).toEqual(before);
   await page.clock.runFor(299);
   await expect(inside(page, 'Annuler')).toBeVisible();
   await page.clock.runFor(2);
@@ -555,8 +554,9 @@ for (const [how, leave] of [
     await leave(page);
     await expect(says, 'nor does it wait for the next second').toHaveText(/^4 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
     await closed(page);
-    await page.clock.runFor(300);
     await expect(button(page, 'Suspension…')).toBeFocused();
+    await offers(page, 'Abandonner', false);
+    await page.clock.runFor(300);
     await button(page, 'Suspension…').click({ force: true });
     await expect(ask(page)).toHaveCount(0);
     held.pass();
@@ -1164,7 +1164,7 @@ const acts: Record<string, Act> = {
       return { ...ready, press: through(page, opener('Approuver…'), 'Approuver') };
     },
     failed: 'Fleet refuse de l’appliquer en l’état, et la proposition attend toujours. Si ce qu’elle modifie a changé depuis, l’agent doit la proposer à nouveau.',
-    says: verdict,
+    says: short,
     done: 'Proposition approuvée. Son action attend que Fleet l’exécute.',
   },
   'A refusal': {
@@ -1180,7 +1180,7 @@ const acts: Record<string, Act> = {
       };
     },
     failed: 'Fleet n’a pas pris cette décision. La proposition attend toujours.',
-    says: verdict,
+    says: short,
     done: 'Cette proposition est refusée. Rien ne confirme que ta raison a été gardée.',
   },
   'A correction': {
@@ -1456,6 +1456,29 @@ for (const [where, gone] of [
     await expect(aside).toHaveCount(gone ? 0 : 1);
     await expect(toldIn(within)).toHaveCount(gone ? 0 : 1);
   });
+
+test.describe('A project on a phone', () => {
+  test.use({ ...small, viewport: { width: 390, height: 844 } });
+
+  test('The hand that saves a line stays over the check of its receipt', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { rig, within } = await acts['The line of a project'].reach(page);
+    const save = within.getByRole('button', { name: /^(Enregistrer|Enregistrement…)$/ });
+    await save.scrollIntoViewIfNeeded();
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest('line', true);
+    const before = await save.boundingBox();
+    await save.tap();
+    await expect.poll(held.waiting).toBe(true);
+    await page.clock.runFor(3000);
+    await expect(toldIn(within)).toContainText('Fleet écrit ces étapes.');
+    await expect.poll(() => save.boundingBox()).toEqual(before);
+    await page.clock.runFor(12_000);
+    const receipt = within.getByRole('button', { name: check });
+    await expect.poll(() => receipt.boundingBox()).toEqual(before);
+    held.pass();
+  });
+});
 
 test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
@@ -1887,7 +1910,7 @@ async function followed(page: Page) {
 }
 
 for (const [where, by, refusal, words, reach] of [
-  ['in the conversation', 'watch', 'rejected', 'Suivi refusé. Vérifie la mission et l’échéance.', followed],
+  ['in the conversation', 'watch', 'rejected', 'Arrêt du suivi refusé. Relis le suivi avant de réessayer.', followed],
   ['in a request of a review', 'review', keyless.not, keyless.failed, async (page: Page) => (await page.clock.install(), acts['A request of a review'].reach(page))],
 ] as const)
   test(`What a question says is not said behind it before it closes, ${where}`, { tag: '@flow' }, async ({ page }) => {
@@ -1901,6 +1924,7 @@ for (const [where, by, refusal, words, reach] of [
     await page.keyboard.press('Escape');
     await closed(page);
     await expect(page.getByText(words)).toBeVisible();
+    if (by === 'review') await expect(page.getByText(words)).toHaveAttribute('data-tone', 'destructive');
   });
 
 test('What the Chief follows says in its question how long its end takes, and why it was refused', { tag: '@flow' }, async ({ page }) => {
@@ -1910,7 +1934,7 @@ test('What the Chief follows says in its question how long its end takes, and wh
   await press();
   await expect.poll(refused.waiting).toBe(true);
   refused.release('rejected');
-  await expect(waited(page)).toHaveText('Suivi refusé. Vérifie la mission et l’échéance.');
+  await expect(waited(page)).toHaveText('Arrêt du suivi refusé. Relis le suivi avant de réessayer.');
   await expect(waited(page)).toHaveRole('alert');
 
   const held = rig.holdRequest('watch');
@@ -2039,7 +2063,7 @@ test.describe('a phone', () => {
         expect(await place.boundingBox(), words).toEqual(at);
       };
       await page.clock.runFor(4000);
-      await expect(waited(page)).toHaveText(`4 s${says.replace(' Tu peux aller ailleurs.', '')}`);
+      await expect(waited(page)).toHaveText(`4 s${short}`);
       await tells('');
       first.release('rejected');
       await expect(waited(page)).toHaveText(refused);
@@ -2052,7 +2076,7 @@ test.describe('a phone', () => {
       await expect.poll(last.waiting).toBe(true);
       await tells(refused);
       await page.clock.runFor(4000);
-      await expect(waited(page)).toHaveText(`4 s${says.replace(' Tu peux aller ailleurs.', '')}`);
+      await expect(waited(page)).toHaveText(`4 s${short}`);
       await tells(refused);
       await inside(page, 'Fermer').tap();
       await tells(`4 s${says}`);

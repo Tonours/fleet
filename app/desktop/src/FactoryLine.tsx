@@ -625,7 +625,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             </Button>
           ) : (
             <>
-              <Button variant="default" disabled={offline || busy || wrong.length > 0} during="Enregistrement…" wait={sent.wait} onClick={() => save(read.revision)}>
+              <Button variant="default" className="min-w-32!" disabled={offline || busy || wrong.length > 0} during="Enregistrement…" wait={sent.wait} onClick={() => save(read.revision)}>
                 Enregistrer
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => setStep('edit')}>
@@ -636,7 +636,13 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
           <Button variant="ghost" disabled={busy} onClick={drop}>
             {moved ? 'Repartir de la version actuelle' : 'Annuler mes changements'}
           </Button>
-          {!sent.lesson && <WaitingLine wait={sent.wait} problem={sent.problem} />}
+          {!sent.lesson && (
+            <WaitingLine
+              wait={sent.wait}
+              problem={sent.problem}
+              className={step === 'review' ? 'upright:min-h-10 upright:empty:flex upright:empty:invisible' : undefined}
+            />
+          )}
         </div>
       )}
     </article>

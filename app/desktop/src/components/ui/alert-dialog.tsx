@@ -39,7 +39,7 @@ export function AlertDialog({
   title,
   action,
   confirm,
-  during = 'Un instant…',
+  during,
   wait,
   problem,
   variant = 'destructive',
@@ -80,6 +80,7 @@ export function AlertDialog({
   const stands = open ?? asks;
   useStands(stands, button);
   const late = useLate(!!sent);
+  const word = during ?? 'Un instant…';
   const goesOn = sent && (wait ?? sent);
   const show = (open: boolean) => {
     ask(open);
@@ -121,7 +122,7 @@ export function AlertDialog({
       }}
     >
       {/* One mark turns at a time: that of the question, as long as it stands. */}
-      {trigger && <Base.Trigger ref={button} render={sent && !asks ? cloneElement(trigger, { waiting: during, wait: goesOn }) : trigger} />}
+      {trigger && <Base.Trigger ref={button} render={sent && !asks ? cloneElement(trigger, { waiting: word, wait: goesOn }) : trigger} />}
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
@@ -140,10 +141,10 @@ export function AlertDialog({
           <div className="flex flex-wrap justify-end gap-2 rounded-b-lg bg-surface-subtle px-4 py-3 thin:py-1 upright:rounded-none upright:px-5 upright:pb-[max(0.75rem,calc(0.625rem+var(--below)))] upright:[&>button]:flex-1">
             <Base.Close render={<Button variant="outline" />}>{late ? 'Fermer' : 'Annuler'}</Base.Close>
             {/* The second click of a double click on the trigger is not the answer. */}
-            <Button variant={variant} disabled={disabled} waiting={sent && during} wait={goesOn} onClick={firstClick(send)}>
+            <Button variant={variant} className={during ? 'min-w-32 upright:min-w-0' : undefined} disabled={disabled} waiting={sent && word} wait={goesOn} onClick={firstClick(send)}>
               {action}
             </Button>
-            <WaitingLine asks wait={goesOn && { ...goesOn, says: goesOn.says.replace(leave, '') }} problem={failed ? problem : undefined} className="my-0 basis-full thin:-order-1" />
+            <WaitingLine asks wait={goesOn && { ...goesOn, says: goesOn.says.split(leave)[0] }} problem={failed ? problem : undefined} className="my-0 basis-full thin:-order-1" />
           </div>
         </Base.Popup>
       </Base.Portal>

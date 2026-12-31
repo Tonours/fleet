@@ -8,7 +8,7 @@ use crate::{Bench, TRIALS, elapsed_ms, heard, report, text};
 use fleet::daemon::daemon::{DaemonOptions, start_daemon};
 use fleet::peer::native::{
     LibcNative, Native, NativeError, ParentReader, ProcessInfo, ProcessSnapshot, ProcessTable,
-    SnapshotReader, load_native,
+    SnapshotReader, TreeReader, load_native,
 };
 use serde_json::{Value, json};
 use std::os::fd::RawFd;
@@ -69,6 +69,10 @@ impl ProcessTable for Peers {
 
     fn snapshot_reader(&self) -> Option<SnapshotReader> {
         self.0.snapshot_reader()
+    }
+
+    fn tree_reader(&self) -> Option<TreeReader> {
+        self.0.tree_reader()
     }
 }
 

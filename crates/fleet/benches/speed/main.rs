@@ -1,4 +1,4 @@
-//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4`.
+//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4 p7`.
 //! docs/performance.md holds the method and the frozen reference.
 
 mod board;
@@ -7,6 +7,7 @@ mod common;
 mod doubles;
 mod gh_reads;
 mod hc;
+mod scans;
 mod sends;
 mod starts;
 #[path = "../../tests/common/threads.rs"]
@@ -20,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const TRIALS: usize = 30;
-const TIMINGS: [&str; 4] = ["p1", "p2", "p3", "p4"];
+const TIMINGS: [&str; 5] = ["p1", "p2", "p3", "p4", "p7"];
 const INSIDE: &str = "FLEET_BENCH_ROOT";
 /// The process that started this one and must outlive it.
 const PARENT: &str = "FLEET_BENCH_PARENT";
@@ -49,6 +50,9 @@ fn main() {
     let bench = Bench { root };
     println!("| Measure | n | p50 | p95 |\n| --- | --- | --- | --- |");
     let wanted = |name: &str| chosen.is_empty() || chosen.iter().any(|arg| arg == name);
+    if wanted("p7") {
+        scans::measure();
+    }
     if wanted("p1") {
         gh_reads::measure(&bench);
     }

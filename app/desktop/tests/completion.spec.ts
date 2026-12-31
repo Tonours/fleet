@@ -77,6 +77,13 @@ test('Undo and redo lead back to each name that was completed', { tag: '@flow' }
   await expect(composer(page)).toHaveValue('/plan-implement xet /pla');
 });
 
+test('An undo that leads to the words of before a completion by another way leaves the caret where it was', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await composer(page).pressSequentially('/pla');
+  for (const keys of ['Tab', 'ControlOrMeta+z', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'x', 'ControlOrMeta+z', 'y']) await page.keyboard.press(keys);
+  await expect(composer(page)).toHaveValue('/ypla');
+});
+
 test('A name that goes to the next line of a full field stays in sight', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const field = composer(page);

@@ -15,7 +15,7 @@ use fleet::storage::db::{ThreadFields, ThreadState};
 use machines::{machine, web};
 use serde_json::{Value, json};
 use std::fs;
-use support::{Env, git, params, setup};
+use support::{Env, as_session, git, owner, params, setup};
 
 fn ask(env: &Env, dispatch: &str, more: &[(&str, Value)]) -> Value {
     let mut all = vec![
@@ -206,5 +206,59 @@ fn refuses_a_start_that_its_own_project_would_queue_or_relay() {
         let refused = answer["refused"].as_str().unwrap();
         assert!(refused.contains("has a queue"), "{refused}");
         assert_eq!(threads(&env), 0);
+    });
+}
+
+// it: lets a thread placed here start no other one, now or in a queue
+#[test]
+fn lets_a_thread_placed_here_start_no_other_one_now_or_in_a_queue() {
+    run(async {
+        let (project, _) = web();
+        let env = setup(vec![project.clone()]);
+        let here = machine(&env, vec![project]);
+        let own = params(&[("slug", json!("own"))]);
+        let own = env.threads.start(&owner(), Some(&own)).await.unwrap();
+        let code = [
+            ("discussion", json!(false)),
+            ("repo", json!("acme/web")),
+            ("slug", json!("placed")),
+        ];
+        let placed = here.start(Some(&ask(&env, "d1", &code))).await.unwrap();
+        let placed = env.thread(placed["started"]["thread"].as_str().unwrap());
+        let child = |slug: &str| params(&[("slug", json!(slug))]);
+        let queued = params(&[("slug", json!("c")), ("queue", json!("q"))]);
+
+        let pane = as_session(placed.session_id.as_deref().unwrap());
+        let why = format!(
+            "thread start refused: thread {} was placed here by another machine and starts no thread; do the work in it",
+            placed.id
+        );
+        let told = |alone: &str, coordinates: &str| {
+            let prompts = env.panes.prompts.borrow();
+            prompts
+                .iter()
+                .map(|prompt| {
+                    (
+                        prompt.text.contains(alone),
+                        prompt.text.contains(coordinates),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            told("you start no other one", "You coordinate this thread"),
+            [(false, true), (true, false)],
+            "what each is told to do"
+        );
+        let now = env.threads.start(&pane, Some(&child("a"))).await;
+        assert_eq!(now.unwrap_err().message(), why);
+        let later = env.threads.enqueue(&pane, Some(&queued)).await;
+        assert_eq!(later.unwrap_err().message(), why);
+        assert_eq!(threads(&env), 2);
+
+        let pane = as_session(own.session.as_deref().unwrap());
+        env.threads.start(&pane, Some(&child("b"))).await.unwrap();
+        assert_eq!(threads(&env), 3);
+        env.threads.enqueue(&pane, Some(&queued)).await.unwrap();
     });
 }

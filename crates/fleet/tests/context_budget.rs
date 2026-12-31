@@ -1114,6 +1114,7 @@ fn handoff_prompt_is_concise_and_git_truncation_stays_within_4kib_utf8() {
         relay: None,
         order: None,
         line: Vec::new(),
+        alone: false,
         done_when: None,
     };
     let text = thread_handoff(&placed, "INST", &json!({}), &json!([]), "");
@@ -1603,6 +1604,7 @@ fn context_budget_quantitative_benchmark() {
         relay: None,
         order: None,
         line: Vec::new(),
+        alone: false,
         done_when: None,
     };
     let handoff_prompt = thread_handoff(&placed, "INST", &json!({}), &json!([]), "");

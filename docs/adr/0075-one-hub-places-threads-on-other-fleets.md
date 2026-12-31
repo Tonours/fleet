@@ -27,6 +27,7 @@ The owner has several machines, and one of them does all the work. Two earlier t
 
 ## Consequences
 
+- A discussion stays on the hub, and a thread placed elsewhere starts no thread. The hub follows one thread for each dispatch: the threads of a placed one would work, ask and keep their files out of its sight.
 - Only a plain start by the owner can leave. A named branch or a PR is protected by the hub's own checkout, a ticket or a relay by its records.
 - Until the hub relays the other commands, a thread on another machine is steered and resolved there. Fleet says so instead of calling it unknown.
 - The hub follows a thread at the address and in the database where it was sent, whatever `[balancer]` says later. An answer from another database settles nothing.

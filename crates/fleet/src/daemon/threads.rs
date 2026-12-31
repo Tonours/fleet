@@ -666,6 +666,8 @@ pub struct Placed {
     pub order: Option<String>,
     /// What the project of that order adds to its line.
     pub line: Vec<String>,
+    /// Another machine placed it here: it starts no thread.
+    pub alone: bool,
 }
 
 impl From<&ThreadRecord> for Placed {
@@ -686,6 +688,7 @@ impl From<&ThreadRecord> for Placed {
             relay: None,
             order: None,
             line: Vec::new(),
+            alone: false,
             done_when: thread.done_when.clone(),
         }
     }
@@ -3006,6 +3009,7 @@ impl Threads {
 
     fn gated(&self, thread: &Placed) -> CallResult<Placed> {
         let mut placed = thread.clone();
+        placed.alone = self.storage.was_placed(&placed.id)?;
         if let Some(order) = self.storage.open_order_of(&placed.id)? {
             placed.plan = order.phase == crate::storage::db::OrderPhase::Planning;
             placed.line = super::orders::told(&order.recipe);

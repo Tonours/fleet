@@ -79,8 +79,8 @@ struct Wanted {
     fields: Params,
     project: String,
     slug: String,
-    /// `owner/name`; `None` for a discussion.
-    repo: Option<String>,
+    /// `owner/name`.
+    repo: String,
 }
 
 struct Sent<'a> {
@@ -120,7 +120,8 @@ impl Dispatcher {
     }
 
     /// The start when it may leave this machine. One that this machine would
-    /// refuse stays, and gets its refusal.
+    /// refuse stays, and gets its refusal. So does a discussion: it starts
+    /// threads, which a placed one can't.
     async fn wanted(&self, caller: &Caller, params: Option<&Value>) -> CallResult<Option<Wanted>> {
         let deps = &self.deps;
         if !deps.settings.enabled || !matches!(caller, Caller::Owner) {
@@ -132,6 +133,7 @@ impl Dispatcher {
         if fields
             .keys()
             .any(|key| !START_FIELDS.contains(&key.as_str()))
+            || fields.get("discussion") == Some(&Value::Bool(true))
         {
             return Ok(None);
         }
@@ -146,17 +148,12 @@ impl Dispatcher {
         {
             return Ok(None);
         }
-        let repo = if fields.get("discussion") == Some(&Value::Bool(true)) {
-            None
-        } else {
-            let asked = fields.get("repo").and_then(Value::as_str);
-            let Some(checkout) = asked.or(spec.repos.first().map(String::as_str)) else {
-                return Ok(None);
-            };
-            let Some(origin) = github_origin(&deps.git, checkout).await else {
-                return Ok(None);
-            };
-            Some(origin)
+        let asked = fields.get("repo").and_then(Value::as_str);
+        let Some(checkout) = asked.or(spec.repos.first().map(String::as_str)) else {
+            return Ok(None);
+        };
+        let Some(repo) = github_origin(&deps.git, checkout).await else {
+            return Ok(None);
         };
         Ok(Some(Wanted {
             fields,
@@ -211,7 +208,7 @@ impl Dispatcher {
         }
         let ask = Ask {
             project: &wanted.project,
-            repo: wanted.repo.as_deref(),
+            repo: Some(&wanted.repo),
         };
         let Place::On(name) = place(&ask, &deps.settings, &hub, &readings) else {
             return Ok(None);
@@ -227,11 +224,7 @@ impl Dispatcher {
             id: dispatch_id(),
             project: wanted.project.clone(),
             slug: wanted.slug.clone(),
-            kind: if wanted.repo.is_some() {
-                ThreadKind::Thread
-            } else {
-                ThreadKind::Discussion
-            },
+            kind: ThreadKind::Thread,
             ssh: machine.ssh.clone(),
             machine: name,
             fleet,
@@ -258,9 +251,7 @@ impl Dispatcher {
         let mut request = wanted.fields.clone();
         request.insert("fleet".into(), json!(sent.fleet));
         request.insert("dispatch".into(), json!(sent.id));
-        if let Some(repo) = &wanted.repo {
-            request.insert("repo".into(), json!(repo));
-        }
+        request.insert("repo".into(), json!(wanted.repo));
         let limit = self.deps.pace.start;
         let answer = self
             .ask(&sent.ssh, START, Value::Object(request), limit)

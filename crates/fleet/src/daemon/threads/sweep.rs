@@ -499,9 +499,9 @@ impl Threads {
                 .await?;
         }
         let asks = self.storage.thread_asks(&iso_string(now_ms()))?;
-        self.resting.borrow_mut().retain(|id, _| {
+        self.resting.borrow_mut().retain(|id, resting| {
             let to = format!("{THREAD_ASK}{id}");
-            asks.iter().any(|ask| ask.to == to)
+            !resting.wanted.is_closed() && asks.iter().any(|ask| ask.to == to)
         });
         for ask in asks {
             if self.halted() || self.storage.paused()? {
@@ -890,9 +890,10 @@ impl Threads {
         let (wanted, mut unwanted) = tokio::sync::oneshot::channel();
         let resting = Resting {
             session: session.to_string(),
-            _wanted: wanted,
+            wanted,
         };
         self.resting.borrow_mut().insert(id.to_string(), resting);
+        let began = Instant::now();
         let rest = self.panes.rest(session.to_string(), REST_WAIT_MS);
         let this = Rc::clone(self);
         let id = id.to_string();
@@ -902,7 +903,9 @@ impl Threads {
                 _ = &mut unwanted => return,
                 rested = rest => rested,
             };
-            this.resting.borrow_mut().remove(&id);
+            if began.elapsed() >= Duration::from_millis(REST_AGAIN_MS) {
+                this.resting.borrow_mut().remove(&id);
+            }
             if matches!(rested, Ok(true)) {
                 this.steered(&id);
             }

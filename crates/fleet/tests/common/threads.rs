@@ -196,6 +196,8 @@ pub struct Stub {
     pub cleanup_survivors: RefCell<HashSet<String>>,
     /// Each wait for an agent to rest, in order.
     pub waits: RefCell<Vec<RestWait>>,
+    /// Whether each wait says at once that the agent rests, whatever its state.
+    pub rests_at_once: Cell<bool>,
     pub state_map: RefCell<HashMap<String, Result<PaneStatus, String>>>,
     pub screen_map: RefCell<HashMap<String, String>>,
     pub hold: RefCell<Option<Done>>,
@@ -373,6 +375,9 @@ impl ExchangePanes for Handle {
     fn rest(&self, session: String, _timeout_ms: u64) -> LocalFuture<'static, CallResult<bool>> {
         let (end, rested) = tokio::sync::oneshot::channel();
         self.0.waits.borrow_mut().push(RestWait { session, end });
+        if self.0.rests_at_once.get() {
+            return Box::pin(async { Ok(true) });
+        }
         Box::pin(async { Ok(rested.await.unwrap_or(false)) })
     }
 
@@ -627,6 +632,7 @@ fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut Thread
         cleanup_proven: Cell::new(true),
         cleanup_survivors: RefCell::default(),
         waits: RefCell::default(),
+        rests_at_once: Cell::new(false),
         state_map: RefCell::default(),
         screen_map: RefCell::default(),
         hold: RefCell::default(),

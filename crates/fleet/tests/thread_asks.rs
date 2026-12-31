@@ -1826,12 +1826,36 @@ fn an_agent_that_starts_again_at_once_gets_it_after_that_turn() {
         let t = busy_thread();
         steer(&t, "t1", "Turn left");
         turns().await;
+        tokio::time::sleep(Duration::from_millis(1_050)).await;
         rested(&t, true).await;
         assert!(typed(&t).is_empty(), "{:?}", typed(&t));
         assert_eq!(waits(&t), [("s1".into(), true)], "the next turn");
         pane(&t, &["s1"], FREE, CODEX);
         rested(&t, true).await;
         assert_eq!(steers(&t), to("s1", &["Turn left"]));
+    });
+}
+
+#[test]
+fn a_wait_that_ends_at_once_for_a_working_agent_is_left_to_the_pass() {
+    run(async {
+        let t = busy_thread();
+        t.env.panes.rests_at_once.set(true);
+        steer(&t, "t1", "Turn left");
+        for pass in 1..4 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            steer(&t, "t1", "Then stop");
+            turns().await;
+            assert_eq!(waits(&t).len(), pass, "one wait for each pass");
+            t.env.threads.sweep().await.unwrap();
+            turns().await;
+        }
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        t.env.panes.rests_at_once.set(false);
+        t.env.threads.sweep().await.unwrap();
+        pane(&t, &["s1"], FREE, CODEX);
+        rested(&t, true).await;
+        assert_eq!(steers(&t)[0], ("s1".into(), "Turn left".into()));
     });
 }
 

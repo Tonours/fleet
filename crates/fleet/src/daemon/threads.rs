@@ -146,6 +146,9 @@ const BUSY_POLL_MS: u64 = 50;
 const JUST_ASKED_MS: i64 = 30_000;
 /// How long one wait for an agent to rest lasts before the next pass renews it.
 const REST_WAIT_MS: u64 = 30 * 60_000;
+/// A wait that ends sooner is not renewed before the next pass: the pane
+/// runtime can say "rested" and still show the agent working.
+const REST_AGAIN_MS: u64 = 1_000;
 const SLEEP_AFTER_MS: i64 = 2 * 60_000;
 const GH_TIMEOUT_MS: u64 = 30_000;
 const PR_FIELDS: &str =
@@ -2542,10 +2545,11 @@ pub struct Threads {
     stopped: Cell<bool>,
 }
 
-/// A wait for an agent to rest, which ends when this is dropped.
+/// A wait for an agent to rest, which ends when this is dropped. One that ended
+/// within [`REST_AGAIN_MS`] stays here, closed, until the next pass.
 struct Resting {
     session: String,
-    _wanted: tokio::sync::oneshot::Sender<()>,
+    wanted: tokio::sync::oneshot::Sender<()>,
 }
 
 struct Hold {

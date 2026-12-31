@@ -278,9 +278,9 @@ fn says_why_there_is_no_thread_and_refuses_for_good_a_start_it_was_asked_about_f
         let refused = here.settle(Some(&stranger)).unwrap_err();
         assert!(refused.message().contains("not the Fleet that was read"));
         assert_eq!(threads(&env), 1);
-        let branch = ask(&env, "d6", &[("branch", json!("feat/x"))]);
-        let error = here.start(Some(&branch)).await.unwrap_err();
-        assert_eq!(error.message(), "machine-start does not take branch");
+        let plan = ask(&env, "d6", &[("plan", json!(true))]);
+        let error = here.start(Some(&plan)).await.unwrap_err();
+        assert_eq!(error.message(), "machine-start does not take plan");
     });
 }
 

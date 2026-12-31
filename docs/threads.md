@@ -44,6 +44,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 - Before it creates the worktree, the daemon checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread. The thread is already recorded then, so a hit fails it: `branch <name> already has PR #<n>`.
 - A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued).
 - Checked out anywhere else, the start is refused and nothing is recorded: `branch <name> is checked out by thread <project>/<slug> (<id>) at <path>: resolve that thread first`, `… at <path> (the repo's own checkout): switch it to another branch first` or `… at <path> (not a fleet thread): finish or remove that worktree first`, each ending `, or start with another --branch`.
+- Held by a thread on [another machine](configuration.md#several-machines), the start is refused too, with `--pr` as well: `thread start refused: branch <name> is held by thread <project>/<slug> on another machine: steer that thread or resolve it first`. Once that thread is over, the next start on the branch takes what it pushed on origin, when the branch is not here.
 
 #### On an open PR
 

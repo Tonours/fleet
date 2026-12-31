@@ -55,7 +55,7 @@ const VIEW_BYTES: usize = MAX_REPLY as usize - 64 * 1024;
 /// What the proposals of one `machine-view` may weigh, taken from the above.
 const PROPOSAL_BYTES: usize = 512 * 1024;
 /// The fields of a thread start that another machine may run.
-pub const START_FIELDS: [&str; 9] = [
+pub const START_FIELDS: [&str; 10] = [
     "project",
     "slug",
     "task",
@@ -65,6 +65,7 @@ pub const START_FIELDS: [&str; 9] = [
     "effort",
     "harness",
     "done",
+    "branch",
 ];
 
 pub type BlockedSince = Rc<dyn Fn(&str) -> Option<i64>>;

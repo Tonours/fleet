@@ -46,7 +46,18 @@ impl Storage {
         thread: &NewThread,
         order: &NewOrder,
     ) -> Result<ThreadRecord, StorageError> {
-        self.record_thread_for(thread, None, None, None, None, None, Some(order))
+        self.record_thread_for(
+            thread,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&FactoryWork {
+                order: Some(order.clone()),
+                launch: None,
+            }),
+        )
     }
 
     /// Recheck the original specialist event and bind its worker in the admission transaction.
@@ -88,9 +99,9 @@ impl Storage {
         guard: Option<&SpecialistStart>,
         target: Option<(i64, &str)>,
         mission: Option<(&MissionBinding, Option<&str>)>,
-        order: Option<&NewOrder>,
+        work: Option<&FactoryWork>,
     ) -> Result<ThreadRecord, StorageError> {
-        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some() || order.is_some(), || {
+        self.with("record thread", |conn| transaction(conn, guard.is_some() || mission.is_some() || work.is_some(), || {
             if let Some(guard) = guard {
                 let status = guard.status_on(conn, true)?;
                 if status == Followup::Busy {
@@ -145,8 +156,8 @@ impl Storage {
             if let Some(guard) = guard {
                 guard.bind(conn, &thread.id)?;
             }
-            if let Some(order) = order {
-                orders::admit_order_on(conn, order, thread, &at)?;
+            if let Some(work) = work {
+                work.admit_on(conn, thread, &at)?;
             }
             if let Some((number,url))=target {
                 execute(conn,"INSERT INTO thread_pr_targets(thread,url) VALUES(?,?)",params![thread.id,url])?;

@@ -192,3 +192,89 @@ fn a_new_checkout_with_the_same_name_needs_a_new_study() {
         assert_eq!(decided["improvements"][0]["state"], "dismissed");
     });
 }
+
+#[test]
+fn the_edited_launch_and_the_work_commit_together_even_when_admission_races() {
+    run(async {
+        use fleet::storage::db::Subject;
+        for takes in [true, false] {
+            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+            made.call(json!({"act":"run"})).await.unwrap();
+            made.settled().await;
+            let act = |rev| {
+                record(
+                    "i1-1",
+                    rev,
+                    json!({"kind":"launch","request":"Use a fixture with no clock."}),
+                )
+            };
+            assert!(made.call(act(1)).await.is_err());
+            for bad in [" ".to_owned(), "x".repeat(4001)] {
+                assert!(
+                    made.call(record("i1-1", 0, json!({"kind":"launch","request":bad})))
+                        .await
+                        .is_err()
+                );
+            }
+            // Simulate a changed decision at the last possible moment.
+            let conn = db(&made.env);
+            conn.execute_batch(
+                "CREATE TRIGGER racing AFTER INSERT ON threads BEGIN
+                INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+                VALUES ('i1-1','report','{}','2026-12-02T00:00:00.000Z'); END;",
+            )
+            .unwrap();
+            assert!(made.call(act(0)).await.is_err());
+            assert_eq!(count(&made.env, "threads"), 0);
+            assert_eq!(count(&made.env, "factory_orders"), 1);
+            assert_eq!(count(&made.env, "factory_learning"), 0);
+            conn.execute_batch("DROP TRIGGER racing").unwrap();
+            let done = made.call(act(0)).await.unwrap();
+            assert!(made.call(act(0)).await.is_err());
+            let storage = &made.env.storage;
+            let kept = storage.learning(Subject::Improvement("i1-1")).unwrap();
+            let launch = kept.get("launch");
+            assert_eq!(launch["id"], done["id"]);
+            assert_eq!(launch["edited"], true);
+            assert_eq!(launch["kind"], if takes { "order" } else { "thread" });
+            let work = storage.improvement("i1-1").unwrap().unwrap().work.unwrap();
+            assert_eq!(done["id"], work);
+            let thread = if takes {
+                storage.order(&work).unwrap().unwrap().thread
+            } else {
+                work
+            };
+            let thread = storage.thread(&thread).unwrap().unwrap();
+            assert_eq!(launch["createdAt"], thread.created_at);
+            assert!(thread.task.contains("Use a fixture with no clock."));
+            assert!(thread.task.contains("The test fails before."));
+            assert!(!thread.task.contains("Say which fixture"));
+            assert!(!launch.to_string().contains("no clock"));
+        }
+    });
+}
+
+#[test]
+fn fleet_cannot_judge_a_change_to_its_own_daemon() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let root = Path::new(&made.repo).join("crates/fleet");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "").unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["improvements"][0]["learning"]["route"], "fleet");
+        let done = made
+            .call(record("i1-1", 0, json!({"kind":"launch"})))
+            .await
+            .unwrap();
+        let thread = made
+            .env
+            .storage
+            .thread(done["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert!(thread.task.ends_with("the owner merges it."));
+        assert!(made.env.storage.open_orders().unwrap().is_empty());
+    });
+}

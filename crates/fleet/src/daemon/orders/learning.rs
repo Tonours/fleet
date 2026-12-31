@@ -20,6 +20,7 @@ struct Record {
 enum Change {
     Outcome(Assessment),
     Dismiss { reason: Dismissal },
+    Launch { request: Option<String> },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -98,7 +99,7 @@ pub(super) fn changed() -> CallError {
 }
 
 impl Orders {
-    pub(super) fn learn(&self, fields: Value) -> CallResult<Value> {
+    pub(super) async fn learn(&self, fields: Value) -> CallResult<Value> {
         let Record {
             id,
             revision,
@@ -111,6 +112,7 @@ impl Orders {
             ));
         }
         match change {
+            Change::Launch { request } => return self.launch(&id, revision, request).await,
             Change::Dismiss { reason } => self.dismiss(&id, revision, json!(reason))?,
             Change::Outcome(assessment) => self.observe(&self.known(&id)?, revision, assessment)?,
         }

@@ -9,8 +9,8 @@ use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::harness::run::read_command;
-use crate::peer::caller::Caller;
 use crate::storage::db::Subject;
+use crate::storage::db::{FactoryWork, Launch};
 use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
@@ -132,23 +132,7 @@ impl Found {
 
 impl Place {
     fn binding(&self) -> Option<String> {
-        use std::os::unix::fs::MetadataExt;
-        let root = std::fs::canonicalize(&self.repo).ok()?;
-        let meta = root.metadata().ok()?;
-        if !meta.is_dir() {
-            return None;
-        }
-        Some(super::sha256_hex(
-            &json!([
-                self.project.slug,
-                self.repo,
-                root,
-                meta.dev(),
-                meta.ino(),
-                self.route()
-            ])
-            .to_string(),
-        ))
+        Launch::binding(&self.project.slug, &self.repo, self.route())
     }
 
     fn matches(&self, one: &Improvement) -> bool {
@@ -166,6 +150,13 @@ impl Place {
         } else {
             "thread"
         }
+    }
+}
+
+struct Deciding<'a>(&'a Orders, &'a str);
+impl Drop for Deciding<'_> {
+    fn drop(&mut self) {
+        self.0.deciding.borrow_mut().remove(self.1);
     }
 }
 
@@ -446,7 +437,7 @@ impl Orders {
                 fields.remove("binding");
             }
             body["learning"] = json!({
-                "bound":bound,"revision":record.revision,"reason":record.get("dismiss")["reason"],
+                "bound":bound,"revision":record.revision,"reason":record.get("dismiss")["reason"],"edited":record.get("launch")["edited"],
                 "route":place.filter(|_|bound).map(|p|p.route()),
                 "horizon":10,"guardrails":["rework","tests"],
             });
@@ -533,7 +524,23 @@ impl Orders {
 
     /// The work must still point to the checkout offered to this particular study.
     pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
+        let revision = self.storage.learning(Subject::Improvement(id))?.revision;
+        self.launch(id, revision, None).await
+    }
+
+    pub(super) async fn launch(
+        &self,
+        id: &str,
+        revision: i64,
+        request: Option<String>,
+    ) -> CallResult<Value> {
         let one = self.waiting(id)?;
+        if self.storage.paused()? {
+            return Err(CallError::refused("improvement refused: Fleet is paused"));
+        }
+        if self.storage.learning(Subject::Improvement(id))?.revision != revision {
+            return Err(super::learning::changed());
+        }
         let place = self.target(&one)?.ok_or_else(|| {
             CallError::refused(format!(
                 "order study refused: no project holds {} any more",
@@ -545,21 +552,25 @@ impl Orders {
                 "the target changed or is not bound to this study, study it again",
             ));
         }
+        let binding = one.body["binding"].as_str().unwrap_or_default().to_owned();
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
+        let request = request.as_deref().unwrap_or(&found.request).trim();
+        if request.is_empty() || request.chars().count() > 4000 || request.contains('\0') {
+            return Err(CallError::Range(
+                "a brief needs 1 to 4000 characters".into(),
+            ));
+        }
+        let launch = Launch {
+            id: id.to_string(),
+            revision,
+            route: place.route().into(),
+            binding,
+            edited: request != found.request,
+        };
         self.deciding.borrow_mut().insert(id.to_string());
-        let started = self.carry(&place, &found).await;
-        self.deciding.borrow_mut().remove(id);
-        let work = started?;
-        self.storage.decide_improvement(id, Some(&work))?;
-        Ok(json!({ "id": work }))
-    }
-
-    async fn carry(&self, place: &Place, found: &Found) -> CallResult<String> {
-        let mut task = format!(
-            "{}\n\nHow to see that it helps: {}",
-            found.request, found.proof
-        );
+        let _hold = Deciding(self, id);
+        let mut task = format!("{request}\n\nHow to see that it helps: {}", found.proof);
         let order = place.route() == "order";
         if !order {
             task.push_str("\n\nOpen a pull request and stop there: the owner merges it.");
@@ -568,11 +579,20 @@ impl Orders {
             "project": place.project.slug, "slug": found.slug, "task": task, "repo": place.repo,
         });
         if order {
-            let started = self.start(Some(&fields)).await?;
-            return Ok(started["id"].as_str().unwrap_or_default().to_string());
+            let started = self.admit_for(Some(&fields), false, Some(launch)).await?;
+            return Ok(json!({"id":started["id"]}));
         }
-        let started = self.threads.start(&Caller::Owner, Some(&fields)).await?;
-        Ok(started.thread)
+        let started = self
+            .threads
+            .start_factory(
+                record(Some(&fields))?,
+                FactoryWork {
+                    order: None,
+                    launch: Some(launch),
+                },
+            )
+            .await?;
+        Ok(json!({"id":started.thread}))
     }
 
     pub(super) fn set_aside(&self, id: &str) -> CallResult<Value> {
@@ -597,7 +617,7 @@ impl Orders {
         let mut fields = record(params)?;
         if fields.get("act").and_then(Value::as_str) == Some("learn") {
             fields.remove("act");
-            return self.learn(Value::Object(fields));
+            return self.learn(Value::Object(fields)).await;
         }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {

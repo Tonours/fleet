@@ -2,6 +2,73 @@
 //! leaves the version on which an earlier decision was based intact.
 
 use super::*;
+use serde_json::json;
+/// The work and the decision to launch it share one admission transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FactoryWork {
+    pub order: Option<NewOrder>,
+    pub launch: Option<Launch>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Launch {
+    pub id: String,
+    pub revision: i64,
+    pub route: String,
+    pub binding: String,
+    pub edited: bool,
+}
+
+impl Launch {
+    /// A checkout can move or be replaced while admission prepares its base.
+    pub fn binding(project: &str, repo: &str, route: &str) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::fs::canonicalize(repo).ok()?;
+        let meta = root.metadata().ok()?;
+        if !meta.is_dir() {
+            return None;
+        }
+        Some(crate::json::sha256_hex(
+            &json!([project, repo, root, meta.dev(), meta.ino(), route]).to_string(),
+        ))
+    }
+}
+
+impl FactoryWork {
+    pub(super) fn admit_on(&self, conn: &Connection, thread: &NewThread, at: &str) -> Res<()> {
+        if let Some(order) = &self.order {
+            orders::admit_order_on(conn, order, thread, at)?;
+        }
+        let Some(launch) = &self.launch else {
+            return Ok(());
+        };
+        let binding = thread
+            .repo
+            .as_deref()
+            .and_then(|repo| Launch::binding(&thread.project, repo, &launch.route));
+        if binding.as_ref() != Some(&launch.binding) {
+            return Err(Failure::Refused(
+                "the target changed during admission".into(),
+            ));
+        }
+        let (kind, id) = match &self.order {
+            Some(order) => ("order", &order.id),
+            None => ("thread", &thread.id),
+        };
+        let body = json!({
+            "kind":kind,"id":id,"createdAt":at,"route":launch.route,
+            "edited":launch.edited,"brief":crate::json::sha256_hex(&thread.task),
+            "project":thread.project,"binding":launch.binding,
+        });
+        if !decide_on(conn, &launch.id, launch.revision, Some(id), &body, at)? {
+            return Err(Failure::Refused(
+                "the improvement changed during admission".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]

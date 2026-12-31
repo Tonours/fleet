@@ -524,25 +524,24 @@ impl Threads {
         }
     }
 
-    /// Starts the thread of `order`, for the owner, and admits the order with its row.
+    /// Admits an order or an improvement with its work, for the owner.
     /// It takes no place in a project's queue.
-    pub(crate) async fn start_order(
+    pub(crate) async fn start_factory(
         self: &Rc<Self>,
         fields: super::super::asks::Params,
-        order: crate::storage::db::NewOrder,
-    ) -> CallResult<StartOutcome> {
+        work: crate::storage::db::FactoryWork,
+    ) -> CallResult<ThreadStartResult> {
         self.start_as(
             "owner".into(),
             None,
             fields,
             None,
-            StartMode::Order(Box::new(order)),
+            StartMode::Factory(Box::new(work)),
             None,
             None,
         )
         .await?
-        .map(|started| started.outcome)
-        .ok_or_else(|| CallError::other("the order's thread was not recorded"))
+        .ok_or_else(|| CallError::other("the factory thread was not recorded"))
     }
 
     pub async fn start_pr(
@@ -937,7 +936,7 @@ impl Threads {
                 self.ticket_free(&tickets, &created_by, &mode)?;
                 None
             }
-            StartMode::Check | StartMode::Now | StartMode::Order(_) => parent,
+            StartMode::Check | StartMode::Now | StartMode::Factory(_) => parent,
             StartMode::PrEvent(guard) => {
                 let dir = repo
                     .as_deref()
@@ -1109,7 +1108,7 @@ impl Threads {
         if mode == StartMode::Check {
             return Ok(None);
         }
-        if binding.is_some() && matches!(mode, StartMode::Order(_)) {
+        if binding.is_some() && matches!(mode, StartMode::Factory(_)) {
             return Err(CallError::refused(
                 "order start refused: a mission already holds this ticket",
             )
@@ -1206,9 +1205,15 @@ impl Threads {
                 (StartMode::Item(item), _, _) => {
                     self.storage.record_queued_thread(&new_thread, item)?
                 }
-                (StartMode::Order(order), _, _) => {
-                    self.storage.record_order_thread(&new_thread, order)?
-                }
+                (StartMode::Factory(work), _, _) => self.storage.record_thread_for(
+                    &new_thread,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(work),
+                )?,
                 (StartMode::PrEvent(guard), _, _) => self
                     .storage
                     .record_specialist_pr_thread(&new_thread, guard)?,
@@ -1240,7 +1245,10 @@ impl Threads {
                 .map_or(String::new(), |parent| format!(" by thread {}", parent.id)),
             match &mode {
                 StartMode::Item(item) => format!(" from queued start {item}"),
-                StartMode::Order(order) => format!(" for order {}", order.id),
+                StartMode::Factory(work) => work.order.as_ref().map_or_else(
+                    || " for an improvement".to_owned(),
+                    |order| format!(" for order {}", order.id)
+                ),
                 _ => String::new(),
             }
         ));

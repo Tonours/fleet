@@ -13,7 +13,8 @@ use crate::config::schema::ProjectCatalog;
 use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::storage::db::{
-    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
+    FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord,
+    ThreadState,
 };
 use crate::time::now_ms;
 use judge::{Judgement, judge};
@@ -335,6 +336,15 @@ impl Orders {
     /// `once`: a request that an order already delivered answers that order. One
     /// that was given up starts anew beside it, since its thread keeps its name.
     pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
+        self.admit_for(params, once, None).await
+    }
+
+    async fn admit_for(
+        &self,
+        params: Option<&Value>,
+        once: bool,
+        launch: Option<Launch>,
+    ) -> CallResult<Value> {
         let mut fields = record(params)?;
         let expectations = expected::taken(&mut fields)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
@@ -378,7 +388,12 @@ impl Orders {
         } else {
             self.storage.open_order_for(&request)?
         };
+        let improving = launch.is_some();
+        let conflict = || CallError::refused("an improvement must start its own work");
         if let Some(order) = known {
+            if improving {
+                return Err(conflict());
+            }
             return self.answered(&order, &task, &expectations);
         }
         if once {
@@ -406,9 +421,20 @@ impl Orders {
         // An order asks for its plan itself: neither the project's relay nor
         // its plan adversary runs on it.
         fields.insert("plan".into(), Value::Bool(true));
-        let launched = self.threads.start_order(fields, order).await;
+        let launched = self
+            .threads
+            .start_factory(
+                fields,
+                FactoryWork {
+                    order: Some(order),
+                    launch,
+                },
+            )
+            .await
+            .map(|started| started.outcome);
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
+            (Some(order), _) if order.id != id && improving => return Err(conflict()),
             (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is

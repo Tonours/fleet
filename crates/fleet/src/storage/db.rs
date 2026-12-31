@@ -277,6 +277,7 @@ mod migrations;
 mod orders;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 mod learning;
+pub(crate) use learning::{FactoryWork, Launch};
 pub use learning::{Learning, Subject};
 mod studies;
 pub use studies::{Improvement, ImprovementState, Study, StudyStatus};

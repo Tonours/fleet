@@ -117,3 +117,78 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
         assert_eq!(matched["restartSource"], "request");
     });
 }
+
+#[test]
+fn keep_only_named_measurements_and_quotes_from_this_study_up_to_three() {
+    run(async {
+        let good = |slug: &str| {
+            let mut item = improvement(slug, "p1");
+            item["metric"] = json!("tests");
+            item["remedy"] = json!("check");
+            item
+        };
+        let mut bad = good("off");
+        bad["evidence"][0]["order"] = json!("o-elsewhere");
+        let mut metric = good("wrong");
+        metric["metric"] = json!("custom");
+        let mut empty = good("empty");
+        empty["evidence"] = json!([]);
+        let made = Studied::new(
+            1,
+            true,
+            Some(&[
+                bad,
+                good("one"),
+                metric,
+                empty,
+                good("one"),
+                improvement("gone", "p9"),
+                good("two"),
+                good("three"),
+                good("four"),
+            ]),
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["last"]["refused"], 7, "{reply}");
+        let kept = reply["improvements"].as_array().unwrap();
+        assert_eq!(kept.len(), 3);
+        assert!(kept.iter().all(|i| i["metric"] == "tests"
+            && i["remedy"] == "check"
+            && i["learning"]["bound"] == true));
+        assert!(kept.iter().all(|i| i.get("binding").is_none()));
+        assert!(kept.iter().all(|i| i["learning"]["revision"] == 0));
+    });
+}
+
+#[test]
+fn a_new_checkout_with_the_same_name_needs_a_new_study() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["improvements"][0]["learning"]["bound"], true);
+        let path = Path::new(&made.repo);
+        std::fs::rename(path, path.with_extension("old")).unwrap();
+        std::fs::create_dir(path).unwrap();
+        assert!(why(made.call(json!({"act":"start","id":"i1-1"})).await).contains("target"));
+        assert_eq!(count(&made.env, "threads"), 0);
+        let changed = made.call(json!({})).await.unwrap();
+        assert_eq!(changed["improvements"][0]["learning"]["bound"], false);
+        let dismiss = json!({"kind":"dismiss","reason":"scope"});
+        assert!(made.call(record("i1-1", 1, dismiss.clone())).await.is_err());
+        assert!(
+            made.call(record(
+                "i1-1",
+                0,
+                json!({"kind":"dismiss","reason":"other"})
+            ))
+            .await
+            .is_err()
+        );
+        made.call(record("i1-1", 0, dismiss)).await.unwrap();
+        let decided = made.call(json!({})).await.unwrap();
+        assert_eq!(decided["improvements"][0]["learning"]["reason"], "scope");
+        assert_eq!(decided["improvements"][0]["state"], "dismissed");
+    });
+}

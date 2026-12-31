@@ -3,12 +3,14 @@
 //! starts the one its owner picks. Nothing starts by itself (ADR 0058).
 
 use super::Orders;
+use super::learning::{Metric, Remedy};
 use crate::config::schema::ProjectSpec;
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::harness::run::read_command;
 use crate::peer::caller::Caller;
+use crate::storage::db::Subject;
 use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
@@ -46,6 +48,8 @@ struct Found {
     request: String,
     proof: String,
     evidence: Vec<Quote>,
+    metric: Option<Metric>,
+    remedy: Option<Remedy>,
 }
 
 /// How much of one order the script read.
@@ -80,7 +84,7 @@ struct Report {
     #[serde(default)]
     coverage: Vec<Coverage>,
     #[serde(default)]
-    improvements: Vec<Found>,
+    improvements: Vec<Value>,
     #[serde(default)]
     refused: Vec<Value>,
 }
@@ -92,6 +96,77 @@ struct Place {
     about: &'static str,
     /// The rules of the factory: an order may not change them.
     rules: bool,
+    fleet: bool,
+}
+
+impl Found {
+    /// An older reader sends neither measurement field. Keep that absence
+    /// visible. It cannot make a measured claim about a later cohort.
+    fn valid(&self, orders: &[String]) -> bool {
+        let slug = self.slug.as_bytes();
+        let short = |text: &str, limit| {
+            !text.trim().is_empty() && !text.contains('\0') && text.chars().count() <= limit
+        };
+        !slug.is_empty()
+            && slug[0].is_ascii_lowercase()
+            && slug.len() <= 30
+            && self.slug.split('-').all(|part| {
+                !part.is_empty()
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            })
+            && short(&self.title, 120)
+            && short(&self.cause, 800)
+            && short(&self.request, 4000)
+            && short(&self.proof, 600)
+            && self.metric.is_some() == self.remedy.is_some()
+            && (1..=10).contains(&self.evidence.len())
+            && self.evidence.iter().all(|item| {
+                orders.contains(&item.order)
+                    && short(&item.quote, 400)
+                    && item.quote.trim().chars().count() >= 12
+            })
+    }
+}
+
+impl Place {
+    fn binding(&self) -> Option<String> {
+        use std::os::unix::fs::MetadataExt;
+        let root = std::fs::canonicalize(&self.repo).ok()?;
+        let meta = root.metadata().ok()?;
+        if !meta.is_dir() {
+            return None;
+        }
+        Some(super::sha256_hex(
+            &json!([
+                self.project.slug,
+                self.repo,
+                root,
+                meta.dev(),
+                meta.ino(),
+                self.route()
+            ])
+            .to_string(),
+        ))
+    }
+
+    fn matches(&self, one: &Improvement) -> bool {
+        self.binding()
+            .is_some_and(|binding| one.body["binding"] == binding)
+    }
+
+    fn route(&self) -> &'static str {
+        if self.rules {
+            "etabli"
+        } else if self.fleet {
+            "fleet"
+        } else if self.project.orders {
+            "order"
+        } else {
+            "thread"
+        }
+    }
 }
 
 impl Orders {
@@ -105,9 +180,10 @@ impl Orders {
         for project in projects.iter() {
             for repo in &project.repos {
                 let rules = etabli.is_some() && real(repo) == etabli;
+                let fleet = Path::new(repo).join("crates/fleet/Cargo.toml").exists();
                 let about = if rules {
                     "the rules, skills and review briefs that every agent reads"
-                } else if Path::new(repo).join("crates/fleet/Cargo.toml").exists() {
+                } else if fleet {
                     "the daemon that starts orders, wakes their agent and asks for the reviews"
                 } else if orders.contains(&(project.slug.clone(), repo.clone())) {
                     // An order cannot touch what its agents are told.
@@ -124,6 +200,7 @@ impl Orders {
                         repo: repo.clone(),
                         about,
                         rules,
+                        fleet,
                     });
                 }
             }
@@ -160,7 +237,7 @@ impl Orders {
 
     /// Starts a study of `orders`, on record before it runs.
     fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
-        let input = self.told_of(orders)?;
+        let (input, bindings) = self.told_of(orders)?;
         let tools = self.tools_of(orders)?;
         let script = self.etabli().map_err(CallError::other)?;
         let script = script.join("scripts/factory-study");
@@ -180,7 +257,7 @@ impl Orders {
         let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
             let ran = fleet.run_study(seq, &script, &input).await;
-            let ran = ran.and_then(|report| found(report, &orders, &tools));
+            let ran = ran.and_then(|report| found(report, &orders, &tools, &bindings));
             fleet.studying.set(false);
             let ended = match ran {
                 Ok((body, found)) => {
@@ -204,7 +281,7 @@ impl Orders {
     }
 
     /// What the script is told of the orders, and of what was proposed before.
-    fn told_of(&self, orders: &[String]) -> CallResult<Value> {
+    fn told_of(&self, orders: &[String]) -> CallResult<(Value, BTreeMap<String, String>)> {
         let mut told = Vec::new();
         let mut from = BTreeSet::new();
         for id in orders {
@@ -240,8 +317,12 @@ impl Orders {
             }));
             from.insert((order.project, order.repo));
         }
-        let targets: Vec<Value> = self
-            .places(&from)
+        let places = self.places(&from);
+        let bindings = places
+            .iter()
+            .filter_map(|place| Some((place.project.slug.clone(), place.binding()?)))
+            .collect::<BTreeMap<_, _>>();
+        let targets: Vec<Value> = places
             .iter()
             .map(|place| {
                 json!({ "name": place.project.slug, "about": place.about, "repo": place.repo })
@@ -259,7 +340,10 @@ impl Orders {
                 json!({ "title": one.body["title"], "state": state })
             })
             .collect();
-        Ok(json!({ "targets": targets, "settled": settled, "orders": told }))
+        Ok((
+            json!({ "targets": targets, "settled": settled, "orders": told }),
+            bindings,
+        ))
     }
 
     /// How many of `orders` each tool worked on until they closed. One that changed
@@ -354,7 +438,18 @@ impl Orders {
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
+            let place = self.target(&one)?;
+            let bound = place.as_ref().is_some_and(|place| place.matches(&one));
+            let record = self.storage.learning(Subject::Improvement(&one.id))?;
             let mut body = one.body;
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("binding");
+            }
+            body["learning"] = json!({
+                "bound":bound,"revision":record.revision,"reason":record.get("dismiss")["reason"],
+                "route":place.filter(|_|bound).map(|p|p.route()),
+                "horizon":10,"guardrails":["rework","tests"],
+            });
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
                 let id = quote["order"].as_str().unwrap_or_default();
                 if let Some(order) = self.storage.order(id)? {
@@ -422,12 +517,7 @@ impl Orders {
             })
     }
 
-    /// Starts the work of an improvement: an order where its project takes them, else
-    /// a thread. The rules of the factory always go through a thread.
-    pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
-        let one = self.waiting(id)?;
-        let found: Found = serde_json::from_value(one.body)
-            .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
+    fn target(&self, one: &Improvement) -> CallResult<Option<Place>> {
         let mut from = BTreeSet::new();
         let study = self.storage.study(one.study)?;
         for read in study.into_iter().flat_map(|study| study.orders) {
@@ -435,16 +525,28 @@ impl Orders {
                 from.insert((order.project, order.repo));
             }
         }
-        let places = self.places(&from);
-        let place = places
+        Ok(self
+            .places(&from)
             .into_iter()
-            .find(|place| place.project.slug == found.target);
-        let Some(place) = place else {
-            return Err(CallError::refused(format!(
+            .find(|place| one.body["target"] == place.project.slug))
+    }
+
+    /// The work must still point to the checkout offered to this particular study.
+    pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
+        let one = self.waiting(id)?;
+        let place = self.target(&one)?.ok_or_else(|| {
+            CallError::refused(format!(
                 "order study refused: no project holds {} any more",
-                found.target
-            )));
-        };
+                one.body["target"].as_str().unwrap_or(UNKNOWN)
+            ))
+        })?;
+        if !place.matches(&one) {
+            return Err(CallError::refused(
+                "the target changed or is not bound to this study, study it again",
+            ));
+        }
+        let found: Found = serde_json::from_value(one.body)
+            .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
         self.deciding.borrow_mut().insert(id.to_string());
         let started = self.carry(&place, &found).await;
         self.deciding.borrow_mut().remove(id);
@@ -458,7 +560,7 @@ impl Orders {
             "{}\n\nHow to see that it helps: {}",
             found.request, found.proof
         );
-        let order = place.project.orders && !place.rules;
+        let order = place.route() == "order";
         if !order {
             task.push_str("\n\nOpen a pull request and stop there: the owner merges it.");
         }
@@ -474,9 +576,20 @@ impl Orders {
     }
 
     pub(super) fn set_aside(&self, id: &str) -> CallResult<Value> {
-        self.waiting(id)?;
-        self.storage.decide_improvement(id, None)?;
+        let rev = self.storage.learning(Subject::Improvement(id))?.revision;
+        self.dismiss(id, rev, Value::Null)?;
         Ok(json!({ "id": id }))
+    }
+
+    pub(super) fn dismiss(&self, id: &str, revision: i64, reason: Value) -> CallResult<()> {
+        self.waiting(id)?;
+        if !self
+            .storage
+            .dismiss_improvement(id, revision, &json!({"reason":reason}))?
+        {
+            return Err(super::learning::changed());
+        }
+        Ok(())
     }
 
     /// `fleet order study`: shows, or does the one thing asked.
@@ -532,6 +645,7 @@ fn found(
     report: Report,
     orders: &[String],
     tools: &BTreeMap<String, usize>,
+    bindings: &BTreeMap<String, String>,
 ) -> Result<(Value, Vec<Value>), String> {
     if report.schema_version != 1 {
         return Err("its report has another schema_version".into());
@@ -545,17 +659,34 @@ fn found(
         let own = told.find(|one| one.order.as_ref() == Some(id));
         own.map_or(UNKNOWN, Coverage::read)
     });
+    let mut kept = Vec::new();
+    let mut slugs = BTreeSet::new();
+    let total = report.improvements.len() + report.refused.len();
+    for proposed in report.improvements {
+        let Ok(one) = serde_json::from_value::<Found>(proposed) else {
+            continue;
+        };
+        let Some(binding) = bindings.get(&one.target) else {
+            continue;
+        };
+        if !one.valid(orders) || !slugs.insert(one.slug.clone()) {
+            continue;
+        }
+        let mut stored = json!(one);
+        stored["binding"] = json!(binding);
+        kept.push(stored);
+        if kept.len() == 3 {
+            break;
+        }
+    }
     let body = json!({
         "model": report.model,
         "usage": report.usage,
         "ms": report.duration_ms,
         "partial": partial,
-        "refused": report.refused.len(),
+        "refused":total-kept.len(),
         "tools": tools,
         "traces": counted(traces),
     });
-    Ok((
-        body,
-        report.improvements.iter().map(|one| json!(one)).collect(),
-    ))
+    Ok((body, kept))
 }

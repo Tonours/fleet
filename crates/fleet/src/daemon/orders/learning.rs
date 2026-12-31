@@ -19,6 +19,7 @@ struct Record {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
     Outcome(Assessment),
+    Dismiss { reason: Dismissal },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -52,6 +53,46 @@ enum Cause {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Metric {
+    Check,
+    Tests,
+    Threat,
+    Review,
+    Expectation,
+    Stall,
+    Attention,
+    Plan,
+    Rework,
+    Cost,
+    Context,
+    Tool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Remedy {
+    Code,
+    Test,
+    Check,
+    Tool,
+    Skill,
+    Workflow,
+    Guidance,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Dismissal {
+    Fixed,
+    FalsePositive,
+    Costly,
+    Alternative,
+    Later,
+    Scope,
+}
+
 pub(super) fn changed() -> CallError {
     CallError::refused("the assessment changed, read it again before deciding")
 }
@@ -70,6 +111,7 @@ impl Orders {
             ));
         }
         match change {
+            Change::Dismiss { reason } => self.dismiss(&id, revision, json!(reason))?,
             Change::Outcome(assessment) => self.observe(&self.known(&id)?, revision, assessment)?,
         }
         Ok(json!({"id":id}))

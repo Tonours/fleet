@@ -6816,9 +6816,15 @@ fn an_improvement_stands_by_what_its_own_study_read() {
             );
             shown
         };
+        // A Fleet target is available even when studying another project.
+        let fleet = Path::new(&made.repo).join("crates/fleet");
+        std::fs::create_dir_all(&fleet).unwrap();
+        std::fs::write(fleet.join("Cargo.toml"), "").unwrap();
+        let mut next = found.clone();
+        next[0]["evidence"][0]["order"] = json!("o-m1");
         made.answers(
             &json!([{"order": "o-m1", "traces": 1, "complete": true}]),
-            &found,
+            &next,
         );
         let shown = read("m1").await;
         assert_eq!(shown["last"]["id"], "study-2");
@@ -6880,11 +6886,7 @@ fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
 #[test]
 fn an_owner_asks_for_a_study_and_picks_what_starts() {
     run(async {
-        let found = [
-            improvement("one", "p1"),
-            improvement("two", "p1"),
-            improvement("gone", "p9"),
-        ];
+        let found = [improvement("one", "p1"), improvement("two", "p1")];
         let made = Studied::new(2, true, Some(&found));
         let first = made.call(json!({"act": "run"})).await.expect("asked");
         assert_eq!(first["id"], "study-1");
@@ -6925,6 +6927,13 @@ fn an_owner_asks_for_a_study_and_picks_what_starts() {
                 assert!(refused.contains("waits for you"), "{refused}");
             }
         }
+        // A legacy proposal whose target has since disappeared.
+        db(&made.env)
+            .execute(
+                "INSERT INTO factory_improvements (id,study,body) VALUES ('i1-3',1,?)",
+                [improvement("gone", "p9").to_string()],
+            )
+            .unwrap();
         let refused = act(json!({"act": "improve", "id": "i1-3"})).await;
         assert!(
             refused["refused"]
@@ -6952,6 +6961,11 @@ fn an_improvement_waits_as_long_as_its_owner_does() {
         for n in 0..8 {
             if n > 0 {
                 closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+                let mut next = found.clone();
+                for one in &mut next {
+                    one["evidence"][0]["order"] = json!(format!("o-m{n}"));
+                }
+                made.answers(&json!([]), &next);
             }
             made.call(json!({"act": "run"})).await.expect("asked");
             made.settled().await;
@@ -7024,6 +7038,11 @@ fn a_started_improvement_is_told_until_its_pr_is_merged() {
         for n in 0..8 {
             if n > 0 {
                 closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+                let mut next = found.clone();
+                for one in &mut next {
+                    one["evidence"][0]["order"] = json!(format!("o-m{n}"));
+                }
+                made.answers(&json!([]), &next);
             }
             made.call(json!({"act": "run"})).await.expect("asked");
             made.settled().await;

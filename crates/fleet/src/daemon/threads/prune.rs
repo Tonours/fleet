@@ -64,15 +64,28 @@ impl Threads {
         bind: bool,
         timeout_ms: u64,
     ) -> Result<String, String> {
+        self.git_at_up_to(dir, args, bind, timeout_ms, READ_COMMAND_BYTES)
+            .await
+    }
+
+    pub(super) async fn git_at_up_to(
+        &self,
+        dir: &str,
+        args: &[&str],
+        bind: bool,
+        timeout_ms: u64,
+        max_bytes: usize,
+    ) -> Result<String, String> {
         let argv: Vec<String> = ["-C", dir, "-c", "core.fsmonitor=false"]
             .into_iter()
             .chain(args.iter().copied())
             .map(str::to_string)
             .collect();
-        read_command(
+        read_command_up_to(
             &self.git,
             &argv,
             timeout_ms,
+            max_bytes,
             Some(&ReadCommandOptions {
                 health: self.storage.health_recorder(),
                 env: Some(git_env(dir, bind)),
@@ -80,6 +93,7 @@ impl Threads {
             }),
         )
         .await
+        .map_err(|(message, _)| message)
     }
 
     pub(super) async fn worktree_identity(

@@ -845,10 +845,22 @@ pub async fn read_command_or_partial(
     timeout_ms: u64,
     options: Option<&ReadCommandOptions>,
 ) -> Result<String, (String, String)> {
+    read_command_up_to(binary, args, timeout_ms, READ_COMMAND_BYTES, options).await
+}
+
+/// `read_command_or_partial`, refusing over `max_bytes` instead of
+/// `READ_COMMAND_BYTES`.
+pub async fn read_command_up_to(
+    binary: &str,
+    args: &[String],
+    timeout_ms: u64,
+    max_bytes: usize,
+    options: Option<&ReadCommandOptions>,
+) -> Result<String, (String, String)> {
     let exec = ExecOptions {
         health: options.and_then(|options| options.health.clone()),
         timeout_ms,
-        max_buffer: READ_COMMAND_BYTES,
+        max_buffer: max_bytes,
         cwd: options.and_then(|options| options.cwd.clone()),
         env: options.and_then(|options| options.env.clone()),
         stdin: options.and_then(|options| options.stdin.clone().map(String::into_bytes)),
@@ -857,10 +869,9 @@ pub async fn read_command_or_partial(
     let nothing = String::new();
     match exec_file(binary, args, &exec).await {
         Ok(output) => Ok(output.stdout),
-        Err(ExecError::MaxBuffer) => Err((
-            format!("{binary} printed over {READ_COMMAND_BYTES} bytes"),
-            nothing,
-        )),
+        Err(ExecError::MaxBuffer) => {
+            Err((format!("{binary} printed over {max_bytes} bytes"), nothing))
+        }
         Err(ExecError::Killed) => {
             Err((format!("{binary} timed out after {timeout_ms} ms"), nothing))
         }

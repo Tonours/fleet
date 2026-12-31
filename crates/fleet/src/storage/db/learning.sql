@@ -21,6 +21,7 @@ END;
 -- Schema 104 kept only the work id and decision time. Threads can be
 -- pruned and their ids reused. Recover a launch only from a unique admission
 -- for this proposal between completion of the study and the decision.
+-- Its work kind is known, but these versions did not record the route.
 WITH work AS (
     SELECT 'order' AS kind, id, project, slug, repo, created_at FROM factory_orders
     UNION ALL
@@ -28,7 +29,7 @@ WITH work AS (
 ), recovered AS (
     SELECT i.id, i.decided_at, json_object(
         'kind', w.kind, 'id', w.id, 'project', w.project, 'createdAt', w.created_at,
-        'route', w.kind, 'legacyRepo', w.repo
+        'legacyRepo', w.repo
     ) AS event
     FROM factory_improvements i
     JOIN factory_studies s ON i.study = s.seq

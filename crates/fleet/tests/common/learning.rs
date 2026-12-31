@@ -482,6 +482,7 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             let one = proposal(&made).await;
             let kind = if takes { "order" } else { "thread" };
             assert_eq!(one["learning"]["workKind"], kind);
+            assert!(one["learning"]["route"].is_null());
             assert_eq!(one["learning"]["stage"], "working");
             assert_eq!(one["learning"]["bound"], true);
             assert!(one["learning"]["edited"].is_null());

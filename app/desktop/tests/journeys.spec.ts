@@ -180,10 +180,10 @@ test('4.1.3 · a refresh is said when asked for, never on a poll', { tag: '@flow
   await expect(said).toHaveText('');
   await page.clock.fastForward(5100);
   await expect(said).toHaveText('');
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect(said).toHaveText('Relevé actualisé');
   rig.state.offline = true;
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect(said).toHaveText('Nouvel essai automatique');
   await expect(retry(page)).toBeInViewport();
   rig.state.offline = false;
@@ -203,14 +203,14 @@ test('4.1.3 · a poll that fails shows the way out, and promises nothing aloud',
   await page.clock.fastForward(60_000);
   await expect(retry(page)).toBeInViewport();
   await expect(said).toHaveText('');
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect(said).toHaveText('Nouvel essai automatique');
 });
 
 test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const held = rig.holdRequest('snapshot');
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect.poll(() => held.waiting()).toBeTruthy();
   held.release('refused');
   await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
@@ -222,11 +222,11 @@ test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }
   await expect(spoken(page)).toHaveText('');
 });
 
-test('4.1.3 · a refresh left for another source is not said for that source', { tag: '@flow' }, async ({ page }) => {
+test('4.1.3 · a refresh left for another machine is not said for that machine', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const said = spoken(page);
   const left = rig.holdRequest('snapshot');
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect.poll(() => left.waiting()).toBeTruthy();
   const other = rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
@@ -234,7 +234,7 @@ test('4.1.3 · a refresh left for another source is not said for that source', {
   other.release(rig.snapshot());
   await expect(stopped(page)).toHaveText('Lecture seule sur macbook-work.');
   await expect(said).toHaveText('');
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect(said).toHaveText('Relevé actualisé');
 });
 

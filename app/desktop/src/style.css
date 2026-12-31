@@ -982,7 +982,7 @@
    the owner does of them, then what goes on alone. */
 @layer components {
   .fact { margin: 0; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
-  [data-part=day] {
+  :is([data-part=day], [data-part=machine]) {
     container: day / inline-size;
     --inset: var(--column);
     padding-block: 1.625rem 2.5rem;
@@ -1049,7 +1049,7 @@
   /* A finger that stays on a work asks for its menu: its name is not selected under it. */
   @media (pointer: coarse) { [data-part=lead] > h2 { user-select: none } }
   /* Under a hand each text keeps the lines that it had. */
-  [data-part=day][data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
@@ -1062,11 +1062,62 @@
     > i:nth-child(3n + 2) { width: 80% }
     > i:nth-child(3n) { width: 35%; margin-bottom: 0.75rem }
   }
+  /* A machine has the page of the day: how it is, then its works and its readings, under a line. */
+  [data-part=machine] {
+    [data-part=works] { margin-top: 1rem; border-top: 1px solid var(--border) }
+    [data-part=ghost] { margin-top: 0.625rem }
+    /* How long one waits ends its line, and must not read as the start of the next column. */
+    [data-group=going] ul { column-gap: 2.5rem }
+  }
+  [data-part=health] {
+    > p { margin: 0.5rem 0 0; color: var(--foreground) }
+    > [data-part=strip] { max-width: 47.5rem; margin-block: 0.875rem 0; > p { flex-basis: 100%; margin: 0; color: var(--foreground) } }
+  }
   /* The gesture stands over its rows. */
   @container day (width < 34rem) {
     [data-part=lead] > div > button { width: 100% }
+    @variant under { [data-part=health] > div > button { width: 100% } }
     [data-part=works] section { display: block; padding-block: 0.875rem 0.375rem }
     [data-part=works] h2 { padding: 0 0 0.125rem }
+  }
+}
+
+/* What a phone shows until it has its app: a few words, then what to press under the thumb. On its side a phone has the
+   second beside the first. */
+@layer components {
+  [data-part=phone-page] {
+    flex: 1;
+    min-height: 0;
+    > * { display: grid; align-content: start; height: 100%; max-width: 28.75rem; margin-inline: auto }
+    > * > div {
+      --inset: max(1.5rem, env(safe-area-inset-left), env(safe-area-inset-right));
+      display: grid;
+      align-content: start;
+      gap: 0.875rem;
+      padding: max(1.125rem, 2.5rem - var(--above)) var(--inset) 1.5rem;
+      > :is(h1, p) { margin: 0; text-wrap: pretty; overflow-wrap: anywhere }
+    }
+    > * > div + div { gap: 0.5rem; padding-block: 0.75rem 1.25rem; animation: fall 300ms; > button { min-height: 2.5rem } }
+    @variant phone { > * { grid-template-rows: minmax(0, 1fr) auto } }
+    @media (min-width: 40rem) and (max-height: 35rem) {
+      > * { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 18.75rem; max-width: none }
+      > * > div { padding-block: 1.5rem }
+      > * > div + div { align-content: center; border-left: 1px solid var(--border) }
+      /* Alone, an act stands where the second of two does: pressing twice what sends a code never gives it up. */
+      > * > div + div > :only-child { margin-top: 3.5rem }
+    }
+    /* Over a keyboard, the title leaves its room to what is written, and to what is said of it. */
+    @variant under { @media (height < 24rem) { --rows: 2 } }
+    @variant thin {
+      --rows: 2;
+      > * > div { gap: 0.5rem; padding-block: 0.5rem }
+      form h1 { @apply sr-only }
+    }
+  }
+  /* The ground of each part goes on under the bars of the phone. */
+  #app:has(> [data-part=phone-page]) {
+    background: none;
+    @media (min-width: 40rem) and (max-height: 35rem) { background: linear-gradient(to left, var(--surface-subtle) 18.75rem, transparent 0) }
   }
 }
 
@@ -1562,6 +1613,7 @@
 @layer utilities {
   @media (pointer: coarse) {
     :is([data-variant], [data-part=follow-latest]) { min-width: 2.75rem; min-height: 2.75rem }
+    [data-part=phone-page] > * > div + div > button { min-height: 3rem }
     :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
     :is(summary, [role=option]) { padding-block: 0.75rem }
     :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }
@@ -1688,6 +1740,10 @@
 }
 @keyframes half {
   50% { opacity: 0.5 }
+}
+/* A press on what has just taken the place of another act was meant for that one. */
+@keyframes fall {
+  from, to { pointer-events: none }
 }
 @keyframes appear {
   from { opacity: 0 }

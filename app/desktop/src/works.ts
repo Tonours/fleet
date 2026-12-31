@@ -361,6 +361,17 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
   return day;
 }
 
+/**
+ * What the machine of a reading works on, in one group: its orders, its agents and what it asks. A PR that none of its
+ * agents follows any more runs nowhere, and a repository that waits to be trusted is an access, not a work.
+ */
+export function onMachine({ waits, going, halted, aside }: Day, agents: readonly ObservedAgent[]): Day {
+  const followed = new Set(agents.flatMap(({ pull, finished }) => (pull && !finished ? [prOf(pull)] : [])));
+  const here = ({ key, pr, leads }: Work) =>
+    key.startsWith('pull:') ? !!pr && followed.has(pr) : leads.to !== 'request' || leads.item.check?.kind !== 'trust';
+  return { waits: [], going: [...waits, ...going, ...halted].filter(here), halted: [], aside };
+}
+
 /** A row under a hand. `left` once its work has gone from where it stands. */
 export type Kept<T extends Work> = T & { left?: boolean };
 export interface Held extends Day {
@@ -371,6 +382,8 @@ export interface Held extends Day {
   outage?: Outage & { left?: boolean };
   /** How many works wait since, that have no row yet and do not stand open. */
   more: number;
+  /** Every work that waits or goes on and is none of these rows. */
+  came: Work[];
 }
 
 /**
@@ -405,6 +418,7 @@ export function holding(drawn: Day, now: Day, open = ''): Held {
     aside: now.aside,
     outage: drawn.outage && (now.outage ?? { ...drawn.outage, left: true }),
     more: now.waits.filter((work) => !work.asks.includes(open) && !drawn.waits.some(({ key }) => become.get(key) === work)).length,
+    came: [...works].filter((work) => !now.aside.includes(work)),
   };
 }
 

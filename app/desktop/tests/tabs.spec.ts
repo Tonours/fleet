@@ -3,7 +3,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, day, every, guests, name, now, portal, search, subjects } from './beside';
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
-import { find, here as lit, otherViews, places as bar, poll, source, visit } from './rig';
+import { choose, find, here as lit, otherViews, places as bar, poll, source, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -136,7 +136,7 @@ const shares = (page: Page) =>
     const open = header.querySelector('.tab[data-lit]')!;
     const lit = box(open);
     const view = box(list);
-    const [day, ...others] = [header.querySelector('.tab')!, list, ...header.querySelectorAll('[data-part=hands] > .tab, [data-part=new-work], [data-part=views], [data-part=find], [data-part=source]')].map(box);
+    const [day, ...others] = [header.querySelector('.tab')!, list, ...header.querySelectorAll('[data-part=hands] > .tab, [data-part=new-work], [data-part=views], [data-part=find], [data-part=machines]')].map(box);
     /** Whether the words of a button show whole, not at all, or cut. */
     const worded = (part: string) => {
       const button = header.querySelector(`[data-part=${part}]`)!;
@@ -380,8 +380,7 @@ test.describe('bar', () => {
     const there = () => page.evaluate(() => localStorage.getItem('fleet:in-hand:macbook-work'));
     const before = await there();
     const snapshot = holdRequest('snapshot');
-    await source(page).click();
-    await page.getByRole('menuitemradio', { name: 'macbook-work' }).click();
+    await choose(page, 'macbook-work');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
     expect(await there()).toBe(before);
     snapshot.pass();

@@ -141,7 +141,7 @@ test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
   assert.equal(record(daemon), record(file('ci.yml')));
 });
 
-// crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and each commit of main keeps its own.
+// crates/fleet/tests/ci.rs holds what this rule means: a push replaces the runs of its pull request, and on main the one that waits.
 test('a push cancels the desktop workflows by the rule of ci.yml, each in its own group', () => {
   const rule = file => readFileSync(join(root, '.github/workflows', file), 'utf8')
     .match(/^concurrency:\n {2}group: ([\w-]+)-(\$\{\{.+\}\})\n {2}cancel-in-progress: (.+)$/m)?.slice(1);

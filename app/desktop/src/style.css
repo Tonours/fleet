@@ -461,6 +461,16 @@
     padding-bottom: 1.5rem;
   }
   [data-part=transcript] > :not(:first-child, [data-part=room]:first-child + *) { margin-top: 1.5rem }
+  /* A message off screen is not drawn (`offscreen.ts`). Drawn or not, its box holds its margins, and the tint of a control
+     goes past its edge. */
+  [data-part=transcript] > article { display: flow-root; overflow-clip-margin: 1.5rem }
+  /* On one page the space over the first lines of a message and under the last ones of a reply is part of the one between
+     two messages. */
+  @media (width < 75rem) or (height < 30rem) {
+    [data-part=transcript] > article:not(:first-child) > :first-child { margin-top: 0 !important }
+    [data-part=transcript] > article:not(:last-child) > :last-child > .reading-copy:last-child
+      :is(ul, ol, blockquote, hr, div, section):last-child:not(.reading-copy :not(:last-child) *) { margin-bottom: 0 !important }
+  }
   [data-part=strut] { flex: none; height: 0; visibility: hidden }
   [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }

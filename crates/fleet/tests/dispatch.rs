@@ -447,11 +447,27 @@ fn starts_here_when_the_machine_is_down_paused_or_full_and_says_nothing_of_it() 
             start(&balancer, &at(slug)).await.unwrap();
         }
         assert_eq!(world.threads(), (3, 2), "two at once on mini");
-        fs::remove_file(format!("{}/proc/meminfo", world.hub.dir)).unwrap();
-        start(&balancer, &at("unread")).await.unwrap();
-        let why = "nothing leaves this machine: ";
-        assert!(world.hub.log().iter().any(|line| line.contains(why)));
         assert_eq!(world.failed(), [""; 0]);
+    });
+}
+
+// it: sends from a machine whose load cannot be read, as a Mac, only when it keeps no thread
+#[test]
+fn sends_from_a_machine_whose_load_cannot_be_read_as_a_mac_only_when_it_keeps_no_thread() {
+    run(async {
+        let world = World::new();
+        let sends = world.balancer(full());
+        let keeps = world.balancer(Balancer {
+            threads: None,
+            ..full()
+        });
+        fs::remove_file(format!("{}/proc/meminfo", world.hub.dir)).unwrap();
+        let why = "nothing leaves this machine: ";
+        let kept = || world.hub.log().iter().any(|line| line.contains(why));
+        start(&sends, &[("slug", json!("sent"))]).await.unwrap();
+        assert_eq!((world.threads(), kept()), ((0, 1), false));
+        start(&keeps, &[("slug", json!("kept"))]).await.unwrap();
+        assert_eq!((world.threads(), kept()), ((1, 1), true));
     });
 }
 

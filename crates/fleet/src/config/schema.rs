@@ -424,7 +424,8 @@ pub struct Balancer {
     pub enabled: bool,
     pub min_memory_gb: u64,
     pub min_disk_gb: u64,
-    /// This machine's own capacity; `None` derives it from its CPUs.
+    /// This machine's own capacity; `None` derives it from its CPUs. With `0`
+    /// it starts only what no other machine takes, and its load is not read.
     pub threads: Option<u64>,
     pub machines: Vec<Machine>,
 }
@@ -2785,9 +2786,7 @@ fn balancer(ctx: &mut Ctx, map: &Map<String, Value>) -> Option<Balancer> {
     let min_disk_gb = optional(ctx, map, "min-disk-gb", |ctx, value| {
         whole_from_one(ctx, value, 1000)
     });
-    let threads = optional(ctx, map, "threads", |ctx, value| {
-        whole_from_one(ctx, value, 64)
-    });
+    let threads = optional(ctx, map, "threads", |ctx, value| whole(ctx, value, 0, 64));
     let machines = optional(ctx, map, "machines", |ctx, value| {
         let machines = list(ctx, value, machine)?;
         if machines.len() > BALANCER_MACHINES {
@@ -2863,13 +2862,17 @@ fn machine(ctx: &mut Ctx, value: Option<&Value>) -> Option<Machine> {
 }
 
 fn whole_from_one(ctx: &mut Ctx, value: Option<&Value>, max: u64) -> Option<u64> {
+    whole(ctx, value, 1, max)
+}
+
+fn whole(ctx: &mut Ctx, value: Option<&Value>, min: u64, max: u64) -> Option<u64> {
     let Some(Value::Number(number)) = value else {
         mismatch(ctx, "number", value);
         return None;
     };
-    let whole = number.as_u64().filter(|n| (1..=max).contains(n));
+    let whole = number.as_u64().filter(|n| (min..=max).contains(n));
     if whole.is_none() {
-        ctx.issue(format!("must be a whole number from 1 to {max}"));
+        ctx.issue(format!("must be a whole number from {min} to {max}"));
     }
     whole
 }

@@ -696,13 +696,13 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
     );
     assert_eq!(
         balancer(&format!(
-            "[balancer]\nenabled = true\nmin-memory-gb = 64\nmin-disk-gb = 1000\nthreads = 1\n{mini}threads = 2\ncode = false\n[[balancer.machines]]\nname = \"i7\"\nssh = \"i7\"\nhours = \"02:00-18:00\"\n"
+            "[balancer]\nenabled = true\nmin-memory-gb = 64\nmin-disk-gb = 1000\nthreads = 0\n{mini}threads = 2\ncode = false\n[[balancer.machines]]\nname = \"i7\"\nssh = \"i7\"\nhours = \"02:00-18:00\"\n"
         )),
         Balancer {
             enabled: true,
             min_memory_gb: 64,
             min_disk_gb: 1000,
-            threads: Some(1),
+            threads: Some(0),
             machines: vec![
                 Machine {
                     threads: Some(2),
@@ -741,7 +741,7 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
         ),
         (
             "[balancer]\nthreads = 1.5\n".to_string(),
-            "fleet.toml: balancer.threads: must be a whole number from 1 to 64",
+            "fleet.toml: balancer.threads: must be a whole number from 0 to 64",
         ),
         (
             "[balancer]\nmachine = \"mini\"\n".to_string(),

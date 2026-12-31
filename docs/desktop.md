@@ -481,7 +481,7 @@ orders](factory.md#read-the-numbers).
 
 ### The sheet of an order
 
-On the left, what the change is worth. On the right, who works on it and, at the foot, what is left to you. An order that you start opens here, and so does one that the Chief names, on the step it speaks of.
+On the left, what the change is worth. On the right, who works on it and, at the foot, what is left to you. An order that you start opens here, and so does one that the Chief names, on the step it speaks of. When you open an order from **Usine**, its sheet takes the full width at once. Going back returns the keyboard to its line.
 
 - **The steps** stay in sight over the left side. They say where the order is and lead to the part of each one: **Changement**, **Contrôles**, **Relecture** and **Fusion**, after **Résultat** when you wrote what you expected. Before a first version, **Plan** and **Code** stand in the place of the first two. The one you read is highlighted. When GitHub or a reviewer refuses a version, that step is red and has what was found, and **Changement** is under way again. What Fleet reads once more, or what a new version puts in doubt, is grey until it is sure again.
 - **Résultat** has each sentence that you wrote at the start, with what the review says of it on this version ([ADR 0065](adr/0065-an-order-shows-its-owner-what-they-expected.md)): **montré** and where, **contredit**, or **non vérifié**. None of them holds the merge back.

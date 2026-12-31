@@ -76,8 +76,8 @@ interface Props {
   missing?: { name: string; page: ReactNode };
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
-  /** The sheet of an order takes the whole window, or gives it back. */
-  alone: (alone: boolean) => void;
+  /** The one that has just started is read: its sheet takes the whole window. */
+  begins: (id: string) => void;
   /** Fleet has what the owner wrote to an agent. */
   onSent: () => void;
 }
@@ -110,7 +110,7 @@ function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, loses, missing, talk, alone, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, loses, missing, talk, begins, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -181,7 +181,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const row = listing && detailed(listing, read?.order);
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
-  useLayoutEffect(() => alone(whole), [whole]);
+  useLayoutEffect(() => {
+    if (whole && came?.starts && on) begins(on);
+  }, [whole, came, on, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));

@@ -647,6 +647,13 @@ const written = (page: Page) =>
     const { left, bottom } = el.getBoundingClientRect();
     return document.elementFromPoint(left + 8, bottom - parseFloat(getComputedStyle(el).paddingBottom) - 12) === el;
   });
+/** How far down what scrolls the question is. */
+const scrolled = (page: Page) =>
+  card(page).evaluate((el) => {
+    let at = el.parentElement!;
+    while (!/auto|scroll/.test(getComputedStyle(at).overflowY) || at.scrollHeight <= at.clientHeight) at = at.parentElement!;
+    return at.scrollTop;
+  });
 for (const [where, today, width, height] of [
   ['the day', true, 1280, 640],
   ['Fleet', false, 1280, 640],
@@ -664,7 +671,9 @@ for (const [where, today, width, height] of [
     await expect.poll(() => written(page), 'a text longer than its field').toBe(true);
     await answers(page).last().hover();
     await page.mouse.wheel(0, -600);
-    await expect.poll(() => written(page), 'the question is read again').toBe(false);
+    /** The hover alone can hide the line: a wheel that comes after the keys would take the page away from them. */
+    await expect.poll(() => scrolled(page), 'the wheel has gone up to the top').toBe(0);
+    expect(await written(page), 'the question is read again').toBe(false);
     await page.keyboard.type(' et la suite');
     await expect.poll(() => written(page), 'then the text goes on').toBe(true);
   });

@@ -52,8 +52,8 @@ export interface ListProps {
 
 /**
  * A private list on the page of a machine: what its last reading says, how old it is, then its rows. Who is led to it
- * finds its name at the top of the page, whatever comes over it, until they move. What had the focus can leave with a
- * list that ends: the act that reads it again takes it.
+ * finds its name as close to the top as the page allows, even as the list above grows, until they move. When a list
+ * ends and the focused row leaves, the act that reads it again takes focus.
  */
 export function ListSection({ title, part, words, reading, can, first, unchanged, led, says, facts, openQueue, detail, children }: {
   title: string;

@@ -586,6 +586,23 @@ test('Under a hand on a private list, none of its lines moves while the one over
   }
 });
 
+test('A short list that was asked for stays whole at the end of the page as the list above it grows', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page, { prepare: lists(9, 1) });
+  const over = holdRequest('blockages');
+  await find(page, 'Accès par dépôt');
+  const access = part(page, 'Accès');
+  await expect(access.getByRole('listitem')).toHaveCount(1);
+  const atEnd = () => pane(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await expect(access.getByRole('heading')).toBeFocused();
+  await expect(access).toBeInViewport({ ratio: 1 });
+  await expect.poll(atEnd).toBeLessThan(1);
+  over.pass();
+  await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(9);
+  await expect.poll(atEnd).toBeLessThan(1);
+  await expect(access).toBeInViewport({ ratio: 1 });
+  await expect(access.getByRole('heading')).toBeFocused();
+});
+
 test('The list that was asked for comes to the top at once, and stays there while the one over it is read', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await start(page, { prepare: lists(9, 30) });
   const over = holdRequest('blockages');

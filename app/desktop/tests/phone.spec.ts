@@ -328,7 +328,7 @@ test.describe('a phone', () => {
         await pocket(page);
         const { rig, asks, row, act, high = 44, asked } = await prepare(page);
         await act.scrollIntoViewIfNeeded();
-        await page.clock.runFor(1000);
+        await page.clock.pauseAt(now + 60_000);
         const call = rig.holdRequest(asks);
         await act.tap();
         await expect.poll(call.waiting).toBe(true);

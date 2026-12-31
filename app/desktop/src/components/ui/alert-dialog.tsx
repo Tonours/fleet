@@ -92,6 +92,7 @@ export function AlertDialog({
     show(false);
   };
   const send = () => {
+    hand.current = false;
     const given = confirm();
     fail(false);
     if (!(given instanceof Promise)) return close();
@@ -101,8 +102,8 @@ export function AlertDialog({
     const over = (done: unknown) =>
       flushSync(() => {
         if (done !== false && left.current !== undefined) return show(false);
+        fail(done === false && left.current !== undefined);
         left.current = undefined;
-        fail(done === false);
         set(undefined);
       });
     void given.then(over, (error) => {
@@ -141,7 +142,7 @@ export function AlertDialog({
           <div className="flex flex-wrap justify-end gap-2 rounded-b-lg bg-surface-subtle px-4 py-3 thin:py-1 upright:rounded-none upright:px-5 upright:pb-[max(0.75rem,calc(0.625rem+var(--below)))] upright:[&>button]:flex-1">
             <Base.Close render={<Button variant="outline" />}>{late ? 'Fermer' : 'Annuler'}</Base.Close>
             {/* The second click of a double click on the trigger is not the answer. */}
-            <Button variant={variant} className={during ? 'min-w-32 upright:min-w-0' : undefined} disabled={disabled} waiting={sent && word} wait={goesOn} onClick={firstClick(send)}>
+            <Button variant={variant} className={during ? 'min-w-32! upright:min-w-0! thin:min-w-0!' : undefined} disabled={disabled} waiting={sent && word} wait={goesOn} onClick={firstClick(send)}>
               {action}
             </Button>
             <WaitingLine asks wait={goesOn && { ...goesOn, says: goesOn.says.split(leave)[0] }} problem={failed ? problem : undefined} className="my-0 basis-full thin:-order-1" />

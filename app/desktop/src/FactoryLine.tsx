@@ -138,7 +138,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
       });
-      set(order ? (now.current ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
+      set(order ? (now.current ? { act, row, study, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
@@ -549,6 +549,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
       {moved && made.length > 0 && (
         <Problem>Cette ligne a changé depuis ton brouillon. Compare avant d’enregistrer, ou repars de la version actuelle.</Problem>
       )}
+      {!sent.lesson && sent.problem && !made.length && !read.problem && <Problem>{sent.problem}</Problem>}
       {/* The proposal that it was about can have left the line since. */}
       {sent.lesson && sent.problem && !lessons.some(({ id }) => id === sent.lesson) && <Problem>{sent.problem}</Problem>}
       <div role="status" className="text-sm/5 empty:hidden">

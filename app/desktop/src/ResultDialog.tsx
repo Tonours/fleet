@@ -297,7 +297,9 @@ export function ResultDialog({
         async receipt() {
           const kept = await reach({ action: 'operation', operation });
           if (kept.state === 'absent') return undefined;
-          if (kept.state === 'uncertain') throw 'timeout';
+          /** A publication can report a changed section without returning its receipt. */
+          if (q.action === 'publish' && kept.state === 'conflict') return (found.current = kept);
+          if (kept.state === 'uncertain' || kept.operation !== operation) throw 'timeout';
           return kept.state === 'unknown' ? underway : (found.current = kept);
         },
       }),
@@ -351,7 +353,7 @@ export function ResultDialog({
         if (res.state === 'unknown' || res.state === 'notObserved') {
           if (entry && res.operation === entry.operation) deferred = entry;
           else if (stored) settle('reserved', stored);
-        } else if (entry) {
+        } else if (entry && (res !== found.current || res.operation === entry.operation)) {
           // A refusal of a retry says nothing about the original attempt.
           const retry = stored && first;
           settle(retry && !res.operation && res.state !== 'uncertain' ? 'absent' : res.state, entry);

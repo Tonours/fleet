@@ -454,7 +454,8 @@ export function ReviewRequest({
         /** The key of a withdrawal finds the request that it ends. */
         async receipt() {
           const found = await reach({ action: 'operation', operation });
-          if (!found.request) return undefined;
+          if (found.state === 'absent') return undefined;
+          if (!found.request) throw 'timeout';
           return action === 'confirm' && isWaiting(found.request) ? underway : found;
         },
       }),

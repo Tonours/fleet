@@ -957,6 +957,7 @@ test('In a study what waits is still there for who comes back, and is not asked 
   held.release({ version: 1, order: 'web-1', refused: null });
   await expect(button(page, check)).toHaveCount(0);
   await back();
+  await expect(view(page).locator('button[data-waiting]')).toHaveCount(1);
   await expect(next).toBeDisabled();
   await next.press('Enter');
   list.pass();
@@ -1480,6 +1481,15 @@ test.describe('A project on a phone', () => {
   });
 });
 
+test('A repair refused because the line was already repaired still says why', { tag: '@flow' }, async ({ page }) => {
+  const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: plain, problem: 'its file is damaged' } });
+  await within.getByRole('button', { name: 'Revoir le changement' }).click();
+  rig.chat.factory.lines.web = { revision: 'r2', workflow: plain };
+  await within.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(within.getByText('Cette ligne a changé entre-temps.')).toBeVisible();
+  await expect(within.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+});
+
 test('A damaged line is no receipt of its own repair', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
   const { rig, within } = await edited(page, { web: { revision: 'r1', workflow: plain, problem: 'its file is damaged' } });
@@ -1606,7 +1616,42 @@ for (const [state, says] of [
     await expect.poll(reads.waiting).toBe(true);
     reads.release({ version: 1, state, operation: null });
     await expect(toldIn(within)).toContainText(says);
+    if (state === 'conflict') await expect(within.getByRole('button', { name: 'Consulter l’opération' })).toBeEnabled();
   });
+
+for (const what of ['A publication', 'A request of a review'])
+  test(`${what} keeps waiting if the receipt cannot be read`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install();
+    const { by, reach } = acts[what];
+    const { rig, press, within } = await reach(page);
+    await page.clock.pauseAt(Date.now() + 60_000);
+    const held = rig.holdRequest(by, true);
+    await press();
+    await expect.poll(held.waiting).toBe(true);
+    await page.clock.runFor(15_000);
+    const reads = rig.holdRequest(by, true);
+    const checks = within.getByRole('button', { name: check });
+    await checks.press('Enter');
+    await expect.poll(reads.waiting).toBe(true);
+    reads.release({ version: 1, state: 'unavailable', operation: null, request: null });
+    await expect(toldIn(within)).toHaveText(`15 sFleet ne répond pas. ${unsure}`);
+    await expect(checks).toBeEnabled();
+    held.does();
+    await checks.press('Enter');
+    await expect(page.getByText(acts[what].done).filter({ visible: true }).first()).toBeVisible();
+    expect(held.calls()).toBe(1);
+  });
+
+test('A refusal after the question was closed stays on its page when asked again', { tag: '@flow' }, async ({ page }) => {
+  const { held } = await asked(page);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  held.release('rejected');
+  await expect(line(page)).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await opens(page, 'Suspendre');
+  await expect(reason(page)).toHaveValue('Demain');
+  await expect(waited(page)).toBeHidden();
+});
 
 test('A question that is asked again does not repeat why it failed before', { tag: '@flow' }, async ({ page }) => {
   const { held } = await asked(page);
@@ -1796,7 +1841,8 @@ test('A verdict that was given up says nothing over the next one', { tag: '@flow
   await expect.poll(first.waiting).toBe(true);
   rig.chat.queue.restart();
   const all = page.getByRole('dialog', { name: 'Toutes les demandes' });
-  await expect.poll(async () => (await page.clock.runFor(1000), all.getByText(/la connexion a changé/).isVisible())).toBe(true);
+  await page.clock.runFor(6_000);
+  await expect(all.getByText(/la connexion a changé/)).toBeVisible();
   await closed(page);
   const reads = rig.holdRequest('attention');
   await all.getByRole('button', { name: 'Recharger la liste' }).press('Enter');

@@ -668,6 +668,25 @@ test('The first letter gives back the lines that the hint of its field took', { 
   await expect.poll(height).toBe(line);
 });
 
+test('A field is as high as its text once the font of its letters is there', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  // These letters have a file of their own, asked for with the first one. What stands in for them is twice as wide.
+  await page.addStyleTag({ content: 'textarea { font-family: Geist, monospace !important }' });
+  let come!: () => void;
+  const font = new Promise<void>((done) => (come = done));
+  await page.route('**/geist-latin-ext*.woff2', async (route) => {
+    await font;
+    await route.fallback();
+  });
+  await field.fill('ł'.repeat(100));
+  await expect.poll(height).toBeGreaterThan(line);
+  come();
+  await expect.poll(height).toBe(line);
+});
+
 for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message à Fleet']])
   test(`a candidate dropped with Escape leaves ${name} as it was`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);

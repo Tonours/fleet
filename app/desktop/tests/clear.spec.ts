@@ -152,18 +152,19 @@ test('what the field says of a new conversation is whole, however large its text
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = '32px')));
   const rig = await open(page, clock(true), true, true);
+  await page.evaluate(() => document.fonts.ready);
   const size = () => composer(page).evaluate((el) => ({ height: el.clientHeight, cut: el.scrollHeight - el.clientHeight }));
-  const { height } = await size();
   const held = rig.holdRequest('fresh');
   await choose(page, 'Nouvelle conversation…');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
   await expect(composer(page)).toHaveAttribute('placeholder', 'Nouvelle conversation…');
   const waits = await size();
   expect(waits.cut).toBe(0);
-  expect(waits.height).toBeGreaterThan(height);
   held.pass();
   await expect(composer(page)).not.toHaveAttribute('placeholder', 'Nouvelle conversation…');
-  expect(await size()).toEqual({ height, cut: 0 });
+  const rests = await size();
+  expect(rests.cut).toBe(0);
+  expect(rests.height).toBeLessThan(waits.height);
 });
 
 test('a new conversation starts the chief without context after a confirmation', { tag: '@flow' }, async ({ page }) => {

@@ -99,8 +99,8 @@ function useHand(anew: unknown) {
     on,
     release,
     list: {
-      onPointerMove: ({ pointerType }: PointerEvent) => pointerType === 'mouse' && comes('mouse'),
-      onPointerLeave: ({ pointerType }: PointerEvent) => pointerType === 'mouse' && leaves('mouse', 350),
+      onPointerMove: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && comes('mouse'),
+      onPointerLeave: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && leaves('mouse', 350),
       onTouchStart: () => comes('finger'),
       onTouchEnd: () => leaves('finger', 1200),
       onTouchCancel: () => leaves('finger', 1200),
@@ -182,7 +182,9 @@ function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLEle
     for (const [key, { el, left, top }] of was.rows) {
       if (rows.has(key) || !ghosts.current) continue;
       const ghost = el.cloneNode(true) as HTMLElement;
+      // What fades is no row any more, for the next change as for the keys.
       delete ghost.dataset.work;
+      delete ghost.querySelector<HTMLElement>('[data-item]')!.dataset.item;
       Object.assign(ghost.style, { position: 'absolute', left: `${left}px`, top: `${top}px`, width: `${was.width - left}px` });
       ghosts.current.append(ghost);
       const fades = ghost.animate([{}, { opacity: 0 }], timed('leave', 'in'));
@@ -451,7 +453,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
-            {group('halted', 'À l’arrêt', seen.halted.map((work) => ({ ...work, says: '' })), many, <p data-left={seen.halted.every(({ left }) => left) || undefined}>{halt(seen.halted, !!seen.outage)}</p>)}
+            {group('halted', 'À l’arrêt', seen.halted.map((work) => ({ ...work, says: '' })), many, <p data-left={seen.halted.every(({ left }) => left) || undefined}>{halt(seen.halted, !!seen.outage && !seen.outage.left)}</p>)}
           </div>
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>

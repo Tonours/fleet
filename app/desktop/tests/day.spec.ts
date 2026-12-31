@@ -539,6 +539,27 @@ test('Under the pointer no row moves, and what comes is counted until it leaves'
   await expect(more(page)).toHaveCount(0);
 });
 
+test('A pen over the list holds it as the pointer does', { tag: '@flow' }, async ({ page }) => {
+  // A page that scrolls under a pen moves the pointer of a mouse too.
+  await page.setViewportSize({ width: 1280, height: 1100 });
+  const { chat } = await start(page, all(), told());
+  await expect(lead(page).getByRole('radio').first()).toBeVisible();
+  await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
+  const pen = await page.context().newCDPSession(page);
+  const over = async (what: Locator) => {
+    const { x, y } = (await what.boundingBox())!;
+    await pen.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40, y: y + 10, pointerType: 'pen' });
+  };
+  await over(work(page, 'Importer les contacts'));
+  await drawn(page);
+  const places = await heights(pane(page));
+  chat.factory.orders = later();
+  await expect(more(page)).toHaveText('1 travail de plus');
+  expect(await heights(pane(page))).toEqual(places);
+  await over(title(page));
+  await expect(more(page)).toHaveCount(0);
+});
+
 test('A press on what came since makes the list again, and the focus stays on the day', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const { chat } = await start(page, all(), told());
@@ -954,6 +975,10 @@ test('What stays glides from where it was, what leaves fades and what comes rise
     'Ouvrir le menu comes in 180 ms',
   ]);
   expect((await heights(group(page, 'Débloquer')))[0], 'it starts from where it was').toBe(stays);
+  // What fades is no row any more: the keys pass it by.
+  for (const key of ['k', 'Home', 'End']) await page.keyboard.press(key);
+  await expect(work(page, 'Importer les contacts')).toBeFocused();
+  await page.keyboard.press('Escape');
   await finish(page);
   await expect(pane(page).locator('[inert] > *')).toHaveCount(0);
   expect((await heights(group(page, 'Débloquer')))[0]).toBeGreaterThan(stays);
@@ -1190,6 +1215,10 @@ test.describe('on a phone', () => {
     const places = await heights(pane(page));
     chat.factory.orders = held('double');
     await expect(why).toHaveText('Un travail attend la commande de Fleet et repartira seul avec elle.');
+    expect(await heights(pane(page))).toEqual(places);
+    // The command is back, and Fleet is paused.
+    chat.factory.orders = held().map((one) => (one.id === 'double' ? { ...one, action: 'Fleet is paused: `fleet resume` starts its agent' } : one));
+    await expect(why).toHaveText('Un travail attend que tu reprennes Fleet et repartira seul avec lui.');
     expect(await heights(pane(page))).toEqual(places);
     chat.factory.orders = held();
     await expect(why).toHaveText('Deux travaux sont repartis.');

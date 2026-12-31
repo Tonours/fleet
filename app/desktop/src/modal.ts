@@ -62,7 +62,7 @@ export function holdFocus() {
           direction: opener.selectionDirection ?? undefined,
         }
       : null;
-  const desk = opener?.closest('[data-part=inline-decision], [data-action=decide]')?.closest('main, [data-part=day]');
+  const desk = opener?.closest('[data-part=inline-decision], [data-action=decide]')?.closest('main');
   const top = desk && opener?.getBoundingClientRect().top;
   const row = opener?.closest('details')?.querySelector('summary');
   const pull = opener?.closest('[data-pull]')?.getAttribute('data-pull');

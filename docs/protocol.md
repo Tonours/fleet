@@ -308,11 +308,31 @@ GitHub nothing and moves nothing.
   its `state` (`shown`, `contradicted` or `unchecked`) and the `place` that settles it, or what the review missed. It is what the last complete Logic
   review says, when it read the change of now. It is null when the owner wrote none, and older daemons leave it out.
 - `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
+- A line may include `health` with `sample`, `limit`, `capacity`, `rules` and `blocked`.
+  Exposure and recurrence are observations over recorded lines. A blocked proposal
+  did not fit. It gives no authority to alter the recipe.
+- `learning: true` in a page advertises owner feedback. On a closed row and in
+  `order-show` for one closed order, `learning` holds the latest `revision`,
+  `outcome`, `cause`, `at`, `source`, `pr`, `restart`, `restartSource`, `suggestions`
+  and `traces`. A restart inferred from the request has source `request`. Only
+  source `owner` confirms it. Abandoned orders keep outcome `abandoned`.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
 - The `last` study, and each of the `earlier` ones that its improvements come from, has an `id` and counts its orders by
   `projects`, by `tools` and by how much of their `traces` was read: `whole`, `part`, `none` or `unknown`. An improvement
   names its `study`, and a quote the `id` and `project` of its order. A count that is null or absent is unknown, not zero.
+- A study may also give its `requestedModel`, `effectiveModel`, `effort`, `runner`
+  and `reader`. The top-level `diagnostics` counts recent orders, coverage,
+  costs, recurring problems and the pilot. For each binary metric, `affected`
+  counts orders within `eligible`, `unknown` counts exclusions and `interval`
+  is a pair of fractions or null. [Reading the figures](factory.md#read-the-numbers)
+  explains the windows.
+- A measured improvement has a `metric` and a `remedy`. Its `learning` object
+  has its own `revision`, `bound` target flag, `route`, `stage`, comparison,
+  guardrails, experiment summary and owner decisions. Stages are `open`,
+  `dismissed`, `working`, `blocked`, `merged`, `abandoned`, `observing`,
+  `evaluated` or `unknown`. The state of the proposal stays separate. Neither
+  a requested model nor a missing work identity proves what ran.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.
@@ -338,6 +358,15 @@ With other `expected` or `mustNotChange` than this order has, it is refused; wit
 To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,
 under its name and the first free of `-r2`, `-r3` and so on, since its first thread stays. The row of that order has the
 name that was asked in `asked`.
+
+With the `learning` capability, `desktop-order` also accepts `act: "learn"`
+and the `id`, `revision` and `change` of an [owner record](cli.md#record-an-observation).
+It takes the phone decision key. A stale revision is refused. Launch returns the
+work id, other writes the subject id. Only the owner terminal's `order-study`
+accepts `change.kind: "report"` and the separate `act: "experiment"` with
+an improvement id. The latter returns the [case](cli.md#test-a-proposal).
+An older client can still send `improve` and `dismiss`. A missing target
+binding forbids launch even with the older action.
 
 Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
 means that the caller has no right. After a refused change, the reply of `desktop-line` has the line
@@ -532,7 +561,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |
 | `order-workflow` | `owner-terminal` | `project` | The [line of the project](cli.md#fleet-order-workflow-project) | `internal` |
-| `order-study` | `owner-terminal` | Nothing, or `act`: `run`, or `start` or `dismiss` with `id` | What the [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id) found, or the `id` acted on | `internal` |
+| `order-study` | `owner-terminal` | Nothing, `act` of `run`, `start`, `dismiss` or `experiment` (the last three take `id`), or `learn` with `id`, `revision` and `change` | The [last study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id), a case or the `id` acted on | `internal` |
 | `order-status` | `session` | None | The caller's order: `phase`, `next`, `evidence`, `expectations` and the last `reviews` | `internal` |
 | `order-submit` | `session` | `checks` and `spec`, optional `findings`, `tests` and `noThreat`, and `steps`, one text by name for each step the project asks: what the agent says it did | As `order-status` | `internal` |
 | `order-start` | `owner-terminal` | `project`, `slug`, `task`, optional `repo`, `expected` and `mustNotChange` | Order, whether this call created it and, when the task names a reserved path, `reserved` | `internal` |

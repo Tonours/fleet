@@ -77,10 +77,47 @@ When the same trouble comes back in the last orders, Fleet proposes one addition
 
 Every ten closed orders, a model also reads what their agents did and proposes three improvements at most, of the code, of Fleet or of Etabli's rules. Each one shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
 
+## Check whether an improvement helped
+
+1. **Record what happened.** On a closed order in **Usine**, use **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
+2. **Check the proposal.** Open **Améliorer**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
+3. **Try the idea.** Optionally [compare variants on a synthetic task](cli.md#test-a-proposal). Inspect the failures and the independent control. This can suggest a variant to try. Keep a test of the actual failure in the affected repository. Edit the brief and start it when you are ready.
+4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. This records a date. It deploys nothing.
+5. **Come back to the result.** Compare later orders and cite the ones that support your conclusion. Look for more rework or weakened tests, even when the change saves tokens. If the evidence is thin, record an inconclusive finding. You can revise a finding. If it shows harm, decide whether to undo the change in its repository. Fleet never reverts it on its own.
+
+The [owner terminal](cli.md#record-an-observation) can do the same work. A new
+assessment keeps the previous one and leaves the order journal intact
+([ADR 0074](adr/0074-the-owner-judges-an-improvement-after-activation.md)).
+
+### Read the numbers
+
+The overview covers the last 40 closed orders. Each comparison uses only
+the project and repository pairs that supplied the quotes. The reference
+orders closed before the first order of the study began. Later orders must
+start after activation and be closed. Both sides exclude the whole study
+batch and the order implementing the change. Fleet looks at up to 40 candidates
+per side, stopping at ten that can answer the chosen question. The figures
+can change when further evidence arrives.
+
+Each indicator has its own denominator. A repeated tool call needs a complete
+trace. An order without a Logic review says nothing about what that review
+would have found. A failure counts at most once per order. The 95% Wilson
+interval gives a sense of sample uncertainty. Similar orders can share a cause,
+and the workload, model and rules can all change together. Read the orders
+before drawing a conclusion. A token total includes complete counts only.
+Partial and missing counts appear separately.
+
+Under **Lignes**, **Suivi des règles** shows which rules the orders actually
+carried. The first and last dates come from observed use. They cannot date
+an installation. A full line keeps suggestions that did not fit visible.
+If trouble keeps returning, consider a check. If a rule looks obsolete,
+review its removal in the usual workflow diff. All edits still go through
+the owner and the base recipe still applies.
+
 ## What it does not do
 
 - It takes one kind of change, at Etabli's `standard` tier. A change that needs a higher one stops.
 - It deploys nothing. An order ends when its PR is merged, and **Usine** then says **Fusionné**.
 - It deletes no order. Operations says [what is kept](operations.md#what-is-kept-of-an-order) and [what model providers receive](operations.md#what-an-order-sends-to-model-providers).
 - Steps marked `declared` are the agent's word, which never lifts what a review blocks on. A demand that a machine can check belongs in the CI of the project.
-- The first orders are a trial. ADR 0055 says when to judge it, and [ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md) which failed plans count. You keep that count by hand.
+- The first orders are a trial. The overview checks the first thirteen admissions and counts only orders that reached a plan. Two owner-attributed plan failures reopen the decision to build without approval. Where missing causes could change that result, the count is undecided. You still decide what to do ([ADR 0066](adr/0066-two-failed-plans-reopen-the-choice-to-build-without-approval.md)).

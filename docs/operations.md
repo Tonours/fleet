@@ -162,6 +162,23 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 
 **Orders across versions.** The daemon judges an order by its own rules, from the same record. A version from before [ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md) takes the word of an agent for an answer to the last round of a review, except of a Threat review in a project with `threatAlways`: an order that waited for you to arbitrate becomes `ready`, its PR leaves draft and you are told to merge it. Put these orders aside first with [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume). Updating does the reverse: an order that was `ready` that way is held for you, and its PR stays out of draft. A version from before [ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md) also holds an order for a review that said `BLOCK` over `medium` and `low` remarks. Updating lets such an order go on. One whose `BLOCK` names nothing stays held.
 
+**Factory feedback across versions.** Schema 105 adds `factory_learning`.
+Keep the daemon and watchdog together. Existing orders and studies keep their
+evidence. A delivery without a recorded assessment has an unknown outcome.
+An earlier proposal without an identified checkout can still be read or set
+aside. A new study on fresh work is needed to launch a bound proposal. A
+restore from a pre-upgrade backup loses later decisions with the other
+post-backup work.
+
+Update the Etabli checkout linked to the installed workflow to read attributed
+sessions. An older reader gets order facts alone. A new Desktop falls back to
+the old actions when the daemon lacks the capability. The experiment runner
+and Fleet must agree on the suite digest before an import. When they differ,
+use a matching reviewed checkout and export a fresh case. Keep the existing
+report for comparison. No study, paid comparison or rollout is required at
+upgrade. The separately installed daily job picks up its weekly counts on
+its next staged version and the next unfrozen week.
+
 Inventory and retain these as one rollback generation, recording the resolved paths, hashes or commit and which jobs were enabled:
 
 | Artifact | Locate and retain |
@@ -317,6 +334,7 @@ The tables are in `fleet.sqlite`. The folders `orders/` and `jobs/` are beside i
 | --- | --- | --- |
 | The order and its steps: project, branch, PR, what the agent handed over, what the reviews found, the text of the archived plan, your reasons, the tokens | `factory_orders`, `factory_facts` | You delete the database |
 | The studies, with quotes from the work of the agents | `factory_studies`, `factory_improvements` | You delete the database |
+| Each outcome, cause, follow-up, dismissal, launch, work receipt, activation, finding and imported experiment record, including corrected versions | `factory_learning` | You delete the database |
 | Your request, the questions of the agent and your answers | `threads`, `questions` | The prune above, 30 days after the [thread is resolved](threads.md#resolve) with nothing kept |
 | The same words in a Linear ticket, or in a message sent from the window | `tickets`, `desktop_turns`, `desktop_agent_messages` | You delete the database |
 | The reports of the reviewers, with their whole answers | `orders/<order id>/` | You delete them |
@@ -339,7 +357,8 @@ The [copies made before an upgrade](#database-upgrades-and-rollback), in `backup
 | A Linear ticket is [rated](linear.md), before it can become an order | Its text, its comments and your clarification, with the goal of the project and the paths of its repositories | The triage agent's model |
 | Its agent works | The session: the request, and what the agent reads, runs and writes | The agent's model |
 | A review runs | The request, the questions of its agent with what was answered, the change, any file of the checkout that the reviewer opens and, after a review that blocked, its objections | Each reviewer asked, whose model family did not write the change |
-| A study runs | For each order, the request, what Fleet recorded and its Claude Code transcripts, shortened, as far as they are still there. Also the names of your projects, and the titles of recent commits and of earlier proposals | The model that Etabli names for it, and a second one if the first fails |
+| A study runs | The order request, recorded evidence, outcomes and condensed parts of available Claude Code, Codex and Pi sessions. Also project names, recent commit titles and relevant past proposals, decisions, measures and findings | The model that Etabli names for it, and a fallback if needed |
+| You opt into a paid [factory experiment](cli.md#test-a-proposal) | Synthetic tasks and controls, selected instructions, rules and tool use. The exported case excludes the private request, transcripts, project and paths. Review the selected rules separately | The provider for the Claude Code variants you chose |
 | The Chief or the [decider](interlocutor.md#the-decider) answers about it | The questions of the agent, and what either reads to answer, such as the PR. The Chief can read `fleet order show` | The Chief's model |
 
 Only a study is cleaned first, on this machine. It loses home folders, e-mail addresses, secrets of a known shape, and your login name when it is longer than three characters. The names of other people, of hosts and of projects can stay, and so can a secret of another shape ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).

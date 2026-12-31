@@ -382,6 +382,30 @@ When the daemon lets you act:
 - **Ce que montrent les derniers ordres**, at the top of a line, says what came back in the last ten orders and what would answer it. **Ajouter à la ligne** fills the form, which you still review and save. **Écarter** sets it aside for good. **Ce que tes ajouts ont changé** counts, for each answer, the orders where the trouble came before and after. Nothing is added without you.
 - **Améliorer** shows what a model found in the traces of the last orders ([study](cli.md#fleet-order-study---run----start-improvement-id----dismiss-improvement-id)): each improvement with its cause, the quotes and the whole request. Above them it says what the study read: its orders by project and by agent, and how much of their traces. Each improvement names the orders it rests on, and one of an earlier study stands under what that study read. **inconnu** is what a study did not keep, never zero. **Lancer** starts it, **Écarter** sets it aside. A study starts by itself every ten orders, or with **Analyser maintenant**. An improvement of Etabli's rules goes through an agent, not an order: it stays in **En cours** with what that agent does until its PR is merged, even when the agent is over, and counts for you once that PR is ready, the agent asks or is over. Once the agent left the board, only **Améliorer** tells where it was started.
 
+### Follow an improvement
+
+On a closed order choose **Noter le résultat** or **Corriger le résultat**.
+Record the main cause and any later PR. For an abandonment you can confirm
+which order took over. The suggested links need your judgement.
+
+In **Améliorer**, check the measure, the evidence and the cost before you
+edit the brief or choose a reason to set the proposal aside. You can compare
+variants from the [owner terminal](cli.md#test-a-proposal). Inspect the
+imported result here before deciding whether to include it in the brief.
+
+Use **Voir le suivi** to follow a decision. A merge leaves the proposal waiting
+for **Confirmer la mise en service**. Use **Dresser le bilan** once you have
+observations and **Revoir le bilan** to correct them. A finding of harm asks
+you to consider a rollback. A missing work record keeps the result unknown.
+If another device saved a newer revision, the form keeps your text and refuses
+to overwrite it. Review the change and reopen the form. Offline controls
+wait for the connection.
+
+In **Lignes**, **Suivi des règles** shows recent use, recurrences, free space
+and suggestions that could not fit. **Retirer du brouillon** changes the
+draft alone. Review the diff before saving. See [how Fleet chooses comparable
+orders](factory.md#read-the-numbers).
+
 ## Observed agents
 
 **Tous les sujets** holds every agent of the reading once, also those that sleep or have finished. It opens when you ask for it: from the menu of the source, the search, the third column, or a list that a number opened. One exception: with an older daemon that has [nothing to tell](#what-moved), it is in the third column by itself. It takes the third column from 2,200 px, the second one from 1,200 px, the page in a narrower window.

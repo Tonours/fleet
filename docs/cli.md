@@ -462,6 +462,8 @@ Shows what a reader found in the traces of the last orders: the last study, how 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
 - `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
 - `--dismiss` sets it aside. The next studies are told so.
+- `--record-file <file>` [records an observation](#record-an-observation), a decision or an experiment result.
+- `--experiment <improvement-id>` [prepares a synthetic test](#test-a-proposal) for a measured proposal.
 
 Each study says what it read, in numbers of orders. Look at it before the advice: what comes from one project or one tool may not hold for the others.
 
@@ -469,11 +471,69 @@ Each study says what it read, in numbers of orders. Look at it before the advice
 | --- | --- |
 | `projects` | The orders of each project |
 | `tools` | The orders that each tool worked on before they closed: `claude`, `codex`, `pi`. One that changed tool counts for each. `unknown`: none of its sessions is on record any more |
-| `traces` | `whole`: every transcript was read, condensed. `part`: some was left out, because it was too long, missing or from another tool than Claude Code. `none`: only the record of the order was read. `unknown`: the script did not say |
+| `traces` | `whole` means every attributed session was read in condensed form. `part` means at least one piece was missing or incomplete. `none` means only the recorded facts were available. `unknown` means the script did not say. The reader understands Claude Code, Codex and Pi |
 
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
 
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
+
+### Record an observation
+
+Use the owner terminal. Read `fleet order show <order-id>` for a closed order,
+or `fleet order study` for an improvement. Copy its `id` and
+`learning.revision`. Use the number returned even when a previous update
+advanced it by more than one. Store one JSON object in a private regular file
+of at most 64 KiB. For example, replace the id, revision and PR below with
+the ones you checked.
+
+```json
+{
+  "id": "order-17",
+  "revision": 0,
+  "change": {
+    "kind": "outcome",
+    "outcome": "corrected",
+    "cause": "plan",
+    "pr": 238
+  }
+}
+```
+
+Run `fleet order study --record-file observation.json`. Read the subject again
+before the next decision. If the record changed, check the newer assessment
+before correcting it. Each call appends one revision.
+
+| Subject and `change.kind` | Other fields of `change` |
+| --- | --- |
+| Closed order, `outcome` | `outcome` is `corrected`, `reverted`, `escaped` (a defect found after delivery), `clear` or `unknown`. Give one `cause` from `plan`, `execution`, `base`, `ci`, `review`, `changed-request`, `unknown`. Optional `pr` is a different, positive follow-up number in this repository. For a clear or unknown delivery use `cause: "unknown"` and omit the PR. For an abandonment use `outcome: "unknown"`, give the cause if known and optionally set `restart` to an order begun later in the same project and repository. |
+| Open improvement, `dismiss` | `reason` is `fixed`, `false-positive`, `costly`, `alternative`, `later` or `scope`. This closes the proposal. A later study can consider new evidence. |
+| Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If the original target is unavailable or unbound, study fresh work. |
+| Merged improvement, `activate` | No other fields. Record that the change is now in use. |
+| Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a project and repository that supplied evidence. Only an inconclusive finding may have an empty array. |
+
+### Test a proposal
+
+Use a trusted Etabli checkout. In its root, replace the example id with an
+open or started improvement from `fleet order study`.
+
+```sh
+umask 077
+dir=$(mktemp -d)
+fleet order study --experiment i1-1 > "$dir/case.json"
+node agent-evals/factory.mjs < "$dir/case.json"
+```
+
+This prints a task and a control without calling a model. The export has
+only the schema version, id, revision, binding, target class, metric and
+counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
+explain the trusted baseline, variants, trial limits and paid run.
+
+Inspect the generated record. The owner can import a trusted result with
+`fleet order study --record-file "$dir/record.json"`. Fleet checks the case,
+supported suite and trial arithmetic again. These checks cannot authenticate
+who ran the experiment. A changed proposal or measurement can require a new
+export. Importing never starts work, changes a model or confirms an effect.
+See [how to follow the change](factory.md#check-whether-an-improvement-helped).
 
 ### Reviews of an order
 

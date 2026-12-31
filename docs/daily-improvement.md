@@ -196,6 +196,28 @@ and retains a separate `evidenceUrl` to the snapshot. Weekly snapshots remain
 until operator removal, independently of daily raw-evidence retention.
 No audit evidence is sent to Pi or published in a PR.
 
+The same read-only snapshot supplies `audit.factory`. It uses the closed UTC
+week above, with the opening instant included and the next Monday excluded.
+It adds no candidate to the sample.
+
+| Counter | When it counts |
+| --- | --- |
+| `orders` | Delivery or abandonment at order closure |
+| `studies`, `proposed` | Completed or failed studies and their proposal count when the study ended |
+| `decisions` | Improvements started or dismissed when the owner decided |
+| `learning` | Outcome and cause assessments, confirmed restarts, dismissal reasons, activations, verdicts and experiment results recorded that week |
+
+Within `learning`, only the last revision of a given kind for the same order
+or improvement in the window counts. An abandonment stays in `orders` even
+when the owner records its cause with an unknown delivery outcome. An older
+dismissal without a reason counts as `unspecified`. A later week can count
+a correction again. It cannot change an earlier frozen report.
+
+These are counts alone. Missing tables, unreadable values or more than 10,000
+matching rows make the affected group `null`. Zero means the query succeeded.
+Weeks saved by an earlier release may have no `factory` at all. The daily
+judge receives none of these aggregates.
+
 A reader of `audit.json` sees the window,
 selected/available counts, coverage and links. Missing files, unavailable reads,
 empty weeks and old saved weeks remain distinct. A source failure replaces the

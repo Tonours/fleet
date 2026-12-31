@@ -303,7 +303,6 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       !board.desktop.agentSend ||
       sending.current ||
       disabled ||
-      loading ||
       (check ? !pending : locked || !ready || (!!pending && !missing))
     )
       return;
@@ -554,7 +553,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, leaves } = dialogue;
+  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves } = dialogue;
   const still = (!!pending && !leaves) || closed || !offered;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
@@ -605,7 +604,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           className="phone:size-11"
           aria-label={'Envoyer à ' + name}
           title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
-          disabled={locked || loading || !!pending || !ready || unsaved}
+          disabled={locked || !!pending || !ready || unsaved}
           onClick={firstClick(() => void send(false))}
         >
           <ArrowUp aria-hidden className="size-4" />

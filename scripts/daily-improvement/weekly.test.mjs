@@ -18,6 +18,7 @@ function database(t) {
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
     CREATE TABLE questions (id TEXT PRIMARY KEY, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
+    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL);
     CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
   t.after(() => db.close());
   return { config: { home, state }, db, path };
@@ -153,7 +154,7 @@ function factoryTables(db, tables) {
 
 test('the frozen audit counts factory activity independently from its sample and excludes private text', t => {
   const { config, db } = database(t);
-  factoryTables(db, ['orders', 'order_studies', 'learning']);
+  factoryTables(db, ['orders', 'order_studies']);
   const question = db.prepare("INSERT INTO questions VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes', NULL)");
   for (let i = 0; i < 9; i++) question.run(String(i), window.from);
   const expected = sampleDecisions(readDecisions(config, window), window);
@@ -168,11 +169,16 @@ test('the frozen audit counts factory activity independently from its sample and
     ('[]', 'failed', '${window.from}', '2026-11-04'),
     ('[]', 'complete', '2026-11-08', '${window.to}'),
     ('[]', 'running', '2026-11-08', NULL);
+    INSERT INTO threads VALUES ('worker', 'private project', 'fix', '/private/checkout', '${window.from}');
     INSERT INTO factory_improvements VALUES
-    ('i1', 1, '{}', 'started', 'worker', '${window.from}'),
+    ('i1', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}'),
     ('i2', 1, '{}', 'dismissed', NULL, '2026-11-05'),
     ('i3', 1, '{}', 'started', 'later', '${window.to}'),
     ('i4', 3, '{}', 'open', NULL, NULL);`);
+  // Upgrading recovers the launch. The decision still counts once and the
+  // weekly report must keep the original work id and checkout private.
+  factoryTables(db, ['learning']);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM factory_learning WHERE kind='launch' AND improvement='i1'").get().n, 1);
   const fact = db.prepare('INSERT INTO factory_learning(order_id, improvement, kind, body, recorded_at) VALUES (?, ?, ?, ?, ?)');
   const record = (kind, body, at = '2026-11-05') =>
     fact.run(kind === 'outcome' ? 'private id' : null, kind === 'outcome' ? null : kind === 'dismiss' ? 'i2' : 'i1', kind, JSON.stringify(body), at);

@@ -123,7 +123,8 @@ pub(super) fn decision_methods(
     );
 }
 
-/// What another Fleet of the owner calls to place a thread on this machine.
+/// What another Fleet of the owner calls to place a thread on this machine,
+/// then to act on it with the other `methods`.
 fn machine_methods(methods: &mut Methods, here: Rc<Machine>) {
     let reader = Rc::clone(&here);
     methods.insert(
@@ -140,11 +141,28 @@ fn machine_methods(methods: &mut Methods, here: Rc<Machine>) {
             settler.settle(params.as_ref())
         }),
     );
+    let starter = Rc::clone(&here);
     methods.insert(
         machine::START.into(),
         async_method(Access::OwnerTerminal, move |params, _| {
-            let here = Rc::clone(&here);
+            let here = Rc::clone(&starter);
             async move { here.start(params.as_ref()).await }
+        }),
+    );
+    let relayed: Methods = machine::RELAYED
+        .iter()
+        .filter_map(|name| Some(((*name).to_string(), methods.get(*name)?.clone())))
+        .collect();
+    methods.insert(
+        machine::CALL.into(),
+        async_method(Access::OwnerTerminal, move |params, ctx| {
+            let run = here.relayed(params.as_ref()).and_then(|(name, params)| {
+                let method = relayed
+                    .get(&name)
+                    .ok_or_else(|| CallError::other(format!("unknown method {name}")))?;
+                Ok((method.handler)(Some(params), ctx))
+            });
+            async move { run?.await }
         }),
     );
 }
@@ -991,11 +1009,11 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
-    machine_methods(&mut methods, machine);
+    let starter = Rc::clone(&dispatcher);
     methods.insert(
         "thread-start".into(),
         async_method(Access::Any, move |params, ctx| {
-            let dispatcher = Rc::clone(&dispatcher);
+            let dispatcher = Rc::clone(&starter);
             async move { dispatcher.start(&(ctx.caller)(), params.as_ref()).await }
         }),
     );
@@ -1645,6 +1663,9 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             Ok(Value::Null)
         })
     });
+    // The calls of another machine take the methods of this one, not the relay.
+    machine_methods(&mut methods, machine);
+    super::relay::relay_methods(&mut methods, &storage, &dispatcher);
     methods
 }
 

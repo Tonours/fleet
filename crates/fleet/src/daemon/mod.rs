@@ -50,6 +50,7 @@ pub mod proposals;
 pub mod prs;
 pub mod push;
 pub mod recap;
+pub mod relay;
 pub mod reviews;
 pub mod routines;
 pub mod routing;

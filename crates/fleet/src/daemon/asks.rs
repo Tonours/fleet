@@ -22,9 +22,10 @@ use crate::peer::caller::Caller;
 use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
 use crate::storage::db::{
-    AskRecord, AskStatus, MemoryScope, NewAsk, NewQuestion, OPS, ProposalRecord, QuestionAnswer,
-    QuestionFrom, QuestionOption, QuestionRecord, QuestionStatus, ReviewRecord, SHARED,
-    SessionKind, SessionRecord, Storage, THREAD_ASK, ThreadKind, ThreadRecord, ThreadState,
+    AskRecord, AskStatus, DispatchRecord, DispatchState, MemoryScope, NewAsk, NewQuestion, OPS,
+    ProposalRecord, QuestionAnswer, QuestionFrom, QuestionOption, QuestionRecord, QuestionStatus,
+    ReviewRecord, SHARED, SessionKind, SessionRecord, Storage, THREAD_ASK, ThreadKind,
+    ThreadRecord, ThreadState,
 };
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde::Serialize;
@@ -117,20 +118,57 @@ pub fn optional_text(params: &Params, name: &str) -> CallResult<Option<String>> 
     }
 }
 
-/// Refuses a reference to a thread that the balancer started on another
-/// machine: nothing reaches it from here yet. The id of a thread of this
-/// machine always names that thread.
-pub(super) fn refuse_elsewhere(storage: &Storage, reference: &str) -> CallResult<()> {
-    let Some(there) = storage.dispatch_by_ref(reference)? else {
-        return Ok(());
+/// The dispatch of the one thread that `reference` names on another machine,
+/// `None` when it names none there. An id wins over a slug, and one of this
+/// machine over all.
+pub(super) fn thread_elsewhere(
+    storage: &Storage,
+    reference: &str,
+) -> CallResult<Option<DispatchRecord>> {
+    let mut there = storage.dispatches_by_ref(reference)?;
+    if there.is_empty() {
+        return Ok(None);
+    }
+    let mut here = storage.thread_by_ref(reference)?;
+    if here.iter().any(|thread| thread.id == reference) {
+        return Ok(None);
+    }
+    if there
+        .iter()
+        .any(|one| one.thread.as_deref() == Some(reference))
+    {
+        here.clear();
+    }
+    if here.len() + there.len() > 1 {
+        let here = here
+            .iter()
+            .map(|thread| format!("{}/{} ({})", thread.project, thread.slug, thread.id));
+        let there = there
+            .iter()
+            .map(|one| format!("{}/{} on another machine", one.project, one.slug));
+        let all = here.chain(there).collect::<Vec<_>>().join(", ");
+        return Err(CallError::range(format!(
+            "thread {reference} is ambiguous: {all}"
+        )));
+    }
+    let there = there.remove(0);
+    let why = match there.state {
+        DispatchState::Started => return Ok(Some(there)),
+        DispatchState::Sent => "is still starting on another machine",
+        DispatchState::Closed | DispatchState::Failed => "is over on another machine",
     };
-    match storage.thread_by_ref(reference)?.first() {
-        Some(here) if here.id == reference => Ok(()),
-        Some(here) => Err(CallError::range(format!(
-            "thread {reference} is ambiguous: {}/{} ({}), {}/{} on another machine",
-            here.project, here.slug, here.id, there.project, there.slug
-        ))),
-        None => Err(CallError::refused(format!(
+    Err(CallError::refused(format!(
+        "{}/{} {why}",
+        there.project, there.slug
+    )))
+}
+
+/// Refuses a reference to a thread that the balancer started on another
+/// machine: nothing reaches it from here yet.
+pub(super) fn refuse_elsewhere(storage: &Storage, reference: &str) -> CallResult<()> {
+    match thread_elsewhere(storage, reference)? {
+        None => Ok(()),
+        Some(there) => Err(CallError::refused(format!(
             "{}/{} is on another machine: this command is not supported there yet",
             there.project, there.slug
         ))),

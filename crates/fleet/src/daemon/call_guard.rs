@@ -224,6 +224,7 @@ mod tests {
             }),
             signal: Rc::new(AbortSignal::default()),
             late: false,
+            since: Instant::now(),
         }
     }
 

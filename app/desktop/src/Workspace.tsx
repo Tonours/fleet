@@ -92,7 +92,7 @@ import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, type Work } from './works';
+import { dayOf, inTerminal, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -1740,12 +1740,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       kept={drafted}
       retry={props.refresh}
-      open={(work) => {
-        const { leads } = work;
-        const stuck = leads.to === 'request' && leads.item.check?.kind === 'blocked';
-        if (stuck && openBlockages) openBlockages();
-        else openWork(work);
-      }}
+      open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
       create={order}
       write={d.dialogue ? writeToChief : undefined}
     />,

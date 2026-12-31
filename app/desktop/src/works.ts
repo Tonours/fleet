@@ -110,6 +110,9 @@ const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet conte
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
 
+/** Whether it waits for its owner in its terminal, whatever else this reading says of it. */
+export const inTerminal = ({ word }: Work) => word === callsFor('blocked');
+
 /** What a sentence says first. What tells how, by whom or since when stays in the sentence. */
 const brief = (says: string) => says.replace(/(?: ·|,| (?:avec|depuis|jusqu|par|sur)(?![\p{L}])).*$/su, '');
 /** An agent that holds its terminal, or asks something that the reading leaves out. */

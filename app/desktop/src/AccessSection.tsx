@@ -24,15 +24,13 @@ const mark = (row: AccessRow) => 'Réf. ' + row.reference.slice(0, 8);
 
 /** What the reading says of trust. What could not be verified is counted apart: it never reads as trusted. */
 function Says({ list: { source, counts: { checked, notTrusted, unresolved } }, host }: { list: AccessPage; host: string }) {
-  if (source === 'unresolved')
-    return (
-      <StatusLabel as="p" tone="warning">
-        La configuration de Claude Code est illisible sur {host}. Aucun accès n’a été vérifié.
-      </StatusLabel>
-    );
   return (
     <>
-      {notTrusted > 0 ? (
+      {source === 'unresolved' ? (
+        <StatusLabel as="p" tone="warning">
+          La configuration de Claude Code est illisible sur {host}. Aucun accès n’a été vérifié.
+        </StatusLabel>
+      ) : notTrusted > 0 ? (
         <p>
           <span className="text-foreground">Claude Code ne fait pas encore confiance à {notTrusted} accès.</span> Un dépôt partagé compte une fois par projet.
         </p>
@@ -113,9 +111,11 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
     if (busy || !connection) return;
     press('first');
     const reply = await ask(async () => {
-      const read = await exchange(scope, 'access', { epoch });
-      if (!led) await turn.current;
-      return read;
+      try {
+        return await exchange(scope, 'access', { epoch });
+      } finally {
+        if (!led) await turn.current;
+      }
     });
     if (!reply) return;
     if (reply.state === 'page') return open(reply);
@@ -178,8 +178,11 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
                 onClick={() => activate(row)}
               >
                 <StatusMark tone="warning" className="h-lh w-4.5" />
-                <span className="grid min-w-0">
-                  <span className="font-medium">{source(row)}</span>
+                <span className="grid min-w-0 flex-1">
+                  <span className="flex flex-wrap items-baseline gap-x-3">
+                    <span className="min-w-0 grow basis-40 font-medium">{source(row)}</span>
+                    <span className="fact underline decoration-muted-foreground/60 underline-offset-3">Comment faire</span>
+                  </span>
                   <span className="fact">Confiance non accordée · {mark(row)}</span>
                 </span>
               </Button>

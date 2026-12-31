@@ -693,7 +693,8 @@ test('An access that was pressed opens nothing behind what was opened since', { 
   const search = page.getByRole('dialog', { name: 'Rechercher' });
   await expect(search).toBeVisible();
   exact.pass();
-  await expect(row, 'its answer is there').toHaveAttribute('aria-disabled', 'false');
+  // What stands behind a dialog has no role.
+  await expect(pane(page).locator('[data-part=access] [data-reference]').nth(1), 'its answer is there').toHaveAttribute('aria-disabled', 'false');
   await page.keyboard.press('Escape');
   await expect(search).toHaveCount(0);
   await expect(row).toBeVisible();
@@ -918,6 +919,26 @@ test.describe('on a phone', () => {
       await goBack(page);
       await expect(today(page)).toBeVisible();
     });
+
+  test('A private list that leaves under a finger takes its place with it', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await start(page, { prepare: lists(9, 30) });
+    await machine(page, 'atelier');
+    const row = part(page, 'Accès').getByRole('button', { name: 'api · dépôt 9 sur 30' });
+    await row.scrollIntoViewIfNeeded();
+    const height = async () => Math.round((await part(page, 'Travaux').boundingBox())!.height);
+    const before = await height();
+    const { x, y } = (await row.boundingBox())!;
+    const hand = await finger(page);
+    await hand.down({ x: x + 60, y: y + 12 });
+    await expect(pane(page)).toHaveAttribute('data-hand');
+    chat.access.enabled = false;
+    await poll(page);
+    await expect(part(page, 'Accès')).toHaveCount(0);
+    await expect(pane(page), 'the finger is still down').toHaveAttribute('data-hand');
+    expect(await height()).toBe(before);
+    await hand.up();
+  });
 
   test('A list that the keys of the phone did not sign for is asked for again in its place', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);

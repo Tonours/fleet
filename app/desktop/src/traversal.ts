@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { useBack } from './back';
+import { covered, useBack } from './back';
 import { failureOf, failures, unsent } from './board';
 
 type Row = { reference: string };
@@ -69,8 +69,8 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     } catch (error) {
       if (signal.aborted) return undefined;
       const kept = unsent(error);
-      if (kept) hold(kept);
-      else erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}.${erased}`);
+      if (kept && list) hold(kept);
+      else erase(kept ?? `${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}.${erased}`);
     }
     return undefined;
   }
@@ -94,6 +94,7 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   }
 
   function show(selection: Selection) {
+    if (page && covered()) return setBusy(false);
     focus.current = '[data-part=exact]';
     stood.current = body.current?.querySelector(rowOf(selection.row.reference))?.getBoundingClientRect().top;
     setExact(selection);

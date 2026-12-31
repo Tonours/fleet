@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useRef, type ComponentProps, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useEffectEvent, useId, useLayoutEffect, useRef, type ComponentProps, type FocusEvent, type ReactNode, type RefObject } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { behindModal } from './modal';
 import type { useTraversal } from './traversal';
 
-/** An act on a line of facts: the line stays as high, and a finger has its room. */
+/** An act on a line of facts: the line stays as high, a finger has its room around it, and its ring stands by its words. */
 export const LineAct = (props: Omit<ComponentProps<typeof Button>, 'variant' | 'className'>) => (
   <Button
     variant="link"
-    className="-my-0.75 min-h-6 border-0 p-0 text-[length:inherit] leading-[inherit] font-normal phone:-my-3.25 phone:min-h-11"
+    className="-my-0.75 min-h-6 border-0 p-0 text-[length:inherit] leading-[inherit] font-normal phone:-m-3.25 phone:min-h-11 phone:px-3.25 phone:-outline-offset-11"
     {...props}
   />
 );
@@ -97,17 +98,20 @@ export function ListSection({ title, part, words, reading, can, first, unchanged
     grows.observe(lists);
     return () => grows.disconnect();
   }, []);
+  /** The detail stands in the place of the list: Escape gives it back first, wherever the keyboard is on the page. */
+  const leave = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || behindModal(e) || !(e.target instanceof Element)) return;
+    if (e.target !== document.body && e.target.closest('.scroller') !== name.current?.closest('.scroller')) return;
+    e.preventDefault();
+    back();
+  });
+  useLayoutEffect(() => {
+    if (!detail) return;
+    document.addEventListener('keydown', leave, true);
+    return () => document.removeEventListener('keydown', leave, true);
+  }, [!detail]);
   return (
-    <section
-      aria-labelledby={names}
-      data-part={part}
-      onFocus={({ target }: FocusEvent) => void (focused.current = target)}
-      onKeyDown={(e: KeyboardEvent) => {
-        if (e.key !== 'Escape' || !detail) return;
-        e.preventDefault();
-        back();
-      }}
-    >
+    <section aria-labelledby={names} data-part={part} onFocus={({ target }: FocusEvent) => void (focused.current = target)}>
       <h2 ref={name} id={names} tabIndex={-1} className="self-start">
         {title}
       </h2>

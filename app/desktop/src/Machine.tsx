@@ -117,13 +117,13 @@ export function Machine({ target, board, error, freshness, day, agents, skew, re
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const first = useRef<HTMLElement>(null);
-  const under = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
   const again = useRef<HTMLButtonElement>(null);
   const names = useId();
   const hand = useHand(visit);
-  /** A pointer or a finger on the private lists. They stay under it, while the works over them go on. */
+  /** A pointer or a finger on a private list. It stays under it, while the works and the list over it go on. */
   const other = useHand(visit);
+  const [aimed, aim] = useState<HTMLElement | null>(null);
   const { onPointerMove, onPointerLeave, onTouchStart } = other.list;
   const now = useMemo(() => onMachine(day, agents), [day, agents]);
   const [drawn, draw] = useState(now);
@@ -138,7 +138,7 @@ export function Machine({ target, board, error, freshness, day, agents, skew, re
   const { going: rows, came } = hand.on ? holding(drawn, now) : { ...now, came: [] };
   const works = [...rows, ...came];
   useStill(hand.on && !other.on, page, over, list);
-  useStill(other.on, page, first, under);
+  useStill(other.on && aimed, page, first, list, { current: aimed });
   useMoves(list, ghosts, new Set(works.map(({ key }) => key)));
   const press = (work: Work) => {
     if (!all && works.findIndex(({ key }) => key === work.key) >= many) spread();
@@ -245,7 +245,11 @@ export function Machine({ target, board, error, freshness, day, agents, skew, re
             {notes}
           </div>
         </section>
-        <div ref={under} data-part="lists" {...{ onPointerMove, onPointerLeave, onTouchStart }}>
+        <div
+          data-part="lists"
+          onPointerOver={({ target }) => aim((target as Element).closest<HTMLElement>('[data-part=lists] > section'))}
+          {...{ onPointerMove, onPointerLeave, onTouchStart }}
+        >
           {lists}
         </div>
         <section aria-labelledby={names + 'readings'}>

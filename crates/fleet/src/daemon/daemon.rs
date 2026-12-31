@@ -2513,6 +2513,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         log: Rc::clone(&log),
         ssh: options.ssh.clone(),
         pace: Pace::default(),
+        minute: {
+            let timezone = config.timezone.clone();
+            Rc::new(move || super::slack::quiet::local_minute(now_ms(), &timezone))
+        },
     });
     let mut methods = super::methods::socket_methods(super::methods::MethodDeps {
         linear_slot: Rc::clone(&linear_slot),

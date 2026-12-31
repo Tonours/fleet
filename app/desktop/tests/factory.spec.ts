@@ -1377,6 +1377,7 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   await study.getByText(/^Mesures sur/).click();
   await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('causes encore inconnues');
   await expect(study.getByRole('region', { name: 'Récurrences' })).toContainText('web, api');
+  await expect(study).toContainText('Questions consignées sur 2 ordres (0)');
   await study.getByText(/^Mesures sur/).click();
   await first.getByText(/^Référence ·/).first().click();
   await first.getByText(/Essai synthétique ·/).click();
@@ -1425,6 +1426,7 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await page.clock.runFor(21000);
   await item.getByText(/^Après activation/).click();
   await expect(item).toContainText('0 sur 2');
+  await expect(item).toContainText('Nombre de questions inconnu');
   await page.setViewportSize({ width: 390, height: 844 });
   await item.getByRole('button', { name: 'Dresser le bilan' }).click();
   await item.getByLabel('Effet constaté').selectOption('harmed');

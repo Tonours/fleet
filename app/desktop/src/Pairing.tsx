@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { verbatim } from '#components/ui/input';
 import { Textarea } from '#components/ui/textarea';
 import { useBack } from './back';
 
@@ -134,7 +135,7 @@ export function Pairing({ paired, ask }: { paired: (name: string) => void; ask: 
             {heading('Coller le texte du code')}
             <label className="grid gap-1">
               <span>Le texte que {command} affiche sous le code</span>
-              <Textarea rows={5} autoCapitalize="off" placeholder="fleet-phone:1:…" value={text} onChange={(e) => write(e.currentTarget.value)} />
+              <Textarea {...verbatim} rows={5} placeholder="fleet-phone:1:…" value={text} onChange={(e) => write(e.currentTarget.value)} />
             </label>
             {note}
             <div className="mt-4 flex flex-wrap gap-2">

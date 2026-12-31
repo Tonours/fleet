@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
+import { pocket } from './phone';
 import { entries } from './queue';
 import { caretAt, find, open, result, seedMessages } from './rig';
 
@@ -407,6 +408,27 @@ for (const [how, what] of [
     await usine(page).getByRole('button', { name: 'Reprendre' }).click();
     await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
+  });
+
+for (const on of ['a computer', 'a phone'])
+  test(`${on} ${on === 'a phone' ? 'helps with prose' : 'changes no word'}, and leaves names and paths alone`, { tag: '@flow' }, async ({ page }) => {
+    if (on === 'a phone') await pocket(page);
+    await factory(page);
+    /** What the keyboard is told, null where it does as it likes. */
+    const told = (field: Locator) =>
+      field.evaluate((el: HTMLElement) => [el.spellcheck, ...['autocorrect', 'autocapitalize', 'autocomplete'].map((name) => el.getAttribute(name))]);
+    const prose = on === 'a phone' ? [true, null, null, null] : [false, 'off', null, null];
+    const verbatim = [false, 'off', 'none', 'off'];
+    expect(await told(page.getByLabel('Message à Fleet'))).toEqual(prose);
+    const form = await newOrder(page);
+    expect(await told(form.getByLabel('Demande'))).toEqual(prose);
+    expect(await told(form.getByLabel('Nom'))).toEqual(verbatim);
+    const line = await places['the line of a project'].reach(page);
+    expect(await told(line.getByLabel('Consignes pour l’agent'))).toEqual(prose);
+    expect(await told(line.getByLabel('Nom de l’étape 1'))).toEqual(verbatim);
+    expect(await told(line.getByLabel('Fichiers et dossiers réservés'))).toEqual(verbatim);
+    await page.keyboard.press('Control+k');
+    expect(await told(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox'))).toEqual(verbatim);
   });
 
 for (const name of ['a message to Fleet', 'a message to an agent'])

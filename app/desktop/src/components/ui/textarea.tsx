@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { cn } from '#lib/utils';
 import { grow } from '../../growth';
+import { host } from '../../phone';
 import { actKey, field as outline } from './input';
 
 /** Where the owner was in each text whose field has left, and what showed of it. */
@@ -11,6 +12,7 @@ const left = new Map<string, [start: number, end: number, top: number]>();
  * its style. Enter starts a line, and Ctrl or Cmd with it presses the act beside. A message, which Enter sends, takes
  * the key first. The last `excess` characters do not fit: they stay, the field counts them, and its act waits. What
  * is only read aloud keeps to the top of what holds the field: beside the text, it would lengthen a dialog that scrolls.
+ * On a computer nothing changes a word. A phone helps with prose: a text that is none says so with `verbatim`.
  */
 export function Field({
   ref,
@@ -54,8 +56,7 @@ export function Field({
   return (
     <>
       <textarea
-        spellCheck={false}
-        autoCorrect="off"
+        {...(!host && { spellCheck: false, autoCorrect: 'off' })}
         {...props}
         ref={field}
         aria-invalid={excess > 0 || undefined}

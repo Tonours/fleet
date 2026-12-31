@@ -1,7 +1,7 @@
 /** Two steps of one scroll are closer than this, and so are a key and the first one it makes. */
 const pause = 150;
-/** A key makes its first step within so many frames, however long a busy window is to draw them. */
-const frames = 4;
+/** A key makes its first step before so many frames, however long a busy window is to draw them. */
+const frames = 5;
 /** No scroll goes on by itself for longer. */
 const longest = 3000;
 /** A busy window gets the steps of a scroll this late: a key pressed meanwhile can come first. */
@@ -56,6 +56,8 @@ export function hand() {
     /** What goes on by itself only slows down: a much longer step, one back, or one after a pause, is a new scroll. */
     if (anew || step > 3 * peak) {
       acts();
+      /** It is their next act: a key pressed before it can have gone to another box. */
+      if (timeStamp > pressed) due = 0;
       /** Whatever they sent before it. */
       risen = Math.max(timeStamp - moved < pause ? ahead : 0, risen);
     }
@@ -68,14 +70,16 @@ export function hand() {
     if (deltaY > 0) risen = Math.min(0, risen);
   };
   const draws = () => {
-    if (--due) next = requestAnimationFrame(draws);
+    if (--due > 0) next = requestAnimationFrame(draws);
   };
   const press = (act: Event) => {
-    const key = act instanceof KeyboardEvent ? act.key : '';
+    const { key, repeat } = act instanceof KeyboardEvent ? act : { key: '', repeat: false };
     const writes = act.target instanceof Element && !!act.target.closest('input, textarea, select');
     if (writes && !scrolls.includes(key)) return;
-    acts();
     const up = rises.includes(key);
+    /** Held down, it leads another box up if the page has not moved by then. */
+    if (up && repeat && risen < 1) return;
+    acts();
     pressed = up ? performance.now() : -Infinity;
     cancelAnimationFrame(next);
     due = up ? frames : 0;

@@ -84,6 +84,22 @@ impl Storage {
         })
     }
 
+    /// Corrections affect reading priority, but only a newer closure unlocks
+    /// automatic retries. A short interrupted batch can omit older orders.
+    pub fn new_closure(&self, failed: &[String], unread: &[String]) -> Result<bool, StorageError> {
+        self.with("check for new orders since a failed study", |conn| {
+            let newest: Option<String> = query_one(
+                conn,
+                "SELECT id FROM factory_orders WHERE closed_at IS NOT NULL AND id IN (
+                    SELECT value FROM json_each(?1) UNION ALL SELECT value FROM json_each(?2)
+                 ) ORDER BY closed_at DESC, rowid DESC LIMIT 1",
+                params![json_text(&failed)?, json_text(&unread)?],
+                |row| row.get(0),
+            )?;
+            Ok(newest.is_some_and(|id| !failed.contains(&id)))
+        })
+    }
+
     pub fn trace_counts(&self, order: &str) -> Result<Value, StorageError> {
         self.with("read trace counts", |conn| {
             Ok(query_one(

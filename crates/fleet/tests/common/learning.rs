@@ -1315,6 +1315,33 @@ fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
 mod experiments;
 
 #[test]
+fn a_correction_does_not_hide_new_work_after_a_failed_study() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        assert_eq!(made.sweep().await["last"]["status"], "failed");
+        let correct = |id| {
+            record(
+                id,
+                0,
+                json!({"kind":"outcome","outcome":"clear","cause":"unknown"}),
+            )
+        };
+        made.call(correct("o-n0")).await.unwrap();
+        made.sweep().await;
+        assert_eq!(made.runs(), 1, "same failed batch");
+        dated(&made, &made.repo, "new", "2026-12-02T00:00:00.000Z", &[]);
+        made.call(correct("o-n1")).await.unwrap();
+        let unread = made.env.storage.unstudied_orders(10).unwrap();
+        assert_ne!(unread[0], "o-new");
+        assert!(unread.iter().any(|id| id == "o-new"));
+        made.sweep().await;
+        assert_eq!(made.runs(), 2);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2, "the new failed batch also waits");
+    });
+}
+
+#[test]
 fn a_late_delivery_result_is_citable_once_per_revision_even_if_it_changes_during_a_study() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));

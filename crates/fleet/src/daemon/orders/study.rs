@@ -306,11 +306,13 @@ impl Orders {
             return Ok(());
         }
         let unread = self.storage.unstudied_orders(EVERY)?;
-        let tried = last.is_some_and(|last| {
-            last.status == StudyStatus::Failed
-                && unread.first().is_some_and(|one| last.orders.contains(one))
-        });
-        if unread.len() < EVERY || tried {
+        if unread.len() < EVERY {
+            return Ok(());
+        }
+        if let Some(last) = last
+            && last.status == StudyStatus::Failed
+            && !self.storage.new_closure(&last.orders, &unread)?
+        {
             return Ok(());
         }
         self.study(&unread).map(|_| ())

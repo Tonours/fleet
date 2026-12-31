@@ -462,7 +462,8 @@ Shows the last study, its proposals and how many closed orders have new evidence
 An observation or correction after a study makes the order eligible again.
 Only a completed study consumes the revision it read. Multiple corrections
 before the next study count as one order. Once ten orders wait, Fleet runs
-a study by itself.
+a study by itself. After a failure, automatic retries wait for another order
+to close. A correction alone does not trigger a retry. Use `--run` to retry now.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
 - `--start` starts a pending improvement as an order when its project takes them. Otherwise a thread opens a PR. Changes to Fleet or Etabli always go through a thread. You merge the PR.

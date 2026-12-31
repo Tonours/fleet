@@ -61,6 +61,8 @@ function weakens(found: string[], subject: string): string {
   });
   return facts.map((fact, i) => `${i ? 'Elle' : subject} ${fact}.`).join(' ');
 }
+/** The gravest of it, in a few words: its page names the files, and tells the rest. */
+export const weakness = (found: string[]) => weakens(found.filter((what) => !/^\d+ more$/.test(what)), 'La PR').split('\u00a0:')[0];
 
 /** What makes the proof of an open order weaker. */
 export function cautionOf(order: OrderRow): string | undefined {

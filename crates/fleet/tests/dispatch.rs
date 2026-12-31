@@ -142,7 +142,7 @@ fn mini(projects: Vec<ProjectSpec>, relays: bool) -> Rc<Mini> {
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
     let script = format!(
-        "#!/bin/sh\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
+        "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
         socket.display(),
         env!("CARGO_BIN_EXE_fleet"),
     );
@@ -1850,7 +1850,7 @@ impl Pair {
         options.proc = Some(machines::proc(&self.file("there")));
         let there = start_daemon(options).await.unwrap();
         let script = format!(
-            "#!/bin/sh\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ head -n 1 | tee -a '{asked}' | '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; head -n 1 >> '{asked}'; cat '{say}'; exit 0; }}\nhead -n 1 | tee -a '{asked}' | '{fleet}' machine serve\n",
+            "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ head -n 1 | tee -a '{asked}' | '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; head -n 1 >> '{asked}'; cat '{say}'; exit 0; }}\nhead -n 1 | tee -a '{asked}' | '{fleet}' machine serve\n",
             self.file("off").display(),
             there.socket_path.display(),
             self.file("lose").display(),

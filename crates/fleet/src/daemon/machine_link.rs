@@ -10,13 +10,13 @@ use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::process::Command;
+use tokio::sync::OnceCell;
 use tokio::time::timeout;
 
 pub const SSH: &str = "/usr/bin/ssh";
@@ -31,23 +31,49 @@ pub const SSH_OPTIONS: [&str; 7] = [
     "-oServerAliveCountMax=2",
 ];
 const NO_FORK: &str = "-oForkAfterAuthentication=no";
-static SUPPORTS_NO_FORK: LazyLock<bool> = LazyLock::new(|| {
-    std::process::Command::new(SSH)
-        .args([NO_FORK, "-V"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-});
 
-/// Older OpenSSH releases always stay in the foreground without `-f`.
-fn foreground(command: &mut Command) -> &mut Command {
-    command.arg("-oControlPersist=no");
-    if *SUPPORTS_NO_FORK {
-        command.arg(NO_FORK);
-    }
-    command
+struct Ssh {
+    executable: PathBuf,
+    no_fork: OnceCell<bool>,
 }
+
+impl Ssh {
+    fn new(executable: PathBuf) -> Self {
+        Self {
+            executable,
+            no_fork: OnceCell::new(),
+        }
+    }
+
+    /// Older OpenSSH releases always stay in the foreground without `-f`.
+    async fn foreground(&self) -> io::Result<Command> {
+        let no_fork = self
+            .no_fork
+            .get_or_try_init(|| async {
+                let mut probe = Command::new(&self.executable);
+                probe
+                    .args([NO_FORK, "-V"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true);
+                let status = timeout(Duration::from_secs(1), async {
+                    spawn(&mut probe).await?.wait().await
+                })
+                .await
+                .map_err(|_| io::Error::other("SSH version check timed out"))??;
+                Ok::<_, io::Error>(status.success())
+            })
+            .await?;
+        let mut command = Command::new(&self.executable);
+        command.arg("-oControlPersist=no");
+        if *no_fork {
+            command.arg(NO_FORK);
+        }
+        Ok(command)
+    }
+}
+
 /// The daemon writes `fleet` in its data folder, which is seldom on the `PATH`
 /// of a session without a terminal, and comes before an older one that is.
 pub const REMOTE: &str = r#"exec /bin/sh -c 'export PATH="$HOME/.local/share/fleet/bin:$HOME/Library/Application Support/fleet/bin:$PATH" && exec fleet machine serve'"#;
@@ -84,11 +110,12 @@ pub async fn call(
     params: Value,
     limit: Duration,
 ) -> Result<Value, LinkError> {
-    call_using(ssh, host, method, &params, limit, None).await.0
+    let ssh = Ssh::new(ssh.into());
+    call_using(&ssh, host, method, &params, limit, None).await.0
 }
 
 async fn call_using(
-    ssh: &Path,
+    ssh: &Ssh,
     host: &str,
     method: &str,
     params: &Value,
@@ -99,20 +126,21 @@ async fn call_using(
     let sent = Cell::new(false);
     let stalled = Cell::new(false);
     let said = RefCell::default();
-    let mut command = Command::new(ssh);
-    foreground(&mut command)
-        .args(SSH_OPTIONS)
-        .arg("-oControlMaster=no");
-    if let Some((socket, _)) = control {
-        command
-            .args(["-oProxyCommand=/usr/bin/false", "-S"])
-            .arg(socket);
-    } else {
-        command.args(["-S", "none"]);
-    }
-    command.args([host, REMOTE]);
-    let ready_limit = control.map(|(_, limit)| (limit, &stalled));
-    let reply = timeout(limit, ask(command, &request, &sent, &said, ready_limit))
+    let exchange = async {
+        let mut command = ssh.foreground().await.map_err(|error| error.to_string())?;
+        command.args(SSH_OPTIONS).arg("-oControlMaster=no");
+        if let Some((socket, _)) = control {
+            command
+                .args(["-oProxyCommand=/usr/bin/false", "-S"])
+                .arg(socket);
+        } else {
+            command.args(["-S", "none"]);
+        }
+        command.args([host, REMOTE]);
+        let ready_limit = control.map(|(_, limit)| (limit, &stalled));
+        ask(command, &request, &sent, &said, ready_limit).await
+    };
+    let reply = timeout(limit, exchange)
         .await
         .unwrap_or_else(|_| {
             let late = format!("no reply to {method} in {} s", limit.as_secs());

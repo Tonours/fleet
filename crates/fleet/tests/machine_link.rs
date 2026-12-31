@@ -121,8 +121,9 @@ fn a_missing_control_listener_cannot_open_another_ssh_transport() {
         .unwrap();
         let master = dir.path().join("master");
         fs::rename(kept(dir.path()), &master).unwrap();
-        let script = ssh(
+        let script = ssh_with_version(
             dir.path(),
+            "exec /usr/bin/ssh \"$@\"",
             &format!(
                 r#"for arg; do
     if [ "$arg" = -M ]; then
@@ -304,12 +305,53 @@ fn retiring_a_stalled_session_does_not_cut_a_start_already_sent() {
     });
 }
 
+#[test]
+fn probes_an_older_injected_ssh_once_for_its_master_and_sessions() {
+    run(async {
+        let dir = temp_dir();
+        let script = kept(dir.path());
+        let original = fs::read_to_string(&script).unwrap();
+        let older = original.replace(
+            "if [ \"$2\" = -V ]; then exit 0; fi",
+            &format!(
+                r#"if [ "$2" = -V ]; then
+    echo probe >> '{}'
+    exit 255
+fi
+case "$*" in *-oForkAfterAuthentication=no*) exit 255 ;; esac"#,
+                dir.path().join("versions").display(),
+            ),
+        );
+        assert_ne!(original, older);
+        fs::write(&script, older).unwrap();
+        let links = Links::new(script, ["mini".to_owned()]);
+        let (reply, _) = tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(reply, Ok(json!(7)));
+        assert_eq!(read_link(&links).await, Ok(json!(7)));
+        assert_eq!(
+            links
+                .call("old-alias", "machine-read", json!({}), READ, READ)
+                .await,
+            Ok(json!(7)),
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("versions")).unwrap(),
+            "probe\n"
+        );
+        links.stop().await;
+    });
+}
+
 /// An `ssh` that notes its arguments, then runs `body`.
 fn ssh(dir: &Path, body: &str) -> PathBuf {
+    ssh_with_version(dir, "exit 0", body)
+}
+
+fn ssh_with_version(dir: &Path, version: &str, body: &str) -> PathBuf {
     let path = dir.join("ssh");
     let asked = dir.join("asked");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\n{body}\n",
+        "#!/bin/sh\nif [ \"$2\" = -V ]; then {version}; fi\nprintf '%s\\n' \"$@\" > '{}'\n{body}\n",
         asked.display()
     );
     fs::write(&path, script).unwrap();
@@ -368,15 +410,7 @@ fn asks_the_daemon_of_another_machine_once_with_the_owners_ssh_alias() {
             [json!({"method": "machine-read", "params": {"project": "p1"}})]
         );
         let args = fs::read_to_string(dir.path().join("asked")).unwrap();
-        let mut expected = vec!["-oControlPersist=no"];
-        let option = "-oForkAfterAuthentication=no";
-        if std::process::Command::new("/usr/bin/ssh")
-            .args([option, "-V"])
-            .output()
-            .is_ok_and(|out| out.status.success())
-        {
-            expected.push(option);
-        }
+        let mut expected = vec!["-oControlPersist=no", "-oForkAfterAuthentication=no"];
         expected.extend(SSH_OPTIONS);
         expected.extend(["-oControlMaster=no", "-S", "none", "mini", REMOTE]);
         assert_eq!(args.lines().collect::<Vec<_>>(), expected);

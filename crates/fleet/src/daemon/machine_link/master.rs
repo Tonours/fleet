@@ -1,4 +1,4 @@
-use super::{LinkError, MAX_REASON, SSH_OPTIONS, call, call_using, foreground};
+use super::{LinkError, MAX_REASON, SSH_OPTIONS, Ssh, call_using};
 use crate::daemon::machine::{READ, SETTLE, VIEW};
 use crate::exec::spawn;
 use serde_json::Value;
@@ -13,7 +13,6 @@ use std::rc::Rc;
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
-use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
@@ -25,7 +24,7 @@ const LOGIN: Duration = Duration::from_secs(5);
 /// The first login has its own deadline. A replacement keeps dialing within
 /// that deadline while callers wait within their ordinary read budget.
 pub struct Links {
-    ssh: PathBuf,
+    ssh: Rc<Ssh>,
     hosts: RefCell<BTreeMap<String, Host>>,
     tasks: RefCell<JoinSet<()>>,
 }
@@ -69,7 +68,7 @@ enum State {
 impl Links {
     pub fn new(ssh: PathBuf, hosts: impl IntoIterator<Item = String>) -> Self {
         Self {
-            ssh,
+            ssh: Rc::new(Ssh::new(ssh)),
             hosts: RefCell::new(
                 hosts
                     .into_iter()
@@ -90,7 +89,9 @@ impl Links {
     ) -> Result<Value, LinkError> {
         let began = Instant::now();
         let Some(master) = self.master(host, limit.min(read)).await? else {
-            return call(&self.ssh, host, method, params, limit).await;
+            return call_using(&self.ssh, host, method, &params, limit, None)
+                .await
+                .0;
         };
         let warm = matches!(*master.state.borrow(), State::Ready);
         let cold = master.first && !warm;
@@ -245,7 +246,7 @@ impl Master {
 }
 
 async fn keep(
-    ssh: PathBuf,
+    ssh: Rc<Ssh>,
     alias: String,
     dir: TempDir,
     socket: PathBuf,
@@ -260,14 +261,14 @@ async fn keep(
 }
 
 async fn supervise(
-    ssh: &Path,
+    ssh: &Ssh,
     alias: &str,
     socket: &Path,
     state: &watch::Sender<State>,
     mut stop: oneshot::Receiver<()>,
 ) -> io::Result<String> {
-    let mut command = Command::new(ssh);
-    foreground(&mut command)
+    let mut command = ssh.foreground().await?;
+    command
         .args(["-oServerAliveInterval=1", "-oServerAliveCountMax=1"])
         .args(SSH_OPTIONS)
         .args(["-M", "-N", "-S"])

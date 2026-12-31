@@ -27,6 +27,7 @@ import {
   tinted,
   unmarked,
 } from './rig';
+import { bars, pocket } from './phone';
 
 type Rig = Awaited<ReturnType<typeof open>>;
 type Chat = Rig['chat'];
@@ -2000,6 +2001,18 @@ for (const [what, options] of [
     expect(rig.chat.decisions.calls).toEqual([]);
   });
 
+test('In a window where the field scrolls with the page, what waits comes over it without moving it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  await open(page, undefined, true, true);
+  const place = async () => (await top(composer(page))) + (await main(page).evaluate((el) => el.scrollTop));
+  await expect(words(page)).toBeInViewport();
+  await expect(recall(page)).toHaveCount(0);
+  const before = await place();
+  await scroll(page, 1);
+  await expect(recall(page)).toBeVisible();
+  expect(await place()).toBe(before);
+});
+
 /**
  * The window is low enough for the question to leave by the top while its answers show. With columns it never is:
  * what is under the answers is one sentence.
@@ -2052,6 +2065,50 @@ for (const [where, width, height, text, ratio] of [
     await send.click();
     await expect(told(page).last()).toContainText('C’est transmis');
   });
+
+test.describe('over the keyboard of a phone held sideways', () => {
+  test.use({ viewport: { width: 780, height: 160 }, isMobile: true, hasTouch: true });
+
+  const whole =
+    'On livre ce soir, avant que toute l’équipe ait relu les écrans des tarifs et des exports ? Ou on reporte à lundi, le temps de relire, de mesurer la charge et de prévenir ceux qui attendent la suite ?';
+  /** What is read is above the window, or right behind the button, which stays at its foot. */
+  for (const [what, text, height] of [
+    ['its title', reason, 160],
+    ['what it asks, that no title tells,', whole, 160],
+    ['what it asks, that would be cut under its first line,', whole, 200],
+  ] as const)
+    for (const behind of [false, true])
+      test(`AC-2 · an answer leaves once ${what} shows whole over the button${behind ? ' that hid it' : ''}`, { tag: '@flow' }, async ({ page }) => {
+        await page.setViewportSize({ width: 780, height });
+        await pocket(page);
+        await bars(page, { top: 32, bottom: 0 });
+        const rig = await open(page, undefined, true, true, {
+          prepare: (chat) => {
+            alone(chat);
+            chat.decisions.item.text = text;
+          },
+        });
+        const asked = text === reason ? words(page) : request(page).locator('[data-part=request-text]');
+        await card(page).locator('[data-option-other]').tap();
+        await page.keyboard.insertText('Ni l’un ni l’autre');
+        const send = card(page).getByRole('button', { name: /^Envoyer/ });
+        /** However often it leaves, it comes back first. */
+        for (let i = 0; i < 2; i++) {
+          await asked.evaluate((el, behind) => {
+            el.closest('main')!.scrollTop += el.getBoundingClientRect().bottom - (behind ? innerHeight - 4 : 0);
+          }, behind);
+          await send.click();
+          await expect.poll(async () => {
+            const { y, height } = (await asked.boundingBox())!;
+            return y >= 32 && y + height <= (await top(send));
+          }).toBe(true);
+        }
+        expect(rig.chat.decisions.calls).toEqual([]);
+        await send.click();
+        await expect(told(page).last()).toContainText('C’est transmis');
+        expect(rig.chat.decisions.calls).toHaveLength(1);
+      });
+});
 
 /** On one page, its last answers and its button show without the question. */
 const long = (chat: Chat) => {

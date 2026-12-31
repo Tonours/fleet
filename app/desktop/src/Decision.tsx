@@ -237,7 +237,7 @@ function Question({
           excess={excess}
           rows={1}
           readOnly={frozen}
-          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base"
+          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base thin:max-h-14 thin:scroll-mb-14"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}

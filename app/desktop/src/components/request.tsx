@@ -305,11 +305,11 @@ export function Acts({
 }) {
   const { shown, others } = named(next);
   return (
-    <div data-part="request-acts" className="mt-3 flex flex-row-reverse flex-wrap items-center gap-x-4 gap-y-2">
-      <div className="flex flex-row-reverse flex-wrap gap-2 phone:w-full phone:*:min-h-11 phone:*:flex-1 phone:[&>:first-child]:basis-full">
+    <div data-part="request-acts" className="acts mt-3 flex flex-row-reverse flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-row-reverse flex-wrap gap-2 phone:w-full phone:*:min-h-11 phone:*:flex-1 phone:[&>:first-child]:basis-full thin:[&>:first-child]:basis-0">
         {children}
       </div>
-      <p className="m-0 min-w-48 flex-1 text-pretty">
+      <p className="m-0 min-w-48 flex-1 text-pretty thin:hidden">
         {step && <span>{step}</span>}
         {step && next.length > 0 && '. '}
         {next.length > 0 && (

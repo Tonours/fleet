@@ -486,8 +486,8 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
 const Exchange = memo(function Exchange({ turn, at, leaves }: {
   turn: Pick<Turn, 'message' | 'sent' | 'state' | 'finished' | 'live' | 'steps' | 'reply'>;
   at: string;
-  /** Its receipt is still to come. */
-  leaves?: boolean;
+  /** What is said of one whose receipt is still to come. */
+  leaves?: string;
 }) {
   const { state, finished, live } = turn;
   const steps = state === 'pending' ? live?.steps : turn.steps;
@@ -504,13 +504,12 @@ const Exchange = memo(function Exchange({ turn, at, leaves }: {
         ) : (
           state !== 'answered' && !halted && (
             <p className={cn(said, 'text-muted-foreground')}>
-              {leaves
-                ? 'Envoi…'
-                : state === 'pending'
-                ? 'Je regarde…'
-                : state === 'interrupted'
-                  ? 'Réponse interrompue au redémarrage.'
-                  : 'Le Chief n’a pas pu répondre.'}
+              {leaves ??
+                (state === 'pending'
+                  ? 'Je regarde…'
+                  : state === 'interrupted'
+                    ? 'Réponse interrompue au redémarrage.'
+                    : 'Le Chief n’a pas pu répondre.')}
             </p>
           )
         )}
@@ -897,7 +896,6 @@ export function Conversation({
   const about = writing.proposals.at(-1);
   const draft = inField(writing);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-  const files = attachments.filter((item) => item.about === about?.canonical);
   /** The files of the message that this window sent, until it is settled. */
   /** The files that left with a message of this window. */
   const pendingAttachmentIds = useRef<{ operation: string; ids: string[] }>(undefined);
@@ -1037,16 +1035,22 @@ export function Conversation({
   useLayoutEffect(() => place.attach(transcript.current!, foot.current!, setUnseen), [place]);
 
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
-  const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
+  const [leaving, leave] = useState<StoredPendingMessage & { files: string[]; sent: number }>();
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
   const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
   const ahead = next.use() ?? '';
-  const leaves = !!leaving && busy && !uncertain;
-  const written = leaves ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  const leaves = !!leaving && (busy || uncertain);
+  /** What comes after it is kept apart. A subject brought since has its own text. */
+  const apart = leaves && (!about || !!about.sent);
+  const written = apart ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  /** The files of the field. Those of a message that leaves went with it. */
+  const files = attachments.filter((item) => item.about === about?.canonical && !(leaves && leaving.files.includes(item.id)));
   /** What is typed ahead is no longer about what leaves. */
   const topics = leaves ? writing.proposals.filter(({ sent }) => !sent) : writing.proposals;
   useItsEnd(composerInput, topics.at(-1));
   const [storageIssue, setStorageIssue] = useState(false);
+  /** Whether the device refused what this window wrote last. */
+  const refused = useRef(false);
   const alive = useRef(true);
   const sequence = useRef(0);
   const loading = useRef(false);
@@ -1065,14 +1069,15 @@ export function Conversation({
   }, [leaving, place]);
   useLayoutEffect(() => {
     /** Once its draft has gone too: until then its words would come back in the field for a moment. */
-    if (!busy && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
-  }, [page, busy, leaving]);
+    if (!busy && !uncertain && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
+  }, [page, busy, uncertain, leaving]);
   useLayoutEffect(() => {
     if (!page || !ahead || busy || uncertain) return;
-    wrote.current.add(latest.current.proposals.at(-1)?.canonical);
+    const { writing: kept } = newest();
+    wrote.current.add(kept.proposals.at(-1)?.canonical);
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
-    write(typed(latest.current, goingOn(inField(latest.current), ahead)));
+    write(typed(kept, goingOn(inField(kept), ahead)));
   }, [!page, ahead, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
@@ -1110,18 +1115,22 @@ export function Conversation({
         setDraftDefaultAnchor(undefined);
       }
       setStorageIssue(false);
+      refused.current = false;
       return true;
     } catch {
       setStorageIssue(true);
+      refused.current = true;
       return false;
     }
   }
   /** The owner changes what the field shows. */
   function type(text: string) {
-    if (leaves) return next.set(text);
+    if (apart) return next.set(text);
     wrote.current.add(about?.canonical);
     write(typed(latest.current, text));
   }
+  /** From a button that leaves once it is pressed: the next letter is for the message. */
+  const toMessage = () => (wake ? wake() : onToField(composerInput.current));
   /** The files being read, by what they are for. */
   const reads = useRef(new Set<{ about?: string }>());
   /** What is in the field leaves with its files, even with those that are still being read. */
@@ -1136,7 +1145,7 @@ export function Conversation({
   function newest(message?: StoredPendingMessage) {
     try {
       const [own, about] = [':draft', ':about:draft'].map((name) => localStorage.getItem(prefix + id.current + name));
-      const writing = storageIssue || (own === null && about === null) ? latest.current : restored(own, about, message);
+      const writing = refused.current || (own === null && about === null) ? latest.current : restored(own, about, message);
       return { writing, apart: about !== null };
     } catch {
       return { writing: latest.current, apart: false };
@@ -1227,14 +1236,17 @@ export function Conversation({
       }
       // A late rejection can clear the receipt after this view has reopened.
       if (pending === null) {
+        /** Another window found the receipt of what this one sent. */
+        if (uncertain && leaving && data.turns.some(({ operation }) => operation === leaving.operation)) arrived(leaving);
         /** Another window sent the text that both had, and its receipt is gone: this one would send it again. */
-        if (page && !storageIssue) {
+        else if (page && !storageIssue) {
           const kept = restored(localStorage.getItem(key + ':draft'), localStorage.getItem(key + ':about:draft'));
           const files = [...held.current, ...reads.current];
           const next = remaining(latest.current, kept, data.turns.map(({ message }) => message), (about) =>
             wrote.current.has(about) || (!!about && files.some((file) => file.about === about)));
           if (next.own !== latest.current.own || next.proposals.length < latest.current.proposals.length) write(next);
         }
+        leave(undefined);
         setUncertain(false);
         setMissingPending(undefined);
         setConflictingPending(undefined);
@@ -1313,8 +1325,10 @@ export function Conversation({
       return;
     }
     // Drop only the tracking record. The draft, files and history are independent.
+    toMessage();
     pendingAttachmentIds.current = undefined;
     setConflictingPending(undefined);
+    leave(undefined);
     setUncertain(false);
     setError('');
     setFeedback('');
@@ -1662,6 +1676,8 @@ export function Conversation({
   }
 
   async function send() {
+    /** What is typed ahead waits, a command too. */
+    if (busy || uncertain) return;
     if (clearKey && !about && draft.trim() === '/clear' && files.length === 0) {
       clearView();
       leaveField();
@@ -1671,7 +1687,6 @@ export function Conversation({
     if (
       !page ||
       disabled ||
-      uncertain ||
       !sendable ||
       !messageAvailable ||
       !identity ||
@@ -1763,10 +1778,11 @@ export function Conversation({
       return;
     }
     if (about) write(sending(latest.current, pendingRecord, newest(pendingRecord).writing));
-    pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
+    const ids = pendingFiles.map((item) => item.id);
+    pendingAttachmentIds.current = { operation: op, ids };
     sent.current.add(op);
     place.leaves();
-    leave({ operation: op, message: body, sent: Date.now() });
+    leave({ ...pendingRecord, files: ids, sent: Date.now() });
     sequence.current++;
     setBusy(true);
     try {
@@ -1779,9 +1795,9 @@ export function Conversation({
       onSent?.();
       reload((n) => n + 1);
     } catch (reason) {
-      if (alive.current) leave(undefined);
       const kept = unsent(reason);
       if (kept || reason === 'rejected' || reason === 'refused') {
+        if (alive.current) leave(undefined);
         if (localStorage.getItem(key + ':pending') === pendingJson)
           localStore.removeItem(key + ':pending');
         pendingAttachmentIds.current = undefined;
@@ -1951,8 +1967,7 @@ export function Conversation({
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
-  /** What is typed ahead goes without the files of what leaves. */
-  const extra = surplus(topics.at(-1), written, leaves ? '' : room);
+  const extra = surplus(topics.at(-1), written, room);
   const sendable = (!!words.trim() || files.length > 0) && !extra;
   const halted =
     stopped ||
@@ -2099,7 +2114,7 @@ export function Conversation({
           ...lived(true),
           leaving && !before.length && !page?.turns.some(({ operation }) => operation === leaving.operation) && (
             <article key={leaving.operation} data-part="message" className="appear">
-              <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves />
+              <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves={uncertain ? 'À vérifier' : 'Envoi…'} />
             </article>
           ),
           error && (
@@ -2160,12 +2175,15 @@ export function Conversation({
             <Button
               variant="outline"
               during="Vérification…"
-              onClick={() => {
+              onClick={async ({ currentTarget }) => {
                 setHoldRecovery(false);
                 setFeedback('');
                 settle();
                 reload((v) => v + 1);
-                return asked.wait();
+                await asked.wait();
+                /** Settled, it leaves with the focus. A Mac gives none to a button that is clicked. */
+                const settled = localStorage.getItem(prefix + page.id + ':pending') === null;
+                if (settled && [currentTarget, document.body].includes(document.activeElement as HTMLElement)) toMessage();
               }}
             >
               Vérifier l’envoi
@@ -2177,8 +2195,10 @@ export function Conversation({
                 const key = prefix + page.id + ':pending';
                 if (!missingPending || localStorage.getItem(key) !== missingPending) return;
                 localStore.removeItem(key);
+                toMessage();
                 setMissingPending(undefined);
                 setHoldRecovery(false);
+                leave(undefined);
                 setUncertain(false);
               }}
             >
@@ -2235,7 +2255,7 @@ export function Conversation({
               <button
                 ref={atRest}
                 type="button"
-                aria-label={'Message à Fleet' + (draft && ' : ' + draft)}
+                aria-label={'Message à Fleet' + (written && ' : ' + written)}
                 className="absolute inset-0 -z-1 cursor-text rounded-md"
                 onClick={wake}
               />
@@ -2321,7 +2341,7 @@ export function Conversation({
                     : messageAvailable ? 'Écrire au Chief…' : 'Préparer un brouillon…'
               }
               rows={1}
-              readOnly={(busy && !leaves) || uncertain}
+              readOnly={(busy || uncertain) && !leaves}
               value={written}
               onChange={(e) => type(e.target.value)}
               onPaste={onPaste}

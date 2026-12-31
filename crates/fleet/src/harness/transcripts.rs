@@ -139,6 +139,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
     }
 }
 
+mod resume;
 mod turn_line;
 mod usage;
 pub use usage::{Budget, FILE_BYTES, REQUEST_BYTES, UsageEntry, UsageRead, read_usage};

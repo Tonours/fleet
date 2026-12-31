@@ -135,25 +135,28 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [missed, miss] = useState(false);
   const [loading, setLoading] = useState(false);
   const [writing, change] = useState(() => waiting(key));
-  const [sendingText, setSendingText] = useState('');
   const about = writing.proposals.at(-1);
   const text = inField(writing);
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
+  /** What was sent stays in the discussion until its receipt, and the field goes on with what comes next. */
+  const [sendingText, setSendingText] = useState(() => (pending && letterOf(writing)) || '');
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
   const next = draftAt<string>(key + ':next:draft');
   const ahead = next.use() ?? '';
-  const leaves = call === 'send';
+  const leaves = !!pending && !!sendingText;
   const extra = leaves ? surplus(undefined, ahead) : surplus(about, text);
-  const ready = !!toSend(writing).trim() && !extra;
+  const ready = leaves || (!!toSend(writing).trim() && !surplus(about, text));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
   if (shown !== seen) {
     see(shown);
-    /** Another window of this device can have written there since. */
+    /** Another window of this device can have written there since, or sent. */
     if (shown && target && !busy) {
-      change(waiting(key));
-      remember(pendingOperation(receipt));
+      const kept = waiting(key), sent = pendingOperation(receipt);
+      change(kept);
+      remember(sent);
+      if (sent !== pending) setSendingText((sent && letterOf(kept)) || '');
     }
   }
   const mission = target && board.desktop.missions.find((m) =>
@@ -257,6 +260,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   function forget(operation: string) {
     if (pendingOperation(receipt) === operation) localStore.removeItem(receipt);
     remember(null);
+    setSendingText('');
     markMissing(false);
   }
 
@@ -277,9 +281,10 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     if (!ahead || busy || pending) return;
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
-    write(typed(writing, goingOn(text, ahead)));
+    const kept = waiting(key);
+    write(typed(kept, goingOn(inField(kept), ahead)));
   }, [ahead, busy, pending]);
-  /** A message to verify keeps the field: sent again, it is the same. What is typed ahead goes under the reference. */
+  /** A message to verify is sent again as it was: a reference waits for its receipt. What is typed ahead goes under it. */
   useLayoutEffect(() => {
     if (!reference || !target || pending || ahead) return;
     write(propose(waiting(key), reference, []));
@@ -302,13 +307,14 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       (check ? !pending : locked || !ready || (!!pending && !missing))
     )
       return;
-    const body = check ? undefined : letterOf(writing);
+    /** Sent again, it is the message that the discussion shows, whatever was written since. */
+    const body = check ? undefined : leaves ? sendingText : letterOf(writing);
     if (body === null) return;
     const operation = pending ?? operationId();
     if (!check) {
       try {
         const kept = readWriting(key);
-        if (letterOf(kept) !== body || pendingOperation(receipt) !== pending) {
+        if ((!leaves && letterOf(kept) !== body) || pendingOperation(receipt) !== pending) {
           warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
           return;
         }
@@ -355,7 +361,6 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       } else if (check) warn('Confirmation indisponible.');
     } finally {
       sending.current = false;
-      setSendingText('');
       wait(undefined);
     }
   }
@@ -378,7 +383,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       : []),
   ]);
   if (leaves)
-    entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: 'Envoi…' });
+    entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: call === 'send' ? 'Envoi…' : 'À vérifier' });
   const kinds = { task: 'brief', terminal: 'step', agent: 'said', outgoing: 'peer', incoming: 'peer' } as const;
   for (const { id, at, source, peer, text } of extended ? stream : []) {
     const other = peer || 'Autre agent';
@@ -487,10 +492,11 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
 
 /**
  * What stops the owner first, for the line over the field of an agent. `focus` holds the focus: the line that has
- * these buttons can go.
+ * these buttons can go. Nothing leaves while the whole discussion is `stopped`.
  */
-export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
+export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): ReactNode {
   const { text, ready, kept, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
+  const unkept = unsaved ? ['Brouillon en mémoire uniquement.'] : [];
   const way = (label: string, act: () => unknown, off = false) => (
     <Button variant="link" className="border-0 p-0 text-foreground phone:min-h-11" disabled={off} onClick={firstClick(() => {
       focus();
@@ -499,6 +505,7 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
       {label}
     </Button>
   );
+  if (stopped) return <Stopped cause={[stopped, ...unkept].join(' ')} kept={!!kept && !unsaved} />;
   if (pending && call !== 'send') {
     const why = !missing ? '' : !text ? 'Le brouillon a été effacé.'
       : closed ? 'Le destinataire est indisponible.' : '';
@@ -506,6 +513,7 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
       <Stopped cause={[
         error || (missing ? 'Aucun reçu pour le moment.' : 'Envoi à vérifier.'),
         ...(why ? [why, 'Un envoi en cours peut encore arriver.'] : []),
+        ...unkept,
       ].join(' ')}>
         <div className="flex flex-wrap gap-x-4">
           {way('Vérifier le reçu', () => send(true), !!call)}
@@ -522,7 +530,7 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
     );
   }
   if (error) return <Stopped cause={error} />;
-  if (unsaved) return <Stopped cause="Brouillon en mémoire uniquement." />;
+  if (unsaved) return <Stopped cause={unkept[0]} />;
   if (readFailed) {
     return (
       <Stopped cause="Lecture du fil privé impossible." kept={!!kept}>
@@ -535,10 +543,12 @@ export function halts(dialogue: Dialogue, focus: () => void): ReactNode {
 }
 
 /** The live field of an agent, and what stops the owner above it. */
-export function AgentField({ dialogue, name, field, line, write }: {
+export function AgentField({ dialogue, name, field, stopped, line, write }: {
   dialogue: Dialogue;
   name: string;
   field: RefObject<HTMLTextAreaElement | null>;
+  /** Why nothing leaves for now. One goes on writing. */
+  stopped?: string;
   /** Said after what stops the owner. */
   line?: ReactNode;
   /** The owner writes here from now on. */
@@ -552,7 +562,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
   return (
     <>
       <FootLine>
-        {halts(dialogue, () => onToField(field.current))}
+        {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
       <div className="composer-box relative flex flex-wrap items-end gap-2">
@@ -584,7 +594,7 @@ export function AgentField({ dialogue, name, field, line, write }: {
             if (submitsMessage(e.nativeEvent) && (!pending || leaves) && !unsaved) {
               e.preventDefault();
               /** Held on the title of its page, the key leads here and goes on. */
-              if (!e.repeat) void send(false);
+              if (!e.repeat && !pending) void send(false);
             }
           }}
           onChange={(e) => edit(e.target.value)}

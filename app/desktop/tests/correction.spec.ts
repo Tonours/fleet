@@ -443,7 +443,7 @@ test('A message that was refused waits under the next one', { tag: '@flow' }, as
   await holds(field(page), '');
 });
 
-test('A message to verify keeps the field, sent again it is the same, and the next one waits for it', { tag: '@flow' }, async ({ page }) => {
+test('A message to verify stays where it was sent, sent again it is the same, and the next one waits for it', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await writes(page, 'Nora', 'Où en es-tu ?');
   await takesBack(page, 'Je garde les filtres');
@@ -451,13 +451,18 @@ test('A message to verify keeps the field, sent again it is the same, and the ne
   const again = says(rig, 'timeout');
   await sends(page);
   await stops(page, 'Envoi à vérifier. Vérifier le reçu');
-  await expect(cross(line(page))).toBeDisabled();
+  const waits = async () => {
+    await expect(talk(page).getByRole('article').last()).toContainText('Finalement, non.');
+    await expect(talk(page).getByRole('article').last().getByRole('status')).toHaveText('À vérifier');
+    await expect(line(page)).toHaveCount(0);
+    await expect(field(page)).toHaveValue('');
+  };
+  await waits();
   again();
 
   await leaves(page);
   await takesBack(page, 'Je trie par date');
-  await expect(field(page)).toHaveValue('Finalement, non.');
-  await expect(line(page)).toHaveText('À propos de ' + address);
+  await waits();
   await stop(page).getByRole('button', { name: 'Vérifier le reçu' }).click();
   await stop(page).getByRole('button', { name: 'Réessayer le même envoi' }).click();
   await expect(line(page)).toHaveText('À propos de ' + order);
@@ -694,8 +699,15 @@ test('What stops an agent says that a draft waits under a text that the owner em
   host = {};
   await connected(rig, false);
   await stops(page, 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
-  await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Où en es-tu ?' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(field(page), 'the field stays as the owner left it').toHaveValue('');
   await connected(rig, true);
+  const nora = rig.subjects.findIndex(({ id }) => id === 't2');
+  const [gone] = rig.subjects.splice(nora, 1);
+  await poll(page);
+  await expect(stop(page)).toContainText('Cette activité a changé ou ne figure plus dans le dernier relevé.');
+  await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Où en es-tu ?' })).toHaveAttribute('aria-disabled', 'true');
+  rig.subjects.splice(nora, 0, gone);
+  await poll(page);
   await expect(field(page), 'the field comes back as the owner left it').toHaveValue('');
   await page.getByRole('button', { name: 'Message à Fleet' }).click();
   await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
@@ -780,15 +792,12 @@ async function meets(page: Page, rig: Day, end: string) {
     return q.message || q.operation ? settled.then(() => handle(q)) : handle(q);
   }) as typeof handle;
   await sends(page);
-  if (end === 'has its receipt') await expect(chief(page)).not.toBeEditable();
-  else await expect(chief(page)).toHaveValue('');
+  await expect(chief(page)).toHaveValue('');
   await opens(page, 'Filtres de recherche');
   await goesOn(page).click();
   await expect(chief(page)).toBeFocused();
-  if (end !== 'has its receipt') {
-    await expect(page.locator('[data-part=message]').last(), 'its words show in the thread').toContainText('Finalement, oui.Envoi…');
-  }
-  await expect(chief(page), 'its receipt holds its own words and no other').toHaveValue(end === 'has its receipt' ? 'Finalement, oui.' : '');
+  await expect(page.locator('[data-part=message]').last(), 'its words show in the thread').toContainText('Finalement, oui.');
+  await expect(chief(page), 'its receipt holds its own words and no other').toHaveValue('');
   await expect(goesOn(page), 'the text stays where it is until the field for the Chief has it').toBeVisible();
   return settle;
 }
@@ -902,20 +911,23 @@ test('Once the conversation is turned off, the third column takes no decision ba
   await expect(page.getByRole('button', { name: 'Revenir dessus' })).toHaveCount(0);
 });
 
-test('While nothing can leave, the draft waits at rest and comes alive with the connection', { tag: '@flow' }, async ({ page }) => {
+test('While nothing can leave, the owner goes on with what the app started, and it waits for the connection', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const rig = await start(page, items.slice(0, 2));
   await expect(back(list(page), 'Je garde les filtres')).toBeVisible();
   await connected(rig, false);
   await back(list(page), 'Je garde les filtres').click();
   await expect(name(page)).toHaveText('Nora');
-  await expect(name(page)).toBeFocused();
-  await expect(field(page)).toHaveCount(0);
-  await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Finalement,' })).toHaveAttribute('aria-disabled', 'true');
+  await holds(field(page), 'Finalement, ');
+  await page.keyboard.type('non.');
+  await page.keyboard.press('Enter');
   await connected(rig, true);
-  await expect(field(page)).toHaveValue('Finalement, ');
+  await expect(field(page)).toHaveValue('Finalement, non.');
   await expect(line(page)).toHaveText('À propos de ' + address);
   expect(left(rig)).toEqual([]);
+  await field(page).focus();
+  await sends(page);
+  await expect.poll(() => left(rig)).toEqual([['t2', addressed + 'Finalement, non.']]);
 });
 
 test('The agent that asks now is written to beside its question, which stays', { tag: '@flow' }, async ({ page }) => {

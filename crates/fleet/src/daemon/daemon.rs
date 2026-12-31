@@ -3739,6 +3739,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                         }
                     }
                     _ = flush.tick() => {
+                        crate::harness::transcripts::discussion::close_idle();
                         if let Err(error) = storage.flush_health() {
                             log(&format!(
                                 "health: {error}; pending observations retained for retry"

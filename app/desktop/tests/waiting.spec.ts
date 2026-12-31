@@ -965,12 +965,11 @@ test('A message that arrives after its proposal was put away leaves the same wor
     board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
   }, true, true);
   await openCheck(page);
-  // Nothing tells that it arrived before the proposal is put away.
   const { handle } = rig.chat;
-  let silent = true;
+  let arrives = () => {};
   rig.chat.handle = (q) => {
-    const reply = handle(q);
-    return silent && (q.message || q.operation) ? 'timeout' : reply;
+    if (q.message) arrives = () => void handle(q);
+    return q.message || q.operation ? 'timeout' : handle(q);
   };
   await composer(page).fill('Laisse tomber.');
   await request(page).getByRole('button', { name: 'M’en parler' }).click();
@@ -983,10 +982,11 @@ test('A message that arrives after its proposal was put away leaves the same wor
     localStorage.removeItem(key);
     return [key, sent];
   });
-  silent = false;
+  rig.chat.handle = handle;
   await poll(page);
   await about(page).getByRole('button').click();
   await expect(about(page)).toHaveCount(0);
+  arrives();
   await page.evaluate(([key, sent]) => localStorage.setItem(key, sent), kept);
   await poll(page);
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), kept[0])).toBe(null);
@@ -1123,6 +1123,57 @@ for (const when of ['once it arrived', 'while it is on its way'])
     if (when === 'once it arrived') await readFiles(page);
     await expect(file).toHaveText(/tard\.txt/);
   });
+
+test('A subject brought while a message is to verify has the field with its own words, and keeps them once it is settled, even on a full device', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, (board) => {
+    board.needsYou.questions = { items: [], more: 0 };
+    board.needsYou.unknown = { items: [{ agent: 'slack', summary: 'Envoi Slack incertain' }], more: 0 };
+  }, true, true);
+  const { handle } = rig.chat;
+  rig.chat.handle = ((q) => (q.message ? handle(q) && 'timeout' : q.operation ? 'timeout' : handle(q))) as typeof handle;
+  await composer(page).fill('Bonjour');
+  await composer(page).press('Enter');
+  await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+  await openCheck(page);
+  await request(page).getByRole('button', { name: 'M’en parler' }).click();
+  await expect(about(page)).toHaveText('À propos de Slack');
+  await expect(composer(page)).toHaveValue('Vérifie si cette action est allée au bout, et dis-moi quoi faire.');
+  await expect(composer(page)).toBeFocused();
+  let answer = () => {};
+  const answered = new Promise<void>((done) => (answer = done));
+  let asked = false;
+  rig.chat.handle = ((q) => (q.operation && (asked = true) ? answered.then(() => handle(q)) : handle(q))) as typeof handle;
+  await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
+  await expect.poll(() => asked).toBe(true);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+  });
+  await composer(page).focus();
+  await page.keyboard.type(' Merci.');
+  answer();
+  await expect(page.getByText(/^Envoi à vérifier/)).toHaveCount(0);
+  await expect(about(page)).toHaveText('À propos de Slack');
+  await expect(composer(page)).toHaveValue('Vérifie si cette action est allée au bout, et dis-moi quoi faire. Merci.');
+});
+
+test('What is typed after « /clear » and its file waits for them, and takes neither away', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => (q.message ? 'timeout' : handle(q));
+  await addFile(page, 'mars.txt');
+  await composer(page).fill('/clear');
+  await composer(page).press('Enter');
+  await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+  await page.keyboard.type('Suite');
+  await page.keyboard.press('Enter');
+  await expect(composer(page)).toHaveValue('Suite');
+  await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
+  await page.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await expect(composer(page)).toHaveValue('/clear\n\nSuite');
+  await expect(page.locator('[data-part=attachment-chip]')).toHaveText(/mars\.txt/);
+});
 
 test('A file read while its message goes to the queue stays in the field, to send', { tag: '@flow' }, async ({ page }) => {
   await holdFiles(page);

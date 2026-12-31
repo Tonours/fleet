@@ -1,9 +1,10 @@
-//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4 p7`.
+//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4 p7 p8`.
 //! docs/performance.md holds the method and the frozen reference.
 
 mod board;
 #[path = "../../tests/common/mod.rs"]
 mod common;
+mod dialogue;
 mod doubles;
 mod gh_reads;
 mod hc;
@@ -21,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const TRIALS: usize = 30;
-const TIMINGS: [&str; 5] = ["p1", "p2", "p3", "p4", "p7"];
+const TIMINGS: [&str; 6] = ["p1", "p2", "p3", "p4", "p7", "p8"];
 const INSIDE: &str = "FLEET_BENCH_ROOT";
 /// The process that started this one and must outlive it.
 const PARENT: &str = "FLEET_BENCH_PARENT";
@@ -64,6 +65,9 @@ fn main() {
     }
     if wanted("p4") {
         board::measure(&bench);
+    }
+    if wanted("p8") {
+        dialogue::measure(&bench);
     }
 }
 

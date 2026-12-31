@@ -185,8 +185,11 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
             let name = name.as_str().expect("job name");
             let condition = match name {
                 "linux" | "macos" => Some("${{ always() }}"),
+                "macos-build" => Some("${{ needs.scope.outputs.daemon != 'false' }}"),
                 // The Macs give the verdict whatever happened to macos-build.
-                "macos-tests" => Some("${{ !cancelled() }}"),
+                "macos-tests" => {
+                    Some("${{ !cancelled() && needs.scope.outputs.daemon != 'false' }}")
+                }
                 _ => None,
             };
             assert_eq!(job["if"].as_str(), condition, "{name} runs for every event");
@@ -202,6 +205,7 @@ fn runs_every_job_on_a_hosted_runner_for_every_event() {
             ("linux-tests", "ubuntu-latest"),
             ("linux", "ubuntu-latest"),
             ("macos-lint", "ubuntu-latest"),
+            ("scope", "ubuntu-latest"),
             ("macos-build", "ubuntu-24.04-arm"),
             ("macos-tests", "macos-15"),
             ("macos", "ubuntu-latest"),
@@ -448,7 +452,10 @@ fn runs_the_full_suite_on_macs_whether_or_not_linux_could_compile_it() {
     for key in ["continue-on-error", "env", "defaults"] {
         assert!(jobs["macos-tests"][key].is_null(), "{key} on macos-tests");
     }
-    assert_eq!(jobs["macos-tests"]["needs"].as_str(), Some("macos-build"));
+    assert_eq!(
+        jobs["macos-tests"]["needs"],
+        serde_yaml_ng::to_value(["scope", "macos-build"]).expect("needs")
+    );
     let steps = steps(&workflow, "macos-tests");
     sets_up_node_first(&steps);
     let given = Some("needs.macos-build.outputs.suite");
@@ -559,10 +566,13 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
     for system in ["linux", "macos"] {
         let verdict = &workflow["jobs"][system];
         assert!(verdict["continue-on-error"].is_null());
+        let mut needs = vec![format!("{system}-lint"), format!("{system}-tests")];
+        if system == "macos" {
+            needs.insert(0, "scope".to_string());
+        }
         assert_eq!(
             verdict["needs"],
-            serde_yaml_ng::to_value([format!("{system}-lint"), format!("{system}-tests")])
-                .expect("needs")
+            serde_yaml_ng::to_value(needs).expect("needs")
         );
         let steps = steps(&workflow, system);
         assert_eq!(steps.len(), 1);
@@ -570,15 +580,19 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
             assert!(steps[0][key].is_null(), "{key} on the verdict");
         }
         let command = steps[0]["run"].as_str().expect("verdict command");
-        let passes = |lint: &str, tests: &str, signed: &str| {
+        let given = |scope: [&str; 2], lint: &str, tests: &str, signed: &str| {
             let signatures = format!("join(needs.{system}-tests.outputs.*, ' ')");
             let values = [
+                ("needs.scope.result", scope[0]),
+                ("needs.scope.outputs.daemon", scope[1]),
                 (&*format!("needs.{system}-lint.result"), lint),
                 (&*format!("needs.{system}-tests.result"), tests),
                 (&*signatures, signed),
             ];
             passes(command, &values)
         };
+        let passes =
+            |lint: &str, tests: &str, signed: &str| given(["success", "true"], lint, tests, signed);
         let shards = shards(&workflow, &format!("{system}-tests"));
         let all = vec!["passed"; shards.len()].join(" ");
         assert!(passes("success", "success", &all));
@@ -599,6 +613,24 @@ fn gives_one_verdict_per_system_from_its_lint_and_every_shard() {
             assert!(!passes(result, "success", &all), "lint {result}");
             assert!(!passes("success", result, &all), "tests {result}");
         }
+        if system == "linux" {
+            continue;
+        }
+        // A change that leaves the daemon alone has no shard.
+        let spared = ["success", "false"];
+        assert!(given(spared, "success", "skipped", ""));
+        for result in ["failure", "cancelled", "skipped"] {
+            assert!(!given(spared, result, "skipped", ""), "lint {result}");
+            assert!(!given([result, "true"], "success", "success", &all));
+            assert!(!given([result, "false"], "success", "skipped", ""));
+            assert!(!given([result, ""], "success", "skipped", ""));
+        }
+        for result in ["failure", "cancelled"] {
+            assert!(!given(spared, "success", result, ""), "tests {result}");
+        }
+        for daemon in ["true", ""] {
+            assert!(!given(["success", daemon], "success", "skipped", ""));
+        }
     }
 }
 
@@ -616,7 +648,7 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
     let jobs = ["interface", "native"];
     assert_eq!(
         verdict["needs"],
-        serde_yaml_ng::to_value(["interface", "native", "android"]).expect("needs")
+        serde_yaml_ng::to_value(["scope", "interface", "native", "android"]).expect("needs")
     );
     let step = steps(&desktop, "desktop");
     assert_eq!(step.len(), 1);
@@ -624,31 +656,47 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
         assert!(step[0][key].is_null(), "{key} on the verdict");
     }
     let command = step[0]["run"].as_str().expect("verdict command");
-    let results = ["success", "failure", "cancelled", "skipped"];
-    // GitHub gives an empty string for a system that signed nothing.
-    let signed = ["passed passed", "passed ", " passed", " "];
-    let mut green = Vec::new();
-    for case in 0..1024 {
-        let at = |place: usize| case / 4_usize.pow(u32::try_from(place).expect("place")) % 4;
+    let given = |results: [&str; 4], [daemon, window]: [&str; 2], signed: [&str; 4]| {
         let values = [
-            ("needs.interface.result", results[at(0)]),
-            ("needs.native.result", results[at(1)]),
-            ("join(needs.interface.outputs.*, ' ')", signed[at(2)]),
-            ("join(needs.native.outputs.*, ' ')", signed[at(3)]),
-            ("needs.android.result", results[at(4)]),
+            ("needs.scope.result", results[0]),
+            ("needs.interface.result", results[1]),
+            ("needs.native.result", results[2]),
+            ("needs.android.result", results[3]),
+            ("needs.scope.outputs.daemon", daemon),
+            ("needs.scope.outputs.window", window),
+            ("needs.interface.outputs.Linux", signed[0]),
+            ("needs.interface.outputs.macOS", signed[1]),
+            ("needs.native.outputs.Linux", signed[2]),
+            ("needs.native.outputs.macOS", signed[3]),
         ];
-        if passes(command, &values) {
-            green.push(values);
-        }
+        passes(command, &values)
+    };
+    for case in 0..256 {
+        let result = |place: u32| {
+            ["success", "failure", "cancelled", "skipped"][case / 4_usize.pow(place) % 4]
+        };
+        let results = [0, 1, 2, 3].map(result);
+        let green = results == ["success"; 4];
+        assert_eq!(
+            given(results, ["true"; 2], ["passed"; 4]),
+            green,
+            "{results:?}"
+        );
     }
-    let all = [
-        ("needs.interface.result", "success"),
-        ("needs.native.result", "success"),
-        ("join(needs.interface.outputs.*, ' ')", "passed passed"),
-        ("join(needs.native.outputs.*, ' ')", "passed passed"),
-        ("needs.android.result", "success"),
-    ];
-    assert_eq!(green, [all]);
+    // GitHub gives an empty string for a system that signed nothing. The Macs do not sign for what a change leaves alone.
+    for case in 0..144 {
+        let answer = |place: u32| ["true", "", "false"][case / 16 / 3_usize.pow(place) % 3];
+        let scope @ [_, window] = [0, 1].map(answer);
+        let signed = [0, 1, 2, 3].map(|place| ["passed", ""][case >> place & 1]);
+        let [linux, mac, native_linux, native_mac] = signed.map(|name| name == "passed");
+        let interface = linux && (mac || window == "false");
+        let native = native_linux && (native_mac || scope == ["false"; 2]);
+        assert_eq!(
+            given(["success"; 4], scope, signed),
+            interface && native,
+            "scope {scope:?}, signed {signed:?}"
+        );
+    }
 
     for name in jobs {
         let job = &desktop["jobs"][name];
@@ -666,6 +714,10 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
             run.contains("npm run test:built")
         });
         let half = half.expect("a half of the tests");
+        assert!(
+            half["continue-on-error"].is_null(),
+            "a failed half of {name}"
+        );
         if half["background"].as_bool() == Some(true) {
             assert!(before.iter().any(|step| step["wait"] == half["id"]));
         }
@@ -696,6 +748,91 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
             .map(|(name, _)| *name)
             .collect();
         assert_eq!(systems, ["Linux", "macOS"]);
+    }
+}
+
+#[test]
+fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
+    use serde_json::json;
+    let [ci, desktop] = ["ci.yml", "desktop.yml"].map(workflow_file);
+    for (workflow, outputs) in [(&ci, &["daemon"][..]), (&desktop, &["daemon", "window"])] {
+        let job = &workflow["jobs"]["scope"];
+        for key in ["if", "needs", "continue-on-error", "env", "defaults"] {
+            assert!(job[key].is_null(), "{key} on the scope");
+        }
+        let given = pairs(&job["outputs"]);
+        assert!(given.iter().map(|(name, _)| name).eq(outputs));
+        for (name, value) in given {
+            assert_eq!(value, format!("${{{{ steps.scope.outputs.{name} }}}}"));
+        }
+        let steps = steps(workflow, "scope");
+        let [checkout, scope] = steps.as_slice() else {
+            panic!("checkout, then the script: {steps:?}");
+        };
+        assert_eq!(action(checkout), "actions/checkout");
+        assert_eq!(checkout["with"]["fetch-depth"].as_u64(), Some(2));
+        assert_eq!(scope["id"].as_str(), Some("scope"));
+        assert_eq!(
+            commands(scope),
+            [r#"sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT""#]
+        );
+    }
+
+    let native = steps(&desktop, "native");
+    let half = native
+        .iter()
+        .find(|step| step["id"].as_str() == Some("other-half"))
+        .expect("the other half of the interface tests");
+    let systems = |job: &str| &desktop["jobs"][job]["strategy"]["matrix"]["os"];
+    // A job reads the answer of another one only when it needs it.
+    for (workflow, job) in [
+        (&ci, "macos-build"),
+        (&desktop, "interface"),
+        (&desktop, "native"),
+    ] {
+        let needs = workflow["jobs"][job]["needs"].as_str();
+        assert_eq!(needs, Some("scope"), "{job}");
+    }
+    // Without an answer, the Macs run it all.
+    let answers = ["true", "", "false"];
+    for (daemon, window) in answers
+        .iter()
+        .flat_map(|daemon| answers.map(|window| (*daemon, window)))
+    {
+        let evaluate = |expression: &Value, outputs: &serde_json::Value, system: &str| {
+            let given = json!({
+                "needs": { "scope": { "outputs": outputs } },
+                "runner": { "os": system },
+            });
+            evaluate_in(expression.as_str().expect("expression"), &given)
+        };
+        let [for_daemon, for_window] = [daemon != "false", window != "false"];
+        for job in ["macos-build", "macos-tests"] {
+            let runs = evaluate(
+                &ci["jobs"][job]["if"],
+                &json!({ "daemon": daemon }),
+                "Linux",
+            );
+            assert_eq!(runs, json!(for_daemon), "{job}, daemon {daemon:?}");
+        }
+        let scope = json!({ "daemon": daemon, "window": window });
+        for (job, mac) in [
+            ("interface", for_window),
+            ("native", for_daemon || for_window),
+        ] {
+            let expected = if mac {
+                json!(["ubuntu-24.04", "macos-15"])
+            } else {
+                json!(["ubuntu-24.04"])
+            };
+            assert_eq!(
+                evaluate(systems(job), &scope, "Linux"),
+                expected,
+                "{job} {scope}"
+            );
+        }
+        assert_eq!(evaluate(&half["if"], &scope, "Linux"), json!(true));
+        assert_eq!(evaluate(&half["if"], &scope, "macOS"), json!(for_window));
     }
 }
 

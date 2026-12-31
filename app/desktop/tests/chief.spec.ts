@@ -1038,7 +1038,7 @@ test(
     const original = rig.chat.handle;
     rig.chat.handle = (q) => {
       const reply = original(q);
-      if (q.message && reply && typeof reply === 'object' && 'turn' in reply && reply.turn) {
+      if ((q.message || q.operation) && reply && typeof reply === 'object' && 'turn' in reply && reply.turn) {
         return {
           ...reply,
           turn: {
@@ -1066,11 +1066,17 @@ test(
     await composer(page).press('Enter');
 
     await expect(page.getByText('Envoi à vérifier')).toBeVisible();
-    await expect(composer(page)).toHaveValue('Brouillon protégé en cas de reçu discordant');
-    await expect(about(page)).toBeVisible();
-    await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
     const key = `fleet:dialogue:local:${rig.state.epoch}:global`;
     expect(await page.evaluate((k) => localStorage.getItem(k + ':pending'), key)).toBeTruthy();
+    await expect(composer(page)).toHaveValue('');
+    await page.keyboard.type('Et la suite.');
+    await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
+    await page.getByRole('button', { name: 'Oublier le suivi local' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier le suivi' }).click();
+    await expect(composer(page)).toHaveValue('Brouillon protégé en cas de reçu discordant\n\nEt la suite.');
+    await expect(composer(page), 'the next letter is for the message').toBeFocused();
+    await expect(about(page)).toBeVisible();
+    await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
     expect(rig.chat.state.dispatches).toBe(1);
   },
 );

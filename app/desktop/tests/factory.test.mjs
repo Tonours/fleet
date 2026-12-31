@@ -36,7 +36,7 @@ test('every sentence of the daemon about an order has its French words', () => {
   // What stands in the place of each value.
   const filled = (text) =>
     text
-      .replace('merge {} on GitHub{look}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
+      .replace('merge {} on GitHub{look}{waivers}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
       .replace(/^(; .*?)(: )?$/, (_, tail, names) => `merge x on GitHub${tail}${names ? ': lint' : ''}`)
       .replace('woken {times}', 'woken 3 times')
       .replace('blocking {objections}', 'blocking objections')

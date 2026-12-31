@@ -1365,6 +1365,21 @@ test('What was read keeps its place when the focus comes as its column takes ano
   expect(Math.abs((await top()) - before), 'less than a line').toBeLessThan(24);
 });
 
+test('What was read keeps its place when a reply comes as the window takes another size', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await day(page, { ...morning(), asks: [], prepare: (chat) => seedMessages(chat, 40) });
+  const read = page.locator('[data-part=message]').filter({ hasText: 'Tour 26' });
+  await expect(read).toBeAttached();
+  await scrolls(page.getByRole('main'), 700);
+  await expect(read).toBeInViewport();
+  await page.locator('[data-part=message]').last().evaluate((el) => addEventListener('resize', () => el.append(' Encore une ligne.')));
+  for (const width of [900, 1512, 900]) {
+    await page.setViewportSize({ width, height: 944 });
+    await afterWorkspaceResize(page);
+    await expect(read, `${width} px`).toBeInViewport();
+  }
+});
+
 test('The session at rest is read once, then when it moved, and the one that is opened every 2 s', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1440 });
   const rig = await day(page, { ...morning(), asks: [] });

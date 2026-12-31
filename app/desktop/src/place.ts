@@ -166,15 +166,20 @@ export function createPlace() {
     tell(next);
   }
 
+  /** Told to stay where it is, Safari ends the scroll that a key has begun. */
+  function go(to: number) {
+    if (Math.abs(to - main.scrollTop) >= 1) main.scrollTop = to;
+  }
+
   function reach() {
     support.yields();
     const last = news();
-    if (follows === 'request') main.scrollTop = top(opening());
-    else if (pinned || follows === 'end') main.scrollTop = main.scrollHeight;
+    if (follows === 'request') go(top(opening()));
+    else if (pinned || follows === 'end') go(end());
     else if (last) {
       const view = clearing(main);
       const { top: first, bottom } = last.getBoundingClientRect();
-      main.scrollTop += Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom));
+      go(main.scrollTop + Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom)));
     }
   }
 

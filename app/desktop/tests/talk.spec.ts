@@ -812,6 +812,45 @@ for (const width of [900, 1280])
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
 
+for (const width of [900, 1280])
+  test(`a view that stays where it is, is not told to, ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    const rig = await open(page, clock(), true, true);
+    seedMessages(rig.chat, 14);
+    await rig.refresh();
+    await expect(page.locator('[data-part=message]')).toHaveCount(14);
+    /** Told so, Safari ends the scroll that a key has begun. */
+    const told = await page.getByRole('main').evaluate(async (el) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+      const told: number[] = [];
+      const last = [...el.querySelectorAll('[data-part=message]')].at(-1)!;
+      for (const place of [0, el.scrollHeight]) {
+        el.scrollTop = place;
+        last.append(document.createElement('p'));
+        await drawn();
+        let idle = 0;
+        Object.defineProperty(el, 'scrollTop', {
+          configurable: true,
+          get,
+          set(to: number) {
+            const from = get!.call(this);
+            set!.call(this, to);
+            if (Math.abs(get!.call(this) - from) < 1) idle++;
+          },
+        });
+        for (let i = 0; i < 5; i++) {
+          last.lastElementChild!.append(' et');
+          await drawn();
+        }
+        Reflect.deleteProperty(el, 'scrollTop');
+        told.push(idle);
+      }
+      return told;
+    });
+    expect(told, 'at the top, then at the end').toEqual([0, 0]);
+  });
+
 test('a reader back where the End key led stays there when more comes', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);
   seedMessages(rig.chat, 14);

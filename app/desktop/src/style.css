@@ -1792,7 +1792,7 @@
     time { font: inherit; color: inherit }
     h3 { font-size: 0.875rem; line-height: 1.375rem; font-weight: var(--font-weight-semibold); color: var(--foreground) }
     > article { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 0.1875rem; > * { max-width: 100% } }
-    > [data-part=mine] > div { padding: 0.5625rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--popover) }
+    > [data-part=mine] > div { padding: 0.5625rem 0.75rem; border: 1px solid var(--control-edge); box-shadow: var(--control-depth); border-radius: var(--radius-card); background: var(--popover) }
     > [data-part=version]:not(:first-child) { padding-top: 0.75rem; border-top: 1px solid var(--border) }
     > [data-part=happened] { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: 0 0.625rem; align-items: start; > :first-child { margin-top: 0.0625rem } }
   }

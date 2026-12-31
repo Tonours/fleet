@@ -1,0 +1,324 @@
+//! The records of thread starts sent to another machine.
+
+mod common;
+
+use common::database::open_storage;
+use common::temp_dir;
+use fleet::storage::db::{
+    DispatchRecord, DispatchState, NewDispatch, NewThread, Storage, ThreadFields, ThreadKind,
+    ThreadState,
+};
+use rusqlite::Connection;
+use std::path::Path;
+
+fn thread(id: &str, slug: &str) -> NewThread {
+    NewThread {
+        id: id.to_string(),
+        project: "p1".to_string(),
+        slug: slug.to_string(),
+        repo: None,
+        dir: format!("/d/{id}"),
+        task: "do it".to_string(),
+        created_by: "owner".to_string(),
+        kind: Some(ThreadKind::Discussion),
+        parent: None,
+        model: None,
+        effort: None,
+        harness: None,
+        profile: None,
+        done_when: None,
+    }
+}
+
+fn dispatch(id: &str, slug: &str) -> NewDispatch {
+    NewDispatch {
+        id: id.to_string(),
+        project: "p1".to_string(),
+        slug: slug.to_string(),
+        kind: ThreadKind::Discussion,
+        machine: "mini".to_string(),
+        ssh: "mini".to_string(),
+        fleet: "f1".to_string(),
+    }
+}
+
+fn open(path: &Path) -> Storage {
+    open_storage(path).unwrap()
+}
+
+fn only(storage: &Storage) -> DispatchRecord {
+    let mut open = storage.open_dispatches().unwrap();
+    assert_eq!(open.len(), 1);
+    open.remove(0)
+}
+
+fn raw(path: &Path, sql: &str) {
+    Connection::open(path).unwrap().execute_batch(sql).unwrap();
+}
+
+// it: gives a slug to a thread or to a dispatch, whichever comes first, in its project only
+#[test]
+fn gives_a_slug_to_a_thread_or_to_a_dispatch_whichever_comes_first_in_its_project_only() {
+    let dir = temp_dir();
+    let storage = open(&dir.path().join("fleet.sqlite"));
+    storage.record_thread(&thread("t1", "a")).unwrap();
+    let error = storage.record_dispatch(&dispatch("d1", "a")).unwrap_err();
+    assert!(error.message().contains("p1/a is already taken"), "{error}");
+
+    storage.record_dispatch(&dispatch("d2", "b")).unwrap();
+    let error = storage.record_dispatch(&dispatch("d3", "b")).unwrap_err();
+    let elsewhere = "p1/b is already a thread on another machine";
+    assert!(error.message().contains(elsewhere), "{error}");
+    let error = storage.record_thread(&thread("t2", "b")).unwrap_err();
+    assert!(
+        error
+            .message()
+            .contains("p1/b is already a thread on another machine"),
+        "{error}"
+    );
+    assert_eq!(storage.thread("t2").unwrap(), None);
+    assert_eq!(
+        storage.dispatch_on("p1", "b").unwrap().as_deref(),
+        Some("d2")
+    );
+    assert_eq!(storage.dispatch_on("p2", "b").unwrap(), None);
+    let elsewhere = NewThread {
+        project: "p2".to_string(),
+        ..thread("t3", "b")
+    };
+    storage.record_thread(&elsewhere).unwrap();
+}
+
+// it: follows a dispatch to its one thread, then frees the slug once it is closed
+#[test]
+fn follows_a_dispatch_to_its_one_thread_then_frees_the_slug_once_it_is_closed() {
+    let dir = temp_dir();
+    let storage = open(&dir.path().join("fleet.sqlite"));
+    let started = |thread: &str, state, error| {
+        storage
+            .dispatch_started("d1", thread, state, error)
+            .unwrap()
+    };
+    storage.record_dispatch(&dispatch("d1", "a")).unwrap();
+    let sent = only(&storage);
+    assert_eq!(sent.state, DispatchState::Sent);
+    assert_eq!((sent.thread, sent.read_at), (None, None));
+    assert!(
+        !storage.close_dispatch("d1").unwrap(),
+        "nothing started yet"
+    );
+
+    assert!(started("r1", ThreadState::Working, None));
+    assert!(!started("r2", ThreadState::Working, None), "another thread");
+    assert!(!storage.fail_dispatch("d1", "gone").unwrap());
+    assert!(
+        storage
+            .record_taken_over_thread(&thread("t1", "a"), "d1")
+            .is_err(),
+        "a started dispatch is not taken over"
+    );
+    assert!(started("r1", ThreadState::Failed, Some("no login")));
+    let read = only(&storage);
+    assert_eq!(read.state, DispatchState::Started);
+    assert_eq!(read.thread.as_deref(), Some("r1"));
+    assert_eq!(read.thread_state, Some(ThreadState::Failed));
+    assert_eq!(read.error.as_deref(), Some("no login"));
+    assert!(read.read_at.is_some());
+    assert!(storage.record_thread(&thread("t1", "a")).is_err());
+
+    assert!(storage.close_dispatch("d1").unwrap());
+    assert!(
+        !started("r1", ThreadState::Working, None),
+        "it stays closed"
+    );
+    assert_eq!(storage.open_dispatches().unwrap(), []);
+    storage.record_thread(&thread("t1", "a")).unwrap();
+}
+
+// it: hands the slug of an unconfirmed dispatch to the hub's thread in one step, once
+#[test]
+fn hands_the_slug_of_an_unconfirmed_dispatch_to_the_hubs_thread_in_one_step_once() {
+    let dir = temp_dir();
+    let storage = open(&dir.path().join("fleet.sqlite"));
+    storage.record_thread(&thread("t0", "other")).unwrap();
+    storage.record_thread(&thread("old", "a")).unwrap();
+    storage
+        .set_thread_state("old", ThreadState::Resolved, &ThreadFields::default())
+        .unwrap();
+    storage.record_dispatch(&dispatch("d1", "a")).unwrap();
+    storage.set_thread_kept("old", Some("review")).unwrap();
+    let error = storage
+        .record_taken_over_thread(&thread("t1", "a"), "d1")
+        .unwrap_err();
+    assert!(error.message().contains("already taken"), "{error}");
+    storage.set_thread_kept("old", None).unwrap();
+    assert!(
+        storage
+            .record_taken_over_thread(&thread("t0", "a"), "d1")
+            .is_err()
+    );
+    assert_eq!(
+        only(&storage).state,
+        DispatchState::Sent,
+        "no thread, so the dispatch still waits"
+    );
+    let code = NewThread {
+        kind: Some(ThreadKind::Thread),
+        ..thread("t2", "a")
+    };
+    let elsewhere = NewThread {
+        project: "p2".to_string(),
+        ..thread("t2", "a")
+    };
+    for other in [thread("t2", "b"), code, elsewhere] {
+        let error = storage.record_taken_over_thread(&other, "d1").unwrap_err();
+        assert!(error.message().contains("no longer waits"), "{error}");
+        assert_eq!(storage.thread("t2").unwrap(), None);
+        assert_eq!(only(&storage).state, DispatchState::Sent);
+    }
+    storage
+        .record_taken_over_thread(&thread("t1", "a"), "d1")
+        .unwrap();
+    assert_eq!(storage.open_dispatches().unwrap(), []);
+    assert!(!storage.fail_dispatch("d1", "late").unwrap());
+    assert!(
+        !storage
+            .dispatch_started("d1", "r1", ThreadState::Working, None)
+            .unwrap()
+    );
+    let error = storage
+        .record_taken_over_thread(&thread("t2", "a"), "d1")
+        .unwrap_err();
+    assert!(error.message().contains("no longer waits"), "{error}");
+    assert_eq!(storage.thread("t2").unwrap(), None);
+}
+
+// it: shows a dispatch that no machine started, and frees its slug
+#[test]
+fn shows_a_dispatch_that_no_machine_started_and_frees_its_slug() {
+    let dir = temp_dir();
+    let storage = open(&dir.path().join("fleet.sqlite"));
+    storage.record_dispatch(&dispatch("d1", "a")).unwrap();
+    assert!(storage.fail_dispatch("d1", "never started").unwrap());
+    let failed = storage.failed_dispatches("").unwrap();
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].state, DispatchState::Failed);
+    assert_eq!(failed[0].error.as_deref(), Some("never started"));
+    assert!(storage.failed_dispatches("9999").unwrap().is_empty());
+    storage.record_dispatch(&dispatch("d2", "a")).unwrap();
+    assert_eq!(storage.failed_dispatches("").unwrap(), [], "sent again");
+    storage.fail_dispatch("d2", "never started").unwrap();
+    assert_eq!(storage.failed_dispatches("").unwrap().len(), 1);
+    storage.record_thread(&thread("t1", "a")).unwrap();
+    assert_eq!(storage.failed_dispatches("").unwrap(), [], "started here");
+
+    storage
+        .set_thread_state("t1", ThreadState::Resolved, &ThreadFields::default())
+        .unwrap();
+    raw(
+        &dir.path().join("fleet.sqlite"),
+        "UPDATE threads SET created_at = '2999-01-01T00:00:00.000Z'",
+    );
+    storage.record_dispatch(&dispatch("d3", "a")).unwrap();
+    storage.fail_dispatch("d3", "never started").unwrap();
+    let failed = storage.failed_dispatches("").unwrap();
+    assert_eq!(failed.len(), 1, "the clock stepped back since the thread");
+}
+
+// it: keeps a freed review resolved while a thread on another machine has its name
+#[test]
+fn keeps_a_freed_review_resolved_while_a_thread_on_another_machine_has_its_name() {
+    let dir = temp_dir();
+    let path = dir.path().join("fleet.sqlite");
+    let storage = open(&path);
+    storage.record_thread(&thread("t1", "a")).unwrap();
+    raw(
+        &path,
+        "UPDATE threads SET state = 'resolved', resolution = 'owner', resolved_at = 'now', resolve_reason = 'retried' WHERE id = 't1'",
+    );
+    let state = || storage.thread("t1").unwrap().unwrap().state;
+    storage.record_dispatch(&dispatch("d1", "a")).unwrap();
+    storage
+        .postpone_slack_review_retry("t1", "2030-01-01T00:00:00.000Z")
+        .unwrap();
+    assert_eq!(state(), ThreadState::Resolved);
+    storage.fail_dispatch("d1", "never started").unwrap();
+    storage
+        .postpone_slack_review_retry("t1", "2030-01-01T00:00:00.000Z")
+        .unwrap();
+    assert_eq!(state(), ThreadState::Failed);
+}
+
+// it: starts one thread for a dispatch, none once settled, and writes both rows or neither
+#[test]
+fn starts_one_thread_for_a_dispatch_none_once_settled_and_writes_both_rows_or_neither() {
+    let dir = temp_dir();
+    let storage = open(&dir.path().join("fleet.sqlite"));
+    storage
+        .record_dispatched_thread(&thread("t1", "a"), "d1")
+        .unwrap();
+    let error = storage
+        .record_dispatched_thread(&thread("t2", "b"), "d1")
+        .unwrap_err();
+    assert!(error.message().contains("already settled"), "{error}");
+    assert_eq!(storage.thread("t2").unwrap(), None);
+
+    let error = storage
+        .record_dispatched_thread(&thread("t2", "a"), "d2")
+        .unwrap_err();
+    assert!(error.message().contains("p1/a is already taken"), "{error}");
+    assert_eq!(storage.thread("t2").unwrap(), None);
+
+    assert!(
+        storage
+            .record_dispatched_thread(&thread("t1", "d"), "d4")
+            .is_err()
+    );
+    let ids = ["d1", "d2", "d3", "d4"].map(String::from);
+    for _ in 0..2 {
+        let settled = storage.settle_dispatches(&ids).unwrap();
+        assert_eq!(settled.keys().collect::<Vec<_>>(), ["d1"]);
+        assert_eq!(settled["d1"].thread, "t1");
+    }
+    for id in ["d2", "d3", "d4"] {
+        assert_eq!(storage.dispatch_receipt(id).unwrap(), None);
+        let error = storage
+            .record_dispatched_thread(&thread("t3", "c"), id)
+            .unwrap_err();
+        assert!(error.message().contains("already settled"), "{error}");
+        assert_eq!(storage.thread("t3").unwrap(), None);
+    }
+}
+
+// it: holds the slug for the thread of the receipt, not for another one on that slug
+#[test]
+fn holds_the_slug_for_the_thread_of_the_receipt_not_for_another_one_on_that_slug() {
+    let dir = temp_dir();
+    let path = dir.path().join("fleet.sqlite");
+    let storage = open(&path);
+    let held = || {
+        let receipt = storage.dispatch_receipt("d1").unwrap();
+        receipt.unwrap().held()
+    };
+    storage
+        .record_dispatched_thread(&thread("t1", "a"), "d1")
+        .unwrap();
+    assert!(held());
+    raw(&path, "UPDATE threads SET state = 'failed' WHERE id = 't1'");
+    assert!(held());
+    raw(
+        &path,
+        "UPDATE threads SET state = 'resolved', resolution = 'owner', resolved_at = 'now', kept = 'dirty' WHERE id = 't1'",
+    );
+    assert!(held());
+    raw(&path, "UPDATE threads SET kept = NULL WHERE id = 't1'");
+    assert!(!held());
+    storage.record_thread(&thread("t2", "a")).unwrap();
+    assert!(!held());
+    raw(&path, "DELETE FROM threads WHERE id = 't1'");
+    assert!(!held());
+    let error = storage
+        .record_dispatched_thread(&thread("t3", "c"), "d1")
+        .unwrap_err();
+    assert!(error.message().contains("already settled"), "{error}");
+}

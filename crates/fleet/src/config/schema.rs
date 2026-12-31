@@ -417,6 +417,46 @@ pub struct Host {
     pub idle: Option<Vec<Vec<String>>>,
 }
 
+/// `fleet.toml` `[balancer]`: whether this daemon places thread starts on
+/// other machines, and which ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Balancer {
+    pub enabled: bool,
+    pub min_memory_gb: u64,
+    pub min_disk_gb: u64,
+    /// This machine's own capacity; `None` derives it from its CPUs.
+    pub threads: Option<u64>,
+    pub machines: Vec<Machine>,
+}
+
+impl Default for Balancer {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_memory_gb: BALANCER_MEMORY_GB,
+            min_disk_gb: BALANCER_DISK_GB,
+            threads: None,
+            machines: Vec::new(),
+        }
+    }
+}
+
+const BALANCER_MEMORY_GB: u64 = 3;
+const BALANCER_DISK_GB: u64 = 15;
+const BALANCER_MACHINES: usize = 8;
+
+/// One `[[balancer.machines]]`: a machine that runs its own Fleet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Machine {
+    pub name: String,
+    /// A host of `~/.ssh/config`.
+    pub ssh: String,
+    /// Its capacity; `None` derives it from its CPUs.
+    pub threads: Option<u64>,
+    /// Whether it takes threads with a repo; `None` derives it from its CPUs.
+    pub code: Option<bool>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     pub checks_failed: Option<bool>,
@@ -689,6 +729,7 @@ pub struct FleetConfig {
     pub slack: Option<SlackConfig>,
     pub firebase: Option<FirebaseConfig>,
     pub host: Host,
+    pub balancer: Balancer,
     pub superagent: SuperagentConfig,
     pub automations: Vec<AutomationSpec>,
     pub profiles: BTreeMap<String, HarnessProfile>,
@@ -797,7 +838,7 @@ pub fn valid_resource(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-fn queue_name(ctx: &mut Ctx, value: Option<&Value>) -> Option<String> {
+fn resource_name(ctx: &mut Ctx, value: Option<&Value>) -> Option<String> {
     let text = string(ctx, value)?;
     if valid_resource(text) {
         Some(text.to_string())
@@ -1582,7 +1623,7 @@ fn project_frontmatter(ctx: &mut Ctx, value: &Value) -> Option<ProjectFrontmatte
     let can_ask = string_list(ctx, map, "canAsk", name_item);
     let linear = optional(ctx, map, "linear", project_linear);
     let setup = optional(ctx, map, "setup", non_empty);
-    let queue = optional(ctx, map, "queue", queue_name);
+    let queue = optional(ctx, map, "queue", resource_name);
     let orders = optional(ctx, map, "orders", boolean);
     let worktree = match map.get("worktree") {
         Some(value) => ctx.at("worktree", |ctx| worktree_policy(ctx, Some(value)))?,
@@ -1911,6 +1952,7 @@ pub struct FleetToml {
     pub slack: Option<SlackConfig>,
     pub firebase: Option<FirebaseTable>,
     pub host: Host,
+    pub balancer: Balancer,
     pub superagent: SuperagentConfig,
     pub profiles: BTreeMap<String, HarnessProfile>,
     pub fallbacks: Fallbacks,
@@ -2065,6 +2107,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
     let slack = optional(ctx, map, "slack", slack_config);
     let firebase = optional(ctx, map, "firebase", firebase_table);
     let host = defaulted_object(ctx, map, "host", host, Host::default());
+    let balancer = defaulted_object(ctx, map, "balancer", balancer, Balancer::default());
     let profiles = match map.get("profiles") {
         None => Some((BTreeMap::new(), BTreeMap::new())),
         Some(value) => ctx.at("profiles", |ctx| profiles(ctx, Some(value), &|_| false)),
@@ -2178,6 +2221,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
             "slack",
             "firebase",
             "host",
+            "balancer",
             "superagent",
             "profiles",
             "modes",
@@ -2206,6 +2250,7 @@ fn fleet_toml(ctx: &mut Ctx, value: &Value) -> Option<FleetToml> {
         },
         firebase,
         host: host?,
+        balancer: balancer?,
         superagent: superagent?,
         profiles: profiles?,
         fallbacks: fallbacks?,
@@ -2726,6 +2771,102 @@ fn host(ctx: &mut Ctx, map: &Map<String, Value>) -> Option<Host> {
         return None;
     }
     Some(Host { idle })
+}
+
+fn balancer(ctx: &mut Ctx, map: &Map<String, Value>) -> Option<Balancer> {
+    let before = ctx.count();
+    let enabled = optional(ctx, map, "enabled", boolean).unwrap_or(false);
+    let min_memory_gb = optional(ctx, map, "min-memory-gb", |ctx, value| {
+        whole_from_one(ctx, value, 64)
+    });
+    let min_disk_gb = optional(ctx, map, "min-disk-gb", |ctx, value| {
+        whole_from_one(ctx, value, 1000)
+    });
+    let threads = optional(ctx, map, "threads", |ctx, value| {
+        whole_from_one(ctx, value, 64)
+    });
+    let machines = optional(ctx, map, "machines", |ctx, value| {
+        let machines = list(ctx, value, machine)?;
+        if machines.len() > BALANCER_MACHINES {
+            ctx.issue(format!(
+                "Too big: expected array to have <={BALANCER_MACHINES} items"
+            ));
+        }
+        for (index, machine) in machines.iter().enumerate() {
+            if machines[..index].iter().any(|m| m.name == machine.name) {
+                ctx.at(index, |ctx| {
+                    ctx.at("name", |ctx| {
+                        ctx.issue(format!("{} is already a machine", machine.name));
+                    });
+                });
+            }
+        }
+        Some(machines)
+    })
+    .unwrap_or_default();
+    unrecognized(
+        ctx,
+        map,
+        &[
+            "enabled",
+            "min-memory-gb",
+            "min-disk-gb",
+            "threads",
+            "machines",
+        ],
+    );
+    if ctx.count() == before && enabled && machines.is_empty() {
+        ctx.at("enabled", |ctx| {
+            ctx.issue("needs at least one [[balancer.machines]]");
+        });
+    }
+    (ctx.count() == before).then(|| Balancer {
+        enabled,
+        min_memory_gb: min_memory_gb.unwrap_or(BALANCER_MEMORY_GB),
+        min_disk_gb: min_disk_gb.unwrap_or(BALANCER_DISK_GB),
+        threads,
+        machines,
+    })
+}
+
+fn machine(ctx: &mut Ctx, value: Option<&Value>) -> Option<Machine> {
+    let map = object(ctx, value)?;
+    let before = ctx.count();
+    let name = required(ctx, map, "name", |ctx, value| {
+        let name = name(ctx, value)?;
+        if name == "local" {
+            ctx.issue("is reserved for this machine");
+            return None;
+        }
+        Some(name)
+    });
+    let ssh = required(ctx, map, "ssh", resource_name);
+    let threads = optional(ctx, map, "threads", |ctx, value| {
+        whole_from_one(ctx, value, 64)
+    });
+    let code = optional(ctx, map, "code", boolean);
+    unrecognized(ctx, map, &["name", "ssh", "threads", "code"]);
+    if ctx.count() != before {
+        return None;
+    }
+    Some(Machine {
+        name: name?,
+        ssh: ssh?,
+        threads,
+        code,
+    })
+}
+
+fn whole_from_one(ctx: &mut Ctx, value: Option<&Value>, max: u64) -> Option<u64> {
+    let Some(Value::Number(number)) = value else {
+        mismatch(ctx, "number", value);
+        return None;
+    };
+    let whole = number.as_u64().filter(|n| (1..=max).contains(n));
+    if whole.is_none() {
+        ctx.issue(format!("must be a whole number from 1 to {max}"));
+    }
+    whole
 }
 
 /// `z.tuple([absolutePath], z.string())`: an absolute path, then strings.

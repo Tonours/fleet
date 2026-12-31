@@ -462,7 +462,7 @@ test('G6 · offline, help text, 14px limits and single scroller for a long list'
   rig.state.offline = true;
   await rig.refresh();
   const list = await every(page);
-  await expect(list).toContainText('Connexion interrompue · dernier relevé');
+  await expect(list).toContainText('Dernier relevé de ');
   await expect(list).toContainText('d’autres activités peuvent être absentes');
   await expect(list.getByRole('listitem')).toHaveCount(32);
   await expect(list.locator('.bg-success')).toHaveCount(0);

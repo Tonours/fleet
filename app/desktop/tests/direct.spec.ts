@@ -625,7 +625,7 @@ test('A pause of Fleet leaves the field with its text and its caret, and says wh
   await caretAt(field(page), 1);
   paused = true;
   await poll(page);
-  await expect(beside(page)).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi.');
+  await expect(beside(page)).toContainText('Fleet en pause · Discussion suspendue.');
   await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
   await page.keyboard.press('Enter');
   paused = false;

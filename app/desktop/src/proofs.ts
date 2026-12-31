@@ -112,7 +112,7 @@ export const feedback: Record<string, string> = {
   rejected: 'Vérifie les champs et le format des captures.',
 };
 export const message = (state: string) =>
-  feedback[state] ?? 'Lecture impossible. Réessaie après reconnexion.';
+  feedback[state] ?? 'Lecture impossible. Réessaie.';
 
 const CHUNK_BYTES = 48 * 1024;
 const CHUNK_CONCURRENCY = 3;

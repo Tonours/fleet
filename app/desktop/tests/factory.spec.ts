@@ -1020,7 +1020,7 @@ test('An order that moves shows by itself, and a reading that fails keeps the la
   chat.factory.failure = undefined;
   state.offline = true;
   await page.clock.runFor(61_000);
-  await expect(view(page)).toContainText('Connexion à Fleet interrompue. Les ordres continuent, cette page date');
+  await expect(view(page)).toContainText('Hors connexion. Les ordres continuent, cette page date');
 });
 
 test('An order that closes stays until the owner goes elsewhere', { tag: '@flow' }, async ({ page }) => {
@@ -1816,7 +1816,7 @@ test('An older order asked for offline waits for the connection', { tag: '@flow'
   state.offline = true;
   await page.clock.runFor(61_000);
   await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
-  await expect(view(page)).toContainText('L’ordre o7k2m9x4qa sera lu au retour de la connexion.');
+  await expect(view(page)).toContainText('L’ordre o7k2m9x4qa sera lu au prochain relevé.');
   state.offline = false;
   await page.clock.runFor(61_000);
   await expect(rows(page).filter({ hasText: 'Ranger les factures' })).toHaveAttribute('aria-current', 'true');

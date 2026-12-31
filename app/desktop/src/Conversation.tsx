@@ -593,7 +593,7 @@ function WatchLine({
           (item.state === 'complete'
             ? 'Mission terminée'
             : offline
-              ? 'Connexion interrompue · Suivi actif au dernier état reçu.'
+              ? 'Suivi actif au dernier état reçu.'
               : 'Je vérifie la fin de la mission et je la signale ici.')}
       </StatusLabel>
       <p>

@@ -73,6 +73,20 @@ test('Picking a choice does not move the button under the answers', { tag: '@flo
   }
 });
 
+test('A card gives the cause of a reading that failed, which is not always the connection', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
+  for (const [failure, cause] of [
+    ['timeout', 'Fleet ne répond pas'],
+    ['tooLarge', 'Relevé trop volumineux'],
+    ['offline', 'Hors connexion'],
+  ]) {
+    rig.options.failure = failure;
+    await rig.refresh();
+    await expect(card(page).getByText(`${cause} · Envoi suspendu`)).toBeVisible();
+  }
+});
+
 test('T28 · a pending answer is announced offline, not checked, even when question disappears', { tag: '@flow' }, async ({ page }) => {
   let dropQuestions = false;
   const rig = await open(
@@ -98,7 +112,7 @@ test('T28 · a pending answer is announced offline, not checked, even when quest
   held.release('offline');
   await rig.refresh();
   const calls = journal(rig.chat);
-  await expect(card(page).getByText('Hors connexion · Envoi à vérifier à la reconnexion')).toBeVisible();
+  await expect(card(page).getByText('Hors connexion · Envoi à vérifier au prochain relevé')).toBeVisible();
   await expect(card(page).getByText('Vérification de l’envoi…')).toHaveCount(0);
   expect(calls).toEqual([]);
 });

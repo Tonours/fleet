@@ -498,7 +498,7 @@ test('A board that outlives its day writes its dates whole, on every line that g
   const read = async (since: string, listed: string, fact: string) => {
     await rig.refresh();
     await expect(stopped(page).first()).toContainText(`Hors connexion ${since}.`);
-    await expect(subjects(page)).toContainText(`Connexion interrompue · dernier relevé ${listed}.`);
+    await expect(subjects(page)).toContainText(`Dernier relevé ${listed}.`);
     await expect(row(subjects(page), 'Affiner les droits')).toContainText(fact);
     await expect(await card(page, 'Affiner les droits', '#42')).toContainText(fact);
     await leaves(page);

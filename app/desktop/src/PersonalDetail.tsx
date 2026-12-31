@@ -291,7 +291,7 @@ export function PersonalDetail({
               (detail
                 ? omitted && scope.board.prs
                   ? 'Dernière lecture disponible · PR absente du relevé partiel'
-                  : 'Dernière lecture disponible · Hors connexion ou données anciennes'
+                  : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
                 : 'Aucune lecture disponible pour cette PR.')}
           </StatusLabel>
         )}

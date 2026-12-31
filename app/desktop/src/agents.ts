@@ -619,7 +619,7 @@ export function observedAgents(board: Reading, ctx: ObservedContext): ObservedRo
   }
 
   const staleNotice = ctx.offline
-    ? `Connexion interrompue · dernier relevé ${ofTime}. Ces informations ne sont pas en direct.`
+    ? `Dernier relevé ${ofTime}. Ces informations ne sont pas en direct.`
     : board.paused
       ? `Fleet en pause · relevé ${ofTime}.`
       : null;

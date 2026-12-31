@@ -87,7 +87,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const own = acts && !!page?.projects.length;
   const study = acts ? page?.study : undefined;
   const studied = study && (own || study.last || study.unread > 0) ? study : undefined;
-  const due = dueReviews(study, now).length;
+  const due = dueReviews(page?.study, now).length;
   const proposed = study?.improvements.filter(({ state }) => state === 'open').length ?? 0;
   const lineProposals = (name: string) => (page?.lessons?.[name] ?? 0) + (page?.blockedLessons?.[name] ?? 0);
   const lessons = (page?.projects ?? []).reduce((all, name) => all + lineProposals(name), 0);

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { blocks, cases, evidence, halts, only, order, plain, type factoryPeer } from './factory';
+import { blocks, cases, evidence, factoryPeer, halts, only, order, plain } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { open } from './rig';
 import { learningStudy, outcome, after as observed } from './factory-learning';
@@ -1898,9 +1898,55 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   expect(errors).toEqual([]);
 });
 
+test('Factory learning keeps due reviews visible in a read-only factory', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], (peer) => {
+    learned(peer);
+    peer.acts = false;
+  });
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
+  await expect(view(page).getByRole('button', { name: /^Améliorer/ })).toHaveCount(0);
+});
+
+test('Factory learning rejects a missing, early or out-of-scope witness without recording a verdict', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  const progress = item.learning!;
+  const active = now - 86400000;
+  const repo = '/work/web';
+  peer.orders = [
+    order('source', 'delivered', active, { repo }),
+    order('early', 'delivered', now, { repo, createdAt: active }),
+    order('live', 'building', now, { repo }),
+    order('project', 'delivered', now, { repo, project: 'api' }),
+    order('other', 'delivered', now, { repo: '/work/other' }),
+    order(item.work!, 'delivered', now, { repo }),
+    order('valid', 'delivered', now, { repo }),
+  ];
+  item.evidence[0].id = 'source';
+  const verdict = (orders: string[]) => peer.act({
+    act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'harmed', finding: 'A regression.', orders },
+  });
+  expect(verdict(['valid'])).toMatchObject({ refused: expect.any(String) });
+  Object.assign(progress, { activatedAt: active, stage: 'observing' });
+  for (const id of ['missing', 'early', 'live', 'project', 'other', item.work!, 'valid']) {
+    expect(verdict(['valid', id])).toMatchObject({ refused: expect.any(String) });
+    expect(progress).toMatchObject({ revision: 1, verdict: null, stage: 'observing' });
+  }
+  expect(verdict(['valid'])).toMatchObject({ refused: null });
+  expect(progress.revision).toBe(2);
+});
+
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
-  const { chat } = await factory(page, [], learned);
+  const repo = '/work/web';
+  const source = order('o-menu', 'delivered', now - 86400000, { repo, slug: 'menu' });
+  const { chat } = await factory(page, [source], peer => {
+    learned(peer);
+    peer.study!.improvements.at(-1)!.evidence[0].id = source.id;
+  });
   await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
@@ -1917,7 +1963,14 @@ test('Factory learning follows activation and lets the owner correct an evidence
   const provenance = { rules: same, recipe: same, model: { distinct: 2, unknown: 0 }, effort: { distinct: 1, unknown: 1 } };
   progress.comparison!.after = { ...observed, scanned: 40, unknown: 38, provenance };
   progress.comparison!.provenance = { ...provenance, rules: { distinct: 2, unknown: 0 } };
-  progress.witnesses = { o7: { project: 'web', slug: 'ouvrir-le-menu' }, o8: { project: 'api', slug: 'recalculer' } };
+  chat.factory.now += 4 * 3600000;
+  await page.clock.setSystemTime(new Date(chat.factory.now));
+  const witnesses = [
+    order('o7', 'delivered', chat.factory.now, { repo, slug: 'ouvrir-le-menu' }),
+    order('o8', 'delivered', chat.factory.now, { repo, slug: 'recalculer' }),
+  ];
+  chat.factory.orders.unshift(...witnesses);
+  progress.witnesses = Object.fromEntries(witnesses.map(({ id, project, slug }) => [id, { project, slug }]));
   await page.clock.runFor(21000);
   await expect(item).toContainText('38 ordres sans mesure');
   await expect(proposals(page).first()).not.toContainText('Après activation');
@@ -1978,6 +2031,19 @@ test('Factory learning disables stale and offline actions without losing the tex
   expect(chat.factory.acted).toEqual([]);
 });
 
+test('Factory learning opens traces from an older reader without harness or model labels', { tag: '@flow' }, async ({ page }) => {
+  const traces = { complete: true, traces: 1, repeatedCalls: 2, repeatedReads: 1, failedCalls: 0 };
+  const old = order('o1', 'delivered', now, { learning: { ...outcome, traces } });
+  await factory(page, [old], peer => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  const review = view(page).getByRole('region', { name: 'Après la livraison' });
+  await review.getByText('Traces complètes', { exact: true }).click();
+  await expect(review).toContainText('Modèles demandés · inconnus');
+  await expect(review).toContainText('Modèles observés · inconnus');
+  await expect(review).toContainText('Lectures répétées · 1');
+});
+
 test('Factory learning records an incident, its cause and a later PR without inferring an outcome', { tag: '@flow' }, async ({ page }) => {
   const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
   const { chat } = await factory(page, [prior], (peer) => { peer.learning = true; });
@@ -2006,9 +2072,30 @@ test('Factory learning records an incident, its cause and a later PR without inf
   expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 1, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
 });
 
+test('Factory learning rejects restarts that do not follow the abandoned order in the same repository', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned' } });
+  peer.learning = true;
+  peer.orders = [
+    old,
+    order('early', 'building', now, { repo, createdAt: old.closedAt! }),
+    order('other', 'building', now, { repo: '/work/other' }),
+    order('project', 'building', now, { repo, project: 'api' }),
+  ];
+  for (const restart of ['missing', 'early', 'other', 'project']) {
+    const reply = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart } });
+    expect(reply).toMatchObject({ refused: expect.any(String) });
+    expect(old.learning).toMatchObject({ revision: 0, restart: null });
+  }
+});
+
 test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {
-  const old = order('o1', 'abandoned', now, { learning: { ...outcome, outcome: 'abandoned', restart: 'o2', restartSource: 'request' } });
-  const { chat } = await factory(page, [old], peer => { peer.learning = true; });
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned', restart: 'o2', restartSource: 'request' } });
+  const possible = order('o2', 'building', now, { repo });
+  const confirmed = order('o3', 'planning', now, { repo });
+  const { chat } = await factory(page, [old, possible, confirmed], peer => { peer.learning = true; });
   await enter(page);
   await show(page, /^Terminés/);
   const review = view(page).getByRole('region', { name: 'Après l’abandon' });

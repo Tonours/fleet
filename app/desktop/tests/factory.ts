@@ -1,5 +1,6 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
+import type { FullOrder, Improvement, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
+import type { LearningChange } from '../src/learning';
 
 type Request = OrderAPI['orders'][0];
 
@@ -262,9 +263,31 @@ export const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, le
   evidence: row.evidence.map(({ name, state }) => ({ name, state })),
 });
 
+const refused = (reason: string) => ({ version: 1, order: null, refused: reason });
+
+function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>, orders: FullOrder[]) {
+  const active = item.learning?.activatedAt;
+  if (active == null) return 'activate the change before assessing its effect';
+  const ids = change.orders;
+  if (!change.finding.trim() || Array.from(change.finding).length > 2000 || change.finding.includes('\0') ||
+      ids.length > 10 || new Set(ids).size !== ids.length || (!ids.length && change.verdict !== 'inconclusive')) {
+    return 'give a finding and cite up to ten distinct subsequent orders for a conclusion';
+  }
+  const sources = orders.filter(source => item.evidence.some(quote => quote.id === source.id));
+  for (const id of ids) {
+    const row = orders.find(one => one.id === id);
+    if (!row) return `unknown order ${id}`;
+    if (row.closedAt == null || row.createdAt <= active || item.work === id ||
+        !sources.some(source => source.project === row.project && source.repo === row.repo)) {
+      return 'evidence must be closed work started after activation on a contributing project and repository';
+    }
+  }
+}
+
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {
   const peer = {
+    now,
     enabled: false,
     projects: ['web'],
     orders: [] as FullOrder[],
@@ -304,7 +327,7 @@ export function factoryPeer(now: number) {
     // In real time: the clock of the window can be held.
     while ('after' in q && q.after === mark()) await new Promise((done) => setTimeout(done, 20));
     if (peer.failure) return peer.failure;
-    const at = new Date(now).toISOString();
+    const at = new Date(peer.now).toISOString();
     if ('order' in q) {
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
@@ -350,6 +373,7 @@ export function factoryPeer(now: number) {
     };
   }
   function act(q: Act) {
+    const now = peer.now;
     if (peer.failure) return peer.failure;
     peer.acted.push(q);
     if (peer.refusal) return { version: 1, order: null, refused: peer.refusal };
@@ -357,11 +381,24 @@ export function factoryPeer(now: number) {
       const { id, change, revision } = q;
       const row = peer.orders.find((order) => order.id === id);
       const item = peer.study?.improvements.find((one) => one.id === id);
+      if (change.kind === 'outcome' && !row) return refused(`unknown order ${id}`);
+      if (change.kind !== 'outcome' && !item) return refused('no such improvement');
       const previous = change.kind === 'outcome' ? row?.learning : item?.learning;
       if (!peer.learning || previous?.revision !== revision) {
         return { version: 1, order: null, refused: 'the assessment changed, read it again before deciding' };
       }
       if (change.kind === 'outcome' && row?.learning) {
+        if (row.closedAt == null) return refused('only a closed order can be assessed');
+        if (row.phase === 'abandoned' && (change.outcome !== 'unknown' || change.pr != null)) {
+          return refused('an abandoned order cannot have a delivery outcome or follow-up PR');
+        }
+        if (change.restart != null) {
+          const next = peer.orders.find(order => order.id === change.restart);
+          if (!next) return refused(`unknown order ${change.restart}`);
+          if (row.phase !== 'abandoned' || next.project !== row.project || next.repo !== row.repo || next.createdAt <= row.closedAt) {
+            return refused('a restart must follow an abandonment in the same project and repository');
+          }
+        }
         row.learning = {
           ...row.learning, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
           outcome: row.phase === 'abandoned' ? 'abandoned' : change.outcome, pr: change.pr ?? null,
@@ -369,13 +406,17 @@ export function factoryPeer(now: number) {
         };
       } else if (item?.learning) {
         const progress = item.learning;
+        if (change.kind === 'verdict') {
+          const issue = checkVerdict(item, change, peer.orders);
+          if (issue) return refused(issue);
+        }
         progress.revision++;
         if (change.kind === 'launch') {
           item.state = 'started';
           item.work = `fait-${id}`;
           progress.stage = 'working';
           progress.workKind = 'order';
-          progress.edited = !!change.request;
+          progress.edited = (change.request ?? item.request).trim() !== item.request.trim();
           progress.reportIncluded = !!change.includeReport;
           peer.orders = [order(item.work, 'planning', now), ...peer.orders];
           return { version: 1, order: item.work, refused: null };
@@ -388,7 +429,7 @@ export function factoryPeer(now: number) {
           progress.activatedAt = now;
         } else if (change.kind === 'verdict') {
           progress.stage = 'evaluated';
-          progress.verdict = { value: change.verdict, finding: change.finding, orders: change.orders };
+          progress.verdict = { value: change.verdict, finding: change.finding.trim(), orders: change.orders };
           progress.rollback = change.verdict === 'harmed';
           progress.judgedAt = now;
         }

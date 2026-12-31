@@ -113,10 +113,10 @@ export function OrderOutcome(props: Props) {
       {restart && <p className="m-0">{restartSource === 'owner' ? 'Reprise confirmée' : 'Reprise possible, même demande'} · {restart}</p>}
       {editing && <OutcomeForm {...props} close={() => setEditing(false)} />}
       {traces && (
-        <Disclosure summary={`Traces ${traces.complete ? 'complètes' : 'incomplètes'}${traces.harnesses.length ? ' · ' + traces.harnesses.join(', ') : ''}`}>
+        <Disclosure summary={`Traces ${traces.complete ? 'complètes' : 'incomplètes'}${traces.harnesses?.length ? ' · ' + traces.harnesses.join(', ') : ''}`}>
           {!traces.complete && traces.countersComplete && <p>Le résumé a été raccourci. Les compteurs couvrent toutes les traces.</p>}
-          <p>Modèles demandés · {traces.requestedModels.join(', ') || 'inconnus'}</p>
-          <p>Modèles observés · {traces.effectiveModels.join(', ') || 'inconnus'}</p>
+          <p>Modèles demandés · {traces.requestedModels?.join(', ') || 'inconnus'}</p>
+          <p>Modèles observés · {traces.effectiveModels?.join(', ') || 'inconnus'}</p>
           <p>Lectures répétées · {traces.repeatedReads ?? 'inconnues'} · appels répétés · {traces.repeatedCalls ?? 'inconnus'} · appels en échec · {traces.failedCalls ?? 'inconnus'}</p>
         </Disclosure>
       )}

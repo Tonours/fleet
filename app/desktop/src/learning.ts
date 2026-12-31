@@ -61,9 +61,9 @@ export interface OutcomeRecord {
     repeatedReads: number | null;
     repeatedCalls: number | null;
     failedCalls: number | null;
-    harnesses: string[];
-    requestedModels: string[];
-    effectiveModels: string[];
+    harnesses?: string[];
+    requestedModels?: string[];
+    effectiveModels?: string[];
   } | null;
 }
 

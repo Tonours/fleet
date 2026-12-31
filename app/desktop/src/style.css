@@ -1552,7 +1552,7 @@
       align-items: baseline;
       gap: 0.125rem 1.5rem;
       > h1 { flex: 1 1 60% }
-      > p { display: flex; align-items: baseline; gap: 0.5rem; margin: 0 0 0 auto; white-space: nowrap; > b { font-weight: var(--font-weight-semibold) } > span { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) } }
+      > p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin: 0 0 0 auto; white-space: nowrap; > b { font-weight: var(--font-weight-semibold) } > span { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) } }
       @variant under { > h1 { flex-basis: 100% } > p { margin-left: 0 } }
     }
   }
@@ -1664,6 +1664,13 @@
     [data-step=reviewing] & {
       > li { grid-template-columns: 1rem minmax(min-content, 1fr) fit-content(60%) }
       :is([data-part=name], [data-part=says]) { overflow-wrap: break-word }
+    }
+    /* What a plan goes through is said in sentences, each with its time right after it. */
+    [data-step=planning] & {
+      gap: 0.625rem;
+      > li { grid-template-columns: 1rem auto minmax(max-content, 1fr) }
+      [data-part=name] { font-weight: 400; > b { font-weight: var(--font-weight-medium) } }
+      [data-part=says] { text-align: left }
     }
     /* What the owner expected is a sentence of theirs, and not the name of a thing. */
     [data-step=result] & {

@@ -467,7 +467,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               <p>
                 {tally.versions > 0 ? <b>Version {tally.versions}</b> : !started && !closed && <b>Lancé</b>}
                 {waits ? (
-                  <Button variant="link" className="arrive border-0 p-0 text-[0.78125rem]/4.5 text-foreground" onClick={toLatest}>
+                  <Button variant="link" className="arrive border-0 p-0 text-[0.78125rem]/4.5 text-foreground pointer-coarse:-my-3.25" onClick={toLatest}>
                     {came}
                   </Button>
                 ) : tally.versions > 0 ? (
@@ -482,7 +482,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           <div className="order-body" data-wide={wide || undefined}>
             <div>
-              {!started ? <Plan step={plan} order={version.order} by={by} skew={skew} /> : expected && <Result all={expected} heard={heard} />}
+              {!started ? <Plan step={plan} look={stateIn(plan).look} order={version.order} by={by} skew={skew} /> : expected && <Result all={expected} heard={heard} />}
               <Change step={code} order={version.order} head={known?.head} slot={hold}>
                 {known && (
                   <PullSection

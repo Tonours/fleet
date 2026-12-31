@@ -6,7 +6,7 @@ import { Button, type Variant } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
 import type { Member } from './desktop';
-import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, contestedIn, expectationNames, factText, fails, isContested, isGiven, isStarting, pieceName, say, severity, sinceOf, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { objections, owedOf, sameVersion, type Flow, type Heard, type Mark, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { ToFiles } from './PullSection';
@@ -238,7 +238,7 @@ const said = ({ phase, mark }: Step) => leads[phase][mark] ?? leads[phase].next;
 const quiet = ({ mark, pieces }: Step) => mark === 'next' && pieces.every((piece) => !isGiven(piece) && !isContested(piece) && !fails(piece));
 
 /** Its agent is there, as far as the daemon says. */
-const isThere = ({ thread }: OrderRow) => !!thread && thread !== 'starting';
+const isThere = ({ thread }: OrderRow) => !!thread && !['starting', 'failed'].includes(thread);
 /** Which of its two steps the plan is at: its agent starts, then writes it. */
 export const planAt = ({ mark }: Step, order: OrderRow) => (mark === 'now' || mark === 'mine' ? `étape ${isThere(order) ? 2 : 1} sur 2` : undefined);
 
@@ -251,30 +251,31 @@ function Slow({ since, skew }: { since: number; skew: number }) {
   );
 }
 
-/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. */
-export function Plan({ step, order, by, skew }: Shown & { by: string; skew: number }) {
+/** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. The one that it is at has the `look` of its step. */
+export function Plan({ step, look, order, by, skew }: Shown & { look: Look; by: string; skew: number }) {
   const starts = isStarting(order);
   const agent = by === 'Son agent' ? 'son agent' : by;
-  const there = isThere(order);
-  const writes = step.mark === 'now' && order.who === 'agent';
+  const there = isThere(order) || step.mark === 'done';
+  const asked = 'Lire le code concerné et écrire le plan';
   return (
     <Part step="planning" name={step.name} says={step.mark === 'now' ? 'pas encore écrit' : said(step)}>
       <ul aria-label="Étapes du plan" className="order-facts">
         <Fact
-          tone={starts ? 'running' : there ? 'success' : 'next'}
-          name={starts ? <b>Fleet lance {agent}</b> : there ? `${by} est lancé` : `Lancer ${agent}`}
-          says={starts && <Since at={order.createdAt} skew={skew} />}
+          tone={there ? 'success' : look}
+          name={there ? `${by} lancé` : <b>{starts ? 'Fleet lance' : 'Lancer'} {agent}</b>}
+          says={starts && <Since at={sinceOf(order)} skew={skew} />}
         />
-        {step.pieces.map((piece) => {
-          const words = 'Lire le code concerné et écrire le plan';
-          return (
-            <Fact key={piece.name} tone={writes && !isGiven(piece) && !fails(piece) ? 'running' : toneOf(piece, step.mark)} name={isGiven(piece) ? pieceName(piece.name) : writes ? <b>{words}</b> : words}>
-              {!isGiven(piece) && piece.why && say(piece.why)}
-            </Fact>
-          );
-        })}
+        {step.pieces.map((piece) => (
+          <Fact
+            key={piece.name}
+            tone={isGiven(piece) || fails(piece) ? toneOf(piece, step.mark) : there ? look : 'next'}
+            name={isGiven(piece) ? pieceName(piece.name) : there ? <b>{asked}</b> : asked}
+          >
+            {!isGiven(piece) && piece.why && say(piece.why)}
+          </Fact>
+        ))}
       </ul>
-      {starts && <Slow since={order.createdAt} skew={skew} />}
+      {starts && <Slow since={sinceOf(order)} skew={skew} />}
     </Part>
   );
 }

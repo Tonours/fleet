@@ -16,6 +16,8 @@ mod redact;
 mod render;
 #[path = "slack/router.rs"]
 mod router;
+#[path = "slack/say.rs"]
+mod say;
 #[path = "slack/service.rs"]
 mod service;
 #[path = "slack/socket.rs"]

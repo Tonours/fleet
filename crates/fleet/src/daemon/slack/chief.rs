@@ -33,7 +33,7 @@ const ERROR_MAX: usize = 300;
 const CONTEXT_MAX: usize = 20;
 pub const CONTEXT_BUDGET_CHARS: usize = 12_000;
 const TEXT_MAX: usize = 2000;
-const SLACK_PI_ALLOW: [&str; 21] = [
+const SLACK_PI_ALLOW: [&str; 22] = [
     "Bash(fleet status:*)",
     "Bash(fleet context:*)",
     "Bash(fleet topo:*)",
@@ -44,6 +44,7 @@ const SLACK_PI_ALLOW: [&str; 21] = [
     "Bash(fleet ask thread:*)",
     "Bash(fleet thread steer:*)",
     "Bash(fleet review:*)",
+    "Bash(fleet say:*)",
     "codemode",
     "Bash(gh pr view:*)",
     "Bash(gh pr diff:*)",

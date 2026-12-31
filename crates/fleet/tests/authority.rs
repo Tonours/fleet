@@ -5,12 +5,14 @@ use common::temp_dir;
 use fleet::config::schema::FleetSpec;
 use fleet::daemon::asks::{Asks, AsksOptions, create_asks};
 use fleet::daemon::exchange::{
-    Actor, INTERLOCUTOR, actor, owner_or_exchange, owner_or_pane, owner_or_session,
+    Actor, INTERLOCUTOR, actor, desktop_method_refusal, owner_or_exchange, owner_or_pane,
+    owner_or_session, owner_or_slack_chief,
 };
 use fleet::daemon::routing::trusted_reader;
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
-    NewThread, PaneFields, SessionEnd, SessionOutcome, Storage, ThreadFields, ThreadState,
+    NewThread, PaneFields, SessionEnd, SessionOutcome, SlackInboxKind, SlackInboxRow,
+    SlackInboxState, Storage, ThreadFields, ThreadKind, ThreadState,
 };
 use serde_json::json;
 use std::rc::Rc;
@@ -500,4 +502,239 @@ fn report_waits_use_the_question_id_and_do_not_discard_success_for_finished_work
     let update = json!({"phase":"code","nextStep":"Run tests","dependencies":[{"kind":"agent","target":"t2","reason":"Check"}],
         "success":{"reference":"run-2","label":"Export","revision":"rev","completed":fleet::time::now_ms()}});
     asks.report_work("s-t1", Some(&update)).unwrap();
+}
+
+#[test]
+fn say_allows_only_owner_chief_pane_and_direct_owner_slack_oneshot() {
+    let t = setup();
+    let check = |caller: &Caller, inspection: bool| {
+        owner_or_slack_chief(
+            &t.storage,
+            caller,
+            |_| inspection,
+            "say",
+            "may post to Slack",
+        )
+        .is_ok()
+    };
+    let sess = |id: &str| Caller::Session {
+        session_id: id.into(),
+    };
+
+    // Allowed: owner terminal.
+    assert!(check(&Caller::Owner, false));
+    // Refused: unverified caller.
+    assert!(!check(
+        &Caller::Unknown {
+            reason: "late".into()
+        },
+        false
+    ));
+
+    // Allowed: chief open exchange pane.
+    t.session("chief-pane", true, Some(INTERLOCUTOR), None);
+    assert!(check(&sess("chief-pane"), false));
+
+    // Seed Slack inbox rows for direct owner DM, mention, viewed-channel DM,
+    // and direct owner follow-ups in threads started by command/offer or command/review.
+    for (channel, ts, thread_ts, kind, target) in [
+        ("D0OWNER", "100.000001", None, SlackInboxKind::Chief, None),
+        (
+            "C0MENTION",
+            "200.000001",
+            None,
+            SlackInboxKind::Mention,
+            None,
+        ),
+        (
+            "D0VIEWED",
+            "300.000001",
+            None,
+            SlackInboxKind::Chief,
+            Some("C0TECHPR".to_string()),
+        ),
+        (
+            "D0OFFER",
+            "400.000001",
+            None,
+            SlackInboxKind::Command,
+            Some("offer".to_string()),
+        ),
+        (
+            "D0OFFER",
+            "400.000002",
+            Some("400.000001".to_string()),
+            SlackInboxKind::Chief,
+            None,
+        ),
+        (
+            "D0REVIEW",
+            "500.000001",
+            None,
+            SlackInboxKind::Command,
+            Some("review".to_string()),
+        ),
+        (
+            "D0REVIEW",
+            "500.000002",
+            Some("500.000001".to_string()),
+            SlackInboxKind::Chief,
+            None,
+        ),
+        (
+            "C0PUBLIC",
+            "600.000002",
+            Some("600.000001".to_string()),
+            SlackInboxKind::Chief,
+            None,
+        ),
+    ] {
+        t.storage
+            .insert_slack_inbox(&SlackInboxRow {
+                channel: channel.into(),
+                ts: ts.into(),
+                thread_ts,
+                kind,
+                target,
+                text: "msg".into(),
+                state: SlackInboxState::Running,
+                created_at: "2026-12-31T00:00:00.000Z".into(),
+            })
+            .unwrap();
+    }
+
+    // Allowed: chief top-level one-shot on owner's own direct Slack message,
+    // including threads whose root was a command/offer or command/review row.
+    for (id, chain) in [
+        ("chief-slack-direct", "slack:D0OWNER:100.000001"),
+        ("chief-slack-offer", "slack:D0OFFER:400.000001"),
+        ("chief-slack-review", "slack:D0REVIEW:500.000001"),
+    ] {
+        t.storage
+            .begin_session(
+                id,
+                t.run,
+                "claude",
+                None,
+                Some(INTERLOCUTOR),
+                Some(chain),
+                Some(&[id.into()]),
+            )
+            .unwrap();
+        assert!(check(&sess(id), false), "{id} must be allowed");
+    }
+    // Same session flagged as inspection is refused.
+    assert!(!check(&sess("chief-slack-direct"), true));
+
+    // Refused: public-channel thread mention routed as chief, mention,
+    // viewed-channel DM, non-owner Slack thread, Desktop turn,
+    // chief tick, chief ask, nested one-shot, specialists, threads, discussions.
+    for (id, agent, chain, stack) in [
+        (
+            "chief-public-thread",
+            Some(INTERLOCUTOR),
+            Some("slack:C0PUBLIC:600.000001"),
+            vec!["chief-public-thread".into()],
+        ),
+        (
+            "chief-mention",
+            Some(INTERLOCUTOR),
+            Some("slack:C0MENTION:200.000001"),
+            vec!["chief-mention".into()],
+        ),
+        (
+            "chief-viewed",
+            Some(INTERLOCUTOR),
+            Some("slack:D0VIEWED:300.000001"),
+            vec!["chief-viewed".into()],
+        ),
+        (
+            "chief-other-slack",
+            Some(INTERLOCUTOR),
+            Some("slack:C0OTHER:999.000001"),
+            vec!["chief-other-slack".into()],
+        ),
+        (
+            "chief-desktop",
+            Some(INTERLOCUTOR),
+            Some("desktop:op-1"),
+            vec!["chief-desktop".into()],
+        ),
+        (
+            "chief-tick",
+            Some(INTERLOCUTOR),
+            Some("tick:morning"),
+            vec!["chief-tick".into()],
+        ),
+        (
+            "chief-ask",
+            Some(INTERLOCUTOR),
+            Some("ask:a1"),
+            vec!["chief-ask".into()],
+        ),
+        (
+            "chief-nested",
+            Some(INTERLOCUTOR),
+            Some("slack:D0OWNER:100.000001"),
+            vec!["chief-slack-direct".into(), "chief-nested".into()],
+        ),
+        (
+            "specialist-oneshot",
+            Some("ops"),
+            Some("slack:D0OWNER:100.000001"),
+            vec!["specialist-oneshot".into()],
+        ),
+    ] {
+        t.storage
+            .begin_session(id, t.run, "claude", None, agent, chain, Some(&stack))
+            .unwrap();
+        assert!(!check(&sess(id), false), "{id} must be refused");
+    }
+
+    // Desktop socket gate also refuses `say` (ADR-0047).
+    assert!(
+        desktop_method_refusal(&t.storage, "chief-desktop", "say")
+            .unwrap()
+            .is_some()
+    );
+
+    // Refused: specialist pane, coordinator thread, worker thread, discussion thread.
+    t.session("specialist-pane", true, Some("ops"), None);
+    assert!(!check(&sess("specialist-pane"), false));
+    t.thread("coord", None, "s-coord", ThreadState::Working);
+    t.thread("worker", Some("coord"), "s-worker", ThreadState::Working);
+    assert!(!check(&sess("s-coord"), false));
+    assert!(!check(&sess("s-worker"), false));
+
+    t.storage
+        .record_thread(&NewThread {
+            id: "disc".into(),
+            project: "p1".into(),
+            slug: "disc".into(),
+            repo: None,
+            dir: "/w".into(),
+            task: "discuss".into(),
+            created_by: "owner".into(),
+            kind: Some(ThreadKind::Discussion),
+            parent: None,
+            model: None,
+            effort: None,
+            harness: None,
+            profile: None,
+            done_when: None,
+        })
+        .unwrap();
+    t.session("s-disc", true, None, Some("disc"));
+    assert!(!check(&sess("s-disc"), false));
+
+    // Ended chief pane and ended direct Slack one-shot are refused.
+    let ended = SessionEnd {
+        outcome: SessionOutcome::Ok,
+        exit_code: Some(0),
+        tokens: None,
+    };
+    t.storage.end_session("chief-pane", &ended).unwrap();
+    t.storage.end_session("chief-slack-direct", &ended).unwrap();
+    assert!(!check(&sess("chief-pane"), false));
+    assert!(!check(&sess("chief-slack-direct"), false));
 }

@@ -682,7 +682,8 @@ Your direction becomes a durable owner request. Fleet types it at once when
 the pane can take it and nothing older waits for the thread; otherwise the next
 10 s sweep tries again. For 30 s after the typing, or until its agent answers,
 Fleet hands the thread over to no other session, does not reset its context and
-refuses to put it to sleep. A working Claude thread can
+refuses to put it to sleep, whatever its pane shows. Only a pause of the fleet
+still puts it to sleep at once. A working Claude thread can
 receive it after Fleet checks that its input box is empty, the session is still
 current and Fleet is not paused. Blocked and unknown panes refuse input. Other
 harnesses keep idle delivery. A steer from the chief's Slack run comes from

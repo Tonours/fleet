@@ -576,6 +576,7 @@ impl Threads {
                 )));
             }
             let state = self.panes.state(session.id.clone()).await?;
+            asked = self.just_asked(id, session)?;
             if state != PaneStatus::Gone {
                 if !restful(state) {
                     return Ok(Err(HandoverWait::Pane(
@@ -586,7 +587,6 @@ impl Threads {
                         .to_string(),
                     )));
                 }
-                asked = self.just_asked(id, session)?;
                 if reads_input(&session.harness)
                     && let Some(block) =
                         reset_block(&*self.panes, &session.harness, &session.id, "thread").await?

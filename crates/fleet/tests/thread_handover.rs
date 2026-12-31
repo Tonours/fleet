@@ -1771,9 +1771,10 @@ fn a_handover_waits_30_s_after_a_steer_whatever_its_pane_shows() {
         free(&env);
         steered(&env, &part).await;
         let handover = deferred_reply(&env, &part, "in-flight").await;
-        for state in [WORKING, IDLE] {
+        for state in [WORKING, PaneStatus::Gone, IDLE] {
             env.panes.set_state("s2", state);
             passes(&env, 1).await;
+            assert_eq!(row_state(&env, &handover), DeferredHandoverState::Waiting);
         }
         skew_clock(25_000);
         passes(&env, 1).await;

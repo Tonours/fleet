@@ -64,6 +64,8 @@ const places = (page: Page) =>
 async function honest(page: Page) {
   await drawn(page);
   const { skipped, stand, real } = await places(page);
+  /** The measure leaves the messages in view undrawn until the next frame. */
+  await drawn(page);
   expect(skipped).toBeGreaterThan(5);
   expect(stand).toEqual(real);
 }

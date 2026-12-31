@@ -296,7 +296,7 @@
   scroll-padding-top: 1.5rem;
   background: none;
   /* A large message goes over it, up to the head. Nothing under the message moves, nor shows beside it. */
-  &:has(.composer-box[data-larger]) {
+  &[data-covered] {
     margin-top: var(--head);
     padding-top: calc(var(--opening) - var(--head));
     [data-part=opening] > :not([data-part=head]) { visibility: hidden }
@@ -2153,7 +2153,7 @@
 /* A long message, large (`Larger.tsx`). Its foot keeps its height on the page, and what it holds goes over its top edge,
    to 12 px under what stays at the top of the column: that is `--climb` away. */
 @layer utilities {
-  .foot:has(> .composer-box[data-larger]) {
+  .foot[data-raised] {
     position: sticky;
     bottom: 0;
     z-index: 10;
@@ -2198,8 +2198,8 @@
   }
   /* What it covers does not scroll unseen. The sheet of an order that shows beside it does. */
   @supports (scrollbar-gutter: stable) {
-    .scroller:has(.composer-box[data-larger]) { overflow-y: hidden }
-    [data-part=sheet]:has(.composer-box[data-larger]) { @variant beside { overflow-y: auto } }
+    .scroller[data-covered] { overflow-y: hidden }
+    [data-part=sheet][data-covered] { @variant beside { overflow-y: auto } }
   }
   /* Under the day its column is as low as its foot: it goes over the day, which keeps its place under it. */
   [data-part=split]:has([data-part=workspace][data-day] .composer-box[data-larger]) {

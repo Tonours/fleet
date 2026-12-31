@@ -157,10 +157,12 @@ test('the back button closes the lists of the field, and keeps its text', { tag:
   await pocket(page);
   await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 2) });
   const field = page.getByRole('textbox', { name: 'Message à Fleet' });
-  await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
-  await expect(page.getByRole('option').first()).toBeVisible();
-  await goBack(page);
-  await expect(page.getByRole('option')).toHaveCount(0);
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
+    await expect(page.getByRole('option').first()).toBeVisible();
+    await goBack(page);
+    await expect(page.getByRole('option')).toHaveCount(0);
+  }
   await field.tap();
   await page.keyboard.type('/');
   await expect(page.getByRole('option').first()).toBeVisible();
@@ -173,6 +175,9 @@ test('the back button closes the lists of the field, and keeps its text', { tag:
 test('what closes by its own button leaves nothing to go back to', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, true);
+  await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
+  await page.getByRole('option').first().tap();
+  await expect(page.getByRole('option')).toHaveCount(0);
   await page.getByRole('button', { name: 'Rechercher' }).tap();
   await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
   await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -225,6 +225,12 @@ test('Nothing more is said before the daemon has the answer', { tag: '@flow' }, 
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('2');
   await expect(option(page).first().getByRole('radio')).toBeChecked();
+  // What takes no press shows none.
+  await option(page).nth(1).getByRole('radio').focus();
+  await page.keyboard.down('Space');
+  await expect(option(page).nth(1)).not.toHaveAttribute('data-press');
+  await page.keyboard.up('Space');
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
   await rig.refresh();
   await expect(words(page)).toHaveText(question);
   await expect(headline(page)).toHaveText(count!);
@@ -1794,6 +1800,8 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
   await field.fill('Même présentation');
   await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
   await composer(page).evaluate((el: HTMLTextAreaElement) => el.blur());
+  // The window tells its size before its columns take their place: a font can come in between.
+  await page.evaluate(() => addEventListener('resize', () => document.fonts.dispatchEvent(new Event('loading'))));
   for (const [width, height] of [[900, 720], [390, 844], [1280, 410], [2560, 1440], [1280, 820]]) {
     await page.setViewportSize({ width, height });
     await afterWorkspaceResize(page);

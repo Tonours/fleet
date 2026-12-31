@@ -78,7 +78,7 @@ export function useOrders(scope: Scope, connection: string | null) {
     }
     setBusy(false);
   }
-  return { page, past, more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: connection ? failure : 'Connexion à Fleet interrompue' };
+  return { page, past, more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
 }
 export type Orders = ReturnType<typeof useOrders>;
 

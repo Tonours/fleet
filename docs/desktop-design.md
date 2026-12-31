@@ -106,15 +106,60 @@ On a Mac, `⌘` stands for `Ctrl` and `⌥` for `Alt`. Single keys can be turned
 
 ## What moves
 
-| What | How long | Why |
-| --- | --- | --- |
-| A page comes from its side: right for a work further along, left for the day, below for the next question | 180 ms, 16 to 20 px | It says where one went |
-| Hover, press | 100 ms | It answers the hand |
-| The focus | At once | The keyboard never waits |
-| The mark of what runs turns | 1.8 s a turn | It is the only thing that turns |
-| A check that has just been given draws itself | 180 ms, once | It says what changed |
+A thing goes straight to its place and stops there. A move says where one went, what came, or that the hand was heard. Nothing else moves.
 
-A refresh and live output start no other movement than that check. It draws itself in its place, so no row, no text and no scroll moves with it. Nothing moves at all when the system asks for less motion.
+| Name | Time | For |
+| --- | --- | --- |
+| `--quick` | 100 ms | What answered the hand goes back to rest. The answer itself takes no time |
+| `--leave` | 120 ms, `--in` | What goes |
+| `--settle` | 180 ms, `--out` | What opens, what makes room for it, a check that is drawn |
+| `--pass` | 240 ms, `--out` | A page, a message on its way, a step that passes |
+| `--turn` | 3 s, twelve steps | The mark of what goes on by itself |
+| `--turn-wait` | 1 s, twelve steps | The mark of what one has just asked |
+
+1. **The act is never late.** The new state is in the page at once, and the move is laid over it. No press is lost in a move.
+2. **A move can be cut short.** A second act starts from where the first one has come.
+3. **Only `transform` and `opacity` move**, and a colour that goes back to rest. Two small exceptions: the stroke of a ring or of a check, and the edge of the field that one enlarges. Nothing lays the page out again.
+4. **What is under the pointer or the finger never moves by itself.** A list waits for the hand to leave. An act that comes by itself in the place of another one takes no press for 300 ms. What comes under a pointer that stays still takes no shade: nobody pointed at it.
+5. **What opens over a text is opaque from its first frame.** Never two texts, one over the other.
+6. **One mark turns on a page**: beside what the agent does now, else on the step under way. The others show the same mark, still. It rests when the window is hidden, when it is out of sight, and after 60 s without a hand. The mark of what one has just asked goes on. News that draw the page again wake nothing.
+7. **With less motion asked**, nothing travels and nothing turns. What fades does it in 100 ms at most, and a scroll jumps. The mark of what one waits for goes from full to half, once a second.
+
+| What starts it | What moves | How long |
+| --- | --- | --- |
+| Press a button, a row, a tab, an answer | It goes one step darker, without a change of size. It lets go when the finger slides off or the page scrolls | At once, back in `--quick`. A row or a fold waits 70 ms under a finger, because a scroll starts there too |
+| The pointer comes over it | Its ground. Under a finger nothing hovers | At once, back in `--quick` |
+| The focus | Its ring. The page scrolls by what is missing | At once: the keyboard never waits |
+| Choose an answer, write a line more, open a file or a fold | Nothing. What changes its kind changes in one frame | At once |
+| Enlarge a field | Its top edge rises, its bottom edge and its words stay | `--settle` |
+| Send an answer | It goes at once, and the next question rises from its place in the list, 24 to 140 px. The act stays where it is | `--pass` |
+| Send a message | The words go from the field to their place in the talk, in their card from the first frame, and the talk goes up with them | `--pass` |
+| A message comes | 8 px from below, when one is at the end. Higher up the talk stays, and **Un nouveau message** rises over the field | `--settle` |
+| An answer is written | Its words, as they come. No fade for each | At once |
+| A step passes | The bead walks along its ring. Its word changes at once | `--pass` |
+| A check is given | It is drawn in one stroke, in the place of the mark that turned | `--settle`, once |
+| The day changes | What stays glides to its place, what comes rises 8 px, what leaves fades. While the hand is on the list, every row keeps its place | `--settle`, `--leave` |
+| A work calls | Its card rises 8 px in a free place. It never covers an act nor takes the focus | `--settle` |
+| The merge | The bead walks to the top and closes the ring, then the check is drawn in it | `--pass`, then `--settle` |
+| Open a page | It comes from its side, 16 px: right for a work further along, left for the day. A work that was just launched rises 24 px | `--pass` |
+| Open a menu, a dialog | 4 px from the edge that it hangs on, 8 px up | `--settle` |
+| Close it | It fades where it stands. The page behind has already answered | `--leave` |
+| Close a tab, take a word back | It fades, its neighbours close the space, and **Annuler** stands at the bottom for 6 s | `--leave`, then `--settle` |
+| Drag a sheet, swipe between works, go back | The page follows the finger, and goes on at its speed when it is let go | 96 to 480 ms |
+| The keyboard of a phone comes | The field, the talk and the keyboard travel as one | The time of the system |
+
+## What takes time
+
+Nothing ever looks frozen. Only what was pressed waits, never the page around it, and what was typed is never lost.
+
+| After | What one sees |
+| --- | --- |
+| 0 ms | The act stays pressed and takes no second press. One that leads to a page says at once what is under way, with its mark: **Lancement…** |
+| 300 ms | The others say it now: full again, as wide as before, the mark that turns beside a noun, **Envoi…**. An answer that comes sooner changes nothing |
+| 3 s | A line beside the act says what is under way, whether one can leave, and counts the seconds |
+| 15 s | The act becomes **Vérifier l’envoi**. It reads the receipt and never sends a second time |
+
+A menu closes at once, and what opened it carries the wait. A button that has only an icon shows the mark in its place. A dialog stays with its act, and **Annuler** becomes **Fermer**.
 
 ## On a phone
 

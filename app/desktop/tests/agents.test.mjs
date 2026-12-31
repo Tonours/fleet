@@ -192,9 +192,9 @@ test('A thread that Linear started has the title of its ticket, and it whole in 
 test('The hour of an old reading takes its day, in every sentence that gives it', (t) => {
   const read = () => observedAgents(makeBoard(), { offline: true, target: 'local', connection: null });
   t.mock.timers.enable({ apis: ['Date'], now });
-  assert.match(read().staleNotice, /dernier relevé de \d\d:\d\d\./);
+  assert.match(read().staleNotice, /^Dernier relevé de \d\d:\d\d\./);
   t.mock.timers.setTime(now + 86_400_000);
-  assert.match(read().staleNotice, /dernier relevé du \d+(?:er)? \S+, \d\d:\d\d\./);
+  assert.match(read().staleNotice, /^Dernier relevé du \d+(?:er)? \S+, \d\d:\d\d\./);
 });
 
 test('Two agents with one slug each show the title of their own PR', () => {

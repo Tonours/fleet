@@ -12,8 +12,7 @@ impl Threads {
             return Err(CallError::range("thread sleep takes only id"));
         }
         let reference = text(&fields, "id")?;
-        let thread =
-            super::super::asks::unique_thread(&reference, self.storage.thread_by_ref(&reference)?)?;
+        let thread = thread_of_ref(&self.storage, &reference)?;
         let id = thread.id.clone();
         if thread.state == ThreadState::Sleeping {
             return Ok(json!({ "id": id, "state": "sleeping" }));
@@ -192,6 +191,7 @@ impl Threads {
                 RESOLVE_REASONS.join(", ")
             )));
         }
+        refuse_elsewhere(&self.storage, &reference)?;
         let found = self.storage.thread_by_ref(&reference)?;
         if found.is_empty() {
             let mut resolved = self.storage.resolved_threads_by_ref(&reference)?;

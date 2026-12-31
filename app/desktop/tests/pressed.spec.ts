@@ -37,8 +37,8 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await view(page).locator('[data-order=starts] [data-item]').click();
   await expect(title).toHaveText('Son agent démarre.');
   for (const mark of [marks('starts'), title.locator('[data-part=turning]')]) {
-    await expect(mark).toHaveCSS('animation-name', 'spin');
-    await expect(mark).toHaveCSS('animation-duration', '1.8s');
+    await expect(mark).toHaveCSS('animation-name', 'turn');
+    await expect(mark).toHaveCSS('animation-duration', '3s');
   }
   state.offline = true;
   await page.clock.runFor(61_000);
@@ -62,6 +62,7 @@ const pressed = (page: Page, name: string, other: string) =>
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       return {
         says: asked.textContent, waits: 'waiting' in asked.dataset, same: [asked, beside].map((one, i) => look(one) === before[i]),
+        held: [asked, beside].map((one) => getComputedStyle(one).backgroundImage !== 'none'),
         off: beside.disabled, turns: !!document.querySelector('[data-part=turning]'),
       };
     },
@@ -74,10 +75,12 @@ test('A press shows on its own button once its answer is late, and moves nothing
   const places = async () => [await view(page).getByRole('button', { name: 'Relancer' }).or(waits(page)).boundingBox(), await other.boundingBox()];
   const before = await places();
   const ink = await other.evaluate((el) => getComputedStyle(el).color);
+  const ground = await view(page).getByRole('button', { name: 'Relancer' }).evaluate((el) => getComputedStyle(el).backgroundColor);
   const held = holdRequest('order');
-  // At once it takes no other press, and nothing blinks.
-  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, same: [true, true], off: true, turns: false });
+  // At once it takes no other press, and nothing blinks. It stays pressed until its mark says more.
+  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, same: [true, true], held: [true, false], off: true, turns: false });
   await expect(turning(page)).toBeVisible();
+  await expect(waits(page)).toHaveCSS('background-image', 'none');
   await expect(waits(page)).toHaveAccessibleName('Relance…');
   await expect(waits(page)).toBeFocused();
   await expect(waits(page)).toHaveCSS('opacity', '1');
@@ -92,12 +95,23 @@ test('A press shows on its own button once its answer is late, and moves nothing
     return { outlineStyle, stands: outlineColor !== color };
   });
   expect(ring).toEqual({ outlineStyle: 'solid', stands: true });
-  await waits(page).click({ force: true });
+  await waits(page).hover();
+  await expect(waits(page)).not.toHaveCSS('background-color', ground);
+  await page.mouse.down();
+  await expect(waits(page)).not.toHaveAttribute('data-press');
+  await page.mouse.up();
   expect(held.calls()).toBe(1);
-  // It turns, unless its owner asked for less motion, as the other tests do.
-  await expect(turning(page)).toHaveCSS('animation-name', 'none');
+  // The pointer leaves it as it leaves any other. Only what it holds back waits.
+  await page.mouse.move(0, 0);
+  const left = await waits(page).evaluate(async (el) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return getComputedStyle(el).backgroundColor;
+  });
+  expect(left).toBe(ground);
+  // It turns, unless its owner asked for less motion, as the other tests do: then it goes from full to half.
+  await expect(turning(page)).toHaveCSS('animation-name', 'half');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await expect(turning(page)).toHaveCSS('animation-name', 'spin');
+  await expect(turning(page)).toHaveCSS('animation-name', 'turn');
 
   held.release(chat.factory.act({ act: 'retry', id: 'export' }));
   await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();

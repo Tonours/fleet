@@ -96,7 +96,7 @@ function Row({ line, now, reach, current, leaves }: Shown & { line: Line; curren
       title={whole}
       aria-current={opens?.to === 'subject' && opens.subject.id === current ? true : undefined}
       onClick={way.open}
-      className={cn(row, 'cursor-pointer -outline-offset-2 hover:bg-accent aria-[current]:bg-accent motion-safe:transition-[background-color]')}
+      className={cn(row, 'cursor-pointer -outline-offset-2 hover:bg-accent aria-[current]:bg-accent')}
     >
       {words}
     </button>
@@ -182,7 +182,7 @@ export function MovedColumn({
       >
         {roster.stale && (
           <StatusLabel as="p" tone="warning" className="mx-(--inset) my-3 text-sm">
-            {`Dernier relevé · ${roster.timeLabel} (${roster.offline ? 'hors ligne' : 'en pause'})`}
+            Dernier relevé · {roster.timeLabel}
           </StatusLabel>
         )}
         {lines.length > 0 && (

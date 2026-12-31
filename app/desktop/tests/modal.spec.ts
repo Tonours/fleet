@@ -167,6 +167,55 @@ for (const [name, trigger, what, zIndex] of [
     await expect(left(page)).toHaveCount(0);
   });
 
+test('The picture of a menu keeps the lines that it had, whatever its choice changes', { tag: '@flow' }, async ({ page }) => {
+  await hold(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, undefined, true, true);
+  await source(page).click();
+  const menu = page.getByRole('menu');
+  await expect(menu).toBeVisible();
+  const lines = await menu.innerText();
+  // Another machine has tools of its own.
+  await menu.getByRole('menuitemradio', { name: 'macbook-work' }).click();
+  await expect(left(page)).toHaveCount(1);
+  expect(await left(page).innerText()).toBe(lines);
+  await expect(left(page).locator('svg')).toHaveCount(1);
+});
+
+test('The list of profiles leaves a picture too, and the keyboard goes to the message once one is chosen', { tag: '@flow' }, async ({ page }) => {
+  await hold(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, undefined, true, true);
+  const button = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
+  const list = page.getByRole('listbox', { name: 'Profils Fleet' });
+  for (const [close, next] of [
+    [() => page.keyboard.press('Escape'), button],
+    [() => list.getByRole('option').first().click(), page.getByRole('textbox', { name: 'Message à Fleet' })],
+  ] as const) {
+    await button.click();
+    await expect(list).toBeVisible();
+    const lines = await list.innerText();
+    await close();
+    await expect(list).toHaveCount(0);
+    await expect(next).toBeFocused();
+    await expect(left(page)).toHaveCount(1);
+    expect(await left(page).innerText()).toBe(lines);
+    await letGo(page);
+    await expect(left(page)).toHaveCount(0);
+  }
+  // A profile that is gone has a line of its own, until its choice takes it away.
+  await page.evaluate(() => localStorage.setItem('fleet:dialogue:local:profile', JSON.stringify({ version: 2, id: 'gone', fingerprint: 'v1:' + '0'.repeat(64) })));
+  await page.reload();
+  await expect(button).toContainText('gone');
+  await button.click();
+  await expect(list).toBeVisible();
+  const lines = await list.innerText();
+  await list.getByRole('option', { name: 'Revenir au profil par défaut' }).click();
+  await expect(button).toContainText('Claude');
+  await expect(left(page)).toHaveCount(1);
+  expect(await left(page).innerText()).toBe(lines);
+});
+
 test('What closes while it opens fades from where it had come', { tag: '@flow' }, async ({ page }) => {
   await hold(page);
   await page.emulateMedia({ reducedMotion: 'no-preference' });

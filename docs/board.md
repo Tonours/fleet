@@ -108,16 +108,21 @@ Limits:
 
 `fleet topo`, Slack `topo` and Home (there right after *Needs you*, so a long reply cuts later sections first) show the same groups. A topic view (`fleet topo <topic>`) does not.
 
-## Starts on another machine
+## Threads on another machine
 
-With a [balancer](configuration.md#several-machines), `fleet topo` without a topic lists the starts it sent that have no confirmed thread, and `--json` adds them as `lostStarts` with their machine:
+With a [balancer](configuration.md#several-machines), `fleet topo` lists the threads it started on another machine, and without a topic the starts that have no confirmed thread:
 
 ```
+<project>/<slug> on another machine, <state>
 <project>/<slug> never started, start it again: <why>
 <project>/<slug>: its start is not confirmed yet
 ```
 
-The first kind shows for 24 hours, or until the slug is used again. The second shows once a start has waited 45 seconds: do not start it again, Fleet settles it when the machine answers.
+- A thread is read again every 30 s. `, not read since` follows its state once that has failed for 90 s.
+- A start that never happened shows for 24 hours, or until its slug is used again.
+- An unconfirmed start shows after 45 seconds. Do not start it again: Fleet settles it when the machine answers.
+
+`--json` carries them as `elsewhere` and `lostStarts`, each with its machine. The text never names it.
 
 ## Decide
 

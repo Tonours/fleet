@@ -2,7 +2,7 @@
 //! harness transcripts of its pane sessions and the stored tokens of its
 //! plan adversary one-shots, by stage and by profile.
 
-use crate::daemon::asks::{record, text};
+use crate::daemon::asks::{record, refuse_elsewhere, text};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::harness::transcripts::{Budget, Homes, UsageEntry, UsageRead, read_usage};
 use crate::storage::db::{SessionRecord, Storage};
@@ -107,6 +107,7 @@ impl Cost {
         }
         let _held = self.lock.lock().await;
         let Some(thread) = self.storage.thread(&id)? else {
+            refuse_elsewhere(&self.storage, &id)?;
             return Err(CallError::refused(format!("unknown thread: {id}")));
         };
         let panes = self.storage.thread_sessions(&id)?;

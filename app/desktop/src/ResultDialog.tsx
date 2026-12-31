@@ -733,9 +733,9 @@ export function ResultDialog({
           Dernière lecture du résultat · {dateLabel(readAt, scope.board.at)} · consultation seule
         </StatusLabel>
       )}
-      {scope.disabled ? (
+      {scope.lost ? (
         <StatusLabel as="p" tone="warning">
-          Hors connexion · envoi suspendu
+          {scope.lost} · envoi suspendu
         </StatusLabel>
       ) : scope.board.paused ? (
         <StatusLabel as="p" tone="warning">

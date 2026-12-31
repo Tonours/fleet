@@ -404,9 +404,9 @@ Once on, `fleet thread start` picks the machine and you never name one:
 - The other machine needs the same project slug and, for a thread with a repo, a checkout of the same GitHub repository.
 - A discussion goes to the smallest machine with room. A thread with a repo goes to the least busy one. At equal rank it stays here.
 - A machine that is down, paused, full or short of memory or disk takes nothing, and the thread starts here.
-- When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#starts-on-another-machine).
+- When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#threads-on-another-machine).
 
-A thread on another machine cannot be steered or resolved from here yet: use `fleet` on that machine. Turning the balancer off places nothing more, and still follows the threads already sent.
+A thread on another machine shows in `fleet topo`, but cannot be steered or resolved from here yet: use `fleet` on that machine. Turning the balancer off places nothing more, and still follows the threads already sent.
 
 ## Automations
 

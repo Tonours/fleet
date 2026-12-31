@@ -87,6 +87,7 @@ test('a verdict on its way waits on its button and holds the other one', { tag: 
   await read(page);
   const held = holdRequest('proposal');
   await approve(page);
+  await ask(page).getByRole('button', { name: 'Fermer' }).click();
   const waits = detail(page).locator('button[data-waiting]');
   await expect(waits).toHaveAccessibleName('Envoi…');
   await expect(waits).toBeFocused();
@@ -218,6 +219,8 @@ test('a refusal by the daemon leaves the proposal and the private view', { tag: 
   const { decide } = queue;
   queue.decide = (q) => (q.act === 'read' ? decide(q) : 'rejected');
   await approve(page);
+  await expect(ask(page).getByText(/l’agent doit la proposer à nouveau/)).toBeVisible();
+  await ask(page).getByRole('button', { name: 'Annuler' }).click();
   await expect(view(page).getByText(/l’agent doit la proposer à nouveau/)).toBeVisible();
   await expect(detail(page).getByRole('button', { name: 'Approuver…' })).toBeEnabled();
   expect(queue.proposals!.p1.status).toBe('pending');

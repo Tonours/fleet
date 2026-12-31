@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { CopyButton } from '#components/copy-button';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { dateLabel } from './board';
 import type { Pull, ReviewResult } from './proofs';
+import { until, WaitingLine } from './waiting-line';
 
 export type ReviewWatch = Pull & {
   issue: string;
@@ -165,20 +166,17 @@ export function ActivityLog({
 }) {
   const [extra, setExtra] = useState<Activity[]>([]);
   const [hasMore, setMore] = useState(items.length > 10);
-  const [busy, wait] = useState(false);
+  const [sent, say] = useState<Wait>();
   const [failed, fail] = useState(false);
   const lines = [...items.slice(0, 10), ...extra];
   async function load() {
-    wait(true);
     try {
-      const after = await older(lines.at(-1)!.id);
+      const after = await until(older(lines.at(-1)!.id), { says: 'Fleet lit l’activité.', told: say });
       setExtra([...extra, ...after.slice(0, 10)]);
       setMore(after.length > 10);
       fail(false);
     } catch {
       fail(true);
-    } finally {
-      wait(false);
     }
   }
   return (
@@ -196,9 +194,12 @@ export function ActivityLog({
       ))}
       {failed && <p>Lecture impossible. Réessaie plus tard.</p>}
       {hasMore && (
-        <Button variant="outline" disabled={busy} during="Lecture…" onClick={load}>
-          Activité plus ancienne
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" disabled={!!sent} during="Lecture…" onClick={load}>
+            Activité plus ancienne
+          </Button>
+          <WaitingLine wait={sent} />
+        </div>
       )}
     </Disclosure>
   );

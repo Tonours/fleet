@@ -324,6 +324,7 @@ test('An act that waits shows over the talk where its page is small, then leaves
   await ask.getByLabel('Pourquoi').fill('Plus tard.');
   const held = holdRequest('order');
   await ask.getByRole('button', { name: 'Suspendre' }).click();
+  await ask.getByRole('button', { name: 'Fermer' }).click();
   const waits = act(page).getByRole('button', { name: 'Suspension…' });
   await expect(waits).toBeInViewport({ ratio: 1 });
   await expect(waits).toBeFocused();

@@ -1018,7 +1018,7 @@ test.describe('on a phone', () => {
   test('A list that the keys of the phone did not sign for is asked for again in its place', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const { holdRequest } = await start(page, { prepare: lists(2, 3) });
-    const held = (['blockages', 'access'] as const).map(holdRequest);
+    const held = (['blockages', 'access'] as const).map((what) => holdRequest(what));
     await machine(page, 'atelier');
     for (const one of held) await expect.poll(one.waiting).toBe(true);
     for (const one of held) one.release('locked');

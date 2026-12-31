@@ -186,15 +186,15 @@ test('each thing that the daemon says of an order has one word, one mark, one ac
     }
 });
 
-test('while a contested version is checked or read again, its page announces a decision', () => {
+test('while a contested version is checked, its page announces a decision, and nothing while it is read again', () => {
   const then = (n, own) => {
     const pieces = [{ name: 'checks.required', state: 'waiting', why: 'Tests runs' }, answered('logic', n)];
     return told(order('checking', { who: 'github', action: 'checks.required: Tests runs', evidence: pieces, ...own }))[1];
   };
   assert.equal(then(1), 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.');
   assert.equal(then(2), 'Seul Claude a répondu à 2 objections graves. Ensuite : ta décision sur les objections. Tu n’as rien à faire.');
-  const read = { phase: 'reviewing', who: 'fleet', action: 'reads the PR again after its start', evidence: [{ name: 'checks.required', state: 'given' }, answered()] };
-  assert.match(then(1, read), /Ensuite : ta décision sur l’objection\./);
+  const read = { phase: 'reviewing', who: 'fleet', action: 'reads the PR again; the last try failed: no login', evidence: [{ name: 'checks.required', state: 'unread' }, answered()] };
+  assert.doesNotMatch(then(1, read), /Ensuite|décision/);
   assert.match(told(order('checking', { who: 'github', evidence: [answered()] }), 'Son agent')[1], /^Seul son agent a répondu/);
   const mends = { who: 'agent', evidence: [{ name: 'checks.required', state: 'missing', why: 'Tests failed' }, answered()], action: 'checks.required: Tests failed' };
   assert.equal(then(1, mends), 'Ensuite : nouveaux contrôles, puis ta décision sur l’objection. Tu n’as rien à faire.');
@@ -206,7 +206,10 @@ test('while a contested version is checked or read again, its page announces a d
   assert.equal(then(1, { evidence: [checks, answered(), due] }), 'Seul Claude a répondu à 1 objection grave. Ensuite : un autre agent relit le changement. Tu n’as rien à faire.');
   assert.equal(then(1, { ...mends, evidence: [...mends.evidence, due] }), 'Ensuite : nouveaux contrôles, puis la relecture. Tu n’as rien à faire.');
   const tests = { name: 'review.attack_tests', state: 'missing', why: 'the threat review lists 2 attack tests: keep them in the suite' };
-  assert.equal(then(1, { evidence: [checks, answered(), tests] }), 'Seul Claude a répondu à 1 objection grave. Ensuite : la relecture. Tu n’as rien à faire.');
+  assert.equal(
+    then(1, { evidence: [checks, answered(), tests] }),
+    'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  );
 });
 
 test('while its checks run, an order announces another review only when one is due', () => {

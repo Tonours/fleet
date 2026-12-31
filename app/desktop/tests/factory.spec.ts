@@ -306,7 +306,7 @@ test('While a version is checked, the step of the review announces what its page
   await enter(page);
   for (const [name, then, says] of [
     [contested.title!, 'Ensuite : un autre agent relit le changement.', 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.'],
-    ['Ordre last', 'Ensuite : ta décision.', 'Cette étape vient quand les contrôles passent.'],
+    ['Ordre last', 'Ensuite : son agent corrige ce qu’une relecture a déjà trouvé.', 'Cette étape vient quand les contrôles passent.'],
   ]) {
     await rows(page).filter({ hasText: name }).click();
     await expect(view(page).getByRole('article')).toContainText(then);

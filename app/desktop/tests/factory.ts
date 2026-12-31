@@ -53,6 +53,11 @@ export const blocks = (axis: string, round: 1 | 2) => ({
   why: `round ${round} of the ${axis} review has 1 blocking: fix or refute each, then \`fleet order submit\` with \`--findings\`${round === 2 ? ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried' : ''}`,
 });
 const runs = (round: number) => ({ state: 'waiting' as const, why: `round ${round} runs` });
+const replan = { state: 'missing' as const, why: 'the plan changed: say how the change answers it with `fleet order submit`' };
+const reserved = { name: 'paths.reserved', state: 'missing' as const, why: 'it changes docs/a.md, which no order may: put it back as it is on main' };
+/** Until it is read again, all that its PR had given is only what an earlier daemon read. */
+const unread = (reviews: Record<string, Omit<Piece, 'name'>>) =>
+  evidence(reviews).map((piece) => (piece.state === 'given' && !piece.name.startsWith('plan.') ? { name: piece.name, state: 'unread' as const } : piece));
 const checked = (reviews: Record<string, Omit<Piece, 'name'>>) => ({
   who: 'github' as const, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
 });
@@ -147,9 +152,30 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   },
   {
     phases: ['checking'], own: checked({ 'review.logic': blocks('logic', 2) }),
-    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : ta décision. Tu n’as rien à faire.',
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
   },
-  { phases: [...pr, 'ready'], own: { who: 'fleet', action: 'reads the PR again after its start' }, word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.' },
+  {
+    phases: ['checking'], own: checked({ 'review.spec': replan, 'review.logic': only('logic') }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': blocks('logic', 1), 'review.spec': replan }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.spec': replan, 'review.threat': only('threat') }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: [...pr, 'ready'], own: { who: 'fleet', action: 'reads the PR again after its start', evidence: unread({}) },
+    word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.', then: 'Tu n’as rien à faire.',
+  },
+  {
+    phases: pr, own: { who: 'fleet', action: 'reads the PR again after its start', evidence: unread({ 'review.logic': only('logic') }) },
+    word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.', then: 'Seul Claude a répondu à 1 objection grave. Tu n’as rien à faire.',
+  },
   { phases: ['ready'], own: { who: 'fleet', action: `takes ${url} out of draft` }, word: 'Fleet s’en occupe', mark: 'running', now: 'Sort la PR du brouillon.' },
   { phases: work, own: { action: 'sleeps until Fleet wakes it for plan.archived: missing' }, word: 'En veille', mark: 'resting', now: 'En veille.' },
   {
@@ -177,7 +203,23 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   { phases: ['building'], own: { action: 'its agent builds the change' }, word: 'Écrit le code', mark: 'running', now: 'Claude écrit le code.' },
   {
     phases: pr, own: { action: 'plan.archived: the plan is not archived with `fleet order archive <path>`' },
-    word: 'Complète la PR', mark: 'running', now: 'Plan archivé : l’agent n’a pas encore archivé le plan.',
+    word: 'Complète la PR', mark: 'running', now: 'Plan archivé : l’agent n’a pas encore archivé le plan.', then: 'Sans défaut, la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.spec: ${replan.why}`, evidence: evidence({ 'review.spec': replan, 'review.logic': only('logic') }) },
+    word: 'Complète la PR', mark: 'running', now: 'Réponse au plan : le plan a changé, l’agent doit dire comment la PR y répond.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `paths.reserved: ${reserved.why}`, evidence: [reserved, ...evidence({ 'review.logic': only('logic') })] },
+    word: 'Complète la PR', mark: 'running', now: 'Fichiers réservés : il touche docs/a.md, réservé.',
+    then: 'Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne. Seul Claude a répondu à 1 objection grave. Ensuite : nouveaux contrôles, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'],
+    own: { action: 'checks.required: Tests has not run on this commit', evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests has not run on this commit' }, 'review.logic': only('logic') }) },
+    word: 'Complète la PR', mark: 'running', now: 'Contrôles de GitHub : tests n’a pas tourné sur ce commit.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : les contrôles de GitHub, puis ta décision sur l’objection. Tu n’as rien à faire.',
   },
 ];
 

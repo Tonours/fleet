@@ -91,8 +91,15 @@ const draftKeys = keySelection((names, start) =>
   names.filter((key) => key.startsWith(start) && key.endsWith(':draft')).map((key) => key.slice(start.length, -':draft'.length)),
 );
 
+const edited = (d?: Draft) => !!d?.answers.some((a) => a.keys.length || a.text?.trim());
+
+/** What the owner wrote or chose there, if anything is left of it. */
+export function draftOf(scope: Scope, id: string, memory: Map<string, Draft>) {
+  const draft = peek(scope, id, memory);
+  return edited(draft) ? draft : undefined;
+}
+
 export function hasDecisionDraft(scope: Scope, memory: Map<string, Draft>) {
-  const edited = (d?: Draft) => !!d?.answers.some((a) => a.keys.length || a.text?.trim());
   return [...memory.values()].some(edited) || draftKeys(prefix(scope)).some((id) => edited(peek(scope, id, memory)));
 }
 

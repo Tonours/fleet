@@ -31,8 +31,9 @@ export function LostDecision({
     <div data-part="ask-decision">
       <Asked name={name} whole={whole} text={question.text} until={question.deadline} headingId={headingId} at={at} />
       <StatusLabel as="p" role="status" tone="warning" className="mt-3 mb-0 text-sm/5">
-        {readOnly ? 'Décision en lecture seule.' : 'Décision absente du dernier relevé des demandes à traiter.'} Envoi
-        suspendu.
+        {readOnly
+          ? 'Décision en lecture seule. Envoi suspendu.'
+          : 'Cette question n’attend plus ta réponse : son agent l’a retirée, ou elle a été réglée ou regroupée ailleurs.'}
       </StatusLabel>
       {saved && (
         <section className="mt-4 grid gap-2">

@@ -44,7 +44,7 @@ import {
   type Prompt,
   type Receipt,
   hasDecisionDraft,
-  peek,
+  draftOf,
   pendingId,
   predecessors,
 } from './decisions';
@@ -549,6 +549,19 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     if ((space === 'chief' || day) && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
   }, [space, stands, staged, kept, lost, first, picked]);
+
+  /** One that leaves the reading before its answer makes way for the next one, unless its owner wrote in it. It stays under
+   *  the pointer until this one goes. One that had left when it was opened is told instead: nothing takes its place. */
+  const alive = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (!lost) alive.current = top;
+    if (!day || !lost?.id || known || alive.current !== top || draftOf(props, lost.id, props.drafts)) return;
+    const leave = () => pick(undefined);
+    const place = drawnCard.current?.parentElement;
+    if (!place?.matches(':hover')) return leave();
+    place.addEventListener('pointerleave', leave, { once: true });
+    return () => place.removeEventListener('pointerleave', leave);
+  }, [day, lost, known, top]);
 
   const news = useNews(props, space);
   useLayoutEffect(() => {
@@ -1229,7 +1242,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           headingId={askedId}
           at={board.at}
           readOnly={!!known}
-          saved={lost.id ? peek(props, lost.id, props.drafts) : undefined}
+          saved={lost.id ? draftOf(props, lost.id, props.drafts) : undefined}
           leave={() => {
             pick(undefined);
             toRequest(next[0]);

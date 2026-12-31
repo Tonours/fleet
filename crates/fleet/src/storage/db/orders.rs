@@ -136,10 +136,11 @@ pub(super) fn admit_order_on(
     thread: &NewThread,
     at: &str,
     provenance: Option<&Value>,
+    checkout: Option<&str>,
 ) -> Res<()> {
     execute(
         conn,
-        "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?)",
+        "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at, checkout) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?)",
         params![
             order.id,
             order.request,
@@ -151,7 +152,8 @@ pub(super) fn admit_order_on(
             order.recipe,
             order.recipe_digest,
             OrderPhase::Planning,
-            at
+            at,
+            checkout
         ],
     )?;
     // An order asks for its plan: a crash after this row must not lose that.
@@ -372,8 +374,8 @@ impl Storage {
                      AND o.id IS NOT ?2
                      AND (?9 IS NULL OR o.id IN (SELECT value FROM json_each(?9)))
                      AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
-                     AND (o.project, o.repo) IN (
-                        SELECT q.project, q.repo FROM factory_orders q
+                     AND (o.project, COALESCE(o.checkout, 'path:' || o.repo)) IN (
+                        SELECT q.project, COALESCE(q.checkout, 'path:' || q.repo) FROM factory_orders q
                         JOIN json_each((SELECT body FROM factory_improvements WHERE id = ?4), '$.evidence') e
                         ON q.id = json_extract(e.value, '$.order'))
                      ORDER BY {sort} LIMIT ?5"

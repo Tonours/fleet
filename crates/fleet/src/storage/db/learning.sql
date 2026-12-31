@@ -1,10 +1,15 @@
 -- An order can outlive its agent. Keep the count if the thread is pruned
 -- before the closing fact can record it. NULL means no observation.
 ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0);
+-- Capture the checkout at admission. Resolving a symlink again when the
+-- owner decides a verdict could silently move old evidence to a new repo.
+ALTER TABLE factory_orders ADD COLUMN checkout TEXT;
 
 -- A thread id can be reused while some of its questions still exist.
 -- Bind each question to the order that was open when it was asked. At
--- upgrade, only a matching live thread can establish that association.
+-- upgrade, a retained answer can belong to a pruned predecessor. The
+-- current session is authoritative even when the clock has moved back.
+-- For older sessions use their start, or the question time if sessionless.
 CREATE INDEX factory_orders_open_thread ON factory_orders(thread) WHERE closed_at IS NULL;
 ALTER TABLE questions ADD COLUMN factory_order TEXT;
 UPDATE questions AS q SET factory_order = (
@@ -13,6 +18,12 @@ UPDATE questions AS q SET factory_order = (
         AND t.slug = o.slug AND t.repo = o.repo
     WHERE o.closed_at IS NULL AND q.from_thread = t.id
         AND (q.project IS NULL OR q.project = t.project)
+        AND CASE
+            WHEN q.session_id IS NULL THEN q.created_at >= t.created_at
+            WHEN q.session_id = t.session_id THEN 1
+            ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
+                         AND s.thread = t.id AND s.started_at >= t.created_at)
+        END
     ORDER BY o.rowid DESC LIMIT 1
 ) WHERE q.from_thread IS NOT NULL;
 

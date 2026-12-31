@@ -1422,7 +1422,7 @@ pub(super) fn migrate(conn: &Connection) -> Res<()> {
                 .unwrap_or("");
             conn.execute_batch(migration)?;
             if next + 1 == 107 {
-                learning::bind_legacy_launches(conn)?;
+                learning::bind_legacy_checkouts(conn)?;
             }
             let mut check = conn.prepare("PRAGMA foreign_key_check")?;
             let broken = check.query_map([], |_| Ok(()))?.count();

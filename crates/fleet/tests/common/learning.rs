@@ -555,6 +555,7 @@ fn upgrade_learning(env: &Env) {
             "DROP TABLE factory_learning;
              DROP INDEX factory_orders_open_thread;
              ALTER TABLE questions DROP COLUMN factory_order;
+             ALTER TABLE factory_orders DROP COLUMN checkout;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
@@ -822,6 +823,133 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
     });
 }
 
+fn admit_sample(env: &Env, slug: &str, thread_id: &str, repo: &str, project: &str) -> Order {
+    let storage = &env.storage;
+    let id = format!("o-{slug}");
+    let thread = NewThread {
+        id: thread_id.into(),
+        project: project.into(),
+        slug: slug.into(),
+        repo: Some(repo.into()),
+        dir: format!("/d/{slug}"),
+        task: "Test the change.".into(),
+        created_by: "owner".into(),
+        kind: None,
+        parent: None,
+        model: None,
+        effort: None,
+        harness: None,
+        profile: None,
+        done_when: None,
+    };
+    let order = NewOrder {
+        id: id.clone(),
+        request: id.clone(),
+        tier: "standard".into(),
+        recipe: RECIPE.into(),
+        recipe_digest: "d".into(),
+        expectations: Map::new(),
+    };
+    storage.record_order_thread(&thread, &order).unwrap();
+    storage.order(&id).unwrap().unwrap()
+}
+
+#[test]
+fn owner_restarts_follow_the_admitted_checkout_when_a_link_is_retargeted() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let alias = Path::new(&made.repo).with_extension("alias");
+        let other = Path::new(&made.repo).with_extension("other");
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
+        let path = alias.to_str().unwrap();
+        let original = admit_sample(&made.env, "old", "t1", path, "p1");
+        let storage = &made.env.storage;
+        assert!(
+            storage
+                .move_order(&original, OrderPhase::Abandoned, "owner", "retry")
+                .unwrap()
+        );
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&other, &alias).unwrap();
+        let replacement = admit_sample(&made.env, "replacement", "t2", path, "p1");
+        let same = admit_sample(&made.env, "same", "t3", &made.repo, "p1");
+        let link = |id| {
+            record(
+                &original.id,
+                0,
+                json!({"kind":"outcome","outcome":"unknown","cause":"base","restart":id}),
+            )
+        };
+        assert!(made.call(link(&replacement.id)).await.is_err());
+        made.call(link(&same.id)).await.unwrap();
+        assert_eq!(assessment(&made.orders, &original.id)["restart"], same.id);
+    });
+}
+
+#[test]
+fn comparisons_and_verdicts_use_the_checkout_at_admission_across_alias_changes() {
+    run(async {
+        let made = Studied::new(0, true, Some(&[measured("stall")]));
+        let storage = &made.env.storage;
+        let admit = |slug: &str, repo: &str, project: &str| {
+            let current = admit_sample(&made.env, slug, &format!("t-{slug}"), repo, project);
+            assert!(
+                storage
+                    .step_order(
+                        &current,
+                        OrderPhase::Delivered,
+                        "stalled",
+                        "daemon",
+                        &json!({})
+                    )
+                    .unwrap()
+            );
+        };
+        admit("n0", &made.repo, "p1");
+        upgrade_learning(&made.env);
+        let launched = work(&made).await;
+        let current = storage.order(&launched).unwrap().unwrap();
+        assert!(
+            storage
+                .move_order(&current, OrderPhase::Delivered, "daemon", "merged")
+                .unwrap()
+        );
+        let one = proposal(&made).await;
+        made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        let alias = Path::new(&made.repo).with_extension("alias");
+        let other = Path::new(&made.repo).with_extension("other");
+        std::fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
+        let repo = alias.to_str().unwrap();
+        let reopened = orders(&made.env, spec(repo));
+        admit("alias", repo, "p1");
+        admit("another-project", repo, "p2");
+        let shown = reopened.study_call(Some(&json!({}))).await.unwrap();
+        let progress = &shown["improvements"][0]["learning"];
+        assert_eq!(progress["bound"], true);
+        assert_eq!(progress["comparison"]["after"]["ids"], json!(["o-alias"]));
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&other, &alias).unwrap();
+        admit("replacement", repo, "p1");
+        let updated = proposal(&made).await;
+        let after = &updated["learning"]["comparison"]["after"];
+        assert_eq!(after["ids"], json!(["o-alias"]));
+        let cite = |id| {
+            record(
+                "i1-1",
+                revision(&updated),
+                json!({"kind":"verdict","verdict":"ineffective","orders":[id],"finding":"Still stalls."}),
+            )
+        };
+        assert!(made.call(cite("o-replacement")).await.is_err());
+        assert!(made.call(cite("o-another-project")).await.is_err());
+        made.call(cite("o-alias")).await.unwrap();
+    });
+}
+
 #[test]
 fn activation_separates_same_millisecond_admissions_for_both_comparison_and_verdict() {
     run(async {
@@ -1083,6 +1211,8 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
                         q.created_at = order.created_at.clone();
                     } else {
                         q.created_at = "2001-01-01T00:00:00.000Z".into();
+                        // The live session still proves its origin during the upgrade.
+                        q.session_id = Some("s1".into());
                     }
                 });
                 let answer = QuestionAnswer {
@@ -1142,27 +1272,65 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
     run(async {
         let line = Line::new(RECIPE).await;
         let storage = &line.env.storage;
-        let order = storage.order(&line.id).unwrap().unwrap();
-        // The previous agent was pruned before schema 107 could save its count.
-        // Both orders remain open and the same project reuses its thread id.
+        let prior = storage.order(&line.id).unwrap().unwrap();
+        // Retention leaves the answers behind. A later question timestamp
+        // cannot make the previous session belong to the replacement.
+        asks(&line, "stale", |q| {
+            q.created_at = "2099-01-01T00:00:00.000Z".into();
+            q.session_id = Some("s1".into());
+        });
+        answered(&line, "stale", 0, [None, Some("old answer")], "owner");
+        asks(&line, "sessionless", |q| {
+            q.created_at = "2001-01-01T00:00:00.000Z".into()
+        });
+        answered(&line, "sessionless", 1, [None, Some("old answer")], "owner");
+        line.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
         db(&line.env)
-            .execute(
-                "INSERT INTO factory_orders (rowid,id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
-                 SELECT rowid - 1,'prior',lower(hex(zeroblob(32))),project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,'2001-01-01T00:00:00.000Z'
-                 FROM factory_orders WHERE id=?",
-                [&line.id],
+            .execute_batch(
+                "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at;
+             UPDATE sessions SET started_at='2001-01-01T00:00:00.000Z' WHERE id='s1';",
             )
             .unwrap();
-        asks(&line, "before", |_| {});
+        let pruned = storage
+            .prune_threads(
+                &[line.thread()],
+                &[prior.thread.clone()].into(),
+                i64::MAX,
+                false,
+            )
+            .unwrap();
+        assert_eq!(pruned.removed, std::slice::from_ref(&prior.thread));
+        assert_eq!(count(&line.env, "questions"), 2);
+        let order = admit_sample(
+            &line.env,
+            &prior.slug,
+            &prior.thread,
+            &prior.repo,
+            &prior.project,
+        );
+        // Both orders are open before the migration and only one thread is live.
+        asks(&line, "before", |q| q.created_at = order.created_at.clone());
         answered(&line, "before", 1, [None, Some("before")], "owner");
         upgrade_learning(&line.env);
+        let stale: i64 = db(&line.env)
+            .query_row(
+                "SELECT count(*) FROM questions WHERE id IN ('stale','sessionless') AND factory_order IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stale, 2);
         asks(&line, "after", |_| {});
         answered(&line, "after", 2, [None, Some("after")], "owner");
         assert_eq!(
             storage.open_order_of(&order.thread).unwrap().unwrap().id,
             order.id
         );
-        for (id, expected) in [(order.id.as_str(), json!(2)), ("prior", Value::Null)] {
+        for (id, expected) in [
+            (order.id.as_str(), json!(2)),
+            (prior.id.as_str(), Value::Null),
+        ] {
             let current = storage.order(id).unwrap().unwrap();
             assert!(
                 storage

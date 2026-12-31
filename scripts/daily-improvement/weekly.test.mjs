@@ -17,8 +17,9 @@ function database(t) {
   const path = join(privateDir(join(home, 'Library/Application Support/fleet')), 'fleet.sqlite');
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
-    CREATE TABLE questions (id TEXT PRIMARY KEY, from_thread TEXT, project TEXT, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
-    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL);
+    CREATE TABLE questions (id TEXT PRIMARY KEY, from_thread TEXT, project TEXT, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT, session_id TEXT, created_at TEXT);
+    CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL, session_id TEXT);
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, thread TEXT, started_at TEXT);
     CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
   t.after(() => db.close());
   return { config: { home, state }, db, path };
@@ -169,7 +170,7 @@ test('the frozen audit counts factory activity independently from its sample and
     ('[]', 'failed', '${window.from}', '2026-11-04'),
     ('[]', 'complete', '2026-11-08', '${window.to}'),
     ('[]', 'running', '2026-11-08', NULL);
-    INSERT INTO threads VALUES ('worker', 'private project', 'fix', '/private/checkout', '${window.from}');
+    INSERT INTO threads (id, project, slug, repo, created_at) VALUES ('worker', 'private project', 'fix', '/private/checkout', '${window.from}');
     INSERT INTO factory_improvements VALUES
     ('i1', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}'),
     ('i2', 1, '{}', 'dismissed', NULL, '2026-11-05'),

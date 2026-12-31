@@ -93,9 +93,18 @@ assessment keeps the previous one and leaves the order journal intact
 
 The overview covers the last 40 closed orders, in the order Fleet recorded
 their closures. A clock change or late cost report leaves that sequence
-intact. Each comparison uses only the project and repository pairs that
-supplied the quotes. Among orders
-that Fleet has never studied, the earliest admission sets the cutoff.
+intact. Each comparison uses only the projects and checkouts that supplied
+the quotes. Fleet records the checkout when an order starts. Two paths to
+that checkout count together, even if a symlink later changes destination.
+When both records lack a checkout identity, their paths must match exactly.
+Fleet applies the same check when you link an abandoned order to its restart.
+
+On upgrade, Fleet uses the session that asked a question to distinguish
+successive uses of a thread ID. For questions without a session it uses the
+question time. Once upgraded, Fleet links new questions at creation, even
+if the clock moves back.
+
+Among orders that Fleet has never studied, the earliest admission sets the cutoff.
 Reference orders must have closed before that admission.
 Fleet uses the order of admissions and closing events, even when the clock
 moves back. Later cost readings do not count. If every order was studied

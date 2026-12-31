@@ -30,15 +30,19 @@ pub(crate) struct Launch {
 impl Launch {
     /// A checkout can move or be replaced while admission prepares its base.
     pub fn checkout(project: &str, repo: &str, route: &str) -> Option<(String, u64)> {
-        Self::fingerprint(project, repo, route, None)
+        let checkout = Checkout::read(project, repo, route)?;
+        Some((checkout.key, checkout.device))
     }
+}
 
-    fn fingerprint(
-        project: &str,
-        repo: &str,
-        route: &str,
-        legacy_admission: Option<u128>,
-    ) -> Option<(String, u64)> {
+struct Checkout {
+    key: String,
+    device: u64,
+    created: [Option<SystemTime>; 2],
+}
+
+impl Checkout {
+    fn read(project: &str, repo: &str, route: &str) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
         let root = std::fs::canonicalize(repo).ok()?;
         let meta = root.metadata().ok()?;
@@ -58,26 +62,19 @@ impl Launch {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return None,
         };
-        if let Some(at) = legacy_admission
-            && !matches_admission(at, [directory.1, git.and_then(|stamp| stamp.1)])
-        {
-            return None;
-        }
         // A configured UTF-8 link may resolve to an unrepresentable path.
         // Refuse the binding without losing bytes in the checkout identity.
         let binding = json!([project, root.to_str()?, role, directory, git]);
-        Some((crate::json::sha256_hex(&binding.to_string()), meta.dev()))
+        Some(Self {
+            key: crate::json::sha256_hex(&binding.to_string()),
+            device: meta.dev(),
+            created: [directory.1, git.and_then(|stamp| stamp.1)],
+        })
     }
 
-    fn legacy_binding(launch: &Value) -> Option<String> {
-        let at = crate::time::parse_ms(launch["createdAt"].as_str()?)?;
-        let (binding, _) = Self::fingerprint(
-            launch["project"].as_str()?,
-            launch["legacyRepo"].as_str()?,
-            "project",
-            Some(u128::try_from(at).ok()?),
-        )?;
-        Some(binding)
+    fn at(&self, admission: &str) -> Option<&str> {
+        let at = u128::try_from(crate::time::parse_ms(admission)?).ok()?;
+        matches_admission(at, self.created).then_some(&self.key)
     }
 }
 
@@ -90,39 +87,66 @@ fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
     })
 }
 
-/// Migration 107 recovers only unambiguous launches. Capture their checkout
-/// once, inside the migration, even if a different repository appears later.
-pub(super) fn bind_legacy_launches(conn: &Connection) -> Res<()> {
+/// Resolve each recorded path once in migration 107. A later symlink edit
+/// cannot change which orders can witness an improvement.
+pub(super) fn bind_legacy_checkouts(conn: &Connection) -> Res<()> {
     let rows = query_all(
         conn,
-        "SELECT improvement, body FROM factory_learning WHERE kind = 'launch'",
+        "SELECT 0, id, project, repo, created_at FROM factory_orders WHERE repo LIKE '/%'
+         UNION ALL
+         SELECT 1, improvement, json_extract(body, '$.project'),
+                json_extract(body, '$.legacyRepo'), json_extract(body, '$.createdAt')
+         FROM factory_learning WHERE kind = 'launch'",
         [],
-        |row| Ok((row.get::<_, String>(0)?, json_column::<Value>(row, "body")?)),
+        |row| {
+            Ok((
+                row.get::<_, bool>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        },
     )?;
-    for (id, launch) in rows {
-        execute(
-            conn,
+    let mut checkouts = BTreeMap::new();
+    for (launch, id, project, repo, at) in rows {
+        let key = checkouts
+            .entry((project, repo))
+            .or_insert_with_key(|(project, repo)| Checkout::read(project, repo, "project"))
+            .as_ref()
+            .and_then(|checkout| checkout.at(&at));
+        let sql = if launch {
             "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
-             WHERE id = ? AND state = 'started'",
-            params![Launch::legacy_binding(&launch), id],
-        )?;
+             WHERE id = ? AND state = 'started'"
+        } else {
+            "UPDATE factory_orders SET checkout = ? WHERE id = ?"
+        };
+        execute(conn, sql, params![key, id])?;
     }
     Ok(())
 }
 
 impl FactoryWork {
     pub(super) fn admit_on(&self, conn: &Connection, thread: &NewThread, at: &str) -> Res<()> {
+        let route = self.launch.as_ref().map_or("order", |l| l.route.as_str());
+        let checkout = thread
+            .repo
+            .as_deref()
+            .and_then(|repo| Checkout::read(&thread.project, repo, route));
         if let Some(order) = &self.order {
-            orders::admit_order_on(conn, order, thread, at, self.provenance.as_ref())?;
+            orders::admit_order_on(
+                conn,
+                order,
+                thread,
+                at,
+                self.provenance.as_ref(),
+                checkout.as_ref().map(|one| one.key.as_str()),
+            )?;
         }
         let Some(launch) = &self.launch else {
             return Ok(());
         };
-        let binding = thread
-            .repo
-            .as_deref()
-            .and_then(|repo| Launch::checkout(&thread.project, repo, &launch.route));
-        if !binding.is_some_and(|(key, dev)| key == launch.binding && dev == launch.device) {
+        if !checkout.is_some_and(|one| one.key == launch.binding && one.device == launch.device) {
             return Err(Failure::Refused(
                 "the target changed during admission".into(),
             ));
@@ -250,7 +274,9 @@ pub(super) fn decide_on(
 // if the clock jumps. Only legacy records without facts need the dates.
 const FOLLOW_UPS: &str = "
     FROM factory_orders original
-    JOIN factory_orders later ON later.project = original.project AND later.repo = original.repo
+    JOIN factory_orders later ON later.project = original.project
+        AND COALESCE(later.checkout, 'path:' || later.repo) =
+            COALESCE(original.checkout, 'path:' || original.repo)
     WHERE original.id = ?1 AND later.rowid > original.rowid
       AND original.closed_at IS NOT NULL
       AND COALESCE(

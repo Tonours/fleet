@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 // Digest of the trusted Etabli suite, including its judges. Update together
 // with both shared fixtures and the process-boundary test.
-pub(super) const SUITE: &str = "73f4fb05fd80eaf74eb018c1ac45e4667347e0f9e513df0f151b3687b9c3aa59";
+pub(super) const SUITE: &str = "71d1287be8b4ef80b19046030e9b567d2f8d768c553636694635eaae9fa70da7";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

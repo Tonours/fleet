@@ -144,6 +144,21 @@ test('messages at rest are not measured again', { tag: '@flow' }, async ({ page 
   expect(await times()).toBeLessThan(10);
 });
 
+test('one screen in either direction is ready before the next scroll event', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  await read(page);
+  await honest(page);
+  const deferred = await page.getByRole('main').evaluate((main) => {
+    const { top, bottom, height } = main.getBoundingClientRect();
+    return [...main.querySelectorAll('[data-part=transcript] > article')].filter((one) => {
+      const at = one.getBoundingClientRect();
+      return at.bottom > top - height && at.top < bottom + height && getComputedStyle(one).contentVisibility === 'auto';
+    }).map((one) => one.getAttribute('data-turn-seq'));
+  });
+  expect(deferred).toEqual([]);
+});
+
 for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
   test(`messages off screen are not drawn and move nothing, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });

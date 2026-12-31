@@ -40,6 +40,8 @@ test('A slash offers the commands of the window and the skills, and a key takes 
 test('A command acts at once and leaves the field empty', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await composer(page).pressSequentially('/cl');
+  await composer(page).dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  await expect(composer(page), 'the key of an input method takes nothing').toHaveValue('/cl');
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-part=message]')).toHaveCount(0);
   await expect(composer(page)).toHaveValue('');

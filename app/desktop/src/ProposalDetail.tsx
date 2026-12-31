@@ -6,6 +6,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { dateLabel } from './board';
 import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReason, type Verdict } from './proposals';
+import { excess } from './writing';
 
 const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
 
@@ -36,8 +37,7 @@ export function ProposalDetail({
 }) {
   const [reason, setReason] = useState<RejectReason | ''>('');
   const [note, setNote] = useState('');
-  // The daemon counts characters, where `maxLength` counts UTF-16 units.
-  const long = [...note.trim()].length > 1000;
+  const extra = excess(note.trim(), { characters: 1000 });
   const when = (value: string) => dateLabel(Date.parse(value), new Date(at).toISOString());
   const passed = argumentsOf(proposal.args);
   const facts = [
@@ -120,7 +120,7 @@ export function ProposalDetail({
           }
           title="Refuser cette proposition ?"
           action="Refuser"
-          disabled={busy || !reason || long}
+          disabled={busy || !reason || !!extra}
           confirm={() => reason && decide({ act: 'reject', reason, ...(note.trim() && { note: note.trim() }) })}
         >
           <p className="m-0 text-muted-foreground">Fleet n’exécute rien et garde ta raison.</p>
@@ -141,14 +141,11 @@ export function ProposalDetail({
             Précision, facultative
             <Textarea
               rows={3}
-              aria-invalid={long}
+              excess={extra}
               value={note}
               onChange={(e) => setNote(e.currentTarget.value)}
             />
           </label>
-          <p role="status" className="m-0 mt-1 text-xs/5 text-destructive empty:hidden">
-            {long && 'La précision dépasse 1 000 caractères.'}
-          </p>
         </AlertDialog>
         {busy && <StatusLabel tone="muted" className="self-center text-sm/5">Envoi…</StatusLabel>}
       </div>

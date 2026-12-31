@@ -593,7 +593,9 @@ test('a message refused while the page scrolls does not hold it back', { tag: '@
   await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
   const main = page.getByRole('main');
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  await composer(page).fill('x'.repeat(9 * 1024));
+  /** It fits alone, and no more with the line of its file. */
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('x'.repeat(8 * 1024));
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   /** The key comes with the first step: the view still follows the end. */
   await main.evaluate((el) =>
@@ -607,7 +609,8 @@ test('a message refused for its length leaves the reader where they are', { tag:
   await page.setViewportSize({ width: 1280, height: 720 });
   await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  const long = 'x'.repeat(9 * 1024);
+  const long = 'x'.repeat(8 * 1024);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await composer(page).fill(long);
   await view(page, 0);
   await composer(page).press('Enter');

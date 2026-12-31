@@ -3,7 +3,7 @@ import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { called, completed, naming, offered, type Offer, type Skills } from './naming';
 import type { Scope } from './desktop';
-import { exchange } from './dialogue';
+import { composing, exchange } from './dialogue';
 
 /** The commands and the skills that a field offers while a name is written after a slash. */
 export function useCompletion({ scope, field, text, write, harness, commands = [], disabled }: {
@@ -79,7 +79,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   }
   /** Whether the list took the key. */
   function key(e: KeyboardEvent) {
-    if (!open || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
+    if (!open || composing(e.nativeEvent) || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       moved.current = true;
       pick((at + (e.key === 'ArrowDown' ? 1 : -1) + offers.length) % offers.length);

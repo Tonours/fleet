@@ -30,6 +30,7 @@ import {
   type Preview,
 } from './proofs';
 import { parts } from './tally';
+import { excess } from './writing';
 
 const label = { passed: 'Réussi', failed: 'Échec', blocked: 'Bloqué', untested: 'À vérifier' };
 const tone: Record<keyof typeof label, BadgeTone> = {
@@ -70,6 +71,8 @@ function previousCorrections(prefix: string, current: string) {
 
 type Screen = Preview & { proof?: Proof; pair?: Pair; textOnly?: boolean };
 const field = 'mt-3 block';
+/** The bytes that the daemon takes of each text of a check. */
+const most = { title: 180, steps: 2048, after: 4096, data: 4096, before: 4096 };
 const entry = 'border-t border-border py-4';
 const sides = 'my-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,14.875rem),1fr))] gap-3';
 const side = 'mb-1 text-xs font-medium text-muted-foreground';
@@ -515,14 +518,19 @@ export function ResultDialog({
   }
   const c = editor?.check;
   const correcting = editor?.action === 'correct';
+  const extra = (name: keyof typeof most) => excess(c?.[name] ?? '', { bytes: most[name] });
+  const requestExtra = excess(editor?.request ?? '', { bytes: 4096 });
   const complete = correcting
-    ? editor.request.trim()
+    ? editor.request.trim() && !requestExtra
     : c &&
       c.title.trim() &&
       c.steps.trim() &&
       c.after?.trim() &&
+      !extra('title') &&
+      !extra('steps') &&
+      !extra('after') &&
       (c.kind !== 'ui' ||
-        (c.before?.trim() && c.data?.trim() && /^[a-f0-9]{40}$/i.test(c.base ?? '') && files[0] && files[1]));
+        (c.before?.trim() && c.data?.trim() && !extra('before') && !extra('data') && /^[a-f0-9]{40}$/i.test(c.base ?? '') && files[0] && files[1]));
   const published = v?.publication?.state === 'verified' && v.publication.head === v.head;
   // The one action to put forward once no step, release or review panel is open.
   const next =
@@ -846,7 +854,7 @@ export function ResultDialog({
                 <Textarea
                   className="mt-2"
                   rows={4}
-                  maxLength={1024}
+                  excess={requestExtra}
                   value={editor.request}
                   onChange={(e) => change({ ...editor, request: e.target.value })}
                 />
@@ -855,9 +863,10 @@ export function ResultDialog({
               <>
                 <label className={field}>
                   Scénario
-                  <Input
+                  <Textarea
                     className="mt-2"
-                    maxLength={120}
+                    rows={1}
+                    excess={extra('title')}
                     value={c.title}
                     onChange={(e) => update({ title: e.target.value })}
                   />
@@ -866,7 +875,8 @@ export function ResultDialog({
                   Étapes suivies
                   <Textarea
                     className="mt-2"
-                    maxLength={1000}
+                    rows={2}
+                    excess={extra('steps')}
                     value={c.steps}
                     onChange={(e) => update({ steps: e.target.value })}
                   />
@@ -887,7 +897,7 @@ export function ResultDialog({
                   <Textarea
                     className="mt-2"
                     rows={3}
-                    maxLength={2000}
+                    excess={extra('after')}
                     value={c.after ?? ''}
                     onChange={(e) => update({ after: e.target.value })}
                   />
@@ -917,8 +927,10 @@ export function ResultDialog({
                     </label>
                     <label className={field}>
                       Données identiques utilisées
-                      <Input
+                      <Textarea
                         className="mt-2"
+                        rows={1}
+                        excess={extra('data')}
                         value={c.data ?? ''}
                         onChange={(e) => update({ data: e.target.value })}
                       />
@@ -927,6 +939,8 @@ export function ResultDialog({
                       Comportement avant
                       <Textarea
                         className="mt-2"
+                        rows={2}
+                        excess={extra('before')}
                         value={c.before ?? ''}
                         onChange={(e) => update({ before: e.target.value })}
                       />

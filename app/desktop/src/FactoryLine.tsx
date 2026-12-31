@@ -31,6 +31,7 @@ import {
   type ProjectLine,
   type Workflow,
 } from './line';
+import { excess, inOne } from './writing';
 
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
 const label = 'grid gap-1 text-sm/5';
@@ -76,6 +77,7 @@ export function useAct(scope: Scope, done: (order: string) => void) {
 /** What ends or stops an order asks why first. */
 function Ends({ name, variant, off, confirm, children }: { name: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const [reason, setReason] = useState('');
+  const extra = excess(reason.trim(), { bytes: 1000 });
   return (
     <AlertDialog
       trigger={
@@ -86,7 +88,7 @@ function Ends({ name, variant, off, confirm, children }: { name: string; variant
       title={`${name} cet ordre ?`}
       action={name}
       variant={variant}
-      disabled={!reason.trim() || off}
+      disabled={!reason.trim() || !!extra || off}
       confirm={() => {
         setReason('');
         void confirm(reason.trim()).then((kept) => kept && setReason(reason));
@@ -95,7 +97,7 @@ function Ends({ name, variant, off, confirm, children }: { name: string; variant
       <p className="m-0 text-muted-foreground">{children}</p>
       <label className={`${label} mt-3`}>
         Pourquoi
-        <Input value={reason} maxLength={240} onChange={(e) => setReason(e.currentTarget.value)} />
+        <Textarea rows={2} excess={extra} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
       </label>
     </AlertDialog>
   );
@@ -214,7 +216,12 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
   }, [problem]);
   const project = form.project && projects.includes(form.project) ? form.project : projects[0];
   const slug = form.slug ?? slugOf(form.task);
-  const said = (text = '') => (expects && text.trim()) || undefined;
+  const said = (text = '') => (expects ? inOne(text) : '');
+  const extra = {
+    task: excess(form.task.trim(), { bytes: 64 * 1024 }),
+    expected: excess(said(form.expected), { characters: 300 }),
+    mustNotChange: excess(said(form.mustNotChange), { characters: 300 }),
+  };
   const line = useLine(scope, offline, project);
   const kept = line && [...new Set([...line.recipe.keep, ...line.workflow.keep])];
   const open = line ? opens(line) : [];
@@ -225,7 +232,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
       className="grid content-start gap-5"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim(), expected: said(form.expected), mustNotChange: said(form.mustNotChange) });
+        if (!offline) void send({ act: 'start', project, slug: slug.trim(), task: form.task.trim(), expected: said(form.expected) || undefined, mustNotChange: said(form.mustNotChange) || undefined });
       }}
     >
       <header className="grid gap-1.5">
@@ -251,6 +258,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
           <Textarea
             rows={9}
             required
+            excess={extra.task}
             value={form.task}
             placeholder="Ce qui doit changer, pourquoi, et comment on saura que c’est bon."
             aria-describedby={id}
@@ -266,12 +274,12 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
           <>
             <label className={label}>
               {expectationNames.expected}
-              <Input maxLength={300} value={form.expected ?? ''} onChange={(e) => change({ expected: e.currentTarget.value })} />
+              <Textarea rows={1} excess={extra.expected} value={form.expected ?? ''} onChange={(e) => change({ expected: e.currentTarget.value })} />
               <span className={hint}>Facultatif. Une chose qu’on peut voir ou tester une fois le changement fait.</span>
             </label>
             <label className={label}>
               {expectationNames.mustNotChange}
-              <Input maxLength={300} value={form.mustNotChange ?? ''} onChange={(e) => change({ mustNotChange: e.currentTarget.value })} />
+              <Textarea rows={1} excess={extra.mustNotChange} value={form.mustNotChange ?? ''} onChange={(e) => change({ mustNotChange: e.currentTarget.value })} />
               <span className={hint}>Facultatif. La relecture dit si le changement respecte ces deux phrases, et tu les revois avant de fusionner.</span>
             </label>
           </>
@@ -280,9 +288,8 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
           Nom
           <Input
             required
-            pattern="[a-z0-9][a-z0-9\-]*"
-            title="Minuscules, chiffres et tirets"
-            maxLength={30}
+            pattern="[a-z0-9][a-z0-9\-]{0,29}"
+            title="Minuscules, chiffres et tirets, 30 au plus"
             value={slug}
             onChange={(e) => change({ slug: e.currentTarget.value || undefined })}
           />
@@ -291,7 +298,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
       </fieldset>
       <Problem ref={refused}>{problem}</Problem>
       <div data-part="sends">
-        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim())}>
+        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim() || Object.values(extra).some(Boolean))}>
           Lancer sur {project}
         </Button>
       </div>
@@ -417,7 +424,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
       <label className={label}>
         Consignes pour l’agent
         <Textarea
-          rows={Math.min(Math.max(draft.guidance.split('\n').length + 1, 2), 8)}
+          rows={3}
           value={draft.guidance}
           aria-describedby={id + 'guidance'}
           onChange={(e) => change({ guidance: e.currentTarget.value })}
@@ -435,12 +442,16 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             return (
               <div key={i} className="grid gap-2 @xl:grid-cols-[10rem_minmax(0,1fr)_auto]">
                 <Input aria-label={`Nom de l’étape ${i + 1}`} placeholder="changelog" value={one.name} onChange={(e) => set({ name: e.currentTarget.value })} />
-                <Input
-                  aria-label={`Ce que demande l’étape ${i + 1}`}
-                  placeholder="ajoute une ligne à CHANGELOG.md"
-                  value={one.ask}
-                  onChange={(e) => set({ ask: e.currentTarget.value })}
-                />
+                <div>
+                  <Textarea
+                    rows={1}
+                    aria-label={`Ce que demande l’étape ${i + 1}`}
+                    placeholder="ajoute une ligne à CHANGELOG.md"
+                    value={one.ask}
+                    excess={excess(inOne(one.ask), { characters: 300 })}
+                    onChange={(e) => set({ ask: e.currentTarget.value })}
+                  />
+                </div>
                 <Button
                   variant="ghost"
                   className="justify-self-start"
@@ -462,7 +473,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         <label className={label}>
           Fichiers et dossiers réservés
           <Textarea
-            rows={Math.min(Math.max(draft.keep.split('\n').length, 2), 8)}
+            rows={2}
             value={draft.keep}
             aria-describedby={id + 'keep'}
             onChange={(e) => change({ keep: e.currentTarget.value })}
@@ -524,7 +535,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     ready: <p className="m-0 text-sm/5 text-muted-foreground">Toujours toi, sur GitHub.</p>,
   };
   return (
-    <article aria-label={`Ligne de ${project}`} className="grid content-start gap-6">
+    <article aria-label={`Ligne de ${project}`} className="grid content-start gap-6 [&_:is(input,textarea)]:scroll-mb-32">
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Ligne de {project}</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">

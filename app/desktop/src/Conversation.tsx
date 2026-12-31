@@ -3,7 +3,6 @@ import { localStore } from './localKeys';
 import { behindModal } from './modal';
 import { useCompletion } from './Completion';
 import { usePoll } from './pollClock';
-import { grow } from './growth';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
 import { TurnSteps } from './TurnSteps';
@@ -45,6 +44,7 @@ import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
+import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
 import { columns, useMedia } from './media';
@@ -55,6 +55,7 @@ import {
   answersOf,
   cachePrefix,
   clearDrafts,
+  composing,
   exchange,
   mostAnswers,
   operationId,
@@ -73,7 +74,7 @@ import {
 import type { Given } from './useAnswers';
 import {
   answers, attachmentOnly, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
-  toSend, typed, type ChatReference, type Writing,
+  surplus, toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
   INLINE_DEFAULT_PROFILE_ID,
@@ -1008,7 +1009,6 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const typing = useRef(false);
   const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
@@ -1024,16 +1024,6 @@ export function Conversation({
   const [ahead, writeAhead] = useState('');
   const leaves = !!leaving && busy && !uncertain;
   const written = leaves ? ahead : draft;
-  useLayoutEffect(() => {
-    const el = composerInput.current;
-    if (!el) return;
-    const taller = grow(el);
-    // The app also empties the draft, or gives it back: only what the owner types moves the page.
-    if (!typing.current) return;
-    typing.current = false;
-    // Under 30rem of height the field is not pinned: a line typed pushes its button below the fold. Bring it back.
-    if (taller) el.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
-  }, [written]);
   useItsEnd(composerInput, about);
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
@@ -1055,7 +1045,6 @@ export function Conversation({
   useLayoutEffect(() => {
     if (!ahead || busy || uncertain) return;
     const stays = inField(latest.current);
-    typing.current = true;
     wrote.current.add(latest.current.proposals.at(-1)?.canonical);
     write(typed(latest.current, stays ? `${stays}\n\n${ahead}` : ahead));
     writeAhead('');
@@ -1104,7 +1093,6 @@ export function Conversation({
   }
   /** The owner changes what the field shows. */
   function type(text: string) {
-    typing.current = true;
     if (leaves) return writeAhead(text);
     wrote.current.add(about?.canonical);
     write(typed(latest.current, text));
@@ -1446,7 +1434,7 @@ export function Conversation({
     }
   }
   const haltKey = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== '.' || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing || behindModal(e)) return;
+    if (e.key !== '.' || !(e.metaKey || e.ctrlKey) || e.altKey || composing(e) || behindModal(e)) return;
     if (!stoppable || !composerInput.current?.checkVisibility()) return;
     e.preventDefault();
     if (!e.repeat) void halt();
@@ -1897,7 +1885,8 @@ export function Conversation({
     disabled: busy || uncertain,
   });
   const words = toSend(writing);
-  const sendable = !!words.trim() || files.length > 0;
+  const extra = surplus(about, written);
+  const sendable = (!!words.trim() || files.length > 0) && !extra;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -2234,11 +2223,10 @@ export function Conversation({
               </div>
             )}
             {completion.list}
-            <textarea
+            <Field
               inert={!!wake}
-              spellCheck={false}
-              autoCorrect="off"
               ref={composerInput}
+              excess={extra}
               aria-label="Message à Fleet"
               aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"

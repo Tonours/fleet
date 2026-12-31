@@ -2,13 +2,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source, tool } from './rig';
+import { confirm, find, here, hide, invitation, journal, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const notes = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('À relire') };
 
@@ -65,7 +64,7 @@ const orders = (page: Page, hold?: string) =>
 
 async function factory(page: Page, hold?: string) {
   const rig = await orders(page, hold);
-  await tab(page, /^Usine/).tap();
+  await visit(page, 'Usine');
   return { rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
 }
 
@@ -500,7 +499,7 @@ test.describe('a phone', () => {
       }
       options.failure = '';
       if (failure !== 'locked') await main.getByRole('button', { name: 'Réessayer' }).tap();
-      await expect(tab(page, /^Fleet/)).toBeVisible();
+      await expect(here(page)).toBeVisible();
     });
 
   test('a reading asked for by hand ends with the one that takes its place', { tag: '@flow' }, async ({ page }) => {
@@ -552,6 +551,7 @@ test.describe('a phone', () => {
     await expect(late).toBeEmpty();
     lost.release('offline');
     await page.clock.runFor(400);
+    await today(page).click();
     await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
 
     const first = rig.holdRequest('snapshot');
@@ -653,11 +653,11 @@ test.describe('a computer', () => {
     await expect(tools.getByRole('menuitem', { name: 'Raccourcis' })).toBeVisible();
     await expect(tools.getByRole('menuitem', { name: 'Oublier cet ordinateur' })).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await tab(page, /^Mes PR/).click();
+    await visit(page, 'Mes PR');
     await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog').getByText('Entrée')).toBeVisible();
     await page.keyboard.press('Escape');
-    await tab(page, /^Fleet/).click();
+    await visit(page, 'Fleet');
     expect(await past()).toEqual(before);
 
     await field(page).fill('Relance la CI');
@@ -666,8 +666,8 @@ test.describe('a computer', () => {
   });
 
   for (const [width, send, search, writes] of [
-    [1280, [32, 32], [240, 32], ['16px', 40]],
-    [360, [44, 44], [44, 44], ['16px', 48]],
+    [1280, [32, 32], [[120, 160], 32], ['16px', 40]],
+    [360, [44, 44], [[44, 44], 44], ['16px', 48]],
   ] as const)
     test(`keeps the size of its controls and texts, ${width} px`, { tag: '@component' }, async ({ page }) => {
       await page.setViewportSize({ width, height: 820 });
@@ -677,10 +677,17 @@ test.describe('a computer', () => {
         return [Math.round(box.width), Math.round(box.height)];
       };
       expect(await size(page.getByRole('button', { name: 'Envoyer', exact: true }))).toEqual(send);
-      expect(await size(page.getByRole('button', { name: 'Rechercher', exact: true }))).toEqual(search);
       /** A finger gets 44 px of it, in a window of any width. */
       expect((await size(request(page).locator('summary')))[1]).toBe(36);
       expect([await field(page).evaluate((el) => getComputedStyle(el).fontSize), (await size(field(page)))[1]]).toEqual(writes);
       await expect(page.locator('#app')).toHaveCSS('padding', '0px');
+      /** A narrow window has its tools in the head of the day. */
+      if (width === 360) await visit(page, 'Aujourd’hui');
+      const [wide, high] = await size(page.getByRole('button', { name: 'Chercher', exact: true }));
+      /** Its words are beside its sign, and its key is the one of each system. */
+      const [[least, most], tall] = search;
+      expect(high).toBe(tall);
+      expect(wide).toBeGreaterThanOrEqual(least);
+      expect(wide).toBeLessThanOrEqual(most);
     });
 });

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import { localStore } from './localKeys';
+import { readTabs, writeTabs, type Tabs } from './inHand';
+import { localKeys, localStore } from './localKeys';
 
 /** A choice of this machine. Writing `null` takes it back. */
 export function saved<T>(name: string, read: (text: string | null) => T, write: (value: T) => string | null) {
@@ -14,7 +15,7 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
     }
   }
   const get = () => (held ??= { value: stored() }).value;
-  return {
+  const store = {
     get,
     set(value: T) {
       held = { value };
@@ -29,6 +30,19 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
       }
       for (const watcher of watchers) watcher();
     },
+    /** Changes what is stored now: another window can have written since. What cannot be read is not written over. */
+    change(by: (value: T) => T) {
+      let now: T;
+      try {
+        now = read(localStorage.getItem(name));
+      } catch {
+        held = { value: by(get()) };
+        refused = true;
+        for (const watcher of watchers) watcher();
+        return;
+      }
+      store.set(by(now));
+    },
     /** Whether this machine has not kept the last one. */
     refused: () => refused,
     use: () =>
@@ -37,7 +51,35 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
         return () => watchers.delete(watcher);
       }, get),
   };
+  return store;
 }
 
 /** A choice of this machine that is on until the owner turns it off. */
 export const kept = (name: string) => saved(name, (text) => text !== 'off', (on) => (on ? null : 'off'));
+
+interface Hands extends Pick<ReturnType<typeof saved<Tabs>>, 'get' | 'set' | 'use'> {
+  /** The orders whose tab was closed since the window opened. */
+  closed: Set<string>;
+}
+let hands = new Map<string, Hands>();
+const from = 'fleet:in-hand:';
+
+/** The works in hand of each source. */
+export function inHand(target: string) {
+  const known = hands.get(target);
+  if (known) return known;
+  const all = hands;
+  const { get, set, use } = saved(from + target, readTabs, writeTabs);
+  const own: Hands = { get, use, set: (tabs) => void (hands === all && set(tabs)), closed: new Set() };
+  hands.set(target, own);
+  return own;
+}
+
+/**
+ * The computer that they tell of is forgotten: this device keeps none, whatever their source. An answer of its that
+ * comes later still has the works of then in its hands: it writes nothing.
+ */
+export function forgetInHand() {
+  hands = new Map();
+  for (const key of localKeys()) if (key.startsWith(from)) localStore.removeItem(key);
+}

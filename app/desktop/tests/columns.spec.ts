@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { every, news, subjects } from './beside';
 import { personal } from './personal';
-import { afterWorkspaceResize, choose, dot, menu, open, plus, poll, seedMessages, source, stopped } from './rig';
+import { afterWorkspaceResize, choose, here, menu, open, places, plus, poll, seedMessages, source, stopped, viewSays, visit } from './rig';
 
 // Scroll bars that take room, as macOS draws them beside a mouse. The runner hides them otherwise.
 test.use({
@@ -13,8 +13,6 @@ test.use({
 /** 08:12 in Paris: the made-up board has read GitHub at 08:10. */
 const now = Date.parse('2026-07-16T06:12:00Z');
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
-const tab = (page: Page, name: string) =>
-  page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
 const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussion · Iris' });
 /** A space is whole once it draws what it reads on its own, after the board: a decision, a pull request. The reviews come with the board. */
 function whole(page: Page, space: string) {
@@ -101,12 +99,12 @@ for (const [width, height] of [
       found.forEach((value, i) => expect(Math.abs(value - wanted[i]), `${found} for ${wanted}`).toBeLessThanOrEqual(1));
     // Nothing waits and nobody works: each column is there all the same, down to the bottom.
     const { fields, ...rest } = await frame(page);
-    near(rest.bar[0], [0, 0, width, 3 * root]);
+    near(rest.bar[0], [0, 0, width, 3.5 * root]);
     for (const found of [rest.columns, rest.heads, rest.starts]) expect(found).toHaveLength(sides.length);
     sides.forEach((side, i) => {
       const left = i && sides[i - 1];
-      near(rest.columns[i], [left, 3 * root, side, height]);
-      near([rest.heads[i][1], rest.heads[i][3]], [3 * root, 6.5 * root]);
+      near(rest.columns[i], [left, 3.5 * root, side, height]);
+      near([rest.heads[i][1], rest.heads[i][3]], [3.5 * root, 7 * root]);
       // The second and the third column start with the line between two of them.
       near([rest.starts[i]], [left + Math.min(i, 1) + inset]);
     });
@@ -213,7 +211,7 @@ for (const width of [600, 1280, 1512, 2560])
     }
     for (const [key, space] of [['p', 'Mes PR'], ['3', 'Reviews']]) {
       await page.keyboard.press(key);
-      await expect(tab(page, space)).toHaveAttribute('aria-current', 'page');
+      await expect(here(page)).toHaveText(space);
       await whole(page, space);
       expect(await cut(page), space).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), space).toBe(0);
@@ -371,15 +369,15 @@ for (const [name, state] of Object.entries(states))
     await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + state.says);
     await expect(source(page).locator('[data-part=late-dot]')).toHaveCount(state.dot ? 1 : 0);
     const late = page.locator('[data-part=late]');
-    for (const space of ['Mes PR', 'Reviews', 'Fleet']) {
-      await tab(page, space).click();
+    for (const space of ['Mes PR', 'Reviews', 'Fleet'] as const) {
+      await visit(page, space);
       await expect(late, space).toHaveText(state.late ?? '');
       // A list has no field: the line stands under the bar, over all its columns.
       const kept = space === 'Fleet' ? ' Ton brouillon est gardé.' : '';
       await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
       const [[, top]] = await edges(page, '[data-part=split] > :first-child');
       const lines = (state.late ? 1 : 0) + (state.stop && !kept ? 1 : 0);
-      expect(top, space).toBe(48 + 41 * lines);
+      expect(top, space).toBe(56 + 41 * lines);
       // Reading again can help a source that failed. A pause ends elsewhere.
       await expect(stopped(page).getByRole('button', { name: 'Réessayer' }), space).toHaveCount(state.failure ? 1 : 0);
     }
@@ -388,7 +386,7 @@ for (const [name, state] of Object.entries(states))
     await page.keyboard.press('Escape');
     if (state.failure) {
       // From a list too.
-      if (state.failure === 'offline') await tab(page, 'Reviews').click();
+      if (state.failure === 'offline') await visit(page, 'Reviews');
       /** The app also reads again by itself, and the button leaves with the failure: no answer comes before the click. */
       const held = rig.holdRequest('snapshot');
       await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
@@ -397,7 +395,7 @@ for (const [name, state] of Object.entries(states))
       held.release(last);
       await expect(stopped(page)).toHaveCount(0);
       await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
-      await tab(page, 'Fleet').click();
+      await visit(page, 'Fleet');
     }
     await expect(field(page)).toHaveValue('Un brouillon');
   });
@@ -425,32 +423,30 @@ test('A conversation that is turned off stops the field, and says nothing over a
   }, true, true);
   const said = stopped(page).filter({ visible: true });
   await expect(said).toHaveText('La conversation n’est pas activée sur ce poste.');
-  for (const space of ['Mes PR', 'Reviews']) {
-    await tab(page, space).click();
+  for (const space of ['Mes PR', 'Reviews'] as const) {
+    await visit(page, space);
     await expect(said, space).toHaveCount(0);
-    expect((await edges(page, 'main'))[0][1], space).toBe(48);
+    expect((await edges(page, 'main'))[0][1], space).toBe(56);
   }
 });
 
-test('A dot marks what is new for the owner in another space, source by source, and nothing after a failed read', { tag: '@flow' }, async ({ page }) => {
+test('A word says what is new for the owner in another view, source by source, and nothing after a failed read', { tag: '@flow' }, async ({ page }) => {
   let shape: (board: Reading) => void = () => {};
   const rig = await open(page, (board) => shape(board), true, true);
   const reread = async (next: (board: Reading) => void) => {
     shape = next;
     await rig.refresh();
   };
-  const [mine, asked] = [dot(page, 'Mes PR'), dot(page, 'Reviews')];
+  const mine = (is = true) => viewSays(page, 'Mes PR', is ? 'du nouveau' : '');
+  const asked = (is = true) => viewSays(page, 'Reviews', is ? 'nouvelle demande' : '');
   // Never visited: what is marked for the owner is new.
-  await expect(mine).toBeVisible();
-  await expect(asked).toBeVisible();
-  await expect(tab(page, 'Mes PR')).toHaveAccessibleDescription('Du nouveau pour toi depuis ta dernière visite');
-  await expect(tab(page, 'Reviews')).toHaveAccessibleDescription('Nouvelle demande de review depuis ta dernière visite');
-  await tab(page, 'Mes PR').click();
-  await expect(mine).toHaveCount(0);
-  await tab(page, 'Fleet').click();
-  await expect(mine).toHaveCount(0);
-  await expect(tab(page, 'Mes PR')).toHaveAccessibleDescription('');
-  await expect(asked).toBeVisible();
+  await mine();
+  await asked();
+  await visit(page, 'Mes PR');
+  await mine(false);
+  await visit(page, 'Fleet');
+  await mine(false);
+  await asked();
 
   const added = (board: Reading) => {
     const { items } = board.prs!.groups![0];
@@ -460,9 +456,9 @@ test('A dot marks what is new for the owner in another space, source by source, 
     added(board);
     board.prs!.groups![0].items.at(-1)!.forYou = false;
   });
-  await expect(mine, 'not marked for the owner').toHaveCount(0);
+  await mine(false);
   await reread(added);
-  await expect(mine).toBeVisible();
+  await mine();
   // A list that could not be read says nothing new, and its silence does not count as a visit.
   for (const failed of [
     (board: Reading) => github(board),
@@ -473,31 +469,31 @@ test('A dot marks what is new for the owner in another space, source by source, 
       added(board);
       failed(board);
     });
-    await expect(mine).toHaveCount(0);
-    await expect(asked).toHaveCount(0);
-    await tab(page, 'Mes PR').click();
-    await tab(page, 'Fleet').click();
+    await mine(false);
+    await asked(false);
+    await visit(page, 'Mes PR');
+    await visit(page, 'Fleet');
   }
   await reread(added);
-  await expect(mine).toBeVisible();
+  await mine();
   rig.options.failure = 'offline';
   await poll(page);
   await expect(stopped(page)).toBeVisible();
-  await expect(mine).toHaveCount(0);
+  await mine(false);
   rig.options.failure = '';
   await rig.refresh();
-  await expect(mine).toBeVisible();
+  await mine();
 
   // The device keeps what was seen, for each source on its own.
-  await tab(page, 'Mes PR').click();
-  await tab(page, 'Fleet').click();
-  await expect(mine).toHaveCount(0);
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
+  await mine(false);
   await page.reload();
-  await expect(asked).toBeVisible();
-  await expect(mine).toHaveCount(0);
+  await asked();
+  await mine(false);
   await choose(page, 'macbook-work');
   await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
-  await expect(mine).toBeVisible();
+  await mine();
 });
 
 test('The menu of the bar holds every subject, the sources and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
@@ -552,7 +548,7 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   const early = await lines();
   expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Actualiser', 'Diagnostic']);
   first.release('unavailable');
-  await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
+  await expect(places(page)).toBeVisible();
   expect(await lines()).toEqual(early);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
@@ -654,48 +650,48 @@ test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) 
   await expect(source(page)).toHaveAccessibleName(/^Source Fleet : macbook-work/);
 });
 
-test('An agent opened from another space shows in Fleet, and Escape gives that space back', { tag: '@flow' }, async ({ page }) => {
+test('An agent opened from another view takes its place along the top, and Escape gives that view back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 944 });
   await open(page, (board) => {
     personal(board);
     agents(board);
   }, true, true);
   const row = page.getByRole('button', { name: /Navigation mobile/ });
-  await tab(page, 'Mes PR').click();
+  await visit(page, 'Mes PR');
   await row.focus();
   await inspect(page);
-  await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Synchroniser les tickets/);
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
-  await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Mes PR/);
   await expect(row).toBeFocused();
 
   // The owner changes space: the agent waits in Fleet with its draft, and leads back nowhere.
   await inspect(page);
   await page.keyboard.press('Enter');
   await agent(page).getByRole('textbox').fill('À relire');
-  await tab(page, 'Reviews').click();
+  await visit(page, 'Reviews');
   await expect(agent(page)).toBeHidden();
   expect(await edges(page, '#side-pane > aside')).toEqual([]);
-  await tab(page, 'Fleet').click();
+  await visit(page, 'Fleet');
   await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
   await agent(page).getByRole('textbox').press('Escape');
   await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
-  await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Fleet/);
 });
 
 for (const [width, height] of [[1512, 944], [900, 720]])
   test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, agents, true, true);
-    await tab(page, 'Mes PR').click();
+    await visit(page, 'Mes PR');
     await menu(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
-    await expect(tab(page, 'Mes PR')).toHaveAttribute('aria-current', 'page');
-    await tab(page, 'Fleet').click();
+    await expect(here(page)).toHaveText(/^Mes PR/);
+    await visit(page, 'Fleet');
     await inspect(page);
     const opened = page.getByRole('menu').or(page.getByRole('listbox')).or(page.getByRole('dialog'));
     /** On one page the bar is the head of the agent. */
@@ -734,7 +730,7 @@ test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }
     true,
     { now },
   );
-  await tab(page, 'Mes PR').click();
+  await visit(page, 'Mes PR');
   const row = page.getByRole('button', { name: /Affiner les droits/ });
   const state = page.getByRole('complementary', { name: 'État de la PR' });
   await row.click();
@@ -758,16 +754,16 @@ test('Every space goes down to the bottom of the window, under a late line too',
     late = line > 0;
     await rig.refresh();
     await expect(page.locator('[data-part=late] > *')).toHaveCount(late ? 1 : 0);
-    for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
-      await tab(page, space).click();
+    for (const space of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+      await visit(page, space);
       await whole(page, space);
       const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
-      expect([top, bottom], space).toEqual([48 + line, 820]);
+      expect([top, bottom], space).toEqual([56 + line, 820]);
       const columns = await edges(page, '#side-pane > aside, .decision-desk > *, .decision-desk aside');
-      for (const column of columns) expect([column[1], column[3]], space).toEqual([48 + line, 820]);
+      for (const column of columns) expect([column[1], column[3]], space).toEqual([56 + line, 820]);
       const heads = await edges(page, '[data-part=head]');
       expect(heads.length, space).toBeGreaterThan(1);
-      for (const head of heads) expect([head[1], head[3]], space).toEqual([48 + line, 104 + line]);
+      for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
       sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
     }
   }
@@ -799,8 +795,8 @@ test('A large screen adds a column, keeps the layout of the others and draws eve
       });
       return { root, parts };
     });
-  for (const space of ['Fleet', 'Mes PR', 'Reviews']) {
-    await tab(page, space).click();
+  for (const space of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+    await visit(page, space);
     await whole(page, space);
     await page.setViewportSize({ width: 2199, height: 1300 });
     await afterWorkspaceResize(page);

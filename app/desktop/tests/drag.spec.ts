@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { finger, goBack, pocket, small } from './phone';
-import { open, scrolls, source, tool } from './rig';
+import { here, open, otherViews, scrolls, source, tool, visit } from './rig';
 import { syntheticProfileOption } from './scenario';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -10,6 +10,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const start = (page: Page) =>
   open(page, undefined, true, true, {
     now,
+    today: true,
     prepare({ factory, state }) {
       Object.assign(factory, { enabled: true, acts: true, orders: [order('tva', 'building', now, { title: 'Arrondir la TVA' })] });
       for (const effort of ['low', 'high', 'xhigh']) state.profiles!.push(syntheticProfileOption({ id: `sol-${effort}`, provider: 'codex', model: 'gpt-6.2-sol', effort, available: true }));
@@ -67,7 +68,11 @@ const left = (page: Page) => page.locator('[data-part=left]');
 /** What is left of the veil of a sheet that leaves, at each place. */
 const clears = (page: Page) =>
   left(page).locator('.veil').evaluate((el) => (el.getAnimations()[0].effect as KeyframeEffect).getKeyframes().map(({ opacity }) => Number(opacity)));
-const finish = (page: Page) => page.evaluate(() => document.getAnimations().forEach((move) => move.finish()));
+/** The mark of what goes on by itself has no end. */
+const finish = (page: Page) =>
+  page.evaluate(() => {
+    for (const move of document.getAnimations()) if (move.effect!.getComputedTiming().endTime !== Infinity) move.finish();
+  });
 /** It has come to its place by itself, and what stood there before has left: a quick machine is there before them. */
 const rests = (box: Locator) =>
   expect
@@ -428,7 +433,7 @@ test.describe('a phone held upright', () => {
 
   test('a sheet never leaves the finger with words in its box', { tag: '@flow' }, async ({ page }) => {
     await start(page);
-    await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).tap();
+    await visit(page, 'Usine');
     await page.locator('[data-order=tva]').first().tap();
     await page.getByRole('button', { name: 'Abandonner…' }).tap();
     const sheet = page.getByRole('alertdialog');
@@ -490,17 +495,17 @@ test.describe('a phone held upright', () => {
     await hand.lost();
     await expect.poll(() => low(sheet)).toEqual({ low: 0, veil: 1 });
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    // Under the veil stand the spaces.
-    const other = (await page.getByRole('button', { name: /^Usine/ }).boundingBox())!;
+    // Under the veil stand the tools.
+    const other = (await otherViews(page).boundingBox())!;
     await page.touchscreen.tap(other.x + 10, other.y + 10);
     await expect(sheet).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Fleet/ })).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toContainText('Aujourd’hui');
     await expect(source(page)).toBeFocused();
   });
 
   test('the search is no sheet: it keeps its place and its margins', { tag: '@flow' }, async ({ page }) => {
     await start(page);
-    await page.getByRole('button', { name: 'Rechercher' }).tap();
+    await page.getByRole('button', { name: 'Chercher' }).tap();
     const box = page.getByRole('dialog', { name: 'Rechercher' });
     const field = await place(box.getByRole('searchbox'));
     const was = await place(box);

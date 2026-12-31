@@ -4,6 +4,7 @@ import { enlarge, pocket, small, unfit } from './phone';
 import { open } from './rig';
 import { learningStudy, outcome, after as observed } from './factory-learning';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
+import type { LearningChange } from '../src/learning';
 import type { Member, Reading } from '../src/desktop';
 
 type Factory = ReturnType<typeof factoryPeer>;
@@ -2124,6 +2125,24 @@ test('Factory learning keeps due reviews visible in a read-only factory', { tag:
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
   await expect(view(page).getByRole('button', { name: /^Améliorer/ })).toHaveCount(0);
+});
+
+test('Factory learning separates admissions on either side of activation in the same millisecond', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  const repo = '/work/web';
+  item.evidence[0].id = 'source';
+  const witness = (id: string) => order(id, 'delivered', now, { repo, createdAt: now, closedAt: now });
+  peer.orders = [witness('before'), witness('source')];
+  const act = (change: LearningChange) => peer.act({
+    act: 'learn', id: item.id, revision: item.learning!.revision, change,
+  });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+  peer.orders.unshift(witness('after'));
+  const verdict = (id: string) => act({ kind: 'verdict', verdict: 'helped', finding: 'Fewer failures.', orders: [id] });
+  expect(verdict('before')).toMatchObject({ refused: expect.any(String) });
+  expect(verdict('after')).toMatchObject({ refused: null });
 });
 
 test('Factory learning rejects a missing, early or out-of-scope witness without recording a verdict', { tag: '@component' }, () => {

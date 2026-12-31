@@ -297,7 +297,7 @@ function assessment(row: FullOrder): OutcomeRecord {
   };
 }
 
-function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>, orders: FullOrder[]) {
+function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>, orders: FullOrder[], admitted?: Set<string>) {
   const active = item.learning?.activatedAt;
   if (active == null) return 'activate the change before assessing its effect';
   const ids = change.orders;
@@ -309,7 +309,8 @@ function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind:
   for (const id of ids) {
     const row = orders.find(one => one.id === id);
     if (!row) return `unknown order ${id}`;
-    if (row.closedAt == null || row.createdAt <= active || item.work === id ||
+    const later = admitted ? !admitted.has(id) : row.createdAt > active;
+    if (row.closedAt == null || !later || item.work === id ||
         !sources.some(source => source.project === row.project && source.repo === row.repo)) {
       return 'evidence must be closed work started after activation on a contributing project and repository';
     }
@@ -319,6 +320,9 @@ function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind:
 /** A synthetic daemon for `desktop-orders`. */
 export function factoryPeer(now: number) {
   const requestMatches = new WeakMap<FullOrder, string>();
+  // The daemon records the last admitted order. A pre-activated fixture
+  // without this boundary uses the same timestamp fallback as an older DB.
+  const atActivation = new WeakMap<Improvement, Set<string>>();
   const peer = {
     now,
     enabled: false,
@@ -474,7 +478,7 @@ export function factoryPeer(now: number) {
           }
         }
         if (change.kind === 'verdict') {
-          const issue = checkVerdict(item, change, peer.orders);
+          const issue = checkVerdict(item, change, peer.orders, atActivation.get(item));
           if (issue) return refused(issue);
         }
         progress.revision++;
@@ -500,6 +504,7 @@ export function factoryPeer(now: number) {
           progress.stage = 'dismissed';
           progress.reason = change.reason;
         } else if (change.kind === 'activate') {
+          if (peer.orders.length) atActivation.set(item, new Set(peer.orders.map(order => order.id)));
           progress.stage = 'observing';
           progress.canVerify = false;
           progress.activatedAt = now;

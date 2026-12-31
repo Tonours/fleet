@@ -1241,8 +1241,12 @@
         align-items: end;
         column-gap: 0.25rem;
         > div:not(:last-child) { flex-basis: 100% }
-        > textarea { flex: 1 1 0; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
+        > div:last-child { max-width: 100%; margin-left: auto }
+        /* With less than that for its words, they take a row of their own. */
+        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
       }
+      /* The usual model leaves them its room, unless a key goes to it. */
+      .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
       /* Under an answer stands more than its act. What comes next is drawn there once one goes to it. */
       [data-part=ask-decision]:focus-within:has(textarea) > .acts {
         @apply pinned;

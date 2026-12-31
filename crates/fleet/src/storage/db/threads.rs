@@ -1096,8 +1096,11 @@ impl Storage {
                 let run = |sql: &str| -> Res<i64> {
                     Ok(i64::try_from(execute(conn, sql, params![before])?).unwrap_or(i64::MAX))
                 };
-                let gone = "SELECT id FROM threads WHERE state = 'resolved' AND kept IS NULL AND resolved_at < ?";
-                let (threads, wakes, source_asks) = thread_prune::delete_thread_rows(conn, gone, &before)?;
+                let undelivered_local_diag = "SELECT thread FROM slack_reviews WHERE channel = '' AND reaction = 'unavailable' AND json_valid(result) AND json_extract(result, '$.verdict') IN ('failed', 'inconclusive') AND NOT EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'review' AND p.item = slack_reviews.thread AND p.generation = 'diagnostic')";
+                let gone = format!(
+                    "SELECT id FROM threads WHERE state = 'resolved' AND kept IS NULL AND resolved_at < ? AND id NOT IN (SELECT thread FROM review_followups WHERE state = 'open') AND id NOT IN ({undelivered_local_diag})"
+                );
+                let (threads, wakes, source_asks) = thread_prune::delete_thread_rows(conn, &gone, &before)?;
                 let questions = run(
                     "DELETE FROM questions WHERE status <> 'open' AND created_at < ?
                      AND (from_thread IS NULL AND chain NOT LIKE 'breaker:%' OR from_thread NOT IN (SELECT id FROM threads))
@@ -1119,10 +1122,10 @@ impl Storage {
                     params![KEPT_TICKS, before],
                 )?)
                 .unwrap_or(i64::MAX);
-                run(&format!("DELETE FROM slack_posts WHERE kind <> 'ready' AND closed_at < ? AND NOT (kind = 'review' AND item IN (SELECT thread FROM slack_reviews WHERE reaction = 'pending')) AND NOT (kind = 'event' AND item IN (SELECT id FROM owner_events WHERE {ROUTINE_REPORT}))"))?;
+                run(&format!("DELETE FROM slack_posts WHERE kind <> 'ready' AND closed_at < ? AND NOT (kind = 'review' AND item IN (SELECT thread FROM slack_reviews WHERE reaction = 'pending')) AND NOT (kind = 'review' AND generation = 'diagnostic' AND item IN (SELECT thread FROM slack_reviews WHERE channel = '' AND reaction = 'unavailable')) AND NOT (kind = 'event' AND item IN (SELECT id FROM owner_events WHERE {ROUTINE_REPORT}))"))?;
                 run("DELETE FROM slack_posts WHERE kind = 'ready' AND closed_at < ? AND thread NOT IN (SELECT id FROM threads)")?;
                 run("DELETE FROM slack_notification_routes WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind=slack_notification_routes.kind AND p.item=slack_notification_routes.item AND p.generation=slack_notification_routes.generation) AND NOT EXISTS (SELECT 1 FROM slack_sending s WHERE s.kind=slack_notification_routes.kind AND s.item=slack_notification_routes.item AND s.generation=slack_notification_routes.generation)")?;
-                run("DELETE FROM slack_reviews WHERE reacted_at < ? AND thread NOT IN (SELECT thread FROM review_followups WHERE state = 'open') AND thread NOT IN (SELECT id FROM threads WHERE state <> 'resolved') AND NOT EXISTS (SELECT 1 FROM slack_review_sources s JOIN slack_reviews pending ON pending.channel = s.channel AND s.ts IN (pending.request_ts, pending.root_ts) WHERE s.thread = slack_reviews.thread AND pending.reaction = 'pending')")?;
+                run(&format!("DELETE FROM slack_reviews WHERE reacted_at < ? AND thread NOT IN (SELECT thread FROM review_followups WHERE state = 'open') AND thread NOT IN ({undelivered_local_diag}) AND thread NOT IN (SELECT id FROM threads WHERE state <> 'resolved') AND NOT EXISTS (SELECT 1 FROM slack_review_sources s JOIN slack_reviews pending ON pending.channel = s.channel AND s.ts IN (pending.request_ts, pending.root_ts) WHERE s.thread = slack_reviews.thread AND pending.reaction = 'pending')"))?;
                 execute(
                     conn,
                     "DELETE FROM slack_digest WHERE posted_at < ? AND NOT (kind = 'event' AND item IN (SELECT id FROM owner_events WHERE closed_at IS NULL))",

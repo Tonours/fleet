@@ -1039,6 +1039,17 @@ export function Decision({
       problem,
       refused,
     ].flatMap((notice) => notice || []);
+    /** Over the button, not over the answer: coming and leaving, it would move what the owner writes. */
+    const under = !!current && !!view;
+    const stops = notices.length > 0 && (
+      <div className="mt-3 grid gap-2 first:mt-0">
+        {notices.map((notice) => (
+          <StatusLabel key={notice} as="p" tone="warning" role="status" className="m-0 text-sm/5">
+            {notice}
+          </StatusLabel>
+        ))}
+      </div>
+    );
     return (
       <div
         ref={cardRef}
@@ -1076,15 +1087,7 @@ export function Decision({
               )}
             </Asked>
           ))}
-        {notices.length > 0 && (
-          <div className="mt-3 grid gap-2 first:mt-0">
-            {notices.map((notice) => (
-              <StatusLabel key={notice} as="p" tone="warning" role="status" className="m-0 text-sm/5">
-                {notice}
-              </StatusLabel>
-            ))}
-          </div>
-        )}
+        {!under && stops}
 
         {conflict ? (
           <div className="grid gap-3">
@@ -1171,6 +1174,7 @@ export function Decision({
               </Disclosure>
             )}
             {question}
+            {under && stops}
             <Acts
               step={count > 1 ? `Question ${asking.step + 1} sur ${count}` : undefined}
               next={coming}

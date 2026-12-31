@@ -11,7 +11,7 @@ import { dueReviews, improvementsOf, improvingOf, ordersOf, ranked, sinceOf, wai
 import { Improvements } from './FactoryImproving';
 import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
-import { asks, detailed, doing, flowOf, markSays, optionalOf, remarksLeft, tell, type StepPhase } from './flow';
+import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type StepPhase } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { OrderOutcome } from './OrderOutcome';
 import { useOrder, type Orders } from './useOrders';
@@ -204,6 +204,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
       </>
     );
   else if (page && row) {
+    const state = stateOf(row, byOf(row));
     const again = answer(row.threadId);
     const merge = row.who === 'owner' && row.phase === 'ready';
     const pull = row.pr && <PullButton pr={row.pr} merge={merge} variant={merge ? 'default' : 'outline'} />;
@@ -223,6 +224,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
           {rows.map((one) => {
             const on = one === listing;
             const flow = flowOf(on ? row : one);
+            const { word, mark } = on ? state : stateOf(one, byOf(one));
             const mine = one.who === 'owner';
             const step = flow.steps[Math.min(flow.at, 4)];
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
@@ -263,7 +265,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                       Répondre
                     </Button>
                   ) : (
-                    <span className={cn('min-w-0', mine && 'font-medium')}>{doing(one, flow)}</span>
+                    <StatusLabel tone={mark} className={mine ? 'font-medium' : undefined}>
+                      {word}
+                    </StatusLabel>
                   )}
                   {one.closedAt !== null ? (
                     <span className="shrink-0 text-muted-foreground tabular-nums">{dateLabel(one.closedAt, now)}</span>
@@ -288,12 +292,13 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         {improvements}
         {unread}
         <p role="status" className="sr-only">
-          {row.title ?? row.slug} : {tell(row, flowOf(row), byOf(row))[0]}
+          {row.title ?? row.slug} : {state.now}
         </p>
         <OrderFlow
           key={row.id}
           order={row}
           full={read?.order}
+          state={state}
           outcome={acts && page.learning && row.closedAt !== null && read?.order.learning && (
             <OrderOutcome scope={scope} order={row} record={read.order.learning} offline={offline || !!lost} acted={orders.act} />
           )}

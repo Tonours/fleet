@@ -269,7 +269,7 @@ export function restsOn(one: Improvement, study: Study): string {
   return `S’appuie sur ${read > n ? `${n} des ${read} ordres lus` : ordersOf(n)} : ${names.join(', ')}.`;
 }
 
-export const phases: Record<OrderPhase, string> = {
+const phases: Record<OrderPhase, string> = {
   admitted: 'Reçu',
   planning: 'Plan',
   building: 'Code',
@@ -296,8 +296,9 @@ export const isGiven = ({ state }: Piece) => state === 'given' || state === 'dec
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
   state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
-/** What this review objects to was answered by the agent alone: nobody else says that it is mended. */
-export const isContested = ({ why = '' }: Piece) => / has \d+ blocking, which only its agent answered$/.test(why);
+/** How much this review objects to that was answered by the agent alone: nobody else says that it is mended. */
+export const contestedIn = ({ why = '' }: Piece) => Number(/ has (\d+) blocking, which only its agent answered$/.exec(why)?.[1] ?? 0);
+export const isContested = (piece: Piece) => contestedIn(piece) > 0;
 /** A step of the project's own goes by the name its owner gave it. */
 export const pieceName = (name: string) => pieces[name] ?? name.replace(/^step\.(.+)$/, 'Étape « $1 »');
 

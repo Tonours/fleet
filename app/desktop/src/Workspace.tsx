@@ -292,6 +292,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const { given, add, learn, back, answered } = useAnswers(props);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
+  const went = useRef(moves);
   const dayTitle = useRef<HTMLHeadingElement>(null);
   const chiefTitle = useRef<HTMLHeadingElement>(null);
   /** The title of the page where the owner answers: the day, or Fleet from anywhere else. */
@@ -940,6 +941,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     shown.current = space;
     announce(spaces[space]);
   }, [space, announce]);
+  useLayoutEffect(() => void (went.current = moves), [moves]);
   useLayoutEffect(() => {
     settling.current = unsettled;
   }, [unsettled]);
@@ -1099,7 +1101,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       } else if (space === 'chief' && pages.opened) closePage();
       else if (at.closest('[data-part=priority]')) toTitle();
       else if (at.closest('input, textarea, select') && !at.closest('#day-pane')) return;
-      else if (day) toTitle();
+      else if (day) toDay();
       else go('day');
       e.preventDefault();
       return;
@@ -1614,8 +1616,8 @@ export const Workspace = memo(function Workspace(props: Props) {
               reach={reachTold}
               onSent={() => {
                 moved.act();
-                // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has gone elsewhere since.
-                if (!day || shown.current !== 'day' || matchMedia(beside).matches) return;
+                // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has gone elsewhere since, even to come back.
+                if (!day || went.current !== moves || matchMedia(beside).matches) return;
                 flushSync(toChief);
                 place.leaves();
               }}

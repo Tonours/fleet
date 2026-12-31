@@ -167,7 +167,7 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `H` | **Mes PR** | Show the last hour only |
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
-| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. Then return to **Aujourd’hui** |
+| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. Then return to **Aujourd’hui**, and from a row of it to its first line |
 | Enter | The title of the day | Press the button of the first work. While a request stands open, or until the day is read, write to the Chief |
 | Enter | The title of a column | Write in the field of that column. On an agent that waits for you, go to its question |
 | `1` to `9` | The title of the day while a request stands open, the headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |

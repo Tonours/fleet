@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import type { FullOrder, OrderPhase } from '../src/factory';
-import { beside, cause, day, guests, name, now, place, portal, put, rule, search, type Subject } from './beside';
+import { beside, cause, day, every, guests, name, now, place, portal, put, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, goBack, large, pocket, small, unfit } from './phone';
 import { about, faint, headline, poll, raw, request, seedMessages, shapes, stopped, tinted, unmarked } from './rig';
@@ -383,9 +383,15 @@ test('A row deep in the day is where it was once its page is left', { tag: '@flo
   await page.keyboard.press('Escape');
   await expect(deep).toBeFocused();
   await expect.poll(async () => (await deep.boundingBox())?.y).toBe(at);
-  await page.keyboard.press('0');
-  await expect(title(page)).toBeFocused();
-  await expect(title(page)).toBeInViewport({ ratio: 1 });
+  for (const key of ['0', 'Escape']) {
+    await page.keyboard.press('j');
+    await page.keyboard.press('End');
+    await expect(deep).toBeFocused();
+    await expect(title(page)).not.toBeInViewport();
+    await page.keyboard.press(key);
+    await expect(title(page)).toBeFocused();
+    await expect(title(page)).toBeInViewport({ ratio: 1 });
+  }
 });
 
 const more = (page: Page) => pane(page).locator('[data-part=more]');
@@ -1343,22 +1349,41 @@ test.describe('on a phone', () => {
     await expect(page.locator('main').getByText('Où en est la vitrine ?')).toBeInViewport();
   });
 
-  for (const [from, to] of [[/^Aujourd’hui/, /^Mes PR/], [/^Fleet/, /^Aujourd’hui/]])
-    test(`A message sent from ${from.source.slice(1)} that arrives late takes its owner nowhere`, { tag: '@flow' }, async ({ page }) => {
-      await pocket(page);
-      const { holdRequest } = await start(page, all());
-      await space(page, from).tap();
-      const composer = page.locator('#main-pane [data-part=composer]');
-      await composer.locator('textarea').fill('Où en est la vitrine ?');
-      const sent = holdRequest('message');
-      await composer.getByRole('button', { name: /^Envoyer/ }).tap();
-      await expect.poll(sent.waiting).toBe(true);
-      await space(page, to).tap();
+  /** Sends a message from this page. Its receipt comes once the test lets it. */
+  async function sends(page: Page, from: RegExp) {
+    await pocket(page);
+    const { holdRequest } = await start(page, all());
+    await space(page, from).tap();
+    const composer = page.locator('#main-pane [data-part=composer]');
+    await composer.locator('textarea').fill('Où en est la vitrine ?');
+    const sent = holdRequest('message');
+    await composer.getByRole('button', { name: /^Envoyer/ }).tap();
+    await expect.poll(sent.waiting).toBe(true);
+    return async () => {
       sent.pass();
-      const waits = () => page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith(':pending')));
-      await expect.poll(waits).toBe(false);
-      await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith(':pending')))).toBe(false);
+    };
+  }
+
+  for (const [from, ...then] of [[/^Aujourd’hui/, /^Mes PR/], [/^Fleet/, /^Aujourd’hui/], [/^Aujourd’hui/, /^Mes PR/, /^Aujourd’hui/]])
+    test(`A message sent from ${from.source.slice(1)} that arrives late takes its owner nowhere${then.length > 1 ? ', once they are back' : ''}`, { tag: '@flow' }, async ({ page }) => {
+      const arrives = await sends(page, from);
+      for (const to of then) {
+        await space(page, to).tap();
+        await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+      }
+      await arrives();
+      await expect(space(page, then.at(-1)!)).toHaveAttribute('aria-current', 'page');
     });
+
+  test('A message sent from Fleet that arrives late leaves open what its owner reads since', { tag: '@flow' }, async ({ page }) => {
+    const arrives = await sends(page, /^Fleet/);
+    await every(page);
+    await subjects(page).getByRole('listitem').getByRole('button').first().tap();
+    await expect(name(page)).toBeVisible();
+    await arrives();
+    await expect(name(page)).toBeVisible();
+  });
 
   test('A draft that this phone refuses to keep is told beside the field', { tag: '@flow' }, async ({ page }) => {
     await page.addInitScript(() => {

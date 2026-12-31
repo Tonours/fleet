@@ -4,7 +4,7 @@ import { Rail } from '#components/rail';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
-import { Input } from '#components/ui/input';
+import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { failureOf, failures, unsent } from './board';
@@ -474,6 +474,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         <label className={label}>
           Fichiers et dossiers réservés
           <Textarea
+            {...verbatim}
             rows={2}
             value={draft.keep}
             aria-describedby={id + 'keep'}

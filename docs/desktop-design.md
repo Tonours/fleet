@@ -123,7 +123,7 @@ A thing goes straight to its place and stops there. A move says where one went, 
 4. **What is under the pointer or the finger never moves by itself.** A list waits for the hand to leave. An act that comes by itself in the place of another one takes no press for 300 ms. What comes under a pointer that stays still takes no shade: nobody pointed at it.
 5. **What opens over a text is opaque from its first frame.** Never two texts, one over the other.
 6. **One mark turns on a page**: beside what the agent does now, else on the step under way. The others show the same mark, still. It rests when the window is hidden, when it is out of sight, and after 60 s without a hand. The mark of what one has just asked goes on. News that draw the page again wake nothing.
-7. **With less motion asked**, nothing travels and nothing turns. What fades does it in 100 ms at most, and a scroll jumps. The mark of what one waits for goes from full to half, once a second.
+7. **With less motion asked**, nothing travels and nothing turns. What fades does it in 100 ms at most, and a scroll jumps. A sheet still follows the finger, then jumps to its end. The mark of what one waits for goes from full to half, once a second.
 
 | What starts it | What moves | How long |
 | --- | --- | --- |
@@ -142,10 +142,12 @@ A thing goes straight to its place and stops there. A move says where one went, 
 | A work calls | Its card rises 8 px in a free place. It never covers an act nor takes the focus | `--settle` |
 | The merge | The bead walks to the top and closes the ring, then the check is drawn in it | `--pass`, then `--settle` |
 | Open a page | It comes from its side, 16 px: right for a work further along, left for the day. A work that was just launched rises 24 px | `--pass` |
-| Open a menu, a dialog | 4 px from the edge that it hangs on, 8 px up | `--settle` |
-| Close it | It fades where it stands. The page behind has already answered | `--leave` |
+| Open a menu, a dialog | 4 px from the edge that it hangs on, 8 px up. On a phone held upright, the whole sheet from the bottom edge | `--settle` |
+| Close it | It fades where it stands, a sheet goes back down. The page behind has already answered | `--leave` |
+| Stay on a work with a finger | Its menu opens where the work is. Lifting the finger chooses nothing, moving it is a scroll | 450 ms, then `--settle` |
+| Drag a sheet | It follows the finger down and its veil clears with it. Upwards it resists. Let go, it goes on at its speed: out past a third or when it is thrown, else back, without a bounce | 96 to 480 ms |
 | Close a tab, take a word back | It fades, its neighbours close the space, and **Annuler** stands at the bottom for 6 s | `--leave`, then `--settle` |
-| Drag a sheet, swipe between works, go back | The page follows the finger, and goes on at its speed when it is let go | 96 to 480 ms |
+| Swipe between works, go back | The page follows the finger, and goes on at its speed when it is let go | 96 to 480 ms |
 | The keyboard of a phone comes | The field, the talk and the keyboard travel as one | The time of the system |
 
 ## What takes time
@@ -166,6 +168,7 @@ A menu closes at once, and what opened it carries the wait. A button that has on
 The interface is the same one, for one thumb, from 360 px. What one touches has 44 px.
 
 - **Upright**, the works in hand are at the bottom, with **Aujourd’hui** always in sight. Over them, the one act of the page. A remark, a word of the Chief or an objection stands under what it speaks of.
+- **What opens over the page**, upright, is a sheet on the bottom edge. It leaves with the finger, never with words in its box.
 - **Sideways**, two columns, as on a desk.
 - **With the keyboard open**, 360 × 456 upright and 780 × 160 sideways, the field and its act both show. The line that says a state never pushes the field.
 - **A picture of a computer** keeps its natural size and slides under the finger.

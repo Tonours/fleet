@@ -408,12 +408,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The conversation is beside the factory: the window has room for both. */
   const roomy = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
-  /** The sheet of an order takes the whole window. */
-  const [alone, setAlone] = useState(false);
-  const flanked = roomy && space === 'factory' && !alone;
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
   const sided = useMedia(beside) && sheet;
-  const home = space === 'chief' || sheet || flanked;
   /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
@@ -709,6 +705,13 @@ export const Workspace = memo(function Workspace(props: Props) {
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
   });
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
+  const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
+  /** The last one that was read after it had just started: until then the page where it was asked for stays. */
+  const [begun, sheets] = useState<string>();
+  /** The sheet of an order takes the whole window. */
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const flanked = roomy && space === 'factory' && !alone;
+  const home = space === 'chief' || sheet || flanked;
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -1759,7 +1762,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-gone={pages.gone || undefined}
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
-      data-sheet={(space === 'factory' && alone) || undefined}
+      data-sheet={alone || undefined}
       data-day={sheet || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -1940,7 +1943,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               ),
             }}
             talk={discussion}
-            alone={setAlone}
+            begins={sheets}
             onSent={moved.act}
           />
         </Tab>,

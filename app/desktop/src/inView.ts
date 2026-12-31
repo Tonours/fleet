@@ -32,14 +32,15 @@ export function clearing(main: HTMLElement) {
 /** With columns the request is pinned over the page: it scrolls in its own box, if it has to, and all of that box shows. */
 export const isPinned = (opening: Element) => getComputedStyle(opening).position === 'absolute';
 
-/** What scrolls a request, and what shows of it there. */
+/** What scrolls a request, and what shows of it there: over its own acts, once they stay over the keyboard. */
 function around(request: Element) {
   const main = request.closest<HTMLElement>('main, [data-part=day]')!;
   const opening = request.closest('[data-part=opening]');
   const own = opening && isPinned(opening) && request.closest('[data-part=priority]');
-  if (!own) return { scroller: main, ...clearing(main) };
-  const { top, bottom } = own.getBoundingClientRect();
-  return { scroller: own, top, bottom };
+  const { top, bottom } = own ? own.getBoundingClientRect() : clearing(main);
+  const acts = request.querySelector('.acts');
+  const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts.clientHeight : 0;
+  return { scroller: own || main, top, bottom: bottom - pinned, pinned };
 }
 
 /** What a request asks: its title, its whole text when no title can tell it, or each question that is read again. */
@@ -78,6 +79,7 @@ function stands(request: Element) {
   const button = request.querySelector('[data-part=request-acts] button') ?? request;
   return {
     ...around(request),
+    words,
     first: request.getBoundingClientRect().top - 24,
     asked: words.getBoundingClientRect().bottom - enough(words),
     last: button.getBoundingClientRect().bottom + 24,
@@ -86,22 +88,27 @@ function stands(request: Element) {
 
 /**
  * Whether what a request asks and the button that answers can show together: with this button at the bottom of
- * the view, the end of what it asks is under its top. A scroll stops up to a pixel away.
+ * the view, where it can also stay by itself, the end of what it asks is under its top. A scroll stops up to a pixel away.
  */
 export function holds(request: Element) {
-  const { top, bottom, asked, last } = stands(request);
-  return last - asked < bottom - top - 1;
+  const { top, bottom, pinned, words, asked, last } = stands(request);
+  return (pinned ? enough(words) : last - asked) < bottom - top - 1;
 }
 
 /**
  * Brings a request back with the button that answers it, the first one of its line: whole, or by the end of what
- * it asks. When they cannot show together, by its first line, or by one of its questions. After a pick only whole,
- * or the answer just picked would leave the view.
+ * it asks. When they cannot show together, or when this button stays by itself, by its first line, or by one of its
+ * questions, which then shows as much as it can. After a pick only whole, or the answer just picked would leave the view.
  */
-export function bringBack(request: Element, after = false, question = wordsOf(request)[0]) {
-  const { scroller, top, bottom, first, last } = stands(request);
-  if (last - first <= bottom - top) scroller.scrollTop += Math.min(first - top, Math.max(0, last - bottom));
-  else if (after) return;
-  else if (holds(request)) scroller.scrollTop += last - bottom;
-  else scroller.scrollTop += (question === wordsOf(request)[0] ? first : question.getBoundingClientRect().top - 24) - top;
+export function bringBack(request: Element, after = false, question?: Element) {
+  const { scroller, top, bottom, pinned, words, first, last } = stands(request);
+  const room = bottom - top;
+  if (last - first <= room) return void (scroller.scrollTop += Math.min(first - top, Math.max(0, last - bottom)));
+  if (after) return;
+  if (!pinned && holds(request)) return void (scroller.scrollTop += last - bottom);
+  const asked = question ?? words;
+  const { top: start, height } = asked.getBoundingClientRect();
+  /** Over the keyboard of a phone held sideways, what it asks would be cut under its first line. */
+  const under = asked === words && start - first + (height > room ? enough(asked) : height) <= room;
+  scroller.scrollTop += (under ? first : start - Math.min(24, Math.max(0, room - height))) - top;
 }

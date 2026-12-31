@@ -426,7 +426,7 @@ export default function App({ forgotten }: {
         </AlertDialog>
       )}
       {over && (
-        <div className="border-b border-border px-(--inset) py-2.5">
+        <div className="notice border-b border-border px-(--inset) py-2.5">
           <Stopped {...over} />
         </div>
       )}

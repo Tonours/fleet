@@ -101,6 +101,38 @@ await step('the back button stays in the page of a new window', async () => {
   await until('the page before', async () => !(await page.evaluate('location.hash')));
 });
 
+/** The keyboard of Android takes its part of the page. */
+const typing = () => page.evaluate('innerHeight < screen.height * 0.8');
+/** What was typed last, in sight with its button. */
+const whole = () =>
+  page.evaluate(`(() => {
+    const [field, send] = ['textarea', '[type=submit]'].map((part) => document.querySelector('[data-part=composer] ' + part));
+    const under = field.scrollHeight - field.scrollTop - field.clientHeight;
+    return under < parseFloat(getComputedStyle(field).lineHeight) && field.value === 'Bonjour' + '\\n'.repeat(6) && [field, send].every((el) => {
+      const { left, width, top, bottom } = el.getBoundingClientRect();
+      return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
+    });
+  })()`);
+if (draws)
+  await step('the keyboard covers neither a long message nor its button, sideways and upright', async () => {
+    shell('settings put secure show_ime_with_hard_keyboard 1 && settings put system accelerometer_rotation 0');
+    for (const sideways of [true, false]) {
+      shell(`settings put system user_rotation ${Number(sideways)}`);
+      await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
+      await page.touch('textbox', /^Message à Fleet$/);
+      await until('the keyboard', typing, 40_000);
+      /** What the other way up has left there would pass for what is typed now. */
+      await page.ask('textbox', /^Message à Fleet$/, function () {
+        this.select();
+        document.execCommand('delete');
+      });
+      shell(`input text Bonjour && input keyevent ${'ENTER '.repeat(6)}`);
+      await until('both over it', async () => (await typing()) && whole());
+      shell('input keyevent BACK');
+      await until('the whole page', async () => !(await typing()));
+    }
+  });
+
 await step('nothing is approved without a finger', async () => {
   const answer = approve('left');
   await prompt();

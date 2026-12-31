@@ -128,6 +128,7 @@ A worker is refused:
 
 - as a discussion;
 - from a worker (workers start no thread);
+- from a thread that [another machine](configuration.md#several-machines) placed here: it does the work itself;
 - from a thread neither `working` nor `blocked`;
 - past 8 open workers (queue it with `--queue` instead, see [Queue thread starts](#queue-thread-starts)).
 

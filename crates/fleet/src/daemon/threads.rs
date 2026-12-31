@@ -60,6 +60,7 @@ use crate::harness::kinds::{
 };
 use crate::harness::run::{
     READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
+    read_command_up_to,
 };
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
@@ -1083,6 +1084,8 @@ const REVIEW_KEPT: &str = "review checkout kept: ";
 const CLEANUP_FAILED: &str = "cleanup failed: ";
 const DISCARD_OWNER_ONLY: &str =
     "thread resolve --discard refused: only the owner or the interlocutor can discard";
+/// The most of the index list one cleanup holds: about a million files.
+const INDEX_LIST_BYTES: usize = 64 * READ_COMMAND_BYTES;
 const INDEX_HIDES: &str = "worktree kept: Git index hides local files";
 
 fn file_stamp(path: &str) -> Option<(u64, u64, u64, i64, i64, i64, i64)> {

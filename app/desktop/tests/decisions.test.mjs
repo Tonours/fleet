@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { limitOf, ready, unready } from '../src/decisions.ts';
+import { limitOf, linesOf, ready, spoken, unready } from '../src/decisions.ts';
 
 const asked = (id, thread, labels = []) => ({
   id,
@@ -91,4 +91,10 @@ test('choices that do not fit keep their answers from leaving, as a text does', 
   assert.deepEqual([takes(draft(all.slice(3))), unready(draft(all.slice(3))), says(draft(all.slice(3)), 3)], [true, -1, 'Bientôt trop long avec tes autres réponses']);
   const labels = answers([asked('q1', 't1', ['é'.repeat(4100)]), null, 'k0']);
   assert.deepEqual([takes(labels), unready(labels), says(labels, 0)], [false, 0, '9 caractères de trop, 4 096 au plus']);
+});
+
+test('a choice is told from its first line that says something, as it was written', () => {
+  assert.deepEqual(linesOf('\n \n  make check\n  twice\n'), ['  make check', '  twice']);
+  assert.deepEqual(linesOf('make check'), ['make check']);
+  assert.equal(spoken(asked('q1', 't1', ['\n\nGriser\nIl reste visible.']), { id: 'q1', keys: ['k0'], text: ' vite ' }), 'Griser\nvite');
 });

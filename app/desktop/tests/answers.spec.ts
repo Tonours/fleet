@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Receipt } from '../src/decisions';
 import type { Answered } from '../src/dialogue';
 import { beside, cause, day, guests, morning, name, now, place, portal, rule, search } from './beside';
-import { faint, headline, hide, open, plus, poll, request, reviewChoices, seedMessages, shapes, tinted, unmarked } from './rig';
+import { awake, faint, headline, hide, open, plus, poll, request, reviewChoices, seedMessages, sends, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -54,8 +54,10 @@ const past = async (page: Page) => (await lived(page)).filter((one) => one !== '
 
 /** Sends the first answer to what waits. */
 async function answers(page: Page) {
+  await awake(page);
   await request(page).getByRole('radio').first().check();
-  await request(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await awake(page);
+  await request(page).getByRole('button', { name: sends }).click();
 }
 const asked = 'On corrige la cause de la panne, ou on retire le test ?';
 const askedNext = 'On met les filtres au-dessus de la liste, ou à gauche ?';

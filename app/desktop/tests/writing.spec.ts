@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, result, seedMessages, today, visit } from './rig';
+import { caretAt, deaf, find, ink, lines, open, poll, precision, result, seedMessages, today, visit } from './rig';
 import { act, look, other } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -101,7 +101,7 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
-    rows: [6],
+    rows: [12],
   },
   'a detail beside a choice': {
     async reach(page) {
@@ -111,8 +111,8 @@ const places: Record<string, Place> = {
       return card;
     },
     act: 'Continuer',
-    texts: { 'Précision (facultative)': 4096 - '[grey] Griser le bouton Exporter\n'.length },
-    rows: [6],
+    texts: { [precision]: 4096 - '[grey] Griser le bouton Exporter\n'.length },
+    rows: [12],
   },
   'an answer from the day': {
     async reach(page) {
@@ -123,7 +123,6 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
-    rows: [6],
   },
   'an order': {
     start: factory,
@@ -218,9 +217,9 @@ const shown = (field: Locator) =>
     };
   });
 
-/** Whether what a field says of its limit shows whole: neither scrolled away nor under what stays at the foot. */
+/** Whether what is said of the limit of a field shows whole: neither scrolled away nor under what stays at the foot. */
 const told = (place: Locator) =>
-  place.locator('small', { hasText: /^Encore|de trop/ }).evaluate((el) => {
+  place.getByText(/^Encore \d|de trop/).filter({ visible: true }).evaluate((el) => {
     const { left, top, height } = el.getBoundingClientRect();
     return [1, height / 2, height - 1].every((y) => document.elementFromPoint(left + 4, top + y) === el);
   });

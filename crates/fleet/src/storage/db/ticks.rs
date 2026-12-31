@@ -384,7 +384,7 @@ impl Storage {
     }
 
     pub fn set_owner_seen_at(&self, at: &str) -> Result<(), StorageError> {
-        self.with("set the owner's last input", |conn| {
+        self.with_unsynced("set the owner's last input", |conn| {
             execute(
                 conn,
                 "UPDATE fleet_state SET seen_at = ? WHERE id = 1",

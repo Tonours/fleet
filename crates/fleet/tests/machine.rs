@@ -1,5 +1,5 @@
 //! What another Fleet asks of this one: `machine-read`, `machine-start`,
-//! `machine-settle` and `machine-call`.
+//! `machine-settle`, `machine-call` and `machine-view`.
 
 mod common;
 #[cfg(target_os = "linux")]
@@ -19,6 +19,8 @@ use common::temp_dir;
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
 use fleet::daemon::socket::CallError;
+#[cfg(target_os = "linux")]
+use fleet::storage::db::{NewQuestion, PrState, QuestionFrom, Storage, ThreadPr};
 use fleet::storage::db::{ThreadFields, ThreadState};
 use machines::{machine, web};
 use serde_json::{Value, json};
@@ -44,6 +46,27 @@ fn known(env: &Env, here: &Machine, dispatch: &str) -> Value {
     let settled = here.settle(Some(&json!({ "fleet": fleet, "dispatches": [dispatch] })));
     let threads = settled.unwrap()["threads"].take();
     threads.get(dispatch).expect("an answer").clone()
+}
+
+/// A question that `thread` asked, handed to the owner or not.
+#[cfg(target_os = "linux")]
+fn question(db: &Storage, id: &str, thread: &str, escalated: bool) {
+    let at = "2026-12-31T00:00:00.000Z";
+    db.record_question(&NewQuestion {
+        id: id.into(),
+        from: QuestionFrom::Thread(thread.into()),
+        project: Some("p1".into()),
+        chain: thread.into(),
+        digest: id.into(),
+        session_id: None,
+        text: "Which one?".into(),
+        options: Vec::new(),
+        created_at: at.into(),
+    })
+    .unwrap();
+    if escalated {
+        assert!(db.escalate_question(id, "Which one?", None, at).unwrap());
+    }
 }
 
 // it: tells what the machine has left, what runs on it and the repos of the project
@@ -276,7 +299,6 @@ fn lets_a_thread_placed_here_start_no_other_one_now_or_in_a_queue() {
 #[test]
 fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_on_nothing_else() {
     use fleet::daemon::daemon::start_daemon;
-    use fleet::storage::db::{NewQuestion, QuestionFrom};
     use machines::{installed, request};
     run(async {
         let (root, herdr) = (temp_dir(), platform::fake_herdr());
@@ -303,22 +325,7 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
             ("q-early", &mine, false),
             ("q-other", &other, true),
         ] {
-            let at = "2026-12-31T00:00:00.000Z";
-            db.record_question(&NewQuestion {
-                id: id.into(),
-                from: QuestionFrom::Thread(from.clone()),
-                project: Some("p1".into()),
-                chain: from.clone(),
-                digest: id.into(),
-                session_id: None,
-                text: "Which one?".into(),
-                options: Vec::new(),
-                created_at: at.into(),
-            })
-            .unwrap();
-            if escalated {
-                assert!(db.escalate_question(id, "Which one?", None, at).unwrap());
-            }
+            question(&db, id, from, escalated);
         }
         let whole = |method: &str, asked: Value| json!({ "fleet": fleet, "dispatch": "d1", "method": method, "params": asked });
         let call = async |asked: Value| request(&socket, "machine-call", asked).await;
@@ -420,6 +427,207 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
                 .unwrap()
                 .contains("only a working thread sleeps")
         );
+        daemon.stop().await.unwrap();
+    });
+}
+
+// it: shows the threads placed here to their owner, settles nothing and names what does not fit
+#[cfg(target_os = "linux")]
+#[test]
+fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_does_not_fit() {
+    use fleet::daemon::daemon::start_daemon;
+    use fleet::daemon::machine_link::MAX_REPLY;
+    use machines::{installed, request};
+    run(async {
+        let (root, herdr) = (temp_dir(), platform::fake_herdr());
+        let setup = installed(root.path(), &herdr, "", &web().0.repos[0]);
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let file = setup.data_dir().join("fleet.sqlite");
+        let raw = rusqlite::Connection::open(&file).unwrap();
+        let db = common::database::open_storage(file).unwrap();
+        let fleet = db.journal_epoch().unwrap();
+        let start = async |dispatch: &str, slug: &str| {
+            let asked = params(&[
+                ("fleet", json!(fleet)),
+                ("dispatch", json!(dispatch)),
+                ("repo", json!("acme/web")),
+                ("slug", json!(slug)),
+            ]);
+            let started = request(&socket, "machine-start", asked).await;
+            let thread = started["result"]["started"]["thread"].as_str();
+            thread.unwrap_or_else(|| panic!("{started}")).to_string()
+        };
+        let mine = start("d1", "mine").await;
+        let other = start("d2", "other").await;
+        let last = start("d3", "last").await;
+        let ask = async |more: Value| {
+            let mut asked = json!({ "fleet": fleet, "dispatches": ["d1", "d9"] });
+            let more = more.as_object().unwrap().clone();
+            asked.as_object_mut().unwrap().extend(more);
+            request(&socket, "machine-view", asked).await
+        };
+        let view = async |more: Value| {
+            let reply = ask(more).await;
+            assert_eq!(reply["ok"], true, "{reply}");
+            reply["result"].clone()
+        };
+
+        let quiet = view(json!({})).await;
+        let thread = &quiet["threads"]["d1"];
+        assert_eq!(thread["id"], mine);
+        assert_eq!(thread["state"], "working");
+        assert_eq!(thread["open"], true);
+        for none in ["note", "pr", "error", "checks", "review", "kept"] {
+            assert_eq!(thread[none], Value::Null, "{none}");
+        }
+        assert_eq!(thread["questions"], json!([]));
+        assert_eq!(quiet["threads"].as_object().unwrap().len(), 2);
+        assert_eq!(quiet["threads"].get("d9"), Some(&Value::Null));
+        assert_eq!(quiet["cut"], json!([]));
+        assert_eq!(quiet["proposals"], 0);
+        assert_eq!(quiet.get("question"), None);
+        start("d9", "later").await;
+
+        question(&db, "q-mine", &mine, true);
+        question(&db, "q-early", &mine, false);
+        question(&db, "q-other", &other, true);
+        let note = "n".repeat(64 * 1024);
+        db.set_thread_note(&mine, Some((&note, "2026-12-31T00:00:00.000Z")))
+            .unwrap();
+        let pr = |waiting: &str| ThreadPr {
+            number: 7,
+            url: "https://github.com/acme/web/pull/7".into(),
+            state: PrState::Open,
+            waiting: Some(waiting.into()),
+        };
+        db.set_thread_pr(&mine, Some(&pr("checks failed"))).unwrap();
+        raw.execute(
+            "INSERT INTO decision_groups VALUES ('g', 'a', 'r', 'd', ?1, NULL, '{\"request\":\"r\",\"title\":\"T\",\"members\":[{\"id\":\"q-mine\",\"seen\":\"s\",\"mode\":\"text\"}]}', 1)",
+            [&mine],
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO decision_members VALUES ('g', 'q-mine', ?1)",
+            [&mine],
+        )
+        .unwrap();
+        let grouped = view(json!({})).await;
+        assert_eq!(grouped["threads"]["d1"]["questions"][0]["grouped"], true);
+        raw.execute("UPDATE decision_groups SET active = 0", [])
+            .unwrap();
+        let busy = view(json!({})).await;
+        let thread = &busy["threads"]["d1"];
+        assert_eq!(thread["note"], note);
+        assert_eq!(thread["pr"]["url"], "https://github.com/acme/web/pull/7");
+        assert_eq!(thread["checks"], "failed");
+        let asked = thread["questions"].as_array().unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0]["id"], "q-mine");
+        assert_eq!(asked[0]["text"], "Which one?");
+        assert_eq!(asked[0].get("grouped"), None);
+        let seen = asked[0]["seen"].clone();
+        for path in ["dir", "repo"] {
+            assert_eq!(thread.get(path), None, "{path}");
+        }
+        let said = busy.to_string();
+        for path in [root.path(), setup.data_dir().as_ref()] {
+            assert!(!said.contains(path.to_str().unwrap()), "{path:?}");
+        }
+        db.set_thread_pr(&mine, Some(&pr("awaiting review")))
+            .unwrap();
+        let reviewed = view(json!({})).await;
+        assert_eq!(reviewed["threads"]["d1"]["review"], "awaiting");
+
+        let route = async |id: &str| {
+            let answer = view(json!({ "question": id })).await;
+            answer.get("question").expect("an answer").clone()
+        };
+        let open = json!({ "dispatch": "d1", "status": "open" });
+        assert_eq!(route("q-mine").await, open);
+        for none in ["q-early", "q-other", "q-nowhere", "mine"] {
+            assert_eq!(route(none).await, Value::Null, "{none}");
+        }
+        for (seen, taken) in [(json!("older"), false), (seen, true)] {
+            let answer = json!({ "id": "q-mine", "text": "the first", "seen": seen });
+            let asked = json!({ "fleet": fleet, "dispatch": "d1", "method": "answer-question", "params": answer });
+            let answered = request(&socket, "machine-call", asked).await;
+            assert_eq!(answered["ok"], taken, "{answered}");
+        }
+        let over = json!({ "dispatch": "d1", "status": "answered" });
+        assert_eq!(route("q-mine").await, over);
+        assert_eq!(
+            view(json!({})).await["threads"]["d1"]["questions"],
+            json!([])
+        );
+
+        let session = db.thread(&mine).unwrap().unwrap().session_id.unwrap();
+        for (id, agent, status, decided, expires, waiting) in [
+            ("p-mine", mine.as_str(), "pending", true, "2099", 1),
+            ("p-lost", mine.as_str(), "unknown", true, "2099", 2),
+            ("p-early", mine.as_str(), "pending", false, "2099", 2),
+            ("p-done", mine.as_str(), "done", true, "2099", 2),
+            ("p-late", mine.as_str(), "pending", true, "2020", 2),
+            ("p-local", "publisher", "pending", true, "2099", 2),
+        ] {
+            let at = decided.then_some("2026-12-31T00:00:00.000Z");
+            raw.execute(
+                "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
+                 VALUES (?1, ?2, 'p1', ?1, ?1, ?3, 'gh.comment', '{}', 'Say hi', '[]', ?4, '2026-12-31T00:00:00.000Z', ?6 || '-01-01T00:00:00.000Z', ?5)",
+                rusqlite::params![id, agent, session, status, at, expires],
+            )
+            .unwrap();
+            assert_eq!(view(json!({})).await["proposals"], waiting, "{id}");
+        }
+        let done = json!({ "id": mine, "noReport": true });
+        let done = request(&socket, "thread-resolve", done).await;
+        assert_eq!(done["ok"], true, "{done}");
+        let ended = view(json!({})).await;
+        assert_eq!(ended["threads"]["d1"]["state"], "resolved");
+        assert_eq!(ended["threads"]["d1"]["open"], false);
+        assert_eq!(ended["threads"]["d1"]["note"], Value::Null);
+        assert_eq!(view(json!({ "dispatches": [] })).await["proposals"], 2);
+
+        let ids = |count: usize| (0..count).map(|n| format!("x{n}")).collect::<Vec<_>>();
+        let whole = view(json!({ "dispatches": ids(16) })).await;
+        assert_eq!(whole["threads"].as_object().unwrap().len(), 16);
+        for (more, why) in [
+            (
+                json!({ "dispatches": ids(17) }),
+                "dispatches must be 16 ids at most",
+            ),
+            (
+                json!({ "fleet": "another" }),
+                "this is not the Fleet that was read",
+            ),
+            (json!({ "question": null }), "question must be a string"),
+            (
+                json!({ "threads": [mine] }),
+                "machine-view does not take threads",
+            ),
+        ] {
+            let reply = ask(more).await;
+            let said = reply["error"].as_str().unwrap_or_default();
+            assert!(reply["ok"] == false && said.contains(why), "{reply}");
+        }
+
+        question(&db, "q-last", &last, true);
+        let long = "\"".repeat(3 << 18);
+        for id in ["q-other", "q-last"] {
+            let long = rusqlite::params![long, id];
+            raw.execute("UPDATE questions SET escalation = ?1 WHERE id = ?2", long)
+                .unwrap();
+        }
+        let full = view(json!({ "dispatches": ["d2", "d2", "d3", "d9"] })).await;
+        assert!(full.to_string().len() < MAX_REPLY as usize - 1024);
+        assert_eq!(full["threads"]["d2"]["id"], other);
+        assert_eq!(full["cut"], json!(["d3"]));
+        assert_eq!(full["threads"].get("d3"), None);
+        assert_eq!(full["threads"]["d9"]["state"], "working");
+        let heavy = "x".repeat(900_000);
+        let heavy = view(json!({ "dispatches": ["d2", heavy, "d9"] })).await;
+        assert_eq!(heavy["cut"], json!(["d2"]), "the ids count too");
+        assert_eq!(heavy["threads"]["d9"]["state"], "working");
         daemon.stop().await.unwrap();
     });
 }

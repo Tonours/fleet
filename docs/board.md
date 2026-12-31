@@ -110,10 +110,11 @@ Limits:
 
 ## Threads on another machine
 
-With a [balancer](configuration.md#several-machines), `fleet topo` lists the threads it started on another machine, and without a topic the starts that have no confirmed thread:
+With a [balancer](configuration.md#several-machines), a thread it started on another machine shows among those of this one, with its PR, and its questions are among yours. The same commands read and answer them. `fleet topo` adds a line for each one it could not read, and without a topic the starts that have no confirmed thread:
 
 ```
 <project>/<slug> on another machine, <state>
+<n> proposals wait on another machine: they cannot be decided from here yet
 <project>/<slug> never started, start it again: <why>
 <project>/<slug>: its start is not confirmed yet
 ```
@@ -123,6 +124,8 @@ With a [balancer](configuration.md#several-machines), `fleet topo` lists the thr
 - An unconfirmed start shows after 45 seconds. Do not start it again: Fleet settles it when the machine answers.
 
 `--json` carries them as `elsewhere` and `lostStarts`, each with its machine. The text never names it.
+
+The daemon also reads what these threads show: note, PR, questions for you. It reads them every 10 s, or every 30 s once a thread only keeps its worktree, holds the last answer in memory, and gives it to you alone: an agent, Slack or the chief gets the project, the slug and the state. See [`board`](protocol.md).
 
 ## Decide
 

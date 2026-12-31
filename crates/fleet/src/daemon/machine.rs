@@ -2,14 +2,18 @@
 //! the start itself (`[balancer]`). One dispatch starts one thread at most.
 
 use super::asks::{Params, record, text};
+use super::board::{add_signals, expire};
+use super::machine_link::MAX_REPLY;
 use super::placement::Reading;
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, github_origin};
 use crate::config::schema::ProjectCatalog;
 use crate::host::load::{self, Load};
-use crate::storage::db::{QuestionFrom, Receipt, Storage};
+use crate::storage::db::board_rows::BoardRows;
+use crate::storage::db::{QuestionFrom, Receipt, Storage, ThreadRecord};
+use crate::time::{iso_string, now_ms};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -17,6 +21,7 @@ pub const READ: &str = "machine-read";
 pub const START: &str = "machine-start";
 pub const SETTLE: &str = "machine-settle";
 pub const CALL: &str = "machine-call";
+pub const VIEW: &str = "machine-view";
 /// The methods of the owner that `machine-call` runs on a thread placed here,
 /// or on a question it asked the owner.
 pub const RELAYED: [&str; 7] = [
@@ -30,6 +35,12 @@ pub const RELAYED: [&str; 7] = [
 ];
 /// Dispatches one `machine-settle` may ask about.
 pub const SETTLE_MAX: usize = 64;
+/// Dispatches one `machine-view` may ask about.
+pub const VIEW_MAX: usize = 16;
+/// What the threads and the ids of one `machine-view` may weigh, below what the
+/// link takes. An id counts three times: it can name a thread, a cut one and the
+/// one of the question.
+const VIEW_BYTES: usize = MAX_REPLY as usize - 64 * 1024;
 /// The fields of a thread start that another machine may run.
 pub const START_FIELDS: [&str; 8] = [
     "project",
@@ -147,13 +158,79 @@ impl Machine {
         let fields = record(params)?;
         only(&fields, &["fleet", "dispatches"], SETTLE)?;
         self.same_fleet(&fields)?;
-        let ids = dispatch_ids(&fields)?;
+        let ids = dispatch_ids(&fields, SETTLE_MAX)?;
         let settled = self.storage.settle_dispatches(&ids)?;
         let threads: BTreeMap<&String, Value> = ids
             .iter()
             .map(|id| (id, settled.get(id).map_or(Value::Null, receipt_view)))
             .collect();
         Ok(json!({ "threads": threads }))
+    }
+
+    /// `machine-view`: the thread of each dispatch as its owner sees it, or
+    /// `null` for one that has none now. It settles nothing. `cut` names the
+    /// threads that did not fit in the reply. With `question`, also the dispatch
+    /// and the status of that one, answered or not.
+    pub fn view(&self, params: Option<&Value>) -> CallResult<Value> {
+        let fields = record(params)?;
+        only(&fields, &["fleet", "dispatches", "question"], VIEW)?;
+        self.same_fleet(&fields)?;
+        let mut ids = dispatch_ids(&fields, VIEW_MAX)?;
+        let mut once = HashSet::new();
+        ids.retain(|id| once.insert(id.clone()));
+        let at = iso_string(now_ms());
+        expire(&self.storage, &at)?;
+        let mut receipts = Vec::new();
+        for id in &ids {
+            receipts.push((id, self.storage.dispatch_receipt(id)?));
+        }
+        let records: Vec<&ThreadRecord> = receipts
+            .iter()
+            .filter_map(|(_, receipt)| receipt.as_ref()?.record.as_ref())
+            .collect();
+        let rows = self.storage.board_rows(&records)?;
+        let asking: HashSet<&str> = records.iter().map(|thread| thread.id.as_str()).collect();
+        let questions = super::decisions::questions_of(&self.storage, &asking)?;
+        let mut left = VIEW_BYTES.saturating_sub(3 * json!(ids).to_string().len());
+        let (mut threads, mut cut) = (BTreeMap::new(), Vec::new());
+        for (id, receipt) in &receipts {
+            let Some(thread) = receipt.as_ref().and_then(|receipt| receipt.record.as_ref()) else {
+                threads.insert(*id, Value::Null);
+                continue;
+            };
+            let view = thread_view(&rows, thread, questions.get(&thread.id));
+            let bytes = view.to_string().len();
+            if bytes > left {
+                cut.push(*id);
+                continue;
+            }
+            left -= bytes;
+            threads.insert(*id, view);
+        }
+        let mut answer = json!({
+            "at": at,
+            "threads": threads,
+            "cut": cut,
+            "proposals": self.storage.placed_proposals()?,
+        });
+        if fields.contains_key("question") {
+            let question = self.storage.question(&text(&fields, "question")?)?;
+            answer["question"] = question
+                .filter(|question| question.escalated_at.is_some())
+                .and_then(|question| {
+                    let QuestionFrom::Thread(asker) = &question.from else {
+                        return None;
+                    };
+                    let (dispatch, _) = receipts.iter().find(|(_, receipt)| {
+                        receipt
+                            .as_ref()
+                            .is_some_and(|receipt| receipt.thread == *asker)
+                    })?;
+                    Some(json!({ "dispatch": dispatch, "status": question.status }))
+                })
+                .unwrap_or_default();
+        }
+        Ok(answer)
     }
 
     /// `machine-call`: the method to run and its parameters, once they are known
@@ -217,7 +294,7 @@ fn only(fields: &Params, allowed: &[&str], method: &str) -> CallResult<()> {
     }
 }
 
-fn dispatch_ids(fields: &Params) -> CallResult<Vec<String>> {
+fn dispatch_ids(fields: &Params, max: usize) -> CallResult<Vec<String>> {
     let ids: Option<Vec<String>> =
         fields
             .get("dispatches")
@@ -227,8 +304,8 @@ fn dispatch_ids(fields: &Params) -> CallResult<Vec<String>> {
                     .map(|id| id.as_str().map(str::to_string))
                     .collect()
             });
-    ids.filter(|ids| ids.len() <= SETTLE_MAX)
-        .ok_or_else(|| CallError::other(format!("dispatches must be {SETTLE_MAX} ids at most")))
+    ids.filter(|ids| ids.len() <= max)
+        .ok_or_else(|| CallError::other(format!("dispatches must be {max} ids at most")))
 }
 
 fn target_view(reading: &Reading) -> Value {
@@ -241,6 +318,23 @@ fn target_view(reading: &Reading) -> Value {
         "running": reading.running,
         "projects": reading.projects,
     })
+}
+
+/// A thread placed here, without its folders: the owner reads it from another
+/// machine.
+fn thread_view(rows: &BoardRows, thread: &ThreadRecord, questions: Option<&Vec<Value>>) -> Value {
+    let mut view = json!({
+        "id": thread.id,
+        "state": thread.state,
+        "open": rows.session(thread).is_some(),
+        "error": thread.error,
+        "resolution": thread.resolution,
+        "kept": thread.kept,
+        "pr": thread.pr,
+        "questions": questions.map_or(&[][..], Vec::as_slice),
+    });
+    add_signals(rows, thread, &mut view);
+    view
 }
 
 fn receipt_view(receipt: &Receipt) -> Value {

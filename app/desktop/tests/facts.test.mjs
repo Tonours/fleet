@@ -37,7 +37,7 @@ test('every fact that the board can write has its French words', () => {
   const written = facts('board/topic.rs', [
     // Titles, names, ids and advice.
     'Needs you', 'Triage', 'In progress', 'Checks', 'In review', 'Done (24 h)', 'Failed / stopped', 'You', 'Unknown',
-    'Open question {} escalated to you', 'Decision {} awaits you', 'No current routing evidence', 'fleet', '{}{}',
+    'Open question {} escalated to you', 'Decision {} awaits you', 'No current routing evidence', 'fleet', '{}{}', '{}/{}',
     'Members are waiting on different actors', 'oneshot:{}', 'ticket:{}', '{} {}', '{} · {}',
     'le chief conseille {} · ', 'le chief conseille {} ({}) · ',
     // The words of the database.

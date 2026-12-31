@@ -380,6 +380,19 @@ impl Facts {
         rows
     }
 
+    /// An individual question as the board shows it.
+    fn view(&self, q: &QuestionRecord) -> Value {
+        let asker = match &q.from {
+            QuestionFrom::Agent(name) => name.clone(),
+            QuestionFrom::Thread(id) => self
+                .sources
+                .get(&q.id)
+                .and_then(|s| s.label.clone())
+                .unwrap_or_else(|| id.clone()),
+        };
+        super::board::question_fields(q, asker, self.groups.contains_key(&q.id))
+    }
+
     /// The current `seen` digest of an escalated question.
     pub fn seen(&self, id: &str) -> Option<String> {
         self.escalated(id).map(question_seen)
@@ -412,6 +425,23 @@ pub fn index(db: &Storage, at: i64) -> Result<Value, StorageError> {
     Ok(question_views(db, Some(at), 0)?.1)
 }
 
+/// The open questions that `threads` asked the owner, by thread, oldest first.
+pub(super) fn questions_of(
+    db: &Storage,
+    threads: &HashSet<&str>,
+) -> Result<BTreeMap<String, Vec<Value>>, StorageError> {
+    let mut questions = db.escalated_questions()?;
+    questions.retain(|q| source(q).is_some_and(|id| threads.contains(id)));
+    let facts = Facts::of(db, questions, false)?;
+    let mut views = BTreeMap::<String, Vec<Value>>::new();
+    for q in &facts.questions {
+        if let Some(thread) = source(q) {
+            views.entry(thread.into()).or_default().push(facts.view(q));
+        }
+    }
+    Ok(views)
+}
+
 /// Topics use individual questions even when the desktop queue collapses a group.
 pub(super) fn question_views(
     db: &Storage,
@@ -428,23 +458,12 @@ pub(super) fn question_views(
         Ok::<_, StorageError>((total, Facts::of(db, questions, ranked)?))
     })?;
     let (total, facts) = &*read;
-    let fields = |q: &QuestionRecord| {
-        let asker = match &q.from {
-            QuestionFrom::Agent(name) => name.clone(),
-            QuestionFrom::Thread(id) => facts
-                .sources
-                .get(&q.id)
-                .and_then(|s| s.label.clone())
-                .unwrap_or_else(|| id.clone()),
-        };
-        super::board::question_fields(q, asker, facts.groups.contains_key(&q.id))
-    };
     let topics: Vec<_> = facts
         .questions
         .iter()
         .take(take)
         .map(|q| {
-            let item = fields(q);
+            let item = facts.view(q);
             if at.is_none() {
                 return item;
             }
@@ -457,7 +476,7 @@ pub(super) fn question_views(
         .iter()
         .take(100)
         .map(|entry| {
-            let mut item = fields(entry.question);
+            let mut item = facts.view(entry.question);
             item["members"] = json!(entry.members);
             item["actionable"] = json!(entry.info.is_some_and(|s| s.actionable));
             item["priority"] = json!(entry.priority);

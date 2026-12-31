@@ -141,6 +141,13 @@ fn machine_methods(methods: &mut Methods, here: Rc<Machine>) {
             settler.settle(params.as_ref())
         }),
     );
+    let viewer = Rc::clone(&here);
+    methods.insert(
+        machine::VIEW.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            viewer.view(params.as_ref())
+        }),
+    );
     let starter = Rc::clone(&here);
     methods.insert(
         machine::START.into(),
@@ -747,14 +754,18 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let deps = Rc::clone(&board_deps);
+        let hub = Rc::clone(&dispatcher);
         methods.insert(
             "board".into(),
             async_method(Access::Any, move |params, ctx| {
-                let deps = Rc::clone(&deps);
+                let (deps, hub) = (Rc::clone(&deps), Rc::clone(&hub));
                 async move {
                     super::exchange::owner_or_session(&deps.storage, &(ctx.caller)(), "board")?;
                     no_params(&params, "board")?;
-                    board_for(&deps, &(ctx.caller)()).await
+                    let caller = (ctx.caller)();
+                    let mut board = board_for(&deps, &caller).await?;
+                    hub.show(&caller, &mut board, now_ms());
+                    Ok(board)
                 }
             }),
         );

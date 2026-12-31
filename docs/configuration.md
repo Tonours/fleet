@@ -407,7 +407,7 @@ Once on, `fleet thread start` picks the machine and you never name one:
 - A machine that is down, paused, full or short of memory or disk takes nothing, and the thread starts here.
 - When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#threads-on-another-machine).
 
-A thread on another machine shows in `fleet topo`. You read, steer, put to sleep and resolve it with the commands of any thread: `fleet context --thread`, `fleet thread steer`, `sleep`, `cost` and `resolve`. One that changes the thread is sent once. When its machine does not answer, the reply says whether it was sent. Answer its questions with `fleet` on that machine for now. Only your own commands go there, not those of an agent.
+A thread on another machine shows in `fleet topo`. You read, steer, put to sleep and resolve it with the commands of any thread: `fleet context --thread`, `fleet thread steer`, `sleep`, `cost` and `resolve`. One that changes the thread is sent once. When its machine does not answer, the reply says whether it was sent. Its questions show among yours: read and answer them with `fleet context --question` and `fleet answer-question`. A proposal it makes is still decided on that machine. Only your own commands go there, not those of an agent.
 
 Turning the balancer off places nothing more, and still follows the threads already sent.
 

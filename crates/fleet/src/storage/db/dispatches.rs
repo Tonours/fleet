@@ -261,6 +261,19 @@ impl Storage {
         })
     }
 
+    /// The SSH alias and the Fleet of each machine that has had a thread of
+    /// this one.
+    pub fn dispatch_places(&self) -> Result<Vec<(String, String)>, StorageError> {
+        self.with("read dispatch places", |conn| {
+            query_all(
+                conn,
+                "SELECT DISTINCT ssh, fleet FROM dispatches WHERE read_at IS NOT NULL",
+                [],
+                |row| Ok((row.get("ssh")?, row.get("fleet")?)),
+            )
+        })
+    }
+
     /// Whether a project has a live thread, here or on another machine.
     pub fn has_live_work(&self, project: &str) -> Result<bool, StorageError> {
         let elsewhere = self.open_dispatches()?;
@@ -336,6 +349,21 @@ impl Storage {
     /// The thread that a dispatch started here.
     pub fn dispatch_receipt(&self, dispatch: &str) -> Result<Option<Receipt>, StorageError> {
         self.with("read dispatch receipt", |conn| receipt_on(conn, dispatch))
+    }
+
+    /// How many proposals of threads placed here wait for the owner, a thread
+    /// that has ended included.
+    pub fn placed_proposals(&self) -> Result<i64, StorageError> {
+        self.with("count proposals of placed threads", |conn| {
+            Ok(query_value(
+                conn,
+                "SELECT count(*) FROM proposals
+                 WHERE status IN ('pending', 'unknown') AND decider_at IS NOT NULL
+                   AND agent IN (SELECT thread FROM dispatch_receipts WHERE thread IS NOT NULL)",
+                [],
+            )?
+            .unwrap_or_default())
+        })
     }
 
     /// The thread that each dispatch in `ids` started here. One without a

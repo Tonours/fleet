@@ -1,5 +1,6 @@
 //! The owner's commands on a thread that the balancer placed on another
-//! machine: the same command, run by the Fleet that has the thread.
+//! machine, or on a question it asked: the same command, run by the Fleet that
+//! has the thread.
 
 use super::asks::{record, text, thread_elsewhere};
 use super::dispatch::Dispatcher;
@@ -17,33 +18,49 @@ const LEAST: Duration = Duration::from_secs(1);
 
 struct Relayed {
     method: &'static str,
-    /// The parameter that names the thread.
-    key: &'static str,
+    /// The parameter that names the thread, then the one that names a question.
+    thread: Option<&'static str>,
+    question: Option<&'static str>,
     /// Shorter than what the command waits for its answer, and than the 8 s
     /// after which it reads again.
     within: Duration,
     changes: bool,
 }
 
-const RELAYED: [Relayed; 5] = [
-    relayed("thread-steer", "id", 9, true),
-    relayed("thread-resolve", "id", 290, true),
-    relayed("thread-sleep", "id", 290, true),
-    relayed("thread-cost", "id", 290, false),
-    relayed("context", "thread", 7, false),
+const RELAYED: [Relayed; 7] = [
+    relayed("thread-steer", Some("id"), None, 9, true),
+    relayed("thread-resolve", Some("id"), None, 290, true),
+    relayed("thread-sleep", Some("id"), None, 290, true),
+    relayed("thread-cost", Some("id"), None, 290, false),
+    relayed("context", Some("thread"), Some("question"), 7, false),
+    relayed("item", None, Some("id"), 7, false),
+    relayed("answer-question", None, Some("id"), 9, true),
 ];
 
-const fn relayed(method: &'static str, key: &'static str, within: u64, changes: bool) -> Relayed {
+const fn relayed(
+    method: &'static str,
+    thread: Option<&'static str>,
+    question: Option<&'static str>,
+    within: u64,
+    changes: bool,
+) -> Relayed {
     Relayed {
         method,
-        key,
+        thread,
+        question,
         within: Duration::from_secs(within),
         changes,
     }
 }
 
+/// What a call names that is not here.
+enum Target {
+    Thread(Box<DispatchRecord>),
+    Question(String),
+}
+
 /// Sends each relayed method to the machine of its thread, when the owner asks
-/// and the thread is not here. Any other call runs as before.
+/// and what it names is not here. Any other call runs as before.
 pub fn relay_methods(methods: &mut Methods, storage: &Rc<Storage>, dispatcher: &Rc<Dispatcher>) {
     for relayed in &RELAYED {
         let Some(method) = methods.get_mut(relayed.method) else {
@@ -57,44 +74,78 @@ pub fn relay_methods(methods: &mut Methods, storage: &Rc<Storage>, dispatcher: &
         *method = Method {
             access: method.access,
             handler: Rc::new(move |params, ctx| {
-                let there = target(&storage, relayed.key, params.as_ref());
+                let there = target(&storage, relayed, params.as_ref());
                 if matches!(there, Ok(None)) || !matches!((ctx.caller)(), Caller::Owner) {
                     return here(params, ctx);
                 }
                 let dispatcher = Rc::clone(&dispatcher);
                 Box::pin(async move {
-                    let Some(there) = there? else {
-                        return Ok(Value::Null);
+                    let (there, question) = match there? {
+                        None => return Ok(Value::Null),
+                        Some(Target::Thread(there)) => (*there, None),
+                        Some(Target::Question(id)) => match dispatcher.asker(&id).await? {
+                            Some(there) => (there, Some(id)),
+                            None => {
+                                return Err(CallError::range(format!(
+                                    "{id} is not here; it may be on a machine that does not answer, or over"
+                                )));
+                            }
+                        },
                     };
-                    send(&dispatcher, relayed, &there, params.as_ref(), ctx.since).await
+                    let params = params.as_ref();
+                    send(
+                        &dispatcher,
+                        relayed,
+                        &there,
+                        question.as_deref(),
+                        params,
+                        ctx.since,
+                    )
+                    .await
                 })
             }),
         };
     }
 }
 
-/// The thread on another machine that the call names, if any.
+/// The thread or the question of another machine that the call names, if any. A
+/// question is only known to be of none here, once a thread was placed.
 fn target(
     storage: &Storage,
-    key: &str,
+    relayed: &Relayed,
     params: Option<&Value>,
-) -> CallResult<Option<DispatchRecord>> {
-    match params.and_then(|params| params[key].as_str()) {
-        Some(reference) => thread_elsewhere(storage, reference),
-        None => Ok(None),
+) -> CallResult<Option<Target>> {
+    let named = |key: Option<&str>| params?.get(key?)?.as_str();
+    if let Some(thread) = named(relayed.thread) {
+        let there = thread_elsewhere(storage, thread)?;
+        return Ok(there.map(|there| Target::Thread(Box::new(there))));
     }
+    let Some(id) = named(relayed.question) else {
+        return Ok(None);
+    };
+    let here = storage.question(id)?.is_some()
+        || storage.proposal(id)?.is_some()
+        || storage.dispatch_places()?.is_empty();
+    Ok((!here).then(|| Target::Question(id.to_string())))
 }
 
 async fn send(
     dispatcher: &Dispatcher,
     relayed: &Relayed,
     there: &DispatchRecord,
+    question: Option<&str>,
     params: Option<&Value>,
     since: Instant,
 ) -> CallResult<Value> {
     let name = format!("{}/{}", there.project, there.slug);
     let mut params = record(params)?;
-    params.insert(relayed.key.into(), json!(there.thread));
+    let read = match (question, relayed.thread) {
+        (None, Some(key)) => {
+            params.insert(key.into(), json!(there.thread));
+            format!("--thread {}", text(&params, key)?)
+        }
+        _ => format!("--question {}", question.unwrap_or_default()),
+    };
     let asked = json!({
         "fleet": there.fleet,
         "dispatch": there.id,
@@ -116,8 +167,7 @@ async fn send(
                     "{name}: nothing was sent, its machine does not answer; try again later"
                 )),
                 LinkError::Unknown(_) if relayed.changes => CallError::other(format!(
-                    "{name}: not confirmed; read it with `fleet context --thread {}` before you send it again",
-                    text(&params, relayed.key)?
+                    "{name}: not confirmed; read it with `fleet context {read}` before you send it again"
                 )),
                 LinkError::Unknown(_) => {
                     CallError::other(format!("{name}: its machine did not answer; try again"))
@@ -131,6 +181,9 @@ async fn send(
             });
         }
     };
+    if relayed.changes {
+        dispatcher.views.acted(&there.id, question);
+    }
     if relayed.method == "thread-resolve" {
         dispatcher.settle_now(there).await;
     }

@@ -20,13 +20,16 @@ use common::temp_dir;
 use fleet::config::schema::{Balancer, Machine as Declared, ProjectSpec};
 use fleet::daemon::asks::thread_of_ref;
 use fleet::daemon::dispatch::{Dispatcher, DispatcherDeps, Pace};
-use fleet::daemon::machine::{CALL, Machine, READ, SETTLE, START};
+use fleet::daemon::machine::{CALL, Machine, READ, SETTLE, START, VIEW};
 use fleet::daemon::relay::relay_methods;
 use fleet::daemon::socket::{Access, CallContext, CallError, CallResult, Method, Methods};
 use fleet::daemon::threads::cost::Cost;
 use fleet::harness::transcripts::{Budget, Homes};
 use fleet::peer::caller::Caller;
-use fleet::storage::db::{DispatchState, NewThread, Storage, ThreadFields, ThreadState};
+use fleet::storage::db::{
+    DispatchState, NewDispatch, NewQuestion, NewThread, QuestionFrom, Storage, ThreadFields,
+    ThreadKind, ThreadState,
+};
 #[cfg(target_os = "linux")]
 use machines::{installed, request};
 use machines::{machine, web};
@@ -64,6 +67,8 @@ enum Link {
     Stray,
     /// A start runs, then answers an error.
     FailReply,
+    /// A Fleet that does not know `machine-view`.
+    Old,
 }
 
 /// The machine `mini`, served on a socket.
@@ -77,6 +82,7 @@ struct Mini {
     asked: RefCell<Vec<String>>,
     on_start: RefCell<Option<Box<dyn Fn()>>>,
     on_read: RefCell<Option<Box<dyn Fn()>>>,
+    on_view: RefCell<Option<Box<dyn Fn()>>>,
     /// A hub whose second reading comes back only once its first start is
     /// recorded, and whose first start runs only once that reading was taken.
     race: RefCell<Option<Rc<Storage>>>,
@@ -106,6 +112,7 @@ fn mini(project: ProjectSpec) -> Rc<Mini> {
         asked: RefCell::default(),
         on_start: RefCell::default(),
         on_read: RefCell::default(),
+        on_view: RefCell::default(),
         race: RefCell::default(),
         ssh,
     });
@@ -177,12 +184,20 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
             }
             Ok(read)
         }
+        VIEW if link == Link::Old => Err(CallError::other("unknown method machine-view")),
+        VIEW => {
+            let answer = mini.here.view(Some(params));
+            if let Some(hook) = mini.on_view.borrow().as_ref() {
+                hook();
+            }
+            answer
+        }
         _ => mini.here.settle(Some(params)),
     };
     let answer = answer.map(|mut answer| {
         if link == Link::Garble && method == START {
             answer["refused"] = json!("no room");
-        } else if link == Link::Garble && method == SETTLE {
+        } else if link == Link::Garble && [SETTLE, VIEW].contains(&method) {
             answer["threads"] = json!({});
         } else if link == Link::Stray && method == SETTLE {
             for (_, receipt) in answer["threads"].as_object_mut().unwrap() {
@@ -295,6 +310,26 @@ async fn start(balancer: &Dispatcher, more: &[(&str, Value)]) -> CallResult<Valu
 
 fn why(result: CallResult<Value>) -> String {
     result.unwrap_err().message().to_string()
+}
+
+/// A question of `thread` handed to the owner.
+fn escalated(storage: &Storage, id: &str, thread: &str) {
+    let at = "2026-12-31T00:00:00.000Z";
+    let text = format!("Which one for {id}?");
+    storage
+        .record_question(&NewQuestion {
+            id: id.into(),
+            from: QuestionFrom::Thread(thread.into()),
+            project: Some("p1".into()),
+            chain: thread.into(),
+            digest: id.into(),
+            session_id: None,
+            text: text.clone(),
+            options: Vec::new(),
+            created_at: at.into(),
+        })
+        .unwrap();
+    assert!(storage.escalate_question(id, &text, None, at).unwrap());
 }
 
 // it: starts a thread on the machine that has room, and answers as for a start here
@@ -746,6 +781,78 @@ fn relays_a_call_of_the_owner_alone_and_sends_nothing_that_its_client_would_not_
     });
 }
 
+// it: sends an answer to the one machine whose thread asked, and nowhere when two did
+#[test]
+fn sends_an_answer_to_the_one_machine_whose_thread_asked_and_nowhere_when_two_did() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        let mut methods = Methods::new();
+        let method = Method {
+            access: Access::Owner,
+            handler: Rc::new(|_, _| Box::pin(async { Ok(json!("here")) })),
+        };
+        methods.insert("answer-question".into(), method);
+        let (hub, there) = (&world.hub.storage, &world.mini.env.storage);
+        relay_methods(&mut methods, hub, &balancer);
+        let answer = async |id: &str, caller: Caller| {
+            let context = CallContext {
+                caller: Rc::new(move || caller.clone()),
+                signal: Rc::default(),
+                late: false,
+                since: Instant::now(),
+            };
+            let asked = json!({ "id": id, "text": "the first" });
+            (methods["answer-question"].handler)(Some(asked), context).await
+        };
+        let sent = |method: &str| {
+            let asked = world.mini.asked.borrow();
+            asked.iter().filter(|one| *one == method).count()
+        };
+        assert_eq!(answer("q-there", owner()).await.unwrap(), "here");
+        let started = start(&balancer, &[]).await.unwrap();
+        let id = started["thread"].as_str().unwrap();
+        for (storage, question) in [(hub, "q-here"), (there, "q-there")] {
+            escalated(storage, question, id);
+        }
+        assert_eq!(answer("q-here", owner()).await.unwrap(), "here");
+        let agent = as_session("chief");
+        assert_eq!(answer("q-there", agent).await.unwrap(), "here");
+        assert_eq!((sent(VIEW), sent(CALL)), (0, 0));
+        let _ = answer("q-there", owner()).await;
+        assert_eq!((sent(VIEW), sent(CALL)), (1, 1), "never seen before");
+        balancer.look(0).await.unwrap();
+        let _ = answer("q-there", owner()).await;
+        assert_eq!((sent(VIEW), sent(CALL)), (2, 2), "seen");
+
+        let twin = NewDispatch {
+            id: "d2".into(),
+            project: "p1".into(),
+            slug: "twin".into(),
+            kind: ThreadKind::Thread,
+            machine: "other".into(),
+            ssh: "other".into(),
+            fleet: there.journal_epoch().unwrap(),
+        };
+        hub.record_dispatch(&twin).unwrap();
+        hub.dispatch_started("d2", id, ThreadState::Working, None)
+            .unwrap();
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", world.mini.env.dir))
+            .unwrap()
+            .execute(
+                "INSERT INTO dispatch_receipts VALUES ('d2', ?1, '2026-12-31')",
+                [id],
+            )
+            .unwrap();
+        let both = why(answer("q-there", owner()).await);
+        assert!(!both.contains("is ambiguous"), "one was seen: {both}");
+        balancer.look(20_000).await.unwrap();
+        let both = why(answer("q-there", owner()).await);
+        assert!(both.contains("is ambiguous"), "{both}");
+        assert_eq!(sent(CALL), 3, "nothing more");
+    });
+}
+
 // it: says that a thread is on another machine rather than unknown, or an older one of that name
 #[test]
 fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_of_that_name() {
@@ -827,8 +934,190 @@ fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_
     });
 }
 
+// it: shows the owner alone what a thread elsewhere says, read at its pace and kept while its machine is silent
+#[test]
+fn shows_the_owner_alone_what_a_thread_elsewhere_says_read_at_its_pace_and_kept_while_silent() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        let started = start(&balancer, &[]).await.unwrap();
+        let id = started["thread"].as_str().unwrap().to_string();
+        let (hub, there) = (&world.hub.storage, &world.mini.env.storage);
+        let asked = || {
+            let asked = world.mini.asked.borrow();
+            asked.iter().filter(|method| *method == VIEW).count()
+        };
+        let board = |hub: &Dispatcher, caller: &Caller, at: i64| {
+            let row = |slug: &str| json!({ "thread": id, "project": "p1", "slug": slug });
+            let mut board = json!({ "elsewhere": [row("fix-login"), row("same-id")] });
+            hub.show(caller, &mut board, at);
+            assert_ne!(board["elsewhere"][1]["view"]["is"], "shown");
+            board
+        };
+        let view = |at: i64| board(&balancer, &owner(), at)["elsewhere"][0]["view"].clone();
+        assert_eq!(view(0), json!({ "is": "unread" }));
+
+        balancer.look(0).await.unwrap();
+        let seen = view(0);
+        assert_eq!(seen["is"], "shown");
+        assert_eq!(seen["thread"]["state"], "working");
+        assert_eq!(seen["thread"]["note"], Value::Null);
+        there
+            .set_thread_note(&id, Some(("MARK", "2026-12-31T00:00:00.000Z")))
+            .unwrap();
+        balancer.look(9_999).await.unwrap();
+        assert_eq!(asked(), 1, "not before ten seconds");
+        balancer.look(10_000).await.unwrap();
+        assert_eq!((asked(), &view(0)["thread"]["note"]), (2, &json!("MARK")));
+        let agent = board(&balancer, &as_session("s1"), 10_000).to_string();
+        assert!(
+            !agent.contains("view") && !agent.contains("MARK"),
+            "{agent}"
+        );
+
+        for broken in [Link::Down, Link::Garble, Link::Old] {
+            world.mini.link.set(broken);
+            let fresh = world.balancer(full());
+            fresh.look(0).await.unwrap();
+            let unread = board(&fresh, &owner(), 0);
+            assert_eq!(unread["elsewhere"][0]["view"], json!({ "is": "unread" }));
+            let slept = ThreadFields::default();
+            there
+                .set_thread_state(&id, ThreadState::Sleeping, &slept)
+                .unwrap();
+            fresh.settle().await.unwrap();
+            let read = hub.open_dispatches().unwrap()[0].thread_state;
+            let settled = (broken == Link::Old).then_some(ThreadState::Sleeping);
+            assert_eq!(read, settled.or(Some(ThreadState::Working)));
+        }
+        world.mini.link.set(Link::Down);
+        for at in [20_000, 30_000] {
+            balancer.look(at).await.unwrap();
+        }
+        let failed = world.hub.log();
+        let failed = failed.iter().filter(|line| line.contains("cannot view"));
+        assert_eq!(failed.count(), 4, "once for each hub");
+        assert_eq!(view(99_999)["stale"], false);
+        assert_eq!(view(100_000)["stale"], true);
+        assert_eq!(view(9_999)["stale"], true, "the clock was set back");
+        assert_eq!(view(100_000)["thread"]["note"], "MARK");
+
+        world.mini.link.set(Link::Up);
+        let fields = ThreadFields::default();
+        there
+            .set_thread_state(&id, ThreadState::Resolved, &fields)
+            .unwrap();
+        there.set_thread_kept(&id, Some("not pushed")).unwrap();
+        balancer.settle().await.unwrap();
+        balancer.look(110_000).await.unwrap();
+        assert_eq!(view(110_000)["thread"]["kept"], "not pushed");
+        let before = asked();
+        balancer.look(139_999).await.unwrap();
+        assert_eq!(asked(), before, "a kept worktree is read less");
+        let (closing, open) = (Rc::clone(hub), hub.open_dispatches().unwrap()[0].id.clone());
+        *world.mini.on_view.borrow_mut() = Some(Box::new(move || {
+            assert!(closing.close_dispatch(&open).unwrap());
+        }));
+        balancer.look(140_000).await.unwrap();
+        *world.mini.on_view.borrow_mut() = None;
+        assert_eq!(asked(), before + 1);
+        assert_eq!(view(140_000), json!({ "is": "unread" }), "it was over");
+    });
+}
+
+// it: counts the proposals that wait elsewhere, once their thread is over too
+#[test]
+fn counts_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        let started = start(&balancer, &[]).await.unwrap();
+        let id = started["thread"].as_str().unwrap();
+        let there = &world.mini.env.storage;
+        let waiting = |at: i64| {
+            let mut board = json!({});
+            balancer.show(&owner(), &mut board, at);
+            assert_eq!(board.get("elsewhere"), None);
+            board.get("proposalsElsewhere").cloned()
+        };
+        balancer.look(0).await.unwrap();
+        assert_eq!(waiting(0), None);
+
+        there
+            .set_thread_state(id, ThreadState::Resolved, &ThreadFields::default())
+            .unwrap();
+        let raw =
+            rusqlite::Connection::open(format!("{}/fleet.sqlite", world.mini.env.dir)).unwrap();
+        raw.execute(
+            "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
+             SELECT 'p', id, project, 'c', 'd', session_id, 'gh.comment', '{}', 'Say hi', '[]', 'pending', created_at, '2099-01-01T00:00:00.000Z', created_at FROM threads WHERE id = ?1",
+            [id],
+        )
+        .unwrap();
+        balancer.settle().await.unwrap();
+        assert_eq!(world.open(), []);
+        balancer.look(1_000).await.unwrap();
+        let one = |stale: bool| Some(json!({ "count": 1, "stale": stale }));
+        assert_eq!(waiting(1_000), one(false), "read again once it is over");
+        assert_eq!(waiting(91_000), one(true));
+        assert_eq!(waiting(999), one(true), "the clock was set back");
+        let mut agent = json!({});
+        balancer.show(&as_session("s1"), &mut agent, 1_000);
+        assert_eq!(agent, json!({}));
+
+        let fresh = world.balancer(full());
+        fresh.look(0).await.unwrap();
+        let mut board = json!({});
+        fresh.show(&owner(), &mut board, 0);
+        assert_eq!(board["proposalsElsewhere"]["count"], 1, "after a restart");
+
+        raw.execute("UPDATE proposals SET status = 'done'", [])
+            .unwrap();
+        balancer.look(30_999).await.unwrap();
+        assert_eq!(waiting(30_999), one(false));
+        balancer.look(31_000).await.unwrap();
+        assert_eq!(waiting(31_000), None);
+        let asked = || world.mini.asked.borrow().len();
+        let before = asked();
+        balancer.look(330_999).await.unwrap();
+        assert_eq!(asked(), before, "nothing waits there any more");
+        balancer.look(331_000).await.unwrap();
+        assert_eq!(asked(), before + 1);
+
+        raw.execute("UPDATE proposals SET status = 'pending'", [])
+            .unwrap();
+        let twin = NewDispatch {
+            id: "d2".into(),
+            project: "p1".into(),
+            slug: "twin".into(),
+            kind: ThreadKind::Thread,
+            machine: "mini-by-vpn".into(),
+            ssh: "mini-by-vpn".into(),
+            fleet: there.journal_epoch().unwrap(),
+        };
+        let hub = &world.hub.storage;
+        hub.record_dispatch(&twin).unwrap();
+        hub.dispatch_started("d2", "t2", ThreadState::Working, None)
+            .unwrap();
+        balancer.look(700_000).await.unwrap();
+        assert_eq!(asked(), before + 3);
+        assert_eq!(waiting(700_000), one(false), "one Fleet by two names");
+        raw.execute("UPDATE proposals SET status = 'done'", [])
+            .unwrap();
+        balancer.look(800_000).await.unwrap();
+        assert_eq!(waiting(800_000), None);
+        raw.execute("UPDATE proposals SET status = 'pending'", [])
+            .unwrap();
+        let script = fs::read_to_string(&world.mini.ssh).unwrap();
+        let cut = "#!/bin/sh\ncase \"$*\" in *mini-by-vpn*) exit 255;; esac\n";
+        fs::write(&world.mini.ssh, script.replace("#!/bin/sh\n", cut)).unwrap();
+        balancer.look(100_000).await.unwrap();
+        assert_eq!(waiting(100_000), one(false), "the clock was set back");
+    });
+}
+
 /// A hub and the machine `mini`, each with a real daemon to start. The
-/// stand-in for ssh notes each call, and obeys the files `off`, `lose` and `say`.
+/// stand-in for ssh notes each request, and obeys the files `off`, `lose` and `say`.
 #[cfg(target_os = "linux")]
 struct Pair {
     root: tempfile::TempDir,
@@ -865,12 +1154,12 @@ impl Pair {
         options.proc = Some(machines::proc(&self.file("there")));
         let there = start_daemon(options).await.unwrap();
         let script = format!(
-            "#!/bin/sh\necho x >> '{}'\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; read -r asked; cat '{say}'; exit 0; }}\nexec '{fleet}' machine serve\n",
-            self.file("calls").display(),
+            "#!/bin/sh\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ head -n 1 | tee -a '{asked}' | '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; head -n 1 >> '{asked}'; cat '{say}'; exit 0; }}\nhead -n 1 | tee -a '{asked}' | '{fleet}' machine serve\n",
             self.file("off").display(),
             there.socket_path.display(),
             self.file("lose").display(),
             say = self.file("say").display(),
+            asked = self.file("asked").display(),
             fleet = env!("CARGO_BIN_EXE_fleet"),
         );
         fs::write(self.file("ssh"), script).unwrap();
@@ -881,8 +1170,11 @@ impl Pair {
         [there, start_daemon(options).await.unwrap()]
     }
 
+    /// The requests that reached the link, the views apart: they come on their own.
     fn calls(&self) -> usize {
-        fs::read_to_string(self.file("calls")).map_or(0, |calls| calls.lines().count())
+        let asked = fs::read_to_string(self.file("asked")).unwrap_or_default();
+        let views = |line: &&str| !line.contains(r#""method":"machine-view""#);
+        asked.lines().filter(views).count()
     }
 
     fn storage(setup: &common::support::Setup) -> Storage {
@@ -929,6 +1221,121 @@ fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
         assert_eq!(board["elsewhere"][0]["slug"], "two", "{board}");
         assert_eq!(board["elsewhere"][0]["stale"], false);
         assert_eq!(board.get("lostStarts"), None);
+        let mini = Pair::storage(&pair.mini);
+        let id = mini.live_threads(None, 9).unwrap().items[0].id.clone();
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let board = request(&here.socket_path, "board", json!({})).await;
+            let view = &board["result"]["elsewhere"][0]["view"];
+            if view["is"] == "shown" {
+                assert_eq!(view["thread"]["id"], json!(id));
+                break;
+            }
+            assert!(Instant::now() < end, "{board}");
+            sleep(Duration::from_millis(50)).await;
+        }
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+    });
+}
+
+// it: shows and answers a question of a thread on another machine as one of here
+#[cfg(target_os = "linux")]
+#[test]
+fn shows_and_answers_a_question_of_a_thread_on_another_machine_as_one_of_here() {
+    run(async {
+        let pair = Pair::new();
+        let [there, here] = pair.start().await;
+        start_one_here_and_one_there(&here.socket_path).await;
+        let mini = Pair::storage(&pair.mini);
+        let id = mini.live_threads(None, 9).unwrap().items[0].id.clone();
+        for question in ["q-first", "q-second"] {
+            escalated(&mini, question, &id);
+        }
+        let cli = async |socket: &std::path::Path, args: &[&str]| {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_fleet"))
+                .args(args)
+                .env("FLEET_SOCKET", socket)
+                .env_remove("FLEET_SESSION_ID")
+                .output()
+                .await
+                .unwrap();
+            let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+            assert!(!said.contains("mini"), "names no machine: {said}");
+            (output.status.success(), said)
+        };
+        let socket = here.socket_path.clone();
+        let end = Instant::now() + Duration::from_secs(20);
+        let said = loop {
+            let (ok, said) = cli(&socket, &["topo"]).await;
+            assert!(ok, "{said}");
+            if said.contains("q-second") {
+                break said;
+            }
+            assert!(Instant::now() < end, "{said}");
+            sleep(Duration::from_millis(50)).await;
+        };
+        assert_eq!(said.matches("\nquestion q-first: ").count(), 1, "{said}");
+        assert!(!said.contains("on another machine"), "{said}");
+
+        let (ok, said) = cli(&socket, &["context", "--question", "q-first"]).await;
+        assert!(ok && said.contains("Which one for q-first?"), "{said}");
+        let answer = |id: &'static str| ["answer-question", id, "--text", "the first"];
+        let seen = async || {
+            let item = request(&socket, "item", json!({ "id": "q-first" })).await;
+            let seen = item["result"]["question"]["seen"].as_str();
+            seen.unwrap_or_else(|| panic!("{item}")).to_string()
+        };
+        let older = seen().await;
+        rusqlite::Connection::open(pair.mini.data_dir().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE questions SET escalation = 'Which one now?' WHERE id = 'q-first'",
+                [],
+            )
+            .unwrap();
+        let newer = seen().await;
+        for (seen, shows, why) in [
+            (
+                &older,
+                "Which one for q-first?",
+                "changed since you opened it",
+            ),
+            (&newer, "Another one?", "--shows does not match"),
+        ] {
+            let mut asked = answer("q-first").to_vec();
+            asked.extend(["--seen", seen, "--shows", shows]);
+            let (ok, said) = cli(&socket, &asked).await;
+            assert!(!ok && said.contains(why), "{said}");
+        }
+        let given = |id: &str| mini.question(id).unwrap().unwrap().answer;
+        assert_eq!(given("q-first"), None);
+        let mut asked = answer("q-first").to_vec();
+        asked.extend(["--seen", &newer, "--shows", "Which one for q-first?"]);
+        let (ok, said) = cli(&socket, &asked).await;
+        assert!(ok, "{said}");
+        assert_eq!(given("q-first").unwrap().text.as_deref(), Some("the first"));
+        let (_, said) = cli(&socket, &["topo"]).await;
+        assert!(
+            !said.contains("q-first") && said.contains("q-second"),
+            "{said}"
+        );
+        let (ok, said) = cli(&socket, &answer("q-first")).await;
+        assert!(!ok && !said.contains("is not here"), "{said}");
+        let (ok, said) = cli(&socket, &answer("q-nowhere")).await;
+        assert!(!ok && said.contains("q-nowhere is not here"), "{said}");
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+
+        fs::write(pair.file("off"), "").unwrap();
+        let [there, here] = pair.start().await;
+        let socket = here.socket_path.clone();
+        let (ok, said) = cli(&socket, &answer("q-second")).await;
+        assert!(!ok && said.contains("does not answer"), "{said}");
+        fs::remove_file(pair.file("off")).unwrap();
+        let (ok, said) = cli(&socket, &answer("q-second")).await;
+        assert!(ok, "never seen by this daemon: {said}");
+        assert!(given("q-second").is_some());
         here.stop().await.unwrap();
         there.stop().await.unwrap();
     });

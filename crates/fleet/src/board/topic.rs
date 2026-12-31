@@ -341,6 +341,7 @@ fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, no
                 None => "Sleeping".to_string(),
             },
             _ => match pane.map(|pane| pane.state.as_str()) {
+                None if thread.open == Some(true) => "Working".to_string(),
                 None | Some("gone" | "unreadable") => "No agent running".to_string(),
                 Some("idle" | "done") => match &thread.limited_until {
                     Some(until) => limited(until, clock, now),
@@ -805,6 +806,7 @@ pub fn matches(topic: &Topic, filter: &str) -> bool {
     for member in &topic.members {
         names.push(member.thread.slug.to_lowercase());
         names.push(member.thread.project.to_lowercase());
+        names.push(format!("{}/{}", member.thread.project, member.thread.slug).to_lowercase());
         if let Some(ticket) = &member.thread.ticket {
             names.push(ticket.identifier.to_lowercase());
             names.push(ticket.title.to_lowercase());

@@ -297,8 +297,8 @@
   background: none;
   /* A large message goes over it, up to the head. Nothing under the message moves, nor shows beside it. */
   &:has(.composer-box[data-larger]) {
-    --over: var(--head);
-    padding-top: calc(var(--opening) - var(--over));
+    margin-top: var(--head);
+    padding-top: calc(var(--opening) - var(--head));
     [data-part=opening] > :not([data-part=head]) { visibility: hidden }
   }
 }

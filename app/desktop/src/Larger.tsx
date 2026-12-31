@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type TouchEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject, type TouchEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '#components/ui/button';
 import { useBack } from './back';
@@ -35,19 +35,28 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
   /** How high its foot was, once it is large. */
   const [low, set] = useState(0);
   const large = low > 0;
-  const typed = useRef(false);
+  const erased = useRef(false);
+  /** Near the start, expanding can bring the first line into view and lose the original offset. */
+  const place = useRef<{ top: number; at: number; width: number; value: string }>(undefined);
   /** What has left leaves a small box. Who deletes all of it goes on in the large one. */
   useLayoutEffect(() => {
-    if (!text && !typed.current) set(0);
-    typed.current = false;
+    if (!text && !erased.current) set(0);
+    erased.current = false;
   }, [text]);
 
   function turn(on: boolean) {
     if (on === large) return;
     const el = field.current!;
     const foot = el.closest<HTMLElement>('.foot')!;
-    const end = el.scrollTop + el.clientHeight;
+    const { scrollTop, selectionEnd, clientWidth, value } = el;
+    const end = scrollTop + el.clientHeight;
+    if (on) place.current = { top: scrollTop, at: selectionEnd, width: clientWidth, value };
+    const before = place.current;
     flushSync(() => set(on ? foot.offsetHeight : 0));
+    if (!on && before && before.value === value && before.at === selectionEnd && before.width === el.clientWidth) {
+      el.scrollTop = before.top;
+      return;
+    }
     el.scrollTop = end - el.clientHeight;
     if (!on) return showLine(el);
     const timed = moving();
@@ -82,6 +91,7 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     for (const one of [el, foot, page, head]) if (one) sizes.observe(one);
     document.addEventListener('focusin', leaves);
     return () => {
+      place.current = undefined;
       sizes.disconnect();
       document.removeEventListener('focusin', leaves);
       foot.style.height = '';
@@ -94,7 +104,9 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     /** For the box. */
     box: {
       'data-larger': large || undefined,
-      onInput: () => void (typed.current = true),
+      onInputCapture(e: FormEvent) {
+        erased.current = e.target === field.current && !field.current?.value;
+      },
       onKeyDown(e: KeyboardEvent) {
         if (!large || e.key !== 'Escape' || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
         e.preventDefault();
@@ -114,7 +126,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
               const { clientX: x, clientY: y } = touches[0];
               let way = 0;
               if (touches.length > 1) return;
-              heed(touches[0], () => {
+              heed(touches[0], (e) => {
+                if (e.type === 'touchcancel' || !field.current) return;
                 if (way < -chosen) turn(true);
                 else if (way > chosen && large) turn(false);
                 else if (way > chosen) field.current?.blur();

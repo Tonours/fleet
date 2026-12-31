@@ -62,7 +62,7 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn suspend(', '    /// What the agent of an order may know')),
     ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
-    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    pub(super) fn set_aside(')).filter((text) => /refused|the target changed/.test(text)),
+    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    pub(super) fn set_aside(')).filter((text) => /refused|the target changed|the target is not bound/.test(text)),
     ...sentences(part('orders/learning.rs', '    fn observe(', '    pub(super) fn assessment(')),
     ...sentences(part('orders/follow.rs', '    pub(super) async fn assess_work(', '\n    }\n')),
   ].filter((text) => !/^the order closed while/.test(text));

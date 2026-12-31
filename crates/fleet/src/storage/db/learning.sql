@@ -18,8 +18,11 @@ CREATE TRIGGER factory_learning_fixed BEFORE UPDATE ON factory_learning BEGIN
     SELECT RAISE(ABORT, 'a learning event is never changed');
 END;
 
--- Schema 104 kept only the work id and decision time. Threads can be
--- pruned and their ids reused. Recover a launch only from a unique admission
+-- Earlier open proposals named a project without its checkout or route.
+-- Leave these unbound until the owner confirms the current target with
+-- launchLegacy. An evidence order may belong to a different project.
+-- For started work, schemas 104 and 105 kept the work id and decision time.
+-- Threads can be pruned and their ids reused. Recover only a unique admission
 -- for this proposal between completion of the study and the decision.
 -- Its work kind is known, but these versions did not record the route.
 WITH work AS (

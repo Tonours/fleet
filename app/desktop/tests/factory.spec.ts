@@ -2000,6 +2000,23 @@ test('Factory learning activates only a confirmed change on its original target 
   expect(progress.activatedAt).toBe(now);
 });
 
+test('Factory learning directs a legacy launch to the owner terminal and keeps dismissal available', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const old = peer.study!.improvements[2];
+    delete old.metric;
+    delete old.remedy;
+    old.learning!.needsConfirmation = true;
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const old = proposals(page).last();
+  await expect(old).toContainText('fleet order study');
+  await expect(old.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(old.getByRole('button', { name: 'Écarter…' })).toBeEnabled();
+  await expect(old.getByRole('button', { name: 'Modifier la demande' })).toHaveCount(0);
+});
+
 test('Factory learning keeps an edited brief on refusal, attaches the selected proof and records a dismissal', { tag: '@flow' }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));

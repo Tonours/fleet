@@ -3150,6 +3150,9 @@ fn factory_experiment_binary_validates_inputs_before_connecting() {
         r#"{"id":"i2-1","revision":-1,"change":{"kind":"activate"}}"#.into(),
         r#"{"id":"i2-1","id":"i2-2","revision":0,"change":{"kind":"activate"}}"#.into(),
         r#"{"id":"i2-1","revision":0,"change":{"kind":"launch","request":" "}}"#.into(),
+        r#"{"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"/test","route":"order"}}"#.into(),
+        json!({"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"relative","route":"order","confirmation":"a".repeat(64)}}).to_string(),
+        json!({"id":"i2-1","revision":0,"change":{"kind":"launchLegacy","repo":"/test","route":"fleet","confirmation":"a".repeat(64),"request":"different"}}).to_string(),
         r#"{"id":"o1","revision":0,"change":{"kind":"outcome","outcome":"escaped","cause":"plan","pr":0}}"#.into(),
     ]{
         fs::write(&file,bad).unwrap();
@@ -3197,4 +3200,16 @@ fn factory_experiment_binary_validates_inputs_before_connecting() {
     let mut expected: Value = serde_json::from_str(replay).unwrap();
     expected["act"] = json!("learn");
     assert_eq!(socket.requests.lock().unwrap()[2]["params"], expected);
+    let legacy = json!({"kind":"launchLegacy","repo":"/test","route":"thread","confirmation":"b".repeat(64)});
+    fs::write(
+        &file,
+        json!({"id":"i2-1","revision":0,"change":legacy}).to_string(),
+    )
+    .unwrap();
+    let out = run(&["--record-file", &file]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    assert_eq!(
+        socket.requests.lock().unwrap()[3]["params"],
+        json!({"act":"learn","id":"i2-1","revision":0,"change":legacy})
+    );
 }

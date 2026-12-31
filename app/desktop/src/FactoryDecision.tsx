@@ -42,7 +42,13 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
   };
   return (
     <div className="grid min-w-0 gap-2 text-sm/5">
-      {!progress.bound && <StatusLabel tone="warning">Dépôt absent ou modifié. Une nouvelle analyse est nécessaire pour lancer le travail.</StatusLabel>}
+      {!progress.bound && (
+        <StatusLabel tone="warning">
+          {progress.needsConfirmation
+            ? 'Cette ancienne proposition ne précise pas le dépôt. Vérifie la cible avec fleet order study dans le terminal avant de lancer le travail.'
+            : 'Dépôt absent ou modifié. Une nouvelle analyse est nécessaire pour lancer le travail.'}
+        </StatusLabel>
+      )}
       {draft?.mode === 'dismiss' ? (
         <label className="grid gap-1">
           Motif de la décision

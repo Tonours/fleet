@@ -468,7 +468,7 @@ impl Orders {
             "learning": true,
             "lessons": lessons,
             "blockedLessons": blocked,
-            "study": self.studied(readings)?,
+            "study": self.studied(readings, METHOD)?,
             "open": open,
             "closed": closed_rows,
             "next": closed.last().filter(|_| more).map(|order| &order.id),

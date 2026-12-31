@@ -390,10 +390,13 @@ It takes the phone decision key. A stale revision is refused. Launch returns the
 work id as soon as the edited brief and its decision are recorded together.
 If the agent then fails to start, follow that work id. Other writes return the
 subject id. Only the owner terminal's `order-study`
-accepts `change.kind: "report"` and the separate `act: "experiment"` with
+accepts the changes `report` and `launchLegacy` and the separate `act: "experiment"` with
 an improvement id. The latter returns the [case](cli.md#test-a-proposal).
-An older client can still send `improve` and `dismiss`. A missing target
-binding forbids launch even with the older action.
+An older client can still send `improve` and `dismiss`. Neither `improve` nor
+`launch` can start an unbound proposal. When `learning.needsConfirmation` is
+true, the terminal also gets `learning.legacyTarget` with the route and
+confirmation for [launching an older proposal](cli.md#launch-an-older-proposal).
+The confirmation covers the proposal id, route and current checkout.
 
 Both answer what Fleet refuses in `refused`, as a sentence, and not as an error: an error `refused`
 means that the caller has no right. After a refused change, the reply of `desktop-line` has the line

@@ -335,6 +335,8 @@ pub(super) struct Progress {
     revision: u64,
     stage: Stage,
     bound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    needs_confirmation: Option<bool>,
     route: Option<String>,
     work_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

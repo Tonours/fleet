@@ -25,6 +25,7 @@ enum Change {
     Dismiss {
         reason: Dismissal,
     },
+    LaunchLegacy(super::study::LegacyTarget),
     Launch {
         request: Option<String>,
         #[serde(
@@ -120,6 +121,7 @@ impl Record {
             return Err("expected a subject and nonnegative revision".into());
         }
         match &self.change {
+            Change::LaunchLegacy(target) => target.validate(),
             Change::Launch {
                 request: Some(brief),
                 ..
@@ -170,19 +172,29 @@ impl Orders {
         match change {
             Change::Activate {} => self.assess_work(&id, revision, None).await?,
             Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding)).await?,
+            Change::LaunchLegacy(target) => {
+                if method != super::study::METHOD {
+                    return Err(CallError::refused(
+                        "confirm the checkout with fleet order study",
+                    ));
+                }
+                return self
+                    .launch(&id, revision, None, false, Some(target), &|_| Ok(()))
+                    .await;
+            }
             Change::Launch {
                 request,
                 include_report,
             } => {
                 if method == super::study::METHOD {
                     return self
-                        .launch(&id, revision, request, include_report, &|_| Ok(()))
+                        .launch(&id, revision, request, include_report, None, &|_| Ok(()))
                         .await;
                 }
                 return self
                     .until_recorded(async move |orders, recorded| {
                         orders
-                            .launch(&id, revision, request, include_report, recorded)
+                            .launch(&id, revision, request, include_report, None, recorded)
                             .await
                     })
                     .await;

@@ -248,6 +248,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^(?:order study|improvement) refused: Fleet is paused$/, () => 'Fleet est en pause'],
   [/^(?:the assessment changed|the improvement changed)/, () => 'Le suivi a changé. Relis les dernières observations avant de décider'],
   [/^the observations changed/, () => 'Les observations ont changé. Relance l’essai avant de le joindre'],
+  [/^the target is not bound, confirm the checkout/, () => 'Vérifie le dépôt dans le terminal avec fleet order study'],
   [/^(?:the target changed|the target is not bound)/, () => 'Le dépôt a changé. Une nouvelle analyse est nécessaire'],
   [/^only a merged change/, () => 'Seule une modification fusionnée dans le dépôt initial peut être activée une fois'],
   [/^the original pull request could not be confirmed as merged/, () => 'Fusion de la PR initiale non confirmée. Vérifie son état et la connexion à GitHub'],

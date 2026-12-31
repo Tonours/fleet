@@ -151,6 +151,36 @@ struct Target {
     route: &'static str,
 }
 
+/// Until schema 106 a pending proposal only named a project. Require the
+/// owner to identify the checkout and confirm the offer they read.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LegacyTarget {
+    repo: String,
+    route: String,
+    confirmation: String,
+}
+
+impl LegacyTarget {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if !Path::new(&self.repo).is_absolute()
+            || self.repo.contains('\0')
+            || !matches!(self.route.as_str(), "order" | "thread" | "fleet" | "etabli")
+            || self.confirmation.len() != 64
+            || !self.confirmation.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("give the absolute checkout path, route and confirmation".into());
+        }
+        Ok(())
+    }
+}
+
+fn legacy_pending(one: &Improvement) -> bool {
+    one.state == ImprovementState::Open
+        && one.body.get("binding").is_none()
+        && one.body.get("proposedRoute").is_none()
+}
+
 impl Found {
     /// An older reader sends neither measurement field. Keep that absence
     /// visible. It cannot make a measured claim about a later cohort.
@@ -200,6 +230,20 @@ impl Place {
         }
         self.checkout()
             .filter(|(binding, _)| one.body["binding"] == *binding)
+    }
+
+    fn confirmation(&self, id: &str, binding: &str) -> String {
+        super::sha256_hex(&json!([id, self.route(), binding]).to_string())
+    }
+
+    fn confirmed(&self, one: &Improvement, target: &LegacyTarget) -> Option<(String, u64)> {
+        if !legacy_pending(one) || target.route != self.route() {
+            return None;
+        }
+        let (key, device) = self.checkout()?;
+        (self.confirmation(&one.id, &key) == target.confirmation
+            && std::fs::canonicalize(&self.repo).ok()?.to_str()? == target.repo)
+            .then_some((key, device))
     }
 
     fn route(&self) -> &'static str {
@@ -537,14 +581,28 @@ impl Orders {
 
     /// What a window and the command line show: the last study, the improvements,
     /// and the earlier studies that these come from.
-    pub(super) fn studied(&self, mut readings: Readings) -> CallResult<Value> {
+    pub(super) fn studied(&self, mut readings: Readings, method: &str) -> CallResult<Value> {
         let last = self.storage.last_study()?;
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
-            let route = self.bound_route(&one, &record)?;
             let mut progress = self.progress(&one, &record, &mut readings)?;
+            let route = if legacy_pending(&one) {
+                if let Some(place) = self.target(&one)?
+                    && let Some(key) = place.binding()
+                {
+                    progress["needsConfirmation"] = json!(true);
+                    if method == METHOD {
+                        progress["legacyTarget"] = json!({
+                            "route": place.route(), "confirmation": place.confirmation(&one.id, &key)
+                        });
+                    }
+                }
+                None
+            } else {
+                self.bound_route(&one, &record)?
+            };
             let after = &progress["comparison"]["after"];
             let ids: BTreeSet<_> = [
                 &after["ids"],
@@ -695,7 +753,7 @@ impl Orders {
     /// The work must still point to the checkout offered to this particular study.
     pub(super) async fn improve(&self, id: &str, recorded: Recorded<'_>) -> CallResult<Value> {
         let revision = self.storage.learning(Subject::Improvement(id))?.revision;
-        self.launch(id, revision, None, false, recorded).await
+        self.launch(id, revision, None, false, None, recorded).await
     }
 
     pub(super) async fn launch(
@@ -704,6 +762,7 @@ impl Orders {
         revision: i64,
         request: Option<String>,
         include_report: bool,
+        legacy: Option<LegacyTarget>,
         recorded: Recorded<'_>,
     ) -> CallResult<Value> {
         let one = self.waiting(id)?;
@@ -723,10 +782,20 @@ impl Orders {
                 one.body["target"].as_str().unwrap_or(UNKNOWN)
             ))
         })?;
-        let Some((binding, device)) = place.matching(&one) else {
-            return Err(CallError::refused(
-                "the target changed or is not bound to this study, study it again",
-            ));
+        let (binding, device) = match &legacy {
+            Some(target) => place.confirmed(&one, target).ok_or_else(|| {
+                CallError::refused("the legacy target does not match, read the study again")
+            })?,
+            None if legacy_pending(&one) => {
+                return Err(CallError::refused(
+                    "the target is not bound, confirm the checkout with launchLegacy in fleet order study --record-file",
+                ));
+            }
+            None => place.matching(&one).ok_or_else(|| {
+                CallError::refused(
+                    "the target changed or is not bound to this study, study it again",
+                )
+            })?,
         };
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
@@ -737,6 +806,7 @@ impl Orders {
             route: place.route().into(),
             binding,
             device,
+            confirmed_legacy: legacy.is_some(),
             edited: request != found.request.trim(),
             report: replay.as_ref().map(|(binding, _)| binding.clone()),
         };
@@ -805,7 +875,7 @@ impl Orders {
         }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {
-            None => self.studied(Readings::default()),
+            None => self.studied(Readings::default(), METHOD),
             Some("run") => self.study_now(),
             Some("experiment") => self.experiment(&text(&fields, "id")?),
             Some("start") => self.improve(&text(&fields, "id")?, &|_| Ok(())).await,

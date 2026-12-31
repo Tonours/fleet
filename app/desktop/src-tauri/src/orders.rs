@@ -641,6 +641,17 @@ mod tests {
         assert_eq!(reply["study"]["diagnostics"]["pilot"]["unknown"], 1);
         let learned = &reply["study"]["improvements"][0]["learning"];
         assert_eq!(learned["canVerify"], false);
+        let mut legacy = first.clone();
+        let old = &mut legacy["study"]["improvements"][0]["learning"];
+        old["bound"] = json!(false);
+        old["needsConfirmation"] = json!(true);
+        old["legacyTarget"] = json!({"confirmation":"private"});
+        let shown = crossed(&legacy);
+        assert_eq!(
+            shown["study"]["improvements"][0]["learning"]["needsConfirmation"],
+            true
+        );
+        assert!(!shown.to_string().contains("private"));
         assert_eq!(
             learned["comparison"]["provenance"]["model"],
             json!({"distinct":1,"unknown":0})

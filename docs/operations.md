@@ -165,9 +165,11 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 **Factory feedback across versions.** Schema 106 adds `factory_learning`.
 Keep the daemon and watchdog together. Existing orders and studies keep their
 evidence. A delivery without a recorded assessment has an unknown outcome.
-An earlier proposal without an identified checkout can still be read or set
-aside. A new study on fresh work is needed to launch a bound proposal. A
-restore from a pre-upgrade backup loses later decisions with the other
+An earlier open proposal named only a project. The owner can still read
+or dismiss it. To launch the original brief, [confirm the current checkout
+and route](cli.md#launch-an-older-proposal) in the owner terminal. The
+migration never assigns a pending proposal to a checkout on its own.
+A restore from a pre-upgrade backup loses later decisions with the other
 post-backup work.
 
 Update the Etabli checkout linked to the installed workflow to read attributed

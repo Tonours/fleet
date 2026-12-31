@@ -507,13 +507,13 @@ fn revision(one: &Value) -> i64 {
     one["learning"]["revision"].as_i64().unwrap()
 }
 
-/// Run the upgrade on a real admission with only the fields recorded by schema 105.
-fn upgrade_started_work(made: &Studied) {
+/// Run the upgrade with only the proposal fields recorded by schema 105.
+fn upgrade_study(made: &Studied) {
     db(&made.env)
         .execute_batch(
             "DROP TABLE factory_learning;
              DROP INDEX factory_improvement_work;
-             UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute');
+             UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
              PRAGMA user_version=105;",
         )
         .unwrap();
@@ -521,6 +521,113 @@ fn upgrade_started_work(made: &Studied) {
         .unwrap()
         .close()
         .unwrap();
+}
+
+#[test]
+fn upgraded_open_proposals_require_the_owner_to_confirm_the_checkout_and_route() {
+    run(async {
+        for takes in [true, false] {
+            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+            made.call(json!({"act":"run"})).await.unwrap();
+            let first = made.settled().await;
+            assert_eq!(first["unread"], 0);
+            let root = Path::new(&made.repo);
+            let repo = root.canonicalize().unwrap();
+            let route = if takes { "order" } else { "thread" };
+            let confirm = |offer: &Value| {
+                record(
+                    "i1-1",
+                    0,
+                    json!({
+                        "kind":"launchLegacy","repo":repo,"route":route,"confirmation":offer["confirmation"]
+                    }),
+                )
+            };
+            assert!(
+                made.call(confirm(&json!({"confirmation":"a".repeat(64)})))
+                    .await
+                    .is_err()
+            );
+            upgrade_study(&made);
+            let old = proposal(&made).await;
+            assert_eq!(old["learning"]["bound"], false);
+            assert!(old["learning"]["route"].is_null());
+            assert!(!old.to_string().contains(&made.repo));
+            let offer = &old["learning"]["legacyTarget"];
+            assert_eq!(offer["route"], route);
+            assert_eq!(offer["confirmation"].as_str().unwrap().len(), 64);
+            let page = made.orders.page(None).unwrap();
+            let window = &page["study"]["improvements"][0]["learning"];
+            assert_eq!(window["needsConfirmation"], true);
+            assert!(window.get("legacyTarget").is_none());
+            let action = confirm(offer);
+            let mut stale = action.clone();
+            stale["revision"] = json!(1);
+            for invalid in [
+                json!({"act":"start","id":"i1-1"}),
+                record("i1-1", 0, json!({"kind":"launch"})),
+                stale,
+            ] {
+                assert!(made.call(invalid).await.is_err());
+            }
+            for (field, wrong) in [
+                ("repo", json!(root.with_extension("other"))),
+                ("route", json!(if takes { "thread" } else { "order" })),
+                ("confirmation", json!("b".repeat(64))),
+            ] {
+                let mut invalid = action.clone();
+                invalid["change"][field] = wrong;
+                assert!(made.call(invalid).await.is_err());
+            }
+            let blocked = made.orders.act(Some(&action)).await.unwrap();
+            assert!(blocked["refused"].is_string());
+            let away = root.with_extension("before");
+            std::fs::rename(root, &away).unwrap();
+            std::fs::create_dir(root).unwrap();
+            assert!(made.call(action.clone()).await.is_err());
+            std::fs::remove_dir(root).unwrap();
+            std::fs::rename(away, root).unwrap();
+            let conn = db(&made.env);
+            conn.execute_batch(
+                "CREATE TRIGGER refusal BEFORE INSERT ON factory_learning BEGIN
+                     SELECT RAISE(ABORT, 'no admission'); END;",
+            )
+            .unwrap();
+            assert!(made.call(action.clone()).await.is_err());
+            conn.execute_batch("DROP TRIGGER refusal").unwrap();
+            assert_eq!(proposal(&made).await, old);
+            assert_eq!(count(&made.env, "threads"), 0);
+            assert_eq!(count(&made.env, "factory_orders"), 1);
+            let work = made.call(action.clone()).await.unwrap();
+            assert!(made.call(action).await.is_err());
+            let started = proposal(&made).await;
+            assert_eq!(started["work"], work["id"]);
+            assert_eq!(started["learning"]["route"], route);
+            assert_eq!(started["learning"]["bound"], true);
+            assert!(started["learning"]["legacyTarget"].is_null());
+            assert_eq!(started["request"], old["request"]);
+            assert!(!started.to_string().contains(&made.repo));
+            assert_eq!(made.runs(), 1);
+            let merged = if takes {
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?"
+            } else {
+                "UPDATE threads SET state='resolved',resolution='merged',resolved_at=created_at WHERE id=?"
+            };
+            assert_eq!(
+                conn.execute(merged, [work["id"].as_str().unwrap()])
+                    .unwrap(),
+                1
+            );
+            made.call(record(
+                "i1-1",
+                revision(&started),
+                json!({"kind":"activate"}),
+            ))
+            .await
+            .unwrap();
+            assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+        }
+    });
 }
 
 #[test]
@@ -535,7 +642,7 @@ fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
         symlink(&original, link).unwrap();
         let other = repos();
         let id = work(&made).await;
-        upgrade_started_work(&made);
+        upgrade_study(&made);
         let one = proposal(&made).await;
         assert_eq!(one["learning"]["bound"], true);
         assert!(!one.to_string().contains(&made.repo));
@@ -565,7 +672,7 @@ fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
         let root = Path::new(&made.repo);
         let away = root.with_extension("before");
         std::fs::rename(root, &away).unwrap();
-        upgrade_started_work(&made);
+        upgrade_study(&made);
         std::fs::rename(away, root).unwrap();
         db(&made.env)
             .execute(
@@ -591,7 +698,7 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
-            upgrade_started_work(&made);
+            upgrade_study(&made);
             let one = proposal(&made).await;
             let kind = if takes { "order" } else { "thread" };
             assert_eq!(one["learning"]["workKind"], kind);

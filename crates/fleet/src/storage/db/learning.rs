@@ -22,6 +22,7 @@ pub(crate) struct Launch {
     pub binding: String,
     /// Only compared during this admission. A remount can change it.
     pub device: u64,
+    pub confirmed_legacy: bool,
     pub edited: bool,
     pub report: Option<String>,
 }
@@ -126,6 +127,21 @@ impl FactoryWork {
                 "the target changed during admission".into(),
             ));
         }
+        // A pre-106 proposal gains its first binding only with the explicit
+        // owner decision. Roll it back together with a failed admission.
+        if launch.confirmed_legacy
+            && execute(
+                conn,
+                "UPDATE factory_improvements SET body = json_set(body, '$.binding', ?)
+             WHERE id = ? AND state = 'open' AND json_type(body,'$.binding') IS NULL
+               AND json_type(body,'$.proposedRoute') IS NULL",
+                params![launch.binding, launch.id],
+            )? != 1
+        {
+            return Err(Failure::Refused(
+                "the legacy target changed during admission".into(),
+            ));
+        }
         let (kind, id) = match &self.order {
             Some(order) => ("order", &order.id),
             None => ("thread", &thread.id),
@@ -134,6 +150,7 @@ impl FactoryWork {
             "kind": kind, "id": id, "createdAt": at, "route": launch.route,
             "edited": launch.edited, "brief": crate::json::sha256_hex(&thread.task),
             "project": thread.project, "binding": launch.binding, "report": launch.report,
+            "confirmedLegacy": launch.confirmed_legacy,
         });
         if !decide_on(conn, &launch.id, launch.revision, Some(id), &body, at)? {
             return Err(Failure::Refused(

@@ -505,6 +505,12 @@ creation times are available, Fleet rejects a checkout created after launch.
 Without them, Fleet can detect replacements only from the upgrade onward.
 A missing or changed checkout prevents activation.
 
+Older open proposals recorded only a project. Fleet cannot infer the
+checkout from the orders quoted in the study, which may concern a different
+repository. If you still want the original change, [confirm the current
+target](#launch-an-older-proposal) from the owner terminal. No further
+study or new order is needed to make that decision.
+
 The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli
 targets. A shared proposal must refer to the same checkout. An open proposal
@@ -555,9 +561,42 @@ before correcting it. Each call appends one revision.
 | --- | --- |
 | Closed order, `outcome` | `outcome` is `corrected`, `reverted`, `escaped` (a defect found after delivery), `clear` or `unknown`. Give one `cause` from `plan`, `execution`, `base`, `ci`, `review`, `changed-request`, `unknown`. Optional `pr` is a different, positive follow-up number in this repository. For a clear or unknown delivery use `cause: "unknown"` and omit the PR. For an abandonment use `outcome: "unknown"`, give the cause if known and optionally set `restart` to an order begun later in the same project and repository. |
 | Open improvement, `dismiss` | `reason` is `fixed`, `false-positive`, `costly`, `alternative`, `later` or `scope`. This closes the proposal. A later study can consider new evidence. |
-| Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If the original target is unavailable or unbound, study fresh work. |
+| Open improvement, `launch` | Optional `request` replaces the brief, up to 4,000 characters. Add `includeReport: true` to include a checked experiment summary. The project, repository and route stay fixed. If that target changed, study fresh work. |
+| Older open improvement, `launchLegacy` | Confirm the checkout and route for a proposal created before schema 106. This [starts the original brief](#launch-an-older-proposal). |
 | Merged improvement, `activate` | No other fields. Record that the change is now in use. If the thread ended while its PR was open, Fleet checks the original GitHub repository and PR number on demand. An unavailable or unconfirmed merge leaves the observation unchanged. |
 | Activated improvement, `verdict` | `verdict` is `helped`, `ineffective`, `harmed` or `inconclusive`. Give a `finding` of up to 2,000 characters and `orders`, an array of up to ten distinct ids. Cite closed orders begun after activation on a project and repository that supplied evidence. Only an inconclusive finding may have an empty array. |
+
+### Launch an older proposal
+
+Read `fleet order study` and check the request, its proof and the target
+project. Only an older proposal that still has an eligible checkout offers
+`learning.legacyTarget`. Verify that checkout yourself. Run `pwd -P` in
+its root to get the absolute path. Check the route. An `order` runs the
+factory, while `thread`, `fleet` and `etabli` leave the merge to you.
+
+Copy the proposal id, its `learning.revision`, and the `route` and
+`confirmation` from `learning.legacyTarget` into a private file. Replace
+the example path with the one you checked.
+
+```json
+{
+  "id": "i1-1",
+  "revision": 0,
+  "change": {
+    "kind": "launchLegacy",
+    "repo": "/absolute/path/to/checkout",
+    "route": "order",
+    "confirmation": "copy the confirmation from this proposal"
+  }
+}
+```
+
+Run `fleet order study --record-file launch.json` to start the work.
+Fleet records the binding and work together. If the checkout or route
+changes after you read the offer, read the study again before deciding.
+The usual `--start` cannot confirm a missing binding. You can still dismiss
+the suggestion. A proposal that already had a binding cannot use this
+action to switch targets.
 
 ### Test a proposal
 

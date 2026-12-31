@@ -146,6 +146,7 @@ export interface Progress {
   revision: number;
   stage: keyof typeof stages;
   bound: boolean;
+  needsConfirmation?: boolean;
   route: 'order' | 'thread' | 'etabli' | 'fleet' | null;
   workKind: 'order' | 'thread' | null;
   canVerify?: boolean;

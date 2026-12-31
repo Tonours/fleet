@@ -10,7 +10,7 @@ use super::panes::PaneStateFn;
 use super::placement::Reading;
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, github_origin};
-use crate::config::schema::{HarnessKind, ProjectCatalog};
+use crate::config::schema::{HarnessKind, ProjectCatalog, ProjectSpec};
 use crate::exec::join_all;
 use crate::harness::trust::TrustReader;
 use crate::host::load::{self, Load};
@@ -68,6 +68,10 @@ pub const START_FIELDS: [&str; 10] = [
     "branch",
 ];
 
+/// What a hub adds for a project that starts its threads on a relay: the
+/// profiles and the `go` of that relay.
+pub const RELAY_FIELDS: [&str; 3] = ["profile", "implementProfile", "relayGo"];
+
 pub type BlockedSince = Rc<dyn Fn(&str) -> Option<i64>>;
 
 pub struct Machine {
@@ -107,18 +111,45 @@ impl Machine {
         let Some(spec) = self.projects.get(project) else {
             return BTreeMap::new();
         };
-        let untrusted = match spec.thread_harness.kind {
-            HarnessKind::Claude => {
-                let known = self.trust.trust(&spec.repos);
-                known.unwrap_or_else(|| spec.repos.clone())
-            }
-            _ => Vec::new(),
+        let claude = spec.thread_harness.kind == HarnessKind::Claude;
+        BTreeMap::from([(project.to_string(), self.startable(&spec, claude).await)])
+    }
+
+    /// The GitHub `owner/name` of each repo of the project that a session can
+    /// start in, with or without Claude Code.
+    async fn startable(&self, spec: &ProjectSpec, claude: bool) -> Vec<String> {
+        let untrusted = if claude {
+            let known = self.trust.trust(&spec.repos);
+            known.unwrap_or_else(|| spec.repos.clone())
+        } else {
+            Vec::new()
         };
         let mut origins = Vec::new();
         for repo in spec.repos.iter().filter(|repo| !untrusted.contains(repo)) {
             origins.extend(github_origin(&self.git, repo).await);
         }
-        BTreeMap::from([(project.to_string(), origins)])
+        origins
+    }
+
+    /// Whether a profile of the relay runs Claude Code in a repo that it would
+    /// first ask to trust: `machine-read` only knows the project's harness.
+    async fn relay_stops(&self, fields: &Params) -> bool {
+        let named = |key: &str| fields.get(key).and_then(Value::as_str);
+        let claude = ["profile", "implementProfile"]
+            .into_iter()
+            .filter_map(named)
+            .any(|profile| self.threads.runs_claude(profile));
+        let (true, Some(project), Some(repo)) = (claude, named("project"), named("repo")) else {
+            return false;
+        };
+        let Some(spec) = self.projects.get(project) else {
+            return false;
+        };
+        !self
+            .startable(&spec, true)
+            .await
+            .iter()
+            .any(|one| one == repo)
     }
 
     /// `machine-read`: what the balancer weighs for a start in `project`, and
@@ -138,6 +169,7 @@ impl Machine {
         let mut fields = record(params)?;
         let allowed: Vec<&str> = START_FIELDS
             .into_iter()
+            .chain(RELAY_FIELDS)
             .chain(["fleet", "dispatch"])
             .collect();
         only(&fields, &allowed, START)?;
@@ -148,7 +180,11 @@ impl Machine {
         if let Some(receipt) = self.storage.dispatch_receipt(&dispatch)? {
             return Ok(json!({ "receipt": receipt_view(&receipt) }));
         }
-        let started = self.threads.start_dispatched(fields, &dispatch).await;
+        let started = if self.relay_stops(&fields).await {
+            Err(CallError::refused("Claude Code does not trust this repository here").into())
+        } else {
+            self.threads.start_dispatched(fields, &dispatch).await
+        };
         let error = match started {
             Ok(started) => return Ok(json!({ "started": started.to_value() })),
             Err(error) => error,

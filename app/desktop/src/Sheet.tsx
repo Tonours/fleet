@@ -209,8 +209,6 @@ interface Props {
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
-  /** Its line in the list, another object at each reading. */
-  listing: OrderRow;
   /** The same as on its line. */
   state: State;
   /** Its agent, when Fleet sees it. */
@@ -244,7 +242,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, lost, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, state, member, by, now, skew, offline, shown, lost, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -262,7 +260,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [slot, hold] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
-  const acts = useActs({ scope, order, listed: listing, offline, lost, acted });
+  const acts = useActs({ scope, order, offline, lost, acted });
 
   const flow = flowOf(order);
   const [plan, code, checks, review, merge] = flow.steps;

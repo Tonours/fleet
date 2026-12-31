@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
-import { exchange } from './dialogue';
+import { cachePrefix, exchange } from './dialogue';
 import type { FullOrder, OrderPage, OrderRow } from './factory';
 import { away, onReturn } from './phone';
 
@@ -14,6 +14,10 @@ export const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture im
 
 /** Two lists of closed orders, the newer reading of each one kept. */
 const joined = (first: readonly OrderRow[], then: readonly OrderRow[]) => [...first, ...then.filter(({ id }) => !first.some((row) => row.id === id))];
+
+const pages = new Map<string, OrderPage>();
+/** What was read last of the orders, whatever shows them: another object at each reading. */
+export const lastRead = (scope: Scope) => pages.get(cachePrefix(scope));
 
 /**
  * The orders, read all the time that the daemon has some: the bar counts them from any space. The daemon alone moves
@@ -53,6 +57,7 @@ export function useOrders(scope: Scope, connection: string | null) {
         if (!live) return;
         after = reply.mark;
         if (after) wait = breath;
+        pages.set(cachePrefix(scope), reply);
         setPage(reply);
         setSkew(Date.parse(reply.at) - Date.now());
         setPast(({ rows, next }) => {

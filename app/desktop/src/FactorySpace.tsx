@@ -537,7 +537,6 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               scope={scope}
               order={row}
               full={read?.order}
-              listing={listing!}
               state={stateOf(row, byOf(row))}
               member={memberOf(row)}
               by={byOf(row)}

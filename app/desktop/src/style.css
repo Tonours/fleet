@@ -380,6 +380,13 @@
     border-radius: var(--radius-card);
     background: var(--popover);
     box-shadow: var(--overlay);
+    /* What hangs from a row keeps all of its lines: it goes over the row by what its side lacks. */
+    &.hung {
+      --bar: max(var(--above), var(--below));
+      max-height: calc(100dvh - 2 * max(0.5rem, var(--bar)));
+      transform: translateY(min(0px, var(--available-height) - var(--bar) - 100%));
+      &[data-side=top] { transform: translateY(max(0px, 100% + var(--bar) - var(--available-height))) }
+    }
   }
   .choice-row {
     border: 1px solid var(--control-edge);
@@ -1064,11 +1071,18 @@
     > [data-part=says] { grid-column: 2 }
   }
   /* A finger that stays on a work asks for its menu: its name is not selected under it. */
-  @media (pointer: coarse) { [data-part=lead] > h2 { user-select: none } }
-  /* Under a hand each text keeps the lines that it had. */
-  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
-  /* It waited when the hand came, and keeps its place under it. */
+  @media (pointer: coarse) {
+    [data-part=lead] > h2 { user-select: none }
+    .work { align-content: center; min-height: 2.75rem }
+  }
+  /* Under a hand each text keeps the lines that it had, and what comes under a row waits until it leaves. */
+  :is([data-part=day], [data-part=machine])[data-hand] {
+    :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+    [data-work] { overflow-y: clip }
+  }
+  /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
+  [data-left] > .work .fact { color: var(--foreground) }
   :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
   [data-part=ghost] {
     display: grid;
@@ -1915,6 +1929,8 @@
     background-color: var(--surface-strong);
   }
   :is(main, [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: none }
+  /* What a finger opens takes the focus itself, until the keyboard goes to one of its lines or of its buttons. */
+  :is([role=menu], [role=alertdialog]):focus-visible { outline: none }
   :is([role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
   [data-part=split] > :has(> main:focus-visible:not([data-pointer-focus]))::before {
     content: "";

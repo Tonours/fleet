@@ -65,6 +65,7 @@ import { Access } from './AccessDialog';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
 import { Blockages } from './BlockagesDialog';
+import type { WorkActs } from './FactoryLine';
 import { Factory, type Aim } from './FactorySpace';
 import { Drafts } from './OrderDraft';
 import { line, ordersOf, outageOf, waitingIn } from './factory';
@@ -1664,9 +1665,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       go={(id) => go(id, false, false)}
     />
   );
+  const ofOrders: WorkActs = {
+    scope: props,
+    orders: d.lines ? openOrders : undefined,
+    offline: !connection,
+    acted: factory.act,
+    leads: (id) => openOrder({ id }),
+  };
   const today = day && daySlot && createPortal(
     <Today
       day={works}
+      acts={ofOrders}
       skew={factory.skew}
       offline={!connection}
       reading={reading}
@@ -1706,6 +1715,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       freshness={props.freshness}
       day={works}
       agents={roster.items}
+      acts={ofOrders}
       skew={factory.skew}
       reading={reading}
       whole={orders ? !!factory.page && !factory.failure : !!(d.dialogue || d.decisions)}

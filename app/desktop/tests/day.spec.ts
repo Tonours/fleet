@@ -3,8 +3,8 @@ import type { Reading } from '../src/desktop';
 import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
-import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { about, afterWorkspaceResize, faint, finish, headline, here, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
+import { bars, enlarge, finger, goBack, hears, large, pocket, small, unfit } from './phone';
+import { about, afterWorkspaceResize, faint, find, finish, headline, here, hide, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
 import { act, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -1373,10 +1373,10 @@ test.describe('on a phone', () => {
     const beside = group(page, title).getByRole('heading', { level: 2 });
     await beside.scrollIntoViewIfNeeded();
     const { x, y } = (await beside.boundingBox())!;
-    const finger = await page.context().newCDPSession(page);
-    await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 40, y: y + 10 }] });
+    const hand = await finger(page);
+    await hand.down({ x: x + 40, y: y + 10 });
     await drawn(page);
-    return () => finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    return hand.up;
   }
 
   test('A finger holds the list until a moment after it has left', { tag: '@flow' }, async ({ page }) => {
@@ -1484,7 +1484,7 @@ test.describe('on a phone', () => {
     // The one at the top has it from its title, with the words of its button.
     const top = lead(page).getByRole('heading', { level: 2, name: /^Corriger la redirection/ });
     await stays(top);
-    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251']);
+    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251', 'Abandonner…']);
     await lines.nth(1).tap();
     await expect.poll(() => opened).toEqual([url('portail', 251)]);
     await expect(menu(page)).toHaveCount(0);
@@ -1495,7 +1495,7 @@ test.describe('on a phone', () => {
       await expect(where.getByRole('status')).toHaveText(`Ouverture impossible · ${link}`);
     }
     await stays(work(page, 'Thème sombre'));
-    await expect(lines).toHaveText(['Ouvrir']);
+    await expect(lines).toHaveText(['Ouvrir', 'Abandonner…']);
     await goBack(page);
     await expect(menu(page)).toHaveCount(0);
     await expect(title(page)).toBeVisible();
@@ -1509,11 +1509,482 @@ test.describe('on a phone', () => {
     const row = work(page, 'Corriger la redirection');
     const lines = menu(page).getByRole('menuitem');
     await stays(row);
-    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251']);
+    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251', 'Abandonner…']);
     chat.factory.orders = [session(), contacts(), { ...invoices(), ...redirection(), title: 'Corriger la redirection à la connexion', phase: 'reviewing', who: 'fleet', pr: pr('portail', 300) }];
     await expect(row).toContainText('#300');
-    await expect(lines).toHaveText(['Ouvrir', 'Ouvrir la PR#300']);
+    await expect(lines).toHaveText(['Ouvrir', 'Ouvrir la PR#300', 'Abandonner…']);
     await expect(menu(page)).toHaveAccessibleName('Corriger la redirection à la connexion');
+  });
+
+  /** What a line of that menu asks. */
+  const question = (page: Page) => page.getByRole('alertdialog');
+  const line = (within: Locator) => within.locator('[data-part=waiting-line]');
+  const aside = (one: FullOrder): FullOrder => ({ ...one, who: 'nobody', hold: null, suspended: 'Plus tard.', action: 'suspended, `fleet order resume <id>` takes it up again: Plus tard.', acts: ['resume'] });
+  /** The window with an order that its owner can suspend, and what they press in the menu of its work. */
+  async function acts(page: Page, orders: FullOrder[] = [session(), { ...contacts(), acts: ['suspend'] }, theme()], setup: Setup = nothing) {
+    const rig = await touched(page, told({ ...setup, prepare: ({ factory }) => void (factory.orders = orders) }));
+    const row = work(page, 'Importer les contacts');
+    const ask = question(page);
+    return {
+      ...rig, row, ask,
+      /** What closes under a clock that is stopped leaves with its next frames. */
+      closed: () => expect.poll(async () => (await page.clock.runFor(20), ask.count()), { intervals: [20] }).toBe(0),
+      async press(name: string, on = row) {
+        await rig.stays(on);
+        await menu(page).getByRole('menuitem', { name, exact: true }).tap();
+        await expect(menu(page)).toHaveCount(0);
+      },
+      /** Asks why, then sends. */
+      async sends(name: string, reason: string) {
+        await ask.getByLabel('Pourquoi').fill(reason);
+        const held = rig.holdRequest('order');
+        await ask.getByRole('button', { name, exact: true }).tap();
+        await expect.poll(held.calls).toBe(1);
+        return held;
+      },
+    };
+  }
+
+  test('The menu of a work has what its owner can do of its order', { tag: '@flow' }, async ({ page }) => {
+    const { subjects, asks, adjust } = morning();
+    const { stays } = await acts(page, [
+      { ...contacts(), acts: ['suspend'] },
+      aside(one('avoirs', 'building', 'Exporter les avoirs', 'portail', { threadId: rule.of })),
+      theme(),
+    ], { subjects, asks, adjust });
+    for (const [words, offers] of [
+      ['Importer les contacts', ['Voir ce qui bloque', 'Ouvrir la PR#88', 'Suspendre…', 'Abandonner…']],
+      // Put aside, and its agent asks something still.
+      ['Exporter les avoirs', ['Répondre', 'Reprendre', 'Abandonner…']],
+      // An older Fleet does not say that it can suspend it.
+      ['Thème sombre', ['Ouvrir', 'Abandonner…']],
+      ['Navigation au clavier', ['Voir ce qui bloque']],
+    ] as const) {
+      await stays(work(page, words));
+      await expect(menu(page)).toBeFocused();
+      await expect(menu(page)).toHaveCSS('outline-style', 'none');
+      await expect(menu(page).getByRole('menuitem')).toHaveText([...offers]);
+      await expect(menu(page).getByRole('separator')).toHaveCount(offers.some((name) => name === 'Abandonner…') ? 1 : 0);
+      await goBack(page);
+      await expect(menu(page)).toHaveCount(0);
+    }
+  });
+
+  test('Held sideways the menu of a work has all of its lines in sight, over its row when neither side has room', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await bars(page);
+    const { row, stays } = await acts(page);
+    const lines = menu(page).getByRole('menuitem');
+    for (const up of [0, 60, 120]) {
+      await row.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await pane(page).evaluate((el, up) => void (el.scrollTop += up), up);
+      await stays(row);
+      await expect(lines).toHaveCount(4);
+      await expect(async () => {
+        const { y, height } = (await menu(page).boundingBox())!;
+        const [first, last] = [(await lines.first().boundingBox())!, (await lines.last().boundingBox())!];
+        expect(first.y, `${up}`).toBeGreaterThanOrEqual(Math.max(32, y));
+        expect(last.y + last.height, `${up}`).toBeLessThanOrEqual(Math.min(390 - 24, y + height));
+      }).toPass({ timeout: 3_000 });
+      await goBack(page);
+      await expect(menu(page)).toHaveCount(0);
+    }
+  });
+
+  test('A Fleet that takes no act has none in the menu of a work', { tag: '@flow' }, async ({ page }) => {
+    const { stays } = await touched(page, { ...nothing, prepare: ({ factory }) => void (factory.acts = false) });
+    await stays(work(page, 'Importer les contacts'));
+    await expect(menu(page).getByRole('menuitem')).toHaveText(['Voir ce qui bloque', 'Ouvrir la PR#88']);
+  });
+
+  test('A work is suspended from its menu, over the day, and says so before it leaves', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends, closed } = await acts(page);
+    await press('Suspendre…');
+    await expect(ask).toHaveAccessibleName('Suspendre « Importer les contacts » ?');
+    await expect(ask).toContainText('Tu le reprends quand tu veux, dans Usine.');
+    // The keyboard waits until the field is touched.
+    await expect(ask).toBeFocused();
+    await expect(ask).toHaveCSS('outline-style', 'none');
+    await expect(ask.getByRole('button', { name: 'Suspendre' })).toBeDisabled();
+    await page.clock.pauseAt(now + 5 * minute);
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await expect(ask.getByRole('button', { name: 'Fermer' })).toBeVisible();
+    await expect(ask.getByLabel('Pourquoi')).not.toBeEditable();
+    await page.clock.runFor(300);
+    await expect(ask.getByRole('button', { name: 'Suspension…' })).toBeVisible();
+    await expect(line(ask)).toBeHidden();
+    await page.clock.runFor(2_700);
+    await expect(line(ask)).toHaveText(/^3 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs\.$/);
+    // Over its two acts, which stay side by side.
+    const [says, off, on] = await Promise.all([line(ask), ask.getByRole('button', { name: 'Fermer' }), ask.getByRole('button', { name: 'Suspension…' })].map(async (part) => (await part.boundingBox())!));
+    expect(says.y + says.height).toBeLessThanOrEqual(off.y);
+    expect([off.y, off.height, off.width]).toEqual([on.y, 44, on.width]);
+    // Under a question the day has no role any more.
+    const list = page.locator('[data-part=day]');
+    const places = await heights(list);
+    expect(places).toHaveLength(2);
+
+    held.pass();
+    await closed();
+    expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'contacts', reason: 'Après la livraison.' }]);
+    await expect(row).toBeFocused();
+    await expect.poll(async () => (await page.clock.runFor(50), row.textContent()), { intervals: [20] }).toContain('Suspendu');
+    // It is read through what dims its row.
+    await expect(row.getByText('Suspendu')).toHaveCSS('color', await row.evaluate((el) => getComputedStyle(el).color));
+    expect(await heights(list)).toEqual(places);
+    await page.clock.runFor(1_200);
+    await expect(row).toHaveCount(0);
+    await expect(title(page)).toBeFocused();
+    expect(await page.evaluate(() => Object.entries(localStorage).filter(([, kept]) => kept.includes('Après la livraison')))).toEqual([]);
+  });
+
+  test('An act that does not leave stays in its question, with its reason', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends } = await acts(page);
+    await press('Abandonner…');
+    await expect(ask).toHaveAccessibleName('Abandonner « Importer les contacts » ?');
+    const reason = ask.getByLabel('Pourquoi');
+    await reason.fill('Plus utile');
+    const send = ask.getByRole('button', { name: 'Abandonner', exact: true });
+    // The second press of a double one was meant for the menu.
+    await send.dispatchEvent('click', { detail: 2 });
+    const held = await sends('Abandonner', 'Plus utile');
+    held.release('rejected');
+    await expect(ask.getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await expect(ask.getByRole('button', { name: 'Annuler' })).toBeVisible();
+    await expect(reason).toHaveValue('Plus utile');
+    await expect(reason).toBeEditable();
+    await reason.tap();
+    await send.tap();
+    await expect(ask).toHaveCount(0);
+    expect(chat.factory.acted).toEqual([{ act: 'abandon', id: 'contacts', reason: 'Plus utile' }]);
+    await expect(row).toHaveCount(0);
+  });
+
+  test('Once its question is closed, a work says what it waits for, then why that did not leave', { tag: '@flow' }, async ({ page }) => {
+    const { row, ask, press, sends, stays, closed } = await acts(page);
+    const said = line(pane(page));
+    await press('Suspendre…');
+    await page.clock.pauseAt(now + 5 * minute);
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await page.clock.runFor(4_000);
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await closed();
+    await expect(row).toBeFocused();
+
+    // It says so where it said why it waits. What comes under it stays out of sight while the list is held, then has its own room.
+    const shows = (on: Locator) =>
+      expect.poll(() => on.evaluate((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      }));
+    const says = row.locator('[data-part=says]');
+    const next = group(page, 'Sans toi').getByRole('heading', { name: 'Sans toi' });
+    await page.clock.runFor(300);
+    await expect(says).toHaveText('Envoi…');
+    await expect(says.locator('[data-part=turning]')).toBeVisible();
+    await expect(said).toHaveText(/^\d s ?Fleet n’a pas encore répondu/);
+    await expect(pane(page)).toHaveAttribute('data-hand');
+    await shows(said).toBe(false);
+    await page.clock.runFor(1_200);
+    await expect(pane(page)).not.toHaveAttribute('data-hand');
+    await shows(said).toBe(true);
+    const { y, height } = (await said.boundingBox())!;
+    expect((await next.boundingBox())!.y).toBeGreaterThan(y + height);
+    await expect(row.locator('..').getByRole('button'), 'there is nothing to press yet').toHaveCount(1);
+    await page.clock.runFor(12_000);
+    const act = row.locator('..').getByRole('button').last();
+    await expect(act).toHaveText(/Vérifier l’envoi$/);
+    await page.clock.runFor(300);
+    await act.tap();
+    await expect(said).toHaveText(/Fleet n’a encore rien reçu\. L’envoi continue, rien ne part deux fois\.$/);
+
+    // Its menu leads back to the question, and to nothing else.
+    await page.clock.resume();
+    await stays(row);
+    await expect(menu(page).getByRole('menuitem', { name: 'Abandonner…' })).toBeDisabled();
+    await menu(page).getByRole('menuitem', { name: 'Suspendre…' }).tap();
+    await expect(ask.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+    await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+    await goBack(page);
+    await expect(ask).toHaveCount(0);
+    held.release('rejected');
+    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await press('Suspendre…');
+    await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+    expect(held.calls()).toBe(1);
+  });
+
+  test('What was asked of a work stays under it, whatever its owner opens meanwhile', { tag: '@flow' }, async ({ page }) => {
+    const { row, ask, press, sends, stays } = await acts(page);
+    const said = page.locator('[data-part=day] [data-work]').filter({ hasText: 'Importer les contacts' }).locator('[data-part=waiting-line]');
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await page.clock.runFor(4_000);
+    await expect(said).toContainText('Fleet n’a pas encore répondu');
+    await visit(page, 'Mes PR');
+    await expect(pane(page)).toBeHidden();
+    await goBack(page);
+    await expect(said).toContainText('Fleet n’a pas encore répondu');
+    // Its own menu, then the one of another work.
+    await stays(row);
+    held.release('rejected');
+    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await goBack(page);
+    await expect(menu(page)).toHaveCount(0);
+    await stays(work(page, 'Thème sombre'));
+    await expect(menu(page)).toHaveAccessibleName('Thème sombre du site vitrine');
+    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  });
+
+  test('A question leaves with its own answer, not with the one of another work', { tag: '@flow' }, async ({ page }) => {
+    const { chat, ask, press, sends } = await acts(page, [session(), { ...contacts(), acts: ['suspend'] }, { ...theme(), acts: ['suspend'] }]);
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await press('Suspendre…', work(page, 'Thème sombre'));
+    held.pass();
+    await expect(page.locator('[data-part=day] [data-left]')).toContainText('Importer les contacts');
+    await expect(ask).toHaveAccessibleName('Suspendre « Thème sombre du site vitrine » ?');
+    await ask.getByLabel('Pourquoi').fill('Plus tard.');
+    // It leaves as it was read.
+    await page.evaluate(() => {
+      const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+      new MutationObserver(() => seen.push(...[...document.querySelectorAll('.layer')].map((el) => el.querySelector('h2')?.textContent ?? ''))).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    });
+    await ask.getByRole('button', { name: 'Suspendre', exact: true }).tap();
+    await expect(ask).toHaveCount(0);
+    expect(new Set(await page.evaluate(() => (window as unknown as { seen: string[] }).seen.map((title) => title.replaceAll('\u00a0', ' '))))).toEqual(new Set(['Suspendre « Thème sombre du site vitrine » ?']));
+    expect(chat.factory.acted.map((act) => 'id' in act && act.id)).toEqual(['contacts', 'theme']);
+  });
+
+  test('A work that its owner takes up again opens on its page, where that act waits', { tag: '@flow' }, async ({ page }) => {
+    const { subjects, asks, adjust } = morning();
+    const { chat, press, holdRequest } = await acts(page, [aside(one('avoirs', 'building', 'Exporter les avoirs', 'portail', { threadId: rule.of })), theme()], { subjects, asks, adjust });
+    const held = holdRequest('order');
+    await press('Reprendre', work(page, 'Exporter les avoirs'));
+    await expect(chosen(page)).toHaveText(/Exporter les avoirs/);
+    await expect(act(page).getByRole('button', { name: 'Reprise…' })).toBeVisible();
+    held.pass();
+    await expect(act(page).getByRole('button', { name: 'Reprise…' })).toHaveCount(0);
+    expect(chat.factory.acted).toEqual([{ act: 'resume', id: 'avoirs' }]);
+  });
+
+  test('A line of the menu that takes the place of another one takes no press at once', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, stays } = await acts(page);
+    const lines = menu(page).getByRole('menuitem');
+    await stays(row);
+    await expect(lines).toHaveText(['Voir ce qui bloque', 'Ouvrir la PR#88', 'Suspendre…', 'Abandonner…']);
+    await page.clock.pauseAt(now + 5 * minute);
+    // It is put aside from elsewhere.
+    chat.factory.orders = [session(), aside(contacts()), theme()];
+    await expect.poll(async () => (await page.clock.runFor(20), lines.nth(2).textContent()), { intervals: [20] }).toBe('Reprendre');
+    await lines.nth(2).tap();
+    await page.clock.runFor(200);
+    await expect(menu(page)).toBeVisible();
+    expect(chat.factory.acted).toEqual([]);
+    await page.clock.runFor(100);
+    await lines.nth(2).tap();
+    await page.clock.resume();
+    await expect.poll(() => chat.factory.acted).toEqual([{ act: 'resume', id: 'contacts' }]);
+    await expect(ask).toHaveCount(0);
+  });
+
+  test('A line of the menu that leads elsewhere takes no press at once', { tag: '@flow' }, async ({ page }) => {
+    const { chat, stays } = await touched(page, told());
+    const row = work(page, 'Corriger la redirection');
+    const lines = menu(page).getByRole('menuitem');
+    const becomes = (own: Partial<FullOrder>) => void (chat.factory.orders = [session(), contacts(), { ...invoices(), ...redirection(), pr: pr('portail', 300), ...own }]);
+    await stays(row);
+    await expect(lines.nth(1)).toHaveText('Ouvrir la PR#251');
+    await page.clock.pauseAt(now + 5 * minute);
+    for (const [line, words, own] of [[lines.nth(1), 'Ouvrir la PR#300', {}], [lines.first(), 'Ouvrir', { phase: 'reviewing', who: 'fleet' }]] as const) {
+      becomes(own);
+      await expect.poll(async () => (await page.clock.runFor(20), line.textContent()), { intervals: [20] }).toBe(words);
+      await line.tap();
+      await page.clock.runFor(200);
+      await expect(menu(page)).toBeVisible();
+      await page.clock.runFor(100);
+    }
+    await lines.first().tap();
+    await page.clock.resume();
+    await expect(chosen(page)).toHaveText(/Corriger la redirection/);
+  });
+
+  test('A pull request that comes in the menu moves no act under a press', { tag: '@flow' }, async ({ page }) => {
+    const { subjects, asks, adjust } = morning();
+    const avoirs = (own = {}) => aside(one('avoirs', 'building', 'Exporter les avoirs', 'portail', { threadId: rule.of, ...own }));
+    const { chat, stays } = await acts(page, [avoirs(), theme()], { subjects, asks, adjust });
+    const lines = menu(page).getByRole('menuitem');
+    await stays(work(page, 'Exporter les avoirs'));
+    await expect(lines).toHaveText(['Répondre', 'Reprendre', 'Abandonner…']);
+    const { x, y } = (await lines.nth(2).boundingBox())!;
+    await page.clock.pauseAt(now + 5 * minute);
+    chat.factory.orders = [avoirs({ pr: pr('portail', 260) }), theme()];
+    await expect.poll(async () => (await page.clock.runFor(20), lines.count()), { intervals: [20] }).toBe(4);
+    await page.touchscreen.tap(x + 20, y + 20);
+    await page.clock.runFor(500);
+    expect(chat.factory.acted).toEqual([]);
+    await expect(menu(page)).toBeVisible();
+  });
+
+  test('A question keeps its work and holds the day, whatever becomes of that work', { tag: '@flow' }, async ({ page }) => {
+    const its = { threadId: 't-contacts', acts: ['suspend'] };
+    const { chat, ask, press } = await acts(page, [session(), { ...contacts(), ...its }, invoices(), theme()]);
+    await press('Suspendre…');
+    const list = page.locator('[data-part=day]');
+    const places = await heights(list);
+    await page.clock.runFor(5_000);
+    // Its agent is on another order by now.
+    chat.factory.orders = [session(), one('annuaire', 'building', 'Importer un annuaire', 'clients', its), theme()];
+    await expect(list.locator('[data-left]')).toHaveCount(2);
+    expect(await heights(list)).toEqual(places);
+    await expect(ask).toHaveAccessibleName('Suspendre « Importer les contacts » ?');
+    await ask.getByLabel('Pourquoi').fill('Plus tard.');
+    await ask.getByRole('button', { name: 'Suspendre', exact: true }).tap();
+    await expect(ask).toHaveCount(0);
+    expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'contacts', reason: 'Plus tard.' }]);
+    await expect(list.locator('[data-left]')).toHaveCount(0);
+  });
+
+  test('A work that its owner puts aside or gives up is neither finished nor started again', { tag: '@flow' }, async ({ page }) => {
+    const held = (one: FullOrder) => ({ ...one, ...halts(), acts: ['suspend'] });
+    const { ask, press, closed } = await acts(page, [session(), held(starting()), invoices(), held(theme())]);
+    const why = group(page, 'À l’arrêt').getByRole('paragraph');
+    expect(await unfit(page), 'a row of one line').toEqual([]);
+    async function done(act: string, words: string) {
+      const row = work(page, words);
+      await press(`${act}…`, row);
+      await ask.getByLabel('Pourquoi').fill('Plus tard.');
+      await page.clock.pauseAt(Date.parse(await page.evaluate(() => new Date().toISOString())) + minute);
+      await ask.getByRole('button', { name: act, exact: true }).tap();
+      await closed();
+      await expect(row.locator('..')).toHaveAttribute('data-left');
+      return row;
+    }
+    await expect(await done('Suspendre', 'Factures en double')).toContainText('Suspendu');
+    await expect(why).toHaveText('Un travail attend la commande de Fleet et repartira seul avec elle.');
+    await expect(lead(page)).toContainText('Elle ne se lance plus : un travail l’attend.');
+    await page.clock.resume();
+    await expect(await done('Abandonner', 'Thème sombre')).toContainText('Abandonné');
+    await expect(why).toHaveText('');
+    await expect(lead(page)).toContainText('Plus aucun travail ne l’attend.');
+    await page.clock.resume();
+    await expect(await done('Abandonner', 'Exporter les factures')).toContainText('Abandonné');
+  });
+
+  test('An act that is done is not asked again before the orders are read, whatever its owner opens meanwhile', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends, stays, holdRequest } = await acts(page);
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await stays(work(page, 'Thème sombre'));
+    const reads = holdRequest('orders');
+    held.pass();
+    await expect.poll(() => chat.factory.acted.length).toBe(1);
+    await expect.poll(reads.calls).toBeGreaterThan(0);
+    await goBack(page);
+    await expect(menu(page)).toHaveCount(0);
+    await stays(row);
+    await expect(menu(page).getByRole('menuitem', { name: 'Suspendre…' })).toBeDisabled();
+    await expect(menu(page).getByRole('menuitem', { name: 'Abandonner…' })).toBeDisabled();
+  });
+
+  test('An act that is done while no page shows its work is not asked again before the orders are read', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends, stays, holdRequest } = await acts(page);
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await visit(page, 'Mes PR');
+    await expect(pane(page)).toBeHidden();
+    // Another order moves, then nothing is read any more.
+    chat.factory.orders = [session(), { ...contacts(), acts: ['suspend'] }, { ...theme(), pr: pr('vitrine', 12) }];
+    await expect(page.locator('#factory-pane')).toContainText('#12');
+    const reads = holdRequest('orders');
+    held.pass();
+    await expect.poll(() => chat.factory.acted.length).toBe(1);
+    await expect.poll(reads.calls).toBeGreaterThan(0);
+    await goBack(page);
+    await stays(row);
+    await expect(menu(page).getByRole('menuitem', { name: 'Suspendre…' })).toBeDisabled();
+    await expect(menu(page).getByRole('menuitem', { name: 'Abandonner…' })).toBeDisabled();
+  });
+
+  test('A question that stands holds the day, even for an owner who comes back after 30 minutes', { tag: '@flow' }, async ({ page }) => {
+    const { row, ask, press, closed } = await acts(page);
+    await press('Suspendre…');
+    await ask.getByLabel('Pourquoi').fill('Après la livraison.');
+    await hide(page, true);
+    await page.clock.fastForward(31 * minute);
+    await hide(page, false);
+    await expect(ask).toBeVisible();
+    await page.clock.pauseAt(now + 40 * minute);
+    await ask.getByRole('button', { name: 'Suspendre', exact: true }).tap();
+    await closed();
+    await expect.poll(async () => (await page.clock.runFor(50), row.textContent()), { intervals: [20] }).toContain('Suspendu');
+    await page.clock.runFor(1_200);
+    await expect(row).toHaveCount(0);
+  });
+
+  test('What was asked of a work is said beside its request too', { tag: '@flow' }, async ({ page }) => {
+    const { subjects, asks, adjust } = morning();
+    const { ask, press, sends } = await acts(page, [one('avoirs', 'building', 'Exporter les avoirs', 'portail', { threadId: rule.of }), theme()], { subjects, asks, adjust });
+    const row = work(page, 'Exporter les avoirs');
+    await press('Abandonner…', row);
+    await sends('Abandonner', 'Plus utile.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await row.tap();
+    await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle');
+    await page.clock.runFor(16_000);
+    await expect(lead(page).getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  });
+
+  test('A question that waits closes once Fleet has answered, whichever page sent it', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends } = await acts(page);
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    await ask.getByRole('button', { name: 'Fermer' }).tap();
+    await expect(ask).toHaveCount(0);
+    await visit(page, 'Mes PR');
+    await expect(pane(page)).toBeHidden();
+    await goBack(page);
+    await press('Suspendre…');
+    await expect(ask.getByRole('button', { name: 'Suspension…' })).toBeVisible();
+    held.pass();
+    await expect(ask).toHaveCount(0);
+    expect(chat.factory.acted).toHaveLength(1);
+    await expect(row).toHaveCount(0);
+  });
+
+  test('Why an act did not leave stays in its question, wherever its order goes meanwhile', { tag: '@flow' }, async ({ page }) => {
+    const { chat, ask, press, sends } = await acts(page);
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    held.release('rejected');
+    const why = ask.getByRole('alert');
+    await expect(why).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    // Nothing has it any more, then the day is drawn once more.
+    for (const number of [11, 12]) {
+      chat.factory.orders = [session(), { ...theme(), pr: pr('vitrine', number) }];
+      await expect(page.locator('[data-part=day]')).toContainText(`#${number}`);
+      await expect(why).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    }
+  });
+
+  test('A work that its owner takes up again opens on its order, even left on its agent', { tag: '@flow' }, async ({ page }) => {
+    const { subjects, asks, adjust } = morning();
+    const { press, holdRequest } = await acts(page, [aside(one('avoirs', 'building', 'Exporter les avoirs', 'portail', { threadId: rule.of })), theme()], { subjects, asks, adjust });
+    await find(page, 'Oscar');
+    await expect(name(page)).toHaveText('Oscar');
+    await visit(page, 'Aujourd’hui');
+    holdRequest('order');
+    await press('Reprendre', work(page, 'Exporter les avoirs'));
+    await expect(act(page).getByRole('button', { name: 'Reprise…' })).toBeVisible();
   });
 
   test('A finger is heard of to its end when the words under it leave', { tag: '@flow' }, async ({ page }) => {
@@ -1537,7 +2008,7 @@ test.describe('on a phone', () => {
     const row = work(page, 'Importer les contacts');
     await hand.down(await within(row));
     await page.clock.runFor(200);
-    await hand.by(0, 2, 20);
+    await hears((await row.elementHandle())!, 'touchmove', () => hand.by(0, 2, 20));
     await page.clock.runFor(2_000);
     await expect(menu(page)).toHaveCount(0);
     await hand.lost();
@@ -1549,7 +2020,7 @@ test.describe('on a phone', () => {
     await expect(menu(page)).toHaveCount(0);
   });
 
-  test('A finger that stops a list thrown by another one opens no menu, however late the page hears of it', { tag: '@flow' }, async ({ page }) => {
+  test('A finger that stops a list thrown by another one opens nothing, even as it lifts, however late the page hears of it', { tag: '@flow' }, async ({ page }) => {
     const { hand } = await touched(page);
     await page.clock.pauseAt(now + minute);
     const row = work(page, 'Importer les contacts');
@@ -1587,9 +2058,10 @@ test.describe('on a phone', () => {
       await then();
       await page.clock.runFor(450 + Math.min(0, comes));
       await expect(menu(page), what).toHaveCount(menus);
-      await hand.lost();
+      await hand.up();
       if (menus) await page.keyboard.press('Escape');
       await expect.poll(() => page.clock.runFor(20).then(() => menu(page).count()), { intervals: [20] }).toBe(0);
+      await expect(pane(page), what).toBeVisible();
     }
   });
 
@@ -1602,17 +2074,18 @@ test.describe('on a phone', () => {
     const { x, y } = (await row.boundingBox())!;
     const since = row.getByText('depuis');
     const right = (await since.boundingBox())!.x;
+    const [first, second] = [(await row.elementHandle())!, (await since.elementHandle())!];
     const hand = await page.context().newCDPSession(page);
-    const fingers = (type: 'touchStart' | 'touchEnd', ...ids: number[]) =>
+    const fingers = (type: 'touchStart' | 'touchEnd', ...ids: number[]) => () =>
       hand.send('Input.dispatchTouchEvent', { type, touchPoints: ids.map((id) => ({ x: (id ? right : x) + 40, y: y + 12, id })) });
-    await fingers('touchStart', 0, 1);
+    await hears(second, 'touchstart', fingers('touchStart', 0, 1));
     // The words under the second one leave.
     chat.factory.orders = later();
     await expect(since).toHaveCount(0);
-    await fingers('touchEnd', 0);
+    await hears(first, 'touchend', fingers('touchEnd', 0));
     await page.clock.runFor(2_000);
     await expect(pane(page)).toHaveAttribute('data-hand');
-    await fingers('touchEnd', 1);
+    await hears(second, 'touchend', fingers('touchEnd', 1));
     await page.clock.runFor(2_000);
     await expect(pane(page)).not.toHaveAttribute('data-hand');
   });

@@ -130,7 +130,7 @@ export function ToolMenu({
             ref={popup}
             aria-label={hung?.name}
             finalFocus={() => !chosen.current && !elsewhere() && (hung?.on ?? true)}
-            className={cn('picker-list', hung ? 'w-65' : 'rises w-60')}
+            className={cn('picker-list', hung ? 'hung w-65' : 'rises w-60')}
           >
             <Back close={() => root.current?.close()} />
             {!hung && <Grip close={() => root.current?.close()} />}

@@ -4,7 +4,7 @@ import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
 import { act, look, other, title } from './sheet';
-import { heard, large, pocket, small } from './phone';
+import { finger, heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
 
@@ -56,9 +56,10 @@ async function proposal(page: Page) {
   return { rig, list, question: page.getByRole('alertdialog') };
 }
 
-const orders = (page: Page, hold?: string) =>
+const orders = (page: Page, hold?: string, today = false) =>
   open(page, undefined, true, true, {
     now,
+    today,
     prepare: ({ factory }) =>
       void Object.assign(factory, { enabled: true, acts: true, expects: true, orders: [order('export', 'reviewing', now, { title: 'Exporter', ...(hold && { who: 'owner', hold, action: hold }) })] }),
   });
@@ -213,6 +214,26 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Annuler');
       },
       done: () => expect(act(page).getByRole('button', { name: 'Abandonné' })).toBeVisible(),
+    };
+  },
+  async 'the end of a work, asked from the day'(page) {
+    const rig = await orders(page, undefined, true);
+    const [question, end] = [page.getByRole('alertdialog'), page.getByRole('menuitem', { name: 'Abandonner…' })];
+    const row = page.locator('[data-part=day] [data-item]').filter({ hasText: 'Exporter' });
+    await expect(row).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    const { x, y } = (await row.boundingBox())!;
+    const hand = await finger(page);
+    await hand.down({ x: x + 60, y: y + 12 });
+    await expect(end).toBeVisible();
+    await hand.up();
+    await end.tap();
+    await question.getByLabel('Pourquoi').fill('Plus utile');
+    return {
+      ...{ rig, request: 'order' },
+      send: () => question.getByRole('button', { name: 'Abandonner', exact: true }).click(),
+      kept: () => expect(question.getByLabel('Pourquoi')).toHaveValue('Plus utile'),
+      done: () => expect(question).toHaveCount(0),
     };
   },
   async 'the line of a project'(page) {
@@ -455,7 +476,7 @@ test.describe('a phone', () => {
         await send();
         await expect.poll(held.waiting).toBe(true);
         held.release(failure);
-        await expect(page.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
+        await expect(page.getByText(text, { exact: true }).filter({ visible: true })).toBeInViewport({ ratio: 1 });
         await kept();
         expect(held.calls()).toBe(1);
       }

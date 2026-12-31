@@ -394,11 +394,14 @@ export interface Held extends Day {
 export function holding(drawn: Day, now: Day, open = ''): Held {
   const rows = [...drawn.waits, ...drawn.going, ...drawn.halted];
   const works = new Set(worksIn(now));
-  /** What became of each row: the work of the same key, else one of the same PR that has no row. */
+  /**
+   * What became of each row: its order when that one is over or put aside, whatever its agent goes on with, else the work
+   * of the same key, or one of the same PR or of the same order that has no row.
+   */
   const become = new Map<string, Work>();
-  for (const id of ['key', 'pr'] as const)
+  for (const [id, among] of [['order', new Set(now.aside)], ['key', works], ['pr', works], ['order', works]] as const)
     for (const row of rows) {
-      const work = row[id] && !become.has(row.key) && [...works].find((work) => work[id] === row[id]);
+      const work = row[id] && !become.has(row.key) && [...works].find((work) => among.has(work) && work[id] === row[id]);
       if (!work) continue;
       become.set(row.key, work);
       works.delete(work);
@@ -408,8 +411,8 @@ export function holding(drawn: Day, now: Day, open = ''): Held {
       const work = become.get(row.key);
       const here = still.find((one) => one === work);
       if (here) return { ...here, key: row.key, ...('gesture' in row && { gesture: row.gesture }) };
-      const { name, whole, project, pull, pr, at, mark, says, word, leads } = work ?? { ...row, mark: 'resting', says: over };
-      return { ...row, name, whole, project, pull, pr, at, mark, says: row.says && says, word, leads, left: true };
+      const { name, whole, project, pull, pr, order, at, mark, says, word, leads } = work ?? { ...row, mark: 'resting', says: over };
+      return { ...row, name, whole, project, pull, pr, order, at, mark, says: row.says && says, word, leads, left: true };
     });
   return {
     waits: keep(drawn.waits, now.waits, 'N’attend plus'),
@@ -448,6 +451,7 @@ export function aloneOf({ waits, going }: Pick<Day, 'waits' | 'going'>): string 
 
 /** Why nothing of these goes on, and what makes them start again: each cause has its own way out. Under a hand, some have since. */
 export function haltOf(works: readonly Kept<Halted>[]): string {
+  if (!works.length) return '';
   const still = works.filter(({ left }) => !left);
   if (!still.length) return `${capital(worksOf(works.length))} ${works.length > 1 ? 'sont repartis' : 'est reparti'}.`;
   const says = (n: number, who: string, waits: string, it: string) =>

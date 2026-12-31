@@ -376,6 +376,21 @@ test('Enter on the search close button leaves the current space intact', { tag: 
   await expect(here(page)).toHaveAccessibleName('Mes PR');
 });
 
+test('What is written before the search is drawn goes to it, and sends no message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, adjust, true, true);
+  const message = page.getByPlaceholder('Écrire au Chief…');
+  await message.fill('Un début');
+  const sent = rig.chat.turns.length;
+  /** A busy window is long to draw. */
+  await page.evaluate(() => void (window.requestAnimationFrame = () => 0));
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('reviews');
+  await page.keyboard.press('Enter');
+  await expect(here(page)).toHaveAccessibleName('Reviews');
+  await expect(message).toHaveValue('Un début');
+  expect(rig.chat.turns).toHaveLength(sent);
+});
+
 test('Moving back up keeps each result below the sticky search field', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 420 });
   await open(page, adjust, true, true);

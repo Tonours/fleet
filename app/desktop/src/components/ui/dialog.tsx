@@ -68,6 +68,10 @@ export function Dialog({
     measure();
     return () => observer.disconnect();
   }, [popup, hasHeader, hasFooter]);
+  /** The library does it a frame later. In a busy window, what is written until then would go to the field behind. */
+  useLayoutEffect(() => {
+    if (popup) focus?.current?.focus();
+  }, [popup]);
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>

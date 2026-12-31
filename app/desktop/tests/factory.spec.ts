@@ -178,7 +178,7 @@ test('A check that failed without being required is named before the merge, in o
   chat.factory.orders = [{ ...merge, pr: { ...pull, optional: { ...none, whole: false } } }, over];
   await page.clock.runFor(21_000);
   await expect(act(page).getByRole('button', { name: 'Ses contrôles facultatifs n’ont pas tous été lus, dans Contrôles' })).toHaveAttribute('data-tone', 'attention');
-  await expect(list(page).getByText('Des contrôles facultatifs non lus', { exact: true })).toHaveAttribute('data-tone', 'attention');
+  await expect(page.locator('#factory-pane').getByText('Des contrôles facultatifs non lus', { exact: true })).toHaveAttribute('data-tone', 'attention');
   chat.factory.orders = [{ ...merge, pr: { ...pull, optional: none } }, over];
   await page.clock.runFor(21_000);
   await expect(page.locator('#factory-pane').getByText('facultatif')).toHaveCount(0);

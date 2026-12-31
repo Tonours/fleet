@@ -988,17 +988,13 @@ export const Workspace = memo(function Workspace(props: Props) {
     keepPlace();
     leaveTab();
   }
-  /**
-   * The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had: its owner
-   * goes to the `next` work, or else back to the day.
-   */
-  function closeTab(id: string, next?: Work) {
-    if (next) openWork(next);
+  /** The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had. */
+  function closeTab(id: string) {
     inHand.close(id);
-    if (!next && lit === id) {
+    if (lit === id) {
       if (space === 'chief') pages.clear();
       go('day');
-    } else if (!next && id === tab) leaveTab();
+    } else if (id === tab) leaveTab();
     pages.drop(id);
     for (const view of all) positions.current[placeOf(view, id)] = undefined;
   }
@@ -1048,9 +1044,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (d.dialogue) setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList, openOrder, toDay, toMachine });
+  const acts = useRef({ inspectAgent, openList, openOrder, openWork, toDay, toMachine });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList, openOrder, toDay, toMachine };
+    acts.current = { inspectAgent, openList, openOrder, openWork, toDay, toMachine };
   });
   /** An alert of the phone leads to the day of an app that is already open (`MainActivity.kt`). */
   useEffect(() => {
@@ -1926,7 +1922,15 @@ export const Workspace = memo(function Workspace(props: Props) {
             }}
             chose={chose}
             onward={{
-              next: upNext && { name: upNext.name, open: () => closeTab(inHand.on!.id, upNext) },
+              next: upNext && {
+                key: upNext.key,
+                name: upNext.name,
+                open: () => {
+                  /** Open it from the day so that Back cannot return to the tab that just closed. */
+                  flushSync(() => closeTab(inHand.on!.id));
+                  acts.current.openWork(upNext);
+                },
+              },
               drop: () => closeTab(inHand.on!.id),
             }}
             arrived={(page) => {

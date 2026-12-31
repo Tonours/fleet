@@ -261,7 +261,7 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
 /** Where its owner goes from an order that is merged. */
 export interface Onward {
   /** To the next work that waits for them, when one does. The tab of the merged one closes behind them. */
-  next?: { name: string; open: () => void };
+  next?: { key: string; name: string; open: () => void };
   /** Closes its tab. */
   drop: () => void;
 }
@@ -282,7 +282,7 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
   if (waits) return frees;
   if (phase === 'delivered')
     return next && (
-      <Button key="next" variant="outline" data-part="next" title={next.name} className="group" onClick={next.open}>
+      <Button key={`next:${next.key}`} variant="outline" data-part="next" title={next.name} className="group" onClick={next.open}>
         <span className="truncate">{`Suivant\u00a0: ${next.name}`}</span>
         <CornerDownLeft aria-hidden className="hidden size-4 shrink-0 group-focus-visible:block phone:hidden!" />
       </Button>
@@ -299,7 +299,7 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
         Répondre
       </Button>
     ) : undefined;
-  if (act === 'Fusionner') return pr ? <PullButton key="merge" pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
+  if (act === 'Fusionner') return pr ? <PullButton key={recalled ? 'pull' : 'merge'} pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
   return frees ?? (act === 'Débloquer' && pr ? <PullButton key="pull" pr={pr} merge={false} /> : undefined);
 }
 
@@ -388,7 +388,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   const closed = order.closedAt !== null;
   const merged = order.phase === 'delivered';
   const own = useLands(merged);
-  const falls = useFalls(merged ? 'merged' : button?.key);
+  const falls = useFalls(button?.key ?? (merged ? 'merged' : undefined));
   const named = !!(act || button) || closed;
   /** What comes next is not known without a connection. */
   if (offline && !named && !acts.problem) return null;
@@ -464,7 +464,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
       <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
       {brief && acts.says && <div className="sr-only">{acts.says}</div>}
       {merged && (
-        <Button variant="ghost" data-part="drop" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
+        <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
           Fermer l’onglet
         </Button>
       )}

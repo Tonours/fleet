@@ -399,6 +399,53 @@ test('From an order that is merged one goes on to the next work that waits, and 
   await expect(inHand(page, 'Corriger la redirection')).toHaveCount(0);
 });
 
+test('A press meant for one next work cannot open another', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await followed(page);
+  await page.clock.pauseAt(now + 60_000);
+  chat.factory.orders = [merged(), tri];
+  await expect(onward(page)).toBeVisible();
+  await page.clock.runFor(300);
+  const other = contested({ id: 'notes', threadId: 't10', title: 'Garder les notes' });
+  chat.factory.orders = [merged(), other];
+  const next = act(page).getByRole('button', { name: 'Suivant : Garder les notes' });
+  await next.click();
+  await expect(title(page)).toHaveText('Corriger la redirection après la connexion');
+  await next.press('Enter');
+  await expect(title(page)).toHaveText('Garder les notes');
+});
+
+test('Opening an older reading never starts the wait for a merge', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await read(page, ready());
+  const browser = await links(page);
+  chat.factory.slow = 'redirection';
+  chat.factory.orders = [];
+  await act(page).getByRole('link', { name: 'Ouvrir #241 sur GitHub' }).press('Enter');
+  await expect.poll(() => browser.opened).toEqual([pr.url]);
+  await page.clock.runFor(300);
+  chat.factory.slow = undefined;
+  chat.factory.orders = [ready({ movedAt: now + 1 })];
+  await expect(act(page).getByRole('heading')).toHaveText('Prêt à fusionner');
+  await expect(act(page).getByRole('link')).toHaveAccessibleName('Fusionner #241 sur GitHub');
+});
+
+test('A long next title stays inside the margin of a small desk', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const { chat } = await followed(page);
+  const title = 'Garder le tri quand on revient à la liste après avoir lu un ordre';
+  chat.factory.orders = [merged(), { ...tri, title }];
+  const next = act(page).getByRole('button', { name: `Suivant : ${title}` });
+  await expect(next).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => next.evaluate((el) => el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right + 1)).toBe(true);
+  const close = act(page).getByRole('button', { name: 'Fermer l’onglet' });
+  await expect.poll(() => close.evaluate((el) => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return text.getClientRects().length;
+  })).toBe(1);
+});
+
 test('A press that was meant for the merge does nothing of what takes its place, and a key does', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const { chat } = await followed(page);
@@ -1053,6 +1100,17 @@ test('Without a connection a sheet says of when it is, and nothing turns on it',
 test.describe('on a phone', () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
 
+  test('Back from a review opened after a merge leaves the merged order closed', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await read(page, ready(), { adjust: ({ prs }) => void (prs!.groups = []) });
+    chat.factory.orders = [merged()];
+    await act(page).getByRole('button', { name: 'Suivant : Corriger les exemples' }).press('Enter');
+    await expect(here(page)).toContainText('Corriger les exemples');
+    await expect(inHand(page, 'Corriger la redirection')).toHaveCount(0);
+    await goBack(page);
+    await expect(today(page)).toHaveAttribute('aria-current', 'page');
+  });
+
   test('A missing order says what one can do of it, all in view, however the phone is held', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await works(page, [checking(), merged({ id: 'recent' }), merged({ id: 'o7k2m9x4qa', title: 'Ranger les factures' })], {
@@ -1095,6 +1153,7 @@ test.describe('on a phone', () => {
   });
 
   test('Folded, its act still says what is not plain, over its button, and opens on the rest', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
     await pocket(page);
     const { chat } = await read(page, ready());
     const line = (name: RegExp) => agent(page).getByRole('button', { name });
@@ -1106,9 +1165,11 @@ test.describe('on a phone', () => {
     const seen = async (words: string, does: Locator) => {
       const said = agent(page).getByText(words);
       await expect(said).toBeInViewport({ ratio: 1 });
-      const [one, button] = [(await said.boundingBox())!, (await does.boundingBox())!];
-      expect(one.y + one.height, words).toBeLessThanOrEqual(button.y);
-      expect(one.height, 'two lines at most').toBeLessThanOrEqual(40);
+      await expect.poll(async () => {
+        const one = await said.boundingBox();
+        const button = await does.boundingBox();
+        return one && button && one.y + one.height <= button.y && one.height <= 40;
+      }, words).toBe(true);
     };
     const merge = agent(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' });
     await expect(line(/^Prêt à fusionner/)).toHaveText('Prêt à fusionner. 2 remarques à lire, 3 fichiers à lire');
@@ -1128,6 +1189,8 @@ test.describe('on a phone', () => {
     await line(/^Prêt, à regarder/).tap();
 
     show(contested({ caution: 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.' }));
+    await expect(line(/^Une objection/)).toHaveAttribute('aria-expanded', 'true');
+    await page.clock.runFor(300);
     await line(/^Une objection/).tap();
     await expect(line(/^Une objection/)).toHaveAttribute('aria-expanded', 'false');
     const check = agent(page).getByRole('button', { name: 'Faire vérifier' });
@@ -1145,16 +1208,15 @@ test.describe('on a phone', () => {
     await expect(lacked).toBeInViewport({ ratio: 1 });
     await expect(agent(page).getByText('Fleet s’arrête là')).toHaveCount(0);
     /** Where each line of its words starts, past its sign. */
-    const starts = await lacked.evaluate((el) => {
+    await expect.poll(() => lacked.evaluate((el) => {
       const words = document.createRange();
       words.setStartAfter(el.querySelector('svg')!);
       words.setEndAfter(el.lastChild!);
       const lines = new Map<number, number>();
       for (const { top, left } of words.getClientRects()) lines.set(Math.round(top), Math.min(left, lines.get(Math.round(top)) ?? Infinity));
-      return [...lines.values()];
-    });
-    expect(starts).toHaveLength(2);
-    expect(Math.abs(starts[0] - starts[1]), 'its words go on under its words').toBeLessThan(1);
+      const starts = [...lines.values()];
+      return starts.length === 2 && Math.abs(starts[0] - starts[1]) < 1;
+    }), 'its two lines start under one another').toBe(true);
   });
 
   test('A merge closes the ring of its tab over the thumb, and its way on is whole however the phone is held', { tag: '@flow' }, async ({ page }) => {
@@ -1183,8 +1245,10 @@ test.describe('on a phone', () => {
     const merge = act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' });
     await expect(merge).toBeInViewport({ ratio: 1 });
     await expect.poll(() => merge.evaluate((el) => {
-      const text = el.querySelector('span')!;
-      return text.getClientRects().length;
+      const text = document.createRange();
+      text.setStart(el.querySelector('span')!, 0);
+      text.setEndBefore(el.querySelector('[data-part=where]')!);
+      return new Set([...text.getClientRects()].map(({ top }) => Math.round(top))).size;
     })).toBe(1);
     await expect.poll(() => merge.locator('[data-part=where]').evaluate((el) => el.getBoundingClientRect().width), 'it is heard, for want of room').toBeLessThanOrEqual(1);
   });

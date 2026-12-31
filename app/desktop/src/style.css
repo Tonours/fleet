@@ -1748,6 +1748,7 @@
     }
     [data-part=does] {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 0.5rem;
       container: does / inline-size;
       &[data-writes] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }

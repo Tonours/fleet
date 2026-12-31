@@ -256,6 +256,11 @@ function restore(main: HTMLElement, position?: Position) {
 const pageOf = (space: Space) =>
   document.querySelector<HTMLElement>(space === 'factory' ? '#factory-pane .order-one' : `[data-part=workspace] > section:not([hidden])[aria-label="${spaces[space]}"]`);
 
+/** What stands beside a work in its view and shows something else there: the list, the head. The row of the work itself is a part of it. */
+const isBeside = (el: Element) =>
+  !el.matches('[data-item][aria-current=true]') &&
+  !!(el.closest('#factory-pane') ? !el.closest('.order-one') : el.closest('.decision-desk > aside:first-child'));
+
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, offer, tools: slot, entries, stopped, onDraftStateChange } = props;
   const clock = useContext(PollClock);
@@ -432,13 +437,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const loaded = useRef<Loaded[]>([]);
   /** What had the focus last in a page: neither the bar nor a dialog takes it from there. */
   const touched = useRef<HTMLElement>(null);
-  /** The same without the rows of other works: one that is pressed has the focus before the work that shows is left. */
+  /** The same in the work that shows: what one presses or filters beside it is no part of it. */
   const within = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const touch = ({ target }: FocusEvent) => {
       if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane'))) return;
       touched.current = target;
-      if (!target.matches('.desk-row:not([aria-current=true])')) within.current = target;
+      if (!isBeside(target)) within.current = target;
     };
     document.addEventListener('focusin', touch);
     return () => document.removeEventListener('focusin', touch);
@@ -693,9 +698,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
-  function keepPlace(last = touched.current) {
+  function keepPlace() {
     const [from, work] = [shown.current, shownTab.current];
     if (!main.current) return;
+    const last = work ? within.current : touched.current;
     const key = placeOf(from, work);
     const pane = from === 'day' ? daySlot : main.current;
     const own = last && !(host && last.matches('input, textarea')) && (work ? last.getClientRects().length : pane?.contains(last));
@@ -879,14 +885,18 @@ export const Workspace = memo(function Workspace(props: Props) {
   const take = (refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) =>
     inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
   /**
-   * A link that names a step leads there, wherever its owner left the order. Going there first draws what is still being
-   * drawn: the order is told after, so that it comes with its page on screen.
+   * A link that names a step leads there, wherever its owner left the order, and beside it too. Going there first draws
+   * what is still being drawn: the order is told after, so that it comes with its page on screen.
    */
   function openOrder({ id, step, create }: Aim, name = id) {
     const work = id && take({ order: id }, { to: 'order', step }, name!);
     if (step) positions.current[placeOf('factory', work)] = undefined;
+    const there = step && shown.current === 'factory' && shownTab.current === work && pageOf('factory');
     go('factory', false, true, work);
-    setLed({ id, step, create });
+    const lead = () => setLed({ id, step, create });
+    if (!there) return lead();
+    flushSync(lead);
+    toOrder(there);
   }
   /** The step that its owner reads is a part of its place. */
   function readStep(step?: StepPhase) {
@@ -970,7 +980,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** In a view its owner chooses something else than the work in hand that it showed. */
   function chose() {
     if (shownTab.current === undefined) return;
-    keepPlace(within.current);
+    keepPlace();
     leaveTab();
   }
   /** The agent goes on. The page of the one that shows leaves with its tab, and so does the place that it had. */
@@ -980,6 +990,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (space === 'chief') pages.clear();
       go('day');
     } else if (id === tab) leaveTab();
+    pages.drop(id);
     for (const view of all) positions.current[placeOf(view, id)] = undefined;
   }
   /** The owner takes back a decision that was made for them: a draft opens for who can hear it, and nothing leaves. */
@@ -1045,7 +1056,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const order = openOrders?.find((one) => one.id === id) ?? closedOrders.find((one) => one.id === id);
       if (order) {
         const step = line.find(({ phase }) => phase === asked);
-        const name = (order.title ?? order.slug) + (step ? `, ${step.name}` : '');
+        const name = (order.title || order.slug) + (step ? `, ${step.name}` : '');
         return { open: () => acts.current.openOrder({ id, step: step?.phase }), name };
       }
       const item = find(token);
@@ -1057,10 +1068,10 @@ export const Workspace = memo(function Workspace(props: Props) {
     };
   }, [board, props.disabled, props.target, daemonKey, openOrders, closedOrders]);
 
-  /** One that starts takes its place, and moves nobody. */
+  /** One that starts takes its place, and moves nobody. The list can have it first: what its owner did with it since stays. */
   function begin(id: string, name: string) {
     launch(id);
-    take({ order: id }, { to: 'order' }, name);
+    if (!inHand.met(id)) take({ order: id }, { to: 'order' }, name);
   }
   const drafting = orders && d.lines ? { scope: props, orders: factory, offline: !connection, open: (id: string) => openOrder({ id }), started: begin } : null;
 

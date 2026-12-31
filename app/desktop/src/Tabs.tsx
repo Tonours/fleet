@@ -169,7 +169,7 @@ export function Tabs({ day, hands, apart, lit, letters, open, close, leave, crea
     const el = list.current;
     if (!el) return;
     const on = el.querySelector<HTMLElement>('[data-lit]');
-    if (on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+    if (on) el.scrollLeft += on.getBoundingClientRect().left - el.getBoundingClientRect().left - (el.clientWidth - on.offsetWidth) / 2;
     edges(el);
   }, [lit, hands.length]);
   return (

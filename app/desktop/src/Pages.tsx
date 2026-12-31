@@ -460,6 +460,8 @@ export function usePages(
       set((open) => ({ ...open, subject: { key, gone, from, arrival }, last: 'subject', walked: false }));
       arrive({ key, arrival });
     },
+    /** Its tab closes: what stands in the place of its page goes too, even while another view shows. */
+    drop: (id: string) => set((open) => (open.subject?.gone?.id === id ? { ...open, subject: undefined } : open)),
     /** The field of the subject holds the words that it was opened with. */
     referenced: () => set((open) => ({ ...open, subject: open.subject && { ...open.subject, reference: undefined } })),
     /** Its page shows, and the focus stays on its name. The field where the owner writes does not leave. */

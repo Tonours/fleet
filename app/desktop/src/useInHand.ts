@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, open, told, type Calls, type Late, type Tab } from './inHand';
+import { calling, fresh, open, same, told, type Calls, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -67,6 +67,12 @@ export function useInHand(
     turn(id: string, page: Tab['page']) {
       store.set(store.get().map((tab) => (tab.id === id && tab.page !== page ? { ...tab, page } : tab)));
     },
-    close: (id: string) => store.set(store.get().filter((tab) => tab.id !== id)),
+    close(id: string) {
+      const { order } = store.get().find((tab) => tab.id === id) ?? {};
+      if (order) store.closed.add(order);
+      store.set(store.get().filter((tab) => tab.id !== id));
+    },
+    /** Whether its owner has this order in hand, or closed its tab. */
+    met: (order: string) => store.closed.has(order) || !!same(store.get(), { order }),
   };
 }

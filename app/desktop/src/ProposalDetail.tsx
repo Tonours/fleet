@@ -70,14 +70,14 @@ export function ProposalDetail({
   }, [choice, unsaved]);
 
   function key(e: KeyboardEvent<HTMLElement>) {
-    if (busy || e.defaultPrevented || e.repeat || composing(e.nativeEvent) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (busy || e.defaultPrevented || e.repeat || composing(e.nativeEvent) || e.altKey || e.ctrlKey || e.metaKey) return;
     if (!(e.target instanceof HTMLElement) || !e.target.matches('h2, input[type=radio]')) return;
     if ((e.key === '1' || e.key === '2') && (keys || e.target.matches('input'))) {
       const radio = e.currentTarget.querySelectorAll<HTMLInputElement>('input[type=radio]')[Number(e.key) - 1];
       e.preventDefault();
       radio.focus();
       radio.click();
-    } else if (e.key === 'Enter' && e.target.matches(':checked')) {
+    } else if (e.key === 'Enter' && !e.shiftKey && e.target.matches(':checked')) {
       e.preventDefault();
       trigger.current?.click();
     }

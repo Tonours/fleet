@@ -57,8 +57,12 @@ test('An agreement starts without a choice and a digit only prepares the confirm
   const proposal = detail(page);
   await expect(proposal.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(proposal.getByRole('button', { name: 'Choisis une réponse' })).toBeDisabled();
+  // On AZERTY, the number row needs Shift to produce a digit.
+  await proposal.getByRole('heading', { level: 2 }).dispatchEvent('keydown', { key: '2', code: 'Digit2', shiftKey: true });
+  await expect(proposal.getByRole('radio', { name: /Refuser/ })).toBeChecked();
   await page.keyboard.press('1');
   await expect(proposal.getByRole('radio', { name: /Approuver/ })).toBeChecked();
+  await page.keyboard.press('Shift+Enter');
   await expect(ask(page)).toHaveCount(0);
   await page.keyboard.press('Enter');
   await expect(ask(page).getByRole('button', { name: 'Annuler' })).toBeFocused();

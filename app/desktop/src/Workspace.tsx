@@ -34,7 +34,7 @@ import { uncover, useBack } from './back';
 import { dated, healthOf, hostOf, machines, present, questionKey, verificationRecourse, type Failure, type SourceFreshness } from './board';
 import { Missing } from './Absent';
 import { pageIn, same, spaceOf, targetIn, type Late, type Page, type Stand, type Tab as Taken } from './inHand';
-import { type Cursor, type Reading, type Scope, type Space, isReviewed, isSheet, pullKey, spaceAt, spaces, spacesOf } from './desktop';
+import { type Cursor, type HistoryPage, type Reading, type Scope, type Space, isSheet, pullKey, spaceAt, spaces, spacesOf } from './desktop';
 import { composing, type DecidedItem, type MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
@@ -689,11 +689,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const seen = (hour: string): Late => ({ of: dated('de', hour, new Date().toISOString()), at: dated('à', hour, new Date().toISOString()) });
   /** The order that Usine was asked for and could not read. */
   const [unknown, lose] = useState<string>();
+  /** The older attempts that « Reviews » was asked for. */
+  const [attempts, setAttempts] = useState<HistoryPage[]>([]);
   /** The pull requests of « Reviews », and whether the last review of each one came to its end. */
   const followed = useMemo(() => new Map([
-    ...[...d.history.items].reverse().map((run) => [pullKey('personal', run), isReviewed(run)] as const),
+    ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), run.approved || (!!run.verdict && run.verdict !== 'failed')] as const),
     ...d.watch.map((pr) => [pullKey('personal', pr), ['done', 'reviewed'].includes(pr.state)] as const),
-  ]), [d.watch, d.history.items]);
+  ]), [d.watch, d.history, attempts]);
   const inHand = useInHand(props.target, works, {
     today: day,
     tab,
@@ -701,8 +703,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     shows: ({ id, thread = '' }: Taken) => id === tab && (space !== 'chief' || thread === pages.thread),
     launched,
     unknown,
-    /** « Reviews » can have read older ones too. */
-    followed: (pr) => followed.get(pr) ?? loaded.current.find((one) => pullKey('personal', one) === pr)?.reviewed,
+    followed,
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
@@ -1917,7 +1918,6 @@ export const Workspace = memo(function Workspace(props: Props) {
               begin(id, name);
               if (!left) acts.current.openOrder({ id, starts: true }, name);
             }}
-            holds={inHand.holds}
             chose={chose}
             arrived={(page) => {
               if (!move.current && !elsewhere()) toOrder(page);
@@ -2060,6 +2060,8 @@ export const Workspace = memo(function Workspace(props: Props) {
             {...props}
             active={settled === 'reviews'}
             loaded={loaded}
+            pages={attempts}
+            setPages={setAttempts}
             jump={reviewJump}
             readAnother={readAnotherReview}
             chose={chose}

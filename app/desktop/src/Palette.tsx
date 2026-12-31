@@ -46,8 +46,6 @@ export interface Loaded {
   repo: string;
   number: number;
   title?: string;
-  /** Its last review came to its end. */
-  reviewed?: boolean;
 }
 
 interface Entry extends Goal {

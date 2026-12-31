@@ -181,8 +181,8 @@ export function told(
     late?: Late;
     /** The same for what the orders say, which are read apart. */
     stale?: Late;
-    /** Whether the review of a pull request came to its end, when « Reviews » has it: somebody can ask for it still or not. */
-    followed?: (pr: string) => boolean | undefined;
+    /** The pull requests of « Reviews », whether or not somebody asks for one still, and whether its review came to its end. */
+    followed?: ReadonlyMap<string, boolean>;
     /** The orders that its owner launched since the window opened, and the one that its page could not read. */
     launched?: ReadonlySet<string>;
     unknown?: string;
@@ -194,7 +194,7 @@ export function told(
   const work = unread === 'reading' ? undefined : same(worksIn(day), tab);
   if (!work) {
     const met = !tab.order || tab.at !== undefined || tab.order === unknown;
-    const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.(tab.pr!) : undefined;
+    const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.get(tab.pr!) : undefined;
     const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : launched?.has(tab.order!) ? 'starts' : tab.id === shown ? 'reading' : 'lost');
     return { ...lacks[why], at: tab.at, waits: false };
   }

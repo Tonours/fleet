@@ -18,7 +18,6 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { dated, dateLabel, failureOf, failures } from './board';
 import {
-  isReviewed,
   label,
   pullKey,
   type Attempt,
@@ -358,6 +357,8 @@ export function Reviews({
   retry,
   active,
   loaded,
+  pages,
+  setPages,
   jump,
   readAnother,
   chose,
@@ -367,6 +368,9 @@ export function Reviews({
   active: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
+  /** The older attempts that it was asked for: the bar tells of them too. */
+  pages: HistoryPage[];
+  setPages: (pages: HistoryPage[]) => void;
   jump?: { target?: string };
   /** Called when this space shows another review than the last one read. */
   readAnother: () => void;
@@ -376,7 +380,6 @@ export function Reviews({
 }) {
   const desktop = useDesktop();
   const d = board.desktop;
-  const [pages, setPages] = useState<HistoryPage[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
@@ -409,7 +412,6 @@ export function Reviews({
       repo: group.repo,
       number: group.number,
       title: group.requested?.title,
-      reviewed: group.runs[0] && isReviewed(group.runs[0]),
     }));
   }, [items, loaded]);
   const words = plain(query).split(/\s+/).filter(Boolean);

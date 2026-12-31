@@ -54,8 +54,6 @@ interface Props {
   open: (id: string) => void;
   /** The owner launched this one, under this name. They can have left the page that asked for it. */
   started: (id: string, name: string, left: boolean) => void;
-  /** Whether they have this order in hand now, whatever was drawn last. */
-  holds: (id: string) => boolean;
   /** The owner leaves the order that shows for the others. */
   chose: () => void;
   /** The page of an order shows. */
@@ -102,7 +100,7 @@ function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, holds, chose, arrived, creates, loses, missing, talk, alone, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, loses, missing, talk, alone, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -144,7 +142,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const its = page && on ? [...open, ...past.rows].find(({ id }) => id === on) : undefined;
   /** An older one, that a link leads to: its own reading gives its line. */
   const older = page && !its ? on : undefined;
-  const { read, lost, sure } = useOrder(scope, shown ? connection : null, page && on, !older, `${page?.mark ?? its?.movedAt}|${orders.acted}`, holds);
+  const { read, lost, sure } = useOrder(scope, shown ? connection : null, page && on, !older, `${page?.mark ?? its?.movedAt}|${orders.acted}`, held);
   /** It shows as it was read last, and can be over: what its owner could do of it waits until it is read again. */
   const recalled = !!older && !sure;
   /** One that is open and that the list does not have: the list is late. */

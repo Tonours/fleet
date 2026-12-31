@@ -214,7 +214,7 @@ test('the orders can be late alone: only what they tell has their hour', () => {
 
 test('a pull request that its owner has read is not lost once nobody asks it any more', () => {
   const page = { to: 'pull', space: 'reviews' };
-  const says = (own, followed) => told(tab({ id: 'x', page, ...own }), day(), { followed: (pr) => new Map(followed).get(pr) }).word;
+  const says = (own, followed) => told(tab({ id: 'x', page, ...own }), day(), { followed: new Map(followed) }).word;
   assert.equal(says({ pr: 'p' }, [['p', true]]), 'Relue');
   assert.equal(says({ pr: 'p' }, [['p', false]]), 'Suivie', 'its review runs, or failed');
   assert.equal(says({ pr: 'p' }, [['q', true]]), 'Introuvable');

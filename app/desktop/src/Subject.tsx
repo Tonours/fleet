@@ -247,7 +247,7 @@ function Exchange({
   const dialogue = useAgentDialogue({
     scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
-  const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
+  const { entries, known, done, earlier, extended, ready, kept, take, pending, call } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
   // rather than waiting a frame for Subject's ResizeObserver. A letter moves nothing but its field.
   const letters = useRef(dialogue.written);
@@ -356,7 +356,7 @@ function Exchange({
   }, [sent]);
   const focus = () => heading.current?.focus({ preventScroll: true });
   /** What a click brings into the field. While it cannot be clicked, what waits there. */
-  const drafted = stopped ? kept : text;
+  const drafted = stopped === gone && !dialogue.leaves ? kept : dialogue.written;
   return (
     <>
       <div className="text-base">
@@ -445,7 +445,7 @@ function Exchange({
       {hasFoot && (
         <div ref={foot} className="foot">
           {live ? (
-            <AgentField dialogue={dialogue} name={name} field={field} line={line} write={write} />
+            <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} line={line} write={write} />
           ) : (
             <FootLine>
               {finished ? (
@@ -467,7 +467,7 @@ function Exchange({
                   </Stopped>
                 )
               ) : stopped ? (
-                target && <Stopped cause={stopped} kept={!!kept} />
+                target && halts(dialogue, focus, stopped)
               ) : (
                 pending && !call && <Stopped cause="Envoi à vérifier." />
               )}
@@ -481,7 +481,7 @@ function Exchange({
                   words={drafted || 'Écrire à l’agent…'}
                   label={drafted ? 'Écrire à l’agent' : undefined}
                   act={write}
-                  off={!!stopped}
+                  off={stopped === gone}
                   hinted={!respond}
                 />
               )}
@@ -576,7 +576,9 @@ export const Subject = memo(
           : target
             ? undefined
             : 'Discussion indisponible pour ce fil sur cet hôte.';
-    const live = shows && (one || writing) && !!target && !stopped && !finished;
+    /** Through an outage or a pause one goes on writing: only the sending waits. */
+    const writable = !!target && stopped !== gone && !finished;
+    const live = shows && (one || writing) && writable;
 
     const box = useRef<HTMLDivElement>(null);
     const title = useRef<HTMLHeadingElement>(null);
@@ -631,7 +633,7 @@ export const Subject = memo(
         tell(reason === 'rejected' ? 'Cet agent n’a pas de terminal ouvert.' : 'Son terminal n’a pas pu être affiché.');
       }
     };
-    const act = respond ?? (finished ? talk : !stopped && target ? begin : undefined);
+    const act = respond ?? (finished ? talk : writable ? begin : undefined);
 
     return (
       <Page

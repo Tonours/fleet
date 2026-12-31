@@ -139,6 +139,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
     }
 }
 
+mod resume;
 mod turn_line;
 mod usage;
 pub(crate) use usage::study_files;

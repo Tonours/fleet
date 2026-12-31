@@ -1,8 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
+import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, find, open, result, seedMessages } from './rig';
+import { caretAt, find, open, poll, result, seedMessages } from './rig';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -306,6 +307,28 @@ for (const [name, one] of Object.entries(places))
     await expect(said).toBeInViewport();
   });
 
+/** The line to Fleet falls or is back, and the window knows. */
+async function connected(page: Page, { state }: Rig, on: boolean) {
+  state.offline = !on;
+  await poll(page);
+  const lost = page.getByRole('button', { name: /^Source Fleet : .*hors connexion/, includeHidden: true });
+  await expect(lost).toHaveCount(on ? 0 : 1);
+}
+
+/** The list of requests is private: it leaves with the connection, and what was written there waits on the device. */
+for (const [name, one] of Object.entries(places).filter(([name]) => name !== 'why a proposal is refused'))
+  test(`${name} goes on through an outage`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page, one);
+    const field = (await one.reach(page)).getByLabel(Object.keys(one.texts)[0]);
+    await field.fill('Avant, ');
+    for (const on of [false, true]) {
+      await connected(page, rig, on);
+      await page.keyboard.type(on ? 'et après.' : 'pendant ');
+    }
+    await expect(field).toHaveValue('Avant, pendant et après.');
+    await expect(field).toBeFocused();
+  });
+
 /** What the daemon makes of the next messages: it takes them, unless it `answers` something else first. */
 function takes({ chat }: Rig, answers: Promise<string | undefined>) {
   const { handle } = chat;
@@ -355,6 +378,93 @@ for (const name of ['a message to Fleet', 'a message to an agent']) {
     await expect(page.getByText('Classe le dossier.', { exact: true })).toHaveCount(1);
   });
 
+  for (const arrived of [true, false])
+    test(`what is typed while the answer to ${name} is lost goes on, when it ${arrived ? 'arrived' : 'did not'}`, { tag: '@flow' }, async ({ page }) => {
+      const { chat } = await start(page, one);
+      const { handle } = chat;
+      let fall!: () => void;
+      const falls = new Promise<void>((done) => (fall = done));
+      let down = false;
+      chat.handle = (q) => {
+        if (!q.message && !q['agent-message']?.message) return down ? 'timeout' : handle(q);
+        if (arrived) handle(q);
+        return falls.then(() => ((down = true), 'timeout')) as never;
+      };
+      const field = await writes(page);
+      await field.fill('Classe le dossier.');
+      await field.press('Enter');
+      await expect(field).toHaveValue('');
+      await page.keyboard.type('Puis préviens-');
+      fall();
+      await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+      await page.keyboard.type('moi.');
+      await page.keyboard.press('Enter');
+      await expect(field, 'no letter is lost, and it waits').toHaveValue('Puis préviens-moi.');
+      await expect(page.getByText('Classe le dossier.', { exact: true }), 'the message stays where it was sent').toHaveCount(1);
+      chat.handle = handle;
+      await page.getByRole('button', { name: /^Vérifier (l’envoi|le reçu)$/ }).click();
+      if (!arrived) await page.getByRole('button', { name: /^(Reprendre le brouillon|Réessayer le même envoi)$/ }).click();
+      await expect(page.getByText(/^Envoi à vérifier|^Aucun reçu/)).toHaveCount(0);
+      await expect(field, 'the next letter is for it').toBeFocused();
+      await page.keyboard.type(' Merci.');
+      const back = !arrived && name === 'a message to Fleet' ? 'Classe le dossier.\n\n' : '';
+      await expect(field).toHaveValue(back + 'Puis préviens-moi. Merci.');
+    });
+
+  test(`what is typed when the connection falls with ${name} goes on`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page, one);
+    const { handle } = rig.chat;
+    let fall!: () => void;
+    const falls = new Promise<void>((done) => (fall = done));
+    rig.chat.handle = (q) => (q.message || q['agent-message']?.message ? falls.then(() => handle(q) && 'timeout') : handle(q)) as never;
+    const field = await writes(page);
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await page.keyboard.type('Puis préviens-');
+    fall();
+    await connected(page, rig, false);
+    await page.keyboard.type('moi.');
+    await page.keyboard.press('Enter');
+    await expect(field).toHaveValue('Puis préviens-moi.');
+    await connected(page, rig, true);
+    await expect(page.getByText('À vérifier', { exact: true }).filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByText('Classe le dossier.', { exact: true })).toHaveCount(1);
+    await page.keyboard.type(' Merci.');
+    await expect(field).toHaveValue('Puis préviens-moi. Merci.');
+  });
+
+  test(`what is typed while ${name} is to verify says that this device keeps nothing more`, { tag: '@flow' }, async ({ page }) => {
+    takes(await start(page, one), Promise.resolve('timeout'));
+    const field = await writes(page);
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await field.pressSequentially('Puis');
+    await expect(page.getByText(/Le brouillon ne sera pas conservé|Brouillon en mémoire uniquement/)).toBeVisible();
+  });
+
+  test(`what is typed while ${name} leaves joins what another window wrote there since, once it is refused`, { tag: '@flow' }, async ({ page }) => {
+    let answer!: (reason?: string) => void;
+    takes(await start(page, one), new Promise((done) => (answer = done)));
+    const field = await writes(page);
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await page.keyboard.type('Puis préviens-moi.');
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage))
+        if (localStorage.getItem(key) === 'Classe le dossier.') localStorage.setItem(key, 'Range le dossier.');
+    });
+    answer('rejected');
+    await expect(field).toHaveValue('Range le dossier.\n\nPuis préviens-moi.');
+  });
+
   test(`what is typed while ${name} leaves is counted, and stays on a device that is full`, { tag: '@flow' }, async ({ page }) => {
     let answer!: (reason?: string) => void;
     takes(await start(page, one), new Promise((done) => (answer = done)));
@@ -389,6 +499,52 @@ for (const name of ['a message to Fleet', 'a message to an agent']) {
   });
 }
 
+for (const found of ['by the check', 'later'])
+  test(`The receipt of a message to Fleet that is found ${found} ${found === 'later' ? 'takes no focus' : 'gives the field the next letter'}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await open(page, undefined, true, true);
+    const { handle } = rig.chat;
+    let answer!: () => void;
+    const answers = new Promise<void>((done) => (answer = done));
+    rig.chat.handle = (q) =>
+      (q.message
+        ? handle(q) && 'timeout'
+        : q.operation
+          ? answers.then(() => (found === 'later' ? 'timeout' : handle(q)))
+          : handle(q)) as never;
+    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    const check = page.getByRole('button', { name: /^Vérifi/ });
+    await check.click();
+    await check.evaluate((button) => button.blur());
+    answer();
+    if (found === 'later') {
+      await expect(check).not.toHaveAttribute('data-waiting');
+      rig.chat.handle = handle;
+      await poll(page);
+    }
+    await expect(page.getByText(/^Envoi à vérifier/)).toHaveCount(0);
+    await expect(found === 'later' ? page.locator('body') : field).toBeFocused();
+  });
+
+test('A message to Fleet whose receipt another window found is not given back to send', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, undefined, true, true);
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => (q.message ? handle(q) && 'timeout' : q.operation ? 'timeout' : handle(q));
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('Classe le dossier.');
+  await field.press('Enter');
+  await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+  await page.keyboard.type('Puis préviens-moi.');
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) if (/:global:(pending|draft|about:draft)$/.test(key)) localStorage.removeItem(key);
+  });
+  await poll(page);
+  await expect(page.getByText(/^Envoi à vérifier/)).toHaveCount(0);
+  await expect(field).toHaveValue('Puis préviens-moi.');
+  await expect(page.getByText('Classe le dossier.', { exact: true })).toHaveCount(1);
+});
+
 for (const [how, what] of [
   ['refused', { refusal: 'order suspend refused: order export is closed' }],
   ['left without an answer', { failure: 'timeout' }],
@@ -407,6 +563,27 @@ for (const [how, what] of [
     await usine(page).getByRole('button', { name: 'Reprendre' }).click();
     await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
+  });
+
+for (const on of ['a computer', 'a phone'])
+  test(`${on} ${on === 'a phone' ? 'helps with prose' : 'changes no word'}, and leaves names and paths alone`, { tag: '@flow' }, async ({ page }) => {
+    if (on === 'a phone') await pocket(page);
+    await factory(page);
+    /** What the keyboard is told, null where it does as it likes. */
+    const told = (field: Locator) =>
+      field.evaluate((el: HTMLElement) => [el.spellcheck, ...['autocorrect', 'autocapitalize', 'autocomplete'].map((name) => el.getAttribute(name))]);
+    const prose = on === 'a phone' ? [true, null, null, null] : [false, 'off', null, null];
+    const verbatim = [false, 'off', 'none', 'off'];
+    expect(await told(page.getByLabel('Message à Fleet'))).toEqual(prose);
+    const form = await newOrder(page);
+    expect(await told(form.getByLabel('Demande'))).toEqual(prose);
+    expect(await told(form.getByLabel('Nom'))).toEqual(verbatim);
+    const line = await places['the line of a project'].reach(page);
+    expect(await told(line.getByLabel('Consignes pour l’agent'))).toEqual(prose);
+    expect(await told(line.getByLabel('Nom de l’étape 1'))).toEqual(verbatim);
+    expect(await told(line.getByLabel('Fichiers et dossiers réservés'))).toEqual(verbatim);
+    await page.keyboard.press('Control+k');
+    expect(await told(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox'))).toEqual(verbatim);
   });
 
 for (const name of ['a message to Fleet', 'a message to an agent'])

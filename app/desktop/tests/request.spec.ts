@@ -280,6 +280,29 @@ test('T3 · without proofs, handling a feedback is no main action', { tag: '@flo
   expect(await filled(page)).toEqual([]);
 });
 
+test('The message for a review goes on while Fleet reads, and nothing is prepared with the words from before', { tag: '@flow' }, async ({ page }) => {
+  const { dialog, holdRequest } = await result(page);
+  const panel = dialog.getByRole('region', { name: 'Première demande de review' });
+  const message = panel.getByLabel('Message de review');
+  await dialog.getByText('Demander une review').click();
+  await panel.getByLabel('Destinataire Slack').selectOption('dm:lea');
+  await message.fill('Peux-tu relire');
+  for (const [act, refused] of [['Actualiser la demande'], ['Relire la demande'], ['Relire la demande', true]] as const) {
+    const held = holdRequest('review');
+    await panel.getByText(act).click();
+    await expect.poll(held.waiting).toBe(true);
+    await message.focus();
+    await page.keyboard.type(' vite');
+    if (refused) held.release({ version: 1, state: 'invalid' });
+    else held.pass();
+    await expect(panel.getByText('Vérification en cours…')).toHaveCount(0);
+    await expect(message).toBeFocused();
+  }
+  await expect(message).toHaveValue('Peux-tu relire vite vite vite');
+  await expect(panel.getByText('Confirmer l’envoi dans Slack')).toHaveCount(0);
+  await expect(panel.getByText('Utilise une seule ligne'), 'nor refused').toHaveCount(0);
+});
+
 test('T3 · a form frozen by an outage has no main action', { tag: '@flow' }, async ({ page }) => {
   const { dialog, peer } = await result(page);
   const outage = async (detail: string) => {

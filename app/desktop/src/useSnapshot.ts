@@ -253,7 +253,11 @@ export function useSnapshot() {
     error,
     denyPrivate: useCallback(() => actions.denyPrivate(), [actions]),
     target,
-    setTarget,
+    /** Another source starts with nothing of the last one. */
+    setTarget: useCallback((to: Target) => {
+      if (to !== target) setReading(empty);
+      setTarget(to);
+    }, [target]),
     loading,
     /** Read before the phone slept: the next reading is late. */
     old,

@@ -3,6 +3,7 @@ import { ReferenceScope } from './WebLink';
 import { PollClock, usePoll } from './pollClock';
 import type { Reading } from './desktop';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { Notice } from '#components/notice';
 import { SourceMenu } from '#components/source-menu';
 import { StatusLabel } from '#components/status-label';
@@ -13,8 +14,8 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
-import { follow } from './follow';
-import { useMedia } from './media';
+import { useKeyboard } from './keyboard';
+import { phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
 import { host } from './phone';
 import { Split } from './Split';
@@ -148,7 +149,6 @@ const names: Record<Target, string> = {
   'macbook-work': 'macbook-work',
 };
 
-const followBar = follow('--bar');
 
 function DiagnosticsDialog({
   board,
@@ -335,7 +335,7 @@ export default function App({ forgotten }: {
       : lateLine(board);
   const [every, ...others] = offered;
   const state = freshness?.label ?? (error ? inSentence(failures[error]) : 'connexion en cours');
-  const tools = useMemo<Tool[]>(
+  const own = useMemo<Tool[]>(
     () => [
       { label: 'Actualiser', open: refresh, detail: freshness?.detail, now: true },
       { label: 'Diagnostic', open: () => setDiagnosticsOpen(true), disabled: !freshness },
@@ -368,37 +368,48 @@ export default function App({ forgotten }: {
   // The search finds what the menu holds, the other sources too.
   const entries = useMemo<Tool[]>(
     () => [
-      ...tools,
+      ...own,
       ...last,
       ...(Object.keys(names) as Target[])
         .filter((id) => id !== target)
         .map((id) => ({ label: names[id], detail: 'Source Fleet', open: () => choose(id) })),
     ],
-    [tools, last, target, choose],
+    [own, last, target, choose],
   );
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
   const factory = !!board?.desktop && space === spaces.factory;
   const today = !!board?.desktop && space === spaces.day;
   const beside = useMedia('(min-width: 75rem)');
+  const thumb = useMedia(phone);
+  const typing = useKeyboard();
+  /** Under a finger the bar holds the works alone: the tools stand in the head of the day. */
+  const [head, tools] = useState<HTMLElement | null>(null);
+  const source = (
+    <SourceMenu
+      names={names}
+      target={target}
+      choose={choose}
+      state={state}
+      late={!!error || freshness?.tone === 'warning'}
+      elsewhere={target !== 'local'}
+      first={every}
+      tools={[...own, ...others, ...last]}
+    />
+  );
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
   // The day says it itself, over its title.
   const over = board?.desktop && space && !columns && !today && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
-      <header ref={followBar} className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
-        <div id="bar" className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:justify-start phone:gap-0 phone:pl-[calc(var(--inset)-0.5rem)]">
+      <header
+        data-typing={typing || undefined}
+        className="relative flex min-h-14 shrink-0 border-b border-border bg-surface-subtle phone:has-[nav]:order-last phone:has-[nav]:min-h-0 phone:has-[nav]:border-t phone:has-[nav]:border-b-0 data-typing:not-focus-within:sr-only"
+      >
+        <div id="bar" className="flex min-w-0 flex-1 items-center gap-1 pr-3.5 phone:has-[nav]:pr-[env(safe-area-inset-right)] phone:has-[nav]:pl-[env(safe-area-inset-left)]">
           <div id="spaces" className="contents" />
-          {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground phone:ml-2">Fleet</p>}
-          <SourceMenu
-            names={names}
-            target={target}
-            choose={choose}
-            state={state}
-            late={!!error || freshness?.tone === 'warning'}
-            first={every}
-            tools={[...tools, ...others, ...last]}
-          />
+          {!board?.desktop && <p className="m-0 mr-auto ml-(--inset) font-medium text-foreground">Fleet</p>}
+          {!(thumb && board?.desktop) && source}
         </div>
         {/* The room of the scroll bars under it. The bar itself cuts nothing: a hint hangs from it. */}
         <span aria-hidden className="scroller invisible" />
@@ -406,6 +417,7 @@ export default function App({ forgotten }: {
           {refreshed}
         </span>
       </header>
+      {thumb && head && createPortal(source, head)}
       <div role="status" data-part="late">
         {late && <Notice>{late}</Notice>}
         {unforgotten && <Notice>Ce téléphone n’a pas pu oublier {host}. Réessaie.</Notice>}
@@ -466,6 +478,7 @@ export default function App({ forgotten }: {
                   main={feed}
                   announce={announce}
                   offer={offer}
+                  tools={tools}
                   entries={entries}
                   onDraftStateChange={reportDraft}
                   context={context}

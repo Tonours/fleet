@@ -26,6 +26,7 @@ import {
   shapes,
   tinted,
   unmarked,
+  visit,
 } from './rig';
 import { bars, pocket } from './phone';
 
@@ -39,8 +40,6 @@ const words = (page: Page) => request(page).getByRole('heading', { level: 2 });
 const option = (page: Page) => card(page).locator('[data-part=option]');
 const name = (page: Page, who: string) => request(page).getByRole('button', { name: who, exact: true });
 const line = (page: Page) => page.locator('[data-part=composer] [data-part=line]');
-const tab = (page: Page, space: string) =>
-  page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: space, exact: true });
 const told = (page: Page) => page.locator('[data-part=answered]');
 const top = async (el: Locator) => (await el.boundingBox())!.y;
 /** Puts the reader at a part of the conversation, from 0 to 1. */
@@ -136,7 +135,7 @@ test('A deadline is told in the sentence, and says once it has passed', { tag: '
   rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
   await page.reload();
   await expect(from).toHaveText(/^Interface te demande, échéance dépassée depuis .*\d\d:\d\d\s:$/);
-  expect(await attention(page), 'the words are not orange, the dot of what waits is, the one beside, and the one of the day').toEqual(['pastille', 'pastille', 'pastille']);
+  expect(await attention(page), 'the words are not orange, the dot of what waits is, and the one beside').toEqual(['pastille', 'pastille']);
 });
 
 test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
@@ -1457,9 +1456,9 @@ test('On one page Fleet shows what waits after 30 minutes away on another space,
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   await scroll(page, 0);
   for (const [time, back] of [['29:00', false], ['30:00', true]] as const) {
-    await tab(page, 'Mes PR').click();
+    await visit(page, 'Mes PR');
     await away(page, time);
-    await tab(page, 'Fleet').click();
+    await visit(page, 'Fleet');
     await expect(main(page)).toBeVisible();
     await page.clock.runFor(500);
     if (back) {
@@ -1468,8 +1467,8 @@ test('On one page Fleet shows what waits after 30 minutes away on another space,
     } else await expect(headline(page)).not.toBeInViewport();
   }
   await scroll(page, 0);
-  await tab(page, 'Mes PR').click();
-  await tab(page, 'Fleet').click();
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
   await page.clock.runFor(500);
   await expect(headline(page), 'once').not.toBeInViewport();
 });
@@ -1484,14 +1483,14 @@ test('On one page an answer given before the visit goes above what waits, from a
   await card(page).getByRole('button', { name: 'Envoyer la réponse' }).click();
   await expect(told(page)).toContainText('Griser le bouton Exporter');
   await expect.poll(under, 'it was just given').toBe(true);
-  await tab(page, 'Mes PR').click();
+  await visit(page, 'Mes PR');
   await away(page, '30:00');
-  await tab(page, 'Fleet').click();
+  await visit(page, 'Fleet');
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
   await expect.poll(under, 'it is of the visit before').toBe(false);
 });
 
-for (const space of ['Fleet', 'Mes PR'])
+for (const space of ['Fleet', 'Mes PR'] as const)
   test(`A check that was chosen keeps its place under a decision that comes, until the owner is back on ${space} after 30 minutes`, { tag: '@flow' }, async ({ page }) => {
     const now = Date.parse('2026-12-15T10:00:00Z');
     await page.clock.install({ time: now });
@@ -1516,9 +1515,9 @@ for (const space of ['Fleet', 'Mes PR'])
     await away(page, '29:00');
     await stays();
     const elsewhere = space !== 'Fleet';
-    if (elsewhere) await tab(page, space).click();
+    if (elsewhere) await visit(page, space);
     await away(page, '30:00');
-    if (elsewhere) await tab(page, 'Fleet').click();
+    if (elsewhere) await visit(page, 'Fleet');
     else await expect(headline(page)).toBeFocused();
     await expect(request(page)).toHaveAccessibleName('À décider');
     await expect(request(page)).toContainText('Ensuite : Slack.');
@@ -2093,7 +2092,7 @@ for (const [where, width, height, text, ratio] of [
   });
 
 test.describe('over the keyboard of a phone held sideways', () => {
-  test.use({ viewport: { width: 780, height: 160 }, isMobile: true, hasTouch: true });
+  test.use({ viewport: { width: 780, height: 360 }, isMobile: true, hasTouch: true });
 
   const whole =
     'On livre ce soir, avant que toute l’équipe ait relu les écrans des tarifs et des exports ? Ou on reporte à lundi, le temps de relire, de mesurer la charge et de prévenir ceux qui attendent la suite ?';
@@ -2105,7 +2104,6 @@ test.describe('over the keyboard of a phone held sideways', () => {
   ] as const)
     for (const behind of [false, true])
       test(`AC-2 · an answer leaves once ${what} shows whole over the button${behind ? ' that hid it' : ''}`, { tag: '@flow' }, async ({ page }) => {
-        await page.setViewportSize({ width: 780, height });
         await pocket(page);
         await bars(page, { top: 32, bottom: 0 });
         const rig = await open(page, undefined, true, true, {
@@ -2116,6 +2114,8 @@ test.describe('over the keyboard of a phone held sideways', () => {
         });
         const asked = text === reason ? words(page) : request(page).locator('[data-part=request-text]');
         await card(page).locator('[data-option-other]').tap();
+        /** The keyboard comes with the field. */
+        await page.setViewportSize({ width: 780, height });
         await page.keyboard.insertText('Ni l’un ni l’autre');
         const send = card(page).getByRole('button', { name: /^Envoyer/ });
         /** However often it leaves, it comes back first. */

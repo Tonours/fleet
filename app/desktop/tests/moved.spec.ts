@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, cause, day, guests, list, name, news, night, now, put, rule, rush, search, subjects, type Subject } from './beside';
-import { faint, filled, headline, inSight, poll, recall, request, seedMessages, shapes, tinted, tool, unmarked } from './rig';
+import { faint, filled, headline, here, inSight, poll, recall, request, seedMessages, shapes, tinted, tool, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -55,7 +55,7 @@ const acts = {
     await expect(page.locator('[data-part=message]').last()).not.toContainText('Envoi…');
   },
   async 'An agent opened'(page: Page) {
-    await page.getByRole('button', { name: /^Factures en double/ }).click();
+    await page.locator('[data-part=split]').getByRole('button', { name: /^Factures en double/ }).click();
     await expect(name(page)).toContainText('Maud');
   },
   async 'A direct message'(page: Page) {
@@ -249,7 +249,7 @@ test('A name opens its subject, one that has finished too, and a number opens ex
   await page.keyboard.press('Escape');
   await expect(door('deux questions')).toBeFocused();
   await door('Une PR').click();
-  await expect(page.getByRole('button', { name: 'Mes PR' })).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Mes PR/);
 });
 
 test('Above ten subjects a kind is one line, which opens all of it', { tag: '@flow' }, async ({ page }) => {

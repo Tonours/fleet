@@ -161,7 +161,7 @@ function list(
   });
 
   return [
-    ['Espaces', spacesOf(board.desktop).map((space) => ({ id: space, space, name: spaces[space] }))],
+    ['Vues', spacesOf(board.desktop).map((space) => ({ id: space, space, name: spaces[space] }))],
     [
       'Décisions',
       view.questions
@@ -220,7 +220,7 @@ const plain = (text: string) =>
     .toLowerCase();
 
 /** A long list says nothing before a first word: pull requests, agents and the menu wait for it. */
-const brief = new Set(['Espaces', 'Décisions', 'À vérifier']);
+const brief = new Set(['Vues', 'Décisions', 'À vérifier']);
 
 /**
  * Choose a place or a tool of the menu, nothing else: no conversation, no draft. The list is

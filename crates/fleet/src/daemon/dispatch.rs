@@ -85,8 +85,10 @@ struct Wanted {
     fields: Params,
     project: String,
     slug: String,
-    /// `owner/name`.
+    /// `owner/name`, and its checkout here.
     repo: String,
+    checkout: String,
+    branch: Option<String>,
 }
 
 struct Sent<'a> {
@@ -155,19 +157,32 @@ impl Dispatcher {
         {
             return Ok(None);
         }
-        let asked = fields.get("repo").and_then(Value::as_str);
-        let Some(checkout) = asked.or(spec.repos.first().map(String::as_str)) else {
+        let named = |key: &str| fields.get(key).and_then(Value::as_str).map(str::to_string);
+        let Some(checkout) = named("repo").or(spec.repos.first().cloned()) else {
             return Ok(None);
         };
-        let Some(repo) = github_origin(&deps.git, checkout).await else {
+        let Some(repo) = github_origin(&deps.git, &checkout).await else {
             return Ok(None);
         };
-        Ok(Some(Wanted {
+        let wanted = Wanted {
+            branch: named("branch"),
             fields,
             project,
             slug,
             repo,
-        }))
+            checkout,
+        };
+        Ok(self.branch_leaves(&wanted).await?.then_some(wanted))
+    }
+
+    /// Whether the branch the start names, if any, is new to this machine. One
+    /// that exists here, or whose work another machine pushed, goes on here.
+    async fn branch_leaves(&self, wanted: &Wanted) -> CallResult<bool> {
+        let Some(branch) = &wanted.branch else {
+            return Ok(true);
+        };
+        let (threads, repo) = (&self.deps.threads, Some(wanted.repo.as_str()));
+        threads.new_branch(&wanted.checkout, repo, branch).await
     }
 
     /// Picks the machine and records the dispatch, or `None` to start here.
@@ -208,7 +223,10 @@ impl Dispatcher {
                 return Ok(None);
             }
         };
-        // Read again: the readings took a while.
+        // Read again: the readings took a while. Nothing waits from here to the record.
+        if !self.branch_leaves(wanted).await? {
+            return Ok(None);
+        }
         let plain = deps.projects.get(&wanted.project).is_some_and(|spec| {
             deps.threads
                 .plain_start(&spec, &wanted.fields, &wanted.slug)
@@ -245,6 +263,8 @@ impl Dispatcher {
             ssh: machine.ssh.clone(),
             machine: name,
             fleet,
+            repo: wanted.repo.clone(),
+            branch: wanted.branch.clone(),
         };
         if let Err(error) = deps.storage.record_dispatch(&dispatch) {
             self.log(&format!("not sent: {}", error.message()));
@@ -292,9 +312,10 @@ impl Dispatcher {
                 Some("paused") => ThreadState::Starting,
                 _ => ThreadState::Working,
             };
-            self.deps
-                .storage
-                .dispatch_started(&sent.id, thread, state, None)?;
+            let storage = &self.deps.storage;
+            if storage.dispatch_started(&sent.id, thread, state, None)? {
+                self.follow_branch(&sent.id, &answer["started"])?;
+            }
             return Ok(answer["started"].clone());
         }
         let receipt = &answer["receipt"];
@@ -429,7 +450,19 @@ impl Dispatcher {
             None => ThreadState::Resolved,
         };
         let storage = &self.deps.storage;
-        Ok(storage.dispatch_started(id, thread, state, receipt["error"].as_str())?)
+        let same = storage.dispatch_started(id, thread, state, receipt["error"].as_str())?;
+        if same {
+            self.follow_branch(id, receipt)?;
+        }
+        Ok(same)
+    }
+
+    /// Holds here the branch that the thread has there, named by its start or not.
+    fn follow_branch(&self, id: &str, said: &Value) -> CallResult<()> {
+        if let Some(branch) = said["branch"].as_str() {
+            self.deps.storage.follow_dispatch_branch(id, branch)?;
+        }
+        Ok(())
     }
 
     async fn reading(&self, machine: &Declared, project: &str) -> Option<(String, Reading)> {

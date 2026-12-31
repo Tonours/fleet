@@ -6,16 +6,19 @@ import { Page, type Arrival } from '#components/page';
 import type { Beside } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { Absent, type Gone } from './Absent';
 import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
 import { agentDraft, targetOf } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
-import type { Reading, Scope, Space } from './desktop';
+import type { Reading, Scope } from './desktop';
 import type { Decided, DecidedItem } from './dialogue';
-import { kept } from './kept';
+import type { Stand } from './inHand';
+import { inHand, kept } from './kept';
 import { useMedia } from './media';
 import { holdFocus, modalOpen } from './modal';
+import { host } from './phone';
 import { Subject } from './Subject';
 import { SubjectList, tones } from './SubjectList';
 import { everySubject, named, only, order, type Counted, type Row } from './subjects';
@@ -46,8 +49,8 @@ interface Drawn {
 
 interface Opened {
   key: string;
-  /** The space it was opened from. Closing it goes back there, unless the owner has moved since. */
-  from?: Space;
+  /** Where it was opened from. Closing it goes back there, unless the owner has moved since. */
+  from?: Stand;
   arrival?: Arrival;
 }
 interface OpenSubject extends Opened {
@@ -57,6 +60,8 @@ interface OpenSubject extends Opened {
   reference?: ChatReference;
   /** Gives the focus back to its name, which kept it while a key passed over it. */
   back?: () => void;
+  /** The work of a tab whose agent has left: its page says so. */
+  gone?: Gone;
 }
 interface OpenList extends Opened {
   list: List;
@@ -73,7 +78,7 @@ interface Open {
   walked?: boolean;
 }
 
-/** How many subjects keep their page once they are closed. */
+/** How many subjects keep their page once they are closed, those of the works in hand apart. */
 const most = 10;
 /** The page of the subject at rest, whatever its key. */
 const atRest = 'rest';
@@ -171,6 +176,7 @@ export function usePages(
   const [pages, draw] = useState<readonly Drawn[]>([]);
   /** The pages that showed, the last one at the end. */
   const [used, use] = useState<readonly string[]>([]);
+  const inHands = inHand(target).use();
   const [arrived, arrive] = useState<{ key: string; arrival: Arrival }>();
 
   const requestExact = request?.thread ? find(request.thread, request.asker) : undefined;
@@ -285,7 +291,11 @@ export function usePages(
   });
   if (rest && !wanted.some(({ key }) => key === rest)) wanted.push({ key: rest, ref: resting, shown: now?.shown });
   const recent = [...used.filter((key) => key !== shows), ...(shows ? [shows] : [])].filter((key) => wanted.some((page) => page.key === key));
-  const old = recent.filter((key) => key !== subject?.key && key !== rest).slice(0, -most);
+  const isKept = (key: string) => {
+    const thread = wanted.find((page) => page.key === key)?.ref?.memberId;
+    return inHands.some((tab) => tab.thread === thread);
+  };
+  const old = recent.filter((key) => key !== subject?.key && key !== rest && !isKept(key)).slice(0, -most);
   const left = wanted.filter(({ key }) => !old.includes(key));
   if (left.length !== pages.length || left.some((page, i) => page !== pages[i])) draw(left);
   if (recent.join() !== used.join()) use(recent);
@@ -334,13 +344,13 @@ export function usePages(
     arrive({ key: atRest, arrival: {} });
   }
   const pageOf = (ref: AgentExactRef) => left.find((page) => !page.invalid && same(ref, page.ref));
-  function put(ref: AgentExactRef, { walked, ...how }: Omit<OpenSubject, 'key'> & Pick<Open, 'walked'>, invalid = false) {
+  function put(ref: AgentExactRef, { walked, last = 'subject', ...how }: Omit<OpenSubject, 'key'> & Partial<Pick<Open, 'walked' | 'last'>>, invalid = false) {
     const page = invalid ? undefined : pageOf(ref);
     const key = page?.key ?? (invalid ? `left:${++count}` : JSON.stringify([ref.missionId, ref.memberId, ref.generation]));
     const now = { key, ref, invalid, shown: mine(ref) ? request!.id : null };
     draw(page ? left.map((one) => (one === page ? now : one)) : [...left, now]);
     if (page?.key === rest && now.shown) take();
-    set((open) => ({ ...open, subject: { ...how, key }, last: 'subject', walked }));
+    set((open) => ({ ...open, subject: { ...how, key }, last, walked }));
     if (how.arrival) arrive({ key, arrival: how.arrival });
   }
   /** Nothing has to be opened to show it. */
@@ -353,18 +363,25 @@ export function usePages(
 
   /**
    * The page of this exact agent, and the focus on its title. Opening is reading: a field that is alive stays so.
-   * With a `reference` it opens to write: the focus goes to its field, over the words that are proposed.
+   * With a `reference` it opens to write: the focus goes to its field, over the words that are proposed. `to` had the
+   * focus there when the owner left. A field at rest is another element: the one that comes alive takes its place, but
+   * on a phone, where it would bring the keyboard over what they read.
    */
-  function reveal(ref: AgentExactRef, invalid = false, from?: Space, reference?: ChatReference) {
+  function reveal(ref: AgentExactRef, invalid = false, from?: Stand, reference?: ChatReference, to?: HTMLElement) {
     act();
     const origin = from ?? subject?.from;
-    const writing = !!reference || (!!subject?.writing && same(ref, read?.ref));
+    const writes = !!reference || (!host && !!to?.matches('textarea') && !to.isConnected);
+    const writing = writes || (!!subject?.writing && same(ref, read?.ref));
     if (!writing && !invalid && !origin && showsBy(ref)) {
       if (mine(ref)) take();
       return settle();
     }
-    put(ref, { from: origin, writing, reference, arrival: { back: opener(), writes: !!reference } }, invalid);
+    put(ref, { from: origin, writing, reference, arrival: { back: opener(), to, writes } }, invalid);
   }
+  const { gone } = subject ?? {};
+  const returned = gone && find(gone.thread);
+  /** The list that its owner opened over it since stays over it. */
+  if (returned) put(returned, { from: subject?.from, last });
 
   return {
     columns,
@@ -412,29 +429,39 @@ export function usePages(
     reading: !now,
     /** The subject beside the conversation, or in its place. */
     subject: shown?.ref ? exactSubjectKey(shown.ref) : null,
+    thread: shown?.ref?.memberId ?? (over === 'subject' ? gone?.thread : undefined),
+    /** The page of a work whose agent has left. */
+    absent: over === 'subject' && gone ? { ...gone, arrival: arrived?.key === subject?.key ? arrived?.arrival : undefined } : undefined,
     mission: shown?.ref?.missionId,
     /** The second column holds nothing. */
-    empty: columns && !away && !shown && over !== 'list',
+    empty: columns && !away && !shown && !over,
     /** The owner hid the second column, and opened nothing there since. */
     gone: away && !over,
     /** The page that shows beside the conversation, or in its place. */
-    page: over === 'list' ? list?.key : shown?.key,
-    /** Escape has something to close. */
+    page: over === 'list' ? list?.key : shows,
+    /** Escape has something to close: this one first. */
     opened: !!top,
+    top,
     /** How many pages it closes one after the other. */
     count: [open.subject, open.list].filter(Boolean).length,
-    /** Closing one of them leads back to the space that it was opened from. */
+    /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
     /** The owner left words for the agent that shows. Its field can be at rest. */
     drafted: () => !!to && !!agentDraft(scope, to),
     writes,
     clear,
     bring,
-    enter(id: string) {
-      const ref = find(id);
-      if (ref) reveal(ref);
-    },
+    find: (id: string) => find(id),
     open: reveal,
+    /** The work of a tab has no agent in this reading. Nothing takes its place, and it is there again as soon as it is back. */
+    miss(gone: Gone, from: Stand) {
+      const key = `gone:${gone.id}`;
+      const arrival = { back: opener() };
+      set((open) => ({ ...open, subject: { key, gone, from, arrival }, last: 'subject', walked: false }));
+      arrive({ key, arrival });
+    },
+    /** Its tab closes: what stands in the place of its page goes too, even while another view shows. */
+    drop: (id: string) => set((open) => (open.subject?.gone?.id === id ? { ...open, subject: undefined } : open)),
     /** The field of the subject holds the words that it was opened with. */
     referenced: () => set((open) => ({ ...open, subject: open.subject && { ...open.subject, reference: undefined } })),
     /** Its page shows, and the focus stays on its name. The field where the owner writes does not leave. */
@@ -456,7 +483,7 @@ export function usePages(
       put(ref, { from: subject?.from, arrival: { back: subject?.back ?? subject?.arrival?.back ?? opener() }, walked: true });
     },
     /** `back` when it takes the place of another list. */
-    openList(what: List, from?: Space, back = opener()) {
+    openList(what: List, from?: Stand, back = opener()) {
       const key = `list:${++count}`;
       const arrival = { back };
       set((open) => ({ ...open, list: { key, list: what, from, arrival }, last: 'list' }));
@@ -483,7 +510,7 @@ export function usePages(
     },
     /** The second column comes back, on the subject that the app chooses. */
     show: () => second.set(true),
-    /** Closes this one, or what was opened last, and gives the focus back. Returns the space it was opened from. */
+    /** Closes this one, or what was opened last, and gives the focus back. Returns where it was opened from. */
     close(kind = top) {
       const leaves = kind && open[kind];
       if (!leaves) return;
@@ -508,11 +535,12 @@ function reference(ref: AgentExactRef, name: string, board: Reading): ChatRefere
 }
 
 export function Pages({
-  pages: { columns, three, all, groups, subjects, list, subject, reading, empty, open, referenced, write, openList },
+  pages: { columns, three, all, groups, subjects, list, absent, subject, reading, empty, referenced, write, openList },
   scope,
   waits,
   keys,
   shown,
+  open,
   close,
   hide,
   reach,
@@ -521,6 +549,9 @@ export function Pages({
   onSent,
   openQueue,
   openBlockages,
+  read,
+  drop,
+  search,
 }: {
   pages: ReturnType<typeof usePages>;
   scope: Scope;
@@ -528,6 +559,8 @@ export function Pages({
   keys: AnswerKeys;
   /** Fleet shows. */
   shown: boolean;
+  /** Opens the agent of a row. */
+  open: (agent: AgentExactRef) => void;
   close: (kind: Kind) => void;
   /** Hides the second column. */
   hide: () => void;
@@ -542,6 +575,11 @@ export function Pages({
   /** Today's whole queue. */
   openQueue?: () => void;
   openBlockages?: () => void;
+  /** Reads Fleet again, at once. */
+  read: () => unknown;
+  /** Closes the tab of a work. */
+  drop: (id: string) => void;
+  search: () => void;
 }) {
   const { board } = scope;
   return (
@@ -569,6 +607,21 @@ export function Pages({
           onSent={onSent}
         />
       ))}
+      {absent && (
+        <Absent
+          key={absent.id}
+          gone={absent}
+          scope={scope}
+          one={!columns}
+          shown={shown}
+          hidden={false}
+          arrival={absent.arrival}
+          close={() => close('subject')}
+          read={read}
+          drop={() => drop(absent.id)}
+          search={search}
+        />
+      )}
       {empty && (
         <aside aria-label="Discussion" className="flex min-h-0 min-w-0 flex-col">
           <div data-part="head" className="gutter">

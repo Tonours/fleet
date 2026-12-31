@@ -18,7 +18,7 @@ const shows = (name: HTMLElement) =>
  * J, K and the arrows in Fleet: the names of the conversation, its lists, and the subjects one after the other.
  * They never scroll the conversation, so only the names that show there count.
  */
-export function useWalk(pages: ReturnType<typeof usePages>, main: RefObject<HTMLElement | null>, headline: RefObject<HTMLElement | null>) {
+export function useWalk(pages: ReturnType<typeof usePages> & { enter: (id: string) => void }, main: RefObject<HTMLElement | null>, headline: RefObject<HTMLElement | null>) {
   /** The last name that had the focus. */
   const last = useRef<HTMLElement>(undefined);
 

@@ -13,6 +13,7 @@ import {
   compareDesk,
   compareChiefDecision,
   conversationScene,
+  worksScene,
 } from './desk.mjs';
 import { missionScene, missionReference, dependencyScene } from './activity.mjs';
 import { personalScenes, personalReference } from './personal.mjs';
@@ -64,13 +65,21 @@ async function settle(page) {
   }, previous);
 }
 
+/** The name of the bar and the pages that it leads to: the day alone has its place there once a menu holds the others. */
 async function readNavigation(page) {
-  return page
-    .getByRole('navigation', { name: 'Espaces' })
-    .getByRole('button')
-    .evaluateAll((buttons) =>
-      buttons.map((el) => (el.querySelector(':scope > span')?.textContent ?? el.textContent ?? '').trim()),
-    );
+  const names = (parts) =>
+    parts.evaluateAll((all) => all.map((el) => (el.querySelector(':scope > span')?.textContent ?? el.textContent ?? '').trim()));
+  const bar = page.getByRole('navigation', { name: /^(Espaces|Travaux ouverts)$/ });
+  const name = await bar.getAttribute('aria-label');
+  const views = bar.getByRole('button', { name: 'Autres vues' });
+  if (!(await views.count())) return [await names(bar.getByRole('button')), name];
+  await views.press('Enter');
+  await expect(page.getByRole('menuitem').first()).toBeVisible();
+  const labels = [...(await names(bar.locator('[data-tab]'))), ...(await names(page.getByRole('menuitem')))];
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(64);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return [labels, name];
 }
 
 export async function runComparison({
@@ -274,7 +283,7 @@ export async function runComparison({
           await read(page);
           await expect(page.locator('[data-part=priority], [data-part=lead]')).toBeVisible();
 
-          const detected = detectManifest(await readNavigation(page));
+          const detected = detectManifest(...(await readNavigation(page)));
           if (!buildManifest) {
             buildManifest = detected;
             scenes = expectedManifestScenes(buildManifest, sizes, themes, legacyExcludedRoles(buildManifest));
@@ -290,6 +299,8 @@ export async function runComparison({
           }
 
           const isFiveSpace = buildManifest.id === 'five-space';
+          const bar = page.getByRole('navigation', { name: buildManifest.bar });
+          const inMenu = buildManifest.id === 'in-hand';
           const desk = isFiveSpace && (!redesign || isCandidateLabel(label));
           if (desk) await expect(page.getByRole('button', { name: /Agrandir.*Griser/ })).toBeVisible();
           if (isFiveSpace && redesign && isCandidateLabel(label)) await mkdir(design, { recursive: true });
@@ -315,10 +326,8 @@ export async function runComparison({
           for (const [i, space] of buildManifest.spaces.entries()) {
             key = prefix + '-' + space.key;
             // The day says how many works wait after its name.
-            const tab = page
-              .getByRole('navigation', { name: 'Espaces' })
-              .getByRole('button', { name: new RegExp('^' + space.label) });
-            if (i) await tab.click();
+            const tab = bar.getByRole('button', { name: new RegExp('^' + space.label) });
+            if (i) await (inMenu ? page.keyboard.press(String(i)) : tab.click());
             await expect(tab).toHaveAttribute('aria-current', 'page');
             await expect(page.getByRole('main', { name: space.main })).toBeVisible();
             if (space.expectReturn) await expect(page.locator('[data-part=return]')).toBeVisible();
@@ -355,10 +364,7 @@ export async function runComparison({
 
           if (isFiveSpace) {
             if (desk) {
-              await page
-                .getByRole('navigation', { name: 'Espaces' })
-                .getByRole('button', { name: 'Fil', exact: true })
-                .click();
+              await bar.getByRole('button', { name: 'Fil', exact: true }).click();
               await page.locator('main').evaluate((el) => {
                 el.scrollTop = 0;
               });
@@ -449,10 +455,7 @@ export async function runComparison({
               }
             }
           } else {
-            await page
-              .getByRole('navigation', { name: 'Espaces' })
-              .getByRole('button', { name: 'Fleet', exact: true })
-              .click();
+            await (inMenu ? page.keyboard.press('1') : bar.getByRole('button', { name: 'Fleet', exact: true }).click());
             await compareChiefDecision(
               page,
               async (name) => {
@@ -470,6 +473,11 @@ export async function runComparison({
               },
               settle,
             );
+            if (inMenu) {
+              key = prefix + '-works';
+              scenes.add(key);
+              await worksScene(page, join(dir, key + '.png'), settle);
+            }
             expect(snapshots, prefix).toBe(1);
 
             key = prefix + '-conversation';

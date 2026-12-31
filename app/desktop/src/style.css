@@ -91,8 +91,9 @@
   --warning: #a34a10;
   --destructive: #b53b31;
   --success: #26734e;
-  --running: #55555f; /* the arc of the mark that turns */
-  --rest: #c3c3ca; /* its track */
+  --running: #55555f; /* what is at work: the arc of the mark that turns, the bead of a ring */
+  --past: #5b5b66; /* what a work has behind it, on its ring */
+  --rest: #c3c3ca; /* the track of that arc, and what is to come on a ring: never without its word */
   --rail: #ededf0; /* on a grey ground, the row in use and what is under the pointer */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
@@ -136,7 +137,7 @@
 @media (width <= 32.5rem) {
   :root { --inset: 1.25rem }
 }
-/* The bar goes from one side of the window to the other, whatever stands under it. The lines over the day do too. */
+/* The bar goes from one side of the window to the other, whatever stands beside it. The lines over the day do too. */
 #bar, :is([data-part=late], #notices):has(~ [data-part=split] [data-day]) {
   --inset: var(--column);
   @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
@@ -184,6 +185,7 @@
     --destructive: #f0968c;
     --success: #7fcaa2;
     --running: #c4c4cd;
+    --past: #a5a5b0;
     --rest: #4c4c56;
     --rail: #1c1c20;
     --scrim: rgb(0 0 0 / 0.55);
@@ -250,6 +252,9 @@
   --color-warning: var(--warning);
   --color-destructive: var(--destructive);
   --color-success: var(--success);
+  --color-running: var(--running);
+  --color-past: var(--past);
+  --color-rest: var(--rest);
   --shadow-overlay: var(--overlay);
   --radius-xs: var(--radius-key);
   --radius-sm: var(--radius-inside);
@@ -309,7 +314,12 @@
   }
   /* The app stands between them, and the ground of its bar goes on under the first one. A page that comes from its side
      does not widen it. */
-  #app { overflow-x: clip; padding-block: var(--above) var(--below); background: linear-gradient(var(--surface-subtle) var(--above), transparent 0) }
+  #app {
+    overflow-x: clip;
+    padding-block: var(--above) var(--below);
+    background: linear-gradient(var(--surface-subtle) var(--above), transparent 0);
+    @variant phone { &:has(> header nav) { background: linear-gradient(to top, var(--surface-subtle) var(--below), transparent 0) } }
+  }
   /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
   h1 { margin-block: 0.25rem 0.5rem; font-size: 1.5rem; line-height: 2rem; font-weight: var(--font-weight-semibold); letter-spacing: -0.02em }
   h2 { margin: 2rem 0 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--muted-foreground) }
@@ -698,28 +708,15 @@
     [data-part=split]:has(> #side-pane > aside[data-list]) > #list-pane { visibility: hidden }
   }
   @media (width < 75rem) {
-    /* It leaves the page out of the tab order and shortcuts, once it has read its opener there. */
-    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child,
-    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { visibility: hidden }
+    /* It leaves what it covers out of the tab order and shortcuts, once it has read its opener there. */
+    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child { visibility: hidden }
     #side-pane > aside > [data-part=head] {
-      position: fixed;
-      inset: var(--above) 0 auto;
       gap: 0.5rem;
       min-height: 3rem;
       padding-block: 0;
-      background: var(--surface-subtle);
       @variant phone { gap: 0.25rem; min-height: 3.25rem }
     }
     #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
-    /* The bar can take two lines, and so can this head over it. The page, and a line above it, start right under the
-       head, and what the page covers stays where it is. */
-    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) {
-      position: static;
-      margin-bottom: calc(var(--cover) - var(--bar));
-      border-color: transparent;
-      background: none;
-    }
-    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child { margin-top: calc(var(--bar) - var(--cover)) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
@@ -782,6 +779,133 @@
   @media (min-width: 64rem) {
     .decision-desk { min-height: 100cqh }
     :where(.decision-desk > *) { --inset: var(--column) }
+  }
+}
+
+/* The bar: the day, the works in hand, then the tools. The one that shows has the ground of its page, and stands over the
+   line under the bar. They share the room that the others leave: the other views keep their words while every work has
+   its full width, then a new work gives up its own, then the names get shorter, then the list scrolls. */
+@layer components {
+  #bar { --accent: var(--rail) }
+  [data-part=in-hand] { display: flex; flex: 1 1 0; align-self: stretch; min-width: 0; margin-bottom: -1px }
+  [data-part=hands] {
+    container: hands / inline-size;
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    min-width: 0;
+    --free: 100cqw - 2.8125rem - 2.4375rem - 0.75rem;
+    --worded: calc(var(--free) - 6.6875rem);
+    --words: clamp(0rem, (min(var(--worded) / var(--n), (var(--worded) - 11.5rem) / var(--beside)) - 11rem) * 999, 6.6875rem);
+    --named: calc(var(--worded) - 5.5rem);
+    --views: clamp(0rem, (min(var(--named) / var(--n), (var(--named) - 11.5rem) / var(--beside)) - 14rem) * 999, 5.5rem);
+    --all: calc(var(--free) - var(--words) - var(--views));
+    --tab: clamp(8.5rem, min(var(--all) / var(--n), (var(--all) - 11.5rem) / var(--beside)), 14rem);
+  }
+  [data-part=tabs] {
+    display: flex;
+    flex: 0 1 auto;
+    align-self: stretch;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    &::-webkit-scrollbar { display: none }
+    /* It fades where it goes on. */
+    &[data-before], &[data-after] { mask: linear-gradient(to right, transparent, #000 var(--before, 0px), #000 calc(100% - var(--after, 0px)), transparent) }
+    &[data-before] { --before: 1.25rem }
+    &[data-after] { --after: 1.75rem }
+  }
+  .tab {
+    position: relative;
+    display: flex;
+    flex: none;
+    align-self: stretch;
+    border-bottom: 1px solid transparent;
+    background-clip: padding-box;
+    > [data-tab] {
+      display: grid;
+      flex: 1;
+      align-content: center;
+      min-width: 0;
+      padding-inline: 1rem 1.5rem;
+      text-align: left;
+      cursor: pointer;
+      outline-offset: -2px;
+    }
+    [data-part=tab-name] { overflow: hidden; font-weight: var(--font-weight-medium); text-overflow: ellipsis; white-space: nowrap }
+    [data-part=tab-word] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+    &[data-marked] > [data-tab] { grid-template-columns: 1.125rem minmax(0, 1fr); column-gap: 0.625rem }
+    &[data-marked] :is([data-part=tab-name], [data-part=tab-word]) { grid-column: 2 }
+    > [data-tab] > svg { grid-row: span 2; align-self: center }
+    /* Between two places at rest. */
+    &[data-line]::after { content: ""; position: absolute; inset: 0 0 -1px auto; width: 1px; height: 1.375rem; margin-block: auto; background: var(--border) }
+    &[data-lit] { border-inline: 1px solid var(--border); border-bottom-color: var(--background); background: var(--background) }
+    @variant hover {
+      &:not([data-lit]) { background-color: var(--accent) }
+      > [data-part=close-tab] { opacity: 1 }
+    }
+    &[data-calls] {
+      --wash: color-mix(in srgb, var(--attention) 9%, transparent);
+      background-image: linear-gradient(var(--wash), var(--wash));
+      /* The line of every other place would not show on it. */
+      &::after { background: color-mix(in srgb, var(--border), var(--attention) 24%) }
+    }
+  }
+  /* The day starts where its page does, on a ground that goes to the side of the window. */
+  [data-part=in-hand] > .tab { &[data-lit] { border-left: 0 } > [data-tab] { padding-left: var(--inset) } }
+  [data-part=hands] .tab {
+    flex: 0 1 auto;
+    min-width: var(--tab);
+    max-width: 21.25rem;
+    &[data-lit] { min-width: max(11.5rem, var(--tab)) }
+    > [data-tab] { padding-right: clamp(0.75rem, (var(--tab) - 13.99rem) * 999, 2.25rem) }
+    &[data-lit] > [data-tab] { padding-right: 2.25rem }
+    /* The name alone gives its width: a tab stays as it is when its word changes. */
+    [data-part=tab-word] { width: 0; min-width: 100% }
+  }
+  [data-part=close-tab] {
+    position: absolute;
+    inset: 0 0.5rem 0 auto;
+    display: grid;
+    place-items: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-block: auto;
+    border-radius: var(--radius-inside);
+    color: var(--muted-foreground);
+    cursor: pointer;
+    opacity: 0;
+    .tab:is([data-lit], :focus-within) > & { opacity: 1 }
+    @variant hover { background-color: var(--surface-strong); color: var(--foreground) }
+  }
+  /* Under a finger it stands at the foot of the window. The day and the others are as wide as their words, and the works
+     share the rest. */
+  [data-part=thumb] {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    > .tab {
+      flex: 1 1 0;
+      min-width: 0;
+      border-bottom: 0;
+      &::after { bottom: 0 }
+      &:has(> :is([data-tab=day], [data-tab=others])) { flex: none }
+      &:first-of-type + :has(> [data-tab=others]) { flex: 1 1 0 }
+      > [data-tab] { min-height: 3.625rem; padding: 0.25rem 0.625rem }
+      &:first-of-type { border-left: 0; &[data-lit] { box-shadow: calc(-1 * env(safe-area-inset-left, 0px)) 0 var(--background) } }
+      &:has(> [data-part=close-tab]) { min-width: 2.75rem; > [data-tab] { padding-right: 2.75rem } }
+    }
+    [data-part=close-tab] { inset: 0 0 0 auto; width: 2.75rem; height: auto; border-radius: 0; outline-offset: -2px }
+    [data-part=new-work] { width: 2.875rem }
+    /* A larger text leaves its page the cross alone. */
+    @media (width < 40rem) { &[data-large] > .tab:has(> [data-part=close-tab]) > [data-tab] { padding: 0; > * { @apply sr-only } } }
+    @media (height < 35rem) {
+      > .tab > [data-tab] { min-height: 2.75rem; padding-block: 0; > span { font-size: 0.78125rem; line-height: 1.0625rem } }
+      &:not([data-large]) > .tab { max-width: 14.5rem; &:first-of-type { min-width: 5.5rem } }
+      &[data-large] > .tab > [data-tab] { min-height: 3rem; > [data-part=tab-word] { display: none } > svg { grid-row: auto } }
+      [data-part=new-work] { width: 3rem }
+    }
   }
 }
 
@@ -860,6 +984,9 @@
     padding-block: 1.625rem 2.5rem;
     @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 0.75rem 2rem }
     header > .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem }
+    /* The tools that a bar under a finger has no room for stand beside the hour. */
+    header > .fact:has(> [data-part=tools]) { align-items: center }
+    [data-part=tools] { display: flex; position: relative; z-index: 1; margin: -0.375rem -0.875rem -0.375rem auto }
     h1 { margin: 0.25rem 0 0; line-height: 1.9375rem; letter-spacing: -0.022em; text-wrap: balance }
     @variant phone { h1 { font-size: 1.375rem; line-height: 1.75rem } }
     /* A key gave it the focus: a line of ink over its page, as for every title of a page. */
@@ -1131,7 +1258,13 @@
   .order-halted { margin: 1rem 0.75rem 0.25rem; color: var(--muted-foreground) }
   .order-row[data-halted] { grid-template-columns: minmax(0, 1fr) }
 
-  .order-one { margin-top: 1rem; padding-top: 1.5rem; border-top: 1px solid var(--border) }
+  .order-one {
+    margin-top: 1rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border);
+    &:focus-visible { border-color: var(--foreground); outline: none }
+    @media (prefers-contrast: more), (forced-colors: active) { &:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px } }
+  }
   .order-way, .order-flow { --gap: 2rem; --step: calc((100% - 4 * var(--gap)) / 5) }
   .order-way {
     position: relative;
@@ -1465,8 +1598,8 @@
       .composer-box textarea { --room: 2.75rem; --under: 0.625rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { padding-bottom: 0 }
-      /* The bar leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) { > header, aside > .gutter { @apply sr-only } }
+      /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
@@ -1489,12 +1622,12 @@
         > p:not(:focus-within) { @apply sr-only }
       }
     }
-    /* A new work: a long request takes the room that the keyboard leaves, between the two rows of the bar and what is
-       said over the act. Its name comes with the first word, and moves nothing. */
+    /* A new work: a long request takes the room that the keyboard leaves, from the top of the screen to what is said over
+       the act, and leaves the bar its row when there is no keyboard. Its name comes with the first word, and moves nothing. */
     .word { min-height: 2.75rem; padding-inline: 0.75rem }
     [data-part=phrase] { row-gap: 0.5rem; > div { min-height: 2.75rem } }
     .request textarea {
-      @variant half { --room: calc(100dvh - var(--above) - 14.125rem) }
+      @variant half { --room: calc(100dvh - var(--above) - var(--below) - 11.75rem) }
       @variant thin { --room: min(4.5rem, 100dvh - var(--above) - 4.25rem) }
     }
     .request {

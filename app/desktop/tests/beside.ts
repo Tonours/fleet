@@ -50,6 +50,7 @@ export async function day(
     prepare,
     dist,
     today,
+    read: reads,
   }: {
     subjects: Subject[];
     asks?: Ask[];
@@ -61,6 +62,8 @@ export async function day(
     dist?: string;
     /** Stays on the day, as `open` does. */
     today?: boolean;
+    /** False for a window that leaves its first page before the conversation is read. */
+    read?: boolean;
   },
 ) {
   let receipts = new Map<string, Receipt>();
@@ -154,6 +157,7 @@ export async function day(
       now,
       dist,
       today,
+      read: reads,
       prepare(chat) {
         receipts = chat.decisions.receipts;
         chat.decisions.adapt = (board) => Object.assign(board, { desktop: { ...board.desktop, decisions: true } });

@@ -8,7 +8,9 @@ use crate::support::{Env, git, project_with, repos};
 use crate::{fixtures, platform};
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
+use fleet::daemon::panes::PaneStatus;
 use fleet::harness::trust::create_trust_reader;
+use fleet::runtime::AgentStatus;
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -66,7 +68,8 @@ pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
         proc: proc(dir),
         data: dir.to_path_buf(),
         trust: create_trust_reader(trusts(dir, &repos)),
-        blocked_since: Rc::new(|_| Box::pin(async { None })),
+        pane_state: Rc::new(|_| Box::pin(async { Ok(PaneStatus::Agent(AgentStatus::Working)) })),
+        blocked_since: Rc::new(|_| None),
     }
 }
 

@@ -13,6 +13,7 @@ import {
   menu,
   open,
   openCheck,
+  places,
   request,
   source,
   stopped,
@@ -629,7 +630,7 @@ test('G5c · a refusal removes the list and every entry to it', { tag: '@flow' }
   await expect(view(page)).toHaveCount(0);
   await expect(page.getByRole('button', { name: /agents bloqués/i })).toHaveCount(0);
   expect(await offered(page)).toEqual([]);
-  await expect(page.getByRole('navigation', { name: 'Espaces' })).toBeVisible();
+  await expect(places(page)).toBeVisible();
 });
 
 test('G5c · another source starts empty and names its own host', { tag: '@flow' }, async ({ page }) => {

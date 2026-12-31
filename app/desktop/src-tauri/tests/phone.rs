@@ -609,6 +609,26 @@ async fn a_dead_connection_is_opened_again() {
     }
 }
 
+#[tokio::test]
+async fn a_connection_that_dies_after_it_showed_that_it_lives_is_given_up_as_soon() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    let dead = host.asked().remove(0).link;
+    host.write("late", "4");
+    let read = spawn(pid(Target::Local));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(host.asked()[0].link, dead);
+    sh(&format!("kill -STOP {dead}"));
+    host.remove("late");
+    let start = Instant::now();
+    assert_eq!(read.await.unwrap(), Ok(17));
+    assert!(start.elapsed() < Duration::from_secs(8));
+    assert!(host.asked().iter().all(|one| one.link != dead));
+    sh(&format!("kill -KILL {dead}"));
+}
+
 /// It may have reached the host, so only the next read opens another connection.
 #[tokio::test]
 async fn a_first_read_gives_up_on_a_dead_connection_as_soon_as_a_kept_one() {

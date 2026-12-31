@@ -22,7 +22,8 @@ use tokio::time::{sleep, timeout};
 
 /// To reach the host or to open a channel, as the `ConnectTimeout` of the desktop.
 const SETUP: Duration = Duration::from_secs(5);
-/// How long an answer may take before its connection has to show that it lives.
+/// How long an answer may take before its connection has to show that it lives,
+/// then how long until it has to again.
 const DOUBT: Duration = Duration::from_secs(1);
 /// For the owner to put their finger: sshd ends a longer login itself.
 const LOGIN: Duration = Duration::from_secs(120);
@@ -267,15 +268,20 @@ pub(super) async fn run(link: Arc<Link>, command: &str) -> Result<DuplexStream, 
 /// Ends when nothing comes by `link`, as late as for an exchange that opens a
 /// channel. A slow link has its answers wait behind the data, which proves it too.
 pub(super) async fn silent(link: &Link) {
-    sleep(DOUBT).await;
     loop {
-        let heard = link.heard.load(Ordering::Relaxed);
-        if timeout(SETUP - DOUBT, link.send_ping()).await.is_ok() {
-            pending::<()>().await;
-        }
-        if link.heard.load(Ordering::Relaxed) == heard {
-            link.silent.store(true, Ordering::Relaxed);
+        sleep(DOUBT).await;
+        if link.silent.load(Ordering::Relaxed) {
             return;
+        }
+        let heard = link.heard.load(Ordering::Relaxed);
+        match timeout(SETUP - DOUBT, link.send_ping()).await {
+            // Closed: its channels end too, after an answer that has already arrived.
+            Ok(Err(_)) => pending().await,
+            Err(_) if link.heard.load(Ordering::Relaxed) == heard => {
+                link.silent.store(true, Ordering::Relaxed);
+                return;
+            }
+            _ => {}
         }
     }
 }

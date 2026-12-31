@@ -421,7 +421,7 @@ fn work_reports_only_link_live_members_of_the_same_mission() {
     for (id, expected) in [
         ("t1", "cannot target your own thread"),
         ("t3", "same mission"),
-        ("absent", "thread not found"),
+        ("absent", "same mission"),
     ] {
         data["dependencies"][0]["target"] = json!(id);
         let err = asks.report_work("s-t1", Some(&data)).unwrap_err();

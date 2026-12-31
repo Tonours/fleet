@@ -1611,23 +1611,26 @@ impl Asks {
                         return Err(bad("agent dependency cannot target your own thread"));
                     }
                     "agent" => {
-                        let other = self
-                            .storage
-                            .thread(&dep.target)?
-                            .ok_or_else(|| bad("agent dependency target thread not found"))?;
-                        if super::desktop::mission(&self.storage, &thread.id)?["id"]
-                            != super::desktop::mission(&self.storage, &other.id)?["id"]
-                        {
-                            return Err(bad("agent dependency target must belong to the same mission (use kind \"external\" for another order or thread)"));
+                        let same_mission = match self.storage.thread(&dep.target)? {
+                            Some(other) => {
+                                super::desktop::mission(&self.storage, &thread.id)?["id"]
+                                    == super::desktop::mission(&self.storage, &other.id)?["id"]
+                            }
+                            None => false,
+                        };
+                        if !same_mission {
+                            return Err(bad("agent dependency target must be another thread in the same mission (use kind \"external\" for another order or thread)"));
                         }
                     }
                     "owner" => {
-                        let question = self
+                        let belongs = self
                             .storage
                             .question(&dep.target)?
-                            .ok_or_else(|| bad("owner dependency target question not found"))?;
-                        if question.from != QuestionFrom::Thread(thread.id.clone()) {
-                            return Err(bad("owner dependency target question does not belong to this thread"));
+                            .is_some_and(|q| q.from == QuestionFrom::Thread(thread.id.clone()));
+                        if !belongs {
+                            return Err(bad(
+                                "owner dependency target must be a question belonging to this thread",
+                            ));
                         }
                     }
                     "external" => {}

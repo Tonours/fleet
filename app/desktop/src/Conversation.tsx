@@ -2,6 +2,7 @@ import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
 import { behindModal } from './modal';
 import { useCompletion } from './Completion';
+import { useLarger } from './Larger';
 import { usePoll } from './pollClock';
 import { References } from './WebLink';
 import { Reply, ThreadLinks } from './Markdown';
@@ -2024,6 +2025,10 @@ export function Conversation({
     ],
     disabled: busy || uncertain,
   });
+  const larger = useLarger(composerInput, wake ? '' : written, () => {
+    const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
+    return last && { who: 'Le Chief', when: dateLabel(last.finished ?? last.sent, poll.at), body: last.reply! };
+  });
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
@@ -2286,11 +2291,13 @@ export function Conversation({
               wake && 'isolate bg-transparent hover:border-muted-foreground has-[>button:focus-visible]:[--muted-foreground:var(--foreground)]',
               dragging && 'border-dashed border-foreground/50 bg-secondary/80',
             )}
+            {...larger.box}
             onSubmit={(e) => {
               e.preventDefault();
               void send();
             }}
           >
+            {larger.top}
             {dragging && (
               <div
                 data-part="drop-overlay"
@@ -2475,6 +2482,7 @@ export function Conversation({
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
               )}
+              {larger.act}
               <MessageKeys text={written} stays={completion.takes || (off && (!!written.trim() || files.length > 0))}>
                 {stoppable && (
                   <Button

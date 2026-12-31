@@ -4,6 +4,7 @@ import { useBack } from './back';
 import { called, completed, naming, offered, type Offer, type Skills } from './naming';
 import type { Scope } from './desktop';
 import { composing, exchange } from './dialogue';
+import { lineOf } from './growth';
 
 const step = (how: string, from: string, to: string) => [how, from, to].join('\0');
 
@@ -130,12 +131,13 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
       'aria-controls': open ? id : undefined,
       'aria-activedescendant': open ? id + at : undefined,
     },
-    list: open && <List id={id} acts={acts} names={names} at={at} take={take} />,
+    list: open && <List id={id} field={field} acts={acts} names={names} at={at} take={take} />,
   };
 }
 
-function List({ id, acts, names, at, take }: {
+function List({ id, field, acts, names, at, take }: {
   id: string;
+  field: RefObject<HTMLTextAreaElement | null>;
   acts: Offer[];
   names: Offer[];
   at: number;
@@ -149,6 +151,30 @@ function List({ id, acts, names, at, take }: {
   useLayoutEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
   }, [at, names]);
+  /** Over a large box it would be out of the window: it stands over the line that is written, or under it with more room. */
+  const puts = () => {
+    const el = list.current!;
+    const box = el.parentElement!;
+    el.removeAttribute('style');
+    if (!box.hasAttribute('data-larger')) return;
+    const from = field.current!.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const { top, bottom } = lineOf(field.current!);
+    const [over, under] = [from + top, box.clientHeight - from - bottom];
+    const up = over > el.offsetHeight + 16 || over > under;
+    Object.assign(el.style, up ? { bottom: `${box.clientHeight - over}px` } : { top: `${from + bottom}px`, bottom: 'auto', marginTop: '0.5rem' });
+    el.style.maxHeight = `min(var(--available-height), ${Math.max(over, under) - 16}px)`;
+  };
+  useLayoutEffect(puts);
+  useEffect(() => {
+    const text = field.current!;
+    const sizes = new ResizeObserver(puts);
+    sizes.observe(text);
+    text.addEventListener('scroll', puts, { passive: true });
+    return () => {
+      sizes.disconnect();
+      text.removeEventListener('scroll', puts);
+    };
+  }, []);
   return (
     <div
       ref={list}

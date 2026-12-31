@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, housed, inField, inOne, joins, letter, limited, over, propose, putAway, received, remaining, restored,
+  answers, delivered, endOf, housed, inField, inOne, joins, letter, limited, over, propose, putAway, received, remaining, restored,
   sending, startOf, surplus, toSend, typed, uncovered,
 } from '../src/writing.ts';
 
@@ -381,4 +381,16 @@ test('what is too long starts at its first letter, in a text that is counted wit
         if (letters(past[0])) assert.equal(rest[0], past[0], JSON.stringify([text, past]));
       }
   assert.equal(startOf('un mot', 'plus que tout ce mot'), 0, 'all of it is too long');
+});
+
+test('what one answers is told by its last sentences, without their marks', () => {
+  assert.equal(endOf('Fait.'), 'Fait.');
+  assert.equal(endOf('Les trois points sont faits.\n\nJ’ai gardé `les filtres` dans **l’adresse**.'), 'Les trois points sont faits. J’ai gardé les filtres dans l’adresse.');
+  const long = 'Une phrase de quarante lettres, à peu près. ';
+  assert.equal(endOf(long.repeat(9)), `… ${long.trim()}`);
+  assert.equal(endOf('Oui. '.repeat(40)), `… ${'Oui. '.repeat(16).trim()}`);
+  assert.equal(endOf(`${long}Et ${'a'.repeat(300)}.`), `… Et ${'a'.repeat(300)}.`, 'the last one is whole, however long');
+  assert.equal(endOf('# Reste\n\n- le tri\n- [les filtres](https://exemple.fr/a_b)\n\n```ts\nconst a = 1;\n```\n'), 'Reste le tri les filtres');
+  assert.equal(endOf('```\nnpm test\n```'), '');
+  assert.equal(endOf('1. lance `npm run un_test`\n2. dis-moi'), 'lance npm run un_test dis-moi');
 });

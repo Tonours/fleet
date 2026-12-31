@@ -1,0 +1,157 @@
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject, type TouchEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { Button } from '#components/ui/button';
+import { useBack } from './back';
+import { composing } from './dialogue';
+import { heed } from './drag';
+import { showLine } from './growth';
+import { inView } from './inView';
+import { moving } from './motion';
+import { host } from './phone';
+import { endOf } from './writing';
+
+/** A shorter message shows whole in its small box. */
+const long = /^[^]{151}|\n[^]*\n/u;
+/** A finger that goes less far has not chosen, in pixels. */
+const chosen = 24;
+
+/** A phone held sideways has too few lines to give: the talk keeps its room there. */
+const sideways = '(width >= 40rem) and (height < 25rem)';
+
+/** What the owner answers: the last words of the other one. */
+interface Answered {
+  who: string;
+  when: string;
+  body: string;
+}
+
+/**
+ * A long message takes all the room of its column, up to what stays at its top, and gives it back. The foot that holds
+ * it keeps its height on the page, so nothing moves behind it: what is in it goes over its top edge (`style.css`). The
+ * words stay where they are, and so does the line that one writes. `answers` is read once it is large.
+ */
+export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: string, answers: () => Answered | undefined) {
+  /** How high its foot was, once it is large. */
+  const [low, set] = useState(0);
+  const large = low > 0;
+  const typed = useRef(false);
+  /** What has left leaves a small box. Who deletes all of it goes on in the large one. */
+  useLayoutEffect(() => {
+    if (!text && !typed.current) set(0);
+    typed.current = false;
+  }, [text]);
+
+  function turn(on: boolean) {
+    if (on === large) return;
+    const el = field.current!;
+    const foot = el.closest<HTMLElement>('.foot')!;
+    const end = el.scrollTop + el.clientHeight;
+    flushSync(() => set(on ? foot.offsetHeight : 0));
+    el.scrollTop = end - el.clientHeight;
+    if (!on) return showLine(el);
+    const timed = moving();
+    if (timed) foot.animate([{ clipPath: 'inset(0)' }, { clipPath: `inset(calc(-1 * ${foot.style.getPropertyValue('--climb')}) 0 0)` }], timed('settle', 'out'));
+  }
+  useBack(large, () => turn(false));
+
+  useLayoutEffect(() => {
+    if (!low) return;
+    const el = field.current!;
+    const foot = el.closest<HTMLElement>('.foot')!;
+    const page = foot.closest<HTMLElement>('.scroller')!;
+    const head = [...page.querySelectorAll('[data-part=head], .order-who')].find((one) => one.getClientRects().length);
+    let [high, tall] = [0, 0];
+    const measure = () => {
+      if (!foot.offsetHeight || matchMedia(sideways).matches) return set(0);
+      foot.style.height = `${Math.min(low, page.clientHeight)}px`;
+      const stays = head && getComputedStyle(head).position !== 'static' ? head.getBoundingClientRect().bottom : 0;
+      foot.style.setProperty('--climb', `${foot.getBoundingClientRect().top - Math.max(stays, page.getBoundingClientRect().top)}px`);
+      /** What takes room takes it from the first lines that show. In another window the one that is written shows too. */
+      if (el.clientHeight < high) el.scrollTop += high - el.clientHeight;
+      if (tall && innerHeight !== tall) showLine(el);
+      [high, tall] = [el.clientHeight, innerHeight];
+    };
+    /** What it covers cannot have the focus unseen. */
+    const leaves = ({ target }: FocusEvent) => {
+      const [part, own] = [target as HTMLElement, foot].map((one) => one.getBoundingClientRect());
+      if (!foot.contains(target as Node) && part.left < own.right && part.right > own.left && !inView(target as HTMLElement)) set(0);
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    for (const one of [el, foot, page, head]) if (one) sizes.observe(one);
+    document.addEventListener('focusin', leaves);
+    return () => {
+      sizes.disconnect();
+      document.removeEventListener('focusin', leaves);
+      foot.style.height = '';
+      foot.style.removeProperty('--climb');
+    };
+  }, [low]);
+
+  const said = large && answers();
+  return {
+    /** For the box. */
+    box: {
+      'data-larger': large || undefined,
+      onInput: () => void (typed.current = true),
+      onKeyDown(e: KeyboardEvent) {
+        if (!large || e.key !== 'Escape' || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        turn(false);
+      },
+    },
+    /** Over the words: the grip of a phone, and the end of what one answers. */
+    top: (
+      <>
+        {(large || long.test(text)) && (
+          <span
+            aria-hidden
+            data-part="grip"
+            className="absolute inset-x-0 top-0 z-1 mx-auto hidden h-5 w-18 touch-none after:absolute after:inset-x-4.5 after:top-1 after:h-1 after:rounded-full after:bg-rest upright:block"
+            onTouchStart={({ touches }: TouchEvent) => {
+              const { clientX: x, clientY: y } = touches[0];
+              let way = 0;
+              if (touches.length > 1) return;
+              heed(touches[0], () => {
+                if (way < -chosen) turn(true);
+                else if (way > chosen && large) turn(false);
+                else if (way > chosen) field.current?.blur();
+              }, ({ clientX, clientY }) => {
+                way = Math.abs(clientY - y) > Math.abs(clientX - x) ? clientY - y : 0;
+              });
+            }}
+          />
+        )}
+        {said && (
+          <div aria-hidden data-part="answers" className="border-b border-border px-2.75 pt-2.5 pb-2 text-xs/4.5 phone:px-3.5 [@media(height<25rem)]:hidden">
+            <b className="mr-2 font-medium">{said.who}</b>
+            <time className="text-xs">{said.when}</time>
+            <div className="flex max-h-[2lh] flex-col justify-end overflow-hidden">
+              <span>{endOf(said.body)}</span>
+            </div>
+          </div>
+        )}
+      </>
+    ),
+    /** Among the acts under the words. */
+    act: (large || long.test(text)) && (
+      <Button
+        variant="ghost"
+        size="icon"
+        className="phone:size-11 [@media(height<25rem)]:hidden"
+        aria-label={large ? 'Réduire le champ' : 'Agrandir le champ'}
+        title={large ? 'Réduire (Échap)' : 'Agrandir'}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          turn(!large);
+          /** A phone keeps its keyboard as it was: it would take the room that one asks for. */
+          if (!host) field.current?.focus({ preventScroll: true });
+        }}
+      >
+        {large ? <Minimize2 aria-hidden className="size-4" /> : <Maximize2 aria-hidden className="size-4" />}
+      </Button>
+    ),
+  };
+}

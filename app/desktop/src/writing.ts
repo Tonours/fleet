@@ -268,6 +268,20 @@ export function startOf(text: string, past: string) {
   return start;
 }
 
+/** How the words of another end, without their marks nor their code: the last sentence, and those before it that fit in two short lines. */
+export function endOf(body: string) {
+  const sentences = body
+    .replace(/^ *(```|~~~)[^]*?^ *\1.*$/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^ *(?:#+|[-+>]|\d+[.)]) +/gm, '')
+    .replace(/[*`]/g, '')
+    .trim()
+    .split(/(?<=[.?!…]) +|\s*\n\s*/);
+  let end = sentences.pop()!;
+  while (sentences.length && sentences.at(-1)!.length + end.length < 80) end = `${sentences.pop()} ${end}`;
+  return sentences.length ? `… ${end}` : end;
+}
+
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
 const weight = (text: string) => encoder.encode(text).length;

@@ -138,6 +138,7 @@ mod tests {
                     ssh: name.to_string(),
                     threads: None,
                     code: None,
+                    hours: None,
                 })
                 .collect(),
             ..Balancer::default()

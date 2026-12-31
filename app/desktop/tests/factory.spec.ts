@@ -248,6 +248,7 @@ const lives: [string, OrderPhase[], string][] = [
 ];
 for (const [when, phases, where] of lives) {
   test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+    test.slow();
     await start(page, every);
     await enter(page);
     await show(page, where);

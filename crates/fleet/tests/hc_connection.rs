@@ -152,6 +152,41 @@ async fn health_counts_actual_spawns_and_settled_host_outcomes_before_close() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_wait_for_rest_leaves_the_connections_free_and_ends_with_its_caller() {
+    let recorder = fleet::health::Recorder::default();
+    let rig = Rig::with_health(Some(recorder.clone()));
+    let storage = open_storage(rig.root.path().join("health.sqlite")).unwrap();
+    storage.set_health_recorder(recorder).unwrap();
+    let mut dropped = Box::pin(rig.hc.agent_rest("t1", 60_000));
+    tokio::select! {
+        _ = &mut dropped => panic!("nothing rests yet"),
+        () = rig.requests(1) => {},
+    }
+    assert!(rig.hc.server_running().await.unwrap());
+    let pids = rig.pids();
+    assert_eq!(pids.len(), 2, "one that waits, one for the reads");
+    drop(dropped);
+    let ended = async {
+        while unsafe { libc::kill(pids[0] as i32, 0) } == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let limit = Duration::from_secs(3);
+    tokio::time::timeout(limit, ended).await.expect("it ends");
+    let rest = |said: &str| fs::write(rig.root.path().join("rest"), said).unwrap();
+    rest(r#"{"ended": true, "reason": "status", "status": "idle"}"#);
+    assert!(rig.hc.agent_rest("t1", 60_000).await.unwrap());
+    rest(r#"{"ended": false, "reason": "timeout", "status": "working"}"#);
+    assert!(!rig.hc.agent_rest("t1", 60_000).await.unwrap());
+    rig.hc.shutdown().await;
+    let (from, to) = (0, fleet::time::now_ms() + 1);
+    let [from, to] = [from, to].map(fleet::time::iso_string);
+    let health = storage.metrics(&from, &to).unwrap().0["health"].clone();
+    assert_eq!(health["command"]["hc"], Value::Null, "{health}");
+    assert_eq!(health["host"]["terminal.wait"], Value::Null, "{health}");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn failed_real_spawn_reaches_the_health_sink_once_before_close() {
     let recorder = fleet::health::Recorder::default();
     let rig = Rig::with_health(Some(recorder.clone()));

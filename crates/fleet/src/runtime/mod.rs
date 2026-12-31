@@ -358,6 +358,15 @@ pub trait PaneRuntime {
         prompt: &'a str,
         options: PromptOptions,
     ) -> LocalFuture<'a, Result<AgentStatus, RuntimeError>>;
+    /// Whether the runtime said, within `timeout_ms`, that the agent of a pane
+    /// stopped working. One that cannot tell says `false` at once.
+    fn agent_rest<'a>(
+        &'a self,
+        _pane_id: &'a str,
+        _timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<bool, RuntimeError>> {
+        Box::pin(async { Ok(false) })
+    }
     fn agent_read<'a>(
         &'a self,
         target: &'a str,

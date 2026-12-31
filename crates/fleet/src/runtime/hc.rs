@@ -490,8 +490,21 @@ impl Hc {
         stdin: Option<Vec<u8>>,
         deadline_ms: u64,
     ) -> Result<String, RuntimeError> {
+        let health = self.options.health.clone();
+        self.program_with(health, binary, args, stdin, deadline_ms)
+            .await
+    }
+
+    async fn program_with(
+        &self,
+        health: Option<crate::health::Recorder>,
+        binary: &str,
+        args: &[String],
+        stdin: Option<Vec<u8>>,
+        deadline_ms: u64,
+    ) -> Result<String, RuntimeError> {
         let options = ExecOptions {
-            health: self.options.health.clone(),
+            health,
             timeout_ms: deadline_ms,
             max_buffer: MAX_BUFFER_BYTES,
             cwd: None,
@@ -590,22 +603,8 @@ impl Hc {
         // hc 0.1.17 serves one request at a time per stream. A waiting
         // prompt must leave the persistent mutation lane available for escape.
         if method == "terminal.send" && params["wait"] == true {
-            let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-            let line = format!("{request}\n").into_bytes();
-            let stdout = self
-                .program(
-                    &self.options.binary,
-                    &["connect".to_string()],
-                    Some(line),
-                    deadline_ms,
-                )
-                .await?;
-            let reply = stdout
-                .lines()
-                .find(|line| !line.trim().is_empty())
-                .and_then(|line| serde_json::from_str::<Value>(line).ok())
-                .ok_or_else(|| failure("hc_failed", format!("hc {method}: no reply")))?;
-            return decode_reply(method, reply);
+            let health = self.options.health.clone();
+            return self.call_alone(health, method, params, deadline_ms).await;
         }
         let _lane;
         let connection = if mutation {
@@ -637,6 +636,33 @@ impl Hc {
                 error
             }
         })
+    }
+
+    /// A call in a process of its own, for one that can last a whole turn.
+    async fn call_alone(
+        &self,
+        health: Option<crate::health::Recorder>,
+        method: &str,
+        params: Value,
+        deadline_ms: u64,
+    ) -> Result<Value, RuntimeError> {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let line = format!("{request}\n").into_bytes();
+        let stdout = self
+            .program_with(
+                health,
+                &self.options.binary,
+                &["connect".to_string()],
+                Some(line),
+                deadline_ms,
+            )
+            .await?;
+        let reply = stdout
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .and_then(|line| serde_json::from_str::<Value>(line).ok())
+            .ok_or_else(|| failure("hc_failed", format!("hc {method}: no reply")))?;
+        decode_reply(method, reply)
     }
 
     fn connection(
@@ -1166,6 +1192,20 @@ impl Hc {
         }
     }
 
+    /// Its length is the turn of the agent, so health does not count it.
+    pub async fn agent_rest(&self, pane_id: &str, timeout_ms: u64) -> Result<bool, RuntimeError> {
+        let params = json!({
+            "terminal": pane_id,
+            "timeout": timeout_ms as f64 / 1000.0,
+        });
+        let deadline_ms = timeout_ms + DEADLINE_MARGIN_MS;
+        let waited = self
+            .call_alone(None, "terminal.wait", params, deadline_ms)
+            .await
+            .map_err(|error| renamed_not_found(runtime_code::AGENT_NOT_FOUND, error))?;
+        Ok(waited["ended"] == true)
+    }
+
     pub async fn agent_read(
         &self,
         target: &str,
@@ -1470,6 +1510,14 @@ impl PaneRuntime for Hc {
         options: PromptOptions,
     ) -> LocalFuture<'a, Result<AgentStatus, RuntimeError>> {
         Box::pin(Hc::agent_prompt(self, target, prompt, options))
+    }
+
+    fn agent_rest<'a>(
+        &'a self,
+        pane_id: &'a str,
+        timeout_ms: u64,
+    ) -> LocalFuture<'a, Result<bool, RuntimeError>> {
+        Box::pin(Hc::agent_rest(self, pane_id, timeout_ms))
     }
 
     fn agent_read<'a>(

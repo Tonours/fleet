@@ -194,11 +194,19 @@ pub struct Stub {
     pub end_error: RefCell<Option<String>>,
     pub cleanup_proven: Cell<bool>,
     pub cleanup_survivors: RefCell<HashSet<String>>,
+    /// Each wait for an agent to rest, in order.
+    pub waits: RefCell<Vec<RestWait>>,
     pub state_map: RefCell<HashMap<String, Result<PaneStatus, String>>>,
     pub screen_map: RefCell<HashMap<String, String>>,
     pub hold: RefCell<Option<Done>>,
     /// Whether every session belongs to another pane runtime.
     pub foreign: Cell<bool>,
+}
+
+/// A wait for the agent of `session` to rest: `end` says whether it did.
+pub struct RestWait {
+    pub session: String,
+    pub end: tokio::sync::oneshot::Sender<bool>,
 }
 
 pub struct Handle(pub Rc<Stub>);
@@ -360,6 +368,12 @@ impl ExchangePanes for Handle {
             let state = stub.states.borrow_mut().pop_front();
             state.unwrap_or(Ok(IDLE))
         })
+    }
+
+    fn rest(&self, session: String, _timeout_ms: u64) -> LocalFuture<'static, CallResult<bool>> {
+        let (end, rested) = tokio::sync::oneshot::channel();
+        self.0.waits.borrow_mut().push(RestWait { session, end });
+        Box::pin(async { Ok(rested.await.unwrap_or(false)) })
     }
 
     fn owns_runtime(&self, _runtime: Option<&str>) -> bool {
@@ -612,6 +626,7 @@ fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut Thread
         end_error: RefCell::default(),
         cleanup_proven: Cell::new(true),
         cleanup_survivors: RefCell::default(),
+        waits: RefCell::default(),
         state_map: RefCell::default(),
         screen_map: RefCell::default(),
         hold: RefCell::default(),

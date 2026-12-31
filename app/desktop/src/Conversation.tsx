@@ -21,11 +21,13 @@ import {
 } from 'lucide-react';
 import {
   Fragment,
+  memo,
   useContext,
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -48,6 +50,7 @@ import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
 import { columns, useMedia } from './media';
+import { draftAt } from './draft';
 import { MovedMessage, type Reach } from './Moved';
 import type { Telling } from './opening';
 import type { Place } from './place';
@@ -68,13 +71,14 @@ import {
   type Message,
   type Page,
   type ProfileOption,
+  type SavedAttachment,
   type Subject,
   type Turn,
   type Watch,
 } from './dialogue';
 import type { Given } from './useAnswers';
 import {
-  answers, attachmentOnly, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
+  answers, attachmentOnly, goingOn, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
   surplus, toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
@@ -100,6 +104,7 @@ import { dateLabel, momentLabel, unsent } from './board';
 import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
+import { fades } from './fades';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -212,6 +217,8 @@ function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string
   });
 }
 
+const attachmentLine = ({ name, mime, size, path }: SavedAttachment) =>
+  `[Pièce jointe : ${name} (${mime}, ${formatFileSize(size)}) -> ${path}]`;
 const ATTACHMENT_LINE = /^\[Pièce jointe : (.+?) \(([^,]+), ([^)]+)\) -> (.+)\]$/;
 
 function parseUserMessage(raw: string): {
@@ -269,12 +276,12 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
     return (
       <figure
         data-part="sent-attachment"
-        className="m-0 overflow-hidden rounded-xl border border-edge has-[button:focus-visible]:border-foreground"
+        className="m-0 overflow-hidden rounded-xl border border-edge has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-ring"
       >
         <ImagePreview
           src={src}
           name={item.name}
-          className="block cursor-zoom-in focus-visible:-outline-offset-2"
+          className="block cursor-zoom-in outline-none"
         >
           <img src={src} alt="" className="block max-h-40 min-h-10 max-w-52 min-w-10 object-cover" />
         </ImagePreview>
@@ -384,7 +391,7 @@ function ProfilePicker({
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
-          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
+          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
         >
           {selected ? (
             <>
@@ -402,11 +409,11 @@ function ProfilePicker({
         </Select.Trigger>
       </div>
       <Select.Portal>
-        <Select.Positioner side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
+        <Select.Positioner ref={fades} side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
-            className="picker-list arrive w-[23rem]"
+            className="picker-list w-[23rem]"
           >
             <Back close={() => root.current?.close()} />
             {staleProfileId && (
@@ -469,7 +476,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
 }
 
 /** One exchange: what the owner wrote, then what the Chief made of it. */
-function Exchange({ turn, at, leaves }: {
+const Exchange = memo(function Exchange({ turn, at, leaves }: {
   turn: Pick<Turn, 'message' | 'sent' | 'state' | 'finished' | 'live' | 'steps' | 'reply'>;
   at: string;
   /** Its receipt is still to come. */
@@ -510,7 +517,7 @@ function Exchange({ turn, at, leaves }: {
       </div>
     </>
   );
-}
+});
 
 /** Fleet books an alert before sending it, so only `sent` is a delivery. */
 const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
@@ -867,7 +874,8 @@ export function Conversation({
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
-  const [page, setPage] = useState<Page & { loadedBefore?: Turn }>();
+  /** `ended`: its last turn was read alone and is over. The page is read again, for what came after it. */
+  const [page, setPage] = useState<Page & { loadedBefore?: Turn; ended?: boolean }>();
   const id = useRef<string | undefined>(subject?.saved ?? (!subject ? 'global' : undefined));
   const [offset, setOffset] = useState(0);
   /** The first turn of each page that the owner left behind on the way to older ones. */
@@ -1024,14 +1032,21 @@ export function Conversation({
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
-  const [ahead, writeAhead] = useState('');
+  const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
+  const ahead = next.use() ?? '';
   const leaves = !!leaving && busy && !uncertain;
-  const written = leaves ? ahead : draft;
-  useItsEnd(composerInput, about);
+  const written = leaves ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  /** What is typed ahead is no longer about what leaves. */
+  const topics = leaves ? writing.proposals.filter(({ sent }) => !sent) : writing.proposals;
+  useItsEnd(composerInput, topics.at(-1));
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
   const loading = useRef(false);
+  /** The `sequence` that the turn being written is read in. A page and this turn are never read together. */
+  const following = useRef<number>(undefined);
+  /** The page was to be read during that time. */
+  const overdue = useRef(false);
   const paused = scope.board.paused;
   const disabled = scope.disabled || paused || busy;
   /** Of the conversation: an older page does not hold it. */
@@ -1046,12 +1061,12 @@ export function Conversation({
     if (!busy && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
   }, [page, busy, leaving]);
   useLayoutEffect(() => {
-    if (!ahead || busy || uncertain) return;
-    const stays = inField(latest.current);
+    if (!page || !ahead || busy || uncertain) return;
     wrote.current.add(latest.current.proposals.at(-1)?.canonical);
-    write(typed(latest.current, stays ? `${stays}\n\n${ahead}` : ahead));
-    writeAhead('');
-  }, [ahead, busy, uncertain]);
+    /** Gone first: a device that is full has the room for them once. */
+    next.set(null);
+    write(typed(latest.current, goingOn(inField(latest.current), ahead)));
+  }, [!page, ahead, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
@@ -1096,7 +1111,7 @@ export function Conversation({
   }
   /** The owner changes what the field shows. */
   function type(text: string) {
-    if (leaves) return writeAhead(text);
+    if (leaves) return next.set(text);
     wrote.current.add(about?.canonical);
     write(typed(latest.current, text));
   }
@@ -1271,7 +1286,9 @@ export function Conversation({
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
   useEffect(() => {
-    if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
+    if (loading.current || scope.disabled || busy) return;
+    if (following.current === sequence.current) overdue.current = true;
+    else reload((n) => n + 1);
   }, [poll]);
   useEffect(() => onReturn(() => reload((n) => n + 1)), []);
 
@@ -1304,7 +1321,10 @@ export function Conversation({
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const clearChiefKey = clearKey ? clearKey + ':chief' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
-  const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
+  const stored = clearedThrough(clearKey);
+  /** Another window can change it: it is read each time, and stays the same one until then. */
+  const storedMark = useMemo(() => stored, [stored.seq, stored.at, stored.decisions?.join(' ')]);
+  const cleared = clearKey && clearMark?.key === clearKey ? clearMark : storedMark;
   /** What the Chief told by itself is hidden by its rank in this session, and by its cleared reading + ranks across reloads. */
   const [masked, mask] = useState<readonly number[]>([]);
   type ClearedChief = { opening: string; through?: Cursor; ranks?: number[]; at?: number };
@@ -1357,7 +1377,10 @@ export function Conversation({
   const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0 || !!hiddenChief);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
-  const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
+  const told = useMemo(
+    () => weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared),
+    [page, given, cleared],
+  );
   const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
   /** It is on the last page, the only one with a field, so with something that clears. */
   const heard = (when: 'before' | 'since') =>
@@ -1484,14 +1507,41 @@ export function Conversation({
       setDragging(false);
     }
   }, [canStageFiles, dragging]);
+  /** Only the turn being written, unless the page itself is in doubt. What a newer page has replaced is dropped. */
+  const follow = useEffectEvent(() => {
+    if (loading.current || following.current === sequence.current || away()) return;
+    const operation = page?.turns.at(-1)?.operation;
+    if (!operation || page?.ended || error || uncertain) return reload((n) => n + 1);
+    const read = sequence.current;
+    const current = () => alive.current && sequence.current === read;
+    following.current = read;
+    overdue.current = false;
+    exchange(scope, 'operation', { epoch, operation })
+      .then(
+        ({ turn }) => {
+          if (!current()) return;
+          const ended = turn?.state !== 'pending';
+          if (turn)
+            setPage((was) =>
+              was?.turns.at(-1)?.operation === operation
+                ? { ...was, turns: [...was.turns.slice(0, -1), turn], ended }
+                : was,
+            );
+          if (ended || overdue.current) reload((n) => n + 1);
+        },
+        () => current() && reload((n) => n + 1),
+      )
+      .finally(() => {
+        if (following.current === read) following.current = undefined;
+      });
+  });
   // Stream live thinking/tool steps and partial text while a turn is running.
+  const follows = isPending || !!page?.ended;
   useEffect(() => {
-    if (!active || !isPending || scope.disabled || busy || paused) return;
-    const timer = window.setInterval(() => {
-      if (!loading.current && !away()) reload((n) => n + 1);
-    }, 350);
+    if (!active || !follows || scope.disabled || busy || paused) return;
+    const timer = window.setInterval(follow, 350);
     return () => window.clearInterval(timer);
-  }, [active, isPending, scope.disabled, busy, paused]);
+  }, [active, follows, scope.disabled, busy, paused]);
 
   async function addFiles(list: FileList | File[]) {
     if (!canStageFiles) return;
@@ -1643,9 +1693,7 @@ export function Conversation({
           const preview = pendingFiles[idx]?.previewUrl;
           if (preview) attachmentPreviewCache.set(item.path, preview);
         });
-        attachmentLines = saved
-          .map((item) => `[Pièce jointe : ${item.name} (${item.mime}, ${formatFileSize(item.size)}) -> ${item.path}]`)
-          .join('\n');
+        attachmentLines = saved.map(attachmentLine).join('\n');
       } catch (reason) {
         if (alive.current) {
           setBusy(false);
@@ -1833,7 +1881,7 @@ export function Conversation({
           )}
           <Answered
             told={item.answer}
-            link={item.answer.thread ? subjects?.(item.answer.thread) : null}
+            links={subjects}
             board={scope.board}
             now={poll.at}
           />
@@ -1892,7 +1940,10 @@ export function Conversation({
     disabled: busy || uncertain,
   });
   const words = toSend(writing);
-  const extra = surplus(about, written);
+  /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
+  const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
+  /** What is typed ahead goes without the files of what leaves. */
+  const extra = surplus(topics.at(-1), written, leaves ? '' : room);
   const sendable = (!!words.trim() || files.length > 0) && !extra;
   const halted =
     stopped ||
@@ -1974,7 +2025,7 @@ export function Conversation({
                       clearDecisions();
                       clearDrafts(scope);
                       write({ own: '', proposals: [] });
-                      writeAhead('');
+                      next.set(null);
                     }}
                   >
                     <p>
@@ -2057,7 +2108,7 @@ export function Conversation({
               </Button>
             </StatusLabel>
           ),
-          storageIssue && (
+          (storageIssue || next.refused()) && (
             <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
               Stockage local indisponible. Le brouillon ne sera pas conservé.
             </StatusLabel>
@@ -2076,7 +2127,7 @@ export function Conversation({
             data-part="follow-latest"
             aria-label="Dernier message"
             title="Revenir au dernier message"
-            className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
+            className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-md bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
               onToField(atRest.current ?? composerInput.current);
@@ -2153,7 +2204,7 @@ export function Conversation({
           <form
             data-dragging={dragging ? 'true' : undefined}
             className={cn(
-              'composer-box relative transition-colors',
+              'composer-box relative',
               wake && 'isolate bg-transparent hover:border-muted-foreground has-[>button:focus-visible]:[--muted-foreground:var(--foreground)]',
               dragging && 'border-dashed border-foreground/50 bg-secondary/80',
             )}
@@ -2182,7 +2233,7 @@ export function Conversation({
             )}
             <About
               id={subjectId}
-              proposals={writing.proposals}
+              proposals={topics}
               inert={!!wake}
               disabled={busy || uncertain}
               putAway={() => {
@@ -2209,9 +2260,12 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:bg-clip-content pointer-coarse:pt-1 pointer-coarse:pr-1 pointer-coarse:pb-5 pointer-coarse:pl-5"
+                        className="group/remove absolute top-1 right-1 flex outline-none pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1"
                       >
-                        <X aria-hidden className="size-2.5" />
+                        <X
+                          aria-hidden
+                          className="size-4 rounded-xs bg-background/90 p-0.75 text-foreground -outline-offset-2 outline-ring group-hover/remove:bg-surface-strong group-focus-visible/remove:outline-2 motion-safe:transition-[background-color] pointer-coarse:size-5 pointer-coarse:p-1.25"
+                        />
                       </button>
                     </div>
                   ) : (
@@ -2229,7 +2283,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-secondary motion-safe:transition-[color,background-color] hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
                       </button>

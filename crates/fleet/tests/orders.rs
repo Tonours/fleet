@@ -21,10 +21,12 @@ use fleet::storage::db::{
     ThreadState, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms, parse_ms, skew_clock};
-use rusqlite::Connection;
+use rusqlite::{Connection, ffi};
 use serde_json::{Map, Value, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::path::Path;
+use std::ptr::null_mut;
 use std::rc::Rc;
 use std::time::Duration;
 use support::{Env, Repos, git, params, project_with, reopened, repos, setup};
@@ -156,8 +158,37 @@ async fn launched(env: &Env, id: &str) -> Order {
     read()
 }
 
+/// What `fleet order show` says of an order. The row of a window says the same.
 fn show(orders: &Orders, id: &str) -> Value {
-    orders.show(Some(&json!({ "id": id }))).expect("show")
+    let shown = orders.show(Some(&json!({ "id": id }))).expect("show");
+    let page = orders.page(None).expect("page");
+    let rows = ["open", "closed"].map(|part| page[part].as_array().expect("rows"));
+    let row = rows.into_iter().flatten().find(|row| row["id"] == id);
+    let row = row.expect("a row");
+    let open = shown["closedAt"].is_null();
+    let of_open = |value: &Value| if open { value.clone() } else { json!(null) };
+    let pieces = |of: &Value| -> Vec<Value> {
+        let all = of["evidence"].as_array().expect("evidence").iter();
+        all.map(|piece| json!([piece["name"], piece["state"]]))
+            .collect()
+    };
+    assert_eq!(pieces(row), pieces(&shown));
+    for key in ["title", "phase", "stale", "caution", "expectations", "cost"] {
+        assert_eq!(row[key], shown[key], "{key}");
+    }
+    for key in ["number", "url", "head", "weakened", "optional"] {
+        assert_eq!(row["pr"][key], shown["pull"][key], "{key}");
+    }
+    for (key, said) in [
+        ("who", shown["next"]["who"].clone()),
+        ("action", shown["next"]["action"].clone()),
+        ("thread", shown["thread"]["state"].clone()),
+        ("hold", of_open(&shown["hold"])),
+        ("suspended", of_open(&shown["suspended"])),
+    ] {
+        assert_eq!(row[key], said, "{key}");
+    }
+    shown
 }
 
 #[test]
@@ -5366,6 +5397,59 @@ fn a_window_shows_the_orders_that_go_on_and_what_the_closed_ones_cost() {
         assert!(made.orders.page(Some(&both)).is_err());
         let unknown = json!({"before": "o-none"});
         assert!(made.orders.page(Some(&unknown)).is_err());
+    });
+}
+
+thread_local! {
+    static RECORDS_READ: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts the reads of the whole record of an order.
+unsafe extern "C" fn ran(
+    _: c_uint,
+    _: *mut c_void,
+    statement: *mut c_void,
+    _: *mut c_void,
+) -> c_int {
+    // SAFETY: `SQLITE_TRACE_STMT` hands over a live statement, which keeps its text.
+    let text = unsafe { CStr::from_ptr(ffi::sqlite3_sql(statement.cast())) };
+    let whole = b"SELECT * FROM factory_facts WHERE order_id = ?";
+    if text.to_bytes().starts_with(whole) {
+        RECORDS_READ.set(RECORDS_READ.get() + 1);
+    }
+    0
+}
+
+unsafe extern "C" fn opened_traced(
+    db: *mut ffi::sqlite3,
+    _: *mut *mut c_char,
+    _: *const ffi::sqlite3_api_routines,
+) -> c_int {
+    // SAFETY: SQLite calls this with the connection that it just opened.
+    unsafe { ffi::sqlite3_trace_v2(db, ffi::SQLITE_TRACE_STMT, Some(ran), null_mut()) }
+}
+
+#[test]
+fn a_window_reads_the_record_of_each_order_once() {
+    // SAFETY: both functions live as long as the process.
+    unsafe { ffi::sqlite3_auto_extension(Some(opened_traced)) };
+    run(async {
+        let made = Reviewed::new().await;
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        made.submit(&json!({})).await.expect("handed over");
+        assert_eq!(made.settled().await["phase"], "ready");
+        let reads = || {
+            RECORDS_READ.set(0);
+            made.orders.page(None).expect("page");
+            RECORDS_READ.get()
+        };
+        assert_eq!(reads(), 1, "one that goes on");
+        let closed = json!({"id": made.line.id, "reason": "enough"});
+        made.orders.abandon(Some(&closed)).expect("abandoned");
+        // What comes back in closed orders is read once for all pages.
+        reads();
+        assert_eq!(reads(), 1, "one that closed");
     });
 }
 

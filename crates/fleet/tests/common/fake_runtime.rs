@@ -58,6 +58,9 @@ struct State {
     busy_remaining: usize,
     process_info_timeout: bool,
     notifications: Vec<(String, String)>,
+    notify_attempts: usize,
+    notify_delay: std::time::Duration,
+    notify_error: Option<String>,
     focused: Vec<String>,
     displayed: HashMap<String, String>,
     tokens: HashMap<String, HashMap<String, String>>,
@@ -143,6 +146,17 @@ impl FakeRuntime {
 
     pub fn notifications(&self) -> Vec<(String, String)> {
         self.state.borrow().notifications.clone()
+    }
+
+    pub fn notify_attempts(&self) -> usize {
+        self.state.borrow().notify_attempts
+    }
+
+    /// Each notification takes `delay`, then fails with `error` if there is one.
+    pub fn set_notifier(&self, delay: std::time::Duration, error: Option<&str>) {
+        let mut state = self.state.borrow_mut();
+        state.notify_delay = delay;
+        state.notify_error = error.map(str::to_string);
     }
 
     pub fn focused(&self) -> Vec<String> {
@@ -708,6 +722,17 @@ impl PaneRuntime for FakeRuntime {
         Box::pin(async move {
             if !self.capabilities.notify {
                 return Err(RuntimeError::unsupported(self.name(), "notify"));
+            }
+            let (delay, error) = {
+                let mut state = self.state.borrow_mut();
+                state.notify_attempts += 1;
+                (state.notify_delay, state.notify_error.clone())
+            };
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            if let Some(message) = error {
+                return Err(err("stub", message));
             }
             let mut state = self.state.borrow_mut();
             state.call_log.push("notification_show".to_string());

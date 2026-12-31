@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { beside, day, morning, name, now, put } from './beside';
-import { climb, drag, faint, filled, lift, poll, raw, roll, shapes, tinted, unmarked } from './rig';
+import { caretAt, climb, drag, faint, filled, lift, poll, raw, roll, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -587,12 +587,13 @@ test('The line names what stops a message, and says when a draft is kept', { tag
   expect(asked(rig)).toEqual([]);
 });
 
-test('A pause of Fleet takes the field away with its reason, and gives it back with its text', { tag: '@flow' }, async ({ page }) => {
+test('A pause of Fleet takes the field away with its reason, and gives it back with its text and its caret', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 944 });
   let paused = false;
   const rig = await day(page, { ...morning(), adjust: (board) => void Object.assign(board, { paused }) });
   await writes(page);
   await field(page).fill(text);
+  await caretAt(field(page), 1);
   paused = true;
   await poll(page);
   await expect(beside(page)).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi.');
@@ -601,6 +602,8 @@ test('A pause of Fleet takes the field away with its reason, and gives it back w
   paused = false;
   await poll(page);
   await expect(field(page)).toHaveValue(text);
+  await expect(field(page)).toBeFocused();
+  await expect.poll(() => field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(1);
   await says(page, calm);
   expect(asked(rig)).toEqual([]);
 });

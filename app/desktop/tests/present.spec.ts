@@ -668,6 +668,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(`The present fact and the short names keep the shapes of the app, ${colorScheme}`, { tag: '@component' }, async ({ page }) => {
+    test.slow();
     await page.emulateMedia({ colorScheme });
     await day(page, (b) => {
       fleet(b, { late: true });

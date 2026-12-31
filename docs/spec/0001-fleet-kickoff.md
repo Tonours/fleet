@@ -86,7 +86,7 @@ The rule behind the split: **no model holds state, and the daemon never reasons*
 
 The daemon owns `fleet.sqlite` through `better-sqlite3` (WAL mode, `synchronous = FULL`). Clients and sessions never open it. They go through the daemon's socket, mostly through the `fleet` CLI.
 
-> ⚠️ Since the fleet owns its storage, `synchronous = FULL` is our choice: a commit survives a power loss as well as a crash. The [effect executor](#effect-execution) still reconciles before any retry, so correctness does not depend on it.
+> ⚠️ Since the fleet owns its storage, `synchronous = FULL` is our choice: a commit survives a power loss as well as a crash. Two background writes that nobody waits for are the exception, the health counters and the time of the owner's last input: they survive a crash of the daemon, but a power loss can lose those written since the last synced commit. The [effect executor](#effect-execution) still reconciles before any retry, so correctness does not depend on it.
 
 **Supervision.** On a storage error the daemon exits non-zero and the service manager restarts it. On start it resumes from the storage: admitted ticks without a recorded outcome run again, open asks are delivered again, effects in `executing` go through reconcile.
 

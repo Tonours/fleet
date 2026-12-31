@@ -13,6 +13,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
+import { follow } from './follow';
 import { useMedia } from './media';
 import { shortName, wholeName } from './names';
 import { host } from './phone';
@@ -146,6 +147,8 @@ const names: Record<Target, string> = {
   },
   'macbook-work': 'macbook-work',
 };
+
+const followBar = follow('--bar');
 
 function DiagnosticsDialog({
   board,
@@ -379,7 +382,7 @@ export default function App({ forgotten }: {
   const over = board?.desktop && space && !columns && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
-      <header className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
+      <header ref={followBar} className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
         <div className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:gap-0">
           <div id="spaces" className="contents" />
           {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground">Fleet</p>}
@@ -443,7 +446,7 @@ export default function App({ forgotten }: {
             tabIndex={0}
             aria-busy={loading}
             aria-label={factory ? 'Conversation avec Fleet' : board?.desktop && space ? 'Fleet · ' + space : 'Activité Fleet'}
-            className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere focus-visible:-outline-offset-2 [overflow-anchor:none]"
+            className="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere [overflow-anchor:none]"
           >
             {board?.desktop ? (
               <ReferenceScope board={board as Reading}>

@@ -3,30 +3,25 @@ import { useEffect, useState, type ComponentProps, type MouseEvent } from 'react
 import { Turning } from '#components/turning';
 import { cn } from '#lib/utils';
 
-/** The tint of a line goes past its words, on both sides. */
-export const bleed =
-  'hover:shadow-[0.75rem_0_var(--accent),-0.75rem_0_var(--accent)] focus-visible:shadow-[0.75rem_0_var(--surface-strong),-0.75rem_0_var(--surface-strong)]';
-
 const styles = cva(
   // Labels wrap between words, never inside one.
-  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-sm border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 data-waiting:relative data-waiting:opacity-100!',
+  'inline-flex max-w-full cursor-pointer items-center justify-center rounded-md border border-transparent text-center text-sm font-medium wrap-normal text-balance disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-50 data-waiting:relative data-waiting:opacity-100!',
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/85 active:bg-primary/75',
-        outline: 'border-input bg-background text-foreground hover:bg-accent active:bg-surface-strong',
-        soft: 'bg-secondary text-foreground hover:bg-surface-strong active:bg-edge',
+        default: 'bg-primary text-primary-foreground shadow-(--main-depth) hover:bg-primary-hover active:bg-primary/75',
+        outline: 'border-(--control-edge) bg-control bg-clip-padding text-foreground shadow-(--control-depth) hover:bg-control-hover active:bg-surface-strong',
         ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-surface-strong',
         link: 'bg-transparent text-muted-foreground underline underline-offset-3 hover:bg-transparent hover:text-foreground active:text-muted-foreground',
-        // Red is a word here, not a ground: the button of a surface that is filled is the one that sends.
-        destructive: 'border-input bg-background text-destructive hover:bg-accent active:bg-surface-strong',
+        // Red is a word and a line here, not a ground: the button of a surface that is filled is the one that sends.
+        destructive: 'border-destructive/45 bg-transparent contrast-more:border-destructive text-destructive hover:bg-accent active:bg-surface-strong',
       },
       size: {
         // One line of 20 px and its outline make a control of 32.
         default: 'gap-2 px-3 py-1.25',
         icon: 'size-8 shrink-0 p-0',
         // One line of a list: it carries foreign text, so it may break anywhere.
-        row: `w-full justify-start gap-2 px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground ${bleed}`,
+        row: 'bleed w-full justify-start gap-2 px-0 py-2 text-left font-normal text-wrap wrap-anywhere text-foreground',
       },
     },
     defaultVariants: { size: 'default' },

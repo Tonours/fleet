@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react';
+import { CircleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './ui/button';
 
@@ -23,7 +23,7 @@ export function Stopped({
   return (
     <div data-part="stopped" className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm/5">
       <p role="status" className="m-0 min-w-0 text-foreground">
-        <TriangleAlert aria-hidden className="mr-2 inline size-4 align-[-0.2em] text-warning" />
+        <CircleAlert aria-hidden className="mr-2 inline size-4 align-[-0.2em] text-warning" />
         {cause}
         {kept && <span data-part="draft-preserved"> Ton brouillon est gardé.</span>}
       </p>

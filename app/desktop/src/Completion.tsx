@@ -94,7 +94,9 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
     e.stopPropagation();
     return true;
   }
-  const see = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : undefined);
+  /** Only in a name: everywhere else, what moves the caret would draw the page once more. */
+  const see = ({ selectionStart: at, selectionEnd, value }: HTMLTextAreaElement) =>
+    setCaret(at === selectionEnd && naming(value, at) ? at : undefined);
   return {
     key,
     /** For the text field. */
@@ -133,6 +135,7 @@ function List({ id, acts, names, at, take }: {
       role="listbox"
       aria-label="Commandes et skills"
       data-part="completion"
+      data-side="top"
       // The field keeps the focus and its caret.
       onMouseDown={(e) => e.preventDefault()}
       className="picker-list absolute inset-x-0 bottom-full z-30 mb-2 [--available-height:min(20rem,40vh)] [--available-width:100%]"

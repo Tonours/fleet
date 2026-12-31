@@ -270,9 +270,10 @@ test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ 
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');
   await expect(row).toBeVisible();
-  // Its ring, for who asks for more contrast, is drawn inside the row.
+  // It is drawn inside the row.
   const { ring, asked } = await focusMark(page, row);
-  expect(ring).toBeNull();
-  expect(asked!.width).toBeGreaterThanOrEqual(1);
-  expect(asked!.offset).toBeLessThanOrEqual(-asked!.width);
+  for (const one of [ring, asked]) {
+    expect(one!.width).toBeGreaterThanOrEqual(2);
+    expect(one!.offset).toBeLessThanOrEqual(-one!.width);
+  }
 });

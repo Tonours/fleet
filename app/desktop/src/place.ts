@@ -166,15 +166,20 @@ export function createPlace() {
     tell(next);
   }
 
+  /** Told to stay where it is, Safari ends the scroll that a key has begun. */
+  function go(to: number) {
+    if (Math.abs(to - main.scrollTop) >= 1) main.scrollTop = to;
+  }
+
   function reach() {
     support.yields();
     const last = news();
-    if (follows === 'request') main.scrollTop = top(opening());
-    else if (pinned || follows === 'end') main.scrollTop = main.scrollHeight;
+    if (follows === 'request') go(top(opening()));
+    else if (pinned || follows === 'end') go(end());
     else if (last) {
       const view = clearing(main);
       const { top: first, bottom } = last.getBoundingClientRect();
-      main.scrollTop += Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom));
+      go(main.scrollTop + Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom)));
     }
   }
 
@@ -263,10 +268,12 @@ export function createPlace() {
 
   /** Something came or left. The opening and the field get their room before the page is drawn, then the view is held. */
   function change(all: MutationRecord[]) {
+    /** What is written at its foot moves nothing until it takes one more line, or one less. */
+    if (all.every(({ target }) => foot.contains(target)) && foot.getBoundingClientRect().height === field?.height) return;
     if (hidden()) return;
     make();
     /** What the owner unfolds is no news: from now on the page ends there for them. */
-    if (all.some(({ type }) => type === 'attributes')) ended = end();
+    if (all.some(({ attributeName }) => attributeName === 'open')) ended = end();
     hold();
   }
 
@@ -385,6 +392,8 @@ export function createPlace() {
       /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */
       const changes = new MutationObserver(change);
       changes.observe(main, { childList: true, characterData: true, subtree: true, attributeFilter: ['open'] });
+      /** A line typed too: its size comes with the next frame, and the owner can have scrolled before. */
+      changes.observe(foot, { subtree: true, attributeFilter: ['style'] });
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {

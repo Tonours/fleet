@@ -2,23 +2,28 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { find, open, result } from './rig';
+import { caretAt, find, open, result, seedMessages } from './rig';
 
-/** Somewhere the owner writes, once all that its act waits for is there but its texts. */
+/** Somewhere the owner writes. */
 interface Place {
-  open(page: Page): Promise<Locator>;
+  /** The window that it needs. */
+  start?(page: Page): Promise<Rig>;
+  /** From a window that has just opened to its texts, once all that their act waits for is there but them. */
+  reach(page: Page): Promise<Locator>;
   act: string | RegExp;
   /** Each text by its name, with the most that the daemon takes of it when it counts it whole. */
   texts: Record<string, number | undefined>;
   /** Enter sends a message. Anywhere else it starts a line. */
   message?: true;
 }
+type Rig = Awaited<ReturnType<typeof open>>;
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
+const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
+const usine = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 
-async function factory(page: Page) {
-  const rig = await open(page, undefined, true, true, {
+const factory = (page: Page) =>
+  open(page, undefined, true, true, {
     now,
     prepare: (chat) =>
       Object.assign(chat.factory, {
@@ -28,33 +33,47 @@ async function factory(page: Page) {
         orders: [order('export', 'building', now, { title: 'Exporter', acts: ['suspend', 'abandon'], who: 'owner', action: 'answer it' })],
       }),
   });
-  await tab(page, /^Usine/).click();
-  return { ...rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
+
+async function newOrder(page: Page) {
+  await space(page, /^Usine/).click();
+  await usine(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  return page.getByRole('form', { name: 'Nouvel ordre' });
 }
 
 async function ends(page: Page, how: string) {
-  const { view } = await factory(page);
-  await view.getByRole('button', { name: how }).click();
+  await space(page, /^Usine/).click();
+  await usine(page).getByRole('button', { name: how }).click();
   return page.getByRole('alertdialog');
+}
+
+/** Shows a text that is folded, unless what was kept there has shown it already. */
+async function unfold(text: Locator, by: Locator) {
+  await text.or(by).first().waitFor();
+  if (!(await text.count())) await by.click();
+}
+
+async function pull(page: Page) {
+  await space(page, /^Mes PR/).click();
+  const result = page.getByRole('button', { name: 'Voir le résultat' });
+  await unfold(result, page.getByText('Affiner les droits'));
+  await result.click();
+  return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
 /** Every text of the window. A new one joins with one line. */
 const places: Record<string, Place> = {
   'a message to Fleet': {
-    async open(page) {
-      await open(page, undefined, true, true);
-      return page.locator('[data-part=composer]');
-    },
+    reach: async (page) => page.locator('[data-part=composer]'),
     act: 'Envoyer',
     texts: { 'Message à Fleet': 8192 },
     message: true,
   },
   'a message to an agent': {
-    async open(page) {
-      await day(page, morning());
+    start: (page) => day(page, morning()),
+    async reach(page) {
       const list = await every(page);
       await list.getByRole('listitem').getByRole('button').filter({ hasText: 'Iris' }).first().click();
-      await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+      await unfold(beside(page).getByRole('textbox'), beside(page).getByRole('button', { name: /^Écrire à l’agent/ }));
       return beside(page);
     },
     act: /^Envoyer/,
@@ -62,51 +81,48 @@ const places: Record<string, Place> = {
     message: true,
   },
   'an answer': {
-    async open(page) {
-      await open(page, undefined, true, true);
+    async reach(page) {
       const card = page.locator('[data-part=ask-decision]');
-      await card.locator('[data-option-other]').click();
+      await unfold(card.getByRole('textbox'), card.locator('[data-option-other]'));
       return card;
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
   },
   'a detail beside a choice': {
-    async open(page) {
-      await open(page, undefined, true, true);
+    async reach(page) {
       const card = page.locator('[data-part=ask-decision]');
       await card.getByRole('radio', { name: /Griser/ }).check();
-      await card.getByRole('button', { name: 'Ajouter une précision' }).click();
+      await unfold(card.getByRole('textbox'), card.getByRole('button', { name: 'Ajouter une précision' }));
       return card;
     },
     act: 'Continuer',
     texts: { 'Précision (facultative)': 4096 - '[grey] Griser le bouton Exporter\n'.length },
   },
   'an order': {
-    async open(page) {
-      const { view } = await factory(page);
-      await view.getByRole('button', { name: 'Nouvel ordre' }).click();
-      return page.getByRole('form', { name: 'Nouvel ordre' });
-    },
+    start: factory,
+    reach: newOrder,
     act: /^Lancer/,
     texts: { Demande: 64 * 1024, 'Résultat attendu': 300, 'À ne pas changer': 300 },
   },
   'the line of a project': {
-    async open(page) {
-      const { view } = await factory(page);
-      await view.getByRole('button', { name: /^Lignes/ }).click();
-      await view.getByRole('button', { name: 'Ajouter une étape' }).click();
-      await view.getByLabel('Nom de l’étape 1').fill('changelog');
-      return view.getByRole('article', { name: 'Ligne de web' });
+    start: factory,
+    async reach(page) {
+      await space(page, /^Usine/).click();
+      await usine(page).getByRole('button', { name: /^Lignes/ }).click();
+      const line = page.getByRole('article', { name: 'Ligne de web' });
+      await unfold(line.getByLabel('Nom de l’étape 1'), line.getByRole('button', { name: 'Ajouter une étape' }));
+      await line.getByLabel('Nom de l’étape 1').fill('changelog');
+      return line;
     },
     act: /^Revoir/,
     texts: { 'Consignes pour l’agent': undefined, 'Ce que demande l’étape 1': 300, 'Fichiers et dossiers réservés': undefined },
   },
-  'why an order waits': { open: (page) => ends(page, 'Suspendre…'), act: 'Suspendre', texts: { Pourquoi: 1000 } },
-  'why an order ends': { open: (page) => ends(page, 'Abandonner…'), act: 'Abandonner', texts: { Pourquoi: 1000 } },
+  'why an order waits': { start: factory, reach: (page) => ends(page, 'Suspendre…'), act: 'Suspendre', texts: { Pourquoi: 1000 } },
+  'why an order ends': { start: factory, reach: (page) => ends(page, 'Abandonner…'), act: 'Abandonner', texts: { Pourquoi: 1000 } },
   'why a proposal is refused': {
-    async open(page) {
-      await open(page, undefined, true, true, {
+    start: (page) =>
+      open(page, undefined, true, true, {
         now,
         eligible: false,
         prepare: ({ queue }) => {
@@ -120,29 +136,32 @@ const places: Record<string, Place> = {
             },
           };
         },
-      });
+      }),
+    async reach(page) {
+      await space(page, /^Fleet/).click();
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
       await page.getByRole('button', { name: 'Refuser…' }).click();
       const question = page.getByRole('alertdialog');
-      await question.getByLabel('Raison').selectOption({ index: 1 });
+      const reason = question.getByLabel('Raison');
+      if (!(await reason.inputValue())) await reason.selectOption({ index: 1 });
       return question;
     },
     act: 'Refuser',
     texts: { 'Précision, facultative': 1000 },
   },
   'a correction': {
-    async open(page) {
-      const { dialog } = await result(page);
-      await dialog.getByText('Demander une correction').click();
+    async reach(page) {
+      const dialog = await pull(page);
+      await unfold(dialog.getByLabel('Ce qui doit changer'), dialog.getByText('Demander une correction'));
       return dialog;
     },
     act: 'Envoyer à l’agent',
     texts: { 'Ce qui doit changer': 4096 },
   },
   'a check': {
-    async open(page) {
-      const { dialog } = await result(page);
+    async reach(page) {
+      const dialog = await pull(page);
       await dialog.getByRole('button', { name: 'Ajouter une vérification' }).click();
       return dialog;
     },
@@ -150,9 +169,9 @@ const places: Record<string, Place> = {
     texts: { Scénario: 180, 'Étapes suivies': 2048, 'Comportement observé': 4096 },
   },
   'a request for a review': {
-    async open(page) {
-      const { dialog } = await result(page);
-      await dialog.getByText('Demander une review').click();
+    async reach(page) {
+      const dialog = await pull(page);
+      await unfold(dialog.getByLabel('Message de review'), dialog.getByText('Demander une review'));
       await dialog.getByLabel('Destinataire Slack').selectOption('dm:lea');
       return dialog;
     },
@@ -160,6 +179,7 @@ const places: Record<string, Place> = {
     texts: { 'Message de review': 1200 },
   },
 };
+const start = (page: Page, { start }: Place) => (start ? start(page) : open(page, undefined, true, true));
 
 /** A field is as high as its text, up to the limit of its style. Past it, it scrolls to the line that was just typed. */
 const shown = (field: Locator) =>
@@ -171,9 +191,11 @@ const shown = (field: Locator) =>
     };
   });
 
-for (const [name, { open, act, texts, message }] of Object.entries(places)) {
+for (const [name, one] of Object.entries(places)) {
+  const { act, texts, message } = one;
   test(`${name} grows with its text, keeps one that is too long, and leaves with Ctrl Enter`, { tag: '@flow' }, async ({ page }) => {
-    const place = await open(page);
+    await start(page, one);
+    const place = await one.reach(page);
     const send = place.getByRole('button', { name: act });
     for (const text of Object.keys(texts)) await place.getByLabel(text).fill('Un mot');
     if (!message)
@@ -227,9 +249,263 @@ for (const [name, { open, act, texts, message }] of Object.entries(places)) {
   });
 }
 
+for (const [name, one] of Object.entries(places))
+  test(`${name} is there with its caret once it opens again, and after a reload`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, one);
+    const names = Object.keys(one.texts);
+    const written = (text: string) => `${text}, en deux\nlignes`;
+    const is = async (caret?: number) => {
+      const place = await one.reach(page);
+      for (const text of names) await expect(place.getByLabel(text)).toHaveValue(written(text));
+      const last = place.getByLabel(names.at(-1)!);
+      await expect.poll(() => last.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(caret ?? written(names.at(-1)!).length);
+    };
+    const place = await one.reach(page);
+    for (const text of names) await place.getByLabel(text).fill(written(text));
+    await caretAt(place.getByLabel(names.at(-1)!), 4);
+    const over = page.getByRole('dialog').or(page.getByRole('alertdialog'));
+    await expect(async () => {
+      if (await over.count()) await page.keyboard.press('Escape');
+      await expect(over).toHaveCount(0, { timeout: 500 });
+    }).toPass();
+    for (const name of [/^Reviews/, /^Fleet/]) await space(page, name).click();
+    await is(4);
+    await page.reload();
+    await is();
+  });
+
+test('A refusal that was left keeps its reason', { tag: '@flow' }, async ({ page }) => {
+  const one = places['why a proposal is refused'];
+  await start(page, one);
+  const reason = (await one.reach(page)).getByLabel('Raison');
+  await reason.selectOption({ index: 2 });
+  const chosen = await reason.inputValue();
+  await page.reload();
+  await one.reach(page);
+  await expect(reason).toHaveValue(chosen);
+});
+
+const unkept = (page: Page) =>
+  page
+    .getByText(/^Le brouillon reste seulement dans cette fenêtre|Le brouillon ne sera pas conservé|^Brouillon en mémoire uniquement/)
+    .filter({ visible: true });
+
+for (const [name, one] of Object.entries(places))
+  test(`${name} says that this device keeps nothing more`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, one);
+    const place = await one.reach(page);
+    const said = unkept(page);
+    await expect(said).toHaveCount(0);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await place.getByLabel(Object.keys(one.texts)[0]).pressSequentially('Un mot');
+    await expect(said).toHaveCount(1);
+    await expect(said).toBeInViewport();
+  });
+
+/** What the daemon makes of the next messages: it takes them, unless it `answers` something else first. */
+function takes({ chat }: Rig, answers: Promise<string | undefined>) {
+  const { handle } = chat;
+  chat.handle = (q) => (q.message || q['agent-message']?.message ? answers.then((reason) => reason ?? handle(q)) : handle(q));
+}
+
+for (const name of ['a message to Fleet', 'a message to an agent']) {
+  const one = places[name];
+  const writes = async (page: Page) => (await one.reach(page)).getByRole('textbox');
+
+  for (const [what, reason, after] of [
+    ['received', undefined, 'Demain, Puis préviens-moi.'],
+    ['refused', 'rejected', 'Classe le dossier.\n\nPuis préviens-moi.Demain, '],
+  ] as const)
+    test(`what is typed while ${name} leaves goes on once it is ${what}`, { tag: '@flow' }, async ({ page }) => {
+      let answer!: (reason?: string) => void;
+      takes(await start(page, one), new Promise((done) => (answer = done)));
+      const field = await writes(page);
+      await field.fill('Classe le dossier.');
+      await field.press('Enter');
+      await expect(field).toHaveValue('');
+      await page.keyboard.type('Puis préviens-moi.');
+      await page.keyboard.press('Enter');
+      await expect(field, 'it waits for the first one').toHaveValue('Puis préviens-moi.');
+      await caretAt(field, 0);
+      answer(reason);
+      await expect(page.getByText('Envoi…')).toHaveCount(0);
+      if (reason) await expect(field).toHaveValue(/^Classe/);
+      await page.keyboard.type('Demain, ');
+      await expect(field).toHaveValue(after);
+    });
+
+  test(`what is typed while ${name} leaves is there after a reload`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page, one);
+    const { handle } = rig.chat;
+    rig.chat.handle = (q) => {
+      const taken = handle(q);
+      return q.message || q['agent-message']?.message ? (new Promise(() => {}) as never) : taken;
+    };
+    const field = await writes(page);
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await page.keyboard.type('Puis préviens-moi.');
+    await page.reload();
+    await expect(await writes(page)).toHaveValue('Puis préviens-moi.');
+    await expect(page.getByText('Classe le dossier.', { exact: true })).toHaveCount(1);
+  });
+
+  test(`what is typed while ${name} leaves is counted, and stays on a device that is full`, { tag: '@flow' }, async ({ page }) => {
+    let answer!: (reason?: string) => void;
+    takes(await start(page, one), new Promise((done) => (answer = done)));
+    const field = await writes(page);
+    await field.fill('Classe le dossier.');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await field.fill('a'.repeat(8192 + 12));
+    await expect(page.getByText('12 caractères de trop.')).toBeVisible();
+    const next = 'Puis préviens-moi. '.repeat(60);
+    await field.fill(next);
+    await expect(unkept(page)).toHaveCount(0);
+    await page.evaluate(() => {
+      const { setItem } = Storage.prototype;
+      const used = () => Object.entries(localStorage).join('').length;
+      const most = used();
+      Storage.prototype.setItem = function (key, value) {
+        const before = this.getItem(key);
+        setItem.call(this, key, value);
+        if (used() <= most) return;
+        if (before === null) this.removeItem(key);
+        else setItem.call(this, key, before);
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
+    await field.pressSequentially('Merci.');
+    await expect(unkept(page)).toHaveCount(1);
+    answer('rejected');
+    await expect(field).toHaveValue(`Classe le dossier.\n\n${next}Merci.`);
+    await page.reload();
+    await expect(await writes(page)).toHaveValue(`Classe le dossier.\n\n${next}Merci.`);
+  });
+}
+
+for (const [how, what] of [
+  ['refused', { refusal: 'order suspend refused: order export is closed' }],
+  ['left without an answer', { failure: 'timeout' }],
+] as const)
+  test(`the reason of an act that is ${how} waits for the next try, and goes once it is done`, { tag: '@flow' }, async ({ page }) => {
+    const { chat } = await factory(page);
+    const question = await ends(page, 'Suspendre…');
+    await question.getByLabel('Pourquoi').fill('Après la livraison.');
+    Object.assign(chat.factory, what);
+    await question.getByRole('button', { name: 'Suspendre' }).click();
+    await expect(usine(page).getByRole('alert')).toBeVisible();
+    Object.assign(chat.factory, { refusal: undefined, failure: undefined });
+    await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
+    await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+    await question.getByRole('button', { name: 'Suspendre' }).click();
+    await usine(page).getByRole('button', { name: 'Reprendre' }).click();
+    await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
+    await expect(question.getByLabel('Pourquoi')).toHaveValue('');
+  });
+
+for (const name of ['a message to Fleet', 'a message to an agent'])
+  test(`a letter in ${name} costs one layout, and styles nothing else`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const field = (await places[name].reach(page)).getByRole('textbox');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount')!.value;
+    await field.fill('Un mot');
+    const before = await layouts();
+    await field.pressSequentially('a'.repeat(20));
+    expect((await layouts()) - before).toBeLessThan(40);
+    /** A text written in the document too wakes each rule that looks at what the page holds. */
+    expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
+  });
+
+/** Counts the components that React draws, as its own tools do, and the boxes that the page measures. */
+const counted = (page: Page) =>
+  page.addInitScript(() => {
+    interface Fiber { tag: number; flags: number; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null }
+    const add = () => Object.assign(window, { done: Reflect.get(window, 'done') + 1 });
+    const { getBoundingClientRect } = Element.prototype;
+    Element.prototype.getBoundingClientRect = function () {
+      add();
+      return getBoundingClientRect.call(this);
+    };
+    const visit = (fiber: Fiber) => {
+      if ([0, 11, 15].includes(fiber.tag) && fiber.flags & 1) add();
+      if (fiber.alternate?.child !== fiber.child) for (let one = fiber.child; one; one = one.sibling) visit(one);
+    };
+    const onCommitFiberRoot = (_: number, root: { current: Fiber }) => visit(root.current);
+    const tools = { supportsFiber: true, inject: () => 1, checkDCE() {}, onCommitFiberRoot, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {} };
+    Object.assign(window, { done: 0, __REACT_DEVTOOLS_GLOBAL_HOOK__: tools });
+  });
+/** What a letter costs within a text: the least of a few, since the board can come again under the others. */
+async function cost(field: Locator) {
+  const count = () => field.evaluate(() => Reflect.get(window, 'done') as number);
+  const each: number[] = [];
+  await field.fill('Un mot');
+  await field.press('ArrowLeft');
+  for (let i = 0; i < 10; i++) {
+    const before = await count();
+    await field.press('a');
+    each.push((await count()) - before);
+  }
+  return Math.min(...each);
+}
+
+test('A letter to Fleet costs as much under a long talk as under none', { tag: '@flow' }, async ({ page }) => {
+  await counted(page);
+  const { chat } = await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const alone = await cost(field);
+  expect(alone).toBeGreaterThan(0);
+  seedMessages(chat, 20);
+  const answer = { thread: 't0', asker: 'iris', question: 'On garde la carte ?', answer: 'Oui.', state: 'delivered' } as const;
+  chat.state.answers = chat.turns.map(({ sent }, i) => ({ ...answer, id: 'a' + i, decision: 'a' + i, at: new Date(sent + 1).toISOString() }));
+  await page.reload();
+  await expect(page.locator('[data-part=message], [data-part=answered]')).toHaveCount(40);
+  expect(await cost(field)).toBeLessThan(alone + 10);
+});
+
+test('A letter to an agent costs as much under all its work as under none', { tag: '@flow' }, async ({ page }) => {
+  await counted(page);
+  const at = Date.parse('2026-12-16T07:00:00Z');
+  const work = Array.from({ length: 30 }, (_, i) => ({ thread: 't0', id: 'l' + i, source: 'agent' as const, at: at + i, text: 'Étape ' + i }));
+  await day(page, { ...morning(), prepare: (chat) => void chat.stream.push(...work) });
+  const field = (await places['a message to an agent'].reach(page)).getByRole('textbox');
+  const alone = await cost(field);
+  expect(alone).toBeGreaterThan(0);
+  await beside(page).locator('[data-target=fold]').click();
+  const last = beside(page).getByText('Étape 28', { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(await cost(field)).toBeLessThan(alone + 10);
+});
+
+test('A letter typed as its field gets wider leaves it as high as its text', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  await field.evaluate((el) => void (el.style.width = '10rem'));
+  await field.fill('Un message qui tient sur une seule ligne');
+  await expect.poll(height).toBeGreaterThan(line);
+  /** Both within one frame: the size of the field is told to nobody in between. */
+  await field.evaluate((el) => {
+    el.style.width = '';
+    document.execCommand('insertText', false, 'a');
+  });
+  await expect(field).toHaveValue(/lignea$/);
+  await expect.poll(height).toBe(line);
+});
+
 for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message à Fleet']])
   test(`a candidate dropped with Escape leaves ${name} as it was`, { tag: '@flow' }, async ({ page }) => {
-    const field = (await places[name].open(page)).getByLabel(text);
+    await start(page, places[name]);
+    const field = (await places[name].reach(page)).getByLabel(text);
     await field.focus();
     await field.dispatchEvent('keydown', { key: 'Escape', keyCode: 229 });
     await expect(field).toBeFocused();
@@ -238,9 +514,8 @@ for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Flee
   });
 
 test('Enter in the name of an order launches nothing, and still takes a candidate', { tag: '@flow' }, async ({ page }) => {
-  const { chat, view } = await factory(page);
-  await view.getByRole('button', { name: 'Nouvel ordre' }).click();
-  const form = page.getByRole('form', { name: 'Nouvel ordre' });
+  const { chat } = await factory(page);
+  const form = await newOrder(page);
   await form.getByLabel('Demande').fill('Réparer la page');
   const goesOn = await form.getByLabel('Nom').evaluate((el) =>
     [{ isComposing: true }, { keyCode: 229 }, {}].map((state) =>
@@ -252,6 +527,32 @@ test('Enter in the name of an order launches nothing, and still takes a candidat
   await expect(form.getByLabel('Nom')).toHaveValue('reparer-la-page');
   await form.getByLabel('Nom').press('Control+Enter');
   await expect.poll(() => chat.factory.acted.filter(({ act }) => act === 'start').length).toBe(1);
+});
+
+test('An order that is refused gives its field back to who writes it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page);
+  const form = await newOrder(page);
+  const field = form.getByLabel('Demande');
+  await field.fill('Réparer la page');
+  chat.factory.refusal = 'project web has 2 repos: pass --repo';
+  await field.press('Control+Enter');
+  await expect(form.getByRole('alert')).toBeVisible();
+  await expect(field).toBeFocused();
+  await page.keyboard.type(' des tarifs');
+  await expect(field).toHaveValue('Réparer la page des tarifs');
+});
+
+test('A request keeps the project that it was written for', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page);
+  chat.factory.projects = ['web', 'api'];
+  await page.reload();
+  await (await newOrder(page)).getByLabel('Demande').fill('Réparer la page');
+  chat.factory.projects = ['api', 'web'];
+  await page.reload();
+  const form = await newOrder(page);
+  await expect(form.getByLabel('Projet')).toHaveValue('web');
+  await form.getByLabel('Demande').press('Control+Enter');
+  await expect.poll(() => chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', task: 'Réparer la page' });
 });
 
 test('Ctrl Enter presses the act under a field, not one that came over it', { tag: '@flow' }, async ({ page }) => {

@@ -134,7 +134,7 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   }, [text, open]);
   return (
     <>
-      <div ref={box} className={cn(!open && 'max-h-15 overflow-hidden')}>{children}</div>
+      <div ref={box} className={cn(!open && 'max-h-15 overflow-hidden **:-outline-offset-2')}>{children}</div>
       {long && (
         <Button variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Réduire' : label}
@@ -144,8 +144,8 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   );
 }
 
-/** One thing of the exchange, with its time. */
-function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
+/** One thing of the exchange, with its time. All are listed anew for each letter to the agent: only what changed is drawn. */
+const Said = memo(function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
   if (kind === 'mine') {
     const { reference } = extractOriginalDraftFromBody(body);
     return (
@@ -178,7 +178,8 @@ function Said({ entry: { key, kind, body, source, time, status }, now, past }: {
       )}
     </article>
   );
-}
+}, (was, { entry, now, past }) =>
+  was.now === now && was.past === past && (Object.keys(entry) as (keyof Entry)[]).every((key) => was.entry[key] === entry[key]));
 
 /** What the owner reads of an agent, its PR, and the field to it. It holds for one exact agent. */
 function Exchange({
@@ -248,8 +249,12 @@ function Exchange({
   });
   const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
-  // rather than waiting a frame for Subject's ResizeObserver.
-  useLayoutEffect(hold);
+  // rather than waiting a frame for Subject's ResizeObserver. A letter moves nothing but its field.
+  const letters = useRef(dialogue.written);
+  useLayoutEffect(() => {
+    if (letters.current === dialogue.written) hold();
+    letters.current = dialogue.written;
+  });
 
   const last = lastSaid(entries);
   const request: Top | null = asked && {
@@ -581,11 +586,8 @@ export const Subject = memo(
     const reads = shows && (!walked || stayed) && !stopped && !!target;
 
     const enter = () => {
-      const { current: words } = field;
-      if (!words) return false;
-      words.focus({ preventScroll: true });
-      words.setSelectionRange(words.value.length, words.value.length);
-      return true;
+      field.current?.focus({ preventScroll: true });
+      return !!field.current;
     };
     /** What stops its field takes the focus away with it: its title holds it until the field is back. */
     const lost = useRef(false);
@@ -668,7 +670,7 @@ export const Subject = memo(
           aria-label="Conversation de l’agent"
           tabIndex={0}
           data-part="subject"
-          className="column scroller min-h-0 flex-1 overscroll-contain focus-visible:shadow-[inset_0_1px_var(--foreground)] [overflow-anchor:none]"
+          className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
             <Exchange

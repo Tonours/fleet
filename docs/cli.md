@@ -242,6 +242,7 @@ are in 0–1 and are `null` without a denominator. Mean delays are milliseconds,
   - `board` records each snapshot stage: `sessions`, `pane_states`, `threads`, `activity_signals` and `rest`. An error belongs to the stage that failed, dropping a snapshot cancels its active stage, and later stages have no observation. These timings do not count additional host requests.
   - Keys ending in `.spawn` measure only process creation when used by a persistent transport; ordinary command keys measure complete one-shot commands. Host methods and the hc command below them are separate layers: do not add the categories to count operations.
   - `command` keys are binary basenames; `host`, `socket` and `board` keys are known method or stage names. Unknown and excess keys use `other`. A key never holds arguments, output, environment values or secrets. A running metrics request appears in the next query.
+  - `crashLossBoundMs` is the most that a crash of the daemon loses while its flushes succeed on time. `powerLossBoundMs` is `null`: a power cut or a kernel crash can lose more, with no fixed limit.
   - `openFilesLimit` is the daemon's current OS soft limit, never a configured target; it is `null` with `openFilesLimitError` when unavailable.
   - See [Operations](operations.md#health-counters) for what is instrumented, and the persistence and crash limits.
 - `escalations`: questions escalated in the window, answered count and mean

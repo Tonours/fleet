@@ -264,7 +264,7 @@ export function PersonalDetail({
             <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <GitBranch aria-hidden className="size-3.5 shrink-0" />
               <span className="font-medium text-foreground">{detail.author}</span>
-              <code className="rounded bg-secondary px-1 text-sm text-foreground">
+              <code className="rounded-xs bg-secondary px-1 text-sm text-foreground">
                 {detail.branch} → {detail.baseBranch}
               </code>
               <span>· GitHub lu {dated('à', page.at, now)}</span>
@@ -414,7 +414,7 @@ export function PersonalDetail({
                   </p>
                 )}
                 {detail.threads.map((thread, i) => (
-                  <div key={i} className="rounded-md border border-border p-4">
+                  <div key={i} className="rounded-lg border border-border p-4">
                     <p className="m-0 text-sm text-muted-foreground">
                       {thread.path}
                       {thread.line != null
@@ -478,7 +478,7 @@ export function PersonalDetail({
                     summary={file.path + ' · ' + (fileLabels[file.status] ?? file.status)}
                   >
                     {file.patch ? (
-                      <pre className="overflow-auto rounded bg-secondary p-3 font-mono text-xs whitespace-pre-wrap">
+                      <pre className="overflow-auto rounded-md bg-secondary p-3 font-mono text-xs whitespace-pre-wrap">
                         {file.patch}
                       </pre>
                     ) : (
@@ -551,7 +551,7 @@ export function PersonalDetail({
           <div className="max-[64rem]:order-first">
             <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
             <Button
-              variant="soft"
+              variant="outline"
               data-part="pr-discussion"
               className="mt-2 scroll-my-2"
               onClick={(event) => {
@@ -574,7 +574,7 @@ export function PersonalDetail({
           <div>
             <h3 className="text-sm font-semibold text-foreground">Vérifications Fleet</h3>
             <Button
-              variant="soft"
+              variant="outline"
               className="mt-2"
               data-part="pr-result"
               onClick={(event) => {

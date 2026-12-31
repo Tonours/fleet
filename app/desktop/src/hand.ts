@@ -31,6 +31,8 @@ export function hand() {
   /** How far up it has gone without a rest, and when it last did. */
   let risen = 0;
   let moved = -Infinity;
+  /** How far it last went with nothing told since. Safari can move it a moment before it tells of the wheel. */
+  let ahead = 0;
   /** When they last pressed a key that leads up. */
   let pressed = -Infinity;
   let sent = -Infinity;
@@ -51,8 +53,9 @@ export function hand() {
     if (anew || step > 3 * peak) {
       acts();
       /** Whatever they sent before it. */
-      risen = Math.max(0, risen);
+      risen = Math.max(timeStamp - moved < pause ? ahead : 0, risen);
     }
+    ahead = 0;
     made = timeStamp;
     told = performance.now();
     way = deltaY;
@@ -69,6 +72,7 @@ export function hand() {
     pressed = up ? performance.now() : -Infinity;
     if (up) rose = pressed;
     risen = up ? 0 : Math.min(0, risen);
+    ahead = 0;
   };
   const rests = () => still && performance.now() - sent < longest;
   /** One press says it: the first step that the page makes then is enough. */
@@ -82,6 +86,7 @@ export function hand() {
       still = sent - told < late;
       left = false;
       risen = -Infinity;
+      ahead = 0;
     },
     /** It left: the view follows it. What is refused leaves the page to its scroll. */
     leaves() {
@@ -95,13 +100,11 @@ export function hand() {
     get holds() {
       return left && rests();
     },
-    /**
-     * The page went `up` by as much. It says so itself: what they scroll can be a box in it. Safari can move it a
-     * moment before it tells of the wheel.
-     */
+    /** The page went `up` by as much. It says so itself: what they scroll can be a box in it. */
     went(up: number) {
       if (up <= 0) return;
       risen = (recent(moved) ? risen : Math.min(0, risen)) + up;
+      ahead = up;
       moved = performance.now();
     },
     /** A key is about to take them up. Safari gives that up if something says where the page is before it goes. */

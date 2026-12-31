@@ -497,16 +497,20 @@ impl Orders {
 
     /// The judgement of an order on its record, and the PR last read. Its optional
     /// checks are for who `merges`: that can end before the PR is read again.
-    fn judged(&self, order: &Order) -> CallResult<(Judgement, Option<Pull>)> {
+    fn judged(&self, order: &Order) -> CallResult<Judged> {
+        self.judged_on(order, &self.storage.order_facts(&order.id)?)
+    }
+
+    /// The same on `facts`, the whole record of the order as its caller just read it.
+    fn judged_on(&self, order: &Order, facts: &[OrderFact]) -> CallResult<Judged> {
         let asked = asked(&order.recipe).map_err(|why| {
             CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
         })?;
-        let facts = self.storage.order_facts(&order.id)?;
         let pull = seen(order);
         let tried = pull
             .as_ref()
             .is_some_and(|pull| self.tried_base(&order.id, pull));
-        let mut judgement = judge(&asked.owed(pull.as_ref()), &facts, pull.as_ref(), tried);
+        let mut judgement = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), tried);
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
         if self.stale(order) {
             judgement.doubt();
@@ -680,19 +684,28 @@ impl Orders {
     }
 
     fn summary(&self, order: &Order) -> CallResult<Value> {
+        let facts = self.storage.order_facts(&order.id)?;
+        self.summary_on(order, &facts, &self.judged_on(order, &facts)?)
+    }
+
+    /// The same on `facts`, the whole record of the order, and its judgement on them.
+    fn summary_on(
+        &self,
+        order: &Order,
+        facts: &[OrderFact],
+        (judgement, pull): &Judged,
+    ) -> CallResult<Value> {
         let thread = self.storage.thread(&order.thread)?;
         let title = thread.as_ref().and_then(|thread| title_of(&thread.task));
         let state = thread.map(|thread| thread.state);
-        let (judgement, pull) = self.judged(order)?;
+        let next = || next(&self.storage, order, facts, state, judgement, pull.as_ref());
         // It is on the record many seconds before its agent runs.
         let starts = order.closed_at.is_none()
             && state == Some(ThreadState::Starting)
             && self.threads.starts_agent_of(&order.thread)
             && !self.storage.paused()?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
-            _ if judgement.suspended.is_some() && order.closed_at.is_none() => {
-                next(&self.storage, order, state, &judgement, pull.as_ref())?
-            }
+            _ if judgement.suspended.is_some() && order.closed_at.is_none() => next()?,
             _ if starts => ("fleet", "starts its agent".to_string()),
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
@@ -703,8 +716,7 @@ impl Orders {
                 ("fleet", "reads the PR again after its start".to_string())
             }
             look => {
-                let (who, mut action) =
-                    next(&self.storage, order, state, &judgement, pull.as_ref())?;
+                let (who, mut action) = next()?;
                 // With no PR known, what its agent has to do does not change.
                 if let Some(Err(why)) = look
                     && order.closed_at.is_none()
@@ -715,7 +727,7 @@ impl Orders {
             }
         };
         let stale = self.stale(order);
-        let bare = match &pull {
+        let bare = match pull {
             Some(pull) => pull.unruled.is_some().then(|| pull.base.clone()),
             None => self.bases.borrow().get(&order.id).cloned(),
         };
@@ -736,13 +748,12 @@ impl Orders {
             "stale": stale,
             "next": { "who": who, "action": action },
         });
-        let facts = self.storage.order_facts(&order.id)?;
         let known = pull.as_ref().filter(|pull| match order.phase {
             OrderPhase::Abandoned => false,
             OrderPhase::Delivered => !pull.behind,
             _ => !stale,
         });
-        let expectations = expected::shown(&facts, known);
+        let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
         }
@@ -1138,6 +1149,9 @@ impl Orders {
     }
 }
 
+/// The judgement of an order, and the PR last read.
+type Judged = (Judgement, Option<Pull>);
+
 /// Whether the owner can merge an order of this phase now, or merged it. They also
 /// can when only its agent answered an objection.
 fn merges(phase: OrderPhase, judgement: &Judgement) -> bool {
@@ -1213,6 +1227,7 @@ impl From<crate::storage::db::StorageError> for Look {
 fn next(
     storage: &Storage,
     order: &Order,
+    facts: &[OrderFact],
     thread: Option<ThreadState>,
     judgement: &Judgement,
     pull: Option<&Pull>,
@@ -1233,8 +1248,7 @@ fn next(
         return Ok(("owner", format!("{hold}{others}")));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
-        let facts = storage.order_facts(&order.id)?;
-        let opened = last(&facts, "opened").is_some_and(|fact| {
+        let opened = last(facts, "opened").is_some_and(|fact| {
             (&fact.body["number"], &fact.body["head"]) == (&json!(pull.number), &json!(pull.head))
         });
         if pull.draft && !opened {

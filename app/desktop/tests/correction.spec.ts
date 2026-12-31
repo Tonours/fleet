@@ -407,6 +407,24 @@ test('The next text waits for the message on its way, and says that it was refus
   expect(left(rig)).toEqual([]);
 });
 
+test('What is typed while a message leaves waits under the next text', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await takesBack(page, 'Je garde les filtres');
+  await page.keyboard.type('non.');
+  const held = rig.holdRequest('agent-message');
+  await sends(page);
+  await expect(field(page)).toHaveValue('');
+  await page.keyboard.type('Où en es-tu ?');
+  await leaves(page);
+  await takesBack(page, 'Je trie par date');
+  held.release('rejected');
+  await expect(line(page)).toHaveText('À propos de ' + order);
+  await holds(field(page), 'Finalement, ');
+  await line(page).getByRole('button', { name: 'Retirer', exact: true }).click();
+  await expect(line(page)).toHaveText('À propos de ' + address);
+  await holds(field(page), 'Finalement, non.\n\nOù en es-tu ?');
+});
+
 test('A message that was refused waits under the next one', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await takesBack(page, 'Je garde les filtres');

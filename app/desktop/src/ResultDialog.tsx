@@ -16,6 +16,7 @@ import { useBack } from './back';
 import { dateLabel, unsent } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
+import { Unkept } from './draft';
 import { pullState } from './facts';
 import {
   asPng,
@@ -109,7 +110,7 @@ function Observation({ proof, pair, at, past, peers = [] }: {
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className={sides}>
           {(['Avant', 'Après'] as const).map((name, i) => (
-            <figure key={name} className="min-w-0 rounded-md border p-3">
+            <figure key={name} className="min-w-0 rounded-lg border p-3">
               <figcaption className={side}>{name}</figcaption>
               {pair && (
                 <img
@@ -981,11 +982,7 @@ export function ResultDialog({
               </>
             )}
           </fieldset>
-          {quota && (
-            <StatusLabel as="p" tone="warning">
-              Le brouillon reste seulement dans cette fenêtre.
-            </StatusLabel>
-          )}
+          {quota && <Unkept className="mt-3" />}
         </>
       ) : (
         home &&

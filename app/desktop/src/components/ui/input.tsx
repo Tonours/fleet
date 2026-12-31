@@ -5,7 +5,7 @@ import { actOf } from '../../phone';
 
 /** Shared by every text field and select. */
 export const field =
-  'block w-full rounded-lg border border-input bg-background px-3 py-1.25 text-sm text-foreground placeholder:text-muted-foreground disabled:opacity-50';
+  'block w-full rounded-md border border-input bg-popover px-3 py-1.25 text-sm text-foreground placeholder:text-muted-foreground disabled:opacity-50';
 
 /**
  * Ctrl or Cmd with Enter presses the act of a field, as a click would, and once when the key is held. Enter alone

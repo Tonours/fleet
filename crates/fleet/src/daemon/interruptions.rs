@@ -30,8 +30,13 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout_at};
 
 const DEFAULT_SWEEP_MS: u64 = 60_000;
+/// The wait between new PR events and the pass that shows them. A read of GitHub stores all
+/// its events in one commit, so this only has to cover the thread link and the close that can
+/// follow at once.
+const SETTLE_MS: u64 = 2_000;
 const MAX_BODY_CHARS: usize = 200;
 const TITLE_CHARS: usize = 60;
 const WAIT_MS: i64 = 15 * 60_000;
@@ -103,8 +108,17 @@ struct Seen {
     stuck: Option<Stuck>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Reads panes, tokens and deadlines, then shows everything pending.
+    Sweep,
+    /// Shows the subjects with a new PR event and leaves the rest to the sweep.
+    PrEvents,
+}
+
 struct Item {
     operational: bool,
+    pr_event: bool,
     key: String,
     subject: String,
     title: String,
@@ -132,6 +146,8 @@ pub struct Interruptions {
     inflight: RefCell<Option<Done>>,
     timer: RefCell<Option<JoinHandle<()>>>,
     stopped: Cell<bool>,
+    /// The last delivery failed: only the timer retries it.
+    failing: Cell<bool>,
 }
 
 fn one_line(text: &str) -> String {
@@ -158,6 +174,7 @@ pub fn create_interruptions(options: InterruptionsOptions) -> Rc<Interruptions> 
         inflight: RefCell::new(None),
         timer: RefCell::new(None),
         stopped: Cell::new(false),
+        failing: Cell::new(false),
     })
 }
 
@@ -447,6 +464,7 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
     };
     Some(Item {
         operational: super::attention::operational(event),
+        pr_event: event.kind.is_pr(),
         key: format!("event:{}", event.id),
         subject,
         title: one_line(&title),
@@ -456,15 +474,8 @@ fn event_item(event: &OwnerEvent, subject: String) -> Option<Item> {
         sound,
         link: Some(event.text("url"))
             .filter(|url| {
-                matches!(
-                    event.kind,
-                    EventKind::Approved
-                        | EventKind::Ready
-                        | EventKind::Feedback
-                        | EventKind::Red
-                        | EventKind::Conflict
-                        | EventKind::Ended
-                ) && url.starts_with("https://")
+                event.kind.is_pr()
+                    && url.starts_with("https://")
                     && !url.contains(char::is_whitespace)
             })
             .map(str::to_string),
@@ -482,10 +493,7 @@ impl Interruptions {
         }
     }
 
-    async fn items(&self, now: i64) -> Result<Vec<Item>, StorageError> {
-        let seen = self.track_blocked(now).await?;
-        let spent = self.spend_alerts(now).await?;
-        self.produce(now, &seen, spent)?;
+    fn items(&self, now: i64) -> Result<Vec<Item>, StorageError> {
         let selection = select(&self.storage, now)?;
         let mut found = Vec::new();
         for question in selection.questions {
@@ -496,6 +504,7 @@ impl Interruptions {
                     .question_chain(&question.id)?
                     .as_deref()
                     .is_some_and(super::attention::incident),
+                pr_event: false,
                 key: format!("question:{}", question.id),
                 subject: question_subject(&self.storage, &question.from)?,
                 title: one_line(&format!("fleet: question for you · {}", topic)),
@@ -517,6 +526,7 @@ impl Interruptions {
                     .question_chain(&question.id)?
                     .as_deref()
                     .is_some_and(super::attention::incident),
+                pr_event: false,
                 key: format!("reminder:{}", question.id),
                 subject: question_subject(&self.storage, &question.from)?,
                 title: one_line(&format!("fleet: still waiting for you · {}", topic)),
@@ -899,17 +909,23 @@ impl Interruptions {
         Ok(())
     }
 
-    async fn sweep_once(&self) -> Result<(), StorageError> {
+    async fn run(&self, pass: Pass) -> Result<(), StorageError> {
         let now = (self.now)();
-        super::attention::check_watches(
-            &self.storage,
-            self.herdr.as_ref(),
-            self.now.as_ref(),
-            &self.stopped,
-        )
-        .await?;
+        if pass == Pass::Sweep {
+            self.failing.set(false);
+            super::attention::check_watches(
+                &self.storage,
+                self.herdr.as_ref(),
+                self.now.as_ref(),
+                &self.stopped,
+            )
+            .await?;
+            let seen = self.track_blocked(now).await?;
+            let spent = self.spend_alerts(now).await?;
+            self.produce(now, &seen, spent)?;
+        }
         let mut pending = Vec::new();
-        for item in self.items(now).await? {
+        for item in self.items(now)? {
             if !self.storage.interrupted(&item.key)? {
                 pending.push(item);
             }
@@ -922,6 +938,9 @@ impl Interruptions {
                 groups.len() - 1
             });
             groups[index].push(item);
+        }
+        if pass == Pass::PrEvents {
+            groups.retain(|group| group.iter().any(|item| item.pr_event));
         }
         let mut groups = groups.into_iter();
         while let Some(mut group) = groups.next() {
@@ -991,6 +1010,7 @@ impl Interruptions {
                 )
                 .await
             {
+                self.failing.set(true);
                 let quiet = self.storage.desktop_quiet()?;
                 let remaining = group
                     .into_iter()
@@ -1023,13 +1043,17 @@ impl Interruptions {
 
     /// One sweep at a time: a call during a sweep waits for it.
     pub async fn sweep(self: &Rc<Self>) {
+        self.pass(Pass::Sweep).await;
+    }
+
+    async fn pass(self: &Rc<Self>, pass: Pass) {
         let existing = self.inflight.borrow().clone();
         let done = match existing {
             Some(done) => done,
             None => {
                 let this = Rc::clone(self);
                 let done = spawn_eager(async move {
-                    if let Err(error) = this.sweep_once().await {
+                    if let Err(error) = this.run(pass).await {
                         this.stopped.set(true);
                         (this.on_fatal)(&error);
                     }
@@ -1051,6 +1075,17 @@ impl Interruptions {
         }
     }
 
+    /// Waits for new PR events and for `SETTLE_MS` after them; never ends while deliveries fail.
+    async fn pr_events_settled(&self) {
+        loop {
+            self.storage.pr_events_stored().await;
+            tokio::time::sleep(Duration::from_millis(SETTLE_MS)).await;
+            if !self.failing.get() {
+                return;
+            }
+        }
+    }
+
     pub fn start(self: &Rc<Self>) {
         let this = Rc::clone(self);
         let mut task: Pin<Box<dyn Future<Output = ()>>> = Box::pin(async move {
@@ -1059,7 +1094,13 @@ impl Interruptions {
                 if this.stopped.get() {
                     return;
                 }
-                tokio::time::sleep(Duration::from_millis(this.sweep_ms)).await;
+                let due = Instant::now() + Duration::from_millis(this.sweep_ms);
+                while timeout_at(due, this.pr_events_settled()).await.is_ok() {
+                    this.pass(Pass::PrEvents).await;
+                    if this.stopped.get() {
+                        return;
+                    }
+                }
             }
         });
         // TS `loop()` calls `run()` at once: the first sweep starts before

@@ -28,7 +28,7 @@ const rows = (page: Page) => section(page).getByRole('list', { name: 'Fichiers c
 const code = (page: Page, path: string) => section(page).getByRole('group', { name: 'Changements de ' + path });
 const unfolded = (page: Page) =>
   section(page).locator('details').evaluateAll((all) => all.flatMap((el, i) => ((el as HTMLDetailsElement).open ? [i] : [])));
-const more = (page: Page) => section(page).getByRole('button', { name: 'Fichiers suivants' });
+const more = (page: Page) => section(page).getByRole('button', { name: /^(Fichiers suivants|Lecture…)$/ });
 const github = (page: Page) => section(page).getByRole('link', { name: 'Ouvrir la PR 241 sur GitHub' });
 
 /** A digit answers the question and goes to this answer. Where the focus is lost, it opens a space instead. */
@@ -396,7 +396,7 @@ test('Files asked for once the base moved come in the end, and a digit answers m
   await expect(read('first')).toHaveCount(20);
   await expect(section(page)).toContainText('« prix » est rouge.');
   await expect(section(page)).toContainText('20 fichiers sur 65');
-  await expect(more(page)).toBeFocused();
+  await expect(section(page).locator('button[data-waiting]')).toBeFocused();
   const chosen = await digit(page, 2);
   reading.go();
   await expect(read('second')).toHaveCount(40);
@@ -842,7 +842,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       const summary = rows(page).nth(1).locator('summary');
       await summary.focus();
       await page.keyboard.press('Shift');
-      expect(await focusMark(page, summary)).toEqual({ ring: null, asked: { width: 2, offset: 2, ink: true } });
+      expect(await focusMark(page, summary)).toEqual({ ring: { width: 2, offset: -2, ink: false }, asked: { width: 2, offset: -2, ink: true } });
       const wide = await beside(page).locator('.scroller').evaluateAll((all) => all.some((el) => el.scrollWidth > el.clientWidth));
       expect(wide, 'only the lines of a file go past the edge').toBe(false);
     });

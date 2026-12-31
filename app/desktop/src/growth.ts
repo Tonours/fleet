@@ -14,16 +14,23 @@ const sizes = new ResizeObserver((entries) => {
 /**
  * A field is as high as its text, up to the limit of its style. Call it in a layout effect when the text
  * changes: its width is followed from there. Measured, the field is short for a moment: what holds it keeps
- * its height, or the page and the lists around it would lose their place. Says whether the field got taller.
+ * its height, or the page and the lists around it would lose their place. Each measure is one more layout of a page
+ * that can hold a long talk: `added` says that the text was only added to at its end, so it needs no less than before.
+ * Says whether the field got taller.
  */
-export function grow(field: HTMLTextAreaElement) {
+export function grow(field: HTMLTextAreaElement, added = false) {
   if (!widths.has(field)) sizes.observe(field);
   const { width } = field.getBoundingClientRect();
+  const same = widths.get(field) === width;
   widths.set(field, width);
   // Hidden, it has no height to measure. That is done when it shows again, before it is painted.
   if (!width) return false;
-  const box = field.parentElement!;
   const height = field.offsetHeight;
+  // What does not fit says how much it needs.
+  const more = field.scrollHeight - field.clientHeight;
+  if (more > 0) field.style.height = `${height + more}px`;
+  if (more > 0 || (added && same)) return field.offsetHeight > height;
+  const box = field.parentElement!;
   // Not a height: in a column too low for it, the box would shrink with the field.
   box.style.minHeight = `${box.offsetHeight}px`;
   // In a grid the row takes what its box keeps, and the field would fill it.

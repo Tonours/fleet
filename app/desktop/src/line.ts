@@ -158,7 +158,10 @@ export function taught(line: Workflow, { add }: Lesson): Workflow {
 
 /** As the daemon counts them. */
 const long = (text: string, most: number) => [...text].length > most;
-const twice = (all: string[]) => all.find((one, i) => all.findIndex((other) => other.toLowerCase() === one.toLowerCase()) < i);
+const twice = (all: string[]) => {
+  const seen = new Set<string>();
+  return all.find((one) => seen.size === seen.add(one.toLowerCase()).size);
+};
 
 const control = /\p{Cc}/u;
 

@@ -1016,6 +1016,79 @@ fn copies_an_installed_root_into_a_snapshot_on_its_commit_links_current_the_tab_
     });
 }
 
+// it: puts back what the copy of a commit has lost, and touches nothing else in it
+#[test]
+fn puts_back_what_the_copy_of_a_commit_has_lost_and_touches_nothing_else_in_it() {
+    run(async {
+        let m = default_machine();
+        let mut options = m.options.clone();
+        options.root = checkout(m.root.path(), "1-0", "v1");
+        let daemon = options.root.join("bin/fleet-daemon");
+        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).expect("chmod");
+        activate(&options, false).await.expect("activate");
+        let apps = m.options.data_dir.join("app");
+        let copy = apps.join(commit(&options.root));
+        fs::write(copy.join("plugin/fleet.sh"), "changed").expect("write");
+        fs::write(copy.join("bin/more"), "more").expect("write");
+        fs::remove_file(copy.join("bin/fleet-daemon")).expect("lose a file");
+        fs::remove_file(copy.join("node_modules/zod")).expect("lose a link");
+        fs::remove_dir_all(copy.join("skills")).expect("lose a folder");
+
+        activate(&options, false).await.expect("activate again");
+
+        assert_eq!(read(&copy.join("bin/fleet-daemon")), "v1");
+        let mode = fs::metadata(copy.join("bin/fleet-daemon"))
+            .expect("stat")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o755);
+        assert_eq!(
+            fs::read_link(copy.join("node_modules/zod")).expect("link"),
+            Path::new(".pnpm/zod")
+        );
+        assert_eq!(read(&copy.join("skills/fleet/SKILL.md")), "v1");
+        assert_eq!(read(&copy.join("plugin/fleet.sh")), "changed");
+        assert_eq!(read(&copy.join("bin/more")), "more");
+        assert!(!copy.join(".git").exists());
+        assert_eq!(fs::read_dir(&apps).expect("readdir").count(), 2);
+        for lost in ["bin/fleet-daemon", "node_modules/zod", "skills"] {
+            assert!(
+                m.has_line(&format!("put back {}", copy.join(lost).display())),
+                "{lost}"
+            );
+        }
+
+        let said = m.lines().len();
+        activate(&options, false)
+            .await
+            .expect("activate a whole copy");
+        assert!(
+            !m.lines()[said..]
+                .iter()
+                .any(|line| line.starts_with("put back"))
+        );
+
+        fs::remove_file(copy.join("node_modules/zod")).expect("lose a link");
+        fs::create_dir(copy.join("node_modules/zod")).expect("mkdir");
+        activate(&options, false)
+            .await
+            .expect("activate beside a folder");
+        assert_eq!(
+            fs::read_dir(copy.join("node_modules/zod"))
+                .expect("readdir")
+                .count(),
+            0
+        );
+
+        fs::remove_file(copy.join("bin/fleet-daemon")).expect("lose a file");
+        fs::set_permissions(copy.join("bin"), fs::Permissions::from_mode(0o555)).expect("chmod");
+        let refused = err_of(activate(&options, false).await);
+        fs::set_permissions(copy.join("bin"), fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(refused.contains("rename"), "{refused}");
+        assert_eq!(fs::read_dir(&apps).expect("readdir").count(), 2);
+    });
+}
+
 // it: uses a linked root as it is, with no copy and no restart while the agent runs it
 #[test]
 fn uses_a_linked_root_as_it_is_with_no_copy_and_no_restart_while_the_agent_runs_it() {

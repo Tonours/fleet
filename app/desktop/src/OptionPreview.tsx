@@ -115,7 +115,7 @@ export function OptionPreview({
     <Zoom
       src={src}
       label={label}
-      className={previewHeight + ' relative w-full rounded-b-none border-edge border-b-0 p-2 focus-visible:border-foreground'}
+      className={previewHeight + ' relative w-full rounded-t-lg rounded-b-none border-(--control-edge) border-b-0 bg-clip-padding p-2'}
     >
       <img alt="" style={{ width, height }} className="self-start object-contain object-top" src={src} />
       <Maximize2 className="absolute top-2.5 right-2.5 size-4" />
@@ -143,7 +143,7 @@ export function OptionImages({ question: q }: { question: Prompt }) {
             <Zoom
               src={image.src}
               label={name}
-              className="block w-full cursor-zoom-in rounded-md border-edge bg-surface-subtle p-2 focus-visible:border-foreground"
+              className="block w-full cursor-zoom-in rounded-lg border-(--control-edge) bg-surface-subtle bg-clip-padding p-2"
             >
               <span className="mx-auto block" style={{ width: room }}>
                 <img alt="" src={image.src} className="mx-auto block h-auto" style={{ width: image.width }} />

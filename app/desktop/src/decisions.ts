@@ -1,6 +1,7 @@
 import { keySelection } from './localKeys.ts';
 import type { Scope } from './desktop';
 import { cachePrefix } from './dialogue.ts';
+import { characters, limited, type Limit } from './writing.ts';
 
 export interface Answer {
   id: string;
@@ -109,28 +110,35 @@ const told = (q: Prompt, { keys, text }: Answer) =>
   [...keys.map((k) => `[${k}] ${q.options.find((o) => o.key === k)?.label}`), ...(text?.trim() ? [text] : [])].join('\n');
 
 /**
- * How many characters of a text do not fit. The daemon takes 4,096 of them in an answer, with its choices, and 7,800
- * units of UTF-16 in all that an agent gets at once: `add_line`, in its `decisions.rs`.
+ * Where a text stands to its limits. The daemon takes 4,096 characters in an answer, with its choices, and 7,800 units of
+ * UTF-16 in all that an agent gets at once: `add_line`, in its `decisions.rs`.
  */
-export function extra({ detail: { questions }, answers }: Written, step: number) {
+export function limitOf({ detail: { questions }, answers }: Written, step: number): Limit {
   const { text } = answers[step];
-  if (!text?.trim()) return 0;
+  if (!text?.trim()) return { past: '' };
   const { thread } = questions[step];
   const lines = answers.map((a, i) => (questions[i].thread === thread ? `${a.id}: ${told(questions[i], a)}\n` : ''));
   const sent = 'Fleet: owner answers. Read each question with fleet context --question <id>.\n' + lines.join('');
-  const kept = Math.max(0, 7800 - sent.length + text.length);
-  return Math.max(0, Array.from(told(questions[step], answers[step])).length - 4096, Array.from(text.slice(kept)).length);
+  const answer = told(questions[step], answers[step]);
+  const own = limited(answer, { characters: 4096 });
+  const left = 7800 - sent.length;
+  const cut = Math.max(0, left + text.length);
+  /** Two units can be one character, which then fits by half. */
+  const past = text.slice(text.codePointAt(cut - 1)! > 0xffff ? cut - 1 : cut);
+  if (past.length > own.past.length) return { past, says: `${characters(Array.from(past).length)} de trop avec tes autres réponses` };
+  if (own.past || left > 0.06 * 7800 || left >= 4096 - Array.from(answer).length) return own;
+  return { past, says: `Encore ${characters(left)} avec tes autres réponses` };
 }
 /** Whether an answer lets the owner go on: it fits after the ones before it. One that comes later is shortened there. */
 export function ready({ detail, answers }: Written, step: number) {
-  if (extra({ detail, answers: answers.slice(0, step + 1) }, step)) return false;
+  if (limitOf({ detail, answers: answers.slice(0, step + 1) }, step).past) return false;
   const q = detail.questions[step];
   const { keys, text } = answers[step];
   if (q.mode === 'multiple') return keys.length >= (q.min ?? 1) && keys.length <= (q.max ?? q.options.length);
   return keys.length === 1 || !!text?.trim();
 }
 /** The first answer that keeps them all from leaving, or -1. */
-export const unready = (draft: Written) => draft.answers.findIndex((_, i) => !ready(draft, i) || !!extra(draft, i));
+export const unready = (draft: Written) => draft.answers.findIndex((_, i) => !ready(draft, i) || !!limitOf(draft, i).past);
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
 }

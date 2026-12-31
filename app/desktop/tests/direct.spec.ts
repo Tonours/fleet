@@ -272,7 +272,7 @@ test('A message that cannot leave stays in the field, under the reason, until it
   await page.keyboard.type(' Merci.');
   await says(page, calm);
   await field(page).fill('é'.repeat(4097));
-  await expect(beside(page).getByText('1 caractère de trop.')).toBeVisible();
+  await expect(beside(page).getByText('1 caractère de trop, 8 Ko au plus')).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(states(page)).toHaveCount(0);
   await field(page).fill('é'.repeat(4096));

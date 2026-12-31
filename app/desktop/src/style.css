@@ -388,6 +388,7 @@
     box-shadow: inset 0 0 0 0.5px var(--primary);
   }
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
+  .choice-row:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
   /* One shape for every field: its text, then its tools on a line of their own. */
   .composer-box {
     --rows: 8;
@@ -398,6 +399,7 @@
     background: var(--popover);
     /* By night its ground is the one of a dialog: what is under the pointer is lighter there too. */
     @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
+    &:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
   }
   .composer-box textarea {
     display: block;
@@ -423,29 +425,31 @@
     --over: 0.3125rem;
     --under: 0.3125rem;
     --edges: calc(var(--over) + var(--under));
-    --high: min(var(--room) - var(--edges), var(--lines) * 1lh);
+    --told: 0px;
+    --high: clamp(1lh, var(--room) - var(--edges) - var(--told), var(--lines) * 1lh);
     /* What goes on out of sight fades there, but never the line that one writes: it keeps another one beyond it, or nothing fades. */
     --near: clamp(0px, var(--high) - 2lh, 1lh);
     --fade: min(1rem, var(--near));
     --from: -1rem;
     --to: -1rem;
+    --thread: none;
+    --tint: color-mix(in srgb, var(--destructive) 18%, transparent);
     max-height: calc(var(--edges) + var(--high));
+    background: var(--excess, none), var(--thread);
     overflow-y: auto;
     resize: none;
     scroll-padding-block: calc(var(--over) + var(--near)) calc(var(--under) + var(--near));
     scrollbar-width: none;
     &::-webkit-scrollbar { display: none }
     @variant phone { --lines: var(--rows, 9) }
-    @supports (height: round(down, 1px, 1lh)) { --high: clamp(1lh, round(down, var(--room) - var(--edges), 1lh), var(--lines) * 1lh) }
+    @supports (height: round(down, 1px, 1lh)) { --high: clamp(1lh, round(down, var(--room) - var(--edges) - var(--told), 1lh), var(--lines) * 1lh) }
+    /* Over a keyboard, what it says of its limit takes the place of one of its lines. */
+    @variant half { &[data-says] { --told: 1.25rem } }
     &[data-over] { --from: var(--over) }
     &[data-under] { --to: var(--under) }
     /* A thread at its right says where one is in it and how much there is (`growth.ts`). It takes no width, and stays whole. */
     &:is([data-over], [data-under]) {
-      background-image: linear-gradient(var(--rest), var(--rest));
-      background-origin: content-box;
-      background-position: right -0.5rem top var(--at);
-      background-repeat: no-repeat;
-      background-size: 3px max(min(1.125rem, 50%), var(--part));
+      --thread: linear-gradient(var(--rest) 0 0) right -0.5rem top var(--at) / 3px max(min(1.125rem, 50%), var(--part)) no-repeat content-box border-box;
       mask-image:
         linear-gradient(90deg, #0000 calc(100% - 0.5rem), #000 0),
         linear-gradient(#0000 var(--from), #000 calc(var(--from) + var(--fade)) calc(100% - var(--to) - var(--fade)), #0000 calc(100% - var(--to)));
@@ -1116,7 +1120,7 @@
     letter-spacing: -0.014em;
     color: var(--foreground);
     @variant phone { --rows: 9 }
-    &:has([aria-invalid]) { --line: var(--destructive) }
+    &:has([aria-invalid]) { --line: var(--destructive); --ring: var(--destructive) }
   }
   /* As high as the field of the name: what is under it stays in its place when it opens. */
   [data-part=phrase] {

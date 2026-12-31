@@ -524,8 +524,6 @@ test('The menu of the bar holds every subject, the machines and the tools, in on
     'Ce posterépond',
     'macbook-workpas lue',
     'Lire à nouveauà jour',
-    'Agents bloqués',
-    'Accès par dépôt',
     'Raccourcis?',
   ]);
   expect(desk.every((line) => line.height === 32)).toBe(true);

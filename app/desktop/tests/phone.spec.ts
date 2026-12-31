@@ -535,7 +535,7 @@ test.describe('a phone', () => {
     const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
     await heard(page, 'snapshot', read + 1);
-    await expect(here.getByText('Elle répond.', { exact: true })).toBeVisible();
+    await expect(here.getByText('Fleet répond.', { exact: true })).toBeVisible();
     await visit(page, 'Aujourd’hui');
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
   });
@@ -566,6 +566,8 @@ test.describe('a phone', () => {
     await page.clock.runFor(400);
     await today(page).click();
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
+    /** The page goes back in the history a moment after the day is chosen: that would end a reload. */
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
 
     const first = rig.holdRequest('snapshot');
     await page.reload();

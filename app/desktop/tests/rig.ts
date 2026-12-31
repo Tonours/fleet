@@ -587,6 +587,19 @@ export async function find(page: Page, name: string) {
   await search.getByRole('option', { name }).click();
 }
 
+/** The private lists of this machine that the search offers, in its order. */
+export async function offers(page: Page) {
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('ce poste');
+  const lines = search.getByRole('group', { name: 'Menu' }).getByRole('option');
+  await expect(lines.first()).toHaveText('Ce posteMachine');
+  const names = await lines.filter({ hasText: /^(Agents bloqués|Accès par dépôt)/ }).locator('span:first-child').allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  return names;
+}
+
 /** Answer yes to the open question. `name` is the label of its button. */
 export const confirm = (page: Page, name: string) =>
   page.getByRole('alertdialog').getByRole('button', { name, exact: true }).click();

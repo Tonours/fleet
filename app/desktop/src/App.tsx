@@ -382,7 +382,7 @@ export default function App({ forgotten }: {
   return (
     <PollClock value={clock}>
       <header className="relative flex min-h-12 shrink-0 border-b border-border bg-surface-subtle phone:min-h-13">
-        <div className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:gap-0">
+        <div id="bar" className="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset) phone:gap-0">
           <div id="spaces" className="contents" />
           {!board?.desktop && <p className="m-0 mr-auto self-center font-medium text-foreground">Fleet</p>}
           <SourceMenu
@@ -440,7 +440,7 @@ export default function App({ forgotten }: {
       )}
       <Split columns={columns}>
         {/* Its height is the one of its columns: what is pinned in them counts from it, not from the window. */}
-        <div className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+        <div id="main-pane" className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
           <main
             ref={feed}
             tabIndex={0}

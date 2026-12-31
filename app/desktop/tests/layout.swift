@@ -29,7 +29,7 @@ let html = """
     <span class="scroller invisible"></span>
   </header>
   <div data-part="split" data-columns class="relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]">
-    <div class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
+    <div id="main-pane" class="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
       <main class="column scroller min-h-0 min-w-0 flex-1 wrap-anywhere"><div data-part="workspace">
         <section aria-label="Fleet" class="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
           <div data-part="transcript">

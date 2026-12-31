@@ -382,13 +382,26 @@ impl Storage {
         project: &str,
         limit: usize,
     ) -> Result<Vec<Order>, StorageError> {
+        Ok(self
+            .closed_order_history(project, limit)?
+            .into_iter()
+            .map(|(_, order)| order)
+            .collect())
+    }
+
+    /// Keep the admission tie-breaker alongside the orders in closure order.
+    pub(crate) fn closed_order_history(
+        &self,
+        project: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, Order)>, StorageError> {
         self.with("read closed orders of a project", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL AND project = ?1
+                "SELECT rowid, * FROM factory_orders o WHERE closed_at IS NOT NULL AND project = ?1
                     ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
                 params![project, i64::try_from(limit).unwrap_or(i64::MAX)],
-                order_row,
+                |row| Ok((row.get(0)?, order_row(row)?)),
             )
         })
     }

@@ -1210,6 +1210,28 @@ fn a_step_keeps_its_history_when_the_owner_rewords_its_ask() {
 }
 
 #[test]
+fn rule_exposure_breaks_equal_start_times_by_admission_even_when_closures_are_reversed() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let rule = json!({"guidance":["Use a stable fixture"]});
+        let revision = line_of(&made.orders)["revision"].clone();
+        set_line(&made.orders, &revision, &rule).unwrap();
+        closed(&made.env, &made.repo, "first", Some(&rule), &[]);
+        closed(&made.env, &made.repo, "second", None, &[]);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET closed_at='2026-12-02T00:00:00.000Z' WHERE slug='first'",
+                [],
+            )
+            .unwrap();
+        let health = || line_of(&made.orders)["health"]["rules"][0].clone();
+        assert_eq!(health()["exposures"], 0);
+        closed(&made.env, &made.repo, "third", Some(&rule), &[]);
+        assert_eq!(health()["exposures"], 1);
+    });
+}
+
+#[test]
 fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_rule() {
     run(async {
         let made = Studied::new(0, true, None);
@@ -2456,6 +2478,46 @@ fn a_late_correction_does_not_move_the_reference_back_to_the_original_order() {
             );
             assert_eq!(comparison["before"]["ids"], json!(["o-reference"]));
         }
+    });
+}
+
+#[test]
+fn the_next_study_keeps_the_last_verdict_when_twenty_decisions_share_its_timestamp() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("tests")]));
+        let work = work(&made).await;
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+            [&work],
+        )
+        .unwrap();
+        let active = proposal(&made).await;
+        made.call(record(
+            "i1-1",
+            revision(&active),
+            json!({"kind":"activate"}),
+        ))
+        .await
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO factory_studies(orders,status,started_at,ended_at)
+             SELECT orders,status,started_at,ended_at FROM factory_studies WHERE seq=1;
+             WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+             INSERT INTO factory_improvements (id,study,body,state,decided_at)
+             SELECT 'other-'||n.i,2,p.body,'dismissed',p.decided_at FROM n, factory_improvements p WHERE p.id='i1-1';
+             INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+             SELECT id,'dismiss','{}',decided_at FROM factory_improvements WHERE study=2;
+             INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+             SELECT id,'verdict','{\"value\":\"inconclusive\"}',decided_at FROM factory_improvements WHERE id='i1-1';"
+        ).unwrap();
+        let history = made
+            .env
+            .storage
+            .previous_improvements(&["o-n0".into()], &[], 20)
+            .unwrap();
+        assert_eq!(history.len(), 20);
+        assert_eq!(history[0].id, "i1-1");
     });
 }
 

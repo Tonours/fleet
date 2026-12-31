@@ -227,6 +227,7 @@ fn troubles(facts: &[OrderFact]) -> Evidence {
 
 /// A closed order: the line it followed, and what went wrong in it.
 struct Told {
+    admission: i64,
     order: Order,
     line: Workflow,
     troubles: Rc<Evidence>,
@@ -242,12 +243,12 @@ fn count(told: &[&Told], trouble: &Trouble) -> Value {
 
 impl Orders {
     fn told(&self, project: &str) -> CallResult<Vec<Told>> {
-        let closed = self.storage.closed_orders_of(project, READ)?;
+        let closed = self.storage.closed_order_history(project, READ)?;
         let mut all = Vec::new();
         // Nothing is added to the record of a closed order.
         let known = self.troubles.borrow().get(project).cloned();
         let (known, mut kept) = (known.unwrap_or_default(), Known::new());
-        for order in closed {
+        for (admission, order) in closed {
             let troubles = match known.get(&order.id) {
                 Some(known) => Rc::clone(known),
                 None => Rc::new(troubles(&self.storage.order_facts(&order.id)?)),
@@ -258,6 +259,7 @@ impl Orders {
             let line = line.and_then(|mut recipe: Value| added(&mut recipe).ok());
             if let Some(line) = line {
                 all.push(Told {
+                    admission,
                     order,
                     line,
                     troubles,
@@ -278,7 +280,7 @@ impl Orders {
         let told = self.told(project)?;
         // An order follows the line of the day it started, whenever it closed.
         let mut started: Vec<&Told> = told.iter().collect();
-        started.sort_by(|a, b| b.order.created_at.cmp(&a.order.created_at));
+        started.sort_by_key(|one| std::cmp::Reverse((&one.order.created_at, one.admission)));
         let all: BTreeSet<&Trouble> = told
             .iter()
             .flat_map(|one| one.troubles.hits.iter())

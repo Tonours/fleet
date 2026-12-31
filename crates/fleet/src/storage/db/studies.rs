@@ -235,13 +235,15 @@ impl Storage {
                         SELECT 1 FROM json_each(i.body, '$.evidence') e
                         JOIN factory_orders o ON o.id = json_extract(e.value, '$.order')
                         JOIN scope ON scope.project = o.project AND scope.repo = o.repo
-                    ) AS local, COALESCE(
-                        (SELECT recorded_at FROM factory_learning WHERE improvement = i.id ORDER BY seq DESC LIMIT 1),
-                        i.decided_at, s.ended_at) AS recent
+                    ) AS local, COALESCE(l.recorded_at, i.decided_at, s.ended_at) AS recent,
+                    l.seq AS revision
                     FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq
+                    LEFT JOIN factory_learning l ON l.seq = (
+                        SELECT seq FROM factory_learning WHERE improvement=i.id ORDER BY seq DESC LIMIT 1
+                    )
                  ), ranked AS (
                     SELECT *, ROW_NUMBER() OVER (
-                        PARTITION BY local, state='open' ORDER BY recent DESC, study DESC, id
+                        PARTITION BY local, state='open' ORDER BY recent DESC, revision DESC, study DESC, id
                     ) AS position FROM history
                     WHERE local OR json_extract(body, '$.binding') IN (SELECT value FROM json_each(?2))
                  )

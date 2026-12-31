@@ -480,6 +480,13 @@ test('A merge that did not wait for its checks says so from its line alone', { t
   await stepsAre(page).toEqual([expect.stringMatching(/^Résultat/), expect.stringMatching(/^Changement/), 'Contrôles, arrêté ici', 'Relecture, arrêté ici', 'Fusion, fait']);
 });
 
+test('A merge that left no record of what it did not wait for accuses nothing', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, ready());
+  chat.factory.orders = [merged({ missingAtMerge: null })];
+  await expect(act(page).getByRole('heading')).toHaveText('Fusionné');
+  await expect(act(page)).not.toContainText('il manquait encore');
+});
+
 /** What moves in the foot and in its place among the works, each at its start: a test reads it there. */
 async function closing(page: Page) {
   await page.emulateMedia({ reducedMotion: 'no-preference' });

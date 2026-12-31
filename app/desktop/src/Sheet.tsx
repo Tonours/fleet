@@ -372,8 +372,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     e.preventDefault();
   }
 
-  /** Its own reading says what its merge did not wait for. Until it comes, what was not given by then does. */
-  const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name)) : [];
+  /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
+  const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
+  const missing = (order.phase === 'delivered' && lacked) || [];
   const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
   return (
     <section

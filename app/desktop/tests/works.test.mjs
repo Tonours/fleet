@@ -471,7 +471,7 @@ test('under a hand every row keeps its place, and says what became of its work',
   ]);
   assert.equal(held.more, 2);
   const renamed = holding(drawn, read({ orders: [order('a', { title: 'Un autre titre', pr: { number: 12, url: url(12), weakened: [] } })] })).waits[0];
-  assert.deepEqual([renamed.name, renamed.pull, renamed.left], ['Un autre titre', 12, true]);
+  assert.deepEqual([renamed.name, renamed.pull, renamed.pr, renamed.left], ['Un autre titre', 12, 'personal:atelier/portail#12', true]);
   // What the title counts is on screen: the rows that have not left, and the line of the others.
   assert.equal(held.waits.filter(({ left }) => !left).length + held.more, now.waits.length);
 });

@@ -31,6 +31,10 @@
 @custom-variant under {
   @media (width < 40rem), (width < 56.25rem) and (height > 35rem) { @slot }
 }
+/* A phone in one column: what opens over the page comes from under the thumb (`upright` in media.ts). */
+@custom-variant upright {
+  @media (pointer: coarse) and (width < 40rem), (pointer: coarse) and (width < 56.25rem) and (height > 35rem) { @slot }
+}
 /* Where what waits stays over the conversation: with two columns, and beside the day. */
 @custom-variant overhead {
   @media (min-width: 75rem) and (min-height: 30rem) { @slot }
@@ -573,14 +577,20 @@
   }
   /* What opens over the page. A dialog is opaque long before it is in its place, a menu always is. */
   .veil, .layer { animation: appear 100ms }
+  .rises { @variant upright { animation: appear 100ms } }
   @media (prefers-reduced-motion: no-preference) {
     .veil { animation: appear var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
     .layer { animation: open var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
     .picker-list { animation: hang var(--settle) var(--out) var(--at, 0s) var(--plays, running) }
     .picker-list[data-side=top] { --from: 0.25rem }
+    .rises { @variant upright { animation: rise var(--settle) var(--out) var(--at, 0s) var(--plays, running) } }
   }
-  /* Closing waits for the end of nothing. */
+  /* Closing waits for the end of nothing. A sheet that still rises stays where it is (`follow` in drag.ts). */
   :is(.veil, .layer, .picker-list)[data-closed] { animation: none }
+  @media (prefers-reduced-motion: no-preference) {
+    .veil[data-closed] { @variant upright { animation: appear var(--settle) var(--out) var(--at, 0s) paused } }
+    .rises[data-closed] { @variant upright { animation: rise var(--settle) var(--out) var(--at, 0s) paused } }
+  }
   /* What was closed, while it fades from where it had come (`fades.ts`). */
   [data-part=left] {
     --plays: paused;
@@ -1029,8 +1039,11 @@
     text-align: left;
     cursor: pointer;
     @variant hover { background-color: var(--accent) }
+    &[data-popup-open] { background-color: var(--accent) }
     > [data-part=says] { grid-column: 2 }
   }
+  /* A finger that stays on a work asks for its menu: its name is not selected under it. */
+  @media (pointer: coarse) { [data-part=lead] > h2 { user-select: none } }
   /* Under a hand each text keeps the lines that it had. */
   [data-part=day][data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. */
@@ -1638,6 +1651,27 @@
   }
 }
 
+/* What stands on the bottom edge of a phone, as wide as it, whatever its size elsewhere. It follows the finger (`drag.ts`):
+   pulled up, it shows its own ground under it and not the page. */
+@layer utilities {
+  .rises {
+    @variant upright {
+      inset: auto 0 0;
+      width: 100%;
+      min-width: 0;
+      max-width: none;
+      max-height: calc(100vh - min(2.5rem, 6vh) - var(--above));
+      margin: 0;
+      border-radius: 1.125rem 1.125rem 0 0;
+      box-shadow: 0 3.75rem var(--ground, var(--popover)), var(--overlay);
+      will-change: translate;
+    }
+  }
+  .rises.picker-list {
+    @variant upright { padding: 0 0.75rem max(0.5rem, 0.625rem + var(--below)) }
+  }
+}
+
 /* What lies over the ground of a control. It has a type, so that it can go back to nothing in its time. */
 @property --shade {
   syntax: '<color>';
@@ -1661,6 +1695,10 @@
 @keyframes open {
   from { opacity: 0; translate: 0 0.5rem }
   25% { opacity: 1 }
+}
+/* From under the bottom edge, whole. */
+@keyframes rise {
+  from { translate: 0 100% }
 }
 /* Out of the button that it hangs from, or that it stands on. */
 @keyframes hang {

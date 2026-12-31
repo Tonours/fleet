@@ -58,6 +58,32 @@ export async function goBack(page: Page) {
   });
 }
 
+/** A finger, drawn point by point on a clock of its own: it goes as fast on a busy machine. */
+export async function finger(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  let [x, y, time] = [0, 0, Date.now() / 1000];
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', on = true) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: on ? [{ x, y }] : [], timestamp: time });
+  return {
+    down: (at: { x: number; y: number }) => {
+      [x, y] = [at.x, at.y];
+      return send('touchStart');
+    },
+    /** That far down, or up, in steps of 16 ms. */
+    by: async (way: number, steps: number, aside = 0) => {
+      for (let step = 0; step < steps; step++) {
+        [x, y, time] = [x + aside / steps, y + way / steps, time + 0.016];
+        await send('touchMove');
+      }
+    },
+    /** It stays where it is for so many milliseconds. */
+    rest: (ms: number) => void (time += ms / 1000),
+    up: () => send('touchEnd', false),
+    /** The system takes it away. */
+    lost: () => send('touchCancel', false),
+  };
+}
+
 /** The bars that Android draws over the page, in pixels. Before `open`. */
 export async function bars(page: Page, insets = { top: 32, bottom: 24 }) {
   const session = await page.context().newCDPSession(page);

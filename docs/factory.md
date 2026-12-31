@@ -92,11 +92,12 @@ assessment keeps the previous one and leaves the order journal intact
 ### Read the numbers
 
 The overview covers the last 40 closed orders. Each comparison uses only
-the project and repository pairs that supplied the quotes. Reference orders
-closed before the earliest start among orders studied for the first time.
-Within that millisecond, an earlier admission counts unless its closing
-fact came after the new order began. Later cost readings do not count.
-If every order was studied before, the cutoff is the start of this study.
+the project and repository pairs that supplied the quotes. Among orders
+that Fleet has never studied, the earliest admission sets the cutoff.
+Reference orders must have closed before that admission.
+Fleet uses the order of admissions and closing events, even when the clock
+moves back. Later cost readings do not count. If every order was studied
+before, Fleet uses the last admission and event recorded when the study began.
 A late correction therefore cannot move the cutoff back to an old incident.
 Later orders must start after activation and be closed. Fleet records the
 last order admitted at activation. The comparison and the owner's citations
@@ -120,9 +121,10 @@ sample counts missing settings separately. Read the orders
 before drawing a conclusion. A token total includes complete counts only.
 Partial and missing counts appear separately.
 
-For owner attention, Fleet counts questions the owner answered. If the
-agent's thread is pruned before the order closes, Fleet keeps only that
-count. If the thread was already gone at upgrade, the count is unknown.
+For owner attention, Fleet links each question to the open order when the
+agent asks it. If the thread is pruned before the order closes, Fleet keeps
+the number of questions the owner answered. If the thread was already gone
+at upgrade, the count is unknown.
 
 Under **Lignes**, **Suivi des règles** shows which rules the orders actually
 carried. The first and last dates come from observed use. They cannot date

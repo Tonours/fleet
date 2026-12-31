@@ -33,6 +33,7 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE factory_learning; ",
+            "ALTER TABLE questions DROP COLUMN factory_order; ",
             "DROP TABLE slack_says; ",
             "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",

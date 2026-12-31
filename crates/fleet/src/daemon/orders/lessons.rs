@@ -280,7 +280,8 @@ impl Orders {
         let told = self.told(project)?;
         // An order follows the line of the day it started, whenever it closed.
         let mut started: Vec<&Told> = told.iter().collect();
-        started.sort_by_key(|one| std::cmp::Reverse((&one.order.created_at, one.admission)));
+        started.sort_by_key(|one| std::cmp::Reverse(one.admission));
+        started.truncate(READ);
         let all: BTreeSet<&Trouble> = told
             .iter()
             .flat_map(|one| one.troubles.hits.iter())

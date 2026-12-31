@@ -2098,7 +2098,11 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
     };
     let changes = execute(
         conn,
-        "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest, session_id, text, options, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+        "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest,
+             session_id, text, options, status, created_at, factory_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?,
+             (SELECT id FROM factory_orders WHERE thread = ?3 AND closed_at IS NULL
+              AND pruned_owner_questions IS NULL))",
         params![
             question.id,
             from_agent,

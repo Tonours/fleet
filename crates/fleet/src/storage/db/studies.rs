@@ -18,8 +18,10 @@ string_enum!(ImprovementState {
 pub(crate) struct StudyBoundary {
     pub trigger: i64,
     pub at: String,
-    /// The earliest new admission. A batch of corrections alone has none.
-    pub first: Option<String>,
+    /// Inclusive limits immediately before the first new admission, or
+    /// at the start of a study containing only corrections.
+    pub through_order: Option<i64>,
+    pub through_fact: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,19 +136,25 @@ impl Storage {
         self.with("read reference period", |conn| {
             query_one(
                 conn,
-                "SELECT json_array_length(s.orders), COALESCE(o.created_at, s.started_at), o.id
+                "SELECT json_array_length(s.orders), COALESCE(o.created_at, s.started_at),
+                        COALESCE(o.rowid - 1, (SELECT rowid FROM factory_orders
+                            WHERE id = json_extract(s.body, '$.reference.order'))),
+                        CASE WHEN o.id IS NULL THEN json_extract(s.body, '$.reference.fact')
+                             ELSE (SELECT MIN(seq) - 1 FROM factory_facts
+                                   WHERE order_id = o.id AND kind <> 'cost') END
                  FROM factory_studies s LEFT JOIN factory_orders o ON o.id IN (
                         SELECT value FROM json_each(s.orders)
                         EXCEPT
                         SELECT batch.value FROM factory_studies prior JOIN json_each(prior.orders) batch
                         WHERE prior.seq < s.seq AND prior.status='complete'
                  )
-                 WHERE s.seq=? ORDER BY o.created_at, o.rowid LIMIT 1",
+                 WHERE s.seq=? ORDER BY o.rowid LIMIT 1",
                 [seq],
                 |row| Ok(StudyBoundary {
                     trigger: row.get(0)?,
                     at: row.get(1)?,
-                    first: row.get(2)?,
+                    through_order: row.get(2)?,
+                    through_fact: row.get(3)?,
                 }),
             )
         })
@@ -182,7 +190,10 @@ impl Storage {
                 conn,
                 &format!(
                     "INSERT INTO factory_studies (orders, status, body, started_at)
-                     VALUES (?, 'running', json_object('closedOrders', ({CLOSED_ORDERS})), ?)
+                     VALUES (?, 'running', json_object('closedOrders', ({CLOSED_ORDERS}),
+                         'reference', json_object(
+                             'order', (SELECT id FROM factory_orders ORDER BY rowid DESC LIMIT 1),
+                             'fact', (SELECT COALESCE(MAX(seq), 0) FROM factory_facts))), ?)
                      ON CONFLICT DO NOTHING"
                 ),
                 params![js_stringify(&json!(orders)), now()],
@@ -223,7 +234,8 @@ impl Storage {
                     conn,
                     "UPDATE factory_studies SET status = ?1, body = CASE WHEN ?1 = 'failed'
                          THEN json_set(?2, '$.closedOrders', json_extract(body, '$.closedOrders'))
-                         ELSE ?2 END, ended_at = ?3
+                         ELSE json_set(?2, '$.reference', json_extract(body, '$.reference'))
+                         END, ended_at = ?3
                      WHERE seq = ?4 AND status = 'running'",
                     params![status, js_stringify(body), now(), seq],
                 )?;
@@ -269,7 +281,7 @@ impl Storage {
                     )
                  ), ranked AS (
                     SELECT *, ROW_NUMBER() OVER (
-                        PARTITION BY local, state='open' ORDER BY recent DESC, revision DESC, study DESC, id
+                        PARTITION BY local, state='open' ORDER BY revision DESC, recent DESC, study DESC, id
                     ) AS position FROM history
                     WHERE local OR json_extract(body, '$.binding') IN (SELECT value FROM json_each(?2))
                  )
@@ -320,11 +332,11 @@ impl Storage {
                     )
                  )
                  SELECT * FROM history WHERE state = 'open' OR id IN (
-                    SELECT id FROM history WHERE state <> 'open' ORDER BY recent DESC, revision DESC, study DESC, id LIMIT ?)
+                    SELECT id FROM history WHERE state <> 'open' ORDER BY revision DESC, recent DESC, study DESC, id LIMIT ?)
                     OR id IN (SELECT id FROM pending)
                     OR (work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
                         AND NOT EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=history.id AND l.kind='launch'))
-                    ORDER BY state <> 'open', recent DESC, revision DESC, study DESC, id",
+                    ORDER BY state <> 'open', revision DESC, recent DESC, study DESC, id",
                 [i64::try_from(decided).unwrap_or(i64::MAX)],
                 improvement_row,
             )

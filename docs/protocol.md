@@ -319,13 +319,16 @@ GitHub nothing and moves nothing.
   `outcome`, `cause`, `at`, `source`, `pr`, `restart`, `restartSource`, `suggestions`
   and `traces`. A restart inferred from the request has source `request`. Only
   source `owner` confirms it. Abandoned orders keep outcome `abandoned`.
+  Follow-ups must start after closure in the same project and repository.
+  The admission and closure events establish the sequence across clock changes.
 - At admission the order records available version digests. `recipe` identifies
   the applied recipe, `recipeFile` its source file. `rules` identifies the installed
   Markdown under `workflow` and `skills/shared`, plus `claude/claude-global.md`.
   The snapshot uses relative paths and file digests. Without any instructions
   or with an incomplete scan, the digest is null. Limits are 512 directory entries, 4 MiB
   in total and 2 MiB per file. Routing, reviewer and study
-  reader versions are separate. A digest identifies installed bytes and
+  reader versions are separate. An unreadable or oversized reader module
+  makes its version unknown. A digest identifies installed bytes and
   cannot establish which instructions an agent followed.
 - A new owner outcome makes that closed order unread once per observed
   revision. A completed study records the revisions it received. The reader
@@ -346,9 +349,9 @@ GitHub nothing and moves nothing.
   can include `provenance`. Each of `rules`, `recipe`, `model` and `effort`
   reports `distinct` known values and `unknown` orders at admission. Model and
   effort describe requests. `comparison.from` gives the reference cutoff in
-  milliseconds since the Unix epoch. An earlier admission closed in that
-  millisecond counts unless the facts show that it was still in progress.
-  For a corrections-only study the cutoff is exclusive.
+  milliseconds since the Unix epoch. Fleet determines eligibility by event
+  sequence. A corrections-only study uses the events already recorded when
+  it began. Older studies without that snapshot use the start time, exclusive.
 - A measured improvement has a `metric` and a `remedy`. Its `learning` object
   has its own `revision`, `bound` target flag, `route`, `stage`, comparison,
   guardrails, experiment summary and owner decisions. Stages are `open`,

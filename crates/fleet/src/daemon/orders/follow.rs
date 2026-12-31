@@ -62,6 +62,7 @@ fn thread_stage(row: &Value) -> &'static str {
     if row["prState"] == "OPEN" {
         return match row["state"].as_str() {
             Some("resolved" | "failed") | None => "unknown",
+            Some("blocked") => "blocked",
             _ => "working",
         };
     }

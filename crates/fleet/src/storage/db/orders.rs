@@ -180,7 +180,7 @@ pub(super) fn admit_order_on(
 // A missing or replaced thread is unknown. A matching thread without an
 // answer from the owner is a measured zero. Read no question or answer text.
 const OWNER_QUESTIONS: &str = "(SELECT (SELECT count(*) FROM questions q
-    WHERE q.from_thread = t.id AND q.created_at >= t.created_at AND q.answered_by = 'owner')
+    WHERE q.from_thread = t.id AND q.factory_order = o.id AND q.answered_by = 'owner')
     FROM threads t WHERE t.id = o.thread AND t.created_at = o.created_at
     AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo)";
 
@@ -330,22 +330,22 @@ impl Storage {
         cited: Option<&[String]>,
     ) -> Result<Vec<Order>, StorageError> {
         self.with("read comparison window", |conn| {
-            let (record, first) = match window {
-                OrderWindow::Before(boundary, record) => (record, boundary.first.as_deref()),
-                OrderWindow::After(record) => (record, None),
+            let (record, through_order, through_fact) = match window {
+                OrderWindow::Before(boundary, record) => (record, boundary.through_order, boundary.through_fact),
+                OrderWindow::After(record) => (record, None, None),
             };
             let last = record.get("activate")["lastOrder"].as_str();
             let (when, sort, at) = match window {
-                // As with follow-ups, the admission order breaks millisecond
-                // ties unless the facts show that the two orders overlapped.
+                // Admission precedes the boundary and the order has already
+                // closed. A late cost reading does not move its closure.
                 OrderWindow::Before(boundary, _) => (
                     "(?6 IS NULL OR o.rowid <= (SELECT rowid FROM factory_orders WHERE id = ?6))
-                     AND (o.closed_at < ?3 OR (o.closed_at = ?3
-                       AND o.rowid < (SELECT rowid FROM factory_orders WHERE id = ?7)
-                       AND COALESCE(
-                         (SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') <
-                         (SELECT MIN(seq) FROM factory_facts WHERE order_id = ?7 AND kind <> 'cost'), 1)))",
-                    "o.closed_at DESC, o.rowid DESC",
+                     AND (?7 IS NULL OR o.rowid <= ?7)
+                     AND COALESCE(
+                       (SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') <= ?8,
+                       o.closed_at < ?3 OR (?7 IS NOT NULL AND o.closed_at = ?3))",
+                    "(SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') DESC,
+                     o.closed_at DESC, o.rowid DESC",
                     Some(boundary.at.as_str()),
                 ),
                 OrderWindow::After(_) if last.is_some() => (
@@ -361,7 +361,7 @@ impl Storage {
                 &format!(
                     "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
                      AND o.id IS NOT ?2
-                     AND (?8 IS NULL OR o.id IN (SELECT value FROM json_each(?8)))
+                     AND (?9 IS NULL OR o.id IN (SELECT value FROM json_each(?9)))
                      AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
                      AND (o.project, o.repo) IN (
                         SELECT q.project, q.repo FROM factory_orders q
@@ -369,7 +369,7 @@ impl Storage {
                         ON q.id = json_extract(e.value, '$.order'))
                      ORDER BY {sort} LIMIT ?5"
                 ),
-                params![one.study, one.work, at, one.id, limit, last, first, cited.map(json_text).transpose()?],
+                params![one.study, one.work, at, one.id, limit, last, through_order, through_fact, cited.map(json_text).transpose()?],
                 order_row,
             )
         })
@@ -414,11 +414,14 @@ impl Storage {
         Ok(self
             .closed_order_history(project, limit)?
             .into_iter()
+            .take(limit)
             .map(|(_, order)| order)
             .collect())
     }
 
-    /// Keep the admission tie-breaker alongside the orders in closure order.
+    /// Suggestions use recent closures. A rule belongs to the line pinned at
+    /// admission, so take that window before limiting by closure date too.
+    /// A long-running order or a clock change can put the two apart.
     pub(crate) fn closed_order_history(
         &self,
         project: &str,
@@ -427,8 +430,16 @@ impl Storage {
         self.with("read closed orders of a project", |conn| {
             query_all(
                 conn,
-                "SELECT rowid, * FROM factory_orders o WHERE closed_at IS NOT NULL AND project = ?1
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
+                "WITH finished AS (
+                    SELECT rowid AS id FROM factory_orders WHERE project = ?1 AND closed_at IS NOT NULL
+                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2
+                 ), admitted AS (
+                    SELECT rowid AS id FROM factory_orders WHERE project = ?1 AND closed_at IS NOT NULL
+                    ORDER BY rowid DESC LIMIT ?2
+                 )
+                 SELECT rowid, * FROM factory_orders WHERE rowid IN (
+                    SELECT id FROM finished UNION SELECT id FROM admitted
+                 ) ORDER BY closed_at DESC, rowid DESC",
                 params![project, i64::try_from(limit).unwrap_or(i64::MAX)],
                 |row| Ok((row.get(0)?, order_row(row)?)),
             )

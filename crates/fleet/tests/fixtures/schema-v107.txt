@@ -689,7 +689,7 @@ table|questions|questions|CREATE TABLE "questions" (
 		answer_key TEXT,
 		answer_text TEXT,
 		answered_at TEXT,
-		delivered_at TEXT, coordinator INTEGER NOT NULL DEFAULT 0, escalated_at TEXT, escalation TEXT, recommended TEXT, answered_by TEXT, decider_at TEXT, opened INTEGER NOT NULL DEFAULT 0, plan INTEGER NOT NULL DEFAULT 0, tick TEXT, recommended_text TEXT, reminded_at TEXT,
+		delivered_at TEXT, coordinator INTEGER NOT NULL DEFAULT 0, escalated_at TEXT, escalation TEXT, recommended TEXT, answered_by TEXT, decider_at TEXT, opened INTEGER NOT NULL DEFAULT 0, plan INTEGER NOT NULL DEFAULT 0, tick TEXT, recommended_text TEXT, reminded_at TEXT, factory_order TEXT,
 		CHECK ((from_agent IS NULL) = (from_thread IS NOT NULL)),
 		UNIQUE (from_agent, chain, digest),
 		UNIQUE (from_thread, chain, digest)

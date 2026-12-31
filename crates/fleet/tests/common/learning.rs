@@ -50,13 +50,25 @@ fn correct_an_owner_outcome_after_restart_without_altering_the_record() {
 #[test]
 fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo() {
     run(async {
-        let made = Studied::new(6, true, None);
+        let made = Studied::new(2, true, None);
         let conn = db(&made.env);
-        conn.execute(
-            "UPDATE factory_orders SET phase='abandoned' WHERE id='o-n0'",
-            [],
+        // n1 was in flight at abandonment. Only n2 and later came after it.
+        conn.execute_batch(
+            "UPDATE factory_orders SET phase='abandoned',seq=2 WHERE id='o-n0';
+             INSERT INTO factory_facts(order_id,source_key,kind,producer,body,observed_at)
+             SELECT id,'end','phase','daemon',json_object('phase',phase),closed_at
+             FROM factory_orders WHERE id='o-n0';",
         )
         .unwrap();
+        for n in 2..6 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("n{n}"),
+                None,
+                &[("phase", json!({"phase":"admitted"}))],
+            );
+        }
         conn.execute(
             "UPDATE factory_orders SET created_at='2026-11-30T00:00:00.000Z' WHERE id='o-n1'",
             [],
@@ -225,6 +237,35 @@ fn follow_up_suggestions_exclude_work_already_in_flight_in_the_same_millisecond(
             assessment(&made.orders, "o-n1")["suggestions"],
             json!([14, 15])
         );
+    });
+}
+
+#[test]
+fn restarts_and_pull_suggestions_follow_the_facts_across_clock_changes() {
+    run(async {
+        let made = tied_orders(true);
+        db(&made.env)
+            .execute_batch(
+                "UPDATE factory_orders SET created_at='2026-12-02T00:00:00.000Z' WHERE slug='n2';
+                 UPDATE factory_orders SET created_at='2026-11-30T00:00:00.000Z' WHERE slug='retry';
+                 UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z' WHERE slug='next';",
+            )
+            .unwrap();
+        let order = made.env.storage.order("o-n1").unwrap().unwrap();
+        assert_eq!(made.env.storage.later_pulls(&order).unwrap(), [14, 15]);
+        assert_eq!(assessment(&made.orders, "o-n1")["restart"], "o-retry");
+        let restart = |id| {
+            record(
+                "o-n1",
+                0,
+                json!({
+                    "kind":"outcome", "outcome":"unknown", "cause":"plan", "restart":id
+                }),
+            )
+        };
+        assert!(made.call(restart("o-n2")).await.is_err());
+        made.call(restart("o-next")).await.unwrap();
+        assert_eq!(assessment(&made.orders, "o-n1")["restart"], "o-next");
     });
 }
 
@@ -507,18 +548,19 @@ fn revision(one: &Value) -> i64 {
     one["learning"]["revision"].as_i64().unwrap()
 }
 
-/// Run the upgrade with only the proposal fields recorded by schema 106.
-fn upgrade_study(made: &Studied) {
-    db(&made.env)
+/// Run the upgrade with only the fields recorded by schema 106.
+fn upgrade_learning(env: &Env) {
+    db(env)
         .execute_batch(
             "DROP TABLE factory_learning;
+             ALTER TABLE questions DROP COLUMN factory_order;
              ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
              PRAGMA user_version=106;",
         )
         .unwrap();
-    fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))
+    fleet::storage::db::Storage::open(Path::new(&env.dir).join("fleet.sqlite"))
         .unwrap()
         .close()
         .unwrap();
@@ -549,7 +591,7 @@ fn upgraded_open_proposals_require_the_owner_to_confirm_the_checkout_and_route()
                     .await
                     .is_err()
             );
-            upgrade_study(&made);
+            upgrade_learning(&made.env);
             let old = proposal(&made).await;
             assert_eq!(old["learning"]["bound"], false);
             assert!(old["learning"]["route"].is_null());
@@ -643,7 +685,7 @@ fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
         symlink(&original, link).unwrap();
         let other = repos();
         let id = work(&made).await;
-        upgrade_study(&made);
+        upgrade_learning(&made.env);
         let one = proposal(&made).await;
         assert_eq!(one["learning"]["bound"], true);
         assert!(!one.to_string().contains(&made.repo));
@@ -670,7 +712,7 @@ fn upgraded_work_accepts_a_new_alias_for_the_same_checkout() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
         let id = work(&made).await;
-        upgrade_study(&made);
+        upgrade_learning(&made.env);
         db(&made.env)
             .execute(
                 "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
@@ -695,7 +737,7 @@ fn upgraded_work_can_bind_a_directory_without_git_metadata() {
         // The old record only knew the path. At upgrade there is no Git entry.
         let root = Path::new(&made.repo);
         std::fs::rename(root.join(".git"), root.with_extension("metadata")).unwrap();
-        upgrade_study(&made);
+        upgrade_learning(&made.env);
         db(&made.env)
             .execute(
                 "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
@@ -719,7 +761,7 @@ fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
         let root = Path::new(&made.repo);
         let away = root.with_extension("before");
         std::fs::rename(root, &away).unwrap();
-        upgrade_study(&made);
+        upgrade_learning(&made.env);
         std::fs::rename(away, root).unwrap();
         db(&made.env)
             .execute(
@@ -745,7 +787,7 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
-            upgrade_study(&made);
+            upgrade_learning(&made.env);
             let one = proposal(&made).await;
             let kind = if takes { "order" } else { "thread" };
             assert_eq!(one["learning"]["workKind"], kind);
@@ -1028,13 +1070,24 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             .into_iter()
             .take(1 + owners)
             {
-                asks(&line, id, |q| q.created_at = order.created_at.clone());
+                // The first owner question follows admission despite an earlier clock reading.
+                asks(&line, id, |q| {
+                    if id != "first" {
+                        q.created_at = order.created_at.clone();
+                    } else {
+                        q.created_at = "2001-01-01T00:00:00.000Z".into();
+                    }
+                });
                 let answer = QuestionAnswer {
                     key: None,
                     text: Some("private answer".into()),
                     at: order.created_at.clone(),
                 };
                 assert!(storage.answer_question_by(id, &answer, by).unwrap());
+            }
+            // Questions from before the upgrade must keep their association too.
+            if !general {
+                upgrade_learning(&line.env);
             }
             line.env
                 .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
@@ -1396,6 +1449,28 @@ fn study_guard_does_not_attribute_a_reader_changed_while_running() {
 }
 
 #[test]
+fn a_present_reader_module_without_a_digest_invalidates_the_reader() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let lib = made.scripts.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let module = lib.join("factory-events.mjs");
+        std::fs::write(&module, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let first = made.settled().await;
+        assert_eq!(first["last"]["status"], "complete");
+        assert!(first["last"]["reader"].is_null());
+
+        closed(&made.env, &made.repo, "again", None, &[]);
+        std::fs::write(lib.join("verified-usage.mjs"), "present").unwrap();
+        std::fs::remove_file(&module).unwrap();
+        std::os::unix::fs::symlink("missing", &module).unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        assert!(made.settled().await["last"]["reader"].is_null());
+    });
+}
+
+#[test]
 fn a_symlinked_reader_tracks_the_modules_beside_its_target() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));
@@ -1473,14 +1548,26 @@ fn dated(made: &Studied, repo: &str, slug: &str, at: &str, facts: &[(&str, Value
         .unwrap();
 }
 
+/// Admit the discovery batch after its references, even if a fixture
+/// gives the references earlier timestamps.
+fn discovery_batch(made: &Studied) {
+    for n in 0..10 {
+        closed(
+            &made.env,
+            &made.repo,
+            &format!("n{n}"),
+            None,
+            &[("submit", json!({"checks":"npm test"}))],
+        );
+    }
+}
+
 #[test]
 fn the_next_reply_applies_a_correction_to_every_overlapping_window() {
     run(async {
         let mut plan = measured("plan");
         plan["slug"] = json!("plan");
-        let made = Studied::new(10, true, Some(&[measured("rework"), plan]));
-        let first = made.sweep().await;
-        assert_eq!(first["improvements"].as_array().unwrap().len(), 2);
+        let made = Studied::new(0, true, Some(&[measured("rework"), plan]));
         dated(
             &made,
             &made.repo,
@@ -1488,6 +1575,9 @@ fn the_next_reply_applies_a_correction_to_every_overlapping_window() {
             "2026-10-01T00:00:00.000Z",
             &[("plan", json!({}))],
         );
+        discovery_batch(&made);
+        let first = made.sweep().await;
+        assert_eq!(first["improvements"].as_array().unwrap().len(), 2);
         let mut revision = 0;
         for (outcome, cause, affected) in [("reverted", "plan", 1), ("clear", "unknown", 0)] {
             let change = json!({"kind": "outcome", "outcome": outcome, "cause": cause});
@@ -1669,8 +1759,35 @@ fn rule_exposure_breaks_equal_start_times_by_admission_even_when_closures_are_re
             .unwrap();
         let health = || line_of(&made.orders)["health"]["rules"][0].clone();
         assert_eq!(health()["exposures"], 0);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET created_at='2026-11-30T00:00:00.000Z' WHERE slug='second'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(
+            health()["exposures"],
+            0,
+            "the newer admission did not carry the rule"
+        );
         closed(&made.env, &made.repo, "third", Some(&rule), &[]);
         assert_eq!(health()["exposures"], 1);
+    });
+}
+
+#[test]
+fn a_clock_rollback_cannot_push_the_newest_admission_out_of_rule_history() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let rule = json!({"guidance":["Use a stable fixture"]});
+        let revision = line_of(&made.orders)["revision"].clone();
+        set_line(&made.orders, &revision, &rule).unwrap();
+        for n in 0..40 {
+            closed(&made.env, &made.repo, &format!("old{n}"), Some(&rule), &[]);
+        }
+        dated(&made, &made.repo, "latest", "2001-01-01T00:00:00.000Z", &[]);
+        let health = line_of(&made.orders)["health"]["rules"][0].clone();
+        assert_eq!(health["exposures"], 0);
     });
 }
 
@@ -2814,6 +2931,10 @@ fn the_owner_can_verify_an_open_pr_after_resolution_and_after_pruning() {
                     }),
                 )
                 .unwrap();
+            db(&made.env)
+                .execute("UPDATE threads SET state='blocked' WHERE id=?", [&thread])
+                .unwrap();
+            assert_eq!(proposal(&made).await["learning"]["stage"], "blocked");
             made.env
                 .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
             db(&made.env).execute("UPDATE threads SET state='resolved',resolved_at='2020-01-01T00:00:00.000Z' WHERE id=?",[&thread]).unwrap();
@@ -2945,7 +3066,7 @@ fn an_open_proposal_never_silently_switches_between_a_thread_and_an_order() {
 #[test]
 fn comparisons_distinguish_mixed_settings_from_missing_evidence() {
     run(async {
-        let made = Studied::new(10, true, Some(&[measured("check")]));
+        let made = Studied::new(0, true, Some(&[measured("check")]));
         let writer =
             |slug: &str, at: &str, rules: &str, model: &str| {
                 let mut rows = failed("test");
@@ -2957,8 +3078,9 @@ fn comparisons_distinguish_mixed_settings_from_missing_evidence() {
                 dated(&made, &made.repo, slug, at, &rows);
             };
         let early = "2026-10-01T00:00:00.000Z";
-        let id = work(&made).await;
         writer("before", early, "initial", "model-a");
+        discovery_batch(&made);
+        let id = work(&made).await;
         let reply = proposal(&made).await;
         let before = &reply["learning"]["comparison"]["before"];
         assert_eq!(
@@ -3082,6 +3204,38 @@ fn the_reference_window_breaks_closure_ties_at_the_first_discovery_admission() {
         let reply = made.settled().await;
         let comparison = &reply["improvements"][0]["learning"]["comparison"];
         assert_eq!(comparison["before"]["ids"], json!(["o-reference"]));
+        dated(
+            &made,
+            &made.repo,
+            "later",
+            "2026-05-01T00:00:00.000Z",
+            &failed("test"),
+        );
+        let changed = proposal(&made).await;
+        assert_eq!(
+            changed["learning"]["comparison"]["before"]["ids"],
+            json!(["o-reference"])
+        );
+    });
+}
+
+#[test]
+fn the_study_starts_at_its_first_admission_even_after_clock_rollback() {
+    run(async {
+        let made = Studied::new(0, true, Some(&[measured("check")]));
+        let first = "2026-06-08T10:00:00.000Z";
+        dated(&made, &made.repo, "n0", first, &failed("test"));
+        dated(
+            &made,
+            &made.repo,
+            "n1",
+            "2026-06-07T10:00:00.000Z",
+            &failed("test"),
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let study = made.settled().await;
+        let comparison = &study["improvements"][0]["learning"]["comparison"];
+        assert_eq!(comparison["from"], fleet::time::parse_ms(first).unwrap());
     });
 }
 
@@ -3126,6 +3280,12 @@ fn a_late_correction_does_not_move_the_reference_back_to_the_original_order() {
                 "{comparison}"
             );
             assert_eq!(comparison["before"]["ids"], json!(["o-reference"]));
+            dated(&made, &made.repo, "later", original, &failed("test"));
+            let revised = proposal(&made).await;
+            assert_eq!(
+                revised["learning"]["comparison"]["before"]["ids"],
+                json!(["o-reference"])
+            );
         }
     });
 }
@@ -3167,6 +3327,19 @@ fn the_next_study_keeps_the_last_verdict_when_twenty_decisions_share_its_timesta
             .unwrap();
         assert_eq!(history.len(), 20);
         assert_eq!(history[0].id, "i1-1");
+        conn.execute(
+            "INSERT INTO factory_learning(improvement,kind,body,recorded_at)
+             SELECT improvement,kind,body,'2001-01-01T00:00:00.000Z' FROM factory_learning
+             WHERE improvement='i1-1' AND kind='verdict'",
+            [],
+        )
+        .unwrap();
+        let storage = &made.env.storage;
+        let related = storage
+            .previous_improvements(&["o-n0".into()], &[], 20)
+            .unwrap();
+        assert_eq!(related[0].id, "i1-1");
+        assert_eq!(storage.improvements(20).unwrap()[0].id, "i1-1");
     });
 }
 

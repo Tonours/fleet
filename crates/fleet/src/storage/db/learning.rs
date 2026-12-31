@@ -246,16 +246,17 @@ pub(super) fn decide_on(
 }
 
 // Admission writes the first fact and closure the last one before cost
-// accounting. Compare their global sequence on a timestamp tie to exclude
-// work already in flight. Without both facts, require a later admission.
+// accounting. Their global sequence excludes work already in flight even
+// if the clock jumps. Only legacy records without facts need the dates.
 const FOLLOW_UPS: &str = "
     FROM factory_orders original
     JOIN factory_orders later ON later.project = original.project AND later.repo = original.repo
     WHERE original.id = ?1 AND later.rowid > original.rowid
-      AND later.created_at >= original.closed_at
-      AND (later.created_at > original.closed_at OR COALESCE(
+      AND original.closed_at IS NOT NULL
+      AND COALESCE(
           (SELECT MIN(seq) FROM factory_facts WHERE order_id = later.id AND kind <> 'cost') >
-          (SELECT MAX(seq) FROM factory_facts WHERE order_id = original.id AND kind <> 'cost'), 1))";
+          (SELECT MAX(seq) FROM factory_facts WHERE order_id = original.id AND kind <> 'cost'),
+          later.created_at >= original.closed_at)";
 
 impl Storage {
     /// Only names for the comparison window and the owner's citations.
@@ -294,7 +295,7 @@ impl Storage {
                           FROM factory_facts WHERE order_id = original.id ORDER BY seq LIMIT 1)
                       IS (SELECT json_extract(body, '$.expected', '$.mustNotChange')
                           FROM factory_facts WHERE order_id = later.id ORDER BY seq LIMIT 1)
-                     ORDER BY later.created_at, later.rowid LIMIT 1"
+                     ORDER BY later.rowid LIMIT 1"
                 ),
                 [&order.id],
                 |row| row.get(0),
@@ -308,9 +309,9 @@ impl Storage {
             query_all(
                 conn,
                 &format!(
-                    "SELECT DISTINCT json_extract(later.seen,'$.number') AS pr {FOLLOW_UPS}
+                    "SELECT json_extract(later.seen,'$.number') AS pr {FOLLOW_UPS}
                      AND json_type(later.seen,'$.number') = 'integer'
-                     AND pr BETWEEN 1 AND 2147483647 ORDER BY later.created_at, later.rowid LIMIT 3"
+                     AND pr BETWEEN 1 AND 2147483647 GROUP BY pr ORDER BY MIN(later.rowid) LIMIT 3"
                 ),
                 [&order.id],
                 |row| row.get(0),

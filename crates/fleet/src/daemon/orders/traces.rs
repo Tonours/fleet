@@ -34,13 +34,27 @@ pub(super) fn reader_digest(script: &Path) -> Option<String> {
     let script = script.canonicalize().ok()?;
     let entry = digest(&script)?;
     let lib = script.parent()?.join("lib");
-    let modules = [
+    // Older readers have no library. An installed file that cannot be
+    // measured (including a dangling link) invalidates the whole reading.
+    match lib.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(entry),
+        Ok(_) if lib.is_dir() => {}
+        _ => return None,
+    }
+    let mut modules = Vec::new();
+    for name in [
         "factory-events.mjs",
         "factory-traces.mjs",
         "factory-metrics.mjs",
         "verified-usage.mjs",
-    ]
-    .map(|name| digest(&lib.join(name)));
+    ] {
+        let path = lib.join(name);
+        modules.push(match path.symlink_metadata() {
+            Ok(_) => Some(digest(&path)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return None,
+        });
+    }
     if modules.iter().all(Option::is_none) {
         return Some(entry);
     }

@@ -11,9 +11,9 @@ const offset = (box: HTMLElement, row: Element) =>
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
  * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
  * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. All
- * that scrolls is in one element.
+ * that scrolls is in one element. Where rows stand side by side, `reads` names the one to hold before the others.
  */
-export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
+export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
   const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
   const away = useRef(false);
   /** Its end, once it was asked for. */
@@ -31,10 +31,15 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     const el = box.current!;
     if (!shows()) return;
     support.current?.holds();
-    const { top: edge, bottom } = el.getBoundingClientRect();
+    const { top: start, bottom } = el.getBoundingClientRect();
+    /** What stays over the rows covers the ones that went under it. */
+    const over = parseFloat(getComputedStyle(el).scrollPaddingTop);
+    const edge = start + (over ? over + 1 : 0);
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
-      const first = candidates.find((row) => row.getBoundingClientRect().bottom > edge);
+      const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
+      const wanted = reads?.();
+      const first = (wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0];
       place.current = {
         top: el.scrollTop,
         end: end(),
@@ -119,6 +124,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
     el.addEventListener('click', press);
     const free = owner.attach(el);
     return () => {
+      /** A page that is kept leaves with its effects, and Safari forgets where it was. */
+      away.current = true;
       cancelAnimationFrame(waits.current);
       free();
       support.current?.remove();
@@ -130,11 +137,11 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false) {
   return {
     /** Re-anchors scroll synchronously after a child subtree commits DOM changes. */
     hold,
-    /** It starts again from its first line, or will when it shows again. */
-    toTop: () => {
+    /** It starts again from its first line, or from where it was left, or will when it shows again. */
+    toTop: (top = 0) => {
       follows.current = undefined;
-      place.current = { top: 0, end: 0, rows: [] };
-      if (shows()) box.current!.scrollTop = 0;
+      place.current = { top, end: 0, rows: [] };
+      if (shows()) box.current!.scrollTop = top;
     },
     /** It goes to its last line, and to each one that comes after it. */
     toEnd: () => {

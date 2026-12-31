@@ -1,8 +1,9 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { small } from './phone';
 import { entries } from './queue';
 import { find, open, poll, stopped, visit } from './rig';
+import { act, look, other, sheet, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -12,8 +13,8 @@ const why = 'the logic review failed 2 times: no login. Mend it, then `fleet ord
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 /** The button whose own press is on its way. */
 const waits = (page: Page) => page.locator('button[data-waiting]');
-/** The mark on a button. What goes on has its own, beside its words. */
-const turning = (page: Page) => page.locator('button [data-part=turning]');
+/** The mark on a button. What goes on has its own, beside its words, as a step of an order does. */
+const turning = (page: Page) => page.locator('button:not([data-to]) [data-part=turning]');
 
 async function factory(page: Page, orders: FullOrder[] = [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })], study?: Study) {
   const rig = await open(page, undefined, true, true, {
@@ -42,20 +43,25 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const { state } = await factory(page, [order('asks', 'reviewing', now, { who: 'owner', hold: why, action: why }), order('starts', 'admitted', now, { who: 'fleet', action: 'starts its agent' })]);
   const marks = (id: string) => view(page).locator(`[data-order=${id}]`).locator('[data-part=turning]');
-  const title = view(page).getByRole('heading', { level: 2 });
-  await expect(title).toHaveText(/a échoué 2 fois/);
-  await expect(title.locator('[data-part=turning]')).toHaveCount(0);
-  await expect(marks('asks')).toHaveCount(0);
-  await view(page).locator('[data-order=starts] [data-item]').click();
-  await expect(title).toHaveText('Son agent démarre.');
-  for (const mark of [marks('starts'), title.locator('[data-part=turning]')]) {
+  const turns = async (mark: Locator) => {
     await expect(mark).toHaveCSS('animation-name', 'turn');
     await expect(mark).toHaveCSS('animation-duration', '3s');
-  }
+  };
+  await turns(marks('starts'));
+  await expect(marks('asks')).toHaveCount(0);
+  await look(page, 'Ordre asks');
+  await expect(act(page)).toContainText(/a échoué 2 fois/);
+  await expect(sheet(page).locator('[data-part=turning]')).toHaveCount(0);
+  await look(page, 'Ordre starts');
+  await expect(act(page)).toContainText('Son agent démarre.');
+  const own = sheet(page).getByRole('complementary').locator('[data-part=turning]');
+  await turns(own);
   state.offline = true;
   await page.clock.runFor(61_000);
+  await expect(sheet(page)).toContainText('Hors connexion');
+  for (const mark of await sheet(page).locator('[data-part=turning]').all()) await expect(mark).toHaveCSS('animation-name', 'none');
+  await up(page);
   await expect(marks('starts')).toHaveCSS('animation-name', 'none');
-  await expect(title.locator('[data-part=turning]')).toHaveCSS('animation-name', 'none');
 });
 
 /** Presses with the keyboard, then reads the page two frames later: long before an answer is late. */
@@ -175,8 +181,9 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
     ] as [string, string, Partial<FullOrder>][])
       test(`An act that leads to a page says at once what goes on: ${name}`, { tag: '@flow' }, async ({ page }) => {
         const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
+        await look(page, 'Exporter');
         holdRequest('order');
-        await view(page).getByRole('button', { name, exact: true }).click();
+        await act(page).getByRole('button', { name, exact: true }).click();
         await expect(waits(page)).toHaveAccessibleName(word);
         expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
       });
@@ -184,8 +191,9 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
 
 test('A button that asked first waits for what was confirmed, and has the focus back', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest, chat } = await factory(page);
+  await look(page, 'Exporter');
   const held = holdRequest('order');
-  await view(page).getByRole('button', { name: 'Abandonner…' }).click();
+  await (await other(page, 'Abandonner…')).click();
   const ask = page.getByRole('alertdialog');
   await ask.getByLabel('Pourquoi').fill('Plus utile');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
@@ -194,11 +202,12 @@ test('A button that asked first waits for what was confirmed, and has the focus 
   await expect(waits(page)).toHaveAccessibleName('Abandon…');
   await expect(waits(page)).toBeFocused();
   await waits(page).click({ force: true });
-  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole('menu').or(ask)).toHaveCount(0);
   expect(held.calls()).toBe(1);
   held.release(chat.factory.act({ act: 'abandon', id: 'export', reason: 'Plus utile' }));
   await expect(waits(page)).toHaveCount(0);
-  await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toHaveCount(0);
+  await expect(await other(page, 'Temps et jetons')).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Abandonner…' })).toHaveCount(0);
 });
 
 /** What could not be read, where that is said, and what Fleet is asked again. */

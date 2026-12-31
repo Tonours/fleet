@@ -1,17 +1,16 @@
 import type { Tone } from '#components/status-label';
 import type { Space } from './desktop.ts';
 import { line } from './factory.ts';
-import type { StepPhase } from './flow.ts';
 import { worksIn, type Day, type Work } from './works.ts';
 
 /** What tells a work from another one. A reading can lack any of the three. */
 type Refs = Pick<Work, 'order' | 'thread' | 'pr'>;
 
 /**
- * The page of a work that its owner opened last: one of today's, until a work has a sheet of its own. The work says of
- * which order, agent or pull request it is: an order can take another pull request.
+ * The page of a work that its owner opened last. The work says of which order, agent or pull request it is: an order can
+ * take another pull request.
  */
-export type Page = { to: 'order'; step?: StepPhase } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' };
+export type Page = { to: 'order' } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' };
 
 /** A work in hand. Its place along the top is the one where it was opened, whatever happens in it. */
 export interface Tab extends Refs {
@@ -104,12 +103,9 @@ const text = (value: unknown) => (typeof value === 'string' && value ? value : u
 
 /** A page that its work does not have is none. */
 function pageOf(value: unknown, { order, thread, pr }: Refs): Page | undefined {
-  const { to, step, space } = Object(value) as Record<string, unknown>;
+  const { to, space } = Object(value) as Record<string, unknown>;
   if (to === 'agent' && thread) return { to };
-  if (to === 'order' && order) {
-    const phase = line.find(({ phase }) => phase === step)?.phase;
-    return { to, ...(phase && { step: phase }) };
-  }
+  if (to === 'order' && order) return { to };
   if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space };
 }
 const isStep = (at: unknown): at is number => Number.isInteger(at) && (at as number) >= 0 && (at as number) <= line.length;

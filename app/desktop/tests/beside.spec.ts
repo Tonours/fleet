@@ -827,11 +827,31 @@ test('The page of an agent whose question waits is at rest on it, once it is its
   await expect(texts(page)).toHaveText([place.text]);
   await expect(respond).toBeVisible();
   await expect(cross(page)).toBeVisible();
+  const [answer, write] = [respond, beside(page).locator('.composer-box')].map((act) => act.locator('.lucide-corner-down-left'));
+  await name(page).focus();
+  await expect(answer).toBeVisible();
+  await expect(write, 'Enter does one thing at a time').toBeHidden();
   await headline(page).focus();
+  await expect(answer).toBeHidden();
+  await expect(write).toBeVisible();
   await answers(page);
   await expect(request(page)).toContainText('On met les filtres au-dessus de la liste, ou à gauche ?');
   await expect(texts(page)).toHaveText([place.text]);
   for (const gone of [respond, why(page), cross(page)]) await expect(gone).toHaveCount(0);
+});
+
+test('Out of a message to an agent that asks, Enter answers it, and the box no longer names that key', { tag: '@flow' }, async ({ page }) => {
+  await day(page, { ...morning(), asks: [rule, place] });
+  await opens(page, 'Nora');
+  const box = beside(page).locator('.composer-box');
+  const key = box.locator('.lucide-corner-down-left');
+  await box.click();
+  await page.keyboard.type('Un mot');
+  await expect(key).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(name(page)).toBeFocused();
+  await expect(beside(page).getByRole('button', { name: 'Y répondre' }).locator('.lucide-corner-down-left')).toBeVisible();
+  await expect(key).toBeHidden();
 });
 
 test('The page that the owner opened leaves with the question of its agent when another one waits', { tag: '@flow' }, async ({ page }) => {

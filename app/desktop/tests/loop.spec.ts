@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { hide, open, visit } from './rig';
+import { act, look, other, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -10,7 +11,8 @@ const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: tr
 /** The marks of what goes on, not the ones of a press. */
 const marks = (page: Page) => view(page).locator('[data-part=turning]');
 const line = (page: Page, id: string) => view(page).locator(`[data-order=${id}] [data-part=turning]`);
-const title = (page: Page) => view(page).getByRole('heading', { level: 2 }).locator('[data-part=turning]');
+/** On a sheet, what its agent does. */
+const does = (page: Page) => sheet(page).getByRole('complementary').locator('header [data-part=turning]');
 
 /** How a mark turns now: what moves it, in how many steps, how long a turn takes, and whether it goes on. */
 const turn = (mark: Locator) =>
@@ -36,7 +38,7 @@ const factory = async (page: Page, ids = ['one', 'two', 'three']) => {
         acts: true,
         orders: [
           order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why }),
-          ...ids.map((id) => order(id, 'admitted', now, { who: 'fleet', action: 'starts its agent' })),
+          ...ids.map((id) => (id === 'code' ? order(id, 'building', now) : order(id, 'admitted', now, { who: 'fleet', action: 'starts its agent' }))),
         ],
       }),
   });
@@ -46,30 +48,26 @@ const factory = async (page: Page, ids = ['one', 'two', 'three']) => {
 
 test('One mark turns on a page, in twelve steps, beside what matters most', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await factory(page);
+  await factory(page, ['one', 'two', 'code']);
   await expect(marks(page)).toHaveCount(3);
-  const turning = async () => (await Promise.all((await marks(page).all()).map(turn))).map(([one]) => one.state);
+  const states = async (all: Locator) => (await Promise.all((await all.all()).map(turn))).map(([one]) => one.state);
+  const turning = () => states(marks(page));
   await expect.poll(turning).toEqual(['paused', 'paused', 'running']);
-  expect(await turn(line(page, 'three'))).toEqual([expect.objectContaining({ ...slow, ...runs })]);
-
-  // The title of the order that is open says it better than any line of the list.
-  await view(page).locator('[data-order=two] [data-item]').click();
-  await expect(marks(page)).toHaveCount(4);
-  await expect.poll(turning).toEqual(['paused', 'paused', 'paused', 'running']);
-  expect(await turn(title(page))).toEqual([expect.objectContaining({ ...slow, ...runs })]);
+  const last = marks(page).last();
+  expect(await turn(last)).toEqual([expect.objectContaining({ ...slow, ...runs })]);
 
   // Out of sight it rests, and the next one in sight takes its place.
-  await page.setViewportSize({ width: 1280, height: 320 });
-  await title(page).evaluate((el) => {
+  await page.setViewportSize({ width: 1280, height: 260 });
+  await last.evaluate((el) => {
     const box = el.closest('section')!;
     box.scrollTop = 0;
   });
-  await expect(title(page)).not.toBeInViewport();
+  await expect(last).not.toBeInViewport();
   await expect.poll(async () => (await turning()).at(-1)).toBe('paused');
   await expect.poll(async () => (await turning()).filter((state) => state === 'running')).toEqual(['running']);
   // An edge of it is not enough. Its box grows and shrinks as it turns, its centre stays.
   const show = (height: number) =>
-    title(page).evaluate((el, height) => {
+    last.evaluate((el, height) => {
       const box = el.closest('section')!;
       const seen = () => {
         const mark = el.getBoundingClientRect();
@@ -82,7 +80,13 @@ test('One mark turns on a page, in twelve steps, beside what matters most', { ta
   expect((await turning()).at(-1)).toBe('paused');
   expect((await turning()).filter((state) => state === 'running')).toEqual(['running']);
   expect(await show(40)).toBeGreaterThan(30);
-  await expect.poll(turning).toEqual(['paused', 'paused', 'paused', 'running']);
+  await expect.poll(turning).toEqual(['paused', 'paused', 'running']);
+
+  // On the sheet of an order, what its agent does says it better than its step.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await look(page, 'Ordre code');
+  await expect.poll(() => states(sheet(page).locator('[data-part=turning]'))).toEqual(['paused', 'running']);
+  expect(await turn(does(page))).toEqual([expect.objectContaining({ ...slow, ...runs })]);
 });
 
 test('A mark rests when nobody looks, and news that draw it again wake nothing', { tag: '@flow' }, async ({ page }) => {
@@ -119,26 +123,30 @@ test('The mark of a press turns three times as fast, and goes on when its owner 
   await page.clock.install({ time: now });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const { holdRequest } = await factory(page, ['one']);
-  const asked = view(page).locator('button [data-part=turning]');
+  await look(page, 'Ordre one');
+  const asked = act(page).locator('button [data-part=turning]');
   const held = holdRequest('order');
-  await view(page).getByRole('button', { name: 'Relancer' }).click();
+  await (await other(page, 'Abandonner…')).click();
+  await page.getByRole('alertdialog').getByLabel('Pourquoi').fill('Plus utile');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Abandonner' }).click();
+  await page.clock.runFor(300);
   await expect.poll(() => turn(asked)).toEqual([expect.objectContaining({ ...quick, ...runs })]);
   await page.clock.runFor(15_300);
   await expect(asked).toHaveCount(0);
   holdRequest('orders');
-  await view(page).getByRole('button', { name: 'Vérifier l’envoi' }).click();
+  await act(page).getByRole('button', { name: 'Vérifier l’envoi' }).click();
   await page.clock.runFor(300);
   await expect.poll(() => turn(asked)).toEqual([expect.objectContaining({ ...quick, ...runs })]);
   await page.clock.runFor(61_000);
   expect(await turn(asked)).toEqual([expect.objectContaining({ ...quick, ...runs })]);
-  expect(await turn(line(page, 'one'))).toEqual([expect.objectContaining({ ...slow, state: 'paused' })]);
+  expect(await turn(does(page))).toEqual([expect.objectContaining({ ...slow, state: 'paused' })]);
   await hide(page, true);
   expect(await turn(asked)).toEqual([expect.objectContaining({ state: 'paused' })]);
   await hide(page, false);
 
   // With less motion nothing turns: the words say what goes on, and the mark of a press goes from full to half.
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  expect(await turn(line(page, 'one'))).toEqual([]);
+  expect(await turn(does(page))).toEqual([]);
   expect(await turn(asked)).toEqual([expect.objectContaining({ name: 'half', duration: 2000, easing: 'steps(1)', endless: true, state: 'running' })]);
   held.release('refused');
   await expect(asked).toHaveCount(0);

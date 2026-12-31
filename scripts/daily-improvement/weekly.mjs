@@ -39,7 +39,17 @@ function counts(records, field, keys) {
   return result;
 }
 
-function learningCounts(rows) {
+const dismissalReasons = ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope', 'unspecified'];
+
+function learningCounts(rows, db, decisions) {
+  // On an unmigrated database only the decision itself was recorded.
+  // Keep the remaining measures unavailable, including for broken schemas.
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'factory_learning'").get()) {
+    if (!decisions?.dismissed) return null;
+    const dismissals = counts([], 'reason', dismissalReasons);
+    dismissals.unspecified = decisions.dismissed;
+    return { outcomes: null, causes: null, restarts: null, dismissals, activated: null, verdicts: null, reports: null };
+  }
   // Count revised assessments once, by their last revision *in the week*.
   // Neither free text nor subject identifiers cross the SQLite boundary.
   const facts = rows('factory_learning', 'recorded_at', "kind IN ('outcome','activate','dismiss','verdict','report')", `
@@ -49,7 +59,7 @@ function learningCounts(rows) {
     json_extract(body, '$.value') AS verdict, json_extract(body, '$.data.summary.status') AS status`);
   const latest = kind => facts.filter(row => row.latest && row.kind === kind);
   const observations = latest('outcome');
-  const dismissals = counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope', 'unspecified']);
+  const dismissals = counts(latest('dismiss'), 'reason', dismissalReasons);
   // Before schema 106 only the decision survived. Exclude every dismissal
   // with an event, even when that event belongs to another audit window.
   dismissals.unspecified += rows('factory_improvements i', 'i.decided_at', `
@@ -67,13 +77,14 @@ function learningCounts(rows) {
   };
 }
 
-function factoryCounts(rows) {
+function factoryCounts(rows, db) {
+  const decisions = optional(() => counts(rows('factory_improvements', 'decided_at', '1', 'state'), 'state', ['started', 'dismissed']));
   return {
     orders: optional(() => counts(rows('factory_orders', 'closed_at', '1', 'phase'), 'phase', ['delivered', 'abandoned'])),
     studies: optional(() => counts(rows('factory_studies', 'ended_at', '1', 'status'), 'status', ['complete', 'failed'])),
     proposed: optional(() => rows('factory_improvements JOIN factory_studies ON study = seq', 'ended_at', '1', '1').length),
-    decisions: optional(() => counts(rows('factory_improvements', 'decided_at', '1', 'state'), 'state', ['started', 'dismissed'])),
-    learning: optional(() => learningCounts(rows)),
+    decisions,
+    learning: optional(() => learningCounts(rows, db, decisions)),
   };
 }
 
@@ -97,7 +108,7 @@ function readWeek(config, window) {
     const passes = rows('pr_autofix', "claimed_at / 1000.0, 'unixepoch'", "state = 'fixing' AND delivered = 1 AND passes BETWEEN 1 AND 2", 'repo, number, passes, head, claimed_at, thread')
       .filter(row => /^[\w.-]+\/[\w.-]+$/.test(row.repo) && Number.isSafeInteger(row.number) && row.number > 0 && /^[a-f0-9]{40}$/.test(row.head))
       .map(row => ({ id: `autofix-${row.repo.toLowerCase()}-${row.number}-${row.head}-${row.passes}`, kind: 'autofix-pass', at: new Date(row.claimed_at).toISOString(), by: 'fleet', summary: `${row.repo}#${row.number} · pass ${row.passes}`, url: `https://github.com/${row.repo.toLowerCase()}/pull/${row.number}`, source: { table: 'pr_autofix', repo: row.repo, number: row.number, pass: row.passes, head: row.head, thread: row.thread } }));
-    return { decisions: [...approvals, ...replies, ...passes], factory: factoryCounts(rows) };
+    return { decisions: [...approvals, ...replies, ...passes], factory: factoryCounts(rows, db) };
   } finally { db.close(); }
 }
 

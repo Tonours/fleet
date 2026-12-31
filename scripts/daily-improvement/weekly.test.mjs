@@ -228,6 +228,23 @@ test('missing factory tables and unrecognized observations never zero-fill or lo
   assert.doesNotMatch(JSON.stringify(next), /private future/);
 });
 
+test('before schema 106 only the known dismissals contribute to learning', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-01', '2026-11-01');
+    INSERT INTO factory_improvements VALUES
+      ('before', 1, '{}', 'dismissed', NULL, '2026-11-01T23:59:59.999Z'),
+      ('private-id', 1, '{"request":"private task"}', 'dismissed', NULL, '2026-11-02T00:00:00.000Z'),
+      ('started', 1, '{}', 'started', 'work', '2026-11-03'),
+      ('after', 1, '{}', 'dismissed', NULL, '2026-11-09T00:00:00.000Z');`);
+  const { decisions, learning } = runWeekly(config, day).factory;
+  assert.deepEqual(decisions, { started: 1, dismissed: 1 });
+  assert.equal(learning.dismissals.unspecified, 1);
+  assert.equal(learning.verdicts, null);
+  assert.equal(learning.outcomes, null);
+  assert.doesNotMatch(JSON.stringify(learning), /private/);
+});
+
 test('upgrading counts a legacy dismissal once, in its decision week, without inventing a reason', t => {
   const { config, db } = database(t);
   factoryTables(db, ['orders', 'order_studies']);

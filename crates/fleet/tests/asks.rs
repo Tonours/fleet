@@ -491,6 +491,135 @@ fn carries_the_routines_in_the_context_only_when_a_routines_folder_is_read() {
     });
 }
 
+// it: lists open local and Slack review follow-ups in context, across restart, by project and in
+// the compact index
+#[test]
+fn context_lists_open_review_followups_across_restart_and_in_index() {
+    run(async {
+        let dir = temp_dir();
+        let db = dir.path().join("fleet.sqlite");
+        let head = "a".repeat(40);
+        {
+            let storage = open_storage(&db).expect("open");
+            for (id, project, slug) in [
+                ("th-local", "p1", "r-7-council"),
+                ("th-slack", "p2", "r-8-council"),
+                ("th-closed", "p1", "r-9-council"),
+            ] {
+                storage
+                    .record_thread(&NewThread {
+                        id: id.into(),
+                        project: project.into(),
+                        slug: slug.into(),
+                        repo: None,
+                        dir: format!("/w/{project}/threads/{id}"),
+                        task: "review".into(),
+                        created_by: "owner".into(),
+                        kind: Some(fleet::storage::db::ThreadKind::Discussion),
+                        parent: None,
+                        model: None,
+                        effort: None,
+                        harness: None,
+                        profile: None,
+                        done_when: None,
+                    })
+                    .expect("record thread");
+            }
+            let make = |thread: &str, channel: &str, root: &str, number: i64| {
+                fleet::storage::db::SlackReview {
+                    thread: thread.into(),
+                    channel: channel.into(),
+                    root_ts: root.into(),
+                    request_ts: root.into(),
+                    repo: "o/r".into(),
+                    number,
+                    head: head.clone(),
+                    reviewer: "me".into(),
+                    own: false,
+                    baseline_review: 0,
+                    executor: fleet::storage::db::SlackReviewExecutor::Thread,
+                    receipt: None,
+                    created_at: "2026-12-31T10:00:00.000Z".into(),
+                    verify_started_at: None,
+                    result: None,
+                    reaction: "done".into(),
+                    reacted_at: Some("2026-12-31T10:05:00.000Z".into()),
+                }
+            };
+            let local = make("th-local", "", "local-1", 7);
+            let slack = make("th-slack", "C9", "5.0", 8);
+            let closed = make("th-closed", "", "local-2", 9);
+            storage
+                .open_review_followup(&local, 1_767_175_200_000, 1_767_175_500_000)
+                .unwrap();
+            let mut saved = storage.open_review_followups().unwrap().remove(0);
+            saved.runs = 2;
+            storage.save_review_followup(&saved).unwrap();
+            storage
+                .open_review_followup(&slack, 1_767_175_600_000, 1_767_175_900_000)
+                .unwrap();
+            storage
+                .open_review_followup(&closed, 1_767_175_600_000, 1_767_175_900_000)
+                .unwrap();
+            storage
+                .close_review_followup("", "local-2", "o/r", 9, "merged or closed")
+                .unwrap();
+            storage.close().unwrap();
+        }
+
+        // Reopen storage to prove persistence across daemon restart.
+        let storage = Rc::new(open_storage(&db).expect("reopen"));
+        let asks = create_asks(AsksOptions::new(Rc::clone(&storage), spec()));
+        let full = asks
+            .context(&Caller::Owner, Some(&json!({})))
+            .expect("full context");
+        assert_eq!(
+            full["reviewFollowups"],
+            json!([
+                {
+                    "repo": "o/r",
+                    "number": 7,
+                    "url": "https://github.com/o/r/pull/7",
+                    "thread": "th-local",
+                    "project": "p1",
+                    "source": "local",
+                    "channel": null,
+                    "rootTs": null,
+                    "head": head,
+                    "verifiedHead": head,
+                    "verifiedAt": fleet::time::iso_string(1_767_175_200_000),
+                    "lastEventAt": fleet::time::iso_string(1_767_175_500_000),
+                    "runs": 2,
+                },
+                {
+                    "repo": "o/r",
+                    "number": 8,
+                    "url": "https://github.com/o/r/pull/8",
+                    "thread": "th-slack",
+                    "project": "p2",
+                    "source": "slack",
+                    "channel": "C9",
+                    "rootTs": "5.0",
+                    "head": head,
+                    "verifiedHead": head,
+                    "verifiedAt": fleet::time::iso_string(1_767_175_600_000),
+                    "lastEventAt": fleet::time::iso_string(1_767_175_900_000),
+                    "runs": 0,
+                }
+            ])
+        );
+
+        let p1 = asks
+            .context(&Caller::Owner, Some(&json!({ "project": "p1" })))
+            .expect("project context");
+        assert_eq!(p1["reviewFollowups"].as_array().unwrap().len(), 1);
+        assert_eq!(p1["reviewFollowups"][0]["number"], 7);
+
+        let indexed = fleet::daemon::coordination_context::index(&full).expect("context index");
+        assert_eq!(indexed["reviewFollowups"], full["reviewFollowups"]);
+    });
+}
+
 fn open_ask(
     unit: &Unit,
     to: &str,

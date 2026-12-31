@@ -2946,6 +2946,18 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 if let Some(thread) = joined {
                     admission.borrow_mut().remove(&key);
                     renew(&thread)?;
+                    if !origin.channel.is_empty() {
+                        storage
+                            .adopt_running_local_review(
+                                &thread,
+                                &origin.channel,
+                                &origin.root_ts,
+                                &origin.request_ts,
+                                &repo,
+                                number,
+                            )
+                            .map_err(|e| e.message().to_string())?;
+                    }
                     return Ok(super::slack::ReviewStarted {
                         label: format!(
                             "Review déjà suivie : https://github.com/{repo}/pull/{number}"
@@ -3037,6 +3049,18 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                                     .map(|run| run.thread);
                                 if let Some(thread) = &running {
                                     renew(thread)?;
+                                    if !row.channel.is_empty() {
+                                        storage
+                                            .adopt_running_local_review(
+                                                thread,
+                                                &row.channel,
+                                                &row.root_ts,
+                                                &row.request_ts,
+                                                &repo,
+                                                number,
+                                            )
+                                            .map_err(|e| e.message().to_string())?;
+                                    }
                                 }
                                 running
                             }

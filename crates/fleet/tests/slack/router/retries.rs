@@ -1452,3 +1452,403 @@ fn a_push_is_reviewed_without_the_slack_token() {
         }
     });
 }
+
+async fn requested_locally(rig: &Rig) {
+    requested(rig).await;
+    rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE slack_reviews SET channel = '', root_ts = 'local-1', request_ts = 'local-1'",
+            [],
+        )
+        .unwrap();
+}
+
+// it: a local `fleet review` with findings follows its PR with the same triggers, stops and limits
+// as Slack reviews, while posting nothing to any Slack channel
+#[test]
+fn local_review_followup_matches_slack_rules_without_channel_posts() {
+    run(async {
+        let rig = rig();
+        requested_locally(&rig).await;
+        let posts_before = rig.sent("chat.postMessage").len();
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        assert_eq!(followup_runs(&rig), Some(0));
+        assert_eq!(rig.sent("chat.postMessage").len(), posts_before);
+
+        // New push + 5-minute quiet window, one run per PR while pending.
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 5).await;
+        assert_eq!(starts().len(), 1, "before 5 quiet minutes");
+        sweep_at(&rig, 6).await;
+        assert_eq!(starts().len(), 2);
+        let second = rig.storage.slack_review("th-2-2").unwrap().unwrap();
+        assert_eq!(second.channel, "");
+        assert!(second.request_ts.starts_with("followup-"));
+        sweep_at(&rig, 7).await;
+        assert_eq!(starts().len(), 2, "one run per PR while pending");
+        finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 8).await;
+        assert_eq!(followup_runs(&rig), Some(1));
+        assert_eq!(rig.sent("chat.postMessage").len(), posts_before);
+
+        // Author comment/review on current head triggers after 5 quiet minutes.
+        PR_ACTIVITY.with(|answer| {
+            *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + 10 * 60_000)));
+        });
+        sweep_at(&rig, 10).await;
+        sweep_at(&rig, 14).await;
+        assert_eq!(starts().len(), 2);
+        sweep_at(&rig, 15).await;
+        assert_eq!(starts().len(), 3);
+        finish_thread_report(&rig, "th-2-3", &review_report("clean"), true);
+        sweep_at(&rig, 16).await;
+        assert_eq!(followup_runs(&rig), Some(0), "clean resets run counter");
+        // Thank-you reply on clean head starts nothing.
+        PR_ACTIVITY.with(|answer| {
+            *answer.borrow_mut() = Ok(pr_activity(SECOND_HEAD, Some(T0 + 17 * 60_000)));
+        });
+        sweep_at(&rig, 17).await;
+        sweep_at(&rig, 25).await;
+        assert_eq!(starts().len(), 3, "clean head skips author reply");
+
+        // Owner approval on pushed head skips automatic run.
+        PR_ACTIVITY.with(|answer| {
+            *answer.borrow_mut() = Ok(fleet::daemon::prs::ReviewActivity {
+                approved_by: vec!["Me".into()],
+                ..pr_activity(THIRD_HEAD, None)
+            });
+        });
+        sweep_at(&rig, 30).await;
+        sweep_at(&rig, 40).await;
+        assert_eq!(starts().len(), 3, "owner approval skips head");
+
+        // Paused fleet / refused start retries without counting a run.
+        push(FOURTH_HEAD);
+        sweep_at(&rig, 41).await;
+        REFUSE_REVIEW.with(|refuse| refuse.set(Some(7)));
+        sweep_at(&rig, 46).await;
+        assert_eq!(starts().len(), 3);
+        assert_eq!(followup_runs(&rig), Some(0), "refused start costs no run");
+        REFUSE_REVIEW.with(|refuse| refuse.set(None));
+        sweep_at(&rig, 47).await;
+        assert_eq!(starts().len(), 4);
+        assert_eq!(followup_runs(&rig), Some(1));
+        finish_thread_report(&rig, "th-2-4", &review_report("changes-requested"), true);
+        sweep_at(&rig, 48).await;
+        assert_eq!(rig.sent("chat.postMessage").len(), posts_before);
+        rig.slack.stop().await;
+
+        // 7-day quiet slowdown, 5-run cap, merge stop, and own PR never followed.
+        let rig = super::rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        let reads = Rc::new(Cell::new(0));
+        ACTIVITY_HANDLER.with(|handler| {
+            let reads = reads.clone();
+            *handler.borrow_mut() = Some(Rc::new(move |_, _| {
+                reads.set(reads.get() + 1);
+                Box::pin(async { Ok(pr_activity(FIRST_HEAD, None)) })
+            }));
+        });
+        let week = 7 * 24 * 60;
+        for (minute, expected) in [(week - 1, 1), (week, 2), (week + 1, 2), (week + 15, 3)] {
+            sweep_at(&rig, minute).await;
+            assert_eq!(reads.get(), expected, "7d slowdown at {minute}");
+        }
+        ACTIVITY_HANDLER.with(|handler| *handler.borrow_mut() = None);
+        let mut f = rig.storage.open_review_followups().unwrap().remove(0);
+        f.runs = 5;
+        rig.storage.save_review_followup(&f).unwrap();
+        push(SECOND_HEAD);
+        // Past 7 quiet days the PR is polled every 15 minutes (last read was at week + 15).
+        sweep_at(&rig, week + 30).await;
+        sweep_at(&rig, week + 35).await;
+        assert_eq!(followup_runs(&rig), None, "stopped at 5 runs");
+        rig.slack.stop().await;
+
+        let rig = super::rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        PR_ACTIVITY.with(|answer| {
+            *answer.borrow_mut() = Ok(fleet::daemon::prs::ReviewActivity {
+                open: false,
+                ..pr_activity(FIRST_HEAD, None)
+            });
+        });
+        sweep_at(&rig, 1).await;
+        assert_eq!(
+            followup_runs(&rig),
+            None,
+            "closed/merged PR stops follow-up"
+        );
+        rig.slack.stop().await;
+
+        let rig = super::rig();
+        REVIEW_OWN.with(|own| own.set(true));
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        assert_eq!(followup_runs(&rig), None, "own PR is never followed");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a local `fleet review` that fails definitively sends the usual owner diagnostic alert and
+// posts nothing to any public channel, both on initial runs and on follow-up runs
+#[test]
+fn local_review_definitive_failure_sends_owner_diagnostic_alert() {
+    run(async {
+        for (owner_channel, target) in [(Some("C0FLEET"), "C0FLEET"), (None, "D0DMCHAN")] {
+            let rig = rig_in(
+                crate::common::temp_dir(),
+                |_| crate::support::idle_chief(),
+                owner_channel,
+            );
+            rig.slack.start();
+            requested_locally(&rig).await;
+            last_attempt(&rig, "th-2");
+            fail(&rig, "th-2");
+            rig.queue(
+                "chat.postMessage",
+                &json!({"ok":true,"channel":target,"ts":"7.1"}).to_string(),
+                "200 ",
+            );
+            sweep_at(&rig, 0).await;
+            assert!(review_results(&rig).is_empty(), "no channel verdict post");
+            let alerts = review_diagnostics(&rig);
+            assert_eq!(alerts.len(), 1, "owner alert for {owner_channel:?}");
+            assert_eq!(alerts[0]["channel"], target);
+            assert!(alerts[0]["text"].as_str().unwrap().contains("o/r#7"));
+            assert_eq!(
+                rig.storage.slack_review("th-2").unwrap().unwrap().reaction,
+                "done"
+            );
+            assert_eq!(followup_runs(&rig), None);
+            rig.slack.stop().await;
+        }
+
+        // Follow-up run fails -> retries automatically -> on definitive failure sends owner alert
+        // and keeps the follow-up open for the next push.
+        let rig = super::rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 6).await;
+        assert_eq!(starts().len(), 2);
+        fail(&rig, "th-2-2");
+        sweep_at(&rig, 7).await;
+        assert!(
+            review_diagnostics(&rig).is_empty(),
+            "retries before alerting"
+        );
+        sweep_at(&rig, 8).await;
+        assert_eq!(
+            starts().len(),
+            3,
+            "failed local follow-up retries after 1 min"
+        );
+        rusqlite::Connection::open(rig._db.path().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE slack_review_retries SET attempt = 4, due_at = NULL WHERE thread = 'th-2-3'",
+                [],
+            )
+            .unwrap();
+        fail(&rig, "th-2-3");
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"D0DMCHAN","ts":"8.1"}"#,
+            "200 ",
+        );
+        sweep_at(&rig, 9).await;
+        assert!(review_results(&rig).is_empty());
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        assert_eq!(followup_runs(&rig), Some(1), "follow-up stays open");
+        push(THIRD_HEAD);
+        sweep_at(&rig, 10).await;
+        sweep_at(&rig, 15).await;
+        assert_eq!(starts().len(), 4, "next push starts a new run");
+        rig.slack.stop().await;
+    });
+}
+
+// it: a local `fleet review` follow-up persists across a daemon restart and keeps following the PR
+#[test]
+fn local_review_followup_survives_daemon_restart() {
+    run(async {
+        let rig = rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        assert_eq!(rig.storage.open_review_followups().unwrap().len(), 1);
+        rig.slack.stop().await;
+        rig.storage.close().unwrap();
+
+        let replay = rig_in(rig._db, |_| crate::support::idle_chief(), None);
+        // Reserve the pre-restart thread id so the restarted mock allocates `th-2-2`.
+        STARTS.with(|starts| starts.borrow_mut().push(("review", json!({}))));
+        replay.slack.start();
+        assert_eq!(replay.storage.open_review_followups().unwrap().len(), 1);
+        push(SECOND_HEAD);
+        sweep_at(&replay, 1).await;
+        sweep_at(&replay, 6).await;
+        assert_eq!(starts().len(), 2, "follow-up resumed after restart");
+        let next = replay.storage.slack_review("th-2-2").unwrap().unwrap();
+        assert_eq!(
+            (next.channel.as_str(), next.head.as_str()),
+            ("", SECOND_HEAD)
+        );
+        finish_thread_report(&replay, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&replay, 7).await;
+        assert!(review_results(&replay).is_empty());
+        assert_eq!(replay.storage.open_review_followups().unwrap().len(), 1);
+        replay.slack.stop().await;
+    });
+}
+
+// it: Slack joining a running local review (initial or follow-up) merges into a single follow-up
+// anchored on the Slack thread and posts its verdicts there
+#[test]
+fn slack_joining_a_running_local_review_keeps_a_single_slack_followup() {
+    run(async {
+        // Case 1: initial local review is running on FIRST_HEAD; Slack asks on FIRST_HEAD.
+        let rig = rig();
+        requested_locally(&rig).await;
+        let found = rig
+            .storage
+            .hasten_slack_review_retry(&again(), &iso_string(T0 + 60_000))
+            .unwrap();
+        assert_eq!(found.as_deref(), Some("th-2"));
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 1).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert_eq!(review_results(&rig)[0]["channel"], "C9");
+        assert_eq!(review_results(&rig)[0]["thread_ts"], "5.0");
+        let open = rig.storage.open_review_followups().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(
+            (open[0].channel.as_str(), open[0].root_ts.as_str()),
+            ("C9", "5.0")
+        );
+        rig.slack.stop().await;
+
+        // Case 2: active local follow-up run on SECOND_HEAD; Slack asks on SECOND_HEAD.
+        let rig = super::rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 6).await;
+        assert_eq!(starts().len(), 2);
+        let slack_ask = fleet::storage::db::SlackReview {
+            head: SECOND_HEAD.into(),
+            ..again()
+        };
+        let found = rig
+            .storage
+            .hasten_slack_review_retry(&slack_ask, &iso_string(T0 + 7 * 60_000))
+            .unwrap();
+        assert_eq!(found.as_deref(), Some("th-2-2"));
+        let open = rig.storage.open_review_followups().unwrap();
+        assert_eq!(open.len(), 1, "local follow-up replaced immediately");
+        assert_eq!(
+            (
+                open[0].channel.as_str(),
+                open[0].root_ts.as_str(),
+                open[0].runs
+            ),
+            ("C9", "5.0", 0)
+        );
+        finish_thread_report(&rig, "th-2-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 8).await;
+        assert_eq!(review_results(&rig).len(), 1);
+        assert_eq!(review_results(&rig)[0]["channel"], "C9");
+        assert_eq!(review_results(&rig)[0]["thread_ts"], "5.0");
+        push(THIRD_HEAD);
+        sweep_at(&rig, 9).await;
+        sweep_at(&rig, 14).await;
+        assert_eq!(starts().len(), 3);
+        let third = rig.storage.slack_review("th-2-3").unwrap().unwrap();
+        assert_eq!(
+            (third.channel.as_str(), third.root_ts.as_str()),
+            ("C9", "5.0")
+        );
+        rig.slack.stop().await;
+    });
+}
+
+// it: a local follow-up that fails definitively while Slack has no token settles without blocking
+// the next push, and delivers the owner diagnostic alert once Slack is reachable again
+#[test]
+fn local_followup_definitive_failure_without_token_does_not_block_next_push() {
+    run(async {
+        let rig = super::rig();
+        requested_locally(&rig).await;
+        finish_thread_report(&rig, "th-2", &review_report("changes-requested"), true);
+        sweep_at(&rig, 0).await;
+        push(SECOND_HEAD);
+        sweep_at(&rig, 1).await;
+        sweep_at(&rig, 6).await;
+        assert_eq!(starts().len(), 2);
+
+        // Slack token disappears before the follow-up run exhausts its attempts.
+        let saved_key = fs::read(rig.fake.path("key")).unwrap();
+        fs::remove_file(rig.fake.path("key")).unwrap();
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":false,"error":"invalid_auth"}"#,
+            "200",
+        );
+        rig.send(mention("U0OWNER", "6.1", "C9", "<@U0BOT> help", json!({})))
+            .await;
+
+        // Attach a Slack source to verify tokenless settlement does not hang on source reactions.
+        rig.storage
+            .attach_slack_review_source("th-2-2", "C9", "8.1")
+            .unwrap();
+
+        last_attempt(&rig, "th-2-2");
+        fail(&rig, "th-2-2");
+        sweep_at(&rig, 7).await;
+        assert_eq!(
+            rig.storage
+                .slack_review("th-2-2")
+                .unwrap()
+                .unwrap()
+                .reaction,
+            "unavailable"
+        );
+        assert!(review_diagnostics(&rig).is_empty());
+
+        // A new push still starts a review even while Slack has no token.
+        push(THIRD_HEAD);
+        sweep_at(&rig, 8).await;
+        sweep_at(&rig, 13).await;
+        assert_eq!(
+            starts().len(),
+            3,
+            "next push is not blocked by Slack outage"
+        );
+
+        // Once the token is back, the undelivered diagnostic is posted once.
+        fs::write(rig.fake.path("key"), saved_key).unwrap();
+        rig.queue(
+            "chat.postMessage",
+            r#"{"ok":true,"channel":"D0DMCHAN","ts":"9.1"}"#,
+            "200 ",
+        );
+        sweep_at(&rig, 14).await;
+        assert_eq!(review_diagnostics(&rig).len(), 1);
+        sweep_at(&rig, 15).await;
+        assert_eq!(review_diagnostics(&rig).len(), 1, "delivered once");
+        rig.slack.stop().await;
+    });
+}

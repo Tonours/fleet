@@ -946,8 +946,9 @@ impl Slack {
             return Ok(());
         }
         // A request made outside Slack (`fleet review`, the dashboard, the chief)
-        // has no channel: nothing is posted, only the verdict is settled and the
-        // Slack messages attached to it are reacted to.
+        // has no channel: no verdict is posted to any channel, only the verdict
+        // is settled, attached Slack messages are reacted to, and definitive
+        // errors still send the owner's diagnostic alert.
         let local = run.channel.is_empty();
         if local {
             if !self.prepare_review_post(item).await? {
@@ -969,11 +970,11 @@ impl Slack {
         else {
             return Ok(());
         };
+        if result.is_error() {
+            self.post(SlackKind::Review, item, Some(item), DIAGNOSTIC)
+                .await?;
+        }
         if !local {
-            if result.is_error() {
-                self.post(SlackKind::Review, item, Some(item), DIAGNOSTIC)
-                    .await?;
-            }
             let public = !result.is_error() || run.channel.starts_with('D');
             if public
                 && !orphaned
@@ -1001,47 +1002,52 @@ impl Slack {
             }
         }
         let mut unavailable = orphaned;
-        for source in &sources {
-            match self.reset_review_source(item, source).await? {
-                Reaction::Pending => return Ok(()),
-                Reaction::Unavailable => unavailable = true,
-                Reaction::Done => {}
-            }
-        }
-        for (channel, ts) in targets {
-            let Some(shown) = self.message_reaction(item, channel, ts)? else {
-                continue;
-            };
-            if let Some(name) = shown {
-                let reaction = self.react(channel, ts, name).await?;
-                if reaction == Reaction::Pending {
-                    return Ok(());
+        let skip_local_error_sources = local && result.is_error() && !self.reaches_slack().await;
+        if skip_local_error_sources {
+            unavailable = true;
+        } else {
+            for source in &sources {
+                match self.reset_review_source(item, source).await? {
+                    Reaction::Pending => return Ok(()),
+                    Reaction::Unavailable => unavailable = true,
+                    Reaction::Done => {}
                 }
-                if !self.review_target_current(item, channel, ts)? {
+            }
+            for (channel, ts) in targets {
+                let Some(shown) = self.message_reaction(item, channel, ts)? else {
                     continue;
+                };
+                if let Some(name) = shown {
+                    let reaction = self.react(channel, ts, name).await?;
+                    if reaction == Reaction::Pending {
+                        return Ok(());
+                    }
+                    if !self.review_target_current(item, channel, ts)? {
+                        continue;
+                    }
+                    let removed = self.remove_reaction(channel, ts, "eyes").await?;
+                    if removed == Reaction::Pending {
+                        return Ok(());
+                    }
+                    unavailable |=
+                        reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
                 }
-                let removed = self.remove_reaction(channel, ts, "eyes").await?;
-                if removed == Reaction::Pending {
-                    return Ok(());
+                // A message adopted from a `Review` button may still carry the
+                // chief's ✅: only an approval keeps one on the anchor.
+                if shown != Some(APPROVED_REACTION)
+                    && channel == run.channel
+                    && ts == run.request_ts
+                    && self
+                        .storage
+                        .slack_inbox(channel, ts)?
+                        .is_some_and(|row| row.kind == SlackInboxKind::Chief)
+                {
+                    let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
+                    if cleared == Reaction::Pending {
+                        return Ok(());
+                    }
+                    unavailable |= cleared == Reaction::Unavailable;
                 }
-                unavailable |=
-                    reaction == Reaction::Unavailable || removed == Reaction::Unavailable;
-            }
-            // A message adopted from a `Review` button may still carry the
-            // chief's ✅: only an approval keeps one on the anchor.
-            if shown != Some(APPROVED_REACTION)
-                && channel == run.channel
-                && ts == run.request_ts
-                && self
-                    .storage
-                    .slack_inbox(channel, ts)?
-                    .is_some_and(|row| row.kind == SlackInboxKind::Chief)
-            {
-                let cleared = self.remove_reaction(channel, ts, APPROVED_REACTION).await?;
-                if cleared == Reaction::Pending {
-                    return Ok(());
-                }
-                unavailable |= cleared == Reaction::Unavailable;
             }
         }
         if !local
@@ -1052,6 +1058,15 @@ impl Slack {
                 .is_none()
         {
             return Ok(());
+        }
+        if local
+            && result.is_error()
+            && self
+                .storage
+                .slack_post_of(SlackKind::Review, item, DIAGNOSTIC)?
+                .is_none()
+        {
+            unavailable = true;
         }
         // Its message may have asked again while the verdict was being delivered.
         if let Some(run) = self.storage.slack_review(item)? {

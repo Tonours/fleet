@@ -2119,6 +2119,10 @@ impl Asks {
                 .and_then(|reviews| reviews())
                 .map_or(Value::Null, |records| to_json(&records)),
         );
+        view.insert(
+            "reviewFollowups".into(),
+            Value::Array(self.review_followup_views(slug.as_deref())?),
+        );
         if let Some(routines) = self.routines.as_ref().and_then(|routines| routines()) {
             view.insert("routines".into(), to_json(&routines));
         }
@@ -2128,6 +2132,42 @@ impl Asks {
         );
         view.insert("self".into(), self.self_view(session.as_ref())?);
         Ok(Value::Object(view))
+    }
+
+    /// Open PR review follow-ups (both Slack and local `fleet review` requests),
+    /// filtered to `project` when one is given.
+    fn review_followup_views(&self, project: Option<&str>) -> CallResult<Vec<Value>> {
+        let mut views = Vec::new();
+        for row in self.storage.open_review_followups()? {
+            let thread = self.storage.thread(&row.thread)?;
+            if let Some(project) = project
+                && thread
+                    .as_ref()
+                    .is_none_or(|thread| thread.project != project)
+            {
+                continue;
+            }
+            let slack = !row.channel.is_empty();
+            views.push(json!({
+                "repo": row.repo,
+                "number": row.number,
+                "url": format!("https://github.com/{}/pull/{}", row.repo, row.number),
+                "thread": row.thread,
+                "project": thread.map(|thread| thread.project),
+                "source": if slack { "slack" } else { "local" },
+                "channel": slack.then_some(row.channel),
+                "rootTs": slack.then_some(row.root_ts),
+                "head": row.head,
+                "verifiedHead": row.verified_head,
+                "verifiedAt": iso_string(row.verified_at),
+                "lastEventAt": iso_string(row.last_event_at),
+                "runs": row.runs,
+            }));
+            if views.len() >= LIST_LIMIT as usize {
+                break;
+            }
+        }
+        Ok(views)
     }
 
     /// The handovers waiting and those ended in the last 24 hours, for the

@@ -784,6 +784,14 @@ impl Slack {
                 question.opened.to_string(),
             );
         }
+        for thread in self.storage.undelivered_local_review_diagnostics()? {
+            want(
+                SlackKind::Review,
+                thread.clone(),
+                Some(thread),
+                DIAGNOSTIC.to_string(),
+            );
+        }
         let quiet_desktop = self.storage.desktop_quiet()?;
         for proposal in self.storage.owner_proposals()? {
             if quiet_desktop && proposal.status != ProposalStatus::Unknown {

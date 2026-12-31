@@ -725,9 +725,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
   /** The last one that was read after it had just started: until then the page where it was asked for stays. */
-  const [begun, sheets] = useState<string>();
+  const [begun, sheets] = useState<Aim>();
   /** The sheet of an order takes the whole window. */
-  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;

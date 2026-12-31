@@ -67,7 +67,7 @@ interface Props {
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
   /** The one that has just started is read: its sheet takes the whole window. */
-  begins: (id: string) => void;
+  begins: (aim: Aim) => void;
   /** Fleet has what the owner wrote to an agent. */
   onSent: () => void;
 }
@@ -167,11 +167,11 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => {
-    if (!whole || !came?.starts || !on) return;
+    if (!whole || !came?.starts) return;
     /** Who turned to the Chief while it was read keeps their page. */
     if (document.activeElement?.closest('#main-pane')) chose();
-    else begins(on);
-  }, [whole, came, on, begins]);
+    else begins(came);
+  }, [whole, came, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));

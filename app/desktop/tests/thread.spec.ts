@@ -4,8 +4,8 @@ import type { AgentMessage } from '../src/dialogue';
 import type { OrderFact } from '../src/factory';
 import { now, says } from './beside';
 import { bars, pocket, small } from './phone';
-import { caretAt, finish, places, scrolls, today } from './rig';
-import { agent, checking, read, ready, reviewing, sheet, title, worker } from './sheet';
+import { caretAt, finish, places, poll, scrolls, today, visit } from './rig';
+import { agent, checking, lineOf, read, ready, reviewing, sheet, title, worker } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -88,14 +88,14 @@ for (const [width, height] of forms)
       '07:59 Version 2',
       'Relecture de la logique lancée, tour 2 08:13',
       'Toi, 08:25 Et le tri ? Remis à l’agent',
-      /^Claude, 08:43 Les trois corrections sont faites\./,
+      /^Claude, 08:43\s*Les trois corrections sont faites\./,
     ].map((line) => (typeof line === 'string' ? new RegExp(`^${line.replace(/[?.()]/g, '\\$&').replaceAll(' ', '\\s*')}$`) : line)));
     const signs = (words: string) => row(page, words).locator('[data-tone]').getAttribute('data-tone');
-    expect([await signs('Contrôles verts'), await signs('1 objection grave'), await signs('lancée, tour 2')]).toEqual(['success', 'destructive', 'next']);
+    await expect.poll(() => Promise.all(['Contrôles verts', '1 objection grave', 'lancée, tour 2'].map(signs))).toEqual(['success', 'destructive', 'next']);
     const version = talk(page).getByRole('heading', { name: 'Version 1' });
     const words = talk(page).getByText('On revient à la page demandée.');
-    const apart = (await words.boundingBox())!.y - (await version.boundingBox().then((box) => box!.y + box!.height));
-    expect(apart, 'the words of a version stand right under it, which gives their hour').toBeLessThan(8);
+    const apart = async () => (await words.boundingBox())!.y - (await version.boundingBox().then((box) => box!.y + box!.height));
+    await expect.poll(apart, 'the words of a version stand right under it, which gives their hour').toBeLessThan(8);
     await expect(sheet(page).getByText('Contrôles verts, en relecture'), 'told once').toHaveCount(1);
   });
 
@@ -106,6 +106,28 @@ test('An order that no agent has any more still tells what happened', { tag: '@f
   await expect(told).toContainText('Version 1');
   await expect(told.locator('[data-target]')).toHaveCount(7);
   await expect(field(page)).toHaveCount(0);
+});
+
+test('A replacement agent has its own end and follows it as the field grows', { tag: '@flow' }, async ({ page }) => {
+  let replaced = false;
+  const rig = await read(page, ready(), {
+    adjust({ desktop: { missions } }) {
+      if (replaced) missions[0].members[0].generation = 'b'.repeat(64);
+    },
+  });
+  for (let n = 1; n <= 14; n++) says(rig, worker.id, `Étape ${n}. ${long}`, now + n);
+  await expect(agent(page)).toContainText('Étape 14.');
+  await open(page);
+  await atEnd(page);
+  await scrolls(talk(page), 200);
+  const old = await field(page).elementHandle();
+  replaced = true;
+  await poll(page);
+  await expect.poll(() => old.evaluate((el) => el.isConnected)).toBe(false);
+  await expect(row(page, 'Étape 14.')).toBeVisible();
+  await atEnd(page);
+  await field(page).fill('Ligne\n'.repeat(5));
+  await atEnd(page);
 });
 
 test('T opens the whole talk and closes it, and stays a letter where one writes', { tag: '@flow' }, async ({ page }) => {
@@ -123,7 +145,7 @@ test('T opens the whole talk and closes it, and stays a letter where one writes'
   await page.keyboard.press('Shift+T');
   await expect(talk(page)).toHaveCount(0);
   await expect(agent(page).getByRole('region', { name: 'Ce que dit Claude' }), 'what had the keyboard keeps it').toBeFocused();
-  await page.evaluate(() => localStorage.setItem('fleet:single-keys', 'false'));
+  await page.evaluate(() => localStorage.setItem('fleet:single-keys', 'off'));
   await page.reload();
   await places(page).getByRole('button', { name: /Corriger la redirection/ }).or(places(page).locator('[data-tab]').filter({ hasText: 'Corriger la redirection' })).first().click();
   await title(page).focus();
@@ -138,7 +160,7 @@ for (const [width, height] of forms) {
     for (const [i, words] of ['Garde aussi le tri', 'Et la page des équipes ?'].entries()) {
       await field(page).fill(words);
       await scrolls(scroller(page), 200);
-      expect(await under(page), 'they went up to read').toBeGreaterThan(400);
+      await expect.poll(() => under(page), 'they went up to read').toBeGreaterThan(400);
       await field(page).press('Enter');
       await expect(row(page, words)).toBeInViewport({ ratio: 1 });
       await atEnd(page);
@@ -160,17 +182,17 @@ for (const [width, height] of forms) {
     await expect(newer(page)).toHaveCount(0);
     says(rig, worker.id, `Bonne nouvelle. ${long}`, now + 1);
     await expect(newer(page)).toHaveText('Un nouveau message');
-    expect(await place(read)).toBe(was);
+    await expect.poll(() => place(read)).toBe(was);
     says(rig, worker.id, `Encore une. ${long.repeat(4)}`, now + 2);
     says(rig, worker.id, 'La dernière.', now + 3);
     await expect(newer(page)).toHaveText('3 nouveaux messages');
-    expect(await place(read)).toBe(was);
+    await expect.poll(() => place(read)).toBe(was);
 
     await newer(page).click();
     await expect(row(page, 'Bonne nouvelle.')).toBeInViewport();
-    const first = await from(page, row(page, 'Bonne nouvelle.'));
-    expect(first, 'the first of them, from its first line').toBeGreaterThanOrEqual(0);
-    expect(first).toBeLessThan(40);
+    const first = () => from(page, row(page, 'Bonne nouvelle.'));
+    await expect.poll(first, 'the first of them, from its first line').toBeGreaterThanOrEqual(0);
+    await expect.poll(first).toBeLessThan(40);
     await scrolls(scroller(page), 1e6);
     await expect(newer(page), 'all are read').toHaveCount(0);
     says(rig, worker.id, 'Une autre.', now + 4);
@@ -185,19 +207,20 @@ for (const [width, height] of forms) {
     const rig = await talks(page, own([]), 10);
     const [begun, over] = [row(page, 'lancée, tour 2'), scroller(page)];
     /** Its line is the first that shows. */
-    await begun.evaluate((el) => {
+    const to = await begun.evaluate((el) => {
       const box = [el.closest('.order-notes')!, el.closest('[data-part=sheet]')!].find((one) => one.scrollHeight > one.clientHeight + 1 && getComputedStyle(one).overflowY !== 'visible')!;
       const edge = Math.max(box.getBoundingClientRect().top, document.querySelector('.order-who')!.getBoundingClientRect().bottom);
-      box.scrollTop += el.getBoundingClientRect().top - edge + 4;
+      return box.scrollTop + el.getBoundingClientRect().top - edge + 4;
     });
+    await scrolls(over, to);
     const next = row(page, 'Étape 1.');
     await expect(next).toBeInViewport();
     const was = await place(next);
-    expect(await over.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => over.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
     rig.chat.factory.orders = [own([{ kind: 'review_end', by: 'daemon', at: now - 5, axis: 'logic', round: 2, status: 'complete', blocking: 0, remarks: 2 }, { kind: 'wake', by: 'daemon', at: now - 4 }])];
     await expect(begun).toHaveCount(0);
     await expect(row(page, 'tour 2 : rien de bloquant, 2 remarques')).toHaveCount(1);
-    expect(await place(next)).toBe(was);
+    await expect.poll(() => place(next)).toBe(was);
   });
 
   test(`A long answer is read from its first word, under what was asked, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
@@ -211,15 +234,15 @@ for (const [width, height] of forms) {
     await expect.poll(() => rig.chat.direct.length).toBe(1);
     Object.assign(rig.chat.direct[0], { received: now, answered: now + 1, reply: Array.from({ length: 12 }, (_, n) => `Raison ${n + 1}. ${long}`).join('\n\n') });
     await expect(talk(page).getByText('Raison 1.')).toBeInViewport({ ratio: 1 });
-    const top = await from(page, asked);
-    expect(top, 'what was asked is over it').toBeGreaterThanOrEqual(0);
-    expect(top).toBeLessThan(40);
+    const top = () => from(page, asked);
+    await expect.poll(top, 'what was asked is over it').toBeGreaterThanOrEqual(0);
+    await expect.poll(top).toBeLessThan(40);
     await expect(newer(page), 'it shows').toHaveCount(0);
 
     const was = await place(asked);
     says(rig, worker.id, 'Et je continue.', now + 2);
     await expect(newer(page)).toHaveText('Un nouveau message');
-    expect(await place(asked), 'what comes next is told').toBe(was);
+    await expect.poll(() => place(asked), 'what comes next is told').toBe(was);
   });
 
   test(`A message begun outlives what comes, another work and a reload, and nothing moves under it, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
@@ -229,14 +252,14 @@ for (const [width, height] of forms) {
     await caretAt(field(page), 5);
     const holds = async (what: string) => {
       await expect(field(page), what).toHaveValue('Garde aussi le tri');
-      expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), what).toBe(5);
+      await expect.poll(() => field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), what).toBe(5);
       await expect(field(page), what).toBeFocused();
     };
     const box = await field(page).boundingBox();
     says(rig, worker.id, `Pendant ce temps. ${long}`, now + 1);
     await expect(row(page, 'Pendant ce temps.')).toBeInViewport();
     await holds('a new message');
-    expect(await field(page).boundingBox(), 'its field stays under the hand').toEqual(box);
+    await expect.poll(() => field(page).boundingBox(), 'its field stays under the hand').toEqual(box);
     await atEnd(page);
 
     await today(page).click();
@@ -246,7 +269,8 @@ for (const [width, height] of forms) {
     await atEnd(page, 'where it was read');
 
     await page.reload();
-    await places(page).locator('[data-tab]').filter({ hasText: 'Corriger la redirection' }).click();
+    await visit(page, 'Usine');
+    await lineOf(page, 'redirection').click();
     await expect(field(page).or(agent(page).getByRole('button', { name: /^Écrire à son agent/ })).first()).toBeVisible();
     await expect(field(page), 'a reload').toHaveValue('Garde aussi le tri');
   });
@@ -266,7 +290,7 @@ for (const [width, height] of forms) {
     await page.keyboard.type('Encore');
     for (let n = 0; n < 5; n++) await page.keyboard.press('Shift+Enter');
     await expect(field(page)).toHaveValue(/Encore\n{5}$/);
-    expect(await place(read)).toBe(was);
+    await expect.poll(() => place(read)).toBe(was);
     await expect(newer(page), 'nothing came').toHaveCount(0);
   });
 }
@@ -282,6 +306,7 @@ test.describe('on a phone', () => {
 
   test('The end of a talk stays over the keyboard, and a message sent with it shows there', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
+    await bars(page);
     const rig = await talks(page);
     await field(page).tap();
     await type(page, 456);
@@ -302,6 +327,7 @@ test.describe('on a phone', () => {
 
   test('Who reads higher up stays there as the keyboard comes, and a touch on what came leaves it closed', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
+    await bars(page);
     const rig = await talks(page);
     await scrolls(sheet(page), 600);
     const read = row(page, 'Étape 5.');
@@ -311,7 +337,7 @@ test.describe('on a phone', () => {
     await type(page, 780);
     says(rig, worker.id, 'Bonne nouvelle.', now + 1);
     await expect(newer(page)).toHaveText('Un nouveau message');
-    expect((await newer(page).boundingBox())!.height, 'as high as a finger').toBeGreaterThanOrEqual(44);
+    await expect.poll(async () => (await newer(page).boundingBox())!.height, 'as high as a finger').toBeGreaterThanOrEqual(44);
     await expect(async () => {
       if (await newer(page).count()) await newer(page).tap();
       await expect(newer(page)).toHaveCount(0, { timeout: 500 });
@@ -329,14 +355,14 @@ test('What was said before stands where words are missing, and comes there witho
   const before = talk(page).getByRole('button', { name: 'Messages précédents' });
   await expect(row(page, 'Mot 75.')).toBeInViewport();
   const all = () => talk(page).locator('[data-target], button').evaluateAll((lines) => lines.map((line) => line.textContent!.replace(/^.*\d\d:\d\d/, '').trim()));
-  expect((await all()).slice(0, 4), 'after the first message, which was read').toEqual(['', 'Au tout début.Remis à l’agent', 'Messages précédents', 'Mot 17.']);
+  await expect.poll(async () => (await all()).slice(0, 4), 'after the first message, which was read').toEqual(['', 'Au tout début.Remis à l’agent', 'Messages précédents', 'Mot 16.']);
   await before.scrollIntoViewIfNeeded();
   await before.focus();
   const read17 = row(page, 'Mot 17.');
   const was = await place(read17);
   await page.keyboard.press('Enter');
   await expect(row(page, 'Mot 1.')).toHaveCount(1);
-  expect(await place(read17)).toBe(was);
+  await expect.poll(() => place(read17)).toBe(was);
   await expect(before).toHaveCount(0);
 });
 
@@ -374,5 +400,5 @@ test('What comes at the end rises there, at once with less motion, and nothing e
   await scrolls(talk(page), 1e6);
   says(rig, worker.id, 'La dernière.', now + 3);
   await expect(row(page, 'La dernière.')).toBeInViewport();
-  expect(await moves()).toEqual([]);
+  await expect.poll(() => moves()).toEqual([]);
 });

@@ -1,5 +1,5 @@
 import { ArrowDown, ChevronDown, MessageSquare, X } from 'lucide-react';
-import { useEffectEvent, useId, useLayoutEffect, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { createRef, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { FootLine } from '#components/foot-line';
 import { StatusLabel, StatusMark } from '#components/status-label';
@@ -79,7 +79,7 @@ interface Props {
   head: Ref<HTMLElement>;
   foot: Ref<HTMLDivElement>;
   /** What holds the page that a phone gives to its talk, as something `comes` at its end. */
-  hold: (comes?: string) => void;
+  hold: (comes?: string, keep?: string) => void;
   /** Where its talk goes on: at its end, on that page, or at a message that is under what is read. */
   toEnd: (asks?: string) => void;
   lead: (row: string) => void;
@@ -89,9 +89,10 @@ interface Props {
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
 export function Margin({ scope, title, order, full, state, member, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, hold, toEnd, lead, children }: Props) {
-  const notes = useRef<HTMLDivElement>(null);
-  const still = useStill(notes);
   const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
+  const identity = JSON.stringify(target);
+  const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
+  const still = useStill(notes);
   const open = order.closedAt === null;
   const late = open && offline;
   /** There is something to read of it: what was said, or what happened. */
@@ -138,7 +139,7 @@ export function Margin({ scope, title, order, full, state, member, by, skew, off
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
       <Talk
-        key={JSON.stringify(target)}
+        key={identity}
         scope={scope}
         target={target}
         member={member}
@@ -154,9 +155,9 @@ export function Margin({ scope, title, order, full, state, member, by, skew, off
         acts={acts}
         told={told}
         notes={notes}
-        hold={(comes) => {
-          still.hold(comes);
-          hold(comes);
+        hold={(comes, keep) => {
+          still.hold(comes, keep);
+          hold(comes, keep);
         }}
         toEnd={(asks) => {
           still.toEnd(asks);
@@ -198,6 +199,7 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
   const letters = useRef(written);
   /** The lines of the last drawing, once they were read: what stands under them all has just come. */
   const drawn = useRef<ReadonlySet<string>>(undefined);
+  const below = useRef<string>(undefined);
   useLayoutEffect(() => {
     const was = drawn.current;
     drawn.current = whole && (known || !target) ? new Set(lines.map(({ key }) => key)) : undefined;
@@ -206,7 +208,10 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
     const came = lines.slice(first);
     /** What the owner sends leads to the end by itself. */
     const comes = came.find((line) => !('said' in line && line.said.kind === 'mine'))?.key;
-    if (comes !== undefined || letters.current === written) hold(comes);
+    const gap = lines.findIndex((line) => 'note' in line && line.note === 'gap');
+    const next = gap < 0 ? undefined : lines[gap + 1]?.key;
+    if (comes !== undefined || letters.current === written) hold(comes, next !== below.current ? below.current : undefined);
+    below.current = next;
     letters.current = written;
     const timed = came.length > 0 && moving();
     if (!timed) return;
@@ -223,7 +228,7 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
     talk(true);
     toEnd('request' + sent);
   }, [sent]);
-  const opened = useRef(whole);
+  const opened = useRef(false);
   useLayoutEffect(() => {
     if (opened.current === whole) return;
     opened.current = whole;

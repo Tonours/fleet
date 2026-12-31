@@ -5,7 +5,7 @@ import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
 import { caretAt, deaf, find, ink, lines, open, poll, precision, result, seedMessages, today, visit } from './rig';
-import { act, look, other } from './sheet';
+import { act, agent, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -1470,6 +1470,18 @@ test('A letter to an agent costs as much under all its work as under none', { ta
   const last = beside(page).getByText('Étape 28', { exact: true });
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport();
+  expect(await cost(field)).toBeLessThan(alone + 10);
+});
+
+test('A letter to the agent of an order costs as much under its whole thread as under its last words', { tag: '@flow' }, async ({ page }) => {
+  await counted(page);
+  const work = Array.from({ length: 30 }, (_, i) => ({ thread: 't0', id: 'l' + i, source: 'agent' as const, at: now + i, text: 'Étape ' + i }));
+  await read(page, ready(), { prepare: (chat) => void chat.stream.push(...work) });
+  const field = agent(page).getByRole('textbox');
+  const alone = await cost(field);
+  expect(alone).toBeGreaterThan(0);
+  await agent(page).getByRole('button', { name: 'Échange', exact: true }).click();
+  await expect(agent(page).getByText('Étape 28', { exact: true })).toBeVisible();
   expect(await cost(field)).toBeLessThan(alone + 10);
 });
 

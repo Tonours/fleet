@@ -465,7 +465,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={pinned.who}
           foot={pinned.foot}
-          hold={(comes) => !sided && still.hold(comes)}
+          hold={(comes, keep) => !sided && still.hold(comes, keep)}
           toEnd={(asks) => !sided && still.toEnd(asks)}
           lead={(row) => !sided && still.lead(row)}
         >

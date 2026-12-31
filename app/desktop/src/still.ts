@@ -7,6 +7,12 @@ import { strut } from './strut';
 const offset = (box: HTMLElement, row: Element) =>
   row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
 
+/** A pinned header still covers the page while focus temporarily removes its scroll padding. */
+function covered(box: HTMLElement) {
+  const style = getComputedStyle(box);
+  return parseFloat(style.getPropertyValue('--covers')) || parseFloat(style.scrollPaddingTop) || 0;
+}
+
 /**
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
@@ -17,6 +23,7 @@ const offset = (box: HTMLElement, row: Element) =>
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
   const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
+  const height = useRef(0);
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
@@ -36,7 +43,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const stand = (row?: string) => {
     const el = box.current!;
     const node = row !== undefined && el.querySelector(`[data-target="${CSS.escape(row)}"]`);
-    return node ? offset(el, node) - (parseFloat(getComputedStyle(el).scrollPaddingTop) || 0) - 14 : Infinity;
+    return node ? offset(el, node) - covered(el) - 14 : Infinity;
   };
   /** Its end, or before it the first line that what comes there would take away. */
   const goal = () => {
@@ -46,10 +53,11 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
+    height.current = el.clientHeight;
     support.current?.holds();
     const { top: start, bottom } = el.getBoundingClientRect();
     /** What stays over the rows covers the ones that went under it. */
-    const over = parseFloat(getComputedStyle(el).scrollPaddingTop);
+    const over = covered(el);
     const edge = start + (over ? over + 1 : 0);
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
@@ -69,7 +77,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       .map((row) => ({ row: row.dataset.target!, at: offset(el, row) }));
     place.current = { top: el.scrollTop, end: end(), rows };
   };
-  const hold = (come?: string) => {
+  const hold = (come?: string, keep?: string) => {
     comes.current ??= come;
     const el = box.current!;
     if (!shows()) {
@@ -86,7 +94,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     }
     /** The owner went up a moment ago, and its event is still to come. */
     const from = el.scrollTop;
-    const up = top - from;
+    /** When a phone gives back the room of its keyboard, the browser can shorten the scroll before the resize. */
+    const up = height.current === el.clientHeight ? top - from : 0;
     owner.went(up);
     support.current?.yields();
     if (follows.current && (owner.climbs || (!owner.holds && up >= 48 && left() >= 48))) follows.current = false;
@@ -96,8 +105,11 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       const to = goal();
       follows.current = to === end();
       el.scrollTop = follows.current ? el.scrollHeight : to;
-    } else if (top > 0 && rows.length) {
-      const there = rows.flatMap(({ row, at }) => {
+    } else if (rows.length) {
+      /** When a gap fills, hold the first line below it, even at the top. */
+      const next = keep && rows.find(({ row }) => row === keep);
+      const anchors = next ? [next] : top > 0 ? rows : [];
+      const there = anchors.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
         return node ? [offset(el, node) - at] : [];
       });
@@ -130,6 +142,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     for (const one of [el, content]) sizes.observe(one);
     support.current = strut(el, content);
     const scrolled = () => {
+      if (follows.current && shows() && height.current !== el.clientHeight) return hold();
       const by = el.scrollTop - place.current.top;
       owner.went(-by);
       if (follows.current && shows() && owner.holds) return hold();
@@ -153,7 +166,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       el.removeEventListener('click', press);
       el.removeEventListener('scroll', scrolled);
     };
-  }, []);
+  }, [box]);
   return {
     /** Re-anchors scroll synchronously after a child subtree commits DOM changes, and says what came under all it had. */
     hold,

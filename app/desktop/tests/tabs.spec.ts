@@ -678,7 +678,7 @@ test.describe('place', () => {
   }
   /** Orders whose sheet is longer than the window. */
   const long = () => several().map((order): FullOrder => ({
-    ...order, facts: Array.from({ length: 40 }, (_, i) => ({ kind: 'phase', by: 'daemon', at: now - (60 - i) * 60_000, phase: 'building' })),
+    ...order, expectations: [{ name: 'expected', text: 'Le résultat attendu. '.repeat(120), state: 'unchecked', place: null }],
   }));
   /** Where the first line of a page stands in the window. */
   const stands = (el: Locator) => el.evaluate((el) => Math.round(el.getBoundingClientRect().top));
@@ -939,16 +939,16 @@ test.describe('place', () => {
     const { chat } = await start(page, long());
     await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
     const box = sheet(page);
-    const older = (name: string) => article(page, name).locator('summary', { hasText: 'Plus ancien' });
+    const toggle = (name: string) => article(page, name).locator('.order-who button');
     await place(page, 'Thème sombre').click();
-    await older('Thème sombre').click();
+    await toggle('Thème sombre').click();
     await reads(box, 420);
     const dark = await stands(article(page, 'Thème sombre'));
 
     await place(page, 'Garder la session').click();
     await shows(page, 'Garder la session');
-    await expect(older('Garder la session')).toBeVisible();
-    await expect(article(page, 'Garder la session').locator('details[open]')).toHaveCount(0);
+    await expect(toggle('Garder la session')).toBeVisible();
+    await expect(article(page, 'Garder la session').locator('.order-notes[data-whole]')).toHaveCount(0);
     const checks = step(page, 'Contrôles');
     await checks.focus();
     await reads(box, 260);
@@ -956,9 +956,9 @@ test.describe('place', () => {
     expect(session).not.toBe(dark);
 
     await place(page, 'Thème sombre').click();
-    await expect(older('Thème sombre')).toBeFocused();
-    await expect(article(page, 'Thème sombre').locator('details[open]')).toHaveCount(1);
-    expect(await stands(article(page, 'Thème sombre'))).toBe(dark);
+    await expect(toggle('Thème sombre')).toBeFocused();
+    await expect(article(page, 'Thème sombre').locator('.order-notes[data-whole]')).toHaveCount(1);
+    await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(dark);
 
     // The list that they come from is longer by now: their own lines stay where they were.
     chat.factory.orders = [one('new', 'planning', 'Lire les traces'), one('other', 'planning', 'Relire le guide'), ...long()];
@@ -966,7 +966,7 @@ test.describe('place', () => {
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Garder la session').click();
     await expect(checks).toBeFocused();
-    expect(await stands(article(page, 'Garder la session'))).toBe(session);
+    await expect.poll(() => stands(article(page, 'Garder la session'))).toBe(session);
   });
 
   test('An order comes back whole however many others one read meanwhile', { tag: '@flow' }, async ({ page }) => {
@@ -975,8 +975,8 @@ test.describe('place', () => {
     await kept(page, [...long(), ...others].map(({ id, title }) => ({ id, name: title! })));
     const { chat } = await start(page, [...long(), ...others]);
     await place(page, 'Thème sombre').click();
-    const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
-    await older.click();
+    const toggle = article(page, 'Thème sombre').locator('.order-who button');
+    await toggle.click();
     await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
     for (const { id, title } of others) {
@@ -985,9 +985,9 @@ test.describe('place', () => {
       await expect.poll(() => chat.factory.calls.some((q) => 'order' in q && q.order === id)).toBe(true);
     }
     await place(page, 'Thème sombre').click();
-    await expect(older).toBeFocused();
-    await expect(article(page, 'Thème sombre').locator('details[open]')).toHaveCount(1);
-    expect(await stands(article(page, 'Thème sombre'))).toBe(at);
+    await expect(toggle).toBeFocused();
+    await expect(article(page, 'Thème sombre').locator('.order-notes[data-whole]')).toHaveCount(1);
+    await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(at);
   });
 
   test('An order comes back on its lines after another row of its view', { tag: '@flow' }, async ({ page }) => {

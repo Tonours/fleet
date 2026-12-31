@@ -2182,6 +2182,12 @@
   }
 }
 
+@property --covers {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* What lies over the ground of a control. It has a type, so that it can go back to nothing in its time. */
 @property --shade {
   syntax: '<color>';

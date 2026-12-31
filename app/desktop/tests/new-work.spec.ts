@@ -189,22 +189,38 @@ test('A work that is close is said beside the act, which starts this one all the
   await expect(row(page, 'Exporter les factures de api en PDF')).toHaveAttribute('aria-current', 'true');
 });
 
-test('A launch whose answer was lost is found again by its words', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await start(page, { follows: true });
+/** A launch from the page, whose answer the test holds. */
+async function launched(page: Page) {
+  const rig = await start(page, { follows: true });
   await begin(page, 'Trier la liste de api');
-  const held = holdRequest('order');
+  const held = rig.holdRequest('order');
   await page.keyboard.press('Control+Enter');
   await expect.poll(held.waiting).toBe(true);
-  chat.factory.act({ act: 'start', project: 'api', slug: 'trier-la-liste-de-api', task: 'Trier la liste de api' });
+  return { ...rig, held, arrives: () => rig.chat.factory.act({ act: 'start', project: 'api', slug: 'trier-la-liste-de-api', task: 'Trier la liste de api' }) };
+}
+
+test('A launch whose answer was lost has its page all the same, once Fleet has it', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held, arrives } = await launched(page);
+  arrives();
   await expect(view(page).getByRole('heading', { level: 1 }), 'the list has it before its answer').toContainText('2 ordres');
   await expect(act(page)).toHaveAccessibleName('Lancement…');
   await expect(form(page), 'nothing is said of the one that starts').not.toContainText('Déjà lancé');
   held.release('timeout');
-  const unsure = form(page).getByRole('alert').getByText('La demande est peut-être passée quand même');
-  await expect(unsure).toBeVisible();
+  await expect(row(page, 'Trier la liste')).toBeFocused();
+  expect(chat.factory.acted, 'it is not started again').toHaveLength(1);
+});
+
+test('A launch whose answer was lost is found again by its words', { tag: '@flow' }, async ({ page }) => {
+  const { chat, held, arrives } = await launched(page);
+  held.release('timeout');
+  const lost = form(page).getByRole('alert').getByText('Pas parti : Fleet ne répond pas. Ta demande reste ici.');
+  await expect(lost).toBeVisible();
+  arrives();
+  await expect(form(page), 'Fleet had it after all').toContainText('Déjà lancé avec ces mots');
+  await expect(lost).toHaveCount(0);
   await project(page).selectOption('web');
   await expect(act(page)).toHaveAccessibleName('Lancer sur web');
-  await expect(unsure, 'the other project can have it all the same').toBeVisible();
+  await expect(lost, 'the other project can have it all the same').toBeVisible();
   await project(page).selectOption('api');
   await expect(act(page)).toHaveAccessibleName('Voir ce travail');
   await request(page).focus();
@@ -299,15 +315,16 @@ test('A request written for a project that takes no more asks for another one', 
 
 test('While it starts, the page stays as it was sent, and its request is there once refused', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
-  const { chat, holdRequest } = await start(page);
+  const { chat, holdRequest } = await start(page, { follows: true });
   await begin(page, csv.title!);
   await project(page).selectOption('web');
+  await page.clock.pauseAt(now + 60_000);
   const held = holdRequest('order');
   await act(page).click();
   await expect.poll(held.waiting).toBe(true);
   chat.factory.projects = ['api'];
   chat.factory.orders.push(order('menu', 'building', now, { title: 'Garder le menu ouvert' }));
-  await page.clock.runFor(61_000);
+  await page.clock.runFor(2000);
   await expect(view(page).getByRole('heading', { level: 1 })).toContainText('2 ordres');
   await expect(project(page)).toHaveValue('web');
   await expect(form(page)).toContainText(`Un travail proche avance déjà dans api : ${csv.title}`);

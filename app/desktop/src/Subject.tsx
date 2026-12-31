@@ -41,6 +41,7 @@ import { tones } from './SubjectList';
 import { kindOf } from './subjects';
 import { named } from './useWalk';
 import type { Waiting } from './waiting';
+import { Leaving } from './waiting-line';
 import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
@@ -145,7 +146,7 @@ function Clamped({ text, label, children }: { text: string; label: string; child
 }
 
 /** One thing of the exchange, with its time. All are listed anew for each letter to the agent: only what changed is drawn. */
-const Said = memo(function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
+const Said = memo(function Said({ entry: { key, kind, body, source, time, status, wait }, now, past }: { entry: Entry; now: string; past?: boolean }) {
   if (kind === 'mine') {
     const { reference } = extractOriginalDraftFromBody(body);
     return (
@@ -156,7 +157,7 @@ const Said = memo(function Said({ entry: { key, kind, body, source, time, status
           {reference ? body.slice(body.indexOf('\n\n') + 2) : body}
         </p>
         <p role="status" className="m-0 mt-1">
-          <span className="mr-1">{status}</span> {Number.isFinite(time) && <time>{dateLabel(time, now)}</time>}
+          <span className="mr-1">{wait ? <Leaving wait={wait} /> : status}</span> {Number.isFinite(time) && <time>{dateLabel(time, now)}</time>}
         </p>
       </article>
     );

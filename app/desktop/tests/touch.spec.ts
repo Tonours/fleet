@@ -331,6 +331,20 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await expect(form).toContainText('Un travail proche avance déjà');
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
   },
+  /** What it says of that stands with its button. */
+  async 'a new order that did not leave'(page) {
+    const { holdRequest } = await factory(page);
+    await space(page, /^Usine/).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    await form.getByLabel('Demande').fill('Réparer la redirection');
+    const held = holdRequest('order');
+    await form.getByRole('button', { name: /^Lancer/ }).tap();
+    await expect.poll(held.waiting).toBe(true);
+    held.release('timeout');
+    await expect(form.getByRole('alert')).toBeVisible();
+    return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
+  },
   async 'an answer completed'(page) {
     await open(page, undefined, true, true);
     const card = page.locator('[data-part=ask-decision]');

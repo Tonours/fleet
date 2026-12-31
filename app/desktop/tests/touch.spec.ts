@@ -269,6 +269,30 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust) => Pro
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
+  async 'a free answer from the day'(page, _, adjust) {
+    await open(page, adjust, true, true);
+    await space(page, /^Aujourd’hui/).tap();
+    const card = page.locator('[data-part=day] [data-part=ask-decision]');
+    await card.locator('[data-option-other]').tap();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
+  async 'an answer to correct from the day'(page, text = 1) {
+    await open(page, undefined, true, true);
+    if (text > 1) await enlarge(page, text);
+    await draftChoices(page);
+    await space(page, /^Aujourd’hui/).tap();
+    const card = page.locator('[data-part=day] [data-part=ask-decision]');
+    await card.getByRole('checkbox', { name: 'Contacts' }).check();
+    await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
+  async 'a message from the day'(page) {
+    await talk(page);
+    await space(page, /^Aujourd’hui/).tap();
+    const foot = page.locator('#main-pane [data-part=composer]');
+    return [foot.getByRole('textbox'), foot.getByRole('button', { name: 'Envoyer', exact: true })];
+  },
   async 'the reason of a refusal'(page) {
     const { list } = await requests(page);
     await list.locator('[data-reference]').first().tap();
@@ -376,6 +400,7 @@ for (const [what, phone, text] of [
   ...['a correction', 'a check'].flatMap((what) => [[what, upright, 115], [what, larger, 115], [what, larger, 130]] as const),
   ['the instructions of a line', sideways, 115],
   ['an answer to correct', sideways, 130],
+  ['an answer to correct from the day', sideways, 130],
 ] as const)
   test(`with a text of ${text} %, the keyboard of a phone ${phone[0].width} px wide covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone, text / 100));
 
@@ -388,6 +413,7 @@ for (const [what, held, phone, stale] of [
   ['the instructions of a line', 'sideways', sideways, true],
   ['a new order', 'sideways', sideways, true],
   ['a free answer', 'sideways', sideways, true],
+  ['a free answer from the day', 'sideways', sideways, true],
   ['the filter of the reviews', 'sideways', sideways, true],
 ] as const)
   test(`on a device that is full${stale ? ', with a source that is late' : ''}, the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, async ({ page }) => {
@@ -540,6 +566,29 @@ for (const [what, acts] of Object.entries({
       await expect.poll(() => clear(act)).toBe(true);
     }
   });
+
+test('under the day, the message leaves its room to an answer, is still read, and a key brings it back', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(lower[0]);
+  await pocket(page);
+  await bars(page);
+  const [field] = await fields['a free answer from the day'](page);
+  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await expect.poll(() => clear(message)).toBe(true);
+  await field.tap();
+  await type(page, lower);
+  await expect.poll(() => clear(message)).toBe(false);
+  await expect(message).toHaveCount(1);
+  const through = await message.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return document.elementsFromPoint((left + right) / 2, (top + bottom) / 2).includes(el);
+  });
+  expect(through, 'nor is it drawn under the answer').toBe(false);
+  /** What stays over the keyboard stands on its card. */
+  const ground = await page.locator('[data-part=lead]').evaluate((el) => getComputedStyle(el).backgroundColor);
+  await expect(page.locator('[data-part=lead] .acts')).toHaveCSS('background-color', ground);
+  await message.focus();
+  await expect.poll(() => clear(message)).toBe(true);
+});
 
 test('on a phone that draws late, a field shows over the keyboard before its first letter', { tag: '@flow' }, async ({ page }) => {
   /** React asks for its next drawing through a message to itself. */

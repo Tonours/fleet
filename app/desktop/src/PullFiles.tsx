@@ -343,6 +343,8 @@ export interface Holder {
   left: (files?: number) => void;
   /** Where the corrections of their lines stand, level with them, when it has the room beside. */
   margin: HTMLElement | null;
+  /** Where what became of those of a version before is told, under the words of their agent. */
+  handled: HTMLElement | null;
 }
 
 /**
@@ -699,6 +701,9 @@ export function FileChanges({
   );
 }
 
+/** Why a line is not there. */
+const lost = { same: 'pas affichée ici', unknown: 'pas affichée ici', changed: 'changée depuis', gone: 'disparue depuis' };
+
 /**
  * The corrections whose line does not show, over the files. Each one has the code that it is about, and is written and sent
  * as under its line.
@@ -732,7 +737,7 @@ export function Adrift({ items, files, all, desk }: {
                 <Name folder={file.slice(0, base)}>{file.slice(base)}</Name>
                 <span>
                   ligne {numberOf(line)}
-                  {line.now === undefined && ' retirée'}, {state === 'unknown' ? 'pas affichée ici' : 'disparue depuis'}
+                  {line.now === undefined && ' retirée'}, {lost[state]}
                 </span>
               </p>
               <div className="lines">

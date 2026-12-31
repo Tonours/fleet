@@ -584,6 +584,8 @@ async function commits(page: Page, { pull }: Rig, ...files: ChangedFile[]) {
   await poll(page);
 }
 const soon = 'Un nouveau commit est là. Il s’affiche quand tu quittes ta correction.';
+/** What the next version made of those that left. */
+const handled = (page: Page) => section(page).getByRole('list', { name: /^T(es|a) corrections?, d’après / });
 /** The corrections whose line does not show, over the files. */
 const adrift = (page: Page) => section(page).getByRole('region', { name: /sans (sa|leur) ligne$/ });
 
@@ -721,7 +723,7 @@ test('A correction whose line is gone is read over the files with its code, goes
   await page.keyboard.press('Escape');
   await expect(adrift(page)).toHaveAccessibleName('Une correction sans sa ligne');
   await expect(adrift(page)).toContainText('src/rates.ts');
-  await expect(adrift(page)).toContainText('ligne 8, disparue depuis');
+  await expect(adrift(page)).toContainText('ligne 8, changée depuis');
   await expect(adrift(page)).toContainText('Elle part quand même, avec son code.');
   const old = adrift(page).locator('[data-line]');
   await expect(old).toContainText('const total = sum(all);');
@@ -747,6 +749,38 @@ test('A correction whose line is gone is read over the files with its code, goes
   ]);
   await expect(adrift(page)).toContainText('Envoyée à l’agent');
   await expect(adrift(page)).not.toContainText('quand même');
+});
+
+test('The next version says what became of each line that was corrected, and leads to it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await unfolds(page, 'src/241.ts');
+  await corrects(page, line(page, 8), 'Compte le jour.');
+  await corrects(page, line(page, 43), 'Compte-les.\nTous.', 2);
+  await corrects(page, line(page, 2, 'src/241.ts'), 'Enlève-le.', 3);
+  await page.keyboard.press('Control+Enter');
+  await expect(gone(page)).toHaveCount(3);
+  await expect(handled(page)).toHaveCount(0);
+  await commits(page, rig, table({ start: 10, total: 'sum(all, day)' }), changed('ci.yml'));
+  await expect(gone(page)).toHaveCount(0);
+  await expect(handled(page)).toHaveAccessibleName('Tes corrections, d’après leurs lignes');
+  const rows = handled(page).getByRole('listitem');
+  await expect(rows).toHaveText([/^Compte le jour\.\s*ligne 12, changée$/, /^Compte-les\.\s+Tous\.\s*ligne 47, inchangée$/, /^Enlève-le\.\s*ligne 2, disparue$/]);
+  await expect(rows.nth(2).getByRole('button')).toHaveCount(0);
+
+  const rates = section(page).locator('[data-row="src/rates.ts"] > details');
+  await rates.locator('> summary').click();
+  await expect(rates).not.toHaveAttribute('open');
+  await rows.nth(1).getByRole('button', { name: 'ligne 47, inchangée, src/rates.ts' }).click();
+  await expect(line(page, 47)).toBeFocused();
+  await expect(number(line(page, 47))).toBeInViewport({ ratio: 1 });
+
+  /** They are told until others leave, even once the app has started again. */
+  await page.reload();
+  await expect(rows).toHaveCount(3);
+  await corrects(page, line(page, 47), 'Toujours pas.');
+  await page.keyboard.press('Control+Enter');
+  await expect(gone(page)).toHaveCount(1);
+  await expect(handled(page)).toHaveCount(0);
 });
 
 test('Withdrawn from there, the last one leaves nothing over the files', { tag: '@flow' }, async ({ page }) => {

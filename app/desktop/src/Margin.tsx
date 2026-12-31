@@ -78,6 +78,8 @@ interface Props {
   foot: Ref<HTMLDivElement>;
   /** Where what is said of a line stands, level with it. */
   levels: Ref<HTMLDivElement>;
+  /** Where what became of the corrections of a version before is told, under its words. */
+  handled: Ref<HTMLDivElement>;
   /** Where its talk goes on: at its end, on the page that a phone gives it. */
   toEnd: () => void;
   /** What is left to its owner. */
@@ -85,7 +87,7 @@ interface Props {
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, toEnd, children }: Props) {
+export function Margin({ scope, title, order, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, toEnd, children }: Props) {
   const notes = useRef<HTMLDivElement>(null);
   const still = useStill(notes);
   const target = addressOf(scope, member);
@@ -139,6 +141,7 @@ export function Margin({ scope, title, order, state, member, pull, held, by, ske
         }}
         field={field}
         foot={foot}
+        handled={handled}
       >
         {children}
       </Talk>
@@ -147,7 +150,7 @@ export function Margin({ scope, title, order, state, member, pull, held, by, ske
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, held, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, children }: {
+function Talk({ scope, target, member, pull, held, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, handled, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
@@ -155,7 +158,7 @@ function Talk({ scope, target, member, pull, held, name, late, shown, whole, tal
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
   hold: () => void;
-} & Pick<Props, 'member' | 'pull' | 'held' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'children'>) {
+} & Pick<Props, 'member' | 'pull' | 'held' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'handled' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
@@ -225,6 +228,7 @@ function Talk({ scope, target, member, pull, held, name, late, shown, whole, tal
                 </Clamped>
               )}
           {!whole && since.map((entry) => <Said key={entry.key} entry={entry} now={now} />)}
+          {!whole && <div ref={handled} className="empty:hidden" />}
           {target ? (
             <Notice dialogue={dialogue} some={whole ? entries.length > 0 : !!last || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
           ) : (

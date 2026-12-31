@@ -48,6 +48,8 @@ function desk(key: string) {
     failed,
     useAll: (head: string) => use(() => of(head)),
     useFile: (file: string, head: string) => use(() => of(head, file)),
+    /** Those that left before this version, for what became of them. */
+    useHandled: (head: string) => use(() => listed('handled ' + head, (one) => !!one.sent && !shows(one, head))),
     /** Those that have not left, and the one whose box has just opened. */
     useWaiting: () => use(() => listed('waiting', ({ sent }) => !sent)),
     useWords: (id: string) => kept.useOf(({ words }) => words[id] ?? ''),

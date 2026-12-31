@@ -1,5 +1,6 @@
 import { ArrowUpRight } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
@@ -9,6 +10,7 @@ import { correctionsOf, type Desk } from './corrections';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
 import { filesRead } from './filesRead';
+import { Handled } from './Handled';
 import { lineOf } from './inView';
 import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
@@ -231,6 +233,9 @@ function KnownPull({
     if (active) desk.follow(found, known.head);
   }, [active, desk, found, known.head]);
   const total = Math.max(shown.length, counted?.changed ?? 0);
+  const all = !!counted && shown.length === total;
+  const past = desk.useHandled(known.head);
+  const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} files={shown} all={all} />;
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
@@ -289,9 +294,8 @@ function KnownPull({
           )
         )}
       </div>
-      {(shown.length > 0 || !reading) && (
-        <Adrift items={own.filter(({ id }) => !found.has(id))} files={shown} all={!!counted && shown.length === total} desk={desk} />
-      )}
+      {handled && (holder ? holder.handled && createPortal(handled, holder.handled) : <div className="px-(--inset) pb-6">{handled}</div>)}
+      {(shown.length > 0 || !reading) && <Adrift items={own.filter(({ id }) => !found.has(id))} files={shown} all={all} desk={desk} />}
       {shown.length > 0 && (
         <FileChanges
           ref={change}

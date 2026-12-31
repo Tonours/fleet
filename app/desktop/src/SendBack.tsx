@@ -1,42 +1,16 @@
 import { CornerDownLeft } from 'lucide-react';
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { mac } from '#components/spaces';
 import { Button, firstClick } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import type { Dialogue } from './AgentDialogue';
-import { mostCharacters, unsentOf, type Correction } from './correction';
+import { mostCharacters, unsentOf } from './correction';
 import { launches } from './dialogue';
-import { lineOf, showRemark } from './inView';
+import { leadTo } from './lead';
 import { behindModal } from './modal';
-import { host } from './phone';
-import type { Pull } from './proofs';
-import { rowsOf } from './pull';
-import { Figure, placeOf, writeIn } from './Remark';
-import { identity } from './requests';
+import { Figure, placeOf } from './Remark';
 import { WaitingLine } from './waiting-line';
 import { limited } from './writing';
-
-const seen = (parts: NodeListOf<HTMLElement>) => [...parts].find((part) => part.getClientRects().length);
-
-/**
- * Leads to a correction, wherever it is: its folder and its file unfold, it shows whole with its line, and the caret is
- * where it was left. On a phone it is only read again: the keyboard comes once a finger touches its words.
- */
-function leadTo({ id, file }: Correction, pull: Pull) {
-  const card = () => seen(document.querySelectorAll(`[data-remark="${id}"]`));
-  const change = seen(document.querySelectorAll(`[data-part=agent-pull][data-pull="${CSS.escape(identity(pull))}"]`));
-  for (const row of rowsOf(file).reverse()) {
-    if (card()) break;
-    const folded = change?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"] > details:not([open]) > summary`);
-    if (folded) flushSync(() => folded.click());
-  }
-  const found = card();
-  if (!found) return;
-  if (!host) return writeIn(found);
-  showRemark(found);
-  lineOf(found)?.focus({ preventScroll: true });
-}
 
 /** The corrections that an agent has not heard: each one is a press away, and one act sends them all with the word over it. */
 export function SendBack({ dialogue, name, act, word, held, off, leave }: {

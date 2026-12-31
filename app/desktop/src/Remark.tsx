@@ -80,9 +80,11 @@ export const Remark = memo(function Remark({ desk, one, level }: {
   const card = useRef<HTMLSpanElement>(null);
   const { id, n, sent } = one;
   const place = { 'data-remark': id, ...(level ? { 'data-level': level } : { 'data-target': 'remark:' + id }) };
-  /** From under its line to the margin, or back, it keeps the caret: a phone has turned round while one writes. */
+  /** From under its line to the margin, or back, it keeps the caret and shows whole: the page has turned while one writes. */
   useLayoutEffect(() => {
-    if (desk.open.get()?.id === id && document.activeElement === document.body) card.current!.querySelector('textarea')?.focus({ preventScroll: true });
+    if (desk.open.get()?.id !== id || document.activeElement !== document.body) return;
+    card.current!.querySelector('textarea')?.focus({ preventScroll: true });
+    queueMicrotask(() => card.current && showRemark(card.current));
   }, []);
   /** Its field has left under the keyboard, which goes on from its line. */
   useLayoutEffect(() => {

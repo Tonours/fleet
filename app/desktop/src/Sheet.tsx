@@ -262,6 +262,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [spent, show] = useState(false);
   const [slot, hold] = useState<HTMLElement | null>(null);
   const [levels, level] = useState<HTMLElement | null>(null);
+  const [handled, under] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
@@ -434,7 +435,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                     active={shown && (sided || !whole)}
                     corrects={!!member && hears(member) && !!addressOf(scope, member) && !!scope.board.desktop.agentSend}
                     title={heading}
-                    holder={{ said: slot, left: count, margin: sided && !whole ? levels : null }}
+                    holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
                   />
                 )}
               </Change>
@@ -469,6 +470,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           head={who}
           foot={foot}
           levels={level}
+          handled={under}
           toEnd={() => !sided && still.toEnd()}
         >
           <Act

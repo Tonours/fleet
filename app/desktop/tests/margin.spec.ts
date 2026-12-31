@@ -10,6 +10,8 @@ const boxes = (page: Page) => sheet(page).locator('[data-part=remark]');
 const field = (page: Page, n: number) => boxes(page).getByRole('textbox', { name: new RegExp(`^Correction ${n},`) });
 const box = (page: Page, n: number) => boxes(page).filter({ has: page.getByRole('textbox', { name: new RegExp(`^Correction ${n},`) }) });
 const figure = (on: Locator) => on.locator('[data-part=figure]');
+/** The start of a line, which is as long as the longest one. */
+const number = (on: Locator) => on.locator('[data-part=number]');
 const foot = (page: Page) => agent(page).locator('.foot');
 const act = (page: Page, name: string) => foot(page).getByRole('button', { name, exact: true });
 const merge = (page: Page) => agent(page).getByRole('link', { name: 'Fusionner #241' });
@@ -20,8 +22,8 @@ const bottom = async (part: Locator) => {
   return y + height;
 };
 /** How far a box is from its line, by the middle of their numbers. */
-const off = async (page: Page, n: number, number: number) => {
-  const [one, other] = await Promise.all([figure(box(page, n)), line(page, number).locator('[data-part=number]')].map(place));
+const off = async (page: Page, n: number, at: number) => {
+  const [one, other] = await Promise.all([figure(box(page, n)), number(line(page, at))].map(place));
   return Math.abs(one.y + one.height / 2 - other.y - other.height / 2);
 };
 /** Puts a line so many pixels under the top of its page. */
@@ -38,12 +40,15 @@ async function start(page: Page, one = ready(), size = { width: 1440, height: 90
   rig.pull.files = [table(), changed('src/241.ts'), changed('ci.yml')];
   await visit(page, 'Usine');
   await lineOf(page, one.id).click();
-  await expect(sheet(page).locator('[data-row="src/rates.ts"]')).toBeVisible();
+  const file = sheet(page).locator('[data-row="src/rates.ts"] > details');
+  await expect(file).toBeVisible();
+  /** In one column each file is folded at first. */
+  if (!(await file.evaluate((el: HTMLDetailsElement) => el.open))) await file.locator('> summary').click();
   return rig;
 }
 /** Writes a correction on this line, and stays in it. */
-async function corrects(page: Page, number: number, words: string, n = 1) {
-  await line(page, number).click();
+async function corrects(page: Page, on: number, words: string, n = 1) {
+  await number(line(page, on)).click();
   await expect(field(page, n)).toBeFocused();
   await page.keyboard.type(words);
 }
@@ -98,11 +103,33 @@ test('Two boxes never cover each other, however long one gets', { tag: '@flow' }
 
 test('A box stands under the words of the agent, and comes with its line where they are longer than the page', { tag: '@flow' }, async ({ page }) => {
   await start(page, ready(), undefined, { subjects: [{ ...worker, said: Array.from({ length: 24 }, (_, i) => `Ligne ${i} de ce que je t’explique.`).join('\n\n') }] });
-  await line(page, 9).click();
+  await number(line(page, 9)).click();
   await expect(field(page, 1)).toBeFocused();
-  const words = agent(page).getByRole('region', { name: 'Ce que dit Iris' }).locator('> div');
+  const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' }).locator('> div');
   expect((await top(box(page, 1))) - (await bottom(words))).toBeGreaterThanOrEqual(12);
-  for (const part of [box(page, 1), line(page, 9).locator('[data-part=number]')]) await expect(part).toBeInViewport({ ratio: 1 });
+  for (const part of [box(page, 1), number(line(page, 9))]) await expect(part).toBeInViewport({ ratio: 1 });
+});
+
+test('What became of the corrections that left is told under the words of their agent, over the boxes of the next ones', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page);
+  await corrects(page, 8, 'Compte le jour.');
+  await page.keyboard.press('Control+Enter');
+  await expect(boxes(page)).toContainText('Envoyée à l’agent');
+  pull.head = '3'.repeat(40);
+  pull.files = [table({ start: 10, total: 'sum(all, day)' }), changed('ci.yml')];
+  await poll(page);
+  const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' });
+  const handled = words.getByRole('list', { name: 'Ta correction, d’après sa ligne' });
+  await expect(handled).toContainText('ligne 12, changée');
+  await expect(boxes(page)).toHaveCount(0);
+  await handled.getByRole('button').click();
+  await expect(line(page, 12)).toBeFocused();
+  await page.keyboard.press('c');
+  await expect(field(page, 1)).toBeFocused();
+  expect((await top(box(page, 1))) - (await bottom(handled))).toBeGreaterThanOrEqual(12);
+  await agent(page).getByRole('button', { name: 'Échange' }).click();
+  await expect(agent(page).getByRole('region', { name: 'Échange avec Claude' })).toBeVisible();
+  await expect(agent(page).getByRole('list', { name: 'Ta correction, d’après sa ligne' })).toHaveCount(0);
 });
 
 test('Without a margin a box is under its line: in one column, or while the whole talk takes its place', { tag: '@flow' }, async ({ page }) => {
@@ -121,12 +148,13 @@ test('Without a margin a box is under its line: in one column, or while the whol
 
 test('A page that turns round while one writes keeps the box, the words and the caret', { tag: '@flow' }, async ({ page }) => {
   await start(page, ready(), { width: 390, height: 844 });
-  await sheet(page).locator('[data-row="src/rates.ts"] > details > summary').click();
   await corrects(page, 9, 'Garde le jour.');
   for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
-  await page.setViewportSize({ width: 844, height: 390 });
-  await expect.poll(() => off(page, 1, 9)).toBeLessThan(2);
-  await expect(field(page, 1)).toBeFocused();
+  for (const [width, height] of [[844, 390], [390, 480]]) {
+    await page.setViewportSize({ width, height });
+    for (const part of [number(line(page, 9)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
+    await expect(field(page, 1)).toBeFocused();
+  }
   await page.keyboard.type('bon ');
   await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
 });

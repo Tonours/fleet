@@ -8,6 +8,7 @@
 
 use super::call_guard::named_loop;
 use super::daemon::{DaemonOneShotResult, OneShotRequest, outcome_name};
+use super::git_turns;
 use super::socket::{CallError, CallResult, LocalFuture};
 use super::tasks::{Done, spawn_eager};
 use super::threads::worktree::holds_mount;
@@ -743,6 +744,7 @@ impl Reviews {
             })
             .await
             .map_err(|error| error.to_string())??;
+            let _turn = git_turns::worktrees(&dir).await;
             self.git(&dir, &["worktree", "prune"]).await?;
             self.git(
                 &dir,
@@ -769,6 +771,7 @@ impl Reviews {
 
     async fn remove_checkout(&self, placed: &Placed) {
         let path = placed.path.to_string_lossy();
+        let _turn = git_turns::worktrees(&placed.dir).await;
         if holds_mount(&*path).await {
             self.log(&format!(
                 "reviews: worktree {path} not removed: something is mounted in it; unmount it, then delete the folder"

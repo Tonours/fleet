@@ -3,6 +3,7 @@
 
 use super::look::Pull;
 use super::{Orders, answers, asked, expected, last};
+use crate::daemon::git_turns;
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{Order, OrderFact};
@@ -1322,8 +1323,7 @@ impl Orders {
         let quiet = ["-c", "core.hooksPath=/dev/null", "worktree", "add"];
         let add = [&quiet[..], &["--quiet", "--detach", &place, head]].concat();
         {
-            // Two changes at once can read each other's half-made folder, and fail.
-            let _alone = self.checkouts.lock().await;
+            let _turn = git_turns::worktrees(&order.repo).await;
             self.git(&order.repo, &add).await?;
         }
         // From here to its end, nothing returns before the checkout is removed.
@@ -1361,7 +1361,7 @@ impl Orders {
 
     async fn drop_tree(&self, repo: &str, place: &str) {
         let args = ["worktree", "remove", "--force", place];
-        let _alone = self.checkouts.lock().await;
+        let _turn = git_turns::worktrees(repo).await;
         if let Err(error) = self.git(repo, &args).await {
             (self.log)(&format!("orders: worktree {place} not removed: {error}"));
         }

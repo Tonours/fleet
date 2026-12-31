@@ -8,7 +8,7 @@ mod platform;
 
 use common::database::open_storage;
 use common::gh::{FakeGh, fake_gh};
-use common::support::run;
+use common::support::{Turns, run};
 use common::temp_dir;
 use fleet::config::schema::{AgentSpec, HarnessKind, HarnessProfile};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
@@ -368,7 +368,11 @@ fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> 
         storage: Rc::clone(&storage),
         agent: agent(),
         gh: gh.binary.to_string_lossy().into_owned(),
-        git: common::git_path().to_string(),
+        git: if dir.path().join("git").exists() {
+            dir.path().join("git").to_string_lossy().into_owned()
+        } else {
+            common::git_path().to_string()
+        },
         repos: repos
             .iter()
             .map(|repo| repo.to_string_lossy().into_owned())
@@ -404,6 +408,27 @@ fn setup_at(dir: TempDir, data_dir: PathBuf, repos: &[&Path], orgs: &[&str]) -> 
 
 fn failing(message: &'static str) -> Reply {
     Rc::new(move |_| Box::pin(async move { Err(CallError::other(message)) }))
+}
+
+#[test]
+fn waits_for_its_turn_to_make_and_remove_a_checkout() {
+    run(async {
+        let o = origin();
+        let dir = temp_dir();
+        let data_dir = dir.path().to_path_buf();
+        let turns = Turns::new(dir.path());
+        let t = setup_at(dir, data_dir, &[&o.repo], &[]);
+        t.gh.set(&gh_state(&[Pr::new(1, o.head.clone())]));
+        t.reviews.poll().await;
+        t.advance(10 * MIN);
+        let review = async {
+            t.reviews.poll().await;
+            t.reviews.stop().await;
+        };
+        turns.during(&o.repo.to_string_lossy(), review).await;
+        assert_eq!(t.in_state(&[ReviewState::Reviewed]).len(), 1);
+        turns.assert_alone(&["worktree prune", "worktree add", "worktree remove"]);
+    });
 }
 
 // it: waits 10 minutes on a head, reviews it in a detached checkout of exactly that head, writes the report and parses the verdict

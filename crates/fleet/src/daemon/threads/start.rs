@@ -263,7 +263,7 @@ impl Threads {
         }
     }
 
-    fn tickets(&self, branch: Option<&str>, slug: &str) -> Vec<String> {
+    pub(super) fn tickets(&self, branch: Option<&str>, slug: &str) -> Vec<String> {
         let mut found: Vec<String> = [branch, Some(slug)]
             .into_iter()
             .flatten()
@@ -1226,6 +1226,15 @@ impl Threads {
             )
             .into());
         }
+        if let StartMode::Item(item) = &mode
+            && let Some(item) = self.storage.queue_item(item)?
+            && self.waits_for_a_start(&item)?
+        {
+            return Err(CallError::refused(
+                "thread start refused: another start takes this ticket or branch",
+            )
+            .into());
+        }
         let request = if let StartMode::FollowReview(key) = &mode {
             let stale = || CallError::refused(SUPERSEDED);
             let r = self.storage.current_review(key)?.ok_or_else(stale)?;
@@ -1378,6 +1387,11 @@ impl Threads {
                 .borrow_mut()
                 .insert(id.clone(), tickets);
         }
+        if let (Some(repo), Some(branch)) = (&thread.repo, &branch) {
+            self.starting_branches
+                .borrow_mut()
+                .insert(id.clone(), (git_turns::shared(repo), branch.clone()));
+        }
         self.launches.borrow_mut().insert(id.clone());
         let started = self
             .held(&id, async {
@@ -1397,6 +1411,7 @@ impl Threads {
             .await;
         self.launches.borrow_mut().remove(&id);
         self.starting_tickets.borrow_mut().remove(&id);
+        self.starting_branches.borrow_mut().remove(&id);
         started.map(Some)
     }
 }

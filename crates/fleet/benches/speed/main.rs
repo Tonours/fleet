@@ -9,6 +9,7 @@ mod doubles;
 mod first_sweep;
 mod gh_reads;
 mod hc;
+mod queue;
 mod scans;
 mod sends;
 mod starts;
@@ -26,6 +27,8 @@ use std::time::{Duration, Instant};
 const TRIALS: usize = 30;
 const TIMINGS: [&str; 7] = ["p1", "p2", "p3", "p4", "p7", "p8", "p13"];
 const INSIDE: &str = "FLEET_BENCH_ROOT";
+/// Runs only by name.
+const QUEUE: &str = "p12";
 /// The process that started this one and must outlive it.
 const PARENT: &str = "FLEET_BENCH_PARENT";
 
@@ -34,7 +37,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flags, chosen): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg.starts_with("--"));
-    let timings = [&TIMINGS[..], &["p9"]].concat();
+    let timings = [&TIMINGS[..], &["p9", QUEUE]].concat();
     if let Some(unknown) = chosen.iter().find(|arg| !timings.contains(&arg.as_str())) {
         eprintln!(
             "speed: no timing named {unknown}. Choose among: {}",
@@ -54,6 +57,9 @@ fn main() {
     let bench = Bench { root };
     println!("| Measure | n | p50 | p95 |\n| --- | --- | --- | --- |");
     let wanted = |name: &str| chosen.is_empty() || chosen.iter().any(|arg| arg == name);
+    if chosen.iter().any(|arg| arg == QUEUE) {
+        queue::measure(&bench);
+    }
     if wanted("p7") {
         scans::measure();
     }
@@ -118,6 +124,7 @@ fn isolated(chosen: &[String]) -> i32 {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_ALLOW_PROTOCOL", "file")
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .envs(std::env::vars().filter(|(name, _)| name.starts_with("QUEUE_")))
         .spawn()
         .expect("run the bench");
     loop {

@@ -9,6 +9,24 @@ impl Threads {
         Ok(list.split('\n').any(|line| line == wanted))
     }
 
+    /// Whether the folder of a worktree is gone, once git has forgotten it and no
+    /// cleanup left it aside. The caller has the turn of the worktrees: beside
+    /// it, a folder that a cleanup moves aside would come back.
+    async fn gone(&self, repo: &str, dir: &str) -> Result<bool, String> {
+        if folder_gone(dir)
+            && let Some(aside) = left_aside(dir)
+        {
+            fs::rename(&aside, dir).map_err(|error| format!("cannot put {aside} back: {error}"))?;
+        }
+        if !folder_gone(dir) {
+            return Ok(false);
+        }
+        if self.listed(repo, dir).await? {
+            self.git(&["-C", repo, "worktree", "remove", dir]).await?;
+        }
+        Ok(true)
+    }
+
     async fn move_aside(&self, repo: &str, dir: &str) -> Option<String> {
         let stamp = now_ms();
         let removing = format!("{dir}.{stamp}.removing");
@@ -100,17 +118,11 @@ impl Threads {
     ) -> Option<String> {
         let dir = &thread.dir;
         let run = async {
-            if folder_gone(dir)
-                && let Some(aside) = left_aside(dir)
-            {
-                fs::rename(&aside, dir)
-                    .map_err(|error| format!("cannot put {aside} back: {error}"))?;
-            }
             if folder_gone(dir) {
-                if self.listed(repo, dir).await? {
-                    self.git(&["-C", repo, "worktree", "remove", dir]).await?;
+                let _turn = git_turns::worktrees(repo).await;
+                if self.gone(repo, dir).await? {
+                    return Ok(None);
                 }
-                return Ok(None);
             }
 
             self.worktree_identity(repo, dir, GIT_TIMEOUT_MS).await?;
@@ -195,6 +207,15 @@ impl Threads {
             let index_before = file_stamp(&index_file);
             if self.index_hides(dir).await? {
                 return Ok(Some(INDEX_HIDES.into()));
+            }
+            let _turn = git_turns::worktrees(repo).await;
+            if self.gone(repo, dir).await? {
+                return Ok(None);
+            }
+            if reclaim && self.inflight.borrow().contains(&thread.id) {
+                return Ok(Some(
+                    "worktree kept: worktree changed during cleanup".to_string(),
+                ));
             }
             self.worktree_identity(repo, dir, GIT_TIMEOUT_MS).await?;
             let current_head = self
@@ -519,6 +540,7 @@ impl Threads {
             (kept.clone(), Some(kept))
         };
         let run = async {
+            let _turn = git_turns::worktrees(repo).await;
             let current = self
                 .git(&[
                     "-C",

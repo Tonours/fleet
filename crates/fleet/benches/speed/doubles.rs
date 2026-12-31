@@ -14,6 +14,7 @@ const REAL_GIT: &str = "/usr/bin/git";
 /// Production means over seven days on the owner's machine.
 pub const FETCH_MS: u64 = 2_600;
 const AGENT_BOOT_MS: u64 = 1_500;
+pub const HANG: &str = "claude.hang";
 
 /// Runs the double this process was called as, or returns when it is the bench.
 pub fn dispatch() {
@@ -23,7 +24,7 @@ pub fn dispatch() {
         Some("hc") => crate::hc::main(&args[1..]),
         Some("gh") => gh(&bin_dir(called), &args[1..]),
         Some("git") => git(&args[1..]),
-        Some("claude") => agent(&args[1..]),
+        Some("claude") => agent(&bin_dir(called), &args[1..]),
         _ => return,
     };
     std::process::exit(code);
@@ -399,7 +400,13 @@ fn resolve(object: &Value, fields: &[Field]) -> Result<Value, String> {
 
 fn git(args: &[String]) -> i32 {
     if args.iter().any(|arg| arg == "fetch" || arg == "ls-remote") {
-        std::thread::sleep(Duration::from_millis(FETCH_MS));
+        let ms = std::env::var("QUEUE_FETCH_MS").map(|ms| ms.parse().expect("milliseconds"));
+        std::thread::sleep(Duration::from_millis(ms.unwrap_or(FETCH_MS)));
+        if args.iter().any(|arg| arg == "fetch") && std::env::var_os("QUEUE_FETCH_FAILS").is_some()
+        {
+            eprintln!("fatal: unable to access the origin");
+            return 128;
+        }
     }
     let error = Command::new(REAL_GIT).args(args).exec();
     panic!("cannot run git: {error}");
@@ -407,8 +414,12 @@ fn git(args: &[String]) -> i32 {
 
 /// An agent that reports its state with OSC 7501, echoes what it is sent and
 /// records each message it has read to the end. It shows an empty input box
-/// when it rests.
-fn agent(args: &[String]) -> i32 {
+/// when it rests. The first one to find the file [`HANG`] takes it and never
+/// comes up.
+fn agent(bin: &Path, args: &[String]) -> i32 {
+    if fs::remove_file(bin.join(HANG)).is_ok() {
+        std::thread::sleep(Duration::from_secs(600));
+    }
     std::thread::sleep(Duration::from_millis(AGENT_BOOT_MS));
     // SAFETY: termios is plain data, and stdin is this process's own terminal.
     unsafe {

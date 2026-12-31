@@ -2,21 +2,34 @@ mod common;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::gh::{FakeGh, fake_gh};
+use common::git_path;
 use common::support::run;
 use fleet::config::schema::{LinearMode, ProjectLinear};
 use fleet::daemon::exchange::INTERLOCUTOR;
+use fleet::daemon::panes::{PaneRequest, PaneStartResult};
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::{Done, spawn_eager};
-use fleet::daemon::threads::{Placed, thread_handoff};
+use fleet::daemon::threads::{Placed, ThreadError, ThreadStartResult, thread_handoff};
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
-    NewQueuedStart, NewThread, PaneFields, QueuedStart, QueuedStartState, SessionOutcome,
-    SlackInboxKind, SlackInboxRow, SlackInboxState, ThreadFields, ThreadKind, ThreadState,
+    NewQueuedStart, NewThread, PaneFields, QueuedStart, QueuedStartState, Resolved, SessionOutcome,
+    SlackInboxKind, SlackInboxRow, SlackInboxState, ThreadFields, ThreadKind, ThreadResolution,
+    ThreadState,
 };
 use fleet::time::{iso_string, now_ms};
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::fs;
+use std::future::Future;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::rc::Rc;
-use support::{Env, as_session, owner, params, project, project_with, reopened, setup};
+use std::time::Duration;
+use support::{
+    Env, Repos, as_session, git, keep_dir, owner, params, project, project_with, reopened, repos,
+    setup, setup_with,
+};
 
 const BACKEND: &str = "acmeco-backend";
 const FRONTEND: &str = "acmeco-frontend";
@@ -214,6 +227,198 @@ fn spawn_pass(env: &Env) -> Done {
     spawn_eager(async move {
         threads.queue_pass().await.expect("queue pass");
     })
+}
+
+fn cap(env: &Env, queue: &str, max: i64) {
+    env.threads
+        .queue_max(&owner(), Some(&json!({ "queue": queue, "max": max })))
+        .expect("max");
+}
+
+/// Holds every message to an agent until the returned gate finishes: the
+/// starts stay in flight after their agent is up.
+fn hold(env: &Env) -> Done {
+    let hold = Done::new();
+    *env.panes.hold.borrow_mut() = Some(hold.clone());
+    hold
+}
+
+/// Runs `act` while the first start launches, before the pass looks at the
+/// next item.
+fn at_first_launch(env: &Env, act: impl Fn() + 'static) {
+    let begun = Cell::new(false);
+    *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |_: &PaneRequest| {
+        if !begun.replace(true) {
+            act();
+        }
+        None
+    }));
+}
+
+async fn soon<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(30), work)
+        .await
+        .expect("in time")
+}
+
+/// Project `p1` on real repositories, its GitHub without any PR.
+struct Place {
+    env: Env,
+    repos: Vec<Repos>,
+    /// The clones of `repos`, then two other paths of the first one: a link to
+    /// it and a worktree of it.
+    paths: Vec<String>,
+    /// Files here steer git: `refuse` fails one fetch as beside another start,
+    /// `block` holds every command, `slow` a fetch that has read origin,
+    /// `asking-slowly` a cleanup that has, `adding-slowly` a `worktree add`,
+    /// `checking-slowly` one look for a local branch until `checking` is gone.
+    /// `break` fails one `worktree add` after its work. It writes each command to `calls` and
+    /// makes `overlap` when two fetches, or two commands that change the
+    /// worktrees, run at once. A `worktree add` on a branch named `broken`
+    /// fails after its work.
+    control: String,
+    _gh: FakeGh,
+}
+
+fn place(count: usize) -> Place {
+    let repos: Vec<Repos> = (0..count).map(|_| repos()).collect();
+    let gh = fake_gh();
+    let control = keep_dir();
+    let program = format!("{control}/git");
+    fs::write(
+        &program,
+        format!(
+            r#"#!/bin/sh
+echo "$*" >> '{control}/calls'
+while [ -e '{control}/block' ]; do sleep 0.02; done
+case " $* " in
+*" fetch "*)
+	if rm '{control}/refuse' 2>/dev/null; then
+		echo "error: cannot lock ref 'refs/remotes/origin/main': is at a but expected b" >&2
+		exit 1
+	fi
+	mkdir '{control}/fetching' || touch '{control}/overlap'
+	'{git}' "$@"
+	code=$?
+	while [ -e '{control}/slow' ]; do sleep 0.02; done
+	rmdir '{control}/fetching'
+	exit $code
+	;;
+*" ls-remote "*)
+	'{git}' "$@"
+	code=$?
+	touch '{control}/asked'
+	while [ -e '{control}/asking-slowly' ]; do sleep 0.02; done
+	exit $code
+	;;
+*" rev-parse --verify --quiet refs/heads/"*)
+	if mv '{control}/checking-slowly' '{control}/checking' 2>/dev/null; then
+		while [ -e '{control}/checking' ]; do sleep 0.02; done
+	fi
+	;;
+*" worktree add "* | *" worktree remove "* | *" branch -D "*)
+	mkdir '{control}/changing' || touch '{control}/overlap'
+	sleep 0.1
+	'{git}' "$@"
+	code=$?
+	case "$*" in
+	*" worktree add "*)
+		while [ -e '{control}/adding-slowly' ]; do sleep 0.02; done
+		case "$*" in *broken*) code=1 ;; esac
+		rm '{control}/break' 2>/dev/null && code=1
+		;;
+	esac
+	rmdir '{control}/changing'
+	exit $code
+	;;
+esac
+exec '{git}' "$@"
+"#,
+            git = git_path()
+        ),
+    )
+    .expect("write git");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).expect("chmod");
+    let (link, linked) = (format!("{control}/link"), format!("{control}/linked"));
+    symlink(&repos[0].clone, &link).expect("link");
+    git(
+        &repos[0].clone,
+        &["worktree", "add", "--quiet", "--detach", &linked],
+    );
+    let mut paths: Vec<String> = repos.iter().map(|repo| repo.clone.clone()).collect();
+    paths.extend([link, linked]);
+    let spec = project_with(|spec| {
+        spec.repos = paths.clone();
+        spec.linear = team("ENG");
+    });
+    let binary = gh.binary.to_string_lossy().into_owned();
+    let env = setup_with(vec![spec], |deps| {
+        deps.gh = Some(binary);
+        deps.git = program;
+    });
+    Place {
+        env,
+        repos,
+        paths,
+        control,
+        _gh: gh,
+    }
+}
+
+impl Place {
+    fn control(&self, name: &str) -> String {
+        format!("{}/{name}", self.control)
+    }
+
+    async fn until(&self, name: &str) {
+        soon(async {
+            while !Path::new(&self.control(name)).exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+    }
+
+    fn calls(&self) -> usize {
+        let calls = fs::read_to_string(self.control("calls")).unwrap_or_default();
+        calls.lines().count()
+    }
+}
+
+/// Starts `slug` on `branch` of the first repository beside the queues.
+fn direct_on(
+    place: &Place,
+    slug: &str,
+    branch: &str,
+) -> tokio::task::JoinHandle<Result<ThreadStartResult, ThreadError>> {
+    let asked = params(&[
+        ("slug", json!(slug)),
+        ("branch", json!(branch)),
+        ("repo", json!(place.paths[0])),
+    ]);
+    let threads = Rc::clone(&place.env.threads);
+    tokio::task::spawn_local(async move { threads.start(&owner(), Some(&asked)).await })
+}
+
+/// Queues `slug`, also the id of its item, on `branch` of `paths[repo]`.
+fn branch_item(place: &Place, slug: &str, queue: &str, branch: &str, repo: usize) {
+    place
+        .env
+        .storage
+        .queue_add(&NewQueuedStart {
+            id: slug.into(),
+            queue: queue.into(),
+            project: "p1".into(),
+            slug: slug.into(),
+            params: params(&[
+                ("slug", json!(slug)),
+                ("branch", json!(branch)),
+                ("repo", json!(place.paths[repo])),
+            ]),
+            created_by: "owner".into(),
+            parent: None,
+        })
+        .expect("queue add");
 }
 
 #[test]
@@ -558,12 +763,18 @@ fn cancels_a_workers_item_whose_coordinator_resolves_while_an_earlier_item_launc
         let lead = direct(&env, &owner(), "lead").await.expect("lead");
         let first = queued(&env, &owner(), "first", "a").await;
         let worker = queued(&env, &as_session("s1"), "w", "b").await;
-        let gate = gate(&env);
+        let (storage, parent) = (Rc::clone(&env.storage), lead.clone());
+        at_first_launch(&env, move || {
+            let resolved = ThreadFields::default();
+            storage
+                .set_thread_state(&parent, ThreadState::Resolved, &resolved)
+                .expect("resolve");
+        });
+        let hold = hold(&env);
         let done = spawn_pass(&env);
         assert!(!done.is_done());
         assert_eq!(state(&env, &first), QueuedStartState::Started);
-        set(&env, &lead, ThreadState::Resolved);
-        gate.finish();
+        hold.finish();
         done.wait().await;
         let ended = item(&env, &worker);
         assert_eq!(ended.state, QueuedStartState::Cancelled);
@@ -675,11 +886,12 @@ fn starts_nothing_while_paused_and_stops_at_a_pause_between_two_items() {
         assert_eq!(state(&env, &first), QueuedStartState::Queued);
         assert_eq!(live(&env), 0);
         env.storage.set_paused(false).expect("resume");
-        let gate = gate(&env);
+        let storage = Rc::clone(&env.storage);
+        at_first_launch(&env, move || storage.set_paused(true).expect("pause"));
+        let hold = hold(&env);
         let done = spawn_pass(&env);
         assert!(!done.is_done());
-        env.storage.set_paused(true).expect("pause");
-        gate.finish();
+        hold.finish();
         done.wait().await;
         assert_eq!(state(&env, &first), QueuedStartState::Started);
         assert_eq!(state(&env, &second), QueuedStartState::Queued);
@@ -720,24 +932,744 @@ fn keeps_queued_items_across_a_reopened_database() {
 }
 
 #[test]
-fn runs_one_pass_at_a_time() {
+fn starts_what_fits_side_by_side_oldest_first_in_every_queue() {
     run(async {
         let env = setup(vec![project()]);
-        env.threads
-            .queue_max(&owner(), Some(&json!({ "queue": "q", "max": 2 })))
-            .expect("max");
-        let first = queued(&env, &owner(), "a", "q").await;
-        let second = queued(&env, &owner(), "b", "q").await;
+        cap(&env, "a", 2);
+        cap(&env, "b", 8);
+        let mut items = Vec::new();
+        for (slug, queue) in [
+            ("a1", "a"),
+            ("a2", "a"),
+            ("a3", "a"),
+            ("b1", "b"),
+            ("b2", "b"),
+        ] {
+            items.push(queued(&env, &owner(), slug, queue).await);
+        }
         let gate = gate(&env);
         let done = spawn_pass(&env);
+        let begun = |id: &String| state(&env, id) == QueuedStartState::Started;
+        assert_eq!(
+            items.iter().map(begun).collect::<Vec<_>>(),
+            [true, true, false, true, true]
+        );
         assert!(!done.is_done());
-        assert!(spawn_pass(&env).is_done());
-        assert_eq!(state(&env, &first), QueuedStartState::Started);
-        assert_eq!(state(&env, &second), QueuedStartState::Queued);
         gate.finish();
         done.wait().await;
-        assert_eq!(state(&env, &second), QueuedStartState::Started);
+        assert_eq!(state(&env, &items[2]), QueuedStartState::Queued);
+        assert_eq!(env.panes.starts.borrow().len(), 4);
+        for id in items.iter().filter(|id| begun(id)) {
+            assert_eq!(env.thread(&thread_of(&env, id)).state, ThreadState::Working);
+        }
+    });
+}
+
+#[test]
+fn never_passes_the_cap_nor_starts_an_item_twice_when_passes_overlap() {
+    run(async {
+        let place = place(1);
+        cap(&place.env, "q", 2);
+        for n in 1..=5 {
+            branch_item(
+                &place,
+                &format!("i{n}"),
+                "q",
+                &format!("feat/app-{n}-topic"),
+                n % 3,
+            );
+        }
+        let env = &place.env;
+        let gate = gate(env);
+        let block = format!("{}/block", place.control);
+        fs::write(&block, "").expect("block git");
+        let passes = [spawn_pass(env), spawn_pass(env), spawn_pass(env)];
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let calls = fs::read_to_string(format!("{}/calls", place.control)).expect("calls");
+        assert_eq!(calls.lines().count(), 1, "{calls}");
+        fs::remove_file(&block).expect("free git");
+        let started = async |count: i64| {
+            while live(env) < count {
+                assert!(env.storage.queue_busy("q").expect("busy") <= 2);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        soon(started(2)).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(live(env), 2);
+        assert_eq!(state(env, "i2"), QueuedStartState::Started);
+        assert_eq!(state(env, "i3"), QueuedStartState::Queued);
+        gate.finish();
+        for pass in passes {
+            soon(pass.wait()).await;
+        }
+        assert_eq!(live(env), 2);
         assert_eq!(env.panes.starts.borrow().len(), 2);
+        assert_eq!(*env.fatal.borrow(), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn counts_the_starts_in_flight_against_the_eight_open_workers() {
+    run(async {
+        let env = setup(vec![project()]);
+        let lead = direct(&env, &owner(), "lead").await.expect("lead");
+        for index in 0..6 {
+            child(&env, &format!("tc{index}"), &lead);
+        }
+        cap(&env, "q", 8);
+        let mut items = Vec::new();
+        for n in 0..4 {
+            items.push(queued(&env, &as_session("s1"), &format!("w{n}"), "q").await);
+        }
+        let gate = gate(&env);
+        let done = spawn_pass(&env);
+        assert_eq!(env.storage.open_children(&lead).expect("count"), 8);
+        gate.finish();
+        done.wait().await;
+        assert_eq!(env.storage.open_children(&lead).expect("count"), 8);
+        assert_eq!(state(&env, &items[1]), QueuedStartState::Started);
+        assert_eq!(state(&env, &items[2]), QueuedStartState::Queued);
+    });
+}
+
+#[test]
+fn a_hung_start_holds_neither_the_next_pass_nor_a_later_item() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 2);
+        let hung = queued(&env, &owner(), "hung", "q").await;
+        let gate = gate(&env);
+        let first = spawn_pass(&env);
+        assert_eq!(state(&env, &hung), QueuedStartState::Started);
+        *env.panes.start_gate.borrow_mut() = None;
+        let later = queued(&env, &owner(), "later", "q").await;
+        let other = queued(&env, &owner(), "other", "r").await;
+        soon(spawn_pass(&env).wait()).await;
+        for id in [&later, &other] {
+            assert_eq!(env.thread(&thread_of(&env, id)).state, ThreadState::Working);
+        }
+        assert!(!first.is_done());
+        assert_eq!(env.panes.starts.borrow().len(), 2);
+        gate.finish();
+        first.wait().await;
+        assert_eq!(env.panes.starts.borrow().len(), 3);
+        assert_eq!(live(&env), 3);
+    });
+}
+
+#[test]
+fn a_failed_start_gives_its_slot_to_the_next_item_and_leaves_the_others() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 2);
+        let failing = queued(&env, &owner(), "failing", "q").await;
+        let beside = queued(&env, &owner(), "beside", "q").await;
+        let next = queued(&env, &owner(), "next", "q").await;
+        let gate = gate(&env);
+        let done = spawn_pass(&env);
+        let failed = thread_of(&env, &failing);
+        let name = failed.clone();
+        *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request: &PaneRequest| {
+            (request.name == name).then(|| PaneStartResult::Failed {
+                error: "no agent".into(),
+            })
+        }));
+        assert_eq!(state(&env, &next), QueuedStartState::Queued);
+        gate.finish();
+        soon(done.wait()).await;
+        assert_eq!(env.thread(&failed).state, ThreadState::Failed);
+        assert_eq!(state(&env, &failing), QueuedStartState::Started);
+        for id in [&beside, &next] {
+            assert_eq!(env.thread(&thread_of(&env, id)).state, ThreadState::Working);
+        }
+    });
+}
+
+#[test]
+fn respects_an_item_removed_and_a_cap_lowered_while_another_starts() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 3);
+        let first = queued(&env, &owner(), "a", "q").await;
+        let removed = queued(&env, &owner(), "b", "q").await;
+        let second = queued(&env, &owner(), "c", "q").await;
+        let third = queued(&env, &owner(), "d", "q").await;
+        let (threads, id) = (Rc::clone(&env.threads), removed.clone());
+        at_first_launch(&env, move || {
+            threads
+                .queue_remove(&owner(), Some(&json!({ "id": id })))
+                .expect("remove");
+            threads
+                .queue_max(&owner(), Some(&json!({ "queue": "q", "max": 2 })))
+                .expect("max");
+        });
+        let hold = hold(&env);
+        let done = spawn_pass(&env);
+        assert_eq!(state(&env, &first), QueuedStartState::Started);
+        assert_eq!(state(&env, &removed), QueuedStartState::Cancelled);
+        assert_eq!(state(&env, &second), QueuedStartState::Started);
+        assert_eq!(state(&env, &third), QueuedStartState::Queued);
+        hold.finish();
+        done.wait().await;
+        assert_eq!(live(&env), 2);
+    });
+}
+
+#[test]
+fn a_stop_starts_nothing_more_and_waits_for_the_starts_in_flight() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 2);
+        let first = queued(&env, &owner(), "a", "q").await;
+        let second = queued(&env, &owner(), "b", "q").await;
+        let third = queued(&env, &owner(), "c", "q").await;
+        let gate = gate(&env);
+        env.threads.sweep().await.expect("sweep");
+        for id in [&first, &second] {
+            assert_eq!(state(&env, id), QueuedStartState::Started);
+        }
+        env.stopping.set(true);
+        let threads = Rc::clone(&env.threads);
+        let stopped = spawn_eager(async move { threads.stop().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!stopped.is_done());
+        assert!(env.panes.starts.borrow().is_empty());
+        gate.finish();
+        soon(stopped.wait()).await;
+        assert_eq!(env.panes.starts.borrow().len(), 2);
+        assert_eq!(state(&env, &third), QueuedStartState::Queued);
+    });
+}
+
+#[test]
+fn a_halt_between_two_items_leaves_the_second_queued() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 2);
+        let first = queued(&env, &owner(), "a", "q").await;
+        let second = queued(&env, &owner(), "b", "q").await;
+        let stopping = Rc::clone(&env.stopping);
+        at_first_launch(&env, move || stopping.set(true));
+        pass(&env).await;
+        assert_eq!(state(&env, &first), QueuedStartState::Started);
+        assert_eq!(state(&env, &second), QueuedStartState::Queued);
+        assert_eq!(live(&env), 1);
+    });
+}
+
+#[test]
+fn reports_a_storage_error_of_a_start_in_flight() {
+    run(async {
+        let env = setup(vec![project()]);
+        queued(&env, &owner(), "a", "q").await;
+        let gate = gate(&env);
+        let done = spawn_pass(&env);
+        let conn = rusqlite::Connection::open(format!("{}/fleet.sqlite", env.dir)).expect("open");
+        conn.execute_batch("ALTER TABLE sessions RENAME TO sessions_gone")
+            .expect("rename");
+        assert!(env.fatal.borrow().is_empty());
+        gate.finish();
+        soon(done.wait()).await;
+        assert_eq!(env.fatal.borrow().len(), 1, "{:?}", env.fatal.borrow());
+    });
+}
+
+#[test]
+fn a_restart_in_the_middle_starts_no_item_again() {
+    run(async {
+        let env = setup(vec![project()]);
+        cap(&env, "q", 2);
+        let mut items = Vec::new();
+        for slug in ["a", "b", "c"] {
+            items.push(queued(&env, &owner(), slug, "q").await);
+        }
+        gate(&env);
+        spawn_pass(&env);
+        let threads = [thread_of(&env, &items[0]), thread_of(&env, &items[1])];
+        *env.panes.start_gate.borrow_mut() = None;
+        let restarted = (env.restart)(&|_| {});
+        restarted.queue_pass().await.expect("queue pass");
+        assert!(env.panes.starts.borrow().is_empty());
+        assert_eq!(live(&env), 2);
+        assert_eq!(state(&env, &items[2]), QueuedStartState::Queued);
+        restarted.sweep().await.expect("sweep");
+        assert_eq!(env.panes.start_names(), threads);
+        assert_eq!(live(&env), 2);
+    });
+}
+
+#[test]
+fn refuses_the_second_item_of_a_branch_by_name_and_starts_another_repo_beside_it() {
+    run(async {
+        let place = place(2);
+        cap(&place.env, "q", 5);
+        branch_item(&place, "first", "q", "feat/app-1-same", 0);
+        for (slug, path) in [("second", 0), ("link", 2), ("linked", 3)] {
+            branch_item(&place, slug, "q", "feat/app-1-same", path);
+        }
+        branch_item(&place, "elsewhere", "r", "feat/app-1-same", 1);
+        let env = &place.env;
+        let gate = gate(env);
+        let done = spawn_pass(env);
+        soon(async {
+            while live(env) < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        assert_eq!(state(env, "elsewhere"), QueuedStartState::Started);
+        gate.finish();
+        soon(done.wait()).await;
+        let holder = thread_of(env, "first");
+        for slug in ["second", "link", "linked"] {
+            let refused = item(env, slug);
+            assert_eq!(refused.state, QueuedStartState::Failed);
+            assert_eq!(refused.thread, None);
+            let error = refused.error.expect("a reason");
+            assert!(
+                error.starts_with(&format!(
+                    "branch feat/app-1-same is checked out by thread p1/first ({holder})"
+                )),
+                "{error}"
+            );
+        }
+    });
+}
+
+#[test]
+fn waits_for_a_start_in_flight_on_its_branch_direct_or_behind_two_hundred_items() {
+    run(async {
+        let place = place(1);
+        let env = &place.env;
+        cap(env, "z", 2);
+        for n in 0..=200 {
+            let slug = format!("n{n}");
+            branch_item(&place, &slug, "a", &format!("feat/app-{n}-topic"), 0);
+        }
+        branch_item(&place, "first", "z", "feat/app-900-same", 0);
+        branch_item(&place, "second", "z", "feat/app-900-same", 0);
+        branch_item(&place, "third", "y", "feat/app-901-same", 1);
+        let slow = format!("{}/slow", place.control);
+        fs::write(&slow, "").expect("hold the fetch");
+        let direct = direct_on(&place, "direct", "feat/app-901-same");
+        soon(async {
+            while live(env) < 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        let done = spawn_pass(env);
+        soon(async {
+            while live(env) < 3 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(state(env, "first"), QueuedStartState::Started);
+        assert_eq!(state(env, "second"), QueuedStartState::Queued);
+        assert_eq!(state(env, "third"), QueuedStartState::Queued);
+        env.storage.set_paused(true).expect("pause");
+        fs::remove_file(&slow).expect("free the fetch");
+        soon(done.wait()).await;
+        let _ = soon(direct).await.expect("no panic");
+        assert_eq!(state(env, "second"), QueuedStartState::Queued);
+        assert_eq!(state(env, "third"), QueuedStartState::Queued);
+    });
+}
+
+#[test]
+fn waits_for_a_start_in_flight_on_its_ticket_and_starts_when_that_one_fails() {
+    run(async {
+        for fails in [true, false] {
+            let env = setup(vec![project_with(|spec| spec.linear = team("ENG"))]);
+            cap(&env, "q", 2);
+            let first = queued(&env, &owner(), "eng-12-api", "q").await;
+            let second = queued(&env, &owner(), "eng-12-web", "q").await;
+            let gate = gate(&env);
+            let done = spawn_pass(&env);
+            let holder = thread_of(&env, &first);
+            assert_eq!(state(&env, &second), QueuedStartState::Queued);
+            let name = holder.clone();
+            *env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request: &PaneRequest| {
+                (fails && request.name == name).then(|| PaneStartResult::Failed {
+                    error: "no agent".into(),
+                })
+            }));
+            gate.finish();
+            soon(done.wait()).await;
+            let second = item(&env, &second);
+            if fails {
+                assert_eq!(second.state, QueuedStartState::Started);
+                continue;
+            }
+            assert_eq!(second.state, QueuedStartState::Failed);
+            assert_eq!(
+                second.error,
+                Some(format!(
+                    "thread start refused: ticket ENG-12 is already on thread p1/eng-12-api ({holder}): ask it, hand it over or resolve it first"
+                ))
+            );
+        }
+    });
+}
+
+#[test]
+fn changes_the_worktrees_of_one_repository_one_at_a_time() {
+    run(async {
+        let place = place(1);
+        cap(&place.env, "q", 8);
+        branch_item(&place, "bad", "q", "feat/app-9-broken", 0);
+        for n in 0..4 {
+            branch_item(
+                &place,
+                &format!("n{n}"),
+                "q",
+                &format!("feat/app-{n}-topic"),
+                n % 3,
+            );
+        }
+        soon(pass(&place.env)).await;
+        let bad = place.env.thread(&thread_of(&place.env, "bad"));
+        assert_eq!(bad.state, ThreadState::Failed);
+        assert!(!Path::new(&bad.dir).exists());
+        let branches = git(&place.repos[0].clone, &["branch", "--list", "*broken"]);
+        assert_eq!(branches, "");
+        for n in 0..4 {
+            let thread = place.env.thread(&thread_of(&place.env, &format!("n{n}")));
+            assert_eq!(thread.state, ThreadState::Working, "{:?}", thread.error);
+        }
+        assert!(!Path::new(&format!("{}/overlap", place.control)).exists());
+    });
+}
+
+#[test]
+fn keeps_a_reclaimed_worktree_written_or_resolved_while_it_waits_for_another_start() {
+    run(async {
+        for (slug, branch) in [("new", "feat/app-1-old"), ("old", "feat/app-2-new")] {
+            for meanwhile in ["nothing", "written", "resolved"] {
+                let place = place(1);
+                let env = &place.env;
+                cap(env, "q", 8);
+                branch_item(&place, "old", "q", "feat/app-1-old", 0);
+                soon(pass(env)).await;
+                let old = env.thread(&thread_of(env, "old"));
+                for session in env.storage.thread_sessions(&old.id).expect("sessions") {
+                    env.end_session(&session.id, SessionOutcome::Ended);
+                }
+                env.storage
+                    .resolve_thread(
+                        &old.id,
+                        &Resolved {
+                            resolution: ThreadResolution::Owner,
+                            head: None,
+                            kept: Some("worktree kept: handoff note missing or unreadable".into()),
+                        },
+                    )
+                    .expect("resolve")
+                    .expect("resolved");
+
+                let slow = format!("{}/adding-slowly", place.control);
+                fs::write(&slow, "").expect("hold the add");
+                branch_item(&place, "busy", "q", "feat/app-3-busy", 0);
+                let first = spawn_pass(env);
+                soon(async {
+                    while !Path::new(&format!("{}/changing", place.control)).exists() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await;
+                let second = direct_on(&place, slug, branch);
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                let file = format!("{}/work", old.dir);
+                let mut resolving = None;
+                match meanwhile {
+                    "written" => fs::write(&file, "mine").expect("write in the old worktree"),
+                    "resolved" => {
+                        fs::write(place.control("asking-slowly"), "").expect("hold origin");
+                        let threads = Rc::clone(&env.threads);
+                        let id = json!({"id": old.id, "noReport": true});
+                        resolving = Some(tokio::task::spawn_local(async move {
+                            threads.resolve(Some(&id)).await
+                        }));
+                        place.until("asked").await;
+                    }
+                    _ => assert!(Path::new(&old.dir).exists()),
+                }
+                fs::remove_file(&slow).expect("free the add");
+                soon(first.wait()).await;
+                let second = soon(second).await.expect("no panic");
+
+                let busy = env.thread(&thread_of(env, "busy"));
+                assert_eq!(busy.state, ThreadState::Working, "{:?}", busy.error);
+                assert!(!Path::new(&format!("{}/overlap", place.control)).exists());
+                if let Some(resolving) = resolving {
+                    fs::remove_file(place.control("asking-slowly")).expect("free origin");
+                    let _ = soon(resolving).await.expect("no panic");
+                }
+                if meanwhile != "nothing" {
+                    assert!(second.is_err(), "{meanwhile}");
+                    assert!(Path::new(&old.dir).exists(), "{meanwhile}");
+                    assert_eq!(Path::new(&file).exists(), meanwhile == "written");
+                } else {
+                    let new = env.thread(&second.expect("started").thread);
+                    assert_eq!(new.state, ThreadState::Working, "{:?}", new.error);
+                    assert!(!Path::new(&old.dir).exists());
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn a_cleanup_asks_origin_beside_a_start_and_keeps_what_changed_meanwhile() {
+    run(async {
+        for change in ["nothing", "file", "commit"] {
+            for waits in ["for origin", "for its turn"] {
+                let label = format!("{change} while it waits {waits}");
+                let place = place(1);
+                let env = &place.env;
+                cap(env, "q", 8);
+                branch_item(&place, "old", "q", "feat/app-1-old", 0);
+                soon(pass(env)).await;
+                let old = env.thread(&thread_of(env, "old"));
+                fs::write(format!("{}.handoff.md", old.dir), "Left: nothing.").expect("note");
+                let id = json!({"id": old.id, "noReport": true});
+                let threads = Rc::clone(&env.threads);
+                let resolve = async move { threads.resolve(Some(&id)).await };
+                let act = || match change {
+                    "file" => fs::write(format!("{}/work", old.dir), "mine").expect("write"),
+                    "commit" => {
+                        git(
+                            &old.dir,
+                            &["commit", "--quiet", "--allow-empty", "-m", "more"],
+                        );
+                    }
+                    _ => {}
+                };
+                branch_item(&place, "new", "q", "feat/app-2-new", 0);
+                let resolved = if waits == "for origin" {
+                    fs::write(place.control("asking-slowly"), "").expect("hold origin");
+                    let resolving = tokio::task::spawn_local(resolve);
+                    place.until("asked").await;
+                    soon(pass(env)).await;
+                    act();
+                    fs::remove_file(place.control("asking-slowly")).expect("free origin");
+                    soon(resolving).await
+                } else {
+                    fs::write(place.control("adding-slowly"), "").expect("hold the add");
+                    let starting = spawn_pass(env);
+                    place.until("changing").await;
+                    let resolving = tokio::task::spawn_local(resolve);
+                    place.until("asked").await;
+                    let mut calls = 0;
+                    while calls != place.calls() {
+                        calls = place.calls();
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                    assert!(Path::new(&old.dir).exists(), "{label}");
+                    act();
+                    fs::remove_file(place.control("adding-slowly")).expect("free the add");
+                    soon(starting.wait()).await;
+                    soon(resolving).await
+                };
+                let kept = resolved.expect("no panic").expect("resolved").kept;
+                let new = env.thread(&thread_of(env, "new"));
+                assert_eq!(new.state, ThreadState::Working, "{label}: {:?}", new.error);
+                assert!(!Path::new(&place.control("overlap")).exists(), "{label}");
+                let wanted = match (change, waits) {
+                    ("nothing", _) => None,
+                    ("file", "for origin") => Some("worktree kept: uncommitted changes"),
+                    _ => Some("worktree kept: worktree changed during cleanup"),
+                };
+                assert_eq!(kept.as_deref(), wanted, "{label}");
+                assert_eq!(Path::new(&old.dir).exists(), wanted.is_some(), "{label}");
+            }
+        }
+    });
+}
+
+#[test]
+fn keeps_an_item_queued_when_a_direct_start_takes_its_branch_or_ticket_during_its_checks() {
+    run(async {
+        for (branch, slug, taken) in [
+            ("feat/app-1-same", "item", "is checked out by thread"),
+            (
+                "feat/eng-5-item",
+                "eng-5-item",
+                "ticket ENG-5 is already on thread",
+            ),
+        ] {
+            for holder in ["fails", "works", "worked before the recheck"] {
+                let label = format!("{branch}: the holder {holder}");
+                let place = place(1);
+                let env = &place.env;
+                cap(env, "q", 2);
+                branch_item(&place, slug, "q", branch, 0);
+                branch_item(&place, "behind", "q", "feat/app-2-behind", 0);
+                fs::write(place.control("checking-slowly"), "").expect("hold the checks");
+                let first = spawn_pass(env);
+                place.until("checking").await;
+                fs::write(place.control("slow"), "").expect("hold the fetch");
+                let direct = direct_on(&place, "eng-5-direct", &branch.replace("item", "direct"));
+                place.until("fetching").await;
+                assert_eq!(live(env), 1, "{label}");
+                if holder == "fails" {
+                    fs::write(place.control("break"), "").expect("break its add");
+                }
+                let holding = if holder == "worked before the recheck" {
+                    fs::remove_file(place.control("slow")).expect("free the fetch");
+                    soon(direct).await.expect("no panic").expect("started");
+                    fs::remove_file(place.control("checking")).expect("free the checks");
+                    None
+                } else {
+                    fs::remove_file(place.control("checking")).expect("free the checks");
+                    soon(first.wait()).await;
+                    let calls = place.calls();
+                    for _ in 0..3 {
+                        soon(pass(env)).await;
+                    }
+                    assert_eq!(place.calls(), calls, "{label}");
+                    for waits in [slug, "behind"] {
+                        assert_eq!(state(env, waits), QueuedStartState::Queued, "{label}");
+                    }
+                    Some(direct)
+                };
+                if let Some(direct) = holding {
+                    fs::remove_file(place.control("slow")).expect("free the fetch");
+                    let ended = soon(direct).await.expect("no panic");
+                    assert_eq!(ended.is_err(), holder == "fails", "{label}");
+                }
+                soon(first.wait()).await;
+                soon(pass(env)).await;
+                assert_eq!(state(env, "behind"), QueuedStartState::Started, "{label}");
+                let ended = item(env, slug);
+                if holder == "fails" {
+                    assert_eq!(ended.state, QueuedStartState::Started, "{label}");
+                    let thread = env.thread(&thread_of(env, slug));
+                    assert_eq!(thread.state, ThreadState::Working, "{label}");
+                } else {
+                    assert_eq!(ended.state, QueuedStartState::Failed, "{label}");
+                    let error = ended.error.unwrap_or_default();
+                    assert!(
+                        error.contains(taken) && error.contains("p1/eng-5-direct"),
+                        "{label}: {error}"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn starts_of_one_repository_share_the_fetch_that_begins_after_they_ask() {
+    run(async {
+        let place = place(1);
+        let env = &place.env;
+        cap(env, "q", 8);
+        let slow = format!("{}/slow", place.control);
+        let fetches = || {
+            let calls = fs::read_to_string(format!("{}/calls", place.control)).unwrap_or_default();
+            calls
+                .lines()
+                .filter(|line| line.contains(" fetch "))
+                .count()
+        };
+        fs::write(&slow, "").expect("hold the fetch");
+        branch_item(&place, "a", "q", "feat/app-9-topic", 0);
+        let first = spawn_pass(env);
+        soon(async {
+            while fetches() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let newest = place.repos[0].commit("two");
+        for n in 0..5 {
+            branch_item(
+                &place,
+                &format!("n{n}"),
+                "q",
+                &format!("feat/app-{n}-topic"),
+                n % 3,
+            );
+        }
+        let rest = spawn_pass(env);
+        soon(async {
+            while live(env) < 6 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(fetches(), 1);
+        fs::remove_file(&slow).expect("free the fetch");
+        soon(first.wait()).await;
+        soon(rest.wait()).await;
+        assert_eq!(fetches(), 2);
+        for n in 0..5 {
+            let thread = env.thread(&thread_of(env, &format!("n{n}")));
+            assert_eq!(git(&thread.dir, &["rev-parse", "HEAD"]), newest);
+        }
+        assert!(!Path::new(&format!("{}/overlap", place.control)).exists());
+    });
+}
+
+#[test]
+fn a_stop_waits_for_one_fetch_whatever_the_starts_that_want_it() {
+    run(async {
+        let place = place(1);
+        let env = &place.env;
+        cap(env, "q", 8);
+        fs::write(place.control("slow"), "").expect("hold the fetch");
+        branch_item(&place, "n0", "q", "feat/app-0-topic", 0);
+        spawn_pass(env);
+        place.until("fetching").await;
+        for n in 1..4 {
+            let branch = format!("feat/app-{n}-topic");
+            branch_item(&place, &format!("n{n}"), "q", &branch, 0);
+        }
+        spawn_pass(env);
+        soon(async {
+            while live(env) < 4 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        env.stopping.set(true);
+        let threads = Rc::clone(&env.threads);
+        let stopped = spawn_eager(async move { threads.stop().await });
+        fs::remove_file(place.control("slow")).expect("free the fetch");
+        soon(stopped.wait()).await;
+        let calls = fs::read_to_string(place.control("calls")).expect("calls");
+        let fetches = calls.lines().filter(|line| line.contains(" fetch "));
+        assert_eq!(fetches.count(), 1);
+        for n in 0..4 {
+            let thread = env.thread(&thread_of(env, &format!("n{n}")));
+            assert!(thread.prepared_at.is_some(), "{:?}", thread.error);
+        }
+    });
+}
+
+#[test]
+fn takes_the_newest_base_when_git_refuses_a_fetch_beside_another() {
+    run(async {
+        let place = place(1);
+        let newest = place.repos[0].commit("two");
+        let refuse = format!("{}/refuse", place.control);
+        fs::write(&refuse, "").expect("refuse one fetch");
+        branch_item(&place, "a", "q", "feat/app-1-a", 0);
+        pass(&place.env).await;
+        assert!(!Path::new(&refuse).exists());
+        let thread = place.env.thread(&thread_of(&place.env, "a"));
+        assert_eq!(git(&thread.dir, &["rev-parse", "HEAD"]), newest);
+        let log = place.env.log();
+        assert!(
+            !log.iter().any(|line| line.contains("cannot fetch")),
+            "{log:?}"
+        );
     });
 }
 

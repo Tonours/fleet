@@ -739,6 +739,7 @@
     :not(.veil, .layer, .picker-list) { animation: none !important }
   }
   .decision-desk > aside { background: var(--background) }
+  .foot:has([data-part=send-back]) { position: sticky; bottom: 0; z-index: 10 }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
@@ -1190,6 +1191,16 @@
     color: var(--primary-foreground);
     font: var(--font-weight-medium) 0.78125rem/1 var(--font-sans);
     font-variant-numeric: tabular-nums;
+  }
+  #app:has(> header[data-typing]) {
+    [data-part=send-back] [data-part=figures] { display: none }
+    &:has([data-part=remark] textarea:focus) {
+      .foot:has([data-part=send-back]) { display: none }
+      @variant thin {
+        .order-steps, [data-part=head] { position: static }
+        [data-part=remark] { --pad: 0.1875rem; --rows: 2 }
+      }
+    }
   }
   /* Its words start where the code does. What stands around them leaves them the ground of the card, where a press writes too. */
   [data-part=remark] {
@@ -1645,7 +1656,7 @@
     @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --top: calc(var(--steps, 0px) + 0.25rem) } }
     @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
-    &:has(.order-foot:focus-within) { --end: 0px }
+    &:has(:is(.order-foot, [data-part=levels]):focus-within) { --end: 0px }
     &:has(:is(.order-steps, .order-who):focus-within) { --top: 0px }
     h1 {
       margin: 0;
@@ -2275,7 +2286,8 @@
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
+      .foot:has([data-part=send-back]) { padding-block: 0.25rem }
+      #app:has(:is(.foot, form, article, [data-part=remark], [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */

@@ -873,11 +873,11 @@ test('A correction that was withdrawn comes back with its words and its number, 
   await expect(undo(page)).toHaveCount(0);
 
   /** In a field the key takes back what one has typed there. */
-  await corrects(page, line(page, 43), 'Compte.');
+  await corrects(page, line(page, 43), 'Compte.', 3);
   await withdraws(page, 2);
-  await field(page, 1).click();
+  await field(page, 3).click();
   await page.keyboard.press('Control+z');
-  await expect(field(page, 1)).not.toHaveValue('Compte.');
+  await expect(field(page, 3)).not.toHaveValue('Compte.');
   await expect(boxes(page)).toHaveCount(1);
 });
 
@@ -912,8 +912,8 @@ test('The way back lasts as long as its line, which stops while one is on it', {
 
 test('What is withdrawn fades where it stood, then what is under it closes the space', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  await corrects(page, line(page, 43), 'Compte-les.');
-  const [card, was] = [await place(box(page, 1)), await top(line(page, 44))];
+  await corrects(page, line(page, 45), 'Compte-les.');
+  const [card, was] = [await place(box(page, 1)), await top(line(page, 46))];
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   /** Each move waits at its first frame. */
   await page.evaluate(() => {
@@ -928,11 +928,11 @@ test('What is withdrawn fades where it stood, then what is under it closes the s
   const picture = section(page).locator('[data-part=remark][inert]');
   expect(await place(picture)).toEqual(card);
   await expect(picture.locator('textarea')).toHaveValue('Compte-les.');
-  expect(await top(line(page, 44))).toBeCloseTo(was, 0);
-  await expect(line(page, 43)).toBeFocused();
+  expect(await top(line(page, 46))).toBeCloseTo(was, 0);
+  await expect(line(page, 45)).toBeFocused();
   await page.evaluate(() => document.getAnimations().forEach((move) => move.effect?.getComputedTiming().endTime !== Infinity && move.finish()));
   await expect(picture).toHaveCount(0);
-  await expect.poll(() => top(line(page, 44))).toBeCloseTo(await bottom(line(page, 43)), 0);
+  await expect.poll(() => top(line(page, 46))).toBeCloseTo(await bottom(line(page, 45)), 0);
 });
 
 test('No key takes away the page of an agent whose corrections wait', { tag: '@flow' }, async ({ page }) => {

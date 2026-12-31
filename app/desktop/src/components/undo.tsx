@@ -41,10 +41,11 @@ export function Undo({ done, over, shown }: {
     done!.act();
   }
   const key = useEffectEvent((e: KeyboardEvent) => {
-    if (!done || !shown || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey)) return;
+    if (!shown || e.key.toLowerCase() !== 'z' || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey)) return;
     if (e.defaultPrevented || behindModal(e) || (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable=true]'))) return;
+    /** Outside a field the browser would undo the last edit in a field that has lost focus. */
     e.preventDefault();
-    if (!e.repeat) back();
+    if (done && !e.repeat) back();
   });
   useLayoutEffect(() => {
     document.addEventListener('keydown', key);

@@ -1,4 +1,5 @@
-import { CornerDownLeft } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { CornerDownLeft, MessageSquarePlus } from 'lucide-react';
 import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from 'react';
 import { mac } from '#components/spaces';
 import { Button, firstClick } from '#components/ui/button';
@@ -26,7 +27,7 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
   /** They have left, and what had the focus here with them. */
   leave: () => void;
 }) {
-  const { desk, pull, waits, letterBack, sendBack, limit, said, later, shown } = dialogue;
+  const { desk, pull, small, foldsWord, waits, letterBack, sendBack, limit, said, later, shown } = dialogue;
   const flight = desk.flight.use();
   const failed = desk.failed.use();
   const behind = desk.behind.use();
@@ -70,25 +71,41 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
   return (
     <div ref={root} data-part="send-back" className="@container">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">
-        <div role="group" aria-label="Corrections à renvoyer" data-part="figures" className="flex min-w-0 basis-full flex-wrap items-center gap-1">
+        <div role="group" aria-label="Corrections à renvoyer" data-part="figures" className={cn('min-w-0 basis-full flex-wrap items-center gap-1', small && '-order-2')}>
           {waits.map((one) => (
             <button
               key={one.id}
               type="button"
               aria-label={`Voir la correction ${one.n} : ${placeOf(one)}`}
               onClick={() => leadTo(one, pull!)}
-              className="flex h-6 min-w-6 cursor-pointer items-center justify-center rounded-full"
+              className={cn('flex cursor-pointer items-center justify-center rounded-full', small ? 'size-11 shrink-0' : 'h-6 min-w-6')}
             >
               <Figure n={one.n} />
             </button>
           ))}
-          {!many && <span className="ml-1 text-sm/5 text-muted-foreground">Clique une ligne pour en ajouter</span>}
+          {small ? (
+            <span className="text-sm/5 text-muted-foreground">{many ? 'Touche-les pour les relire' : 'Touche-la pour la relire'}</span>
+          ) : !many && <span className="ml-1 text-sm/5 text-muted-foreground">Clique une ligne pour en ajouter</span>}
         </div>
+        {foldsWord && (
+          <Button
+            variant="outline"
+            size="icon"
+            className="size-11"
+            aria-label="Ajouter un mot à tes corrections"
+            onClick={() => {
+              flushSync(() => desk.adds.set(true));
+              word();
+            }}
+          >
+            <MessageSquarePlus aria-hidden className="size-4" />
+          </Button>
+        )}
         <Button
           ref={act}
           variant={trouble ? 'outline' : 'default'}
           /** What is said beside it takes one line or two: the act stays where it was pressed. */
-          className="w-full @lg:my-1 @lg:w-auto"
+          className={small ? 'min-h-11 flex-1' : 'w-full @lg:my-1 @lg:w-auto'}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           disabled={trouble ? !trouble.to : off || !count}
           waiting={flight && flight.says}
@@ -96,7 +113,7 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
           onClick={firstClick(() => void (trouble ? trouble.to?.() : sendBack()))}
         >
           {trouble ? trouble.says : `Renvoyer ${Math.max(count, 1)} correction${count > 1 ? 's' : ''}${said ? ' et un mot' : ''}`}
-          {!trouble && (
+          {!small && !trouble && (
             <kbd aria-hidden className="inline-flex items-center gap-1 font-sans font-normal opacity-70 phone:hidden">
               {mac() ? '⌘' : 'Ctrl'}
               <CornerDownLeft className="size-3" />

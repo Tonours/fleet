@@ -11,6 +11,7 @@ function watched<T>(get: () => T) {
     return () => watchers.delete(watcher);
   };
   return {
+    watch,
     tell: () => watchers.forEach((watcher) => watcher()),
     use: () => useSyncExternalStore(watch, get),
     useOf: <P>(of: (value: T) => P) => useSyncExternalStore(watch, () => of(get())),
@@ -46,8 +47,9 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
     }
   }
   const get = () => (held ??= stored()).value;
-  const { tell, use, useOf } = watched(get);
+  const { watch, tell, use, useOf } = watched(get);
   const store = {
+    watch,
     get,
     set(value: T) {
       const was = held?.text;

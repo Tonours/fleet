@@ -503,14 +503,14 @@ function Exchange({
             ? talk && <AtRest words="Demander une suite au Chief…" act={talk} hinted={!respond} />
             : !live && target && (
                 <>
-                  <AtRest
+                  {!dialogue.foldsWord && <AtRest
                     words={drafted || atRest(waits)}
                     label={drafted ? 'Écrire à l’agent' : undefined}
                     act={write}
                     off={stopped === gone}
                     hinted={!respond}
                     sends={!waits.length}
-                  />
+                  />}
                   {waits.length > 0 && (
                     <SendBack dialogue={dialogue} name={name} act={act} word={write} off={!!stopped || locked || !!pending || unsaved} leave={focus} />
                   )}

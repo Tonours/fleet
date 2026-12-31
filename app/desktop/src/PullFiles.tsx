@@ -649,7 +649,7 @@ export function FileChanges({
         }}
         onClick={({ target, detail }) => {
           const line = (target as Element).closest<HTMLElement>('[data-line]');
-          if (corrects && line && (!detail || (detail === 1 && pressed.current && getSelection()!.isCollapsed))) correct(line);
+          if (corrects && line && (!detail || ((host || detail === 1) && pressed.current && getSelection()!.isCollapsed))) correct(line);
         }}
         onKeyDown={letter}
         className="m-0 list-none border-b p-0"

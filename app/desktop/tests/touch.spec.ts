@@ -626,7 +626,9 @@ for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': l
       await expect(foot).toBeHidden();
       const both = async () => {
         await expect(card(2)).toBeInViewport({ ratio: 1 });
-        await expect(line(10)).toBeInViewport({ ratio: 1 });
+        /** All lines stretch to the longest one. Their number spans their height and stays in the column. */
+        await expect(line(10).locator('[data-part=number]')).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => clear(line(10).locator('[data-part=number]'))).toBe(true);
         await expect.poll(() => clear(card(2))).toBe(true);
       };
       await both();
@@ -656,7 +658,9 @@ for (const where of pages)
     /** One reads it again: no keyboard opens. */
     await figures.getByRole('button', { name: /^Voir la correction 1 :/ }).tap();
     await expect(line(9)).toBeFocused();
-    await expect(line(9)).toBeInViewport({ ratio: 1 });
+    /** All lines stretch to the longest one. Their number spans their height and stays in the column. */
+    await expect(line(9).locator('[data-part=number]')).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => clear(line(9).locator('[data-part=number]'))).toBe(true);
     await expect(card(1)).toBeInViewport({ ratio: 1 });
     const high = await topOf(back);
     await add.tap();

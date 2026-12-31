@@ -74,6 +74,7 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { takeBack } from './correction';
+import { useCorrectionCounts } from './corrections';
 import { Conversation } from './Conversation';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
@@ -513,9 +514,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The orders are on their way. Without them the day would count too few works. */
   const reading = orders && !factory.page && !factory.failure;
   const closedOrders = factory.closed;
+  const corrections = useCorrectionCounts(props);
   const works = useMemo(
-    () => dayOf({ board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
-    [board, roster, waits, openOrders, closedOrders],
+    () => dayOf({ corrections, board, agents: roster.items, waits, orders: openOrders ?? [], past: closedOrders }),
+    [corrections, board, roster, waits, openOrders, closedOrders],
   );
   const known = picked && waits.find(({ key }) => key === picked.key);
   const lost = picked?.question?.id && d.decisions && picked.question.actionable &&

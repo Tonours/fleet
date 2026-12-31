@@ -18,6 +18,7 @@ import {
   type AgentMessage, type AgentLine, type AgentTarget,
 } from './dialogue';
 import { draftAt } from './draft';
+import { folded, useMedia } from './media';
 import { away, onReturn, onToField } from './phone';
 import type { Pull } from './proofs';
 import { inPlace } from './Remark';
@@ -171,6 +172,11 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
   const [missed, miss] = useState(false);
   const [loading, setLoading] = useState(false);
   const [writing, change] = useState(() => waiting(key));
+  const small = useMedia(folded);
+  const adds = desk.adds.use();
+  useLayoutEffect(() => {
+    if (!waits.length && adds) desk.adds.set(false);
+  }, [desk, waits, adds]);
   const about = writing.proposals.at(-1);
   const text = inField(writing);
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
@@ -619,6 +625,8 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     error,
     unsaved: unsaved || next.refused() || refused,
     desk,
+    small,
+    foldsWord: small && !!waits.length && !adds && !text && !about && !ahead,
     pull,
     waits,
     returns: !!returns,
@@ -727,7 +735,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, write }
         {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
-      <div className="composer-box relative">
+      <div className="composer-box relative" hidden={dialogue.foldsWord}>
         <About
           id={about}
           proposals={proposals}

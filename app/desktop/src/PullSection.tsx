@@ -481,7 +481,7 @@ export function PullSection({
           title={title}
         />
       ) : (
-        <div className="pt-4">
+        waits.length > 0 && <div className="pt-4">
           <Adrift items={waits} files={[]} all={false} desk={desk} />
         </div>
       )}

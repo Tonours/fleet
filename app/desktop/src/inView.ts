@@ -73,7 +73,7 @@ export function showRemark(card: HTMLElement) {
   if (beside) {
     page.scrollTop += Math.min(beside.top - top, Math.max(0, beside.bottom - page.getBoundingClientRect().bottom));
     const { top: first, bottom: last } = card.getBoundingClientRect();
-    return brings(page, first, last + 12);
+    return brings(page, first, last);
   }
   const box = card.getBoundingClientRect();
   const last = box.bottom + (bottom < page.getBoundingClientRect().bottom ? 24 : 12);

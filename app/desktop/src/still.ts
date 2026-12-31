@@ -128,6 +128,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);
+    el.addEventListener('focusin', read);
+    el.addEventListener('focusout', read);
     const free = owner.attach(el);
     return () => {
       /** A page that is kept leaves with its effects, and Safari forgets where it was. */
@@ -137,6 +139,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       support.current?.remove();
       sizes.disconnect();
       el.removeEventListener('click', press);
+      el.removeEventListener('focusin', read);
+      el.removeEventListener('focusout', read);
       el.removeEventListener('scroll', scrolled);
     };
   }, []);

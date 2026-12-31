@@ -81,6 +81,7 @@ export interface Day {
 export const worksIn = ({ waits, going, halted, aside }: Omit<Day, 'outage'>): Work[] => [...waits, ...going, ...halted, ...aside];
 
 interface Read {
+  corrections?: ReadonlyMap<string, number>;
   board: Reading;
   agents: readonly ObservedAgent[];
   waits: readonly Waiting[];
@@ -174,7 +175,7 @@ function pullOf({ pr }: OrderRow) {
 }
 
 /** Every work of the reading, once. */
-export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
+export function dayOf({ corrections, board, agents, waits, orders, past = [] }: Read): Day {
   const { missions } = board.desktop;
   const members = new Map<string, Member>(missions.flatMap((mission) => mission.members.map((member) => [member.id, member] as const)));
   const day: Day = { waits: [], going: [], halted: [], aside: [], outage: outageOf([...orders]) };
@@ -355,6 +356,15 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     });
   }
 
+  if (corrections?.size) {
+    for (const work of worksIn(day)) {
+      const n = work.pr && corrections.get(work.pr);
+      if (!n) continue;
+      work.word = 'À renvoyer';
+      work.says = n === 1 ? '1 correction non envoyée' : `${n} corrections non envoyées`;
+      if ('gesture' in work && 'act' in work && work.gesture === 'merge') work.act = 'Relire les corrections';
+    }
+  }
   const turns = Object.keys(gestures);
   const since = ({ since }: Mine) => since ?? Number.MAX_SAFE_INTEGER;
   day.waits.sort((a, b) => turns.indexOf(a.gesture) - turns.indexOf(b.gesture) || (a.priority ?? 2) - (b.priority ?? 2) || since(a) - since(b));

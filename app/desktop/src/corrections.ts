@@ -6,6 +6,7 @@ import {
 import { pullAt, type Scope } from './desktop';
 import { cachePrefix, operationId } from './dialogue';
 import { saved, shared } from './kept';
+import { localKeys } from './localKeys';
 import type { Pull } from './proofs';
 import type { Line, Same } from './pull';
 import { identity } from './requests';
@@ -46,6 +47,7 @@ function desk(key: string) {
     kept,
     open,
     gone,
+    adds: shared(false),
     behind,
     flight,
     failed,
@@ -83,16 +85,57 @@ function desk(key: string) {
 }
 export type Desk = ReturnType<typeof desk>;
 
-const desks = new Map<string, Desk>();
+/** One index per source and daemon. A letter that leaves the count alone never redraws the day. */
+function index(prefix: string) {
+  const desks = new Map<string, Desk>();
+  const counts = shared<ReadonlyMap<string, number>>(new Map());
+  function at(id: string) {
+    const known = desks.get(id);
+    if (known) return known;
+    const own = desk(prefix + id + ':draft');
+    desks.set(id, own);
+    const count = () => {
+      const key = 'personal:' + id;
+      const n = leftToSend(own.kept.get());
+      if ((counts.get().get(key) ?? 0) === n) return;
+      const next = new Map(counts.get());
+      if (n) next.set(key, n);
+      else next.delete(key);
+      counts.set(next);
+    };
+    count();
+    own.kept.watch(count);
+    return own;
+  }
+  for (const key of localKeys()) if (key.startsWith(prefix) && key.endsWith(':draft')) at(key.slice(prefix.length, -6));
+  return { at, counts, desks };
+}
+
+const indexes = new Map<string, ReturnType<typeof index>>();
+function of(scope: Scope) {
+  const prefix = cachePrefix(scope) + 'corrections:';
+  const known = indexes.get(prefix);
+  if (known) return known;
+  const own = index(prefix);
+  indexes.set(prefix, own);
+  return own;
+}
 
 /** The corrections of a pull request that this device keeps for its owner. Without a pull request there are none. */
-export function correctionsOf(scope: Scope, pull?: Pull | null) {
-  const key = cachePrefix(scope) + 'corrections:' + (pull ? identity(pull) : '') + ':draft';
-  const known = desks.get(key);
-  if (known) return known;
-  const own = desk(key);
-  desks.set(key, own);
-  return own;
+export const correctionsOf = (scope: Scope, pull?: Pull | null) => of(scope).at(pull ? identity(pull) : '');
+
+export const useCorrectionCounts = (scope: Scope) => of(scope).counts.use();
+
+/** When this instance loses its drafts, keep what has left and what still waits for a receipt. */
+export function clearCorrections(scope: Scope) {
+  for (const desk of of(scope).desks.values()) {
+    desk.gone.set(undefined);
+    desk.open.set(undefined);
+    desk.failed.set(undefined);
+    const state = desk.kept.get();
+    const stays = state.items.filter(({ id, sent }) => sent || state.leaving?.ids.includes(id));
+    desk.kept.set({ ...state, items: stays, words: Object.fromEntries(stays.map(({ id }) => [id, state.words[id]])) });
+  }
 }
 
 /** How many corrections of the pull request at this address its agent has not got yet. */

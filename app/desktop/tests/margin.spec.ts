@@ -169,6 +169,8 @@ test('While corrections wait the merge is not offered, and what sends them stand
   await corrects(page, 9, 'Garde le jour.');
   await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
   await expect(merge(page)).toHaveCount(0);
+  const tab = page.locator('[data-part=tab-word]').filter({ hasText: 'À renvoyer' });
+  await expect(tab).toBeVisible();
   await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-la.');
   await corrects(page, 11, 'Et la nuit.', 2);
   await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-les.');
@@ -180,6 +182,7 @@ test('While corrections wait the merge is not offered, and what sends them stand
   await page.keyboard.press('Control+Enter');
   await expect.poll(() => chat.direct.map(({ message }) => message)).toEqual([expect.stringContaining('Garde le jour.')]);
   await expect(boxes(page)).toContainText('Envoyée à l’agent');
+  await expect(tab).toHaveCount(0);
   await expect(merge(page)).toBeVisible();
 });
 

@@ -283,7 +283,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
   /** The merge is not offered while the owner has corrections that did not leave. */
   const waits = useLeftToSend(scope, pr?.url);
-  const held = waits > 0 && state.act === 'Fusionner' && !recalled;
+  const merging = state.act === 'Fusionner' && !recalled;
   const title = order.title || order.slug;
   const heard = heardOf(order);
   const stand = expected && standOf(expected, heard);
@@ -352,7 +352,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = held ? (
+  const button = merging && waits > 0 ? (
     <p key="held" className="fact">
       Pour fusionner sans attendre, retire {waits > 1 ? 'tes corrections' : 'ta correction'}.
     </p>
@@ -456,7 +456,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           state={state}
           member={member}
           pull={pull}
-          held={held}
+          held={merging}
           by={by}
           skew={skew}
           offline={offline}

@@ -3,7 +3,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, find, open, poll, result, seedMessages } from './rig';
+import { caretAt, deaf, find, ink, lines, open, poll, result, seedMessages } from './rig';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -14,6 +14,8 @@ interface Place {
   act: string | RegExp;
   /** Each text by its name, with the most that the daemon takes of it when it counts it whole. */
   texts: Record<string, number | undefined>;
+  /** How many lines of each show at most in this window, where it is not 14. */
+  rows?: number[];
   /** Enter sends a message. Anywhere else it starts a line. */
   message?: true;
 }
@@ -73,6 +75,7 @@ const places: Record<string, Place> = {
     reach: async (page) => page.locator('[data-part=composer]'),
     act: 'Envoyer',
     texts: { 'Message à Fleet': 8192 },
+    rows: [8],
     message: true,
   },
   'a message to an agent': {
@@ -85,6 +88,7 @@ const places: Record<string, Place> = {
     },
     act: /^Envoyer/,
     texts: { 'Message direct à': 8192 },
+    rows: [8],
     message: true,
   },
   'an answer': {
@@ -95,6 +99,7 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
+    rows: [6],
   },
   'a detail beside a choice': {
     async reach(page) {
@@ -105,6 +110,7 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Précision (facultative)': 4096 - '[grey] Griser le bouton Exporter\n'.length },
+    rows: [6],
   },
   'an answer from the day': {
     async reach(page) {
@@ -115,12 +121,14 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
+    rows: [6],
   },
   'an order': {
     start: factory,
     reach: newOrder,
     act: /^Lancer/,
     texts: { Demande: 64 * 1024, 'Résultat attendu': 300, 'À ne pas changer': 300 },
+    rows: [17, 8, 8],
   },
   'the line of a project': {
     start: factory,
@@ -135,8 +143,8 @@ const places: Record<string, Place> = {
     act: /^Revoir/,
     texts: { 'Consignes pour l’agent': undefined, 'Ce que demande l’étape 1': 300, 'Fichiers et dossiers réservés': undefined },
   },
-  'why an order waits': { start: factory, reach: (page) => ends(page, 'Suspendre…'), act: 'Suspendre', texts: { Pourquoi: 1000 } },
-  'why an order ends': { start: factory, reach: (page) => ends(page, 'Abandonner…'), act: 'Abandonner', texts: { Pourquoi: 1000 } },
+  'why an order waits': { start: factory, reach: (page) => ends(page, 'Suspendre…'), act: 'Suspendre', texts: { Pourquoi: 1000 }, rows: [6] },
+  'why an order ends': { start: factory, reach: (page) => ends(page, 'Abandonner…'), act: 'Abandonner', texts: { Pourquoi: 1000 }, rows: [6] },
   'why a proposal is refused': {
     start: (page) =>
       open(page, undefined, true, true, {
@@ -209,7 +217,7 @@ const shown = (field: Locator) =>
   });
 
 for (const [name, one] of Object.entries(places)) {
-  const { act, texts, message } = one;
+  const { act, texts, message, rows = [] } = one;
   test(`${name} grows with its text, keeps one that is too long, and leaves with Ctrl Enter`, { tag: '@flow' }, async ({ page }) => {
     await start(page, one);
     const place = await one.reach(page);
@@ -227,18 +235,19 @@ for (const [name, one] of Object.entries(places)) {
       });
 
     let pressed = 0;
-    for (const [text, most] of Object.entries(texts)) {
+    for (const [i, [text, most]] of Object.entries(texts).entries()) {
       const field = place.getByLabel(text);
       await field.press('End');
       await field.press(message ? 'Shift+Enter' : 'Enter');
       await expect(field, text).toHaveValue('Un mot\n');
       const heights: number[] = [];
-      for (const lines of [3, 12, 60]) {
-        await field.fill('Une ligne\n'.repeat(lines - 1) + 'La dernièr');
+      for (const many of [3, 12, 60]) {
+        await field.fill('Une ligne\n'.repeat(many - 1) + 'La dernièr');
         await field.press('e');
-        await expect.poll(() => shown(field), `${text}, ${lines} lines`).toEqual({ whole: true, end: true });
+        await expect.poll(() => shown(field), `${text}, ${many} lines`).toEqual({ whole: true, end: true });
         heights.push((await field.boundingBox())!.height);
       }
+      expect(await lines(field), text).toBe(rows[i] ?? 14);
       expect(heights[1], text).toBeGreaterThan(heights[0]);
 
       if (most) {
@@ -265,6 +274,85 @@ for (const [name, one] of Object.entries(places)) {
     }
   });
 }
+
+/** Whether a text goes on over what shows of it and under that, as it fades there, and how far down its thread stands. */
+const goesOn = (field: Locator) =>
+  field.evaluate((el) => {
+    const { maskImage, backgroundImage, backgroundPosition } = getComputedStyle(el);
+    const [over, under] = ['[data-over]', '[data-under]'].map((one) => el.matches(one));
+    const drawn = [maskImage, backgroundImage].every((one) => one !== 'none');
+    return { over, under, drawn, thread: drawn ? Math.round(parseFloat(backgroundPosition.split(' ').at(-1)!)) : undefined };
+  });
+/** How far the line of its caret is from the nearest edge of what shows. */
+const inside = (field: Locator) =>
+  field.evaluate((el: HTMLTextAreaElement) => {
+    const { paddingTop, lineHeight } = getComputedStyle(el);
+    const high = parseFloat(lineHeight);
+    const top = parseFloat(paddingTop) + (el.value.slice(0, el.selectionEnd).split('\n').length - 1) * high - el.scrollTop;
+    return Math.min(top, el.clientHeight - top - high);
+  });
+
+for (const name of ['a message to Fleet', 'an answer', 'an order'])
+  test(`${name} longer than its box fades where it goes on, never on the line one writes, and a thread says where one is`, { tag: '@flow' }, async ({ page }) => {
+    const one = places[name];
+    await start(page, one);
+    const field = (await one.reach(page)).getByLabel(Object.keys(one.texts)[0]);
+    const whole = { over: false, under: false, drawn: false, thread: undefined };
+    await field.fill('Une ligne');
+    await expect.poll(() => goesOn(field)).toEqual(whole);
+    expect((await ink(page, field)).thread).toBe(0);
+
+    await field.fill('Une ligne\n'.repeat(39) + 'La dernièr');
+    await field.press('e');
+    await expect.poll(() => goesOn(field)).toEqual({ over: true, under: false, drawn: true, thread: 100 });
+    const end = await ink(page, field);
+    expect(end.thread).toBeGreaterThan(8);
+    expect(end.over).toBeLessThan(0.01);
+    expect(end.lines[0]).toBeLessThan(0.9);
+    for (const one of end.lines.slice(1)) expect(one).toBeGreaterThan(0.99);
+    for (let i = 0; i < 20; i++) await field.press('ArrowUp');
+    await expect.poll(() => goesOn(field)).toMatchObject({ over: true, under: true, drawn: true });
+    expect((await goesOn(field)).thread).toBeGreaterThan(40);
+    expect((await goesOn(field)).thread).toBeLessThan(80);
+    expect(await inside(field)).toBeGreaterThanOrEqual(16);
+
+    await field.evaluate((el) => (el.scrollTop = 0));
+    await expect.poll(() => goesOn(field)).toEqual({ over: false, under: true, drawn: true, thread: 0 });
+    const top = await ink(page, field);
+    for (const one of top.lines.slice(0, -1)) expect(one).toBeGreaterThan(0.99);
+    expect(top.lines.at(-1)).toBeLessThan(0.9);
+    expect(top.under).toBeLessThan(0.01);
+    await caretAt(field, 0);
+    for (let i = 0; i < 20; i++) await field.press('ArrowDown');
+    const away = await inside(field);
+    expect(away).toBeGreaterThanOrEqual(16);
+    /** The owner scrolls, then goes on with the same line. */
+    await field.evaluate((el, by) => (el.scrollTop -= by), away);
+    expect(await inside(field)).toBe(0);
+    await field.press('a');
+    await expect.poll(() => inside(field)).toBeGreaterThanOrEqual(16);
+
+    await field.fill('Une ligne');
+    await expect.poll(() => goesOn(field)).toEqual(whole);
+  });
+
+/** Its width has not changed: only what the window leaves it. */
+test('A text ends on a whole line in a low window too, and fades there until the window is higher', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await open(page, undefined, true, true);
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('Une ligne\n'.repeat(6) + 'La dernière');
+  expect(await lines(field)).toBe(7);
+  for (const height of [420, 380, 340, 300]) {
+    await page.setViewportSize({ width: 1000, height });
+    await expect.poll(async () => (await lines(field)) % 1, `${height} px`).toBe(0);
+    expect(await lines(field), `${height} px`).toBeLessThan(7);
+    await expect.poll(async () => (await goesOn(field)).drawn, `${height} px`).toBe(true);
+  }
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await expect.poll(() => goesOn(field)).toMatchObject({ over: false, under: false, drawn: false });
+});
 
 for (const [name, one] of Object.entries(places))
   test(`${name} is there with its caret once it opens again, and after a reload`, { tag: '@flow' }, async ({ page }) => {

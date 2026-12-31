@@ -47,7 +47,8 @@
 @source not "../src-tauri";
 
 /* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function.
-   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code, never the ground behind them. */
+   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code, never the ground behind them. A line
+   that a change adds or removes is the one exception: its ground is nearly grey, and its edge and its sign say which. */
 :root {
   color-scheme: light dark;
   --background: #ffffff;
@@ -69,6 +70,15 @@
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --lead: #f7f7f8; /* under the work that stands open on the day */
+  --band: #fafafb; /* the row of a file or of a folder in a change */
+  --code-number: #6c6c76; /* the number of a line, a sign of the code */
+  --added: #f1f8f4; /* a line added */
+  --added-edge: #93cdb0;
+  --removed: #fcf3f2; /* a line removed */
+  --removed-edge: #ebb2ac;
+  --code-word: #6a5b96; /* a word of the language */
+  --code-text: #2a734e; /* a text in the code */
+  --code-type: #2f5d92; /* a type or a value */
   --muted: var(--secondary);
   --muted-foreground: #64646d;
   --accent: var(--secondary);
@@ -155,6 +165,15 @@
     --press-main: rgb(0 0 0 / 0.16);
     --secondary: #222226;
     --lead: #1c1c20;
+    --band: #18181b;
+    --code-number: #91919c;
+    --added: #12231b;
+    --added-edge: #3d7d5d;
+    --removed: #2a1917;
+    --removed-edge: #8d4b45;
+    --code-word: #b5a8da;
+    --code-text: #92cdaa;
+    --code-type: #93b9e8;
     --muted-foreground: #9d9da7;
     --border: #2e2e34;
     --edge: #44444c;
@@ -305,7 +324,7 @@
   /* A control that comes into view leaves room for its ring. That of what an action leads to stands further out. */
   :where(button, a, summary, input, textarea, select, [tabindex]) { scroll-margin-block: 0.25rem }
   :where([tabindex="-1"]) { scroll-margin-block: 0.375rem }
-  :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
+  :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], pre) {
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
   }
@@ -361,6 +380,7 @@
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   /* One shape for every field: its text, then its tools on a line of their own. */
   .composer-box {
+    --rows: 8;
     cursor: text;
     padding: 0.4375rem;
     border: 1px solid var(--input);
@@ -371,22 +391,58 @@
   }
   .composer-box textarea {
     display: block;
-    width: 100%;
+    width: calc(100% + 0.25rem);
     min-height: 2.5rem;
     /* In a low window what is read keeps its room above a long text. */
-    max-height: min(13.75rem, 40cqh);
-    padding: 0.25rem 0.25rem 0.75rem;
-    overflow-y: auto;
-    resize: none;
-    border: 0;
-    background: transparent;
+    --room: 40cqh;
+    --over: 0.25rem;
+    --under: 0.75rem;
+    margin-right: -0.25rem;
+    padding: var(--over) 0.5rem var(--under) 0.25rem;
     font-size: 1rem;
     line-height: 1.5rem;
-    @variant phone { min-height: 3rem; padding-top: 0.625rem }
+    @variant phone { min-height: 3rem; --over: 0.625rem }
   }
-  textarea { max-height: min(24rem, 60dvh) }
+  /*
+   * A long text ends on a whole line: its field shows `--rows` of them, which its box can say, as far as the window
+   * leaves it that `--room`. It leaves `--over` its first line and `--under` its last one.
+   */
+  textarea {
+    --lines: var(--rows, 14);
+    --room: 60dvh;
+    --over: 0.3125rem;
+    --under: 0.3125rem;
+    --edges: calc(var(--over) + var(--under));
+    --high: min(var(--room) - var(--edges), var(--lines) * 1lh);
+    /* What goes on out of sight fades there, but never the line that one writes: it keeps another one beyond it, or nothing fades. */
+    --near: clamp(0px, var(--high) - 2lh, 1lh);
+    --fade: min(1rem, var(--near));
+    --from: -1rem;
+    --to: -1rem;
+    max-height: calc(var(--edges) + var(--high));
+    overflow-y: auto;
+    resize: none;
+    scroll-padding-block: calc(var(--over) + var(--near)) calc(var(--under) + var(--near));
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none }
+    @variant phone { --lines: var(--rows, 9) }
+    @supports (height: round(down, 1px, 1lh)) { --high: clamp(1lh, round(down, var(--room) - var(--edges), 1lh), var(--lines) * 1lh) }
+    &[data-over] { --from: var(--over) }
+    &[data-under] { --to: var(--under) }
+    /* A thread at its right says where one is in it and how much there is (`growth.ts`). It takes no width, and stays whole. */
+    &:is([data-over], [data-under]) {
+      background-image: linear-gradient(var(--rest), var(--rest));
+      background-origin: content-box;
+      background-position: right -0.5rem top var(--at);
+      background-repeat: no-repeat;
+      background-size: 3px max(min(1.125rem, 50%), var(--part));
+      mask-image:
+        linear-gradient(90deg, #0000 calc(100% - 0.5rem), #000 0),
+        linear-gradient(#0000 var(--from), #000 calc(var(--from) + var(--fade)) calc(100% - var(--to) - var(--fade)), #0000 calc(100% - var(--to)));
+    }
+  }
   .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.25rem }
-  .composer-box textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
+  textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
 }
 
 @layer utilities {
@@ -729,6 +785,71 @@
   }
 }
 
+/* The lines of a change. They slide sideways, never the page: what counts them stays at the left, and they fade at the
+   right where they go on. */
+@layer components {
+  .lines {
+    /* The room of the numbers and of the sign. Where the margin of the page is wider, the code starts under the name of
+       its file. */
+    --numbers: 6.5rem;
+    --code: max(var(--inset) + 1.5rem, var(--numbers));
+    position: relative;
+    border-top: 1px solid var(--border);
+    /* What stays at the left would cover the ring of what slides. */
+    > pre:focus-visible { outline: none }
+    &:has(> pre:focus-visible)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      outline: 2px solid var(--ring);
+      outline-offset: -2px;
+      pointer-events: none;
+    }
+    > pre {
+      isolation: isolate;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      margin: 0;
+      font: 0.875rem/1.25rem var(--font-mono);
+      tab-size: 2;
+      &[data-after] { mask: linear-gradient(to left, transparent, #000 4rem) }
+    }
+    code { display: block; width: max-content; min-width: 100%; padding-block: 0.25rem }
+    code > span { display: block; background: var(--background) }
+    [data-part=same] > span { position: sticky; left: 0; display: inline-block; padding: 0.25rem var(--inset) 0.25rem var(--code); font-family: var(--font-sans); color: var(--muted-foreground) }
+    [data-part=code-line] { min-height: 1.25rem; padding-right: 0.5rem }
+    [data-sign="+"] { background: var(--added); --edge: var(--added-edge) }
+    [data-sign="-"] { background: var(--removed); --edge: var(--removed-edge) }
+    [data-part=number] {
+      position: sticky;
+      left: 0;
+      display: inline-grid;
+      grid-template-columns: 2.5rem 2.5rem 1.5rem;
+      padding-left: calc(var(--code) - var(--numbers));
+      vertical-align: top;
+      background: inherit;
+      color: var(--code-number);
+      text-align: right;
+      user-select: none;
+      > :last-child { text-align: center }
+    }
+    [data-sign] > [data-part=number] { box-shadow: inset 2px 0 var(--edge) }
+    [data-sign="+"] > [data-part=number] > :last-child { color: var(--success) }
+    [data-sign="-"] > [data-part=number] > :last-child { color: var(--destructive) }
+    /* One number is enough in a narrow column: the one of after, or of before for a line that left. */
+    @container (width < 48rem) {
+      --numbers: 4rem;
+      [data-part=number] { grid-template-columns: 2.5rem 1.5rem }
+      :not([data-sign="-"]) > [data-part=number] > :first-child, [data-sign="-"] > [data-part=number] > :nth-child(2) { display: none }
+    }
+    [data-code=word] { color: var(--code-word) }
+    [data-code=text] { color: var(--code-text) }
+    [data-code=type] { color: var(--code-type) }
+    [data-code=sign] { color: var(--code-number) }
+    [data-code=note] { color: var(--muted-foreground) }
+  }
+}
+
 /* The day. The first work stands open on a ground of its own, from one edge to the other. The others are lines, by what
    the owner does of them, then what goes on alone. */
 @layer components {
@@ -858,22 +979,17 @@
   }
   .request {
     --line: var(--input);
-    grid-area: 1 / 1;
-    width: 100%;
-    max-height: min(28.75rem, 60dvh);
-    padding: 0;
+    --rows: 18;
+    position: relative;
     /* What keeps its words off its line: a long one scrolls over it, never into it. */
-    border: solid transparent;
-    border-width: 0 0 0.625rem;
-    border-radius: 0;
-    background: linear-gradient(var(--line) 0 0) bottom / 100% 1px no-repeat border-box;
-    resize: none;
+    padding-bottom: 0.625rem;
+    background: linear-gradient(var(--line) 0 0) bottom / 100% 1px no-repeat;
     font-size: 1.125rem;
     line-height: 1.5625rem;
     letter-spacing: -0.014em;
     color: var(--foreground);
-    &::placeholder { color: var(--muted-foreground); opacity: 1 }
-    &[aria-invalid] { --line: var(--destructive) }
+    @variant phone { --rows: 9 }
+    &:has([aria-invalid]) { --line: var(--destructive) }
   }
   /* As high as the field of the name: what is under it stays in its place when it opens. */
   [data-part=phrase] {
@@ -1248,16 +1364,15 @@
   :is([role=option], [role^=menuitem], .desk-row, .work):focus-visible { outline-offset: -2px }
   /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
   :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
-  /* A choice and a message show it on their box. */
-  .choice-row :is(input, textarea):focus-visible, .composer-box textarea:focus-visible { outline: none }
+  /* A choice and a text show it on their box. */
+  .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request) textarea:focus-visible { outline: none }
   .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }
-  :is(.choice-row, .composer-box):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
+  :is(.choice-row, .composer-box, .field-box):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
   /* A request has no box: its ring is as low as its line, and goes around it once the system asks for more contrast. */
-  textarea.request:focus-visible { outline: none }
-  :has(> .request:focus-visible)::after {
+  .request:has(textarea:focus-visible)::after {
     content: "";
-    grid-area: 1 / 1;
-    align-self: end;
+    position: absolute;
+    inset: auto 0 0;
     height: 2px;
     outline: 2px solid var(--ring);
     outline-offset: -2px;
@@ -1302,7 +1417,7 @@
   }
   @media (prefers-contrast: more), (forced-colors: active) {
     :is(main:not([data-pointer-focus]), [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px }
-    textarea.request:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px }
+    .request:has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: 4px }
   }
 }
 
@@ -1313,7 +1428,7 @@
     :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
     :is(summary, [role=option]) { padding-block: 0.75rem }
     :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }
-    textarea.request {
+    .request textarea {
       font-size: 1.125rem;
       line-height: 1.5625rem;
       @variant thin { line-height: 1.5rem }
@@ -1328,7 +1443,7 @@
     }
     [role=dialog] :is(input, select, textarea) { scroll-margin-bottom: calc(var(--foot) + 0.25rem) }
     @variant half {
-      textarea { max-height: min(24rem, 35dvh) }
+      textarea { --room: 35dvh }
       /* Who answers a question has its act right under it. The message to Fleet leaves them its room. */
       main:has([data-part=ask-decision]:focus-within textarea) {
         --foot: 0px;
@@ -1342,9 +1457,12 @@
         > #main-pane { clip-path: inset(50%) }
       }
     }
-    @media (height < 30rem) { textarea { max-height: 7rem } }
+    @media (height < 30rem) { textarea { --room: 7rem } }
     @variant thin {
-      textarea { max-height: 3.5rem }
+      /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
+      textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
+      [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
+      .composer-box textarea { --room: 2.75rem; --under: 0.625rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { padding-bottom: 0 }
       /* The bar leaves its room to what is being written, and a press on what sends it moves nothing. */
@@ -1361,7 +1479,7 @@
         > div:not(:last-child) { flex-basis: 100% }
         > div:last-child { max-width: 100%; margin-left: auto }
         /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
+        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem }
       }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
@@ -1375,10 +1493,12 @@
        said over the act. Its name comes with the first word, and moves nothing. */
     .word { min-height: 2.75rem; padding-inline: 0.75rem }
     [data-part=phrase] { row-gap: 0.5rem; > div { min-height: 2.75rem } }
+    .request textarea {
+      @variant half { --room: calc(100dvh - var(--above) - 14.125rem) }
+      @variant thin { --room: min(4.5rem, 100dvh - var(--above) - 4.25rem) }
+    }
     .request {
-      max-height: 14.6875rem;
-      @variant half { max-height: calc(100dvh - var(--above) - 13.5rem) }
-      @variant thin { max-height: 3.25rem; border-bottom-width: 0.25rem }
+      @variant thin { padding-bottom: 0.25rem }
     }
     @media (width <= 32.5rem) {
       form[data-part=begin] > :not([data-part=sends]), form[data-part=begin] > :not([data-part=sends]) :is(input, select, textarea, button) { scroll-margin-bottom: 7.5rem }

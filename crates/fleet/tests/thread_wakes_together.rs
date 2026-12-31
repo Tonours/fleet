@@ -10,7 +10,7 @@ use fleet::daemon::exchange::ContextSizeFn;
 use fleet::daemon::panes::PaneStartResult;
 use fleet::daemon::routing::steer;
 use fleet::daemon::socket::CallError;
-use fleet::daemon::tasks::Done;
+use fleet::daemon::tasks::{Done, spawn_eager};
 use fleet::harness::transcripts::ContextSize;
 use fleet::peer::caller::Caller;
 use fleet::storage::db::{
@@ -635,34 +635,41 @@ fn past_its_limit() -> ContextSizeFn {
     })
 }
 
+/// A discussion that is done, at rest in its session `s-talk` with its note
+/// written, so the next sweep resets its context.
+fn talk_to_rotate() -> Env {
+    let spec = project();
+    let root = spec.dir.clone();
+    let env = setup_with(vec![spec], |deps| {
+        deps.context_size = Some(past_its_limit());
+        deps.size_ms = Some(0);
+    });
+    done_talk(&env, &format!("{root}/threads/talk"));
+    env.session("s-talk", "talk", "talk");
+    env.panes.set_screen("s-talk", "❯");
+    let fields = ThreadFields {
+        session_id: Some("s-talk".into()),
+        error: None,
+    };
+    env.storage
+        .set_thread_state("talk", ThreadState::Working, &fields)
+        .expect("work");
+    for (folder, file) in [("threads", "talk.handoff.md"), ("reports", "talk-talk.md")] {
+        std::fs::create_dir_all(format!("{root}/{folder}")).expect("folder");
+        std::fs::write(format!("{root}/{folder}/{file}"), "Half done.").expect("file");
+    }
+    std::fs::File::options()
+        .write(true)
+        .open(format!("{root}/threads/talk.handoff.md"))
+        .and_then(|note| note.set_modified(SystemTime::now() + Duration::from_secs(1)))
+        .expect("the note is newer than the session");
+    env
+}
+
 #[test]
 fn a_talk_that_is_done_gets_the_fresh_pane_its_rotation_found_no_slot_for() {
     run(async {
-        let spec = project();
-        let root = spec.dir.clone();
-        let env = setup_with(vec![spec], |deps| {
-            deps.context_size = Some(past_its_limit());
-            deps.size_ms = Some(0);
-        });
-        done_talk(&env, &format!("{root}/threads/talk"));
-        env.session("s-talk", "talk", "talk");
-        env.panes.set_screen("s-talk", "❯");
-        let fields = ThreadFields {
-            session_id: Some("s-talk".into()),
-            error: None,
-        };
-        env.storage
-            .set_thread_state("talk", ThreadState::Working, &fields)
-            .expect("work");
-        for (folder, file) in [("threads", "talk.handoff.md"), ("reports", "talk-talk.md")] {
-            std::fs::create_dir_all(format!("{root}/{folder}")).expect("folder");
-            std::fs::write(format!("{root}/{folder}/{file}"), "Half done.").expect("file");
-        }
-        std::fs::File::options()
-            .write(true)
-            .open(format!("{root}/threads/talk.handoff.md"))
-            .and_then(|note| note.set_modified(SystemTime::now() + Duration::from_secs(1)))
-            .expect("the note is newer than the session");
+        let env = talk_to_rotate();
         let gate = env.take_slots();
         env.panes
             .push_reply(Err(CallError::Other("pane gone".into())));
@@ -674,6 +681,45 @@ fn a_talk_that_is_done_gets_the_fresh_pane_its_rotation_found_no_slot_for() {
         let started = asked(&env).iter().filter(|name| *name == "talk").count();
         assert_eq!(started, 1, "{:?}", env.log());
         env.threads.stop().await;
+    });
+}
+
+#[test]
+fn a_rotation_starts_no_agent_above_the_limit_when_its_session_ends_during_the_rename() {
+    run(async {
+        for ends in [true, false] {
+            let env = talk_to_rotate();
+            let args = ["--name", "fleet:p1/talk"].map(String::from);
+            env.storage.set_session_args("s-talk", &args).expect("args");
+            let slots = env.take_slots();
+            let (reset, rename) = (Done::new(), Done::new());
+            *env.panes.hold.borrow_mut() = Some(reset.clone());
+            let threads = Rc::clone(&env.threads);
+            let sweep = spawn_eager(async move { threads.sweep().await.expect("sweep") });
+            let typed = |text: &str| {
+                let prompts = env.panes.prompts.borrow();
+                prompts.iter().any(|prompt| prompt.text.contains(text))
+            };
+            until("the reset", || typed("/clear")).await;
+            *env.panes.hold.borrow_mut() = Some(rename.clone());
+            reset.finish();
+            until("the rename", || typed("/rename fleet:p1/talk")).await;
+            *env.panes.hold.borrow_mut() = None;
+            if ends {
+                env.end_session("s-talk", SessionOutcome::Gone);
+            }
+            rename.finish();
+            sweep.wait().await;
+            let started = || asked(&env).iter().filter(|name| *name == "talk").count();
+            let left = || env.storage.pending_wakes("talk").expect("wakes").len();
+            assert_eq!(started(), 0, "{:?}", env.log());
+            assert_eq!(left(), usize::from(ends), "{:?}", env.log());
+            assert_eq!(typed("You are woken for:"), !ends);
+            env.free_slots(slots).await;
+            env.threads.sweep().await.expect("sweep");
+            assert_eq!(started(), usize::from(ends), "{:?}", env.log());
+            env.threads.stop().await;
+        }
     });
 }
 

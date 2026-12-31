@@ -31,15 +31,14 @@ fn count(raw: &Connection, query: &str) -> i64 {
 
 pub fn measure(bench: &Bench) {
     let case = std::env::var("QUEUE_CASE").unwrap_or_else(|_| "together".into());
-    let size = number("QUEUE_SIZE", 4);
-    let trials = number(
-        "QUEUE_TRIALS",
-        if ["hung", "full"].contains(&case.as_str()) {
-            1
-        } else {
-            5
-        },
-    );
+    let (size, trials) = match case.as_str() {
+        "hung" => (4, 1),
+        "full" => (100, 1),
+        "freed" => (9, 1),
+        _ => (4, 5),
+    };
+    let size = number("QUEUE_SIZE", size);
+    let trials = number("QUEUE_TRIALS", trials);
     let phase = |trial: usize| {
         let wait = (number("QUEUE_PHASE", 0) + trial * 3_700) % 10_000;
         Duration::from_millis(wait as u64)

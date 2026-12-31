@@ -59,7 +59,7 @@ impl Launch {
             Err(_) => return None,
         };
         if let Some(at) = legacy_admission
-            && !matches_admission(at, [directory.1, git?.1])
+            && !matches_admission(at, [directory.1, git.and_then(|stamp| stamp.1)])
         {
             return None;
         }

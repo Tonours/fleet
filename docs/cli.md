@@ -479,6 +479,8 @@ another order has closed since the study started. A closure during the
 study counts, even in the same millisecond. If Fleet stopped during the
 study, it waits for a closure after recovery. Corrections can move that
 order outside the next batch of ten. They cannot trigger a retry on their own.
+Older failed studies have no saved order count. Fleet can only detect
+closures dated strictly after their start time.
 Use `--run` to retry now.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
@@ -501,7 +503,7 @@ On upgrade, Fleet can follow a previously started improvement when the work
 id, project, slug and admission time identify one order or thread. If the
 work was removed or cannot be identified, its status stays unknown. During
 the upgrade Fleet resolves symlinks and records the canonical path and inode
-identities of the checkout and its Git metadata in a fingerprint. When
+identities of the checkout and its Git metadata, if present, in a fingerprint. When
 creation times are available, Fleet rejects a checkout created after launch.
 Without them, Fleet can detect replacements only from the upgrade onward.
 A missing or changed checkout prevents activation.
@@ -526,8 +528,10 @@ An order can have complete counts even when the reader shortened a long
 digest. A later study with missing traces preserves previous complete counts.
 Repeated reads need identical explicit read arguments within one session.
 A possible edit by any participant separates them. Shell activity alone says
-nothing about file reads. The tool measure includes repeated reads and searches,
-identical consecutive calls to other tools in one trace and failed calls.
+nothing about file reads. The context measure uses `repeatedReads`. The
+tool measure uses `repeatedCalls` and `failedCalls`. Etabli includes repeated
+reads and searches in `repeatedCalls`, along with identical consecutive
+calls to other tools in one trace.
 Check why they happened before deciding whether a change would help.
 
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).

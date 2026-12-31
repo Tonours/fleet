@@ -108,7 +108,7 @@ impl Storage {
             exists(
                 conn,
                 "SELECT 1 FROM factory_orders WHERE closed_at > ?",
-                [study.ended_at.as_deref()],
+                [study.started_at.as_str()],
             )
         })
     }

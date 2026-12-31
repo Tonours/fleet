@@ -687,6 +687,30 @@ fn upgraded_work_accepts_a_new_alias_for_the_same_checkout() {
 }
 
 #[test]
+fn upgraded_work_can_bind_a_directory_without_git_metadata() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let id = work(&made).await;
+        // The old record only knew the path. At upgrade there is no Git entry.
+        let root = Path::new(&made.repo);
+        std::fs::rename(root.join(".git"), root.with_extension("metadata")).unwrap();
+        upgrade_study(&made);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let one = proposal(&made).await;
+        assert_eq!(one["learning"]["bound"], true);
+        made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+    });
+}
+
+#[test]
 fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
@@ -2174,6 +2198,24 @@ fn a_failed_study_includes_orders_closed_before_restart_recovery() {
 }
 
 #[test]
+fn a_failed_legacy_study_can_retry_after_a_closure_during_the_attempt() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let failed = made.sweep().await;
+        let end = failed["last"]["endedAt"].as_i64().unwrap() + 10;
+        db(&made.env)
+            .execute(
+                "UPDATE factory_studies SET body=json_object('reason','legacy'), ended_at=?",
+                [iso_string(end)],
+            )
+            .unwrap();
+        dated(&made, &made.repo, "during", &iso_string(end - 1), &[]);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2);
+    });
+}
+
+#[test]
 fn a_failed_study_from_an_older_daemon_waits_for_a_later_closure() {
     run(async {
         let made = Studied::new(10, true, None);
@@ -2963,7 +3005,11 @@ fn a_late_correction_does_not_move_the_reference_back_to_the_original_order() {
             let reply = made.settled().await;
             let comparison = &reply["improvements"][0]["learning"]["comparison"];
             let study = made.env.storage.study(2).unwrap().unwrap();
-            let expected = if fresh { recent } else { &study.started_at };
+            let expected = if fresh {
+                recent
+            } else {
+                study.started_at.as_str()
+            };
             assert_eq!(comparison["trigger"], if fresh { 2 } else { 1 });
             assert_eq!(
                 comparison["from"],

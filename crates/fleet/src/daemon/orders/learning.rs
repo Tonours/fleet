@@ -174,6 +174,12 @@ impl Orders {
     }
 
     pub(super) fn assessment(&self, order: &Order) -> CallResult<Value> {
+        let mut outcome = self.outcome(order)?;
+        outcome["suggestions"] = json!(self.storage.later_pulls(order)?);
+        Ok(outcome)
+    }
+
+    pub(super) fn outcome(&self, order: &Order) -> CallResult<Value> {
         let record = self.storage.learning(Subject::Order(&order.id))?;
         let owner = record.get("outcome");
         let abandoned = order.phase == OrderPhase::Abandoned;
@@ -193,7 +199,6 @@ impl Orders {
             "revision": record.revision, "outcome":outcome,"cause":owner["cause"].as_str().unwrap_or("unknown"),
             "at":record.at("outcome").and_then(parse_ms),"source":record.at("outcome").map(|_|"owner"),
             "pr":owner["pr"],"restart":restart,"restartSource":source,
-            "suggestions":self.storage.later_pulls(order)?,
         }))
     }
 }

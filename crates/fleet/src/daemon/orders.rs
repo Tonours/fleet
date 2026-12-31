@@ -41,6 +41,7 @@ mod lessons;
 mod look;
 mod page;
 mod review;
+mod signals;
 mod study;
 mod workflow;
 

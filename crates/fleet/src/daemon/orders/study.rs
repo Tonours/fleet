@@ -53,12 +53,16 @@ struct Found {
 }
 
 /// How much of one order the script read.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Coverage {
     order: Option<String>,
     /// The transcripts it read.
-    traces: Option<u64>,
+    traces: Option<u32>,
     complete: bool,
+    repeated_reads: Option<u32>,
+    repeated_calls: Option<u32>,
+    failed_calls: Option<u32>,
 }
 
 impl Coverage {
@@ -472,6 +476,7 @@ impl Orders {
             "last": last.map(|last| self.told_by(&last)).transpose()?,
             "earlier": earlier,
             "improvements": shown,
+            "diagnostics": self.diagnostics()?,
         }))
     }
 
@@ -676,12 +681,21 @@ fn found(
     if report.status != "complete" {
         return Err(report.reason.unwrap_or_else(|| "it is incomplete".into()));
     }
-    let partial = report.coverage.iter().filter(|one| !one.complete).count();
-    let traces = orders.iter().map(|id| {
-        let mut told = report.coverage.iter();
-        let own = told.find(|one| one.order.as_ref() == Some(id));
-        own.map_or(UNKNOWN, Coverage::read)
-    });
+    // Duplicate, foreign and absent measurements provide no evidence.
+    let mut coverage = BTreeMap::new();
+    for id in orders {
+        let mut entries = report
+            .coverage
+            .iter()
+            .filter(|c| c.order.as_ref() == Some(id));
+        if let (Some(row), None) = (entries.next(), entries.next()) {
+            coverage.insert(id.clone(), row);
+        }
+    }
+    let partial = coverage.values().filter(|row| !row.complete).count();
+    let traces = orders
+        .iter()
+        .map(|id| coverage.get(id).map_or(UNKNOWN, |row| row.read()));
     let mut kept = Vec::new();
     let mut slugs = BTreeSet::new();
     let total = report.improvements.len() + report.refused.len();
@@ -709,7 +723,7 @@ fn found(
         "partial": partial,
         "refused":total-kept.len(),
         "tools": tools,
-        "traces": counted(traces),
+        "traces":counted(traces),"coverage":coverage,
     });
     Ok((body, kept))
 }

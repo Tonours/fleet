@@ -293,6 +293,18 @@ impl Storage {
         })
     }
 
+    /// ADR 0066 counts planned orders in the first thirteen admissions.
+    pub fn pilot_orders(&self) -> Result<Vec<Order>, StorageError> {
+        self.with("read pilot orders", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_orders ORDER BY created_at,rowid LIMIT 13",
+                [],
+                order_row,
+            )
+        })
+    }
+
     /// The orders that closed, the last one first, from the one after `before`.
     pub fn closed_orders(
         &self,
@@ -462,6 +474,16 @@ impl Storage {
                 )?;
                 if moved != 1 {
                     return Ok(false);
+                }
+                if phase.closes() {
+                    // Questions can be pruned. Keep only the number the owner
+                    // answered, and only while this is still the original thread.
+                    let questions:Option<i64>=query_one(conn,
+                        "SELECT (SELECT count(*) FROM questions q WHERE q.from_thread=t.id
+                            AND q.created_at>=t.created_at AND q.answered_by='owner')
+                         FROM threads t WHERE t.id=? AND t.created_at=? AND t.project=?",
+                        params![order.thread,order.created_at,order.project],|r|r.get(0))?;
+                    body["ownerQuestions"]=json!(questions);
                 }
                 add_fact(conn, &order.id, order.seq + 1, kind, producer, &body, &at)?;
                 Ok(true)

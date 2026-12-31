@@ -445,3 +445,111 @@ fn a_reused_thread_cannot_supply_a_merge_and_an_abandoned_order_cannot_activate(
         }
     });
 }
+
+#[test]
+fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_only() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let mut bad = vec![
+            ("phase", json!({"expected":"works"})),
+            ("plan", json!({})),
+            ("wake", json!({})),
+            ("stalled", json!({})),
+            ("retry", json!({"contested":["logic"]})),
+        ];
+        bad.extend(handed_over(
+            &json!([{"name":"test","state":"failed"}]),
+            &json!(["test.js"]),
+        ));
+        bad.extend([
+            ("review_end",json!({"axis":"logic","status":"complete","findings":[{"severity":"high"}],"expectations":{"expected":{"state":"contradicted"}}})),
+            ("review_end",json!({"axis":"threat","status":"complete","findings":[]})),
+            ("cost",json!({"whole":false,"total":900})),
+            ("phase",json!({"ownerQuestions":2})),
+        ]);
+        closed(&made.env, &made.repo, "bad", None, &bad);
+        let mut no_rules = handed_over(&json!([{"name":"lint","state":"failed"}]), &json!([]));
+        no_rules[1].1["pull"]["unruled"] = json!({"head":0,"since":0,"waits":false});
+        no_rules.extend([
+            ("plan", json!({})),
+            ("cost", json!({"total":101,"whole":true})),
+            ("phase", json!({"ownerQuestions":0})),
+        ]);
+        closed(&made.env, &made.repo, "bare", None, &no_rules);
+        closed(&made.env, &made.repo, "empty", None, &[]);
+        let diag = async || made.call(json!({})).await.unwrap()["diagnostics"].clone();
+        let initial = diag().await;
+        assert_eq!(initial["pilot"]["planned"], 2);
+        assert_eq!(initial["pilot"]["decision"], "undecided");
+        assert_eq!(initial["metrics"]["rework"]["eligible"], 0);
+        assert!(initial["metrics"]["rework"]["interval"].is_null());
+        for metric in [
+            "check",
+            "tests",
+            "review",
+            "expectation",
+            "attention",
+            "stall",
+        ] {
+            assert_eq!(
+                initial["metrics"][metric]["affected"], 1,
+                "{metric} {initial}"
+            );
+        }
+        assert_eq!(initial["metrics"]["attention"]["eligible"], 2);
+        assert_eq!(initial["metrics"]["check"]["eligible"], 1);
+        assert_eq!(initial["metrics"]["check"]["unknown"], 2);
+        assert_eq!(initial["metrics"]["threat"]["affected"], 0);
+        assert_eq!(initial["unruled"], 1);
+        assert_eq!(initial["contested"], 1);
+        assert_eq!(initial["questions"], 2);
+        assert_eq!(
+            initial["cost"],
+            json!({"whole":1,"partial":1,"missing":1,"tokens":101})
+        );
+        let incident = json!({"kind":"outcome","outcome":"reverted","cause":"plan"});
+        for id in ["o-bad", "o-empty"] {
+            made.call(record(id, 0, incident.clone())).await.unwrap();
+        }
+        let updated = diag().await;
+        assert_eq!(updated["pilot"]["failures"], 1);
+        assert_eq!(updated["pilot"]["decision"], "undecided");
+        assert_eq!(updated["metrics"]["rework"]["affected"], 2);
+        assert_eq!(updated["metrics"]["rework"]["eligible"], 2);
+        let lo = updated["metrics"]["rework"]["interval"][0]
+            .as_f64()
+            .unwrap();
+        assert!((0.34..0.35).contains(&lo));
+        made.call(record("o-bare", 0, incident)).await.unwrap();
+        assert_eq!(diag().await["pilot"]["decision"], "reopen");
+    });
+}
+
+#[test]
+fn partial_or_conflicting_trace_coverage_never_counts_as_a_clean_run() {
+    run(async {
+        let made = Studied::new(4, true, None);
+        let mut coverage = json!([]);
+        for (id, complete, traces) in [
+            ("o-n0", true, 1),
+            ("o-n1", false, 1),
+            ("o-n2", true, 0),
+            ("o-n3", true, 1),
+            ("o-n3", true, 1),
+        ] {
+            coverage.as_array_mut().unwrap().push(json!({"order":id,"complete":complete,"traces":traces,"repeatedReads":1,"repeatedCalls":0,"failedCalls":0}));
+        }
+        made.answers(&coverage, &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        let metrics = &reply["diagnostics"]["metrics"];
+        assert_eq!(metrics["context"]["eligible"], 1);
+        assert_eq!(metrics["context"]["affected"], 1);
+        assert_eq!(metrics["tool"]["eligible"], 1);
+        assert_eq!(metrics["tool"]["affected"], 0);
+        let storage = &made.env.storage;
+        let body = storage.last_study().unwrap().unwrap().body;
+        assert_eq!(body["coverage"]["o-n0"]["repeatedReads"], 1);
+        assert!(body["coverage"]["o-n3"].is_null());
+    });
+}

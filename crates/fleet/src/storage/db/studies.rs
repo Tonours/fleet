@@ -74,6 +74,19 @@ impl Storage {
         })
     }
 
+    pub fn trace_counts(&self, order: &str) -> Result<Value, StorageError> {
+        self.with("read trace counts", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT c.value AS counts FROM factory_studies s, json_each(s.body,'$.coverage') c
+                 WHERE s.status='complete' AND c.key=? ORDER BY s.seq DESC LIMIT 1",
+                [order],
+                |row| json_column(row, "counts"),
+            )?
+            .unwrap_or(Value::Null))
+        })
+    }
+
     pub fn last_study(&self) -> Result<Option<Study>, StorageError> {
         self.with("read last study", |conn| {
             query_one(

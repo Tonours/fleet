@@ -6753,7 +6753,17 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
         made.call(json!({"act": "run"})).await.expect("asked");
         let shown = made.settled().await;
         let keys: Vec<&String> = shown.as_object().expect("a reply").keys().collect();
-        assert_eq!(keys, ["every", "unread", "last", "earlier", "improvements"]);
+        assert_eq!(
+            keys,
+            [
+                "every",
+                "unread",
+                "last",
+                "earlier",
+                "improvements",
+                "diagnostics"
+            ]
+        );
         let last = &shown["last"];
         assert_eq!(last["projects"], json!({"p1": 3, "p2": 2}));
         assert_eq!(

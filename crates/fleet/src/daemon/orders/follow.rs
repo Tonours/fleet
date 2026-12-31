@@ -1,7 +1,7 @@
 //! Follow the work by its admission identity. Merging and enabling a change
 //! are separate events. Its author cannot mark it effective.
 
-use super::{OrderPhase, Orders, learning::changed};
+use super::{OrderPhase, Orders, learning::changed, signals::Readings};
 use crate::daemon::socket::{CallError, CallResult};
 use crate::storage::db::{Improvement, ImprovementState, Learning, Subject};
 use crate::time::parse_ms;
@@ -124,7 +124,12 @@ impl Orders {
         }
     }
 
-    pub(super) fn progress(&self, one: &Improvement, record: &Learning) -> CallResult<Value> {
+    pub(super) fn progress(
+        &self,
+        one: &Improvement,
+        record: &Learning,
+        readings: &mut Readings,
+    ) -> CallResult<Value> {
         let work = self.work(one, record)?;
         let verdict = record.get("verdict");
         let launch = record.get("launch");
@@ -142,7 +147,7 @@ impl Orders {
             "reason":record.get("dismiss")["reason"],"activatedAt":active,"verdict":verdict,
             "judgedAt":record.at("verdict").and_then(parse_ms),"rollback":verdict["value"]=="harmed",
             "horizon":super::comparison::HORIZON,"guardrails":["rework","tests"],
-            "comparison":self.comparison(one,record)?,
+            "comparison": self.comparison(one, record, readings)?,
             "report":super::experiment::latest(record),"reportIncluded":launch["report"].is_string(),
         }))
     }

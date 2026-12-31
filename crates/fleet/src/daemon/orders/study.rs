@@ -4,6 +4,7 @@
 
 use super::Orders;
 use super::learning::{Metric, Remedy};
+use super::signals::Readings;
 use crate::config::schema::ProjectSpec;
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
@@ -314,6 +315,7 @@ impl Orders {
 
     /// What the script is told of the orders, and of what was proposed before.
     fn told_of(&self, orders: &[String]) -> CallResult<(Value, BTreeMap<String, String>)> {
+        let mut readings = Readings::default();
         let mut told = Vec::new();
         let mut from = BTreeSet::new();
         for id in orders {
@@ -340,7 +342,7 @@ impl Orders {
             told.push(json!({
                 "id": order.id, "project": order.project, "slug": order.slug,
                 "phase": order.phase, "request": request, "facts": facts, "sessions": [],"windows":windows,"omittedSessions":omitted,
-                "outcome": self.outcome(&order)?, "signals":self.reading(&order)?.measures,
+                "outcome": self.outcome(&order)?, "signals": readings.get(self, &order)?.measures,
             }));
             from.insert((order.project, order.repo));
         }
@@ -362,7 +364,7 @@ impl Orders {
                 other => other.as_str(),
             };
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
-            let progress = self.progress(&one, &record)?;
+            let progress = self.progress(&one, &record, &mut readings)?;
             settled.push(json!({
                 "id":one.id, "title":one.body["title"],"target":one.body["target"],"state":state,
                 "stage":progress["stage"],"metric":one.body["metric"],"remedy":one.body["remedy"],
@@ -371,7 +373,7 @@ impl Orders {
             }));
         }
         Ok((
-            json!({ "targets": targets, "settled": settled, "orders": told, "diagnostics":self.diagnostics()? }),
+            json!({ "targets": targets, "settled": settled, "orders": told, "diagnostics": self.diagnostics(&mut readings)? }),
             bindings,
         ))
     }
@@ -468,6 +470,7 @@ impl Orders {
     /// What a window and the command line show: the last study, the improvements,
     /// and the earlier studies that these come from.
     pub(super) fn studied(&self) -> CallResult<Value> {
+        let mut readings = Readings::default();
         let last = self.storage.last_study()?;
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
@@ -475,7 +478,7 @@ impl Orders {
             let place = self.target(&one)?;
             let bound = place.as_ref().is_some_and(|place| place.matches(&one));
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
-            let mut progress = self.progress(&one, &record)?;
+            let mut progress = self.progress(&one, &record, &mut readings)?;
             progress["bound"] = json!(bound);
             progress["route"] = json!(place.filter(|_| bound).map(|p| p.route()));
             let mut body = one.body;
@@ -515,7 +518,7 @@ impl Orders {
             "last": last.map(|last| self.told_by(&last)).transpose()?,
             "earlier": earlier,
             "improvements": shown,
-            "diagnostics": self.diagnostics()?,
+            "diagnostics": self.diagnostics(&mut readings)?,
         }))
     }
 

@@ -579,6 +579,47 @@ fn dated(made: &Studied, repo: &str, slug: &str, at: &str, facts: &[(&str, Value
 }
 
 #[test]
+fn the_next_reply_applies_a_correction_to_every_overlapping_window() {
+    run(async {
+        let mut plan = measured("plan");
+        plan["slug"] = json!("plan");
+        let made = Studied::new(10, true, Some(&[measured("rework"), plan]));
+        let first = made.sweep().await;
+        assert_eq!(first["improvements"].as_array().unwrap().len(), 2);
+        dated(
+            &made,
+            &made.repo,
+            "prior",
+            "2026-10-01T00:00:00.000Z",
+            &[("plan", json!({}))],
+        );
+        let mut revision = 0;
+        for (outcome, cause, affected) in [("reverted", "plan", 1), ("clear", "unknown", 0)] {
+            let change = json!({"kind": "outcome", "outcome": outcome, "cause": cause});
+            made.call(record("o-prior", revision, change))
+                .await
+                .unwrap();
+            revision = assessment(&made.orders, "o-prior")["revision"]
+                .as_i64()
+                .unwrap();
+            let reply = made.call(json!({})).await.unwrap();
+            assert_eq!(reply["diagnostics"]["pilot"]["failures"], affected);
+            for item in reply["improvements"].as_array().unwrap() {
+                let before = &item["learning"]["comparison"]["before"];
+                assert_eq!(before["ids"], json!(["o-prior"]));
+                for metric in ["plan", "rework"] {
+                    assert_eq!(before["metrics"][metric]["affected"], affected);
+                    assert_eq!(
+                        reply["diagnostics"]["metrics"][metric]["affected"],
+                        affected
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn the_whole_discovery_batch_is_excluded_and_the_first_ten_comparable_orders_stay_put() {
     run(async {
         let mut found = measured("check");

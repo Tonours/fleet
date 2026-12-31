@@ -8,6 +8,7 @@ use crate::storage::db::{Order, OrderFact};
 use crate::time::parse_ms;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 const RECENT: usize = 40;
 const METRICS: [Metric; 12] = [
@@ -24,6 +25,22 @@ const METRICS: [Metric; 12] = [
     Metric::Context,
     Metric::Tool,
 ];
+
+/// Several proposals, the pilot and the recent totals can share an order.
+/// Keep one reading per reply so the next request sees owner corrections.
+#[derive(Default)]
+pub(super) struct Readings(BTreeMap<String, Rc<Reading>>);
+
+impl Readings {
+    pub(super) fn get(&mut self, orders: &Orders, order: &Order) -> CallResult<Rc<Reading>> {
+        if let Some(value) = self.0.get(&order.id) {
+            return Ok(Rc::clone(value));
+        }
+        let value = Rc::new(orders.reading(order)?);
+        self.0.insert(order.id.clone(), Rc::clone(&value));
+        Ok(value)
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -201,32 +218,27 @@ impl Orders {
         Ok(read)
     }
 
-    pub(super) fn diagnostics(&self) -> CallResult<Value> {
+    pub(super) fn diagnostics(&self, readings: &mut Readings) -> CallResult<Value> {
         let mut orders = self.storage.closed_orders(None, RECENT + 1)?;
         let truncated = orders.len() > RECENT;
         orders.truncate(RECENT);
         let recent = orders
             .iter()
-            .map(|one| self.reading(one))
+            .map(|one| readings.get(self, one))
             .collect::<CallResult<Vec<_>>>()?;
-        let mut shown = summary(&recent.iter().collect::<Vec<_>>());
+        let mut shown = summary(&recent);
         shown["truncated"] = json!(truncated);
         let pilot = self.storage.pilot_orders()?;
         let (mut planned, mut failures, mut unknown) = (0, 0, 0);
         for order in &pilot {
-            if !self
-                .storage
-                .order_facts(&order.id)?
-                .iter()
-                .any(|f| f.kind == "plan")
-            {
+            let result = readings.get(self, order)?;
+            if !result.plan {
                 continue;
             }
             planned += 1;
-            let result = self.outcome(order)?;
-            if result["cause"] == "plan" {
+            if result.cause == "plan" {
                 failures += 1;
-            } else if result["outcome"] != "clear" && result["cause"] == "unknown" {
+            } else if result.outcome != "clear" && result.cause == "unknown" {
                 unknown += 1;
             }
         }
@@ -257,7 +269,7 @@ fn interval(affected: usize, n: usize) -> Option<[f64; 2]> {
     Some([(mid - radius).max(0.0), (mid + radius).min(1.0)])
 }
 
-pub(super) fn summary(rows: &[&Reading]) -> Value {
+pub(super) fn summary(rows: &[Rc<Reading>]) -> Value {
     let mut metrics = BTreeMap::new();
     let mut recurring = Vec::new();
     for metric in METRICS {

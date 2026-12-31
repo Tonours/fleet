@@ -110,19 +110,23 @@ Limits:
 
 ## Threads on another machine
 
-With a [balancer](configuration.md#several-machines), `fleet topo` lists the threads it started on another machine, and without a topic the starts that have no confirmed thread:
+With a [balancer](configuration.md#several-machines), a thread it started on another machine shows among those of this one, with its PR, and its questions and proposals are among yours. One whose terminal waits for a key shows as `Pane blocked`: open it on its machine. The same commands read and decide them. `fleet topo` adds a line for each one it could not read, and without a topic the starts that have no confirmed thread:
 
 ```
 <project>/<slug> on another machine, <state>
+<n> proposals on another machine, not read since
+another machine cannot be read: a proposal may wait there
 <project>/<slug> never started, start it again: <why>
 <project>/<slug>: its start is not confirmed yet
 ```
 
-- A thread is read again every 30 s. `, not read since` follows its state once that has failed for 90 s.
+- A thread is read again every 10 s, or every 30 s once only its worktree is kept. `, not read since` follows its state once that has failed for 90 s. The line about proposals counts those of a machine that no longer answers: they still show, as last read. The next line is for a machine that could not be read since the daemon started, or since a thread ended there.
 - A start that never happened shows for 24 hours, or until its slug is used again.
 - An unconfirmed start shows after 45 seconds. Do not start it again: Fleet settles it when the machine answers.
 
 `--json` carries them as `elsewhere` and `lostStarts`, each with its machine. The text never names it.
+
+The daemon also reads what these threads show: note, PR, questions for you. It reads them every 10 s, or every 30 s once a thread only keeps its worktree, holds the last answer in memory, and gives it to you alone: an agent, Slack or the chief gets the project, the slug and the state. See [`board`](protocol.md).
 
 ## Decide
 

@@ -1561,6 +1561,7 @@ pub fn render_topo(
     let Some(wanted) = filter else {
         let mut lines = render_board(snapshot, width_cols, home)?;
         lines.extend(after_blank(elsewhere(snapshot, |_| true)));
+        lines.extend(after_blank(proposals_elsewhere(snapshot)));
         lines.extend(after_blank(lost_starts(snapshot)));
         lines.extend(trust_steps(&topics(snapshot).list));
         return Ok(Some(lines));
@@ -1593,21 +1594,48 @@ pub fn render_topo(
     Ok(Some(lines))
 }
 
-/// The threads on another machine whose `project/slug` is wanted. The owner
-/// needs the topic, never the machine.
+/// The threads on another machine whose `project/slug` is wanted, but for one
+/// already among the others and just read. The owner needs the topic, never the
+/// machine.
 fn elsewhere(snapshot: &Snapshot, wanted: impl Fn(&str) -> bool) -> Vec<String> {
     snapshot
         .elsewhere
         .iter()
         .filter_map(|thread| {
+            let is = thread.view.as_ref().map_or("", |view| view.is.as_str());
+            let old = thread.old();
+            if is == "shown" && !old {
+                return None;
+            }
             let name = clean(&format!("{}/{}", thread.project, thread.slug));
             let error = thread.error.as_deref().map(clean);
             let why = error.map_or(String::new(), |error| format!(": {error}"));
-            let stale = if thread.stale { ", not read since" } else { "" };
+            let stale = match is {
+                _ if old => ", not read since",
+                "cut" => ", too large to show",
+                _ => "",
+            };
             wanted(&name)
                 .then(|| format!("{name} on another machine, {}{stale}{why}", thread.state))
         })
         .collect()
+}
+
+fn proposals_elsewhere(snapshot: &Snapshot) -> Vec<String> {
+    let Some(waiting) = &snapshot.proposals_elsewhere else {
+        return Vec::new();
+    };
+    let s = if waiting.stale == 1 { "" } else { "s" };
+    let stale = format!(
+        "{} proposal{s} on another machine, not read since",
+        waiting.stale
+    );
+    let unread = "another machine cannot be read: a proposal may wait there";
+    let lines = [
+        (waiting.stale > 0).then_some(stale),
+        waiting.unread.then(|| unread.to_string()),
+    ];
+    lines.into_iter().flatten().collect()
 }
 
 /// The starts sent to another machine that have no confirmed thread.

@@ -2495,14 +2495,30 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         config.binaries.gh.clone(),
         config.github.orgs.clone(),
     ));
-    let machine = Rc::new(super::machine::Machine::new(
-        Rc::clone(&threads),
-        Rc::clone(&storage),
-        board_deps.fleet.projects.clone(),
-        &config.binaries.git,
-        options.proc.as_deref().unwrap_or(Path::new("/proc")),
-        &options.data_dir,
-    ));
+    let proc = options.proc.as_deref().unwrap_or(Path::new("/proc"));
+    let machine = Rc::new(super::machine::Machine {
+        threads: Rc::clone(&threads),
+        storage: Rc::clone(&storage),
+        projects: board_deps.fleet.projects.clone(),
+        git: config.binaries.git.clone(),
+        proc: proc.to_path_buf(),
+        data: options.data_dir.clone(),
+        trust: create_trust_reader(Path::new(&claude_home).join(".claude.json")),
+        blocked_since: {
+            let interruptions = Rc::clone(&interruptions);
+            let observe = Rc::clone(&pane_observe);
+            Rc::new(move |session: &str| {
+                let since = interruptions.blocked_since(session);
+                let state = since.map(|_| observe(session));
+                Box::pin(async move {
+                    match state?.await {
+                        Ok(PaneStatus::Agent(crate::runtime::AgentStatus::Blocked)) => since,
+                        _ => None,
+                    }
+                })
+            })
+        },
+    });
     let dispatcher = Dispatcher::new(DispatcherDeps {
         settings: config.balancer.clone(),
         threads: Rc::clone(&threads),

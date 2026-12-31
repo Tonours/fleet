@@ -233,6 +233,13 @@ pub struct BoardThread {
     pub branch: Option<String>,
     pub error: Option<String>,
     pub session: Option<String>,
+    /// Whether an agent runs in a thread of another machine, which has no pane
+    /// here; none for a thread of this one.
+    #[serde(default)]
+    pub open: Option<bool>,
+    /// Since when the terminal of such a thread waits for a key.
+    #[serde(default)]
+    pub blocked: Option<String>,
     pub pr: Option<ThreadPr>,
     pub pr_ready: Option<bool>,
     pub resolution: Option<String>,
@@ -536,6 +543,39 @@ pub struct ThreadElsewhere {
     pub read_at: String,
     /// Its machine has not answered for a while.
     pub stale: bool,
+    /// What the thread shows, given to the owner alone.
+    #[serde(default)]
+    pub view: Option<ElsewhereView>,
+}
+
+impl ThreadElsewhere {
+    /// Its state or what it shows was not read for a while.
+    pub fn old(&self) -> bool {
+        self.stale || self.view.as_ref().is_some_and(|view| view.stale)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ElsewhereView {
+    /// `unread`, `shown`, `gone` or `cut`.
+    pub is: String,
+    #[serde(default)]
+    pub stale: bool,
+    /// Moved to the threads and the questions of the snapshot by `adopt`.
+    #[serde(default)]
+    pub thread: Option<Value>,
+}
+
+/// The proposals that wait on other machines.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProposalsElsewhere {
+    /// Moved to those of the snapshot by `adopt`.
+    pub items: Vec<Value>,
+    pub count: usize,
+    /// How many of them come from a machine that no longer answers.
+    pub stale: usize,
+    /// Whether a machine could not be read, with no list of it that still holds.
+    pub unread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -556,6 +596,9 @@ pub struct Snapshot {
     /// Absent when there is none.
     #[serde(default)]
     pub elsewhere: Vec<ThreadElsewhere>,
+    /// Absent when there is none.
+    #[serde(default)]
+    pub proposals_elsewhere: Option<ProposalsElsewhere>,
     #[serde(default)]
     pub tickets: BoardList<TicketItem>,
     #[serde(default)]
@@ -604,7 +647,64 @@ pub struct ModeView {
 
 impl Snapshot {
     pub fn from_value(value: Value) -> Result<Self, String> {
-        serde_json::from_value(value).map_err(|error| error.to_string())
+        let mut snapshot: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        snapshot.adopt();
+        Ok(snapshot)
+    }
+
+    /// Puts the threads of other machines that were read among those of this
+    /// one, with their questions and their proposals. A thread that this version
+    /// cannot read, or whose id is taken, stays in `elsewhere` alone, and such a
+    /// proposal is one more that is not listed.
+    fn adopt(&mut self) {
+        let needs = &mut self.needs_you;
+        if let Some(waiting) = &mut self.proposals_elsewhere {
+            needs.proposals.more += waiting.count;
+            for item in std::mem::take(&mut waiting.items) {
+                let unknown = item["status"] == "unknown";
+                let Ok(item) = serde_json::from_value::<BoardProposal>(item) else {
+                    continue;
+                };
+                let mut known = needs.unknown.items.iter().chain(&needs.proposals.items);
+                if known.any(|other| other.id == item.id) {
+                    continue;
+                }
+                needs.proposals.more = needs.proposals.more.saturating_sub(1);
+                let list = if unknown {
+                    &mut needs.unknown
+                } else {
+                    &mut needs.proposals
+                };
+                list.items.push(item);
+            }
+        }
+        for row in &mut self.elsewhere {
+            let Some(mut view) = row.view.as_mut().and_then(|view| view.thread.take()) else {
+                continue;
+            };
+            let questions = serde_json::from_value(view["questions"].take());
+            view["project"] = row.project.clone().into();
+            view["slug"] = row.slug.clone().into();
+            view["kind"] = "thread".into();
+            let thread = serde_json::from_value::<BoardThread>(view);
+            let ended = self.needs_you.kept.items.iter().chain(&self.recent.items);
+            let mut known = self.threads.items.iter().chain(ended);
+            let (Ok(thread), Ok(questions)) = (thread, questions) else {
+                row.view = None;
+                continue;
+            };
+            if known.any(|other| other.id == thread.id) {
+                row.view = None;
+                continue;
+            }
+            let questions: Vec<Question> = questions;
+            self.needs_you.questions.items.extend(questions);
+            if thread.state == "resolved" && thread.kept.is_some() {
+                self.needs_you.kept.items.push(thread);
+            } else {
+                self.threads.items.push(thread);
+            }
+        }
     }
 }
 

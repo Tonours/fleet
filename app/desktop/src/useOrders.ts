@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
@@ -94,16 +94,18 @@ interface Read {
   order: FullOrder;
   at: string;
 }
-/** How many orders stay as they were read last: more than one has in hand. */
-const most = 60;
+/** How many orders stay as they were read last, besides the ones that their owner has in hand. */
+const most = 12;
 
 /**
  * One order in full, read again each time that it moves, whatever the list does meanwhile. One that its owner comes back
- * to shows at once as it was, on the line that they left.
+ * to shows at once as it was, on the line that they left. It is `sure` once it was read since they came.
  */
-export function useOrder(scope: Scope, connection: string | null, id: string | undefined, moved: unknown) {
+export function useOrder(scope: Scope, connection: string | null, id: string | undefined, moved: unknown, holds: (order: string) => boolean) {
   const [known, keep] = useState<ReadonlyMap<string, Read>>(new Map());
   const [lost, setLost] = useState<string>();
+  const [sure, trust] = useState(false);
+  useLayoutEffect(() => trust(false), [connection, id]);
   const asked = useRef(id);
   useEffect(() => {
     if (asked.current !== id) setLost(undefined);
@@ -115,8 +117,13 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
       try {
         const reply = await exchange(scope, 'orders', { order: id });
         if (!live || !('order' in reply)) return;
-        keep((all) => new Map([...[...all].filter(([one]) => one !== id).slice(1 - most), [id, reply]]));
+        keep((all) => {
+          const others = [...all].filter(([one]) => one !== id);
+          const last = others.filter(([one]) => !holds(one)).slice(1 - most);
+          return new Map([...others.filter((one) => holds(one[0]) || last.includes(one)), [id, reply]]);
+        });
         setLost(undefined);
+        trust(true);
       } catch (error) {
         if (live) setLost(why(error));
       }
@@ -128,7 +135,7 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
       clearTimeout(timer);
     };
   }, [connection, id, moved]);
-  return { read: id ? known.get(id) : undefined, lost };
+  return { read: id ? known.get(id) : undefined, lost, sure: sure && !lost };
 }
 
 const listeners = new Set<() => void>();

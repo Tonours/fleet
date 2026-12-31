@@ -1602,9 +1602,12 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await expect(proposed).toHaveCount(0);
   await page.clock.runFor(300);
   expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
+  // The order that starts is in hand, and its owner still reads the other propositions.
+  await expect(places(page).locator('[data-part=tab-name]')).toHaveText(['Aujourd’hui', 'Dire comment lancer les tests', 'Usine']);
+  await expect(here(page)).toContainText('Usine');
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
-  await expect(rows(page).filter({ hasText: 'Ordre fait-i1-1' })).toHaveAttribute('aria-current', 'true');
+  await expect(rows(page).filter({ hasText: 'Dire comment lancer les tests' })).toHaveAttribute('aria-current', 'true');
 });
 
 test('A study says what it read before what it proposes, and an earlier one does the same', { tag: '@flow' }, async ({ page }) => {

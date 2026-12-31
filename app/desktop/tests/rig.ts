@@ -384,29 +384,18 @@ export async function open(
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, (answer: () => unknown) => Promise<unknown>>();
   function holdRequest(method: string) {
-    let resolve!: (reason: unknown) => void;
-    const promise = new Promise<unknown>((done) => {
-      resolve = done;
-    });
-    let calls = 0;
-    let last!: () => unknown;
-    delayed.set(method, (answer) => {
-      calls++;
-      last = answer;
-      return promise;
-    });
+    const held: { answer: () => unknown; give: (reply: unknown) => void }[] = [];
+    delayed.set(method, (answer) => new Promise((give) => held.push({ answer, give })));
+    const end = (reply: (answer: () => unknown) => unknown) => {
+      delayed.delete(method);
+      for (const { answer, give } of held) give(reply(answer));
+    };
     return {
-      waiting: () => calls > 0,
-      calls: () => calls,
-      release: (reason: unknown = 'refused') => {
-        delayed.delete(method);
-        resolve(reason);
-      },
-      /** Fleet answers what it was asked last, as if nothing had held it. */
-      pass: () => {
-        delayed.delete(method);
-        resolve(last());
-      },
+      waiting: () => held.length > 0,
+      calls: () => held.length,
+      release: (reason: unknown = 'refused') => end(() => reason),
+      /** Fleet answers each one what it was asked, as if nothing had held it. */
+      pass: () => end((answer) => answer()),
     };
   }
   const rpc: Rpc = (method, query) => {
@@ -1074,12 +1063,14 @@ function marks(page: Page, asked: boolean) {
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
  * a hairline has one of 2 px at most. The day has a size for its facts, which is the one of the words of a place in the
- * bar, one for what stands open, and one for its title on a phone. A large screen has them all one eighth larger.
+ * bar, and of its name on a phone held sideways, one for what stands open, and one for its title on a phone. A large
+ * screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.matches('[data-part=tab-word]') ? [12.5] : [])].map((size) => size * root + 'px');
+    const small = '[data-part=tab-word]' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
+    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||

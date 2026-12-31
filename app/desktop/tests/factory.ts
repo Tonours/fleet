@@ -387,8 +387,9 @@ export function factoryPeer(now: number) {
     }
     if (q.act === 'improve' || q.act === 'dismiss') {
       const started = q.act === 'improve';
-      const work = started ? `fait-${q.id}` : null;
-      if (work) peer.orders = [order(work, 'planning', now), ...peer.orders];
+      const { title } = peer.study!.improvements.find((one) => one.id === q.id)!;
+      const work = started ? `o${q.id.replace(/\D/g, '').padStart(9, '0')}` : null;
+      if (work) peer.orders = [order(work, 'planning', now, { title }), ...peer.orders];
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
       /** What waits for the owner comes first. */
       improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));

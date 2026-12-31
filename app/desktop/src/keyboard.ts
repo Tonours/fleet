@@ -22,13 +22,13 @@ interface Reading {
 /**
  * What a keyboard leaves of the window. It follows the height, never the focus: a field loses its own before the
  * keyboard goes, and what comes back would do it twice. A window that gets lower while nobody writes shares its screen
- * with another one. Once a phone has turned, its width is the height to compare with, but for the bars of its system:
- * a keyboard that is there then stays until the height grows.
+ * with another one. Once a phone has turned, its height is what its width was, but for the bars of its system.
  */
 export function roomOf(was: Room, { width, height, writes, turned }: Reading): Room {
   if (width !== was.width) {
-    const shared = height <= (turned ? was.width : was.full) - least && (was.shared || writes);
-    return { width, full: !shared ? height : turned ? height + 2 * least : was.full, shared };
+    const full = turned ? was.width : was.full;
+    const shared = height <= full - least && (was.shared || writes);
+    return { width, full: shared ? full : height, shared };
   }
   if (height > was.full - least) return { width, full: was.shared ? height : Math.max(was.full, height), shared: false };
   return was.shared || writes ? { ...was, shared: true } : { width, full: height, shared: false };

@@ -55,8 +55,8 @@ export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncover
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
   const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
-  const keys = new Set([...memory.keys(), ...localKeys().map((key) => key.replace(/(:about)?:draft$/, ''))]);
-  return [...keys].flatMap((key) => (key.startsWith(own) && inField(uncovered(waiting(key))).trim()) || []);
+  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next)?:draft$/, '') : [])));
+  return [...keys].flatMap((key) => [inField(uncovered(waiting(key))), draftAt<string>(key + ':next:draft').get() ?? '']).filter((words) => words.trim());
 }
 
 /** What the send button sends. Null when it is too long. */

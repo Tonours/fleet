@@ -424,7 +424,10 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   const tabs = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (aim) arrived(page.current!);
+    if (!aim) return;
+    /** A link to the step where the order stands follows it from there. */
+    if (aim.step === main(flow)) looked(undefined);
+    arrived(page.current!);
   }, [aim]);
   const way = wayBack(flow, by);
   const { steps, at } = flow;

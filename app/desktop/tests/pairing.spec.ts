@@ -510,7 +510,7 @@ for (const [seen, name] of [[true, 'every source that it showed'], [false, 'a so
     const { answers } = await pocket(page, { phone_forget: () => null });
     await page.addInitScript(() => {
       for (const [on, name] of [['local', 'Thème sombre'], ['macbook-work', 'Exporter en CSV']])
-        localStorage.setItem(`fleet:in-hand:${on}`, JSON.stringify([{ id: 'order:dark', order: 'dark', name, page: { to: 'order' } }]));
+        localStorage.setItem(`fleet:in-hand:atelier/${on}`, JSON.stringify([{ id: 'order:dark', order: 'dark', name, page: { to: 'order' } }]));
     });
     await open(page, undefined, true, true, { today: true });
     await expect(places(page)).toContainText('Thème sombre');
@@ -534,30 +534,41 @@ for (const [seen, name] of [[true, 'every source that it showed'], [false, 'a so
     await expect(places(page)).not.toContainText('Exporter en CSV');
   });
 
-test('the works in hand do not come back with the next computer when this phone refused its storage meanwhile', { tag: '@flow' }, async ({ page }) => {
-  const { answers } = await pocket(page, { phone_forget: () => null });
-  await page.addInitScript(() => {
-    const kept = window.localStorage;
-    kept.setItem('fleet:in-hand:local', JSON.stringify([{ id: 'order:dark', order: 'dark', name: 'Thème sombre', page: { to: 'order' } }]));
-    Object.defineProperty(window, 'localStorage', {
-      get() {
-        if (document.documentElement.hasAttribute('data-refuses')) throw new DOMException('denied', 'SecurityError');
-        return kept;
-      },
+for (const [when, late] of [['before the next one is paired', false], ['only once the next one is there', true]] as const)
+  test(`the works in hand do not come back with the next computer when this phone gives its storage back ${when}`, { tag: '@flow' }, async ({ page }) => {
+    const { answers } = await pocket(page, { phone_forget: () => null });
+    await page.addInitScript(() => {
+      const kept = window.localStorage;
+      if (!sessionStorage.getItem('opened'))
+        kept.setItem('fleet:in-hand:atelier/local', JSON.stringify([{ id: 'order:dark', order: 'dark', name: 'Thème sombre', page: { to: 'order' } }]));
+      sessionStorage.setItem('opened', 'once');
+      Object.defineProperty(window, 'localStorage', {
+        get() {
+          if (document.documentElement.hasAttribute('data-refuses')) throw new DOMException('denied', 'SecurityError');
+          return kept;
+        },
+      });
     });
+    const refuses = (on: boolean) => page.evaluate((on) => void document.documentElement.toggleAttribute('data-refuses', on), on);
+    await open(page, undefined, true, true, { today: true });
+    await expect(places(page)).toContainText('Thème sombre');
+    await refuses(true);
+    await forget(page);
+    if (!late) await refuses(false);
+    Object.assign(answers, {
+      ...pairs,
+      phone_pair_start: () => ({ host: 'bureau', check: '048213' }),
+      phone_pair_wait: () => ({ name: 'bureau' }),
+      phone_status: () => ({ paired: true, name: 'bureau' }),
+    });
+    await button(page, 'Scanner le code').click();
+    await expect(places(page)).toContainText('Aujourd’hui');
+    await expect(places(page)).not.toContainText('Thème sombre');
+    await refuses(false);
+    await page.reload();
+    await expect(places(page)).toContainText('Aujourd’hui');
+    await expect(places(page)).not.toContainText('Thème sombre');
   });
-  const refuses = (on: boolean) => page.evaluate((on) => void document.documentElement.toggleAttribute('data-refuses', on), on);
-  await open(page, undefined, true, true, { today: true });
-  await expect(places(page)).toContainText('Thème sombre');
-  await refuses(true);
-  await forget(page);
-  await refuses(false);
-  Object.assign(answers, pairs);
-  await button(page, 'Scanner le code').click();
-  await expect(places(page)).toContainText('Aujourd’hui');
-  await expect(places(page)).not.toContainText('Thème sombre');
-  expect(await kept(page)).toEqual([]);
-});
 
 for (const [when, paired] of [['is forgotten', false], ['gave its place to the next one', true]] as const)
   test(`a launch that is confirmed once its computer ${when} puts nothing back`, { tag: '@flow' }, async ({ page }) => {

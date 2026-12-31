@@ -18,6 +18,7 @@ import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { dated, dateLabel, failureOf, failures } from './board';
 import {
+  isReviewed,
   label,
   pullKey,
   type Attempt,
@@ -408,6 +409,7 @@ export function Reviews({
       repo: group.repo,
       number: group.number,
       title: group.requested?.title,
+      reviewed: group.runs[0] && isReviewed(group.runs[0]),
     }));
   }, [items, loaded]);
   const words = plain(query).split(/\s+/).filter(Boolean);

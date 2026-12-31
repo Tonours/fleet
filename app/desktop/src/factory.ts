@@ -203,6 +203,8 @@ export type OrderAPI = {
 
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
 export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
+/** Whether the daemon gave this id to an order. It writes them without i, l, o and u, so hardly a word is one. */
+export const isOrder = (id: string) => /^o[0-9a-hjkmnp-tv-z]{9}$/.test(id);
 export const objectionsOf = (n: number) => `${n} ${n > 1 ? 'objections graves' : 'objection grave'}`;
 export const remarksOf = (n: number) => `${n} ${n > 1 ? 'remarques' : 'remarque'}`;
 

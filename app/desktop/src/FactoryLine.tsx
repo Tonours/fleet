@@ -107,7 +107,7 @@ const left = (key: string, listed?: OrderRow) => {
  * done to, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is its line in the list,
  * another object at each reading.
  */
-export function useAct(scope: Scope, done: (order: string) => void, row?: OrderRow, listed = row) {
+export function useAct(scope: Scope, done: (order: string, act: Act) => void, row?: OrderRow, listed = row) {
   const own = useId();
   const key = row ? cachePrefix(scope) + row.id : own;
   const last = useSyncExternalStore(watch, () => left(key, listed));
@@ -137,7 +137,7 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
         },
       });
       set(order ? (row ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
-      if (order) done(order);
+      if (order) done(order, act);
       return !!order;
     } catch (error) {
       set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });

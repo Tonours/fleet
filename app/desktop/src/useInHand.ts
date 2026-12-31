@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, open, same, told, type Calls, type Late, type Tab } from './inHand';
+import { calling, fresh, open, told, type Calls, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -21,11 +21,11 @@ export function useInHand(
     tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
-    /** The order that they have just launched, and the one that its page could not read. */
-    launched?: string;
+    /** The orders that they launched, and the one that its page could not read. */
+    launched: ReadonlySet<string>;
     unknown?: string;
-    /** The pull requests of « Reviews », and whether each one is read. */
-    followed: ReadonlyMap<string, boolean>;
+    /** Whether the review of a pull request came to its end, when « Reviews » has it. */
+    followed: (pr: string) => boolean | undefined;
     /** They are not read yet, or could not be. */
     orders?: 'reading' | 'failed';
     /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
@@ -48,6 +48,8 @@ export function useInHand(
   const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
   if (now !== was) call(now);
   const calls = now?.calls ?? new Set<string>();
+  /** Whether its owner has this order in hand now. */
+  const holds = (order: string) => store.get().some((tab) => tab.order === order);
 
   return {
     tabs,
@@ -72,7 +74,8 @@ export function useInHand(
       if (order) store.closed.add(order);
       store.set(store.get().filter((tab) => tab.id !== id));
     },
-    /** Whether its owner has this order in hand, or closed its tab. */
-    met: (order: string) => store.closed.has(order) || !!same(store.get(), { order }),
+    holds,
+    /** The same, or they closed its tab. */
+    met: (order: string) => store.closed.has(order) || holds(order),
   };
 }

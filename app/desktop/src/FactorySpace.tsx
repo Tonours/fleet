@@ -45,6 +45,8 @@ interface Props {
   open: (id: string) => void;
   /** The owner launched this one, under this name. They can have left the page that asked for it. */
   started: (id: string, name: string, left: boolean) => void;
+  /** Whether they have this order in hand. */
+  holds: (id: string) => boolean;
   /** The owner chooses another order, or another view. */
   chose: () => void;
   /** The step that the owner reads. None when they follow the order. */
@@ -83,7 +85,7 @@ function useSlide(ids: string) {
  * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
  * order, and this space follows it.
  */
-export function Factory({ scope, connection, orders, shown, answer, work, aim, open: opens, started, chose, looked, arrived, creates, loses, missing, talk }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, aim, open: opens, started, holds, chose, looked, arrived, creates, loses, missing, talk }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [picked, pick] = useState<string>();
@@ -127,7 +129,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   const first = down ? undefined : (had.find(({ id }) => id === picked) ?? had[0]);
   /** An older one, that a link leads to: its own reading gives its line. */
   const older = page && listed && picked && first?.id !== picked ? picked : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`);
+  const { read, lost, sure } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`, holds);
   const rows = older && read ? [...had, read.order] : had;
   /** One that is open and that the list does not have: the list is late. */
   const missed = older && read?.order.closedAt === null;
@@ -396,7 +398,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
             arrived={arrived}
             talk={talk}
             acts={
-              acts && row.closedAt === null && !(older && lost) ? (
+              acts && row.closedAt === null && (!older || sure) ? (
                 <Acts scope={scope} order={row} listed={listing ?? row} offline={offline} acted={orders.act} chosen={() => choose(row.id)}>
                   {reply}
                   {halted}
@@ -422,6 +424,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
         now={now}
         offline={offline}
         acted={orders.act}
+        started={(id, name) => started(id, name, true)}
         going={improving.map(({ one }) => one.id)}
         agent={work}
         opens={(id) => ([...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined)}

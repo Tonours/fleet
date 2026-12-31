@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
+import { isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
 import { useAct } from './FactoryLine';
 import { WaitingLine } from './waiting-line';
 
@@ -14,6 +14,8 @@ interface Props {
   now: string;
   offline: boolean;
   acted: () => void;
+  /** An improvement became this order. */
+  started: (id: string, name: string) => void;
   /** Opens the order that an improvement became, when the list has it. */
   opens: (work: string) => (() => void) | undefined;
   /** The improvements whose agent is still at it. */
@@ -66,8 +68,12 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study: read, now, offline, acted, opens, going, agent }: Props) {
-  const { wait, send, of } = useAct(scope, acted);
+export function Studied({ scope, study: read, now, offline, acted, started, opens, going, agent }: Props) {
+  const { wait, send, of } = useAct(scope, (work, act) => {
+    acted();
+    const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
+    if (one && isOrder(work)) started(work, one.title);
+  });
   const off = offline || !!wait;
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
   const [study, show] = useState(read);

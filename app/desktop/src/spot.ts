@@ -17,7 +17,14 @@ export interface Left {
   folded: readonly HTMLDetailsElement[];
 }
 
-const words = (el: Element) => el.getAttribute('aria-label') ?? el.textContent ?? '';
+/**
+ * What it says, in its row. What opens or unfolds a row goes by what the row is about: its words change with each
+ * reading.
+ */
+function words(el: Element) {
+  const row = el.closest<HTMLElement>('[data-target]')?.dataset.target ?? '';
+  return el.matches('[data-target], [data-target] > summary') ? row : row + (el.getAttribute('aria-label') ?? el.textContent ?? '');
+}
 const shows = (el: Element) => el.getClientRects().length > 0;
 /** It still shows, and can have the focus. */
 export const takes = (el?: HTMLElement | null): el is HTMLElement => !!el?.isConnected && shows(el) && !el.matches(':disabled');

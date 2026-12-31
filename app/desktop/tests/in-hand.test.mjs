@@ -94,10 +94,24 @@ test('a work has a page in every view that tells it, the one that was left there
   assert.equal(spaceOf(one.page), 'factory');
   assert.equal(pageIn(one, 'factory'), one.page);
   assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
-  assert.deepEqual(pageIn(one, 'chief'), { to: 'agent' });
-  assert.deepEqual(pageIn(one, 'reviews'), { to: 'pull', space: 'reviews' });
-  assert.deepEqual(pageIn(one, 'personal'), { to: 'pull', space: 'personal' });
+  assert.deepEqual(pageIn({ ...one, page: { to: 'order' } }, 'chief'), { to: 'agent' });
+  assert.deepEqual(pageIn({ ...one, page: { to: 'order' } }, 'reviews'), { to: 'pull', space: 'reviews' });
+  assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'personal'), { to: 'pull', space: 'personal' });
   assert.deepEqual(pageIn(tab({ thread: 't' }), 'personal'), { to: 'agent' });
+});
+
+test('the step that one reads of an order waits for them while they read its agent or its pull request', () => {
+  const { tabs } = hand({ order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order', step: 'building' } });
+  for (const space of ['chief', 'reviews', 'personal']) {
+    const away = { ...tabs[0], page: pageIn(tabs[0], space) };
+    assert.equal(spaceOf(away.page), space);
+    assert.deepEqual(pageIn(away, 'factory'), { to: 'order', step: 'building' }, space);
+    assert.deepEqual(pageIn(readTabs(writeTabs([away]))[0], 'factory'), { to: 'order', step: 'building' }, `${space}, the next time that the window opens`);
+  }
+  const { tabs: [agent] } = open(tabs, tab({ thread: 't', page: { to: 'agent' } }));
+  assert.deepEqual(pageIn(agent, 'factory'), { to: 'order', step: 'building' });
+  const { tabs: [order] } = open([agent], tab({ order: 'o', page: { to: 'order' } }));
+  assert.deepEqual(order.page, { to: 'order' }, 'the order itself opens where it is');
 });
 
 test('its page is the one of the pull request that its work has now', () => {
@@ -163,12 +177,13 @@ test('a tab says what happens in its work, or that nobody finds it', () => {
 
 test('an order that no reading has had yet starts, or is on its way, and one that was merged is not lost', () => {
   const says = (own, options) => told(tab({ id: 'x', order: 'o', ...own }), day(), options).word;
-  assert.equal(says({}, { launched: 'o' }), 'Démarre');
-  assert.equal(says({}, { launched: 'o', orders: 'reading' }), 'lecture…');
+  assert.equal(says({}, { launched: new Set(['o']) }), 'Démarre');
+  assert.equal(says({}, { launched: new Set(['o', 'p']) }), 'Démarre', 'another one was launched since');
+  assert.equal(says({}, { launched: new Set(['o']), orders: 'reading' }), 'lecture…');
   assert.equal(says({}, { shown: 'x' }), 'lecture…');
-  assert.equal(says({}, { shown: 'y', launched: 'p' }), 'Introuvable');
+  assert.equal(says({}, { shown: 'y', launched: new Set(['p']) }), 'Introuvable');
   const met = { at: 2 };
-  assert.equal(says(met, { launched: 'o', shown: 'x' }), 'Introuvable');
+  assert.equal(says(met, { launched: new Set(['o']), shown: 'x' }), 'Introuvable');
   assert.equal(says({ at: 5 }), 'Fusionné');
   assert.equal(says({ order: undefined, thread: 't' }, { shown: 'x' }), 'Introuvable');
 });
@@ -211,7 +226,7 @@ test('the orders can be late alone: only what they tell has their hour', () => {
 
 test('a pull request that its owner has read is not lost once nobody asks it any more', () => {
   const page = { to: 'pull', space: 'reviews' };
-  const says = (own, followed) => told(tab({ id: 'x', page, ...own }), day(), { followed: new Map(followed) }).word;
+  const says = (own, followed) => told(tab({ id: 'x', page, ...own }), day(), { followed: (pr) => new Map(followed).get(pr) }).word;
   assert.equal(says({ pr: 'p' }, [['p', true]]), 'Relue');
   assert.equal(says({ pr: 'p' }, [['p', false]]), 'Suivie', 'its review runs, or failed');
   assert.equal(says({ pr: 'p' }, [['q', true]]), 'Introuvable');

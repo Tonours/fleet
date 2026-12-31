@@ -9,9 +9,10 @@ type Refs = Pick<Work, 'order' | 'thread' | 'pr'>;
 
 /**
  * The page of a work that its owner opened last: one of today's, until a work has a sheet of its own. The work says of
- * which order, agent or pull request it is: an order can take another pull request.
+ * which order, agent or pull request it is: an order can take another pull request. The step that they read of its order
+ * waits for them on any other page.
  */
-export type Page = { to: 'order'; step?: StepPhase } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' };
+export type Page = ({ to: 'order' } | { to: 'agent' } | { to: 'pull'; space: 'personal' | 'reviews' }) & { step?: StepPhase };
 
 /** A work in hand. Its place along the top is the one where it was opened, whatever happens in it. */
 export interface Tab extends Refs {
@@ -35,9 +36,10 @@ export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'factory' :
 /** The page of a work in a view: the one that its owner left there, else the one that tells it there. */
 export function pageIn({ page, order, pr }: Tab, space: Space): Page {
   if (spaceOf(page) === space) return page;
-  if (space === 'factory' && order) return { to: 'order' };
-  if ((space === 'personal' || space === 'reviews') && pr) return { to: 'pull', space };
-  return { to: 'agent' };
+  const left = page.step && { step: page.step };
+  if (space === 'factory' && order) return { to: 'order', ...left };
+  if ((space === 'personal' || space === 'reviews') && pr) return { to: 'pull', space, ...left };
+  return { to: 'agent', ...left };
 }
 
 /** Its pull request, as this view names it. */
@@ -75,7 +77,8 @@ function single(tabs: Tabs, read?: string): Tabs {
 export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab, 'id'>): { tabs: Tabs; id: string } {
   const had = same(tabs, { order, thread, pr });
   if (had) {
-    const now = { ...had, order: order ?? had.order, thread: thread ?? had.thread, pr: pr ?? had.pr, name, at: at ?? had.at, page };
+    const shows = page.to === 'order' ? page : { ...page, ...(had.page.step && { step: had.page.step }) };
+    const now = { ...had, order: order ?? had.order, thread: thread ?? had.thread, pr: pr ?? had.pr, name, at: at ?? had.at, page: shows };
     return { tabs: single(tabs.map((tab) => (tab === had ? now : tab)), had.id), id: had.id };
   }
   let id = order ? `order:${order}` : thread ? `thread:${thread}` : `pr:${pr}`;
@@ -105,12 +108,11 @@ const text = (value: unknown) => (typeof value === 'string' && value ? value : u
 /** A page that its work does not have is none. */
 function pageOf(value: unknown, { order, thread, pr }: Refs): Page | undefined {
   const { to, step, space } = Object(value) as Record<string, unknown>;
-  if (to === 'agent' && thread) return { to };
-  if (to === 'order' && order) {
-    const phase = line.find(({ phase }) => phase === step)?.phase;
-    return { to, ...(phase && { step: phase }) };
-  }
-  if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space };
+  const phase = line.find(({ phase }) => phase === step)?.phase;
+  const left = phase && { step: phase };
+  if (to === 'agent' && thread) return { to, ...left };
+  if (to === 'order' && order) return { to, ...left };
+  if (to === 'pull' && pr && (space === 'personal' || space === 'reviews')) return { to, space, ...left };
 }
 const isStep = (at: unknown): at is number => Number.isInteger(at) && (at as number) >= 0 && (at as number) <= line.length;
 
@@ -185,10 +187,10 @@ export function told(
     late?: Late;
     /** The same for what the orders say, which are read apart. */
     stale?: Late;
-    /** The pull requests of « Reviews », whether or not somebody asks for one still, and whether its review came to its end. */
-    followed?: ReadonlyMap<string, boolean>;
-    /** The order that its owner has just launched, and the one that its page could not read. */
-    launched?: string;
+    /** Whether the review of a pull request came to its end, when « Reviews » has it: somebody can ask for it still or not. */
+    followed?: (pr: string) => boolean | undefined;
+    /** The orders that its owner launched since the window opened, and the one that its page could not read. */
+    launched?: ReadonlySet<string>;
     unknown?: string;
     /** The tab that shows: its page reads its order by itself. */
     shown?: string;
@@ -198,8 +200,8 @@ export function told(
   const work = unread === 'reading' ? undefined : same(worksIn(day), tab);
   if (!work) {
     const met = !tab.order || tab.at !== undefined || tab.order === unknown;
-    const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.get(tab.pr!) : undefined;
-    const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : tab.order === launched ? 'starts' : tab.id === shown ? 'reading' : 'lost');
+    const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.(tab.pr!) : undefined;
+    const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : launched?.has(tab.order!) ? 'starts' : tab.id === shown ? 'reading' : 'lost');
     return { ...lacks[why], at: tab.at, waits: false };
   }
   const { word, says, mark, at = tab.at } = work;

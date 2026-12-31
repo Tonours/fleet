@@ -57,6 +57,8 @@ export interface Attempt {
   delivery: string | null;
   verifying: boolean;
 }
+/** A review that came to its end. One that runs or that failed did not. */
+export const isReviewed = ({ approved, verdict }: Pick<Attempt, 'approved' | 'verdict'>) => approved || (!!verdict && verdict !== 'failed');
 export interface HistoryPage {
   version: 1;
   epoch: string;

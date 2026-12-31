@@ -313,6 +313,10 @@ pub struct OrderTools {
     pub fleet: [PathBuf; 2],
 }
 
+fn unpushed(there: &str, here: &str) -> String {
+    format!("GitHub has {there} and this folder {here}: push, then run it again")
+}
+
 pub struct Orders {
     storage: Rc<Storage>,
     threads: Rc<Threads>,
@@ -1118,15 +1122,18 @@ impl Orders {
             }
             let looked = self.look(&order, &asked.floors).await;
             // After the read, which left time for an edit.
-            let here = self.pushed(&thread.dir).await;
+            let mut here = self.pushed(&thread.dir).await;
             let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
             let looked = match looked {
-                // Last, with nothing to wait for before it is on record: the PR can have
+                // Last, with only git to wait for before it is on record: the PR can have
                 // moved since the first of several calls, or while its words were kept.
                 Ok((Some(pull), rest))
                     if (rest || kept.is_some()) && pull.state == "OPEN" && is_here(&pull) =>
                 {
-                    match self.stands(&order, &pull).await {
+                    let stands = self.stands(&order, &pull).await;
+                    // GitHub took its time: the folder can have moved too.
+                    here = self.pushed(&thread.dir).await;
+                    match stands {
                         Ok(true) => Ok(Some(pull)),
                         Ok(false) => continue,
                         Err(unread) => Err(unread),
@@ -1146,6 +1153,11 @@ impl Orders {
                     if let Some(why) = moved(&here) {
                         return Err(refused(why));
                     }
+                    // No other answer makes these words be of the commit it is at.
+                    if let Some(head) = unread.head.as_ref().filter(|head| **head != here) {
+                        let waited = kept.and_then(|_| moved(head));
+                        return Err(refused(waited.unwrap_or_else(|| unpushed(head, &here))));
+                    }
                     let said = (&json!(fields), here.as_str());
                     if self.keep(&order, &facts, said, (&unread, limit), kept)? {
                         on_record(&order.id);
@@ -1162,10 +1174,7 @@ impl Orders {
                 (_, Err(why)) => Err(why),
                 _ if changed.is_some() => Err(changed.unwrap_or_default()),
                 (Some(pull), Ok(here)) if pull.state == "OPEN" => match &pull.opened {
-                    _ if pull.head != here => Err(format!(
-                        "GitHub has {} and this folder {here}: push, then run it again",
-                        pull.head
-                    )),
+                    _ if pull.head != here => Err(unpushed(&pull.head, &here)),
                     Some(path) if !body["noThreat"].is_null() => Err(format!(
                         "it changes {path}, which gets a Threat review: leave `--no-threat` out"
                     )),

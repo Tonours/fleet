@@ -2,8 +2,10 @@
 //! opens the PR for its owner's merge, and tells them when an order waits.
 
 use super::judge::BASE;
-use super::look::Pull;
+use super::limits::Api;
+use super::look::{Pull, Unread};
 use super::{Orders, drive};
+use crate::daemon::gh;
 use crate::daemon::socket::CallResult;
 use crate::daemon::threads::env_with_gh;
 use crate::harness::run::{ReadCommandOptions, read_command};
@@ -105,15 +107,28 @@ impl Orders {
         if self.storage.paused()? || (self.stopping)() {
             return Ok(true);
         }
-        let Some(gh) = self.gh.as_deref() else {
+        let Some(binary) = self.gh.as_deref() else {
             return Ok(false);
         };
+        // Another order can have met a limit since this one was read. `gh pr ready` goes
+        // through GraphQL. A later sweep does it.
+        let api = if ready { Api::Graph } else { Api::Rest };
+        if self.limits.held(api).is_some() {
+            return Ok(true);
+        }
         let options = ReadCommandOptions {
             env: Some(env_with_gh()),
             ..ReadCommandOptions::default()
         };
-        let ran = read_command(gh, &args, TIMEOUT_MS, Some(&options)).await;
+        let ran = read_command(binary, &args, TIMEOUT_MS, Some(&options)).await;
         let done = ran.is_ok();
+        if let Err(why) = &ran {
+            let unread = Unread {
+                wait: gh::limit(why, ""),
+                ..why.clone().into()
+            };
+            self.met(api, &unread);
+        }
         let last = self.finished.borrow_mut().insert(
             step,
             Asked {

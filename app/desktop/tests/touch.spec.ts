@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { afterWorkspaceResize, confirm, deaf, draftChoices, find, here, ink, invitation, journal, lines, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { afterWorkspaceResize, confirm, deaf, draftChoices, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 import { syntheticProfileOption } from './scenario';
 
@@ -195,13 +195,15 @@ test('nothing stands under the bars of Android', { tag: '@flow' }, async ({ page
   await between(page.locator('[data-part=composer] .composer-box'));
   await rests(await menu(page));
   await page.keyboard.press('Escape');
-  await tool(page, 'Diagnostic');
-  await rests(page.getByRole('dialog'));
+  await tool(page, 'Oublier cet ordinateur');
+  await rests(page.getByRole('alertdialog'));
   await page.keyboard.press('Escape');
   // This one has no foot.
   await page.keyboard.press('?');
   await rests(page.getByRole('dialog', { name: 'Raccourcis' }));
   await page.keyboard.press('Escape');
+  await between((await machine(page, 'atelier')).getByRole('heading', { level: 1 }));
+  await visit(page, 'Fleet');
   await every(page);
   await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
   await between(beside(page).getByRole('button', { name: 'Détails' }));

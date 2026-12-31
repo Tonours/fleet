@@ -208,7 +208,7 @@ for (const from of ['inside Fleet', 'from another space'])
     await settled(page, calls);
   });
 
-for (const [what, group, words] of [['An agent', 'Agents', 'iris'], ['A check', 'À vérifier', 'oscar']])
+for (const [what, group, words] of [['An agent', 'Agents', 'iris'], ['A check', 'À vérifier', 'oscar'], ['A machine', 'Menu', 'ce poste']])
 for (const from of ['inside Fleet', 'from another space'])
   test(`${what} chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
     const rig = await unsettled(page, (board) => {
@@ -223,9 +223,10 @@ for (const from of ['inside Fleet', 'from another space'])
     await find(page, words);
     await palette(page).getByRole('group', { name: group }).getByRole('option').first().click();
     if (what === 'An agent') await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
-    else await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
-    await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : 'Fleet');
-    await expect(page.getByRole('main', { name: 'Fleet · Fleet' })).toBeVisible();
+    else if (what === 'A check') await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
+    else await expect(page.getByRole('region', { name: 'Ce poste', exact: true })).toBeVisible();
+    await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : what === 'A machine' ? 'Ce poste' : 'Fleet');
+    if (what !== 'A machine') await expect(page.getByRole('main', { name: 'Fleet · Fleet' })).toBeVisible();
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
     const reads = calls.filter((q) => q.conversation).length;
     await rig.refresh();
@@ -418,11 +419,13 @@ test('Enter pressed before a dialog chosen in the search is drawn sends nothing'
   const message = page.getByPlaceholder('Écrire au Chief…');
   await message.fill('Un début');
   const sent = rig.chat.turns.length;
-  await find(page, 'diagnostic');
+  await find(page, 'raccourcis');
+  await page.keyboard.press('ArrowUp');
+  await expect(palette(page).locator('[aria-selected=true]')).toHaveText('Raccourcis');
   await page.evaluate(() => void (window.requestAnimationFrame = () => 0));
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: 'Raccourcis' })).toBeVisible();
   await page.waitForTimeout(300);
   await expect(message).toHaveValue('Un début');
   expect(rig.chat.turns).toHaveLength(sent);

@@ -1,15 +1,15 @@
 import { Fragment } from 'react';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
-import { keyOf, spaces, type Space } from './desktop';
+import { keyOf, spaces, type InBar } from './desktop';
 import { setSingleKeys, useSingleKeys } from './singleKeys';
 
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<Space, string> = { day: 'A', chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
+const letters: Record<InBar, string> = { day: 'A', chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
 
-const groupsOf = (all: Space[]): Group[] => [
+const groupsOf = (all: InBar[]): Group[] => [
   [
     'Travaux ouverts',
     [
@@ -83,7 +83,7 @@ const groupsOf = (all: Space[]): Group[] => [
   ],
 ];
 
-export function Help({ all, close }: { all: Space[]; close: () => void }) {
+export function Help({ all, close }: { all: InBar[]; close: () => void }) {
   const letters = useSingleKeys();
   return (
     <Dialog

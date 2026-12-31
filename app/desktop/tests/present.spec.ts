@@ -507,7 +507,7 @@ test('A board that outlives its day writes its dates whole, on every line that g
   // The night goes by, and the link does not come back.
   await page.clock.setSystemTime(now + 22 * 3_600_000);
   await read('depuis hier, 10:00', 'du 15 déc., 10:00', 'CI en échec le 15 déc., 08:10');
-  await expect((await menu(page)).getByRole('menuitem', { name: /^Actualiser/ })).toContainText('relevé d’hier, 10:00');
+  await expect((await menu(page)).getByRole('menuitem', { name: /^Lire à nouveau/ })).toContainText('relevé d’hier, 10:00');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await page.getByRole('main').focus();

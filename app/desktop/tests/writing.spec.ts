@@ -645,7 +645,7 @@ for (const [name, one] of Object.entries(places))
 async function connected(page: Page, { state }: Rig, on: boolean) {
   state.offline = !on;
   await poll(page);
-  const lost = page.getByRole('button', { name: /^Source Fleet : .*hors connexion/, includeHidden: true });
+  const lost = page.getByRole('button', { name: /^Machine : .*hors connexion/, includeHidden: true });
   await expect(lost).toHaveCount(on ? 0 : 1);
 }
 

@@ -495,25 +495,25 @@ test('an empty read-only screen says what happens and recovers from offline', { 
   await expect(stopped(page)).toContainText('Hors connexion depuis');
   await choose(page, 'macbook-work');
   await expect(title).toHaveText('Hors connexion');
-  await expect(page.getByText('Source · macbook-work')).toBeVisible();
+  await expect(page.getByText('Machine · macbook-work')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
 
   state.offline = false;
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
-  /** Another source opens on its day. */
-  await expect(here(page)).toHaveText(/^Aujourd’hui/);
+  /** Another machine opens on its page. */
+  await expect(here(page)).toHaveText('macbook-work');
   await page.keyboard.press('f');
   await expect(title).toHaveText('Rien ne t’attend.');
   expect(options.refuse).toBe(false);
 });
 
-test('the first connection names its source', { tag: '@flow' }, async ({ page }) => {
+test('the first connection names its machine', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page);
   rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
-  await expect(page.getByText(/choisis une autre source/)).toBeVisible();
+  await expect(page.getByText(/choisis une autre machine/)).toBeVisible();
 });
 
 test('G12 · the header leaves most of a small window to the column', { tag: '@flow' }, async ({ page }) => {

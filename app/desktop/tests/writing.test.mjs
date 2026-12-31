@@ -344,4 +344,5 @@ test('a text that is too long says by how many characters, as the daemon counts 
 test('what the daemon takes on one line keeps its words', () => {
   assert.equal(inOne(' La liste montre  l’export\n\n  et son total\tà droite \n'), 'La liste montre  l’export et son total à droite');
   assert.equal(inOne('Un retour dans une note\u2028reste\u00a0: une ligne'), 'Un retour dans une note reste\u00a0: une ligne');
+  assert.equal(inOne('Un titre de diapositive\vsur deux lignes\x07'), 'Un titre de diapositive sur deux lignes', 'no control is left');
 });

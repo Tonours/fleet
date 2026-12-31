@@ -225,8 +225,9 @@ export const excess = (text: string, most: { characters: number } | { bytes: num
     ? Array.from(text.slice(encoder.encodeInto(text, new Uint8Array(Math.max(0, most.bytes))).read)).length
     : Math.max(0, Array.from(text).length - most.characters);
 
-/** What the daemon takes on one line, from a field where the owner can start several. */
-export const inOne = (text: string) => text.trim().replace(/\s+/g, (blank) => (/[\n\r\t\u2028\u2029]/.test(blank) ? ' ' : blank));
+/** What the daemon takes on one line, from a field where the owner can start several. It takes no character of control. */
+export const inOne = (text: string) =>
+  text.replace(/[\s\p{Cc}]+/gu, (blank) => (/[\p{Cc}\u2028\u2029]/u.test(blank) ? ' ' : blank)).trim();
 
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;

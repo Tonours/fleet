@@ -1064,9 +1064,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     } else if (d.dialogue) setRevealComposer(true);
   }
   /** A link and the menu keep the functions of an earlier drawing. */
-  const acts = useRef({ inspectAgent, openList, openOrder, toDay, toMachine });
+  const acts = useRef({ inspectAgent, openList, openOrder, openWork, toDay, toMachine });
   useLayoutEffect(() => {
-    acts.current = { inspectAgent, openList, openOrder, toDay, toMachine };
+    acts.current = { inspectAgent, openList, openOrder, openWork, toDay, toMachine };
   });
   /** An alert of the phone leads to the day of an app that is already open (`MainActivity.kt`). */
   useEffect(() => {
@@ -1676,6 +1676,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const order = d.lines && (reading || factory.page?.projects.length) ? () => openOrder({ create: true }) : undefined;
   const create = order ?? (d.dialogue ? toField : undefined);
   const n = works.waits.length + (works.outage ? 1 : 0);
+  /** What goes on from a work that is over: the first one that waits for its owner, but for itself. */
+  const upNext = works.waits.find((work) => inHand.on && !same([inHand.on], work));
   const toMe = (n: number) => (n ? { word: `${n} pour toi`, mine: true } : {});
   const counted = reading
     ? { word: 'lecture…', mine: false }
@@ -1960,6 +1962,18 @@ export const Workspace = memo(function Workspace(props: Props) {
               if (!left) acts.current.openOrder({ id, starts: true }, name);
             }}
             chose={chose}
+            onward={{
+              next: upNext && {
+                key: upNext.key,
+                name: upNext.name,
+                open: () => {
+                  /** Open it from the day so that Back cannot return to the tab that just closed. */
+                  flushSync(() => closeTab(inHand.on!.id));
+                  acts.current.openWork(upNext);
+                },
+              },
+              drop: () => closeTab(inHand.on!.id),
+            }}
             arrived={(page) => {
               if (!move.current && !elsewhere()) toOrder(page);
             }}

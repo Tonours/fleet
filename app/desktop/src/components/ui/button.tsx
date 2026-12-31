@@ -78,12 +78,12 @@ export interface Wait {
   doubt?: string;
   /** Whether its receipt is being read. */
   reading?: boolean;
-  /** Reads the receipt. It never sends again. */
-  check: () => void;
+  /** Reads the receipt. It never sends again. What sent nothing has none, and says its seconds alone. */
+  check?: () => void;
 }
 
 /** Whether something has gone on for `ms`. It is right from the first look at a page that one comes back to. */
-function usePast(since: number | undefined, ms: number) {
+export function usePast(since: number | undefined, ms: number) {
   const [past, set] = useState<number>();
   useEffect(() => {
     if (since === undefined) return;
@@ -124,8 +124,9 @@ export function Button({
   ...props
 }: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false; during?: string; atOnce?: boolean; wait?: Wait }) {
   const [going, follow] = useFollowed();
-  const long = usePast(wait?.since, 15_000);
-  const checks = !!wait && (long || wait.doubt !== undefined);
+  const check = wait?.check;
+  const long = usePast(check && wait.since, 15_000);
+  const checks = !!check && (long || wait.doubt !== undefined);
   const falls = useFalls(checks);
   const word = checks ? wait.reading && 'Lecture du reçu…' : waiting || (going && during);
   const said = useLate(!!word);
@@ -154,14 +155,14 @@ export function Button({
         'aria-disabled': true,
         'aria-label': late && !row ? undefined : props['aria-label'],
       })}
-      {...(checks && { 'aria-label': undefined, 'aria-haspopup': undefined })}
+      {...(checks && { 'aria-label': undefined, 'aria-haspopup': undefined, 'aria-disabled': !!word || undefined })}
       // What opens a menu does it before the click, or with an arrow.
       {...((!!word || checks) && { disabled: undefined, onMouseDown: undefined, onKeyDown: undefined })}
       onClick={(e) => {
         const fell = falls(e);
         if (word || checks || fell) e.preventDefault();
         if (word || fell) return;
-        if (checks) wait.check();
+        if (checks) check();
         else follow(onClick?.(e));
       }}
     >

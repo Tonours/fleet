@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { dateLabel } from './board';
@@ -10,6 +10,7 @@ import { draftAt, Unkept } from './draft';
 import { moving } from './motion';
 import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReason, type Verdict } from './proposals';
 import { useSingleKeys } from './singleKeys';
+import { WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
 /** A text as it is, its lines and blanks kept. */
@@ -38,12 +39,17 @@ export function ProposalDetail({
   proposal,
   at,
   busy,
+  wait,
+  problem,
   decide,
 }: {
   scope: Scope;
   proposal: Proposal;
   at: number;
   busy: boolean;
+  /** What the verdict waits for, and why it was not taken. */
+  wait?: Wait;
+  problem?: string;
   decide: (verdict: Verdict) => unknown;
 }) {
   const draft = refusing(scope, proposal.id);
@@ -181,7 +187,7 @@ export function ProposalDetail({
           {unsaved && <Unkept />}
         </div>
       )}
-      <div data-part="sends" className="flex flex-wrap items-center gap-3 phone:*:w-full">
+      <div data-part="sends" className="flex flex-wrap items-center gap-3 py-2 phone:*:w-full">
         {!choice ? (
           <Button variant="outline" disabled>Choisis une réponse</Button>
         ) : (
@@ -192,6 +198,8 @@ export function ProposalDetail({
             variant={refusingNow ? 'destructive' : 'default'}
             disabled={busy || blocked}
             during="Envoi…"
+            wait={wait}
+            problem={problem}
             confirm={() => refusingNow
               ? reason && decide({ act: 'reject', reason, ...(note.trim() && { note: note.trim() }) })
               : decide({ act: 'approve' })}
@@ -205,6 +213,7 @@ export function ProposalDetail({
           </AlertDialog>
         )}
         {!choice && keys && <span className="text-sm text-muted-foreground phone:hidden">Touche 1 ou 2, puis Entrée.</span>}
+        <WaitingLine wait={wait} problem={problem} />
       </div>
     </section>
   );

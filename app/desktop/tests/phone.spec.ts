@@ -104,6 +104,7 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Approuver');
       },
       async kept() {
+        await confirm(page, 'Annuler');
         await expect(approve).toBeInViewport();
         await expect(approve).not.toHaveAttribute('aria-disabled', 'true');
       },
@@ -125,10 +126,9 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Refuser');
       },
       async kept() {
+        await confirm(page, 'Annuler');
         await expect(list.getByRole('combobox', { name: 'Raison' })).toHaveValue('unneeded');
         await expect(list.getByRole('textbox')).toHaveValue('Déjà fait');
-        await refuse();
-        await confirm(page, 'Annuler');
       },
       done: () => expect(list.getByText('Proposition refusée.')).toBeVisible(),
     };
@@ -211,7 +211,6 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Abandonner');
       },
       async kept() {
-        await end();
         await expect(question.getByLabel('Pourquoi')).toHaveValue('Plus utile');
         await confirm(page, 'Annuler');
       },
@@ -251,7 +250,10 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await send.click();
         await confirm(page, 'Envoyer la demande');
       },
-      kept: () => expect(panel.getByText('Peux-tu vérifier les droits ?')).toBeVisible(),
+      async kept() {
+        await confirm(page, 'Annuler');
+        await expect(panel.getByText('Peux-tu vérifier les droits ?')).toBeVisible();
+      },
       done: () => expect(panel.getByText('Retirer le suivi')).toBeVisible(),
     };
   },
@@ -328,7 +330,7 @@ test.describe('a phone', () => {
         await pocket(page);
         const { rig, asks, row, act, high = 44, asked } = await prepare(page);
         await act.scrollIntoViewIfNeeded();
-        await page.clock.runFor(1000);
+        await page.clock.pauseAt(now + 60_000);
         const call = rig.holdRequest(asks);
         await act.tap();
         await expect.poll(call.waiting).toBe(true);
@@ -459,7 +461,8 @@ test.describe('a phone', () => {
         await send();
         await expect.poll(held.waiting).toBe(true);
         held.release(failure);
-        await expect(page.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
+        /** A question says it over its page. */
+        await expect(page.getByText(text, { exact: true }).last()).toBeInViewport({ ratio: 1 });
         await kept();
         expect(held.calls()).toBe(1);
       }

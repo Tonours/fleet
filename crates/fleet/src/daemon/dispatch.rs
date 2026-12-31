@@ -8,6 +8,7 @@ use super::call_guard::named_loop;
 use super::machine::{Machine, READ, SETTLE, SETTLE_MAX, START, START_FIELDS};
 use super::machine_link::{LinkError, SSH, call};
 use super::placement::{Ask, Place, Reading, place};
+use super::slack::quiet::in_quiet;
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, dispatch_id, github_origin};
 use crate::config::schema::{Balancer, Machine as Declared, ProjectCatalog};
@@ -62,6 +63,8 @@ pub struct DispatcherDeps {
     pub log: Rc<dyn Fn(&str)>,
     pub ssh: Option<PathBuf>,
     pub pace: Pace,
+    /// The minute of the day in the timezone of the settings.
+    pub minute: Rc<dyn Fn() -> u16>,
 }
 
 pub struct Dispatcher {
@@ -170,12 +173,14 @@ impl Dispatcher {
         // Before the readings: a start that lands during them counts in one at least.
         let mut leaving = deps.storage.open_dispatches()?;
         leaving.retain(|dispatch| dispatch.state == DispatchState::Sent);
+        let minute = (deps.minute)();
         let (hub, workers) = tokio::join!(
             timeout(deps.pace.read, deps.here.reading(HUB, &wanted.project)),
             join_all(
                 deps.settings
                     .machines
                     .iter()
+                    .filter(|machine| machine.hours.is_none_or(|hours| in_quiet(hours, minute)))
                     .map(|machine| self.reading(machine, &wanted.project))
                     .collect()
             ),

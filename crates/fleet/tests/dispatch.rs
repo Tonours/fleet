@@ -224,6 +224,7 @@ fn with_room(threads: u64) -> Balancer {
             ssh: "mini-alias".into(),
             threads: Some(threads),
             code: Some(true),
+            hours: None,
         }],
     }
 }
@@ -246,6 +247,7 @@ fn hub_with(
         log: Rc::new(move |line: &str| log.borrow_mut().push(line.to_string())),
         ssh: Some(mini.ssh.clone()),
         pace,
+        minute: Rc::new(|| 1079),
     })
 }
 
@@ -324,6 +326,27 @@ fn starts_a_thread_on_the_machine_that_has_room_and_answers_as_for_a_start_here(
         );
         assert_eq!(world.threads(), (0, 1));
         assert_eq!(world.failed(), [""; 0]);
+    });
+}
+
+// it: asks nothing of a machine outside its hours and starts the thread here
+#[test]
+fn asks_nothing_of_a_machine_outside_its_hours_and_starts_the_thread_here() {
+    run(async {
+        for (hours, threads) in [
+            ((120, 1080), (0, 1)),
+            ((120, 1079), (1, 0)),
+            ((1080, 120), (1, 0)),
+            ((1079, 120), (0, 1)),
+        ] {
+            let world = World::new();
+            let mut settings = full();
+            settings.machines[0].hours = Some(hours);
+            start(&world.balancer(settings), &[]).await.unwrap();
+            assert_eq!(world.threads(), threads, "{hours:?}");
+            let asked = world.mini.asked.borrow().len();
+            assert_eq!(asked == 0, threads == (1, 0), "{hours:?}");
+        }
     });
 }
 

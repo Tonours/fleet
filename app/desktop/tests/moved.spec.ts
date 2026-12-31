@@ -466,10 +466,12 @@ test('AC-6 · a direct message that Fleet refuses, or whose receipt is found lat
     expect(rig.chat.direct).toHaveLength(seq);
     if (seq === 1) held.release('timeout');
     await find();
+    await expect(line).toBeEmpty();
     await expect(direct(page)).toHaveValue('');
     held.release('timeout');
   }
   await page.clock.runFor(6000);
+  await expect(line).toBeEmpty();
   expect(marks(rig)).toEqual([]);
 
   rig.chat.state.failAck = false;

@@ -4,8 +4,8 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, precision, result, seedMessages, today, visit } from './rig';
-import { act, agent, look, other, read, ready } from './sheet';
+import { caretAt, deaf, find, ink, lines, open, poll, precision, result, scrolls, seedMessages, today, visit } from './rig';
+import { act, agent, checking, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -1228,9 +1228,15 @@ for (const name of ['a message to Fleet', 'a message to an agent'])
     await cdp.send('Performance.enable');
     const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount')!.value;
     await field.fill('Un mot');
-    const before = await layouts();
-    await field.pressSequentially('a'.repeat(20));
-    expect((await layouts()) - before).toBeLessThan(40);
+    const type = async () => {
+      const before = await layouts();
+      await field.pressSequentially('a'.repeat(20));
+      expect((await layouts()) - before).toBeLessThan(40);
+    };
+    await type();
+    await field.fill('Une ligne\n'.repeat(40));
+    await expand(page.locator('.composer-box')).click();
+    await type();
     /** A text written in the document too wakes each rule that looks at what the page holds. */
     expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
   });
@@ -1264,6 +1270,193 @@ const shape = (box: Locator) =>
       key: off([...row.querySelectorAll('.lucide-corner-down-left')].at(-1)!),
     };
   });
+
+/** The text and both scrolls in the same frame. */
+const writing = (field: Locator) => field.evaluate((el: HTMLTextAreaElement) => {
+  const box = el.closest('.composer-box')!;
+  const page = box.closest('.scroller')!;
+  const head = page.querySelector('.order-who');
+  const { top, bottom } = box.getBoundingClientRect();
+  return {
+    text: el.value, caret: el.selectionStart, end: el.selectionEnd, focused: el === document.activeElement,
+    talk: page.scrollTop, scroll: el.scrollTop, bottom, gap: Math.round(top - (head ?? page).getBoundingClientRect()[head ? 'bottom' : 'top']),
+  };
+});
+
+const expand = (box: Locator) => box.getByRole('button', { name: 'Agrandir le champ' });
+const reduce = (box: Locator) => box.getByRole('button', { name: 'Réduire le champ' });
+
+for (const name of [...Object.keys(found), 'a message beside an order'])
+  test(`a large message keeps the caret and the reading place in ${name}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const order = name === 'a message beside an order';
+    if (order) await read(page, checking());
+    else await start(page, places[name]);
+    const box = (order ? agent(page) : await places[name].reach(page)).locator('.composer-box');
+    const field = box.getByRole('textbox');
+    await field.fill('😀'.repeat(150));
+    await expect(expand(box)).toBeHidden();
+    await field.press('a');
+    await expect(expand(box)).toBeVisible();
+    await field.fill('Un\nDeux');
+    await expect(expand(box)).toBeHidden();
+    await field.fill('Un\nDeux\nTrois');
+    await expect(expand(box)).toBeVisible();
+    const text = 'Une ligne\n'.repeat(65) + 'La fin';
+    await field.fill(text);
+    await field.press('ArrowUp');
+    await expect.poll(() => lines(field)).toBe(8);
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    for (const at of [590, 90]) {
+      await caretAt(field, at);
+      await scrolls(field, (at / 10 - 4) * 24);
+      await expect.poll(() => writing(field)).toMatchObject({ caret: at, scroll: (at / 10 - 4) * 24, focused: true });
+      const before = await writing(field);
+      const high = await field.evaluate((el) => el.clientHeight);
+      await expand(box).click();
+      await expect.poll(() => lines(field)).toBeGreaterThan(16);
+      const height = await field.evaluate((el) => el.clientHeight);
+      await expect.poll(() => writing(field)).toEqual({ ...before, gap: 12, scroll: Math.max(0, before.scroll + high - height) });
+      await field.press('Escape');
+      await expect.poll(() => writing(field)).toEqual(before);
+    }
+  });
+
+test('a large message covers the pinned question, keeps the reply and gives Escape to the list first', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (board) => { board.desktop.chiefFresh = true; }, true, true, {
+    prepare(chat) {
+      seedMessages(chat, 14);
+      chat.turns.at(-1)!.reply = 'Quarante mots. '.repeat(20) + 'Garder le tri ?';
+    },
+  });
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  const question = page.locator('[data-part=opening] [data-part=ask-decision]').first();
+  await expect(question).toBeVisible();
+  await field.fill('La ligne\n'.repeat(40));
+  await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
+  const { talk } = await writing(field);
+  await expand(box).click();
+  await expect(question).toBeHidden();
+  await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);
+  await expect.poll(() => writing(field)).toMatchObject({ talk });
+  await field.fill('');
+  await expect(reduce(box)).toBeVisible();
+  await field.press('/');
+  const list = box.getByRole('listbox');
+  await expect(list).toBeInViewport({ ratio: 1 });
+  await field.press('Escape');
+  await expect(list).toBeHidden();
+  await expect(reduce(box)).toBeVisible();
+  await field.press('Escape');
+  await expect(question).toBeVisible();
+  await expect(field).toBeFocused();
+  await field.fill('La ligne\n'.repeat(40));
+  await expand(box).click();
+  await field.press('Enter');
+  await expect(field).toHaveValue('');
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message makes room for an open completion list even when the words need no more height', { tag: '@flow' }, async ({ page }) => {
+  await open(page, ({ desktop }) => { desktop.skills = true; }, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois ');
+  await field.pressSequentially('/p');
+  const list = box.getByRole('listbox');
+  await expect(list).toBeVisible();
+  await expand(box).click();
+  await expect(reduce(box)).toBeVisible();
+  await expect.poll(() => list.evaluate((el) => {
+    const field = el.parentElement!.querySelector('textarea')!;
+    const { paddingTop, lineHeight } = getComputedStyle(field);
+    return el.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + parseFloat(paddingTop) + 2 * parseFloat(lineHeight);
+  })).toBe(true);
+});
+
+test('a large message emptied by hand keeps the field until its file leaves', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  const remove = box.getByRole('button', { name: 'Retirer notes.txt' });
+  await expect(remove).toBeVisible();
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await expect(reduce(box)).toBeVisible();
+  await field.press('Enter');
+  await expect(remove).toBeHidden();
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message gives the caret back when its last button leaves', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await reduce(box).press('Escape');
+  await expect(reduce(box)).toBeHidden();
+  await expect(field).toBeFocused();
+});
+
+test('a large message closes when a command takes its place', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 2) });
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await field.pressSequentially('/clear');
+  await expect(box.getByRole('listbox')).toBeVisible();
+  await field.press('Enter');
+  await expect(field).toHaveValue('');
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message yields to the day when a key reaches it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, undefined, true, true);
+  await today(page).click();
+  const box = await found['a message to Fleet'](page);
+  await box.getByRole('textbox').fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  const control = page.locator('#day-pane button:visible').first();
+  await control.focus();
+  await expect(control).toBeFocused();
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message rises from the foot and gets out of the way of a control behind it', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 25) });
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  const previous = page.getByRole('button', { name: 'Messages précédents' });
+  await expect(previous).toBeAttached();
+  await field.fill('Une ligne\n'.repeat(40));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expand(box).evaluate((el: HTMLButtonElement) => {
+    el.click();
+    for (const move of document.getAnimations()) if (!(move instanceof CSSAnimation)) move.pause();
+  });
+  const foot = page.locator('[data-part=composer]');
+  await expect(page.locator('[data-part=opening] [data-part=ask-decision]').first()).toBeVisible();
+  await expect(box.locator('[data-part=rising-edge]')).toBeVisible();
+  await expect.poll(() => foot.evaluate((el) =>
+    el.getAnimations().some(({ effect }) => {
+      const frames = (effect as KeyframeEffect).getKeyframes();
+      return frames[0].clipPath === 'inset(0px)' && String(frames.at(-1)?.clipPath).includes('-');
+    }),
+  )).toBe(true);
+  await page.evaluate(() => document.getAnimations().forEach((move) => { if (move.effect!.getComputedTiming().endTime !== Infinity) move.finish(); }));
+  await expect.poll(() => foot.evaluate((el) => getComputedStyle(el.closest('.scroller')!).overflowY)).toBe('hidden');
+  await previous.focus();
+  await expect(reduce(box)).toBeHidden();
+  await expect(previous).toBeFocused();
+});
 
 for (const [name, find] of Object.entries(found)) {
   test(`the box of ${name} has one shape, empty, opened and written in, and grows upwards by whole lines`, { tag: '@flow' }, async ({ page }) => {

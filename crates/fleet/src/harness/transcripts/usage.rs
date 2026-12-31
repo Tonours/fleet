@@ -4,6 +4,7 @@
 //! Counts follow `SessionTokens`: `input` is every input token, cache reads
 //! and writes included, `cached` the cache reads, `output` the output.
 
+use super::resume::{Mark, Stamp, stamp};
 use super::{
     CHUNK_BYTES, Homes, MTIME_SLACK_MS, TranscriptKind, claude_folder, codex_day_dirs, cwd_forms,
     is_jsonl, join, mtime_ms, object, parse, pi_folder, read_first_line, str_of,
@@ -15,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read as _, Seek as _};
-use std::os::unix::fs::{FileExt, MetadataExt};
 use std::sync::{LazyLock, Mutex};
 
 /// The default cap on the bytes read of one transcript.
@@ -743,8 +743,7 @@ fn parse_usage_line(kind: TranscriptKind, line: &str) -> Option<UsageLine<'_>> {
 
 #[derive(Clone, Default)]
 struct Summary {
-    offset: u64,
-    tail: Vec<u8>,
+    mark: Mark,
     before: [u64; 3],
     entries: Vec<UsageEntry>,
     /// Calls by key: a streamed Claude call repeats on several lines, and a
@@ -754,18 +753,6 @@ struct Summary {
 }
 
 type UsageKey = (TranscriptKind, Vec<String>, String);
-type Stamp = (u64, u64, i64, i64, i64, i64, u64);
-fn stamp(m: &fs::Metadata) -> Stamp {
-    (
-        m.dev(),
-        m.ino(),
-        m.mtime(),
-        m.mtime_nsec(),
-        m.ctime(),
-        m.ctime_nsec(),
-        m.len(),
-    )
-}
 struct Saved {
     version: Stamp,
     summary: Summary,
@@ -789,13 +776,14 @@ fn file_summary(
         if version.6 == size {
             let saved = lock().remove(&key);
             if let Some(saved) = saved
-                && (saved.version == version || saved.appended(&file, version))
+                && (saved.version == version
+                    || saved.summary.mark.continues(&file, saved.version, version))
             {
                 part = saved.summary;
             }
         }
         part.read(kind, known, path, &mut file, size)?;
-        if part.offset == size && size == version.6 && stamp(&file.metadata()?) == version {
+        if part.mark.offset == size && size == version.6 && stamp(&file.metadata()?) == version {
             let bytes = part.lines.len() * 8
                 + part.entries.len() * 32
                 + part.keyed.keys().map(|k| k.len() + 96).sum::<usize>();
@@ -822,22 +810,6 @@ fn file_summary(
     (part, result)
 }
 
-impl Saved {
-    // Rollouts are append-only. Check the last complete record's suffix
-    // before resuming so a truncate and regrow also invalidates the offset.
-    fn appended(&self, file: &File, now: Stamp) -> bool {
-        let old = self.version;
-        if old.0 != now.0 || old.1 != now.1 || old.6 >= now.6 || (old.2, old.3) > (now.2, now.3) {
-            return false;
-        }
-        let tail = &self.summary.tail;
-        let mut buf = vec![0; tail.len()];
-        file.read_exact_at(&mut buf, old.6 - tail.len() as u64)
-            .is_ok()
-            && buf == *tail
-    }
-}
-
 impl Summary {
     fn read(
         &mut self,
@@ -847,11 +819,11 @@ impl Summary {
         file: &mut File,
         size: u64,
     ) -> std::io::Result<()> {
-        if self.offset == size {
+        if self.mark.offset == size {
             return Ok(());
         }
-        file.seek(std::io::SeekFrom::Start(self.offset))?;
-        let mut reader = BufReader::with_capacity(64 * 1024, file.take(size - self.offset));
+        file.seek(std::io::SeekFrom::Start(self.mark.offset))?;
+        let mut reader = BufReader::with_capacity(64 * 1024, file.take(size - self.mark.offset));
         let mut buffer = Vec::new();
         loop {
             buffer.clear();
@@ -861,10 +833,7 @@ impl Summary {
             // An unterminated record still counts for this request, but
             // may change when the writer finishes it. Never publish that cut.
             if buffer.ends_with(b"\n") {
-                self.offset += buffer.len() as u64;
-                self.tail.clear();
-                self.tail
-                    .extend_from_slice(&buffer[buffer.len().saturating_sub(256)..]);
+                self.mark.advance(&buffer);
             }
             let line = String::from_utf8_lossy(&buffer);
             let Some(entry) = parse_usage_line(kind, &line) else {

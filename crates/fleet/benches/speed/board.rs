@@ -197,11 +197,9 @@ fn assert_whole(snapshot: &Value, method: &str) {
     }
 }
 
-pub fn measure(bench: &Bench) {
-    let _server = bench.serve_terminals();
-    GitHub::new(&bench.bin()).save();
-    let repos = repos();
-    let setup = Setup::with_fleet(write_fleet(config(bench, Path::new(&repos.clone))));
+/// A stopped Fleet with a database of the owner's size, and a connection to it.
+pub fn seeded(bench: &Bench, repo: &Path) -> (Setup, rusqlite::Connection) {
+    let setup = Setup::with_fleet(write_fleet(config(bench, repo)));
     std::fs::create_dir_all(setup.data_dir()).expect("make the data directory");
     let file = setup.data_dir().join("fleet.sqlite");
     let storage = Storage::open(file.to_string_lossy().into_owned()).expect("create the database");
@@ -213,6 +211,14 @@ pub fn measure(bench: &Bench) {
         .expect("wait for writers");
     raw.execute_batch(include_str!("seed.sql"))
         .expect("fill the database");
+    (setup, raw)
+}
+
+pub fn measure(bench: &Bench) {
+    let _server = bench.serve_terminals();
+    GitHub::new(&bench.bin()).save();
+    let repos = repos();
+    let (setup, raw) = seeded(bench, Path::new(&repos.clone));
     run(async {
         let daemon = start_daemon(options(bench, &setup))
             .await

@@ -39,6 +39,7 @@ async function screen() {
     return {
       name: read(node, 'text') || read(node, 'content-desc'),
       id: read(node, 'resource-id'),
+      view: read(node, 'class'),
       password: read(node, 'password') === 'true',
       at: [(left + right) >> 1, (top + bottom) >> 1],
     };
@@ -57,10 +58,17 @@ export async function finger(which) {
   adb('emu', 'finger', 'remove');
 }
 
+/** What Android has in front, if it is there yet. */
+const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {
   if (which === 1) shell(`locksettings set-pin ${PIN}`);
-  const open = () => shell('am start --activity-clear-task -a android.settings.FINGERPRINT_ENROLL');
+  let opened;
+  const open = () => {
+    opened = Date.now();
+    shell('am start --activity-clear-task -a android.settings.FINGERPRINT_ENROLL');
+  };
   open();
   await until(
     'an enrolled finger',
@@ -74,10 +82,10 @@ export async function enroll(which) {
       const button = nodes.find(({ name }) => /^(more|i agree|agree|next|start|continue|got it|ok)$/i.test(name));
       if (nodes.some(({ password }) => password)) shell(`input text ${PIN} && input keyevent ENTER`);
       else if (button) press(button.at);
-      // On a slow phone, the settings of Android 16 can lose their first page and stay empty.
-      else if (!nodes.some(({ name }) => name)) open();
-      else await finger(which);
-      return /ResumedActivity.*FingerprintEnrollFinish/.test(shell('dumpsys activity activities'));
+      else if (nodes.some(({ name }) => name) && front()?.startsWith('com.android.settings/')) await finger(which);
+      // A slow phone takes ten seconds to show them, and those of Android 16 can then stay empty, or close themselves.
+      else if (Date.now() - opened > 15_000) open();
+      return front()?.includes('FingerprintEnrollFinish');
     },
     150_000,
   );
@@ -151,10 +159,29 @@ export class Page {
     }, 40_000);
   }
 
-  /** A click, as a screen reader makes it. */
-  async click(role, name) {
+  /** What a function of the page gives for it. */
+  async ask(role, name, about) {
     const { object } = await this.send('DOM.resolveNode', { backendNodeId: (await this.find(role, name)).backendDOMNodeId });
-    await this.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: 'function () { this.click(); }' });
+    const asked = { objectId: object.objectId, functionDeclaration: String(about), returnByValue: true };
+    return (await this.send('Runtime.callFunctionOn', asked)).result.value;
+  }
+
+  /** A click, as a screen reader makes it. */
+  click(role, name) {
+    return this.ask(role, name, function () {
+      this.click();
+    });
+  }
+
+  /** A finger on the middle of it: a click opens no keyboard. The page can start under the bar of Android. */
+  async touch(role, name) {
+    const { at } = await see('the page', ({ view }) => view === 'android.webkit.WebView');
+    const from = await this.ask(role, name, function () {
+      this.scrollIntoView({ block: 'center' });
+      const { left, top, width, height } = this.getBoundingClientRect();
+      return [left + (width - innerWidth) / 2, top + (height - innerHeight) / 2].map((away) => Math.round(away * devicePixelRatio));
+    });
+    press(at.map((middle, side) => middle + from[side]));
   }
 
   /** A command of the app, called as its page does. What it refuses comes back as a word. */

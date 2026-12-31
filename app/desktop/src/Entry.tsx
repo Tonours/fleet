@@ -4,7 +4,7 @@ import { Button } from '#components/ui/button';
 import App from './App';
 import { listenToBack } from './back';
 import { forgetInHand } from './kept';
-import { Pairing } from './Pairing';
+import { Pairing, PhonePage } from './Pairing';
 import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
 
 /** Asks once what Fleet runs on. A computer gets the app, and so does a phone once it is paired with one. */
@@ -39,15 +39,16 @@ export function Entry() {
 
   if (failed)
     return (
-      <main className="column scroller min-h-0 flex-1 py-6">
-        <section className="max-w-(--measure)">
-          <h1 className="mt-0">Fleet n’a pas démarré</h1>
-          <p>L’application n’a pas pu lire ses réglages sur cet appareil. Si un nouvel essai n’y change rien, ferme-la puis rouvre-la.</p>
-          <Button variant="default" className="mt-4" waiting={asking && 'Nouvel essai…'} onClick={() => void start()}>
+      <PhonePage
+        title="Fleet n’a pas démarré"
+        acts={
+          <Button variant="default" waiting={asking && 'Nouvel essai…'} onClick={() => void start()}>
             Réessayer
           </Button>
-        </section>
-      </main>
+        }
+      >
+        <p className="text-foreground">L’application n’a pas pu lire ses réglages sur cet appareil. Si un nouvel essai n’y change rien, ferme-la puis rouvre-la.</p>
+      </PhonePage>
     );
   if (status === undefined) return null;
   if (status?.paired === false) return <Pairing paired={(name) => enter({ paired: true, name })} ask={() => void start()} />;

@@ -24,7 +24,7 @@ pub fn dispatch() {
         Some("hc") => crate::hc::main(&args[1..]),
         Some("gh") => gh(&bin_dir(called), &args[1..]),
         Some("git") => git(&args[1..]),
-        Some("claude") => agent(&bin_dir(called), &args[1..]),
+        Some(kind @ ("claude" | "codex")) => agent(&bin_dir(called), kind, &args[1..]),
         _ => return,
     };
     std::process::exit(code);
@@ -36,13 +36,23 @@ fn bin_dir(called: &Path) -> PathBuf {
 
 pub fn install(bin: &Path) {
     let me = std::env::current_exe().expect("own path");
-    for name in ["hc", "gh", "git", "claude"] {
+    for name in ["hc", "gh", "git", "claude", "codex"] {
         symlink(&me, bin.join(name)).expect("link a double");
     }
 }
 
 const HEARD: &str = "heard";
-const AT_REST: &str = "\r\n\x1b]7501;state=idle:app=claude\x1b\\\r\n────\r\n❯\r\n────\r\n";
+/// What an agent records at the end of the turn `Work for <ms> ms.` asked for.
+pub const RESTS: &str = "At rest after";
+
+/// The state an agent reports, then its empty input box.
+fn at_rest(kind: &str) -> String {
+    let input = match kind {
+        "codex" => "\r\n›\r\n\r\n",
+        _ => "────\r\n❯\r\n────\r\n",
+    };
+    format!("\r\n\x1b]7501;state=idle:app={kind}\x1b\\\r\n{input}")
+}
 
 /// A message an agent has read, and the folder and commit it was in by then.
 #[derive(Debug, Deserialize, Serialize)]
@@ -416,7 +426,7 @@ fn git(args: &[String]) -> i32 {
 /// records each message it has read to the end. It shows an empty input box
 /// when it rests. The first one to find the file [`HANG`] takes it and never
 /// comes up.
-fn agent(bin: &Path, args: &[String]) -> i32 {
+fn agent(bin: &Path, kind: &str, args: &[String]) -> i32 {
     if fs::remove_file(bin.join(HANG)).is_ok() {
         std::thread::sleep(Duration::from_secs(600));
     }
@@ -438,7 +448,7 @@ fn agent(bin: &Path, args: &[String]) -> i32 {
         hear(&args.join(" "));
     }
     say("agent ready");
-    say(AT_REST);
+    say(&at_rest(kind));
     let mut typed = [0; 4096];
     let mut message = Vec::new();
     while let Ok(read @ 1..) = std::io::stdin().read(&mut typed) {
@@ -446,9 +456,18 @@ fn agent(bin: &Path, args: &[String]) -> i32 {
         message.extend_from_slice(&typed[..read]);
         while let Some(end) = message.iter().position(|byte| *byte == b'\r') {
             let read: Vec<u8> = message.drain(..=end).collect();
-            hear(&String::from_utf8_lossy(&read[..end]));
-            say("\r\n\x1b]7501;state=working:app=claude\x1b\\");
-            say(AT_REST);
+            let read = String::from_utf8_lossy(&read[..end]).into_owned();
+            hear(&read);
+            say(&format!("\r\n\x1b]7501;state=working:app={kind}\x1b\\"));
+            let work = read.split_once("Work for ").and_then(|(_, rest)| {
+                let (ms, _) = rest.split_once(" ms.")?;
+                ms.parse().ok()
+            });
+            if let Some(ms) = work {
+                std::thread::sleep(Duration::from_millis(ms));
+                hear(&format!("{RESTS} {ms} ms."));
+            }
+            say(&at_rest(kind));
         }
     }
     0

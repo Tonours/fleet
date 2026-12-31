@@ -2089,6 +2089,16 @@ impl Panes {
         })
     }
 
+    /// Whether the agent of `id` stopped working within `timeout_ms`.
+    pub async fn rest(&self, id: &str, timeout_ms: u64) -> CallResult<bool> {
+        let pane = self.open(id)?;
+        Ok(self
+            .deps
+            .herdr
+            .agent_rest(&pane.pane_id, timeout_ms)
+            .await?)
+    }
+
     /// Only a read showing the pane shell in front ends the dialog; a failed read keeps it.
     async fn shell_in_front(&self, pane: &Pane) -> bool {
         self.deps

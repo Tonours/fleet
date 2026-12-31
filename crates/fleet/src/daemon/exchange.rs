@@ -561,6 +561,10 @@ pub trait ExchangePanes {
         ansi: bool,
     ) -> LocalFuture<'static, CallResult<String>>;
     fn state(&self, id: String) -> LocalFuture<'static, CallResult<PaneStatus>>;
+    /// See [`crate::runtime::PaneRuntime::agent_rest`].
+    fn rest(&self, _id: String, _timeout_ms: u64) -> LocalFuture<'static, CallResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
     fn end(&self, id: String) -> LocalFuture<'static, CallResult<&'static str>>;
 
     fn has_survivors(&self, _id: &str) -> bool {
@@ -623,6 +627,11 @@ impl ExchangePanes for Rc<Panes> {
     fn state(&self, id: String) -> LocalFuture<'static, CallResult<PaneStatus>> {
         let panes = Rc::clone(self);
         Box::pin(async move { Panes::state(&panes, &id).await })
+    }
+
+    fn rest(&self, id: String, timeout_ms: u64) -> LocalFuture<'static, CallResult<bool>> {
+        let panes = Rc::clone(self);
+        Box::pin(async move { Panes::rest(&panes, &id, timeout_ms).await })
     }
 
     fn end(&self, id: String) -> LocalFuture<'static, CallResult<&'static str>> {

@@ -676,6 +676,40 @@ async fn fake_runtime_reads_shell_panes_and_keeps_their_output() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn says_when_an_agent_stops_working_on_hc() {
+    let Some(rig) = Rig::hc() else {
+        return;
+    };
+    let (created, _) = rig.started(&[]).await;
+    let work = async |text: &str| {
+        let options = PromptOptions {
+            timeout_ms: PROMPT_TIMEOUT_MS,
+            wait: false,
+        };
+        rig.runtime.agent_prompt(AGENT, text, options).await?;
+        rig.settles(Some(AgentStatus::Working)).await;
+        Ok::<_, RuntimeError>(Instant::now())
+    };
+    let started = work("work 1500").await.expect("prompt");
+    let rested = rig
+        .runtime
+        .agent_rest(&created.pane_id, PROMPT_TIMEOUT_MS)
+        .await;
+    assert!(rested.expect("rest"));
+    assert_eq!(rig.status().await, Some(AgentStatus::Idle));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    work("work 60000").await.expect("prompt");
+    assert!(
+        !rig.runtime
+            .agent_rest(&created.pane_id, 300)
+            .await
+            .expect("too long")
+    );
+    assert_eq!(rig.status().await, Some(AgentStatus::Working));
+    assert!(rig.runtime.agent_rest("nobody", 300).await.is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn observes_a_real_running_and_ended_agent_from_the_full_list_on_hc() {
     let Some(rig) = Rig::hc() else {
         return;

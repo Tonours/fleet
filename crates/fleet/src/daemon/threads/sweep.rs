@@ -429,6 +429,7 @@ impl Threads {
         }
         if paused {
             self.idle.borrow_mut().clear();
+            self.resting.borrow_mut().clear();
             return Ok(());
         }
         for thread in self.storage.starting_threads()? {
@@ -497,7 +498,12 @@ impl Threads {
             self.held(&thread, self.type_answer(&question, &thread))
                 .await?;
         }
-        for ask in self.storage.thread_asks(&iso_string(now_ms()))? {
+        let asks = self.storage.thread_asks(&iso_string(now_ms()))?;
+        self.resting.borrow_mut().retain(|id, resting| {
+            let to = format!("{THREAD_ASK}{id}");
+            !resting.wanted.is_closed() && asks.iter().any(|ask| ask.to == to)
+        });
+        for ask in asks {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
@@ -869,6 +875,40 @@ impl Threads {
                 Ok(asks.into_iter().find(|ask| ask.to == to))
             };
             this.type_waiting(&id, next).await;
+        });
+        self.track(&done);
+    }
+
+    /// Types what waits for this thread as soon as the agent of `session`
+    /// rests. The pane runtime says when: nothing looks at the pane meanwhile.
+    /// If it cannot say, the next pass types it or asks again.
+    pub(super) fn type_at_rest(self: &Rc<Self>, id: &str, session: &str) {
+        let waits = |resting: &Resting| resting.session == session;
+        if self.halted() || self.resting.borrow().get(id).is_some_and(waits) {
+            return;
+        }
+        let (wanted, mut unwanted) = tokio::sync::oneshot::channel();
+        let resting = Resting {
+            session: session.to_string(),
+            wanted,
+        };
+        self.resting.borrow_mut().insert(id.to_string(), resting);
+        let began = Instant::now();
+        let rest = self.panes.rest(session.to_string(), REST_WAIT_MS);
+        let this = Rc::clone(self);
+        let id = id.to_string();
+        let done = spawn_tracked(async move {
+            let rested = tokio::select! {
+                biased;
+                _ = &mut unwanted => return,
+                rested = rest => rested,
+            };
+            if began.elapsed() >= Duration::from_millis(REST_AGAIN_MS) {
+                this.resting.borrow_mut().remove(&id);
+            }
+            if matches!(rested, Ok(true)) {
+                this.steered(&id);
+            }
         });
         self.track(&done);
     }

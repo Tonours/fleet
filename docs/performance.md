@@ -16,6 +16,7 @@ Ten timings the owner waits for and two steady costs, how to replay them, and th
 | P11 | Desktop interface in Chromium, the engine of the Android phone, beside 0 messages, 20 of 4 KB and 20 uneven ones: first opening, one key, the way back to Fleet, a change of width, and, beside messages, what the main thread does for a new one and a tick of its answer. `SPEED_PHONE=1` gives it the window of the phone, `SPEED_CPU=4` slows the processor 4 times, `SPEED_DELAY=500` holds each answer of the daemon, `SPEED_ROUNDS` says how many times each build opens | `cd app/desktop && npm run build && npx playwright test --workers=1 --grep P11` |
 | P13 | First read of the PRs of 30 threads after the daemon starts again, and until a PR approved meanwhile is stored | `cargo bench --bench speed -- p13` |
 | P14 | Read of 30 threads without a PR, made every minute, and until a PR opened meanwhile is stored | `cargo bench --bench speed -- p14` |
+| P16 | `thread-steer` to a thread whose agent works, with turns that end at moments spread over the 10 s between two passes, from the end of the turn until the agent has read it | `cargo bench --bench speed -- p16` |
 
 P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
 
@@ -64,7 +65,7 @@ P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 
 - P7 holds both reads in one run, and takes them in turn.
 - P1 to P4, P8, P13 and P14: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
 - P6 and P11: `SPEED_BUILDS="base=<dist>,head=<dist>" npx playwright test --workers=1 --grep @speed` alternates two builds trial by trial.
-- P9: as P1 to P4, with one binary per version, run in turn.
+- P9 and P16: as P1 to P4, with one binary per version, run in turn.
 
 ## What the doubles stand for
 
@@ -76,6 +77,7 @@ P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 
 | `git fetch` | Takes 2,600 ms, then runs the real fetch. The base branch moves before every start. |
 | the shell | Takes 200 ms to start and reads no file of the machine. |
 | `claude` | Reports itself ready after 1,500 ms and records each message it reads. |
+| `codex` | The same, in P16. `Work for <ms> ms.` keeps it working for that long. |
 | `hc` | A message takes 200 ms, and waits until the terminal has printed nothing for 1 s, for 5 s at most. |
 
 The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a quiet terminal, 1,001 ms against 1,017 ms for one that just printed.
@@ -83,6 +85,7 @@ The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a qui
 ## What the timings leave out
 
 - P1 covers the sweep of the threads' PRs, about 85% of the GitHub commands on the owner's Mac when online. The PR list and the reviews are not in it. The clock is simulated and advances by `PR_SWEEP_MS`, the timer of the daemon. The bench calls the sweep itself, so the timer loop is not exercised.
+- P16 counts 1 s that the `hc` double adds: it holds each message until the terminal was quiet for that long. `hc` 0.1.23 does so only in the first 10 s of a terminal. Later it types about 200 ms after the agent rests, or 500 ms if the agent redraws its screen meanwhile.
 - P13 and P14 have no frozen value: they came after the freeze. `SPEED_P13` sets, for both, another number of threads, latency, number of repositories or failure (`benches/speed/first_sweep.rs`). The temporary folder is often in memory, where a write costs less than on a disk.
 - P4 reads follow each other by 20 ms, so most reuse the terminals the daemon observed less than a second ago. The two "alone" rows leave 1.1 s between reads, like a lone app that polls, and pay for a new observation.
 - P6 runs the built interface with a Tauri bridge that answers from a fixture. The native window and the socket are not in it. The opening stops its clock when the list can be clicked, up to a frame before it is painted, for both builds alike.

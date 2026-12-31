@@ -196,6 +196,20 @@ fn answer(shared: &Shared, method: &str, params: &Value) -> Result<Value, &'stat
             hold(&found);
             type_in(&found, params["text"].as_str().unwrap_or(""))?;
         }
+        "terminal.wait" => {
+            let started = Instant::now();
+            let limit = Duration::from_secs_f64(params["timeout"].as_f64().unwrap_or(180.));
+            loop {
+                let terminal = found.lock().expect("terminal");
+                let status = terminal.status.as_ref().map(|(state, _)| state.clone());
+                let ended = !terminal.live || status.as_deref().is_some_and(|at| at != "working");
+                drop(terminal);
+                if ended || started.elapsed() >= limit {
+                    return Ok(json!({"ended": ended, "status": status}));
+                }
+                pause(1);
+            }
+        }
         "terminal.keys" => type_in(&found, "")?,
         "terminal.kill" => {
             let mut terminal = found.lock().expect("terminal");

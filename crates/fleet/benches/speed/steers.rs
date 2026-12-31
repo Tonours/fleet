@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 const THREADS: usize = 3;
 /// The time between two passes of the daemon over its threads.
-const PASS_MS: f64 = 10_000.;
+pub const PASS_MS: f64 = 10_000.;
 /// Steps that spread the trials evenly over a pass, in no regular order.
-const GOLDEN: f64 = 0.618_033_988_75;
+pub const GOLDEN: f64 = 0.618_033_988_75;
 const LIMIT: Duration = Duration::from_secs(60);
 
 /// Threads that slept when Fleet stopped, so its first pass starts their agents.
@@ -58,7 +58,7 @@ pub fn seed(setup: &Setup, places: &[PathBuf]) {
     }
 }
 
-fn thread(index: usize) -> String {
+pub fn thread(index: usize) -> String {
     format!("tw{index:03}")
 }
 

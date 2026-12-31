@@ -306,6 +306,9 @@ impl Threads {
                 && ask.from == "owner"
                 && state == PaneStatus::Agent(AgentStatus::Working);
             if !restful(state) && !steer {
+                if state == PaneStatus::Agent(AgentStatus::Working) {
+                    self.type_at_rest(id, &session.id);
+                }
                 return Ok(None);
             }
             let busy = if reads_input(&session.harness) {

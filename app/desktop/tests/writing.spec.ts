@@ -647,7 +647,7 @@ test('the works stay under the finger while less than half of an answer shows ov
   await day.evaluate((el, by) => (el.scrollTop += by), -10 - (await over()));
   await expect.poll(async () => Math.abs((await over()) + 10)).toBeLessThan(2);
   const works = page.locator('[data-part=works]');
-  await works.dispatchEvent('touchstart');
+  await works.dispatchEvent('touchstart', { changedTouches: [{ identifier: 0, clientX: 0, clientY: 0 }] });
   await stays(works, (is) => late(page, rig, is));
 });
 
@@ -948,11 +948,12 @@ for (const [how, what] of [
     await question.getByRole('button', { name: 'Suspendre' }).click();
     await expect(usine(page).getByRole('alert')).toBeVisible();
     Object.assign(chat.factory, { refusal: undefined, failure: undefined });
-    await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
+    if ('failure' in what) await usine(page).getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    await usine(page).getByRole('button', { name: 'Suspendre…' }).press('Enter');
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await usine(page).getByRole('button', { name: 'Reprendre' }).click();
-    await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
+    await usine(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
+    await usine(page).getByRole('button', { name: 'Suspendre…' }).press('Enter');
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });
 

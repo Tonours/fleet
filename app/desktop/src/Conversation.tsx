@@ -45,7 +45,7 @@ import { StatusLabel } from '#components/status-label';
 import { Stopped } from '#components/stopped';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button, useFollowed, useLate } from '#components/ui/button';
+import { Button, useFollowed, useLate, type Wait } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
@@ -107,6 +107,7 @@ import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { fades, Lines } from './fades';
 import { doubtful, Followup } from './Followup';
+import { Leaving, until } from './waiting-line';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
@@ -501,7 +502,7 @@ const Exchange = memo(function Exchange({ turn, at, leaves }: {
   turn: Pick<Turn, 'message' | 'sent' | 'state' | 'finished' | 'live' | 'steps' | 'reply'>;
   at: string;
   /** What is said of one whose receipt is still to come. */
-  leaves?: string;
+  leaves?: ReactNode;
 }) {
   const { state, finished, live } = turn;
   const steps = state === 'pending' ? live?.steps : turn.steps;
@@ -1052,6 +1053,7 @@ export function Conversation({
 
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<StoredPendingMessage & { files: string[]; sent: number }>();
+  const [wait, tell] = useState<Wait>();
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
   const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
   const ahead = next.use() ?? '';
@@ -1806,7 +1808,13 @@ export function Conversation({
     sequence.current++;
     setBusy(true);
     try {
-      const { turn } = await exchange(scope, 'message', message);
+      const { turn } = await until(exchange(scope, 'message', message), {
+        told: tell,
+        receipt: async () => {
+          const { turn } = await exchange(scope, 'operation', { epoch, operation: op });
+          return turn ? { turn } : undefined;
+        },
+      });
       if (!verifyTurnReceipt(pendingRecord, turn, page.id, epoch).ok) throw 'mismatch';
       if (!alive.current) return;
       if (localStorage.getItem(key + ':pending') === pendingJson) localStore.removeItem(key + ':pending');
@@ -2155,7 +2163,7 @@ export function Conversation({
           ...lived(true),
           leaving && !before.length && !page?.turns.some(({ operation }) => operation === leaving.operation) && (
             <article key={leaving.operation} data-part="message" className="appear">
-              <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves={uncertain ? 'À vérifier' : 'Envoi…'} />
+              <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves={uncertain ? 'À vérifier' : <Leaving wait={wait} />} />
             </article>
           ),
           failed,

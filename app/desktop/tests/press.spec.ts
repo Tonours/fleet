@@ -281,10 +281,13 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   // It keeps the line until its mark comes.
   await space(page, /^Usine/).click();
   holdRequest('order');
-  const again = view(page).getByRole('button', { name: 'Relancer' });
-  await expect(again).toBeVisible();
+  const ends = view(page).getByRole('button', { name: 'Abandonner…' });
+  await expect(ends).toBeVisible();
+  await ends.click();
+  const ask = page.getByRole('alertdialog');
+  await ask.getByLabel('Pourquoi').fill('Plus utile');
   await page.clock.pauseAt(now + 60_000);
-  await again.click();
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(view(page).locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
   await page.clock.runFor(300);
   await expect(view(page).locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');

@@ -1,14 +1,15 @@
-import { Fragment, useRef } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
 import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
-import { Problem, useAct } from './FactoryLine';
+import { useAct } from './FactoryLine';
 import { Comparison, Experiment, Observations } from './FactoryMeasures';
 import { Decide, Follow } from './FactoryDecision';
 import { awaitsReview, mayLinkWork, stageOf } from './learning';
+import { WaitingLine } from './waiting-line';
 
 interface Props {
   scope: Scope;
@@ -77,8 +78,12 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study, learning, now, offline, acted, opens, going, agent }: Props) {
-  const { busy, problem, send } = useAct(scope, acted);
+export function Studied({ scope, study: read, learning, now, offline, acted, opens, going, agent }: Props) {
+  const { wait, send, of } = useAct(scope, acted);
+  const off = offline || !!wait;
+  /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
+  const [study, show] = useState(read);
+  if (!wait && study !== read) show(read);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
@@ -94,9 +99,10 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
     first.querySelector('summary')?.focus({ preventScroll: true });
     first.scrollIntoView({ block: 'center' });
   };
+  const falls = useFalls(`${running} ${waiting.map(({ id }) => id)}`);
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
-    <article aria-label="Analyse des traces" className="grid content-start gap-6">
+    <article aria-label="Analyse des traces" className="grid content-start gap-6" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
@@ -113,13 +119,13 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={offline || busy || scope.board.paused} during="Lancement…" onClick={() => send({ act: 'study' })}>
+            <Button variant="outline" disabled={off || scope.board.paused} during="Lancement…" wait={of('study').wait} onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
         )}
+        <WaitingLine {...of('study')} />
       </div>
-      <Problem>{problem}</Problem>
       {offline && learning && <StatusLabel tone="muted">Hors ligne. Les décisions sont indisponibles.</StatusLabel>}
       {study.diagnostics && <Observations sample={study.diagnostics} />}
       {due > 0 && (
@@ -151,15 +157,16 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
                       <Reason one={one} study={study} />
                       <Experiment one={one} now={now} />
                       {one.learning ? (
-                        learning && <Decide scope={scope} one={one} progress={one.learning} offline={offline} acted={acted} />
+                        learning && <Decide scope={scope} one={one} progress={one.learning} offline={off} acted={acted} />
                       ) : (
                         <div className="mt-1 flex flex-wrap gap-2">
-                          <Button variant="default" disabled={offline || busy || scope.board.paused} during="Lancement…" onClick={() => send({ act: 'improve', id: one.id })}>
+                          <Button variant="default" disabled={off || scope.board.paused} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
                             Lancer sur {one.target}
                           </Button>
-                          <Button variant="ghost" disabled={offline || busy} during="Classement…" onClick={() => send({ act: 'dismiss', id: one.id })}>
+                          <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
                             Écarter
                           </Button>
+                          <WaitingLine {...of(one.id)} />
                         </div>
                       )}
                     </li>
@@ -192,7 +199,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
                   )}
                   {work && !go && !see && <p className="text-sm/5 text-muted-foreground">{progress?.workKind === 'order' ? 'Ordre' : 'Agent'} {work}.</p>}
                   <Comparison one={one} />
-                  {progress && <Follow scope={scope} one={one} progress={progress} offline={offline || !learning} acted={acted} now={now} />}
+                  {progress && <Follow scope={scope} one={one} progress={progress} offline={off || !learning} acted={acted} now={now} />}
                   <Experiment one={one} now={now} />
                   <Reason one={one} study={study} />
                 </Disclosure>

@@ -3,7 +3,7 @@ import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source, tool } from './rig';
-import { heard, pocket, small } from './phone';
+import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
 
@@ -56,15 +56,15 @@ async function proposal(page: Page) {
   return { rig, list, question: page.getByRole('alertdialog') };
 }
 
-const orders = (page: Page) =>
+const orders = (page: Page, hold?: string) =>
   open(page, undefined, true, true, {
     now,
     prepare: ({ factory }) =>
-      void Object.assign(factory, { enabled: true, acts: true, orders: [order('export', 'reviewing', now, { title: 'Exporter' })] }),
+      void Object.assign(factory, { enabled: true, acts: true, expects: true, orders: [order('export', 'reviewing', now, { title: 'Exporter', ...(hold && { who: 'owner', hold, action: hold }) })] }),
   });
 
-async function factory(page: Page) {
-  const rig = await orders(page);
+async function factory(page: Page, hold?: string) {
+  const rig = await orders(page, hold);
   await tab(page, /^Usine/).tap();
   return { rig, view: page.getByRole('region', { name: 'Usine', exact: true }) };
 }
@@ -253,8 +253,185 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
   },
 };
 
+/** The acts that last, with the request that carries each and the part of the page where it is. */
+interface Lasting {
+  rig: Rig;
+  asks: string;
+  row: Locator;
+  act: Locator;
+  /** It says why it did not leave with the question, which is read again. */
+  asked?: boolean;
+}
+const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
+  async 'the launch of an order'(page) {
+    const { rig, view } = await factory(page);
+    await view.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await view.getByLabel('Demande').fill('Réparer la redirection');
+    const row = view.locator('[data-part=sends]');
+    return { rig, asks: 'order', row, act: row.getByRole('button') };
+  },
+  async 'the restart of an order'(page) {
+    const { rig, view } = await factory(page, 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`');
+    return { rig, asks: 'order', row: view, act: view.getByRole('button', { name: /^(Relanc|Vérifier l’envoi)/ }) };
+  },
+  async 'the launch of an improvement'(page) {
+    const { rig, view } = await factory(page);
+    const found = (id: string, title: string) => ({
+      ...{ id, target: 'web', title, cause: 'Chaque agent cherche la commande.', request: 'Écris la commande dans le README.' },
+      ...{ proof: 'Le prochain ordre la lance du premier coup.', evidence: [], state: 'open' as const, work: null },
+    });
+    rig.chat.factory.study = { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] };
+    await page.clock.runFor(21_000);
+    await view.getByRole('button', { name: /^Améliorer/ }).tap();
+    const row = view.getByRole('listitem').filter({ hasText: 'Raccourcir' });
+    return { rig, asks: 'order', row, act: row.getByRole('button', { name: /^(Lanc|Vérifier l’envoi)/ }) };
+  },
+  async 'an order that the Chief wrote'(page) {
+    const rig = await open(page, undefined, true, true, {
+      now,
+      prepare: ({ factory, turns }) => {
+        Object.assign(factory, { enabled: true, acts: true, orders: [] });
+        turns.push({
+          ...{ operation: 'op-1', conversation: 'global', seq: 1, previous: 0, recipient: 'chief-of-staff', message: 'Écris l’ordre.' },
+          ...{ sent: now - 60_000, state: 'answered', finished: now - 50_000 },
+          reply: 'Je te propose ceci.\n\n```ordre\nprojet: web\nnom: menu-clavier\n\nOuvrir le menu au clavier\n```',
+        });
+      },
+    });
+    const row = page.getByRole('region', { name: 'Ordre écrit par le Chief : menu-clavier' });
+    return { rig, asks: 'order', row, act: row.getByRole('button') };
+  },
+  async 'an answer'(page) {
+    const rig = await day(page, morning());
+    await request(page).getByRole('radio', { name: /^Retirer le test/ }).tap();
+    const row = request(page).locator('[data-part=request-acts]');
+    return { rig, asks: 'answer', row, act: row.getByRole('button'), asked: true };
+  },
+};
+
 test.describe('a phone', () => {
   test.use({ ...small, timezoneId: 'Europe/Paris' });
+
+  for (const [what, prepare] of Object.entries(lasting))
+    for (const [held, viewport] of [['upright', small.viewport], ['sideways', { width: 780, height: 360 }]] as const)
+      test(`what an act waits for stands over it, and leaves it whole under the finger: ${what}, ${held}`, { tag: '@flow' }, async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.clock.install({ time: now });
+        await pocket(page);
+        const { rig, asks, row, act, asked } = await prepare(page);
+        await act.scrollIntoViewIfNeeded();
+        await page.clock.runFor(1000);
+        const call = rig.holdRequest(asks);
+        await act.tap();
+        await expect.poll(call.waiting).toBe(true);
+        const before = (await act.boundingBox())!;
+        const line = row.locator('[data-part=waiting-line]');
+        const holds = async (says: string) => {
+          await expect(line).toContainText(says);
+          const [over, under] = [(await line.boundingBox())!, (await act.boundingBox())!];
+          expect(over.y + over.height, says).toBeLessThanOrEqual(under.y);
+          expect(over.x, says).toBe(under.x);
+          expect({ ...under, y: 0 }, says).toEqual({ ...before, y: 0, height: 44 });
+          expect(Math.abs(under.y - before.y), says).toBeLessThan(1);
+          for (const part of [line, act]) await expect(part).toBeInViewport({ ratio: 1 });
+        };
+        await page.clock.runFor(4000);
+        await holds('Tu peux aller ailleurs');
+        await page.clock.runFor(12_000);
+        await holds('Le vérifier ne l’envoie pas une deuxième fois.');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+        if (asked) return;
+        call.release('rejected');
+        await holds('Pas parti : Fleet l’a refusé.');
+        const starts = await line.getByText('Pas parti').evaluate((said) => {
+          const words = document.createRange();
+          words.selectNodeContents(said.lastChild!);
+          return [...words.getClientRects()].map(({ left }) => Math.round(left));
+        });
+        expect(new Set(starts).size, 'its lines start under one another').toBe(1);
+      });
+
+  /** With the room that is left under it, when it is not pinned. */
+  for (const [where, viewport, room] of [
+    ['pinned over its page', { width: 780, height: 360 }],
+    ['at the end of its page', small.viewport, 1e6],
+    ['just over the place where it is pinned', small.viewport, 20],
+  ] as [string, { width: number; height: number }, number?][])
+    test(`the act of a launch stays where it is while it waits: ${where}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.clock.install({ time: now });
+      await pocket(page);
+      const { rig, asks, row, act } = await lasting['the launch of an order'](page);
+      await page.clock.runFor(1000);
+      if (room) {
+        await page.getByLabel('Demande').fill('Réparer la redirection.\n'.repeat(9));
+        await row.evaluate((el, room) => {
+          const page = el.closest('.scroller')!;
+          page.scrollTo(0, 1e6);
+          page.scrollTop -= Math.max(0, page.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom - room);
+        }, room);
+      }
+      const call = rig.holdRequest(asks);
+      await act.tap();
+      await expect.poll(call.waiting).toBe(true);
+      /** Under what is pinned, nothing scrolls. */
+      const stands = async () => [await act.boundingBox(), !room && (await row.evaluate((el) => el.closest('.scroller')!.scrollTop))];
+      const before = await stands();
+      const stays = async (says: string) => {
+        const line = row.locator('[data-part=waiting-line]');
+        await expect(line).toContainText(says);
+        await expect(line).toBeInViewport({ ratio: 1 });
+        expect(await stands(), says).toEqual(before);
+      };
+      await page.clock.runFor(4000);
+      await stays('Tu peux aller ailleurs');
+      await page.clock.runFor(12_000);
+      await stays('Le vérifier ne l’envoie pas une deuxième fois.');
+      call.release('rejected');
+      await stays('Pas parti : Fleet l’a refusé.');
+    });
+
+  test('the act of a launch whose whole page is in sight gives its place to the line once, and stays while it waits', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(large.viewport);
+    await page.clock.install({ time: now });
+    await pocket(page);
+    const { rig, asks, row, act } = await lasting['the launch of an order'](page);
+    await page.clock.runFor(1000);
+    const line = row.locator('[data-part=waiting-line]');
+    const top = async (part: Locator) => (await part.boundingBox())!.y;
+    const first = await top(act);
+    const call = rig.holdRequest(asks);
+    await act.tap();
+    await expect.poll(call.waiting).toBe(true);
+    await page.clock.runFor(4000);
+    await expect(line).toContainText('Tu peux aller ailleurs');
+    expect(await top(line)).toBe(first);
+    const then = await top(act);
+    await page.clock.runFor(12_000);
+    await expect(line).toContainText('Le vérifier ne l’envoie pas une deuxième fois.');
+    expect(await top(act)).toBe(then);
+    call.release('rejected');
+    await expect(line).toContainText('Pas parti : Fleet l’a refusé.');
+    expect(await top(line), 'why it did not leave stands there too').toBe(first);
+  });
+
+  test('the line of an act that stands at the top of its page stays in sight', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 480 });
+    await page.clock.install({ time: now });
+    await pocket(page);
+    const { rig, asks, row, act } = await lasting['the restart of an order'](page);
+    const under = async (part: Locator) => (await part.boundingBox())!.y - (await row.boundingBox())!.y;
+    await page.clock.runFor(1000);
+    await row.evaluate((el, by) => (el.scrollTop += by), (await under(act)) - 4);
+    expect(await under(act)).toBeCloseTo(4, 0);
+    const call = rig.holdRequest(asks);
+    await act.tap();
+    await expect.poll(call.waiting).toBe(true);
+    await page.clock.runFor(4000);
+    const line = row.locator('[data-part=waiting-line]');
+    await expect(line).toContainText('Tu peux aller ailleurs');
+    expect(await under(line)).toBeGreaterThanOrEqual(0);
+  });
 
   for (const [what, prepare] of Object.entries(senders))
     test(`${what} stays with the owner until the phone signs it, then leaves once`, { tag: '@flow' }, async ({ page }) => {

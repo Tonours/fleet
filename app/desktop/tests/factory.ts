@@ -521,7 +521,7 @@ export function factoryPeer(now: number) {
       const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
       if (kept) return { version: 1, order: kept.id, refused: null };
       const starts = { phase: 'admitted' as const, thread: 'starting', who: 'fleet' as const, action: 'starts its agent' };
-      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, ...starts }), ...peer.orders];
+      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, createdAt: now, ...starts }), ...peer.orders];
       return { version: 1, order: q.slug, refused: null };
     }
     if (q.act === 'study') {
@@ -534,19 +534,26 @@ export function factoryPeer(now: number) {
       const work = started ? `fait-${q.id}` : null;
       if (work) peer.orders = [order(work, 'planning', now), ...peer.orders];
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
+      /** What waits for the owner comes first. */
+      improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));
       peer.study = { ...peer.study!, improvements };
       return { version: 1, order: work ?? q.id, refused: null };
     }
+    /** What the daemon writes of it, by which a window finds what it asked. */
+    const moved = (one: FullOrder) => {
+      const at = Math.max(now, (one.movedAt ?? 0) + 1);
+      return { ...one, movedAt: at, facts: [...one.facts, { kind: q.act, by: 'owner', at }] };
+    };
     if (q.act === 'suspend' || q.act === 'resume') {
       const suspended = q.act === 'suspend' ? q.reason : null;
       const put = suspended === null
         ? { who: 'agent' as const, action: 'its agent builds the change', acts: ['suspend'] }
         : { who: 'nobody' as const, action: `suspended, \`fleet order resume ${q.id}\` takes it up again: ${suspended}`, acts: ['resume'], hold: null };
-      peer.orders = peer.orders.map((one) => (one.id === q.id ? { ...one, ...put, suspended } : one));
+      peer.orders = peer.orders.map((one) => (one.id === q.id ? { ...moved(one), ...put, suspended } : one));
       return { version: 1, order: q.id, refused: null };
     }
     peer.orders = peer.orders.map((one) =>
-      one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...one, hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
+      one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, { title: one.title }) : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
     );
     return { version: 1, order: q.id, refused: null };
   }

@@ -1476,7 +1476,7 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await view(page).getByRole('button', { name: 'Relancer' }).click();
   await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();
   await expect(view(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
-  await view(page).getByRole('button', { name: 'Abandonner…' }).click();
+  await view(page).getByRole('button', { name: 'Abandonner…' }).press('Enter');
   const ask = page.getByRole('alertdialog');
   await expect(ask.getByRole('button', { name: 'Abandonner' })).toBeDisabled();
   await ask.getByLabel('Pourquoi').fill('Plus utile');
@@ -1506,7 +1506,7 @@ test('An order is put aside with its reason and taken up again, where the daemon
   await expect(view(page)).toContainText('Suspendu');
   await expect(view(page).getByRole('heading', { level: 1 })).not.toContainText('pour toi');
 
-  await view(page).getByRole('button', { name: 'Reprendre' }).click();
+  await view(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
   await expect(view(page).getByRole('button', { name: 'Suspendre…' })).toBeVisible();
   await expect(view(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
   expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Après la livraison.' }, { act: 'resume', id: 'export' }]);
@@ -1594,13 +1594,16 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await expect(proposed.first().getByText('Écris la commande dans le README.')).toBeVisible();
 
   chat.factory.refusal = 'order study refused: no project holds etabli any more';
+  await page.clock.runFor(300);
   await proposed.last().getByRole('button', { name: 'Lancer sur etabli' }).click();
   await expect(study.getByRole('alert')).toContainText('Fleet n’a plus de projet pour etabli.');
   chat.factory.refusal = undefined;
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
   await expect(proposed).toHaveCount(1);
+  await page.clock.runFor(300);
   await proposed.first().getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(proposed).toHaveCount(0);
+  await page.clock.runFor(300);
   expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
@@ -1886,6 +1889,26 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   await ask.getByLabel('Pourquoi').fill('Mauvaise demande');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect(draft(page).getByRole('button', { name: 'Lancer sur web' })).toBeVisible();
+});
+
+test('An order that the Chief wrote waits in its own card, and is still there when it did not leave', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat, holdRequest } = await answered(page, `Je te propose ceci.\n\n${written}`, []);
+  const sends = draft(page).getByRole('button', { name: 'Lancer sur web' });
+  await expect(sends).toBeVisible();
+  await page.clock.pauseAt(now + 60_000);
+  const held = holdRequest('order');
+  await sends.click();
+  await expect(draft(page).getByRole('button', { name: 'Lancement…' })).toBeVisible();
+  await page.clock.runFor(4000);
+  await expect(draft(page).getByRole('status')).toHaveText(/^4 s ?Fleet écrit ton travail\. Tu peux aller ailleurs/);
+  held.release('rejected');
+  await expect(draft(page).getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta demande reste ici.');
+  await expect(draft(page)).toContainText('Il ne s’ouvre qu’à la souris.');
+  expect(chat.factory.acted).toEqual([]);
+  await sends.click();
+  await expect(draft(page)).toContainText('Ordre lancé');
+  expect(chat.factory.acted).toHaveLength(1);
 });
 
 test('A draft that names something reserved says so before it starts', { tag: '@flow' }, async ({ page }) => {

@@ -3,7 +3,7 @@ import { useLayoutEffect, useState } from 'react';
 import { Button } from '#components/ui/button';
 import App from './App';
 import { listenToBack } from './back';
-import { inHand } from './kept';
+import { forgetInHand } from './kept';
 import { Pairing } from './Pairing';
 import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
 
@@ -19,11 +19,10 @@ export function Entry() {
       for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
     }
     pairWith(next?.paired ? next.name : undefined);
-    /** This early reading failed, or belongs to the computer that was forgotten. So do the works in hand. */
-    if (next && !next.paired) {
-      delete window.firstRead;
-      inHand('local').set([]);
-    }
+    /** This early reading failed, or belongs to the computer that was forgotten. */
+    if (next && !next.paired) delete window.firstRead;
+    /** So do the works in hand. Again once the next one is there: this phone can have refused its storage until then. */
+    if (next && (status || !next.paired)) forgetInHand();
     setStatus(next);
   }
   async function start() {

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirm, menu, open, places } from './rig';
+import { confirm, menu, open, places, source } from './rig';
 import { goBack, heard, pocket, small } from './phone';
 
 test.use(small);
@@ -202,16 +202,91 @@ test('the owner forgets the computer, is told what is left to do there, and find
   await expect(field).toHaveValue('Relance la CI');
 });
 
-test('the works in hand leave with the computer that the owner forgets', { tag: '@flow' }, async ({ page }) => {
-  const { answers } = await pocket(page, { phone_forget: () => null });
-  await page.addInitScript(() => localStorage.setItem('fleet:in-hand:local', JSON.stringify([{ id: 'order:dark', order: 'dark', name: 'Thème sombre', page: { to: 'order' } }])));
-  await open(page, undefined, true, true, { today: true });
-  await expect(places(page)).toContainText('Thème sombre');
+/** The owner forgets the computer, and is asked for another one. */
+async function forget(page: Page) {
   await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).click();
   await confirm(page, 'Oublier');
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
+}
+/** What this phone still has of the works in hand, whatever their source. */
+const kept = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('fleet:in-hand:')));
+
+for (const [seen, name] of [[true, 'every source that it showed'], [false, 'a source that it has not shown']] as const)
+  test(`the works in hand of ${name} leave with the computer that the owner forgets`, { tag: '@flow' }, async ({ page }) => {
+    const { answers } = await pocket(page, { phone_forget: () => null });
+    await page.addInitScript(() => {
+      for (const [on, name] of [['local', 'Thème sombre'], ['macbook-work', 'Exporter en CSV']])
+        localStorage.setItem(`fleet:in-hand:${on}`, JSON.stringify([{ id: 'order:dark', order: 'dark', name, page: { to: 'order' } }]));
+    });
+    await open(page, undefined, true, true, { today: true });
+    await expect(places(page)).toContainText('Thème sombre');
+    const other = async () => {
+      await (await menu(page)).getByRole('menuitemradio', { name: 'macbook-work' }).click();
+      await expect(source(page)).toHaveAccessibleName(/^Source Fleet : macbook-work/);
+      await expect(places(page)).toContainText('Aujourd’hui');
+    };
+    if (seen) {
+      await other();
+      await expect(places(page)).toContainText('Exporter en CSV');
+    }
+    await forget(page);
+    expect(await kept(page)).toEqual([]);
+    Object.assign(answers, pairs);
+    await button(page, 'Scanner le code').click();
+    await expect(places(page)).toContainText('Aujourd’hui');
+    await expect(places(page)).not.toContainText('Thème sombre');
+    await other();
+    await expect(places(page)).not.toContainText('Exporter en CSV');
+  });
+
+test('the works in hand do not come back with the next computer when this phone refused its storage meanwhile', { tag: '@flow' }, async ({ page }) => {
+  const { answers } = await pocket(page, { phone_forget: () => null });
+  await page.addInitScript(() => {
+    const kept = window.localStorage;
+    kept.setItem('fleet:in-hand:local', JSON.stringify([{ id: 'order:dark', order: 'dark', name: 'Thème sombre', page: { to: 'order' } }]));
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        if (document.documentElement.hasAttribute('data-refuses')) throw new DOMException('denied', 'SecurityError');
+        return kept;
+      },
+    });
+  });
+  const refuses = (on: boolean) => page.evaluate((on) => void document.documentElement.toggleAttribute('data-refuses', on), on);
+  await open(page, undefined, true, true, { today: true });
+  await expect(places(page)).toContainText('Thème sombre');
+  await refuses(true);
+  await forget(page);
+  await refuses(false);
   Object.assign(answers, pairs);
   await button(page, 'Scanner le code').click();
   await expect(places(page)).toContainText('Aujourd’hui');
   await expect(places(page)).not.toContainText('Thème sombre');
+  expect(await kept(page)).toEqual([]);
 });
+
+for (const [when, paired] of [['is forgotten', false], ['gave its place to the next one', true]] as const)
+  test(`a launch that is confirmed once its computer ${when} puts nothing back`, { tag: '@flow' }, async ({ page }) => {
+    const { answers } = await pocket(page, { phone_forget: () => null });
+    const { holdRequest } = await open(page, undefined, true, true, {
+      today: true,
+      prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, projects: ['portail'] }),
+    });
+    await places(page).getByRole('button', { name: 'Nouveau travail' }).click();
+    await page.getByRole('textbox', { name: 'Demande' }).fill('Relire le guide');
+    const act = holdRequest('order');
+    await button(page, 'Lancer sur portail').click();
+    await expect.poll(act.waiting).toBe(true);
+    await forget(page);
+    const next = async () => {
+      Object.assign(answers, pairs);
+      await button(page, 'Scanner le code').click();
+      await expect(places(page)).toContainText('Aujourd’hui');
+    };
+    if (paired) await next();
+    act.pass();
+    // What was written leaves as soon as the answer is read.
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.endsWith(':order:draft')))).toEqual([]);
+    expect(await kept(page)).toEqual([]);
+    if (!paired) await next();
+    await expect(places(page)).not.toContainText('Relire le guide');
+  });

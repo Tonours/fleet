@@ -17,6 +17,7 @@ fn correct_an_owner_outcome_after_restart_without_altering_the_record() {
         let made = Studied::new(1, true, None);
         let shown = |orders: &Orders| orders.show(Some(&json!({"id":"o-n0"}))).unwrap();
         let before = shown(&made.orders);
+        assert_eq!(made.orders.page(None).unwrap()["learning"], true);
         let mark = made.orders.page(None).unwrap()["mark"].clone();
         assert_eq!(before["learning"]["outcome"], "unknown");
         assert!(before["learning"]["at"].is_null());

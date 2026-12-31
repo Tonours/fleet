@@ -404,6 +404,7 @@ impl Orders {
             "mark": mark,
             "projects": projects,
             "expectations": true,
+            "learning": true,
             "lessons": lessons,
             "study": self.studied()?,
             "open": rows(&open)?,

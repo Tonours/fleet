@@ -2,6 +2,7 @@
 //! of one order. The daemon answers a refusal as a reply: a refused call would
 //! mean that this device lost its right.
 use crate::Failure;
+use crate::orders::learning::Change;
 use crate::orders::named;
 use serde::{Deserialize, Serialize};
 
@@ -99,6 +100,44 @@ struct Effect {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct Capacity {
+    used: u64,
+    max: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Rule {
+    field: String,
+    label: String,
+    exposures: u64,
+    since: Option<i64>,
+    last_used: Option<i64>,
+    eligible: u64,
+    recurrences: u64,
+    last_hit: Option<i64>,
+    suggestion: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Blocked {
+    id: String,
+    kind: String,
+    value: Option<String>,
+    orders: Vec<String>,
+    of: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Health {
+    capacity: std::collections::BTreeMap<String, Capacity>,
+    rules: Vec<Rule>,
+    blocked: Vec<Blocked>,
+    sample: u64,
+    limit: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Reply {
     version: u8,
     project: String,
@@ -112,6 +151,8 @@ pub struct Reply {
     lessons: Vec<Lesson>,
     #[serde(default)]
     effects: Vec<Effect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    health: Option<Health>,
     /// The reserved names that the request asked about writes as a path.
     #[serde(default)]
     named: Vec<String>,
@@ -173,6 +214,11 @@ pub enum Act {
     Improve {
         id: String,
     },
+    Learn {
+        id: String,
+        revision: u64,
+        change: Change,
+    },
     Dismiss {
         id: String,
     },
@@ -201,6 +247,11 @@ impl Act {
                     && repo.as_ref().is_none_or(|repo| repo.starts_with('/'))
             }
             Self::Study {} => true,
+            Self::Learn {
+                id,
+                revision,
+                change,
+            } => named(id) && *revision <= 9_007_199_254_740_991 && change.valid(),
             Self::Retry { id }
             | Self::Resume { id }
             | Self::Improve { id }
@@ -217,14 +268,22 @@ pub(crate) fn done(act: &Act, result: serde_json::Value) -> Result<Done, Failure
     let same = |done: &Done| match (act, &done.order) {
         (_, None) => done.refused.is_some(),
         // What it starts has a name of its own.
-        (Act::Start { .. } | Act::Study {} | Act::Improve { .. }, Some(id)) => {
-            named(id) && done.refused.is_none()
-        }
+        (
+            Act::Start { .. }
+            | Act::Study {}
+            | Act::Improve { .. }
+            | Act::Learn {
+                change: Change::Launch { .. },
+                ..
+            },
+            Some(id),
+        ) => named(id) && done.refused.is_none(),
         (
             Act::Retry { id: asked }
             | Act::Abandon { id: asked, .. }
             | Act::Suspend { id: asked, .. }
             | Act::Resume { id: asked }
+            | Act::Learn { id: asked, .. }
             | Act::Dismiss { id: asked },
             Some(id),
         ) => asked == id && done.refused.is_none(),
@@ -317,6 +376,61 @@ mod tests {
         assert_eq!(named(said.clone()), json!([]));
         said["named"] = json!(["scripts"]);
         assert_eq!(named(said), json!(["scripts"]));
+    }
+
+    #[test]
+    fn a_full_line_keeps_its_blocked_proposals_and_rule_history() {
+        let request: Request = serde_json::from_value(json!({"project":"web"})).unwrap();
+        let mut line = reply(own(json!(2)));
+        line["health"] = json!({"sample":9,"limit":100,
+            "capacity":{"guidance":{"used":8,"max":8}},
+            "blocked":[{"id":"stall","kind":"stall","orders":["one","two"],"of":8,"hidden":"x"}],
+            "rules":[{"field":"guidance","label":"Keep this","exposures":3,"eligible":2,"recurrences":2,"suggestion":"promote","lastHit":20}]
+        });
+        let health = &serde_json::to_value(reading(&request, line).unwrap()).unwrap()["health"];
+        assert_eq!(health["rules"][0]["lastHit"], 20);
+        assert_eq!(health["blocked"][0]["of"], 8);
+        assert!(health["blocked"][0].get("hidden").is_none());
+    }
+
+    #[test]
+    fn learn_is_a_typed_owner_decision_and_only_launch_returns_a_new_id() {
+        let act = |change: Value| {
+            serde_json::from_value::<Act>(
+                json!({"act":"learn","id":"i1-1","revision":4,"change":change}),
+            )
+            .ok()
+            .filter(Act::valid)
+        };
+        for wrong in [
+            json!({"kind":"report","report":{}}),
+            json!({"kind":"launch","request":" "}),
+            json!({"kind":"activate","pr":25}),
+            json!({"kind":"dismiss","reason":"unknown"}),
+            json!({"kind":"outcome","outcome":"escaped","cause":"plan","pr":0}),
+            json!({"kind":"outcome","outcome":"clear","cause":"alien"}),
+            json!({"kind":"verdict","verdict":"helped","finding":"ok","orders":[]}),
+            json!({"kind":"verdict","verdict":"helped","finding":"ok","orders":["o1","o1"]}),
+        ] {
+            assert!(act(wrong.clone()).is_none(), "{wrong}");
+        }
+        let reply = |id: &str| json!({"version":1,"order":id,"refused":null});
+        for change in [
+            json!({"kind":"dismiss","reason":"later"}),
+            json!({"kind":"activate"}),
+            json!({"kind":"verdict","verdict":"harmed","finding":"lost coverage","orders":["o3"]}),
+            json!({"kind":"outcome","outcome":"reverted","cause":"changed-request","pr":2}),
+        ] {
+            let one = act(change.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&one).unwrap()["change"], change);
+            assert!(done(&one, reply("i1-1")).is_ok());
+            assert!(done(&one, reply("o3")).is_err());
+        }
+        let launch =
+            act(json!({"kind":"launch","request":"Carry this proof","includeReport":true}))
+                .unwrap();
+        assert!(done(&launch, reply("o2")).is_ok());
+        assert!(done(&launch, reply("../x")).is_err());
     }
 
     #[test]

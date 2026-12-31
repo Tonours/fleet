@@ -1186,7 +1186,7 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    // Enter leaves a covered button alone while the dialog is closing.
+    // Wait until the list enables Resume and the closing dialog uncovers it.
     await resume.click({ trial: true });
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);

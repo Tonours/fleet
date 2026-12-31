@@ -1,4 +1,4 @@
-import { along, clearing } from './inView';
+import { along, clearing, leads } from './inView';
 
 /** Where it stands on its page, however far that is scrolled, and while its dialog still opens. */
 function place(el: Element | null) {
@@ -30,12 +30,9 @@ export function holdField() {
   /** Where it stood on its page, and how far that was scrolled. */
   let stands = 0;
   let scrolled = 0;
-  /**
-   * How far its first line stood under what is pinned, and its middle over the end of what shows. Further down it holds
-   * nothing: what comes in between would move what the owner reads.
-   */
+  /** How far its first line stood under what is pinned, and whether it held its page there. */
   let under = 0;
-  let over = 0;
+  let held = false;
 
   function note() {
     if (!field) return;
@@ -43,13 +40,12 @@ export function holdField() {
     const page = pages.find(scrolls) ?? pages[0];
     if (!page) return;
     const view = clearing(page);
-    const { top, height } = field.getBoundingClientRect();
     stands = place(field);
     scrolled = page.scrollTop;
-    under = top - view.top;
-    over = view.bottom - top - height / 2;
+    under = field.getBoundingClientRect().top - view.top;
+    held = leads(field, view.bottom);
     /** Chromium holds what shows in a dialog too, a moment later: the page would go twice as far. */
-    for (const one of pages) one.style.overflowAnchor = over > 0 ? 'none' : '';
+    for (const one of pages) one.style.overflowAnchor = held ? 'none' : '';
   }
   function take() {
     for (const one of pages) one.style.overflowAnchor = '';
@@ -64,7 +60,7 @@ export function holdField() {
     const page = around(field).find(scrolls);
     const by = place(field) - stands;
     /** From where it was read last: since then the browser can have cut its scroll, and a list have held its rows. */
-    if (page && by && over > 0) page.scrollTop = scrolled + along(page, field, by, under, scrolled);
+    if (page && by && held) page.scrollTop = scrolled + along(page, field, by, under, scrolled);
     note();
   }
   new MutationObserver(hold).observe(document.body, {

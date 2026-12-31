@@ -536,6 +536,27 @@ for (const shows of [true, false])
     await expect.poll(() => topOf(still)).toBe(there);
   });
 
+/** Its middle is under the end of what shows: it holds nothing, and the hand holds the works. */
+test('the works stay under the finger while less than half of an answer shows over them', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const one = places['an answer from the day'];
+  const rig = await start(page, one);
+  const field = (await one.reach(page)).getByRole('textbox');
+  await field.fill('Une ligne\n'.repeat(5));
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const day = page.locator('[data-part=day]');
+  const over = () =>
+    field.evaluate((el) => {
+      const { top, height } = el.getBoundingClientRect();
+      return Math.round(el.closest('[data-part=day]')!.getBoundingClientRect().bottom - top - height / 2);
+    });
+  await day.evaluate((el, by) => (el.scrollTop += by), -10 - (await over()));
+  await expect.poll(async () => Math.abs((await over()) + 10)).toBeLessThan(2);
+  const works = page.locator('[data-part=works]');
+  await works.dispatchEvent('touchstart');
+  await stays(works, (is) => late(page, rig, is));
+});
+
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);

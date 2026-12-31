@@ -221,7 +221,7 @@ The phone then opens **Aujourd’hui**. The end of its bar has the name of that 
 
 ## Aujourd’hui
 
-The window opens on the day. Its title counts what waits for you, **Neuf travaux t’attendent, dont trois questions**, and there is one row for each. A work is an [order](#usine) with its agent and its pull request, an agent without an order, or a pull request that no agent follows. It is there once, however much its agent asks. An agent that reads a colleague's pull request shares the row of that review.
+The window opens on the day. Its title counts what waits for you, **Neuf travaux t’attendent, dont trois questions**, and there is one row for each. A work is an [order](#usine) with its agent and its pull request, an agent without an order, or any other pull request. It is there once, however much its agent asks. An agent that reads a colleague's pull request shares the row of that review.
 
 The first work stands open. A question shows with its answers, as in [Fleet](#decisions), and the next one takes its place once the daemon has your answer. Any other work shows why it waits and one button, like **Lire et fusionner**. The rows follow, the longest wait first in each group. Among the questions, one whose deadline falls within the hour goes before, then one that blocks an agent:
 

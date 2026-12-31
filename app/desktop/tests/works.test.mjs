@@ -501,9 +501,13 @@ test('under a hand every row keeps its place, and says what became of its work',
 test('under a hand a work that is put aside or over says so, and not only that it is no longer there', () => {
   const pr = { number: 7, url: url(7), weakened: [] };
   const suspended = { who: 'nobody', suspended: 'Plus tard', action: 'suspended, `fleet order resume a` takes it up again: Plus tard' };
-  const held = holding(read({ orders: [order('a'), order('b', { pr })] }), read({ orders: [order('a', suspended), order('d')], past: [order('b', { phase: 'delivered', pr }), order('c', { phase: 'delivered' })] }));
-  assert.deepEqual(held.going.map(({ key, says, left }) => [key, says, left]), [['t-a', 'Suspendu', true], ['t-b', 'Fusionné', true]]);
-  assert.deepEqual(held.came.map(({ key }) => key), ['t-d'], 'what is over comes in no row');
+  const drawn = read({ orders: [order('a'), order('b', { pr }), order('c'), order('d')] });
+  const held = holding(drawn, read({ orders: [order('a', suspended), order('f')], past: [order('b', { phase: 'delivered', pr }), order('c', { phase: 'abandoned' }), order('g', { phase: 'delivered' })] }));
+  assert.deepEqual(held.going.map(({ key, says, left }) => [key, says, left]), [['t-a', 'Suspendu', true], ['t-b', 'Fusionné', true], ['t-c', 'Abandonné', true], ['t-d', 'Terminé', true]]);
+  assert.deepEqual(held.came.map(({ key }) => key), ['t-f'], 'what is over comes in no row');
+  // Its agent takes another order: the row stays the one of the order that it told.
+  const next = holding(read({ orders: [order('a')] }), read({ orders: [order('e', { threadId: 't-a' })], past: [order('a', { phase: 'abandoned' })] }));
+  assert.deepEqual(next.going.map(({ name, says, left }) => [name, says, left]), [['Ordre a', 'Abandonné', true]]);
 });
 
 test('orders that are read late keep the rows of their agents, under a hand too', () => {

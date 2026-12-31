@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { readTabs, writeTabs, type Tabs } from './inHand';
 import { localKeys, localStore } from './localKeys';
+import { host } from './phone';
 
 /** A choice of this machine. Writing `null` takes it back. */
 export function saved<T>(name: string, read: (text: string | null) => T, write: (value: T) => string | null) {
@@ -64,12 +65,12 @@ interface Hands extends Pick<ReturnType<typeof saved<Tabs>>, 'get' | 'set' | 'us
 let hands = new Map<string, Hands>();
 const from = 'fleet:in-hand:';
 
-/** The works in hand of each source. */
+/** The works in hand of each source. On a phone they are the ones of the computer that it is paired with, by its name. */
 export function inHand(target: string) {
   const known = hands.get(target);
   if (known) return known;
   const all = hands;
-  const { get, set, use } = saved(from + target, readTabs, writeTabs);
+  const { get, set, use } = saved(from + (host ? `${host}/` : '') + target, readTabs, writeTabs);
   const own: Hands = { get, use, set: (tabs) => void (hands === all && set(tabs)), closed: new Set() };
   hands.set(target, own);
   return own;

@@ -142,7 +142,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const its = page && on ? [...open, ...past.rows].find(({ id }) => id === on) : undefined;
   /** An older one, that a link leads to: its own reading gives its line. */
   const older = page && !its ? on : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, page && on, `${page?.mark ?? its?.movedAt}|${orders.acted}`);
+  const { read, lost, sure } = useOrder(scope, shown ? connection : null, page && on, !older, `${page?.mark ?? its?.movedAt}|${orders.acted}`, held);
+  /** It shows as it was read last, and can be over: what its owner could do of it waits until it is read again. */
+  const recalled = !!older && !sure;
   /** One that is open and that the list does not have: the list is late. */
   const missed = older && read?.order.closedAt === null;
   useEffect(() => {
@@ -428,6 +430,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         now={now}
         offline={offline}
         acted={orders.act}
+        started={(id, name) => started(id, name, true)}
         going={improving.map(({ one }) => one.id)}
         agent={work}
         opens={(id) => ([...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined)}
@@ -548,7 +551,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               skew={skew}
               offline={offline}
               shown={shown}
-              lost={!!older && !!lost}
+              recalled={recalled}
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}

@@ -2319,6 +2319,7 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
   const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned' } });
   peer.learning = true;
   peer.orders = [
+    order('later', 'building', now, { repo, createdAt: old.closedAt! }),
     old,
     order('early', 'building', now, { repo, createdAt: old.closedAt! }),
     order('other', 'building', now, { repo: '/work/other' }),
@@ -2329,6 +2330,9 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
     expect(reply).toMatchObject({ refused: expect.any(String) });
     expect(old.learning).toMatchObject({ revision: 0, restart: null });
   }
+  const linked = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'later' } });
+  expect(linked).toMatchObject({ refused: null });
+  expect(old.learning).toMatchObject({ restart: 'later', restartSource: 'owner' });
 });
 
 test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {

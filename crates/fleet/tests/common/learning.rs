@@ -57,6 +57,11 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
             [],
         )
         .unwrap();
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-30T00:00:00.000Z' WHERE id='o-n1'",
+            [],
+        )
+        .unwrap();
         conn.execute("UPDATE factory_orders SET created_at='2026-12-02T00:00:00.000Z', closed_at='2026-12-03T00:00:00.000Z' WHERE id IN ('o-n2','o-n3','o-n4')", []).unwrap();
         conn.execute(
             "UPDATE factory_orders SET repo='another' WHERE id='o-n3'",
@@ -118,6 +123,108 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
         let matched = assessment(&made.orders, "o-n1");
         assert_eq!(matched["restart"], "o-n2");
         assert_eq!(matched["restartSource"], "request");
+    });
+}
+
+/// Admissions and closure share a millisecond. n0 started earlier and n2
+/// was in flight when n1 closed. Only retry and next followed the closure.
+fn tied_orders(abandoned: bool) -> Studied {
+    let made = Studied::new(3, true, None);
+    let conn = db(&made.env);
+    let phase = if abandoned { "abandoned" } else { "delivered" };
+    conn.execute(
+        "UPDATE factory_orders SET phase=?1,seq=2 WHERE id='o-n1'",
+        [phase],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO factory_facts(order_id,source_key,kind,producer,body,observed_at)
+         SELECT id,'end','phase','daemon',json_object('phase',phase),closed_at
+         FROM factory_orders WHERE id='o-n1'",
+        [],
+    )
+    .unwrap();
+    for slug in ["retry", "next"] {
+        closed(
+            &made.env,
+            &made.repo,
+            slug,
+            None,
+            &[("phase", json!({"phase":"admitted"}))],
+        );
+    }
+    conn.execute(
+        "UPDATE factory_orders SET request='again',seen=json_object('number',
+         CASE slug WHEN 'retry' THEN 14 WHEN 'next' THEN 15 ELSE 12 END)",
+        [],
+    )
+    .unwrap();
+    // Accounting can finish after the next admission.
+    let storage = &made.env.storage;
+    let original = storage.order("o-n1").unwrap().unwrap();
+    storage.count_order(&original, &json!({})).unwrap();
+    made
+}
+
+#[test]
+fn owner_restarts_distinguish_admissions_around_a_same_millisecond_closure() {
+    run(async {
+        let made = tied_orders(true);
+        let link = |id| {
+            record(
+                "o-n1",
+                0,
+                json!({
+                    "kind":"outcome", "outcome":"unknown", "cause":"plan", "restart":id
+                }),
+            )
+        };
+        for id in ["o-n0", "o-n1", "o-n2"] {
+            assert!(made.call(link(id)).await.is_err(), "{id}");
+        }
+        made.call(link("o-next")).await.unwrap();
+        let shown = assessment(&made.orders, "o-n1");
+        assert_eq!(shown["restart"], "o-next");
+        assert_eq!(shown["restartSource"], "owner");
+    });
+}
+
+#[test]
+fn the_first_exact_repeat_after_a_same_millisecond_closure_is_the_restart() {
+    run(async {
+        let made = tied_orders(true);
+        let shown = assessment(&made.orders, "o-n1");
+        assert_eq!(shown["restart"], "o-retry");
+        assert_eq!(shown["restartSource"], "request");
+    });
+}
+
+#[test]
+fn without_facts_a_same_millisecond_restart_must_still_be_admitted_later() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for slug in ["first", "old", "new"] {
+            closed(&made.env, &made.repo, slug, None, &[]);
+        }
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='abandoned',request='same'",
+                [],
+            )
+            .unwrap();
+        assert_eq!(assessment(&made.orders, "o-old")["restart"], "o-new");
+        assert!(assessment(&made.orders, "o-new")["restart"].is_null());
+    });
+}
+
+#[test]
+fn follow_up_suggestions_exclude_work_already_in_flight_in_the_same_millisecond() {
+    run(async {
+        let made = tied_orders(false);
+        assert_eq!(
+            assessment(&made.orders, "o-n1")["suggestions"],
+            json!([14, 15])
+        );
     });
 }
 

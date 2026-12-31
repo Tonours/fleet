@@ -202,9 +202,9 @@ impl Orders {
     }
 
     fn observe(&self, order: &Order, revision: i64, assessment: Assessment) -> CallResult<()> {
-        let Some(closed) = &order.closed_at else {
+        if order.closed_at.is_none() {
             return Err(CallError::refused("only a closed order can be assessed"));
-        };
+        }
         let abandoned = order.phase == OrderPhase::Abandoned;
         if abandoned && (assessment.outcome != Outcome::Unknown || assessment.pr.is_some()) {
             return Err(CallError::refused(
@@ -228,11 +228,7 @@ impl Orders {
         }
         if let Some(restart) = &assessment.restart {
             let other = self.known(restart)?;
-            if !abandoned
-                || other.project != order.project
-                || other.repo != order.repo
-                || other.created_at <= *closed
-            {
+            if !abandoned || !self.storage.follows_order(order, &other)? {
                 return Err(CallError::refused(
                     "a restart must follow an abandonment in the same project and repository",
                 ));

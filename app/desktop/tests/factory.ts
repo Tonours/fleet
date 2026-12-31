@@ -440,7 +440,9 @@ export function factoryPeer(now: number) {
         }
         const restart = change.restart ?? requestMatches.get(row);
         const next = peer.orders.find(order => order.id === restart);
-        const follows = next && row.phase === 'abandoned' && next.project === row.project && next.repo === row.repo && next.createdAt > row.closedAt;
+        // Fixtures put the newest admission first when timestamps tie.
+        const follows = next && row.phase === 'abandoned' && next.project === row.project && next.repo === row.repo &&
+          (next.createdAt > row.closedAt || (next.createdAt === row.closedAt && peer.orders.indexOf(next) < peer.orders.indexOf(row)));
         if (change.restart != null) {
           if (!next) return refused(`unknown order ${change.restart}`);
           if (!follows) {

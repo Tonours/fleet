@@ -228,6 +228,18 @@ pub(super) fn decide_on(
     Ok(true)
 }
 
+// Admission writes the first fact and closure the last one before cost
+// accounting. Compare their global sequence on a timestamp tie to exclude
+// work already in flight. Without both facts, require a later admission.
+const FOLLOW_UPS: &str = "
+    FROM factory_orders original
+    JOIN factory_orders later ON later.project = original.project AND later.repo = original.repo
+    WHERE original.id = ?1 AND later.rowid > original.rowid
+      AND later.created_at >= original.closed_at
+      AND (later.created_at > original.closed_at OR COALESCE(
+          (SELECT MIN(seq) FROM factory_facts WHERE order_id = later.id AND kind <> 'cost') >
+          (SELECT MAX(seq) FROM factory_facts WHERE order_id = original.id AND kind <> 'cost'), 1))";
+
 impl Storage {
     /// Only names for the comparison window and the owner's citations.
     pub fn order_labels(&self, ids: &BTreeSet<&str>) -> Result<Value, StorageError> {
@@ -243,20 +255,30 @@ impl Storage {
         })
     }
 
+    pub(crate) fn follows_order(&self, order: &Order, later: &Order) -> Result<bool, StorageError> {
+        self.with("check follow-up order", |conn| {
+            exists(
+                conn,
+                &format!("SELECT 1 {FOLLOW_UPS} AND later.id = ?2"),
+                [&order.id, &later.id],
+            )
+        })
+    }
+
     /// Only an exact repeat can identify a restart without an owner judgement.
     pub fn resumed_as(&self, order: &Order) -> Result<Option<String>, StorageError> {
         self.with("find a repeated order", |conn| {
             query_one(
                 conn,
-                "SELECT later.id FROM factory_orders original
-                 JOIN factory_orders later ON later.project = original.project
-                   AND later.repo = original.repo AND later.request = original.request
-                 WHERE original.id = ? AND later.created_at > original.closed_at
-                   AND (SELECT json_extract(body, '$.expected', '$.mustNotChange')
-                        FROM factory_facts WHERE order_id = original.id ORDER BY seq LIMIT 1)
-                    IS (SELECT json_extract(body, '$.expected', '$.mustNotChange')
-                        FROM factory_facts WHERE order_id = later.id ORDER BY seq LIMIT 1)
-                 ORDER BY later.created_at, later.rowid LIMIT 1",
+                &format!(
+                    "SELECT later.id {FOLLOW_UPS}
+                     AND later.request = original.request
+                     AND (SELECT json_extract(body, '$.expected', '$.mustNotChange')
+                          FROM factory_facts WHERE order_id = original.id ORDER BY seq LIMIT 1)
+                      IS (SELECT json_extract(body, '$.expected', '$.mustNotChange')
+                          FROM factory_facts WHERE order_id = later.id ORDER BY seq LIMIT 1)
+                     ORDER BY later.created_at, later.rowid LIMIT 1"
+                ),
                 [&order.id],
                 |row| row.get(0),
             )
@@ -268,11 +290,12 @@ impl Storage {
         self.with("suggest later pull requests", |conn| {
             query_all(
                 conn,
-                "SELECT DISTINCT json_extract(seen,'$.number') AS pr FROM factory_orders
-                 WHERE project = ? AND repo = ? AND created_at > ? AND seen IS NOT NULL
-                 AND json_type(seen,'$.number') = 'integer'
-                 AND pr BETWEEN 1 AND 2147483647 ORDER BY created_at, rowid LIMIT 3",
-                params![order.project, order.repo, order.closed_at],
+                &format!(
+                    "SELECT DISTINCT json_extract(later.seen,'$.number') AS pr {FOLLOW_UPS}
+                     AND json_type(later.seen,'$.number') = 'integer'
+                     AND pr BETWEEN 1 AND 2147483647 ORDER BY later.created_at, later.rowid LIMIT 3"
+                ),
+                [&order.id],
                 |row| row.get(0),
             )
         })

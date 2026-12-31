@@ -235,8 +235,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
   await composer(page).fill('Peux-tu vérifier ce point ?');
   await composer(page).press('Enter');
   await expect(about(page)).toHaveCount(0);
-  const sent = calls.filter((c) => c.message).at(-1)!.message!;
-  expect(sent.message).toMatch(/^Réf : review:[^\n]+\n\nPeux-tu vérifier ce point \?$/);
+  await expect.poll(() => calls.filter((c) => c.message).at(-1)?.message!.message).toMatch(/^Réf : review:[^\n]+\n\nPeux-tu vérifier ce point \?$/);
 });
 
 for (const kept of [true, false])
@@ -1879,6 +1878,7 @@ test('D1 · a late conversation cannot take slash focus from a decision draft @f
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const rig = await open(page, undefined, true, true, {
+    read: false,
     prepare(chat) {
       const original = chat.handle;
       chat.handle = ((q: Parameters<typeof original>[0]) =>
@@ -1905,6 +1905,7 @@ test('A wheel gesture cancels pending slash navigation while the conversation lo
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   await open(page, undefined, true, true, {
+    read: false,
     prepare(chat) {
       const original = chat.handle;
       chat.handle = ((q: Parameters<typeof original>[0]) =>

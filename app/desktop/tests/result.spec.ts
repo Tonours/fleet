@@ -320,8 +320,10 @@ test('lifting the block of a lost publication waits on its button', { tag: '@flo
 test('the wait of a publication ends with its button', { tag: '@flow' }, async ({ page }) => {
   const { dialog, holdRequest } = await result(page);
   await dialog.getByText('Préparer la section Vérifications').click();
+  const publish = dialog.getByRole('button', { name: 'Publier sur la PR' });
+  await expect(publish).toBeVisible();
   const sent = holdRequest('proof');
-  await dialog.getByRole('button', { name: 'Publier sur la PR' }).press('Enter');
+  await publish.press('Enter');
   const waits = dialog.locator('button[data-waiting]');
   await expect(waits).toHaveAccessibleName('Publication…');
   await expect(waits).toBeFocused();

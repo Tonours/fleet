@@ -141,6 +141,7 @@ test('a new conversation says at the foot of the chat that it is on its way, and
     await page.clock.runFor(100);
     await expect(page.getByRole('menu')).toHaveCount(0);
   }
+  await expect.poll(held.waiting).toBe(true);
   held.pass();
   await expect(turns(page)).toHaveCount(0);
   await expect(foot.locator('[data-part=turning]')).toHaveCount(0);

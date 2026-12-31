@@ -277,6 +277,7 @@ export async function open(
     prepare,
     snapshotMs = 0,
     drawn = true,
+    read = true,
     today = false,
   }: {
     dist?: string;
@@ -290,6 +291,8 @@ export async function open(
     snapshotMs?: number;
     /** False for a page that has no board to draw yet. */
     drawn?: boolean;
+    /** False for a conversation whose first reading is held. */
+    read?: boolean;
     /** Stays on the day, where the window opens. Without it the test is about Fleet, and goes there at each opening. */
     today?: boolean;
   } = {},
@@ -434,6 +437,8 @@ export async function open(
     );
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  /** What a test adds from here on is news: the conversation was read once. */
+  if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
     await tool(page, /^Actualiser/);

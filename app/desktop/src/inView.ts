@@ -1,3 +1,5 @@
+import { moving } from './motion.ts';
+
 /** Whether some of the control shows: neither scrolled away nor under the message box. */
 export function inView(target: HTMLElement) {
   const { left, top, width, height } = target.getBoundingClientRect();
@@ -59,15 +61,15 @@ export function leads(field: Element, bottom: number) {
 /** With columns the request is pinned over the page: it scrolls in its own box, if it has to, and all of that box shows. */
 export const isPinned = (opening: Element) => getComputedStyle(opening).position === 'absolute';
 
-/** What scrolls a request, and what shows of it there: over its own acts, once they stay over the keyboard. */
+/** What scrolls a request, and what shows of it there: over its own act, once it stays at the foot. */
 function around(request: Element) {
   const main = request.closest<HTMLElement>('main, [data-part=day]')!;
   const opening = request.closest('[data-part=opening]');
   const own = opening && isPinned(opening) && request.closest('[data-part=priority]');
   const { top, bottom } = own ? own.getBoundingClientRect() : clearing(main);
-  const acts = request.querySelector('.acts');
-  const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts.clientHeight : 0;
-  return { scroller: own || main, top, bottom: bottom - pinned, pinned };
+  const acts = request.querySelector<HTMLElement>('.acts');
+  const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts : undefined;
+  return { scroller: own || main, top, bottom: bottom - (pinned?.offsetHeight ?? 0), pinned };
 }
 
 /** What a request asks: its title, its whole text when no title can tell it, or each question that is read again. */
@@ -96,46 +98,97 @@ export function asks(request: Element) {
   return shown.length > 0 || !hidden.length;
 }
 
+/** Whether a request says what it asks: by its own words, or in the line of its button while this one stays at the foot. */
+export function says(request: Element) {
+  if (asks(request)) return true;
+  const { top, bottom, pinned } = around(request);
+  const act = pinned?.getBoundingClientRect();
+  return !!act && act.bottom > top && act.top < bottom + act.height;
+}
+
 /** Whether the owner still has a request under their eyes: some of what it asks, or a button that answers it. */
 export const isRead = (request: Element) =>
   asks(request) || [...request.querySelectorAll<HTMLElement>('[data-part=request-acts] button')].some(inView);
 
-/** Where a request stands in what shows of it: its first line, the end of what it asks first, and its button. */
+/** The room of what leaves once a request is back: the line over its button, on a phone, and the one over the message box. */
+function lent(request: Element, button: Element) {
+  const again = request.querySelector('[data-part=asked-again]');
+  const over = again?.getClientRects().length ? button.getBoundingClientRect().top - again.getBoundingClientRect().top : 0;
+  const recall = document.querySelector('[data-part=recall]')?.closest<HTMLElement>('.foot-line');
+  return Math.max(0, over) + (recall?.offsetHeight ?? 0);
+}
+
+/** Where a request stands: its first line, the end of what it asks first, and its button, or what this button stays under.
+ *  `room` is the height that shows of it once it is back. */
 function stands(request: Element) {
   const [words = request] = wordsOf(request);
   const button = request.querySelector('[data-part=request-acts] button') ?? request;
+  const view = around(request);
+  const over = view.pinned?.previousElementSibling;
   return {
-    ...around(request),
+    ...view,
+    room: view.bottom + lent(request, button) - view.top,
     words,
     first: request.getBoundingClientRect().top - 24,
     asked: words.getBoundingClientRect().bottom - enough(words),
-    last: button.getBoundingClientRect().bottom + 24,
+    last: over ? over.getBoundingClientRect().bottom : button.getBoundingClientRect().bottom + 24,
   };
 }
 
+/** The answer that has the keyboard, on its row. */
+function heldRow(request: Element) {
+  const held = document.activeElement;
+  return held instanceof HTMLElement && request.contains(held) && !held.closest('.acts') ? rowOf(held) : undefined;
+}
+
+/** An answer shows over the button with some room under it. */
+const under = (row: Element) => row.getBoundingClientRect().bottom + 8;
+
 /**
- * Whether what a request asks and the button that answers can show together: with this button at the bottom of
- * the view, where it can also stay by itself, the end of what it asks is under its top. A scroll stops up to a pixel away.
+ * Whether what a request asks and what sends its answer can show together: with this one at the bottom of the view, the
+ * end of what it asks is under its top. A button that stays by itself always can, the answer that has the keyboard may not.
+ * A scroll stops up to a pixel away.
  */
 export function holds(request: Element) {
-  const { top, bottom, pinned, words, asked, last } = stands(request);
-  return (pinned ? enough(words) : last - asked) < bottom - top - 1;
+  const { room, pinned, words, asked, last } = stands(request);
+  const row = heldRow(request);
+  const end = !pinned ? last : row?.matches('.choice-row') ? under(row) : asked + enough(words);
+  return end - asked < room - 1;
+}
+
+/** What it takes for a request to show whole, or undefined when it has no room to. */
+function whole({ top, room, first, last }: ReturnType<typeof stands>) {
+  return last - first <= room ? Math.min(first - top, Math.max(0, last - top - room)) : undefined;
 }
 
 /**
- * Brings a request back with the button that answers it, the first one of its line: whole, or by the end of what
- * it asks. When they cannot show together, or when this button stays by itself, by its first line, or by one of its
- * questions, which then shows as much as it can. After a pick only whole, or the answer just picked would leave the view.
+ * Brings a request back with the button that answers it, the first one of its line, or with the answer given when this
+ * button stays by itself: whole, or by the end of what it asks. When they cannot show together, by its first line, or by
+ * one of its questions, which then shows as much as it can.
  */
-export function bringBack(request: Element, after = false, question?: Element) {
-  const { scroller, top, bottom, pinned, words, first, last } = stands(request);
-  const room = bottom - top;
-  if (last - first <= room) return void (scroller.scrollTop += Math.min(first - top, Math.max(0, last - bottom)));
-  if (after) return;
-  if (!pinned && holds(request)) return void (scroller.scrollTop += last - bottom);
-  const asked = question ?? words;
-  const { top: start, height } = asked.getBoundingClientRect();
+export function bringBack(request: Element, question?: Element) {
+  const view = stands(request);
+  const { scroller, top, room, pinned, words, first, asked, last } = view;
+  const row =
+    heldRow(request)?.closest('.choice-row') ??
+    [...request.querySelectorAll('.choice-row:is(:has(:checked), [data-on])')].at(-1);
+  const end = !pinned ? last : row && under(row);
+  const by = whole(view) ?? (end && end - asked < room - 1 ? Math.max(first - top, end - top - room) : undefined);
+  if (by !== undefined) return void (scroller.scrollTop += by);
+  const shown = question ?? words;
+  const { top: start, height } = shown.getBoundingClientRect();
   /** Over the keyboard of a phone held sideways, what it asks would be cut under its first line. */
-  const under = asked === words && start - first + (height > room ? enough(asked) : height) <= room;
-  scroller.scrollTop += (under ? first : start - Math.min(24, Math.max(0, room - height))) - top;
+  const fits = shown === words && start - first + (height > room ? enough(shown) : height) <= room;
+  scroller.scrollTop += (fits ? first : start - Math.min(24, Math.max(0, room - height))) - top;
+}
+
+/**
+ * After a pick, the page goes up by what is missing: the whole request, or else the answer just picked, over the button.
+ * After a press it is seen to move. After a key it has moved, as the next one may already come.
+ */
+export function revealPick(request: Element) {
+  const view = stands(request);
+  const row = heldRow(request);
+  const top = whole(view) ?? (row ? Math.max(0, under(row) - view.bottom) : 0);
+  if (top) view.scroller.scrollBy({ top, behavior: request.closest('[data-pointer-focus]') && moving() ? 'smooth' : 'instant' });
 }

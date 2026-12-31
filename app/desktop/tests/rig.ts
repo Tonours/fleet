@@ -137,8 +137,9 @@ export async function openCheck(page: Page, words: string | RegExp = '') {
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
-/** The line above the field that says what waits, once its question has left the view. */
-export const recall = (page: Page) => page.locator('[data-part=recall]');
+/** What says that a question waits once it has left the view: the line of its button while this one stays, else the one above the field. */
+export const recall = (page: Page) =>
+  page.locator('[data-part=asked-again], [data-part=recall]').filter({ visible: true }).last();
 
 /** What the text in the field is about, when the app proposed it. */
 export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
@@ -288,6 +289,13 @@ export const drag = (box: Locator, by: number, steps: number) =>
       await new Promise(requestAnimationFrame);
     }
   }, [by, steps]);
+
+/** Whole in the window, with nothing over it. */
+export const clear = (part: Locator) =>
+  part.evaluate((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint((left + right) / 2, y)));
+  });
 
 /** Safari can lay a page out in the middle of a change, once what leaves is gone: here it always is. */
 export const laidOut = (page: Page) =>
@@ -515,11 +523,24 @@ export async function draftChoices(page: Page) {
   await card.getByRole('radio', { name: /Griser/ }).check();
   await card.getByRole('button', { name: 'Ajouter une précision' }).click();
   await card.getByRole('textbox').fill('Même présentation');
+  await awake(page);
   await card.getByRole('button', { name: 'Continuer' }).click();
   await card.getByRole('textbox').fill('Infobulle');
   await card.getByRole('button', { name: 'Continuer' }).click();
   return card;
 }
+
+/** A question that has taken the place of another hears a press again, and so does an act that came over the answers. */
+export async function awake(page: Page) {
+  const card = page.locator('[data-part=ask-decision]');
+  await expect(card).toHaveAttribute('data-awake', '');
+  await expect(card.locator('[data-part=request-acts]:not([data-awake])')).toHaveCount(0);
+}
+
+/** What sends the answer to one question: it says which one. */
+export const sends = /^Envoyer (« .+ »|ma réponse)$/;
+/** What an answer that is picked can carry with it. */
+export const precision = 'Précision, lue avec ta réponse';
 
 /** The window that the app opens in: three answers that are read again show whole there, so one press sends them. */
 export const appWindow = { width: 1280, height: 820 };
@@ -528,6 +549,7 @@ export async function reviewChoices(page: Page) {
   const d = await draftChoices(page);
   await d.getByRole('checkbox', { name: 'Contacts' }).check();
   await d.getByRole('checkbox', { name: 'Dossiers' }).check();
+  await awake(page);
   await d.getByText('Relire', { exact: true }).click();
   await expect(d.getByText('Relis tes réponses')).toBeVisible();
   return d;
@@ -677,8 +699,10 @@ export async function tour(page: Page, visit: Visit) {
   await expect(card.getByText('Ouvrir la version actuelle')).toBeVisible();
   rig.chat.handle = handle;
   await visit('Décision · conflit', 'Ouvrir la version actuelle');
+  await awake(page);
   await card.getByRole('button', { name: 'Ouvrir la version actuelle' }).click();
   await expect(card.getByRole('button', { name: 'Vérifier et continuer' })).toBeVisible();
+  await awake(page);
   await card.getByRole('button', { name: 'Vérifier et continuer' }).click();
   await card.getByRole('radio').first().check();
   await card.getByRole('button', { name: 'Continuer' }).click();
@@ -1064,15 +1088,16 @@ function marks(page: Page, asked: boolean) {
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. The day has a size for its facts, which is the one of the words of a place in the
- * bar, and of its name on a phone held sideways, one for what stands open, and one for its title on a phone. A large
- * screen has them all one eighth larger.
+ * a hairline has one of 2 px at most. The facts of the day, those of a request, the words of a place in the bar and its
+ * name on a phone held sideways have a size, what stands open on the day has another, and so has a title on a phone. A
+ * large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word]' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
-    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+    const sizes = (el: Element) =>
+      [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1180,9 +1205,9 @@ export function raw(page: Page, whole = '') {
 
 /**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
- * what stands behind them: only a mark without a word, 12 px at most, is painted with one, and a
- * line that a change adds or removes. The greys lean to blue by 8 levels of 255 at most, and to
- * nothing else.
+ * what stands behind them: only a mark without a word, 12 px at most, is painted with one, what
+ * changed while the owner answered, and a line that a change adds or removes. The greys lean to blue
+ * by 8 levels of 255 at most, and to nothing else.
  */
 export function tinted(page: Page) {
   return page.evaluate(() => {
@@ -1198,7 +1223,7 @@ export function tinted(page: Page) {
       return b < Math.max(r, g) || b - Math.min(r, g) > 8;
     }
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
-      .filter((el) => el.checkVisibility() && !el.closest('svg') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number]'))
+      .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number]'))
       .filter((el) => {
         const { width, height } = el.getBoundingClientRect();
         if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order } from './factory';
-import { find, open, places, request, visit } from './rig';
+import { find, open, places, request, sends, visit } from './rig';
 import { act, agent, look, other, sheet, title, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -756,23 +756,23 @@ for (const [who, { field, shown, sends, arrives }] of Object.entries(talks))
     expect(rig.calls.filter((call) => call.message)).toHaveLength(who === 'the Chief' ? 1 : 0);
   });
 
-test('An answer says what it waits for in the place of what comes next, and is never sent twice', { tag: '@flow' }, async ({ page }) => {
+test('An answer says what it waits for in the place of its hint, and is never sent twice', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: today });
   const rig = await day(page, { ...morning(), asks: [cause, place] });
   const acts = request(page).locator('[data-part=request-acts]');
   await request(page).getByRole('radio', { name: /^Retirer le test/ }).click();
-  await expect(acts).toContainText('Ensuite');
+  await expect(acts).toContainText('Tu peux encore changer.');
   await page.clock.pauseAt(today + 60_000);
   const held = rig.holdRequest('answer');
-  const sends = acts.getByRole('button', { name: 'Envoyer la réponse' });
-  const before = await sends.boundingBox();
-  await sends.click();
+  const send = acts.getByRole('button', { name: sends });
+  const before = await send.boundingBox();
+  await send.click();
   await expect.poll(held.waiting).toBe(true);
   await page.clock.runFor(2999);
-  await expect(acts).toContainText('Ensuite');
+  await expect(acts).toContainText('Tu peux encore changer.');
   await page.clock.runFor(1);
   await expect(acts.getByRole('status')).toHaveText(/^3 s ?Fleet n’a pas encore répondu\. Tu peux aller ailleurs, elle est en route\.$/);
-  await expect(acts).not.toContainText('Ensuite');
+  await expect(acts).not.toContainText('Tu peux encore changer.');
   expect(await acts.getByRole('button', { name: 'Envoi…' }).boundingBox()).toEqual(before);
   await page.clock.runFor(12_000);
   await acts.getByRole('button', { name: check }).press('Enter');
@@ -783,7 +783,7 @@ test('An answer says what it waits for in the place of what comes next, and is n
     recipients: [{ thread: 't0', label: 'portail/reparer-la-ci', state: 'delivered' }],
   });
   await acts.getByRole('button', { name: check }).press('Enter');
-  await expect(page.getByText('C’est transmis à l’agent.')).toBeVisible();
+  await expect(page.getByText('Réponse remise')).toBeVisible();
   held.release('timeout');
   await page.clock.runFor(1000);
   await expect(page.getByText('Réception à vérifier')).toHaveCount(0);

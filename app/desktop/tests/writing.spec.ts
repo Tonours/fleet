@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { caretAt, find, open, result } from './rig';
+import { caretAt, find, open, result, seedMessages } from './rig';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -408,6 +408,99 @@ for (const [how, what] of [
     await usine(page).getByRole('button', { name: 'Suspendre…' }).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });
+
+for (const name of ['a message to Fleet', 'a message to an agent'])
+  test(`a letter in ${name} costs one layout, and styles nothing else`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const field = (await places[name].reach(page)).getByRole('textbox');
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'LayoutCount')!.value;
+    await field.fill('Un mot');
+    const before = await layouts();
+    await field.pressSequentially('a'.repeat(20));
+    expect((await layouts()) - before).toBeLessThan(40);
+    /** A text written in the document too wakes each rule that looks at what the page holds. */
+    expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
+  });
+
+/** Counts the components that React draws, as its own tools do, and the boxes that the page measures. */
+const counted = (page: Page) =>
+  page.addInitScript(() => {
+    interface Fiber { tag: number; flags: number; child: Fiber | null; sibling: Fiber | null; alternate: Fiber | null }
+    const add = () => Object.assign(window, { done: Reflect.get(window, 'done') + 1 });
+    const { getBoundingClientRect } = Element.prototype;
+    Element.prototype.getBoundingClientRect = function () {
+      add();
+      return getBoundingClientRect.call(this);
+    };
+    const visit = (fiber: Fiber) => {
+      if ([0, 11, 15].includes(fiber.tag) && fiber.flags & 1) add();
+      if (fiber.alternate?.child !== fiber.child) for (let one = fiber.child; one; one = one.sibling) visit(one);
+    };
+    const onCommitFiberRoot = (_: number, root: { current: Fiber }) => visit(root.current);
+    const tools = { supportsFiber: true, inject: () => 1, checkDCE() {}, onCommitFiberRoot, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {} };
+    Object.assign(window, { done: 0, __REACT_DEVTOOLS_GLOBAL_HOOK__: tools });
+  });
+/** What a letter costs within a text: the least of a few, since the board can come again under the others. */
+async function cost(field: Locator) {
+  const count = () => field.evaluate(() => Reflect.get(window, 'done') as number);
+  const each: number[] = [];
+  await field.fill('Un mot');
+  await field.press('ArrowLeft');
+  for (let i = 0; i < 10; i++) {
+    const before = await count();
+    await field.press('a');
+    each.push((await count()) - before);
+  }
+  return Math.min(...each);
+}
+
+test('A letter to Fleet costs as much under a long talk as under none', { tag: '@flow' }, async ({ page }) => {
+  await counted(page);
+  const { chat } = await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const alone = await cost(field);
+  expect(alone).toBeGreaterThan(0);
+  seedMessages(chat, 20);
+  const answer = { thread: 't0', asker: 'iris', question: 'On garde la carte ?', answer: 'Oui.', state: 'delivered' } as const;
+  chat.state.answers = chat.turns.map(({ sent }, i) => ({ ...answer, id: 'a' + i, decision: 'a' + i, at: new Date(sent + 1).toISOString() }));
+  await page.reload();
+  await expect(page.locator('[data-part=message], [data-part=answered]')).toHaveCount(40);
+  expect(await cost(field)).toBeLessThan(alone + 10);
+});
+
+test('A letter to an agent costs as much under all its work as under none', { tag: '@flow' }, async ({ page }) => {
+  await counted(page);
+  const at = Date.parse('2026-12-16T07:00:00Z');
+  const work = Array.from({ length: 30 }, (_, i) => ({ thread: 't0', id: 'l' + i, source: 'agent' as const, at: at + i, text: 'Étape ' + i }));
+  await day(page, { ...morning(), prepare: (chat) => void chat.stream.push(...work) });
+  const field = (await places['a message to an agent'].reach(page)).getByRole('textbox');
+  const alone = await cost(field);
+  expect(alone).toBeGreaterThan(0);
+  await beside(page).locator('[data-target=fold]').click();
+  const last = beside(page).getByText('Étape 28', { exact: true });
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  expect(await cost(field)).toBeLessThan(alone + 10);
+});
+
+test('A letter typed as its field gets wider leaves it as high as its text', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  await field.evaluate((el) => void (el.style.width = '10rem'));
+  await field.fill('Un message qui tient sur une seule ligne');
+  await expect.poll(height).toBeGreaterThan(line);
+  /** Both within one frame: the size of the field is told to nobody in between. */
+  await field.evaluate((el) => {
+    el.style.width = '';
+    document.execCommand('insertText', false, 'a');
+  });
+  await expect(field).toHaveValue(/lignea$/);
+  await expect.poll(height).toBe(line);
+});
 
 for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message à Fleet']])
   test(`a candidate dropped with Escape leaves ${name} as it was`, { tag: '@flow' }, async ({ page }) => {

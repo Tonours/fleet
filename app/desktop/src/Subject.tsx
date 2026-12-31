@@ -144,8 +144,8 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   );
 }
 
-/** One thing of the exchange, with its time. */
-function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
+/** One thing of the exchange, with its time. All are listed anew for each letter to the agent: only what changed is drawn. */
+const Said = memo(function Said({ entry: { key, kind, body, source, time, status }, now, past }: { entry: Entry; now: string; past?: boolean }) {
   if (kind === 'mine') {
     const { reference } = extractOriginalDraftFromBody(body);
     return (
@@ -178,7 +178,8 @@ function Said({ entry: { key, kind, body, source, time, status }, now, past }: {
       )}
     </article>
   );
-}
+}, (was, { entry, now, past }) =>
+  was.now === now && was.past === past && (Object.keys(entry) as (keyof Entry)[]).every((key) => was.entry[key] === entry[key]));
 
 /** What the owner reads of an agent, its PR, and the field to it. It holds for one exact agent. */
 function Exchange({
@@ -248,8 +249,12 @@ function Exchange({
   });
   const { entries, known, done, earlier, extended, text, ready, kept, take, pending, call } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
-  // rather than waiting a frame for Subject's ResizeObserver.
-  useLayoutEffect(hold);
+  // rather than waiting a frame for Subject's ResizeObserver. A letter moves nothing but its field.
+  const letters = useRef(dialogue.written);
+  useLayoutEffect(() => {
+    if (letters.current === dialogue.written) hold();
+    letters.current = dialogue.written;
+  });
 
   const last = lastSaid(entries);
   const request: Top | null = asked && {

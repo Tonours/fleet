@@ -10,7 +10,8 @@ import { draftAt, Unkept } from './draft';
 import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReason, type Verdict } from './proposals';
 import { excess } from './writing';
 
-const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
+/** A text as it is, its lines and blanks kept. */
+export const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
 
 /** The text as it is, with a name in place of each character that would not show. */
 export function Exactly({ text }: { text: string }) {

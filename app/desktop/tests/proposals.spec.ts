@@ -110,6 +110,7 @@ test('a rejection needs a reason and carries the note', { tag: '@flow' }, async 
   await confirm.click();
   await expect(view(page).getByText('Proposition refusée.')).toBeVisible();
   await expect(rows(page)).toHaveCount(2);
+  await expect(view(page).getByText('Déjà fait')).toHaveCount(0);
   expect(queue.verdicts.at(-1)).toEqual({ act: 'reject', id: 'p1', reason: 'unneeded', note: 'Déjà fait' });
 });
 
@@ -130,15 +131,26 @@ test('the blanks of a name and of a text show', { tag: '@flow' }, async ({ page 
   await expect(args.getByText('espaces en fin de ligne')).toHaveCount(1);
 });
 
-test('a rejection that somebody else gave first does not pass for this one', { tag: '@flow' }, async ({ page }) => {
-  const { queue } = await start(page);
-  await read(page);
-  queue.proposals!.p1.status = 'rejected';
-  await detail(page).getByRole('button', { name: 'Refuser…' }).click();
-  await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
-  await ask(page).getByRole('button', { name: 'Refuser' }).click();
-  await expect(view(page).getByText('Rien ne confirme que ta raison a été gardée.')).toBeVisible();
-});
+for (const [status, said] of [
+  ['rejected', 'Cette proposition est refusée. Rien ne confirme que ta raison a été gardée.'],
+  ['approved', 'Cette proposition avait déjà été approuvée. Le refus n’a rien changé.'],
+  ['expired', 'Cette proposition a expiré. Rien n’a été décidé.'],
+] as const)
+  test(`a rejection of what was ${status} meanwhile does not pass for one, and gives its words back`, { tag: '@flow' }, async ({ page }) => {
+    const { queue } = await start(page);
+    await read(page);
+    queue.proposals!.p1.status = status;
+    queue.items = queue.items.filter(({ ids }) => !ids.includes('p1'));
+    await detail(page).getByRole('button', { name: 'Refuser…' }).click();
+    await ask(page).getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+    await ask(page).getByRole('textbox').fill('Déjà fait.\n  Vois la #41.');
+    await ask(page).getByRole('button', { name: 'Refuser' }).click();
+    await expect(view(page).getByText(said)).toBeVisible();
+    await expect(rows(page)).toHaveCount(2);
+    const words = view(page).getByText('Déjà fait. Vois la #41.', { exact: true });
+    await expect(words).toBeVisible();
+    expect(await words.evaluate((el: HTMLElement) => el.innerText)).toBe('Déjà fait.\n  Vois la #41.');
+  });
 
 for (const [name, args, names, said] of [
   ['a list', [], [], 'valeur seule, sans nom d’argument'],

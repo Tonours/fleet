@@ -7,7 +7,7 @@ import type { Reading, Scope } from './desktop';
 import type { Detail } from './decisions';
 import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
-import { ProposalDetail, refusing } from './ProposalDetail';
+import { block, ProposalDetail, refusing } from './ProposalDetail';
 import { outcomeOf, restarts, type Proposal, type Verdict } from './proposals';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
@@ -165,7 +165,7 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const { list, exact, end, note, busy, body, erase, ask, hold, open, extend, show, back } =
     useTraversal<QueuePage, QueueSelection & { proposal?: Proposal }>(connection, () => void first());
-  const [outcome, setOutcome] = useState<ReturnType<typeof outcomeOf>>();
+  const [outcome, setOutcome] = useState<ReturnType<typeof outcomeOf> & { typed?: string }>();
   const told = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => told.current?.focus(), [outcome]);
 
@@ -243,7 +243,8 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
     if (after.status === 'pending') return reply === 'lost' ? erase(became.text) : hold(became.text);
     refusing(scope, id).set(null);
     erase();
-    setOutcome(became);
+    // Settled, it opens no more: what was typed and may not have been kept has no other place.
+    setOutcome({ ...became, typed: verdict.act === 'reject' && reply !== 'given' ? verdict.note : undefined });
     if (!restarts(after)) await first();
   }
 
@@ -337,6 +338,12 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
           </StatusLabel>
         )}
       </div>
+      {outcome?.typed && (
+        <div className="mb-4 grid gap-1 text-sm/5">
+          <p className="m-0 text-muted-foreground">Ce que tu avais écrit</p>
+          <p className={`${block} select-all`}>{outcome.typed}</p>
+        </div>
+      )}
       {exact?.proposal ? (
         <ProposalDetail
           scope={scope}

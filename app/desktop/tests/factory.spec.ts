@@ -258,14 +258,22 @@ const lives: [string, OrderPhase[], string][] = [
   ['from its reviews on', ['reviewing', 'ready'], 'En cours'],
   ['once it is over', ['delivered', 'abandoned'], 'Terminés'],
 ];
-for (const [when, phases, where] of lives) {
-  test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+/** Each order that is read keeps its place along the top and slows the next one: a page reads no more than these. */
+const most = 14;
+const parts = lives.flatMap(([when, phases, where]) => {
+  const all = [...cases.entries()].filter(([i]) => phases.includes(every[i].phase));
+  const count = Math.ceil(all.length / most);
+  return Array.from({ length: count }, (_, n) => ({
+    name: count > 1 ? `${when}, ${n + 1} of ${count}` : when, where, some: all.slice(n * most, (n + 1) * most),
+  }));
+});
+for (const { name, where, some } of parts) {
+  test(`The line of an order, its page and its steps say one thing ${name}`, { tag: '@flow' }, async ({ page }) => {
     test.slow();
     await start(page, every);
     await enter(page);
     await show(page, where);
-    for (const [i, { word, now, then, own, act: acts }] of cases.entries()) {
-      if (!phases.includes(every[i].phase)) continue;
+    for (const [i, { word, now, then, own, act: acts }] of some) {
       const line = list(page).locator(`[data-order=cas-${i}]`);
       if (acts !== 'Fusionner') await expect(word === stopped ? list(page).locator('.order-halted') : line.locator('.order-doing')).toContainText(word);
       await line.locator('[data-item]').click();

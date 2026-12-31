@@ -85,7 +85,9 @@ export function Dialog({
         <Base.Popup
           ref={setPopup}
           aria-label={label}
-          initialFocus={focus}
+          // Keyboard focuses an explicit target as the dialog opens.
+          // Focusing it again on the next frame would undo a Tab or click.
+          initialFocus={focus ? false : undefined}
           finalFocus={false}
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.

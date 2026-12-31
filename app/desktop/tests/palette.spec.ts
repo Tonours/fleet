@@ -366,11 +366,30 @@ for (const colorScheme of ['light', 'dark'] as const)
     },
   );
 
+/** Let the owner use the keyboard before a busy window draws its next frame. */
+async function holdDraw(page: Page) {
+  const held = await page.evaluateHandle(() => {
+    const draw = window.requestAnimationFrame;
+    const pending: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (then) => pending.push(then);
+    return () => {
+      window.requestAnimationFrame = draw;
+      for (const then of pending) then(performance.now());
+    };
+  });
+  return () => held.evaluate((draw) => draw());
+}
+
 test('Enter on the search close button leaves the current space intact', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
   await page.keyboard.press('p');
+  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  const draw = await holdDraw(page);
   await find(page, 'Reviews');
-  await palette(page).getByRole('button', { name: 'Fermer' }).focus();
+  const close = palette(page).getByRole('button', { name: 'Fermer' });
+  await close.focus();
+  await expect(close).toBeFocused();
+  await draw();
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
   await expect(here(page)).toHaveAccessibleName('Mes PR');
@@ -409,23 +428,13 @@ test('Enter pressed before a dialog chosen in the search is drawn sends nothing'
 
 test('The alerts that a busy window is late to show leave the keyboard to a search opened since', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
-  await page.evaluate(() => {
-    const draw = window.requestAnimationFrame;
-    const held: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = (then) => held.push(then);
-    Object.assign(window, {
-      draws: () => {
-        window.requestAnimationFrame = draw;
-        for (const then of held) then(performance.now());
-      },
-    });
-  });
+  const draw = await holdDraw(page);
   await find(page, 'alertes');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await expect(box(page)).toBeFocused();
-  await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+  await draw();
   await expect(box(page)).toBeFocused();
 });
 

@@ -1470,8 +1470,9 @@
   [data-part=sheet] {
     container: sheet / size;
     --inset: 2rem;
-    /* What stays over the page, and under it: what `Tab` reaches comes short of both. */
-    --top: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
+    /* What stays over the page covers its rows (`still.ts`), and what stays under it too: what `Tab` reaches comes short of both. */
+    --covers: calc(max(var(--steps, 0px), var(--who, 0px)) + 0.25rem);
+    --top: var(--covers);
     --end: calc(var(--foot, 0px) + 1.5rem);
     scroll-padding-block: var(--top) var(--end);
     overscroll-behavior: contain;
@@ -1479,8 +1480,8 @@
     /* Under the room of its scroll bar is the ground of what stands at the right. */
     @variant beside { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) }
     @media (width < 77.5rem) { --inset: 1.625rem }
-    @variant under { --top: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --top: calc(var(--who, 0px) + 0.25rem) } }
-    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --top: calc(var(--steps, 0px) + 0.25rem) } }
+    @variant under { --covers: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --covers: calc(var(--who, 0px) + 0.25rem) } }
+    @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
     @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
     &:has(.order-foot:focus-within) { --end: 0px }

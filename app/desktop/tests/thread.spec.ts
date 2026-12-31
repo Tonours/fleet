@@ -43,6 +43,7 @@ const long = 'Les filtres restent dans l’adresse de la page, et un lien partag
 async function talks(page: Page, one = ready(), count = 14) {
   const rig = await read(page, one);
   for (let n = 1; n <= count; n++) says(rig, worker.id, `Étape ${n}. ${long}`, now - (count + 1 - n) * 1000);
+  await expect(agent(page)).toContainText(`Étape ${count}.`);
   await open(page);
   await expect(row(page, `Étape ${count}.`)).toBeInViewport();
   await atEnd(page, 'it opens on its last words');

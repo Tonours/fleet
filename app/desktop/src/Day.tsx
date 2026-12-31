@@ -76,7 +76,7 @@ interface Props {
 
 /** How many rows show under a gesture, and in what goes on alone, before the others are asked for. */
 const few = 5;
-const many = 8;
+export const many = 8;
 
 /** What can be on the list. Each finger is one, by its number. */
 type Hand = 'mouse' | 'keys' | 'menu' | number;
@@ -85,7 +85,7 @@ type Hand = 'mouse' | 'keys' | 'menu' | number;
  * Whether a hand is on the list: the pointer over it, a finger, the keyboard in it, or the menu of one of its rows. It is
  * still there a moment after it left, so that who comes back finds the rows where they were.
  */
-function useHand(anew: unknown) {
+export function useHand(anew: unknown) {
   const [on, hold] = useState(false);
   const hands = useRef(new Set<Hand>());
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -137,7 +137,7 @@ function useHand(anew: unknown) {
 }
 
 /** Under a hand each row stays where it is on the screen, whatever becomes of its words and of what comes over the list, in the page or over it. */
-function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>) {
+export function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>, list: RefObject<HTMLElement | null>) {
   const keep = useRef<() => void>(undefined);
   useLayoutEffect(() => keep.current?.());
   useLayoutEffect(() => {
@@ -192,7 +192,7 @@ function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefO
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
-function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
+export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
   const before = useRef<{ width: number; known: ReadonlySet<string>; rows: Map<string, { el: HTMLElement; left: number; top: number }> }>(undefined);
   useLayoutEffect(() => {
     if (!list.current) return void (before.current = undefined);
@@ -237,26 +237,153 @@ export function Stage({ card, shows }: { card: HTMLElement; shows: (on: boolean)
   return <div ref={here} className="contents" />;
 }
 
-/** « ⊙ Corriger la redirection  portail #251 », then since when at the end of the line, or under it when both do not fit. */
-const Line = ({ at, mark, name, whole, project, pull, children }: Pick<Work, 'at' | 'mark' | 'name' | 'whole' | 'project' | 'pull'> & { children: ReactNode }) => (
-  <>
-    {at === undefined ? <StatusMark tone={mark} className="h-lh w-4.5" /> : <Ring at={at} tone={mark} className="h-lh" />}
-    <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-3">
-      <span title={whole} className="w-min min-w-0 grow font-medium wrap-break-word">
-        {name}
-        {(project || pull) && (
-          <span className="font-normal text-muted-foreground">{`\u2002${[project, pull && `#${pull}`].filter(Boolean).join('\u00a0')}`}</span>
-        )}
-      </span>
-      {children}
+/** The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it. */
+export function useRows(page: RefObject<HTMLElement | null>) {
+  const focused = useRef<Element>(null);
+  useLayoutEffect(() => {
+    if (!focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+  });
+  return {
+    onFocus: ({ target }: FocusEvent) => void (focused.current = target),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(e.target instanceof HTMLElement) || !e.target.matches('[data-item]')) return;
+      const works = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
+      const at = works.indexOf(e.target);
+      const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: works.length - 1 }[e.key];
+      if (to === undefined) return;
+      works[Math.max(0, Math.min(works.length - 1, to))].focus();
+      e.preventDefault();
+    },
+  };
+}
+
+const Waits = ({ since, skew }: { since?: number; skew: number }) =>
+  since !== undefined && (
+    <span className="fact">
+      depuis <Since at={since} skew={skew} />
     </span>
-  </>
-);
+  );
+
+/**
+ * « ⊙ Corriger la redirection  portail #251 », then since when at the end of the line, or under it when both do not fit.
+ * Offline nothing says that it goes on: its mark rests.
+ */
+function Line({ at, mark, name, whole, project, pull, offline, children }: Pick<Work, 'at' | 'mark' | 'name' | 'whole' | 'project' | 'pull'> & { offline: boolean; children: ReactNode }) {
+  const tone = offline && mark === 'running' ? 'resting' : mark;
+  return (
+    <>
+      {at === undefined ? <StatusMark tone={tone} className="h-lh w-4.5" /> : <Ring at={at} tone={tone} className="h-lh" />}
+      <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-3">
+        <span title={whole} className="w-min min-w-0 grow font-medium wrap-break-word">
+          {name}
+          {(project || pull) && (
+            <span className="font-normal text-muted-foreground">{`\u2002${[project, pull && `#${pull}`].filter(Boolean).join('\u00a0')}`}</span>
+          )}
+        </span>
+        {children}
+      </span>
+    </>
+  );
+}
 
 /** Where its PR is read on GitHub: its key has the repository. */
 function pullOf({ pr = '' }: Work) {
   const [, repo, number] = /^personal:(.+)#(\d+)$/.exec(pr) ?? [];
   return repo && pullUrl(repo, Number(number));
+}
+
+/** The menu of the row that a finger stays on. `works` are all that show. */
+export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void) {
+  /** The work that a finger stayed on, and the one before it while its menu leaves. */
+  const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
+  const hold = useHold<Kept<Work | Mine>>((work, on) => {
+    hand.menu(true);
+    hang({ work, on, open: true });
+  });
+  /** As its row tells it now. */
+  const kept = menu && (works.find(({ key }) => key === menu.work.key) ?? menu.work);
+  const pull = useWebLink(kept && pullOf(kept));
+  return {
+    hold,
+    opened: ({ key }: Work) => (menu?.open && menu.work.key === key) || undefined,
+    unopened: ({ key }: Work) => menu?.work.key === key && pull.failure,
+    menu: menu && kept && (
+      <ToolMenu
+        hung={{ ...menu, name: kept.name }}
+        side="bottom"
+        align="start"
+        toggled={(open) => {
+          hand.menu(open);
+          hang({ ...menu, open });
+        }}
+      >
+        <ToolLine tool={{ label: 'act' in kept && !kept.left ? kept.act : 'Ouvrir', open: () => press(kept) }} />
+        {pull.item && <ToolLine tool={{ label: 'Ouvrir la PR', detail: pull.item.label.replace(/.*#/, '#'), open: pull.activate }} />}
+      </ToolMenu>
+    ),
+  };
+}
+
+/** Some works, a row each. After the first ones the others are asked for. */
+export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
+  works: readonly (Kept<Work> & { since?: number })[];
+  most: number;
+  /** The others were asked for. */
+  all: boolean;
+  unfold: () => void;
+  skew: number;
+  offline: boolean;
+  row: ReturnType<typeof useRowMenu>;
+  press: (work: Work) => void;
+}) {
+  /** « 1 autre » would take the place of that one. */
+  const whole = all || works.length <= most + 1;
+  return (
+    <>
+      <ul>
+        {(whole ? works : works.slice(0, most)).map((work) => (
+          <li key={work.key} data-work={work.key} data-left={work.left || undefined}>
+            <button
+              type="button"
+              data-item
+              data-popup-open={row.opened(work)}
+              className="work"
+              {...row.hold(work)}
+              onClick={({ currentTarget }) => {
+                currentTarget.focus({ preventScroll: true });
+                press(work);
+              }}
+            >
+              <Line {...work} offline={offline}>
+                {!work.left && !offline && <Waits since={work.since} skew={skew} />}
+              </Line>
+              {work.says && (
+                <span data-part="says" className="fact">
+                  {work.says}
+                </span>
+              )}
+            </button>
+            {row.unopened(work)}
+          </li>
+        ))}
+      </ul>
+      {!whole && (
+        <Button
+          variant="link"
+          className="border-0 px-0 py-2 no-underline"
+          onClick={({ currentTarget }) => {
+            const rows = currentTarget.previousElementSibling;
+            flushSync(unfold);
+            rows?.children[most].querySelector('button')?.focus({ preventScroll: true });
+          }}
+        >
+          {works.length - most} autres
+        </Button>
+      )}
+    </>
+  );
 }
 
 /** The hour of the last reading. It goes by even when nothing else has changed. */
@@ -285,7 +412,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
   if (hand.on ? request?.chosen && request.key !== drawn.request : drawn.day !== day || drawn.request !== request?.key)
     draw({ day: hand.on ? drawn.day : day, request: request?.key, top: topOf(day, request) });
   const asked = !hand.on || drawn.request !== undefined ? request : undefined;
-  const seen: Held = hand.on ? holding(drawn.day, day, asked?.key) : { ...day, more: 0 };
+  const seen: Held = hand.on ? holding(drawn.day, day, asked?.key) : { ...day, more: 0, came: [] };
   const [groups, unfold] = useState(unfolded.current);
 
   const outage = asked ? undefined : seen.outage;
@@ -310,83 +437,31 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
     hand.release();
     open(work);
   };
-  /** The work that a finger stayed on, and the one before it while its menu leaves. */
-  const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
-  const hold = useHold<Kept<Work | Mine>>((work, on) => {
-    hand.menu(true);
-    hang({ work, on, open: true });
-  });
-  /** As its row tells it now. */
-  const kept = menu && (shown.find(({ key }) => key === menu.work.key) ?? menu.work);
-  const pull = useWebLink(kept && pullOf(kept));
-  const unopened = ({ key }: Work) => menu?.work.key === key && pull.failure;
+  const row = useRowMenu(shown, hand, press);
   /** What Enter does from the title. An answer has its own keys: from there it goes to the field, as in Fleet. */
   const act = reading || asked || outage?.left ? undefined : outage ? repair : first ? () => press(first) : seen.waits.length ? undefined : (create ?? write);
-  /** What was pressed can leave with the focus: the title takes it. */
-  const focused = useRef<Element>(null);
-  useLayoutEffect(() => {
-    if (!focused.current || focused.current.isConnected) return;
-    focused.current = null;
-    if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
-  });
+  const walk = useRows(page);
 
-  const waits = (since?: number) =>
-    since !== undefined && !offline && (
-      <span className="fact">
-        depuis <Since at={since} skew={skew} />
-      </span>
+  const waits = (since?: number) => !offline && <Waits since={since} skew={skew} />;
+  const group = (id: string, title: string, works: readonly Kept<Work>[], most: number, before?: ReactNode) =>
+    works.length > 0 && (
+      <section key={id} data-group={id} aria-labelledby={names + id}>
+        <h2 id={names + id}>{title}</h2>
+        <div className="min-w-0">
+          {before}
+          <Rows
+            works={works}
+            most={most}
+            all={groups.includes(id)}
+            unfold={() => unfold((unfolded.current = [...groups, id]))}
+            skew={skew}
+            offline={offline}
+            row={row}
+            press={press}
+          />
+        </div>
+      </section>
     );
-  const row = (work: Kept<Work> & { since?: number }) => (
-    <li key={work.key} data-work={work.key} data-left={work.left || undefined}>
-      <button
-        type="button"
-        data-item
-        data-popup-open={(menu?.open && menu.work.key === work.key) || undefined}
-        className="work"
-        {...hold(work)}
-        onClick={({ currentTarget }) => {
-          currentTarget.focus({ preventScroll: true });
-          press(work);
-        }}
-      >
-        <Line {...work}>{!work.left && waits(work.since)}</Line>
-        {work.says && (
-          <span data-part="says" className="fact">
-            {work.says}
-          </span>
-        )}
-      </button>
-      {unopened(work)}
-    </li>
-  );
-  const group = (id: string, title: string, works: readonly Kept<Work>[], most: number, before?: ReactNode) => {
-    /** « 1 autre » would take the place of that one. */
-    const all = groups.includes(id) || works.length <= most + 1;
-    return (
-      works.length > 0 && (
-        <section key={id} data-group={id} aria-labelledby={names + id}>
-          <h2 id={names + id}>{title}</h2>
-          <div className="min-w-0">
-            {before}
-            <ul>{(all ? works : works.slice(0, most)).map(row)}</ul>
-            {!all && (
-              <Button
-                variant="link"
-                className="border-0 px-0 py-2 no-underline"
-                onClick={({ currentTarget }) => {
-                  const rows = currentTarget.previousElementSibling;
-                  flushSync(() => unfold((unfolded.current = [...groups, id])));
-                  rows?.children[most].querySelector('button')?.focus({ preventScroll: true });
-                }}
-              >
-                {works.length - most} autres
-              </Button>
-            )}
-          </div>
-        </section>
-      )
-    );
-  };
 
   return (
     <section
@@ -395,16 +470,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
       data-part="day"
       data-hand={hand.on || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
-      onFocus={({ target }) => void (focused.current = target)}
-      onKeyDown={(e: KeyboardEvent) => {
-        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(e.target instanceof HTMLElement) || !e.target.matches('[data-item]')) return;
-        const works = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
-        const at = works.indexOf(e.target);
-        const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: works.length - 1 }[e.key];
-        if (to === undefined) return;
-        works[Math.max(0, Math.min(works.length - 1, to))].focus();
-        e.preventDefault();
-      }}
+      {...walk}
     >
       {strip && <div data-part="strip">{strip}</div>}
       <div ref={over} data-part="top" className="group/decision">
@@ -459,11 +525,11 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
               asked.card
             ) : (
               <>
-                <h2 {...(first && { tabIndex: -1, ...hold(first) })}>
+                <h2 {...(first && { tabIndex: -1, ...row.hold(first) })}>
                   {outage ? (
-                    <Line mark={outage.left ? 'resting' : 'destructive'} name="La commande de Fleet">{!outage.left && waits(outage.since)}</Line>
+                    <Line mark={outage.left ? 'resting' : 'destructive'} name="La commande de Fleet" offline={offline}>{!outage.left && waits(outage.since)}</Line>
                   ) : first ? (
-                    <Line {...first}>{!first.left && waits(first.since)}</Line>
+                    <Line {...first} offline={offline}>{!first.left && waits(first.since)}</Line>
                   ) : (
                     'Une idée\u00a0?'
                   )}
@@ -477,7 +543,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
                       ? first.says
                       : 'Écris-la, un agent peut commencer tout de suite.'}
                 </p>
-                {first && unopened(first)}
+                {first && row.unopened(first)}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <Go able={!!act} onClick={act} className="aria-disabled:opacity-100">
                     {outage ? 'Voir ce qui bloque' : first ? first.act : 'Nouveau travail'}
@@ -503,20 +569,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
-      {menu && kept && (
-        <ToolMenu
-          hung={{ ...menu, name: kept.name }}
-          side="bottom"
-          align="start"
-          toggled={(open) => {
-            hand.menu(open);
-            hang({ ...menu, open });
-          }}
-        >
-          <ToolLine tool={{ label: 'act' in kept && !kept.left ? kept.act : 'Ouvrir', open: () => press(kept) }} />
-          {pull.item && <ToolLine tool={{ label: 'Ouvrir la PR', detail: pull.item.label.replace(/.*#/, '#'), open: pull.activate }} />}
-        </ToolMenu>
-      )}
+      {row.menu}
     </section>
   );
 }

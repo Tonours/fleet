@@ -175,11 +175,10 @@ test('The picture of a menu keeps the lines that it had, whatever its choice cha
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   const lines = await menu.innerText();
-  // Another machine has tools of its own.
-  await menu.getByRole('menuitemradio', { name: 'macbook-work' }).click();
+  // The lines of both machines change with the one that is read.
+  await menu.getByRole('menuitem', { name: 'macbook-work' }).click();
   await expect(left(page)).toHaveCount(1);
   expect(await left(page).innerText()).toBe(lines);
-  await expect(left(page).locator('svg')).toHaveCount(1);
 });
 
 test('The list of profiles leaves a picture too, and the keyboard goes to the message once one is chosen', { tag: '@flow' }, async ({ page }) => {

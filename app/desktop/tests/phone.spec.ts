@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, here, hide, invitation, journal, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
+import { confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
@@ -506,25 +506,24 @@ test.describe('a phone', () => {
     await pocket(page);
     let last: Reading | undefined;
     const rig = await open(page, (board) => void (last = board), true, true, { now });
-    await tool(page, 'Diagnostic');
-    const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
+    const here = await machine(page, 'atelier');
     const lost = rig.holdRequest('snapshot');
-    await dialog.getByRole('button', { name: 'Actualiser' }).click();
-    await expect(dialog.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+    await here.getByRole('button', { name: 'Lire à nouveau' }).click();
+    await expect(here.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
     await expect.poll(lost.waiting).toBe(true);
     /** The phone has its link back: what was being read never comes, and nothing has changed since. */
     const next = rig.holdRequest('snapshot');
     await page.evaluate(() => void dispatchEvent(new Event('online')));
     await expect.poll(next.waiting).toBe(true);
     next.release(last);
-    await expect(dialog.locator('button[data-waiting]')).toHaveCount(0);
+    await expect(here.locator('button[data-waiting]')).toHaveCount(0);
     /** It fails once the good reading is there: that one stays. */
     const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
     await heard(page, 'snapshot', read + 1);
-    await expect(dialog.getByText('Connecté', { exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+    await expect(here.getByText('Elle répond.', { exact: true })).toBeVisible();
+    await visit(page, 'Aujourd’hui');
+    await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
   });
 
   test('back from sleep, Fleet reads again at once and says how old the rest is', { tag: '@flow' }, async ({ page }) => {
@@ -552,7 +551,7 @@ test.describe('a phone', () => {
     lost.release('offline');
     await page.clock.runFor(400);
     await today(page).click();
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+    await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
 
     const first = rig.holdRequest('snapshot');
     await page.reload();
@@ -648,7 +647,7 @@ test.describe('a computer', () => {
     const calls = journal(chat);
     const past = () => page.evaluate(() => [history.length, history.state]);
     const before = await past();
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : Ce poste, /);
+    await expect(source(page)).toHaveAccessibleName(/^Machine : Ce poste, /);
     const tools = await menu(page);
     await expect(tools.getByRole('menuitem', { name: 'Raccourcis' })).toBeVisible();
     await expect(tools.getByRole('menuitem', { name: 'Oublier cet ordinateur' })).toHaveCount(0);

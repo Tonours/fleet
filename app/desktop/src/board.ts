@@ -154,8 +154,55 @@ export function questionKey(q: Question) {
   return q.id ? `id:${q.id}` : JSON.stringify([q.project, q.asker, q.createdAt, q.text]);
 }
 
-/** A source inside a sentence. */
+/** The machines whose Fleet this window can read, one at a time, as it calls them. */
+export const machines: Record<Target, string> = {
+  get local() {
+    return host ?? 'Ce poste';
+  },
+  'macbook-work': 'macbook-work',
+};
+
+/** A machine inside a sentence. */
 export const hostOf = (target: Target) => (target === 'local' ? (host ?? 'ce poste') : target);
+
+/** It gives no sign any more. After another failure it answers, and its reading is what lacks. */
+export const isSilent = (error: Failure | null) => error === 'offline' || error === 'timeout';
+
+/** How a machine is, in two words, after its name in the menu. */
+export function healthOf(board: Snapshot | null, error: Failure | null): string {
+  if (error) return !isSilent(error) ? 'à vérifier' : board ? 'ne répond plus' : 'ne répond pas';
+  if (!board) return 'connexion…';
+  if (board.paused) return 'en pause';
+  return board.desktop?.dialogue || board.desktop?.decisions ? 'répond' : 'lecture seule';
+}
+
+/** What the owner can do of a reading that failed. */
+export function guidance(error: Failure, target: Target): string {
+  switch (error) {
+    case 'refused':
+      return host
+        ? `${host} n’accepte plus ce téléphone. S’il y a été révoqué, choisis « Oublier cet ordinateur » dans le menu, puis appaire-le à nouveau.`
+        : 'Fleet n’autorise pas cette lecture. Vérifie les droits du client.';
+    case 'invalidated':
+      return 'Les empreintes de ce téléphone ont changé. Oublie cet ordinateur, puis appaire-le à nouveau.';
+    case 'locked':
+      return 'Déverrouille-le. Nouvelle tentative automatique.';
+    case 'incompatible':
+      return 'Le daemon doit prendre en charge le protocole 1 et la lecture du tableau.';
+    case 'unavailable':
+      return 'Fleet répond mais le relevé n’est pas disponible. Nouvelle tentative automatique.';
+    case 'tooLarge':
+      return 'La réponse dépasse la limite de 16 Mio. Consulte le tableau avec le CLI Fleet.';
+    case 'invalid':
+      return 'Le relevé reçu est incomplet ou illisible. Vérifie la version du daemon.';
+    default:
+      if (host)
+        return `${host} doit être allumé${target === 'local' ? '' : ` et joindre ${target}`}, et Tailscale actif sur ce téléphone.`;
+      return target === 'local'
+        ? 'Vérifie que le daemon Fleet est lancé sur ce poste ou choisis le Mac dans le menu.'
+        : 'Vérifie la connexion SSH à macbook-work et le daemon sur le Mac.';
+  }
+}
 
 /** Where the detail of one check is, when no window here has it. */
 export const checkRecourse = (target: Target) => `Le détail est dans fleet control, sur ${hostOf(target)}.`;
@@ -301,13 +348,14 @@ export type PresentedBoard = ReturnType<typeof present>;
 
 export interface SourceFreshness {
   kind: 'stale' | 'partial' | 'paused' | 'disconnected' | 'idle' | 'fresh';
-  /** A dot beside the name of the source. */
+  /** A dot beside the name of the machine. */
   tone?: 'warning';
-  /** Read after the name of the source: « Ce poste, tout est à jour ». */
+  /** Read after the name of the machine: « Ce poste, tout est à jour ». */
   label: string;
-  /** Beside « Actualiser », in the menu. */
+  /** Beside « Lire à nouveau », in the menu. */
   detail: string;
   staleSources: Snapshot['sources'];
+  /** What the reading lacks besides its stale sources. */
   partialReasons: string[];
   confirmedIdle: boolean;
 }
@@ -324,7 +372,7 @@ const known: Record<string, [name: string, short: string, doubt: string]> = {
   watcher: ['Le suivi des reviews', 'Reviews', 'Les reviews peuvent dater.'],
 };
 
-/** The short name of a source, in the menu and in Diagnostic. */
+/** The short name of a source, in the menu and on the page of its machine. */
 export const sourceName = ({ name }: Snapshot['sources'][number]) => known[name.toLowerCase()]?.[1] ?? name;
 
 function late(source: Snapshot['sources'][number], reference: string) {
@@ -377,11 +425,6 @@ export function sourceFreshness(
   const unread = board.sources.filter((s) => !s.stale && !observed(s));
   if (unread.length) {
     partialReasons.push(`Première lecture non confirmée · ${unread.map(sourceName).join(', ')}.`);
-  }
-  if (staleSources.length > 0) {
-    partialReasons.push(
-      `Source${staleSources.length > 1 ? 's' : ''} à actualiser : ${staleSources.map(sourceName).join(', ')}.`,
-    );
   }
   if (omitted.total > 0) {
     partialReasons.push(`Hors de ce relevé : ${omitted.breakdown.join(' · ')}.`);
@@ -443,7 +486,8 @@ export function sourceFreshness(
   const busy = board.threads.items.some((t) => t.state !== 'resolved') ||
     board.desktop?.agents?.length || board.desktop?.others?.length ||
     board.desktop?.missions?.some((mission) => mission.members.some((m) => m.stage !== 'done')) ||
-    board.desktop?.watch?.some((w) => w.state === 'running') || board.prs?.requests?.length;
+    board.desktop?.watch?.some((w) => w.state === 'running') || board.prs?.requests?.length ||
+    board.prs?.groups?.some(({ items }) => items.some(({ forYou }) => forYou));
   const idle = !hasAttention && !busy;
   return {
     ...told,
@@ -476,15 +520,12 @@ const daysBetween = (date: Date, reference: Date) =>
 
 /**
  * Every date of the app, as a person says it on the day of the snapshot, in local time.
- * Without a snapshot it is the whole date, with its seconds: only Diagnostic shows it.
  * The snapshot of another day than `now` is an old one: its « hier » is not the reader's, so the date is written.
  * From the seventh day a date stands alone, unless what it dates needs its hour: `timed`.
  */
-export function dateLabel(value: string | number, reference?: string, now = new Date(), timed = false): string {
+export function dateLabel(value: string | number, reference: string, now = new Date(), timed = false): string {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return 'Date inconnue';
-  if (!reference)
-    return `${pad(date.getDate())}/${pad(date.getMonth() + 1)}/${date.getFullYear()} ${clock(date)}:${pad(date.getSeconds())}`;
   const today = new Date(reference);
   if (daysBetween(today, now) !== 0) return `${dayOf(date, now)}, ${clock(date)}`;
   const days = daysBetween(date, today);

@@ -1,32 +1,33 @@
-import { Menu } from '@base-ui/react/menu';
-import { Check, Monitor } from 'lucide-react';
+import { Monitor } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '#lib/utils';
 import { toolLook, toolSign, toolWords } from './spaces';
-import { menuRow, MenuRule, ToolLine, ToolMenu, type Tool } from './tool-menu';
+import { MenuRule, ToolLine, ToolMenu, type Tool } from './tool-menu';
 import { Button } from './ui/button';
 
-/** The only menu of the bar: every subject, where Fleet is read, how fresh that is, and the tools. */
-export function SourceMenu<Target extends string>({
-  names,
-  target,
-  choose,
+/** The only menu of the bar: every subject, the machines, how old their reading is, and the tools. */
+export function Machines({
+  name,
   state,
   late,
   elsewhere,
+  silent,
   first,
+  machines,
   tools,
 }: {
-  names: Record<Target, string>;
-  target: Target;
-  choose: (target: Target) => void;
-  /** Read after the name of the source. */
+  /** The machine that the window reads. */
+  name: string;
+  /** Read after its name. */
   state: string;
   /** Said by a dot. */
   late: boolean;
   /** It is not the usual one: its name stays in a narrow window, as when it is late. */
   elsewhere: boolean;
+  /** It gives no sign any more: its button says so where the bar has the room, and its page everywhere. */
+  silent: boolean;
   first?: Tool;
+  machines: Tool[];
   tools: Tool[];
 }) {
   // The lines stay while the menu is open. One whose tool left does nothing: the next one must not slide under the key.
@@ -35,6 +36,7 @@ export function SourceMenu<Target extends string>({
   const keep = (old: Tool) => offered.find((tool) => tool.label === old.label) ?? { ...old, disabled: true };
   const top = held ? held.first && keep(held.first) : first;
   const lines = held?.tools.map(keep) ?? tools;
+  const says = name + (silent ? ' ne répond plus' : '');
   return (
     <ToolMenu
       side="bottom"
@@ -42,16 +44,19 @@ export function SourceMenu<Target extends string>({
       toggled={(open) => hold(open ? { first, tools } : undefined)}
       trigger={
         <Button
-          id="source"
+          id="machines"
           variant="ghost"
-          data-part="source"
-          aria-label={`Source Fleet : ${names[target]}, ${state}`}
-          title={`${names[target]}, ${state}`}
-          className={cn(toolLook, (late || elsewhere) && 'phone:w-auto phone:px-3.5')}
+          data-part="machines"
+          aria-label={`Machine : ${says}, ${state}`}
+          title={`${says}, ${state}`}
+          className={cn(toolLook, (late || elsewhere) && 'phone:w-auto phone:px-3.5', silent && 'text-warning hover:text-warning data-popup-open:text-warning')}
         >
           <Monitor aria-hidden className={toolSign} />
           {late && <span aria-hidden data-part="late-dot" className="size-2 shrink-0 rounded-full bg-warning" />}
-          <span className={late || elsewhere ? undefined : toolWords}>{names[target]}</span>
+          <span className={late || elsewhere ? undefined : toolWords}>
+            {name}
+            {silent && <span className={toolWords}> ne répond plus</span>}
+          </span>
         </Button>
       }
     >
@@ -61,16 +66,9 @@ export function SourceMenu<Target extends string>({
           <MenuRule />
         </>
       )}
-      <Menu.RadioGroup value={target} onValueChange={choose} aria-label="Source Fleet">
-        {(Object.keys(names) as Target[]).map((id) => (
-          <Menu.RadioItem key={id} value={id} closeOnClick className={menuRow}>
-            {names[id]}
-            <Menu.RadioItemIndicator>
-              <Check aria-hidden className="size-4 text-muted-foreground" />
-            </Menu.RadioItemIndicator>
-          </Menu.RadioItem>
-        ))}
-      </Menu.RadioGroup>
+      {machines.map((tool) => (
+        <ToolLine key={tool.label} tool={tool} />
+      ))}
       <MenuRule />
       {lines.map((tool) => (
         <ToolLine key={tool.label} tool={tool} />

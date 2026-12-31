@@ -394,8 +394,9 @@ test('G5c · the menu reads the chosen observation only, by keyboard', { tag: '@
   await page.keyboard.press('Enter');
   await expect(items).toHaveText([
     'Tous les sujets',
-    /^Actualiser/,
-    'Diagnostic',
+    /^Ce poste/,
+    /^macbook-work/,
+    /^Lire à nouveau/,
     'Agents bloqués',
     'Accès par dépôt',
     /^Raccourcis/,
@@ -410,8 +411,8 @@ test('G5c · the menu reads the chosen observation only, by keyboard', { tag: '@
 
   await page.keyboard.press('Enter');
   await expect(items.nth(0)).toBeFocused();
-  // Past the two sources, « Actualiser » and « Diagnostic ».
-  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  // Past the two machines and « Lire à nouveau ».
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
   await expect(blocked).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(rows(page)).toHaveCount(3);
@@ -423,7 +424,7 @@ test('G5c · the menu reads the chosen observation only, by keyboard', { tag: '@
 
   await page.keyboard.press('Enter');
   await expect(items.nth(0)).toBeFocused();
-  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(access(page).locator('[data-reference]')).toHaveCount(1);
   await page.keyboard.press('Escape');

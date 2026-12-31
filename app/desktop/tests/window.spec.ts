@@ -39,8 +39,9 @@ const stopped = (page: Page) => line(page).getByRole('status');
 const limited = 'Aperçu limité. Mets Fleet à jour pour répondre et lui écrire d’ici.';
 /** The hour of a reading, on its own day. */
 const hour = (at: string) => dateLabel(at, at, new Date(at));
+const whole = (at: number) => dateLabel(at, new Date().toISOString(), undefined, true);
 
-const refresh = (page: Page) => tool(page, /^Actualiser/);
+const refresh = (page: Page) => tool(page, /^Lire à nouveau/);
 
 /** No reading that someone asked for is on its way. */
 const settled = (page: Page) => expect(page.getByRole('main')).toHaveAttribute('aria-busy', 'false');
@@ -52,7 +53,7 @@ test('prioritizes the open question and distinguishes own PRs and requested revi
   await expect(page.locator('dt').last()).toHaveText('Reviews demandées');
   await expect(page.locator('dd').last()).toHaveText('1 parmi les 50 plus anciennes');
   await expect(page.getByRole('article').first()).toContainText('Navigation');
-  // The bar holds the name and the source, nothing else: this daemon has no space to go to.
+  // The bar holds the name and the machine, nothing else: this daemon has no space to go to.
   await expect(page.getByRole('banner')).toHaveText('FleetCe poste');
   await expect(stopped(page)).toHaveText(limited);
   await expect(page.getByRole('button')).toHaveCount(1);
@@ -113,9 +114,9 @@ test('late response never replaces the selected source', { tag: '@flow' }, async
   await settled(page);
   await page.clock.fastForward(5100);
   await expect.poll(() => targets).toEqual(['local', 'macbook-work', 'macbook-work', 'macbook-work']);
-  await expect(source(page)).toHaveAccessibleName('Source Fleet : macbook-work, en pause, relevé partiel');
+  await expect(source(page)).toHaveAccessibleName('Machine : macbook-work, en pause, relevé partiel');
   await expect(stopped(page)).toHaveText('Fleet est en pause, rien ne part.');
-  await expect(page.getByText('Indisponible')).toHaveCount(2);
+  await expect(page.getByText('Indisponible', { exact: true })).toHaveCount(2);
 });
 
 for (const [failure, message] of [
@@ -129,7 +130,7 @@ for (const [failure, message] of [
     await refresh(page);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(message);
     await expect(source(page)).toHaveAccessibleName(
-      `Source Fleet : Ce poste, ${message[0].toLowerCase()}${message.slice(1)}`,
+      `Machine : Ce poste, ${message[0].toLowerCase()}${message.slice(1)}`,
     );
     await expect(page.getByRole('article')).toHaveCount(0);
     await page.clock.fastForward(60000);
@@ -228,7 +229,7 @@ test('Réessayer retains focus through a poll and ignores duplicate reads', { ta
   await expect(page.getByRole('main')).toBeFocused();
 });
 
-test('Actualiser keeps its place through a poll, ignores duplicate reads and gives the focus back', { tag: '@flow' }, async ({ page }) => {
+test('« Lire à nouveau » keeps its place through a poll, ignores duplicate reads and gives the focus back', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
   let finish!: (value: Snapshot) => void;
   const pending = new Promise<Snapshot>(resolve => { finish = resolve; });
@@ -237,7 +238,7 @@ test('Actualiser keeps its place through a poll, ignores duplicate reads and giv
   await expect(page.getByRole('article')).toHaveCount(3);
   await source(page).focus();
   await page.keyboard.press('Enter');
-  const item = page.getByRole('menuitem', { name: /^Actualiser/ });
+  const item = page.getByRole('menuitem', { name: /^Lire à nouveau/ });
   await item.focus();
   await page.clock.fastForward(5100);
   await expect.poll(() => calls).toBe(2);
@@ -297,7 +298,7 @@ test('switching a live source clears its snapshot and cancels its scheduled poll
   });
   await expect(page.getByRole('article')).toHaveCount(3);
   await choose(page, 'macbook-work');
-  await expect(source(page)).toHaveAccessibleName('Source Fleet : macbook-work, connexion en cours');
+  await expect(source(page)).toHaveAccessibleName('Machine : macbook-work, connexion en cours');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
   await expect(page.getByRole('article')).toHaveCount(0);
   // Nothing of the other source is left, its dates included.
@@ -313,7 +314,7 @@ test('switching a live source clears its snapshot and cancels its scheduled poll
 });
 
 for (const [failure, initial, button] of [
-  ['unavailable', 1000, 'Actualiser'],
+  ['unavailable', 1000, 'Lire à nouveau'],
   ['offline', 10000, 'Réessayer'],
 ] as const) {
   test(button + ' restarts the retry delay after repeated failures', { tag: '@flow' }, async ({ page }) => {
@@ -326,7 +327,7 @@ for (const [failure, initial, button] of [
     await page.clock.fastForward(initial);
     await expect.poll(() => calls).toBe(2);
     if (button === 'Réessayer') await retry.click();
-    else await pressTool(page, /^Actualiser/);
+    else await pressTool(page, /^Lire à nouveau/);
     await expect.poll(() => calls).toBe(3);
     await settled(page);
     await page.clock.fastForward(initial - 1);
@@ -372,15 +373,13 @@ test('hidden windows pause polling and resume once on return', { tag: '@flow' },
   let reads = 0;
   await open(page, () => ({ ...fixture, at: new Date(1700000000000 + ++reads * 60000).toISOString() }));
   await expect(page.getByRole('article')).toHaveCount(3);
-  await tool(page, 'Diagnostic');
-  // Only this dialog gives the whole date.
-  const time = page.getByRole('dialog', { name: 'Diagnostic' }).getByText(/^Relevé · /);
-  await expect(time).toHaveText('Relevé · ' + dateLabel(1700000060000));
+  const time = page.getByRole('listitem').filter({ hasText: 'Travaux et agents' }).getByRole('time');
+  await expect(time).toHaveText(whole(1700000060000));
   await hide(page, true);
   await page.clock.fastForward(30000);
   expect(reads).toBe(1);
   await hide(page, false);
-  await expect(time).toHaveText('Relevé · ' + dateLabel(1700000120000));
+  await expect(time).toHaveText(whole(1700000120000));
   expect(reads).toBe(2);
 });
 

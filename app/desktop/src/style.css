@@ -982,7 +982,7 @@
    the owner does of them, then what goes on alone. */
 @layer components {
   .fact { margin: 0; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
-  [data-part=day] {
+  :is([data-part=day], [data-part=machine]) {
     container: day / inline-size;
     --inset: var(--column);
     padding-block: 1.625rem 2.5rem;
@@ -1049,7 +1049,7 @@
   /* A finger that stays on a work asks for its menu: its name is not selected under it. */
   @media (pointer: coarse) { [data-part=lead] > h2 { user-select: none } }
   /* Under a hand each text keeps the lines that it had. */
-  [data-part=day][data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
@@ -1062,9 +1062,21 @@
     > i:nth-child(3n + 2) { width: 80% }
     > i:nth-child(3n) { width: 35%; margin-bottom: 0.75rem }
   }
+  /* A machine has the page of the day: how it is, then its works and its readings, under a line. */
+  [data-part=machine] {
+    [data-part=works] { margin-top: 1rem; border-top: 1px solid var(--border) }
+    [data-part=ghost] { margin-top: 0.625rem }
+    /* How long one waits ends its line, and must not read as the start of the next column. */
+    [data-group=going] ul { column-gap: 2.5rem }
+  }
+  [data-part=health] {
+    > p { margin: 0.5rem 0 0; color: var(--foreground) }
+    > [data-part=strip] { max-width: 47.5rem; margin-block: 0.875rem 0; > p { flex-basis: 100%; margin: 0; color: var(--foreground) } }
+  }
   /* The gesture stands over its rows. */
   @container day (width < 34rem) {
     [data-part=lead] > div > button { width: 100% }
+    @variant under { [data-part=health] > div > button { width: 100% } }
     [data-part=works] section { display: block; padding-block: 0.875rem 0.375rem }
     [data-part=works] h2 { padding: 0 0 0.125rem }
   }

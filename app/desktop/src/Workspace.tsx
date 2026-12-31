@@ -55,17 +55,17 @@ import {
 import { broughtBack, clearing, inView, isRead } from './inView';
 import { threadOf, type Asking } from './beside';
 import { beside, columns, phone, useMedia } from './media';
-import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
+import { behindModal, focusTitle, modalOpen } from './modal';
 import { capital, pullHeading, shortName, wholeName } from './names';
 import { useKeyboard } from './keyboard';
 import { host } from './phone';
 import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
-import { Access } from './AccessDialog';
+import { Access } from './AccessSection';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
-import { Blockages } from './BlockagesDialog';
+import { Blockages } from './BlockagesSection';
 import { Factory, type Aim } from './FactorySpace';
 import { Drafts } from './OrderDraft';
 import { isOrder, line, ordersOf, outageOf, waitingIn } from './factory';
@@ -94,7 +94,7 @@ import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, type Mine, type Work } from './works';
+import { dayOf, inTerminal, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -109,16 +109,13 @@ function Tab({ active, from, immediateHide, children }: { active: boolean; from:
   return active || (immediateHide && stillShown) || from !== drawn || !later ? children : later;
 }
 
-/** A private observation of its own, apart from the queue. */
-type Private = 'access' | 'blockages';
+type DialogState = 'help' | 'search' | { kind: 'pulls'; pulls: readonly MovedPull[] } | 'queue';
 
-type DialogState =
-  | 'help'
-  | 'search'
-  | { kind: 'pulls'; pulls: readonly MovedPull[] }
-  | 'queue'
-  | Private
-  | `${Private}FromQueue`;
+/** What the owner asked of the page of the machine: one of its private lists, from the queue or not. */
+interface Wanted {
+  part?: 'access' | 'blockages';
+  queue?: boolean;
+}
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -398,7 +395,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const blockages = !!d.blockages;
   const orders = !!d.orders;
   const all = spacesOf(d);
-  const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
+  /** Asked for again, a list is read again, even from its own page. */
+  const [wanted, want] = useState<Wanted & { times: number }>({ times: 0 });
+  const turn = useRef<Promise<void>>(undefined);
+  const openBlockages = blockages && !props.disabled ? () => toMachine({ part: 'blockages' }) : undefined;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
@@ -418,10 +418,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
   }), [board, props.disabled, props.target, daemonKey, props.day]);
-  useLayoutEffect(() => {
-    if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
-    if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
-  }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
   const [reviewJump, setReviewJump] = useState<{ target?: string }>();
@@ -476,26 +472,24 @@ export const Workspace = memo(function Workspace(props: Props) {
     () => [
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
       { label: machines[props.target], detail: health, open: () => acts.current.toMachine() },
-      ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
-      ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
       ...(host ? [] : [{ label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' }]),
     ],
-    [blockages, checks, props.disabled, props.target, health, letters],
+    [props.target, health, letters],
   );
   useLayoutEffect(() => {
     offer(tools);
     return () => offer([]);
   }, [offer, tools]);
-  /** The search holds them all, and the queue that no menu holds. */
+  /** The search holds them all, then what no menu holds: the queue, and the lists of the machine. */
   const offered: Tool[] = [
     { ...tools[0], open: () => acts.current.openList({ kind: 'every' }, true) },
     ...(entire ? [{ label: 'Toutes les demandes', open: () => setDialog('queue'), disabled: props.disabled }] : []),
-    { ...tools[1], detail: spaces.machine, open: () => acts.current.toMachine(true) },
+    { ...tools[1], detail: spaces.machine, open: () => acts.current.toMachine({}, true) },
     ...entries,
+    ...(blockages ? [{ label: 'Agents bloqués', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'blockages' }, true), disabled: props.disabled }] : []),
+    ...(checks ? [{ label: 'Accès par dépôt', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'access' }, true), disabled: props.disabled }] : []),
     ...tools.slice(2),
   ];
-
-  const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
@@ -846,17 +840,22 @@ export const Workspace = memo(function Workspace(props: Props) {
     else toChief(quiet, thread && same(inHand.tabs, { thread })?.id);
   }
 
-  /** The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too. */
-  function toSheet(to: 'day' | 'machine', quiet = false) {
+  /**
+   * The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too, or one
+   * of its lists: its name has the focus, and comes to the top by itself (`ListSection.tsx`).
+   */
+  function toSheet(to: 'day' | 'machine', quiet = false, list: Wanted = {}) {
     flushSync(() => {
       uncover();
       go(to, quiet, false);
+      want(({ times }) => ({ ...list, times: list.part ? times + 1 : times }));
     });
-    dayPage()?.scrollTo(0, 0);
-    title.current?.focus({ preventScroll: true });
+    const page = dayPage();
+    page?.scrollTo(0, 0);
+    ((list.part && page?.querySelector<HTMLElement>(`[data-part=${list.part}] h2`)) || title.current)?.focus({ preventScroll: true });
   }
   const toDay = () => toSheet('day');
-  const toMachine = (searched = false) => toSheet('machine', searched && unchecked);
+  const toMachine = (list?: Wanted, searched = false) => toSheet('machine', searched && unchecked, list);
 
   /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
   function toRequest(item?: Waiting, decision?: Held, quiet = false) {
@@ -1216,7 +1215,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const scope = to.accessList;
       if (checks && !props.disabled && scope.target === props.target && scope.connection === daemonKey &&
           scope.epoch === d.feed.cursor.epoch) {
-        setDialog('access');
+        toMachine({ part: 'access' }, true);
       } else miss('Vérification');
       return;
     }
@@ -1514,7 +1513,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [main]);
 
   const openQueue = entire && !props.disabled ? () => setDialog('queue') : undefined;
-  const openAccess = checks && !props.disabled ? () => setDialog('access') : undefined;
+  const openAccess = checks && !props.disabled ? () => toMachine({ part: 'access' }) : undefined;
   const { counts } = omitted;
   /** The windows that hold what this reading leaves out. */
   const leads = [
@@ -1782,6 +1781,16 @@ export const Workspace = memo(function Workspace(props: Props) {
     />,
     daySlot,
   );
+  const listed = (part: 'access' | 'blockages', offered: boolean) => ({
+    scope: props,
+    offered,
+    connection: offered ? connection : null,
+    /** A page that comes back by itself, after a restart, reads nothing. */
+    asks: askedFor || moves > 0 || wanted.times > 0,
+    led: wanted.part === part,
+    turn,
+    openQueue: wanted.part === part && wanted.queue ? openQueue : undefined,
+  });
   const machine = space === 'machine' && daySlot && createPortal(
     <Machine
       target={props.target}
@@ -1799,9 +1808,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       strip={!props.error && strip}
       run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
       notes={lacking}
+      lists={
+        <Fragment key={wanted.times}>
+          <Blockages {...listed('blockages', blockages)} />
+          <Access {...listed('access', checks)} />
+        </Fragment>
+      }
       kept={drafted}
       retry={props.refresh}
-      open={openWork}
+      open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
       create={order}
       write={d.dialogue ? writeToChief : undefined}
     />,
@@ -1892,57 +1907,42 @@ export const Workspace = memo(function Workspace(props: Props) {
           close={() => openResult(undefined)}
         />
       )}
-      {(dialog === 'help' ||
-        dialog === 'search' ||
-        typeof dialog === 'object' ||
-        (dialog === 'queue' && entire) ||
-        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
-        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
-        <ReturnFocus>
-          {dialog === 'help' ? (
-            <Help all={all} close={() => setDialog(undefined)} />
-          ) : dialog === 'search' ? (
-            <Palette
-              board={board}
-              target={props.target}
-              connection={daemonKey}
-              offline={props.disabled}
-              committed={committed}
-              loaded={loaded.current}
-              tools={offered}
-              go={follow}
-              close={() => setDialog(undefined)}
-            />
-          ) : typeof dialog === 'object' && dialog.kind === 'pulls' ? (
-            <PullsDialog
-              pulls={dialog.pulls}
-              openPersonal={() => {
-                setDialog(undefined);
-                go('personal');
-              }}
-              close={() => setDialog(undefined)}
-            />
-          ) : dialog === 'queue' ? (
-            <Queue
-              scope={props}
-              connection={connection}
-              sending={!!pending}
-              blocked={blocked}
-              trust={trust}
-              decide={decideExactly}
-              openAccess={checks ? () => setDialog('accessFromQueue') : undefined}
-              openBlockages={blockages ? () => setDialog('blockagesFromQueue') : undefined}
-              close={() => setDialog(undefined)}
-            />
-          ) : (
-            <Observation
-              scope={props}
-              connection={connection}
-              openQueue={typeof dialog === 'string' && dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
-              close={() => setDialog(undefined)}
-            />
-          )}
-        </ReturnFocus>
+      {dialog === 'help' && <Help all={all} close={() => setDialog(undefined)} />}
+      {dialog === 'search' && (
+        <Palette
+          board={board}
+          target={props.target}
+          connection={daemonKey}
+          offline={props.disabled}
+          committed={committed}
+          loaded={loaded.current}
+          tools={offered}
+          go={follow}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === 'queue' && entire && (
+        <Queue
+          scope={props}
+          connection={connection}
+          sending={!!pending}
+          blocked={blocked}
+          trust={trust}
+          decide={decideExactly}
+          openAccess={checks ? () => toMachine({ part: 'access', queue: true }) : undefined}
+          openBlockages={blockages ? () => toMachine({ part: 'blockages', queue: true }) : undefined}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {typeof dialog === 'object' && (
+        <PullsDialog
+          pulls={dialog.pulls}
+          openPersonal={() => {
+            setDialog(undefined);
+            go('personal');
+          }}
+          close={() => setDialog(undefined)}
+        />
       )}
       {paneSlot && createPortal(
         <Tab active={space === 'chief'} from={from} immediateHide>

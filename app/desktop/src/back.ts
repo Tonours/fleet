@@ -54,6 +54,9 @@ export function listenToBack() {
   settle();
 }
 
+/** Whether something covers the page. What comes on it by itself meanwhile would close first. */
+export const covered = () => layers.some(({ over }) => over);
+
 /** Closes all that covers the page, for what leads elsewhere without a press on the page. */
 export const uncover = () => layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
 

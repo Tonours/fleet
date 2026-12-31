@@ -210,10 +210,13 @@ impl Orders {
         Ok(parse_ms(&at))
     }
 
+    /// A window's line of an order, on one read of its record: the daemon answers
+    /// nobody else meanwhile.
     fn row(&self, order: &Order) -> CallResult<Value> {
-        let shown = self.summary(order)?;
-        let (judgement, pull) = self.judged(order)?;
         let facts = self.storage.order_facts(&order.id)?;
+        let judged = self.judged_on(order, &facts)?;
+        let shown = self.summary_on(order, &facts, &judged)?;
+        let (judgement, pull) = judged;
         let closed = order.closed_at.is_some();
         let waits = shown["next"]["who"] == "owner";
         let asked = self.storage.order_slug_asked(&order.id)?;

@@ -17,6 +17,7 @@ mod starts;
 mod steers;
 #[path = "../../tests/common/threads.rs"]
 mod threads;
+mod wakes;
 
 use doubles::Heard;
 use std::os::unix::fs::PermissionsExt;
@@ -35,6 +36,9 @@ const PARENT: &str = "FLEET_BENCH_PARENT";
 
 fn main() {
     doubles::dispatch();
+    if wakes::asked() {
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flags, chosen): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg.starts_with("--"));

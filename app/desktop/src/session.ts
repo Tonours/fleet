@@ -9,6 +9,8 @@ export interface Entry {
   source?: string;
   /** What became of a message. */
   status?: string;
+  /** What it waits for as it leaves. */
+  wait?: import('#components/ui/button').Wait;
   /** Until when it belongs to the present, when that is not its own time. */
   until?: number;
 }

@@ -1018,6 +1018,32 @@ pub struct SlackSending {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlackSayRecord {
+    pub dedup_key: String,
+    pub channel: String,
+    pub thread_ts: Option<String>,
+    pub text_hash: String,
+    pub attempt: String,
+    pub floor_ts: Option<String>,
+    pub ts: Option<String>,
+    pub permalink: Option<String>,
+    pub state: String,
+    pub started_at: String,
+    pub posted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct NewSlackSay<'a> {
+    pub dedup_key: &'a str,
+    pub channel: &'a str,
+    pub thread_ts: Option<&'a str>,
+    pub text_hash: &'a str,
+    pub attempt: &'a str,
+    pub floor_ts: Option<&'a str>,
+    pub started_at: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlackWatch {
     pub channel: String,
     pub message_id: String,

@@ -335,8 +335,8 @@ export function holding(drawn: Day, now: Day, open = ''): Held {
       const work = become.get(row.key);
       const here = still.find((one) => one === work);
       if (here) return { ...here, key: row.key, ...('gesture' in row && { gesture: row.gesture }) };
-      const { name, whole, project, pull, mark, says, leads } = work ?? { ...row, mark: 'resting', says: over };
-      return { ...row, name, whole, project, pull, mark, says: row.says && says, leads, left: true };
+      const { name, whole, project, pull, pr, mark, says, leads } = work ?? { ...row, mark: 'resting', says: over };
+      return { ...row, name, whole, project, pull, pr, mark, says: row.says && says, leads, left: true };
     });
   return {
     waits: keep(drawn.waits, now.waits, 'N’attend plus'),

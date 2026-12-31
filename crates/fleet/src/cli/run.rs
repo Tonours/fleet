@@ -135,6 +135,7 @@ pub const USAGE: &str = "usage: fleet <command>
   settle <proposal-id> <done|failed>
   review <pr-url>
   react <slack-message> [--remove <emoji>]... [--add <emoji>]...
+  say <slack-target> (--text <text> | --text-file <path>) [--key <id>]
   hook
   machine serve
 options: [--compact | --pretty] (daemon commands; not watchdog, hook or machine)";
@@ -543,6 +544,14 @@ fn command(name: &str) -> Option<Command> {
         "settle" => ((2, 2), NO_OPTIONS),
         "review" => ((1, 1), NO_OPTIONS),
         "react" => ((1, 1), &[("add", Kind::Many), ("remove", Kind::Many)]),
+        "say" => (
+            (1, 1),
+            &[
+                ("text", Kind::Many),
+                ("text-file", Kind::Many),
+                ("key", Kind::Many),
+            ],
+        ),
         _ => return None,
     };
     Some(Command {
@@ -561,6 +570,15 @@ fn read_input(path: &str) -> Result<String, Refusal> {
             input_error(format!("cannot read {path}: {reason}"))
         }
     }
+}
+
+fn read_utf8_input(path: &str) -> Result<String, Refusal> {
+    let bytes = fs::read(path).map_err(|error| {
+        let reason = errno::code_name(&error)
+            .map_or_else(|| error.to_string(), std::string::ToString::to_string);
+        Refusal::Input(format!("cannot read {path}: {reason}"))
+    })?;
+    String::from_utf8(bytes).map_err(|_| Refusal::Input(format!("{path} is not valid UTF-8")))
 }
 
 fn bounded(value: String, what: &str, max: usize) -> Result<String, Refusal> {
@@ -1520,6 +1538,48 @@ fn build(name: &str, positionals: &[String], values: &Values) -> Result<Call, Re
                 })),
             )
             .within(THREAD_TIMEOUT_MS))
+        }
+        "say" => {
+            let texts = values.many("text").unwrap_or_default();
+            if texts.len() > 1 {
+                return usage_error("Option '--text' cannot be repeated");
+            }
+            let files = values.many("text-file").unwrap_or_default();
+            if files.len() > 1 {
+                return usage_error("Option '--text-file' cannot be repeated");
+            }
+            let raw = match (texts.first(), files.first()) {
+                (Some(_), Some(_)) => {
+                    return usage_error("use either --text or --text-file, not both");
+                }
+                (None, None) => {
+                    return usage_error("say needs --text <text> or --text-file <path>");
+                }
+                (Some(inline), None) => inline.clone(),
+                (None, Some(path)) => read_utf8_input(path)?,
+            };
+            let keys = values.many("key").unwrap_or_default();
+            if keys.len() > 1 {
+                return usage_error("Option '--key' cannot be repeated");
+            }
+            let body = bounded(raw, "say text", MAX_ASK_BYTES)?;
+            if body.trim().is_empty() {
+                return input_error("say text must not be empty");
+            }
+            if body.chars().count() > crate::daemon::slack::say::MAX_SAY_CHARS {
+                return input_error(format!(
+                    "say text must be at most {} characters",
+                    crate::daemon::slack::say::MAX_SAY_CHARS
+                ));
+            }
+            let mut params = json!({
+                "target": positionals[0],
+                "text": body,
+            });
+            if let Some(key) = keys.first() {
+                params["key"] = json!(key);
+            }
+            Ok(Call::new("say", Some(params)).within(THREAD_TIMEOUT_MS))
         }
         _ => usage_error(format!("unknown command {name}")),
     }

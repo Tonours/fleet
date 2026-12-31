@@ -257,6 +257,51 @@ pub fn owner_triggered_chief(
     storage.slack_owner_thread(channel, root)
 }
 
+/// `owner_or_exchange` for calls the chief may also make from a direct
+/// top-level Slack one-shot on the owner's own message (excluding Desktop
+/// turns per ADR-0047, channel-context/mention inspections, ticks, asks,
+/// threads, discussions, and specialists).
+pub fn owner_or_slack_chief(
+    storage: &Storage,
+    caller: &Caller,
+    is_inspection: impl Fn(&str) -> bool,
+    action: &str,
+    does: &str,
+) -> CallResult<String> {
+    match caller {
+        Caller::Session { session_id } => {
+            if is_inspection(session_id) {
+                return Err(CallError::refused(format!(
+                    "{action} refused: channel-context inspection sessions may not post to Slack"
+                )));
+            }
+            if let Some(session) = storage.session(session_id)?
+                && session.ended_at.is_none()
+                && session.agent.as_deref() == Some(INTERLOCUTOR)
+            {
+                if session.kind == SessionKind::Pane {
+                    return Ok(session_id.clone());
+                }
+                if session.kind == SessionKind::OneShot
+                    && session.stack.len() == 1
+                    && let Some((channel, root)) = session
+                        .chain
+                        .as_deref()
+                        .and_then(|chain| chain.strip_prefix(SLACK_CHAIN))
+                        .and_then(|rest| rest.split_once(':'))
+                    && storage.slack_owner_direct_thread(channel, root)?
+                {
+                    return Ok(session_id.clone());
+                }
+            }
+            Err(CallError::refused(format!(
+                "{action} refused: only the owner or {INTERLOCUTOR} {does}"
+            )))
+        }
+        _ => owner_or_exchange(storage, caller, action, does),
+    }
+}
+
 /// `owner_or_exchange` for the calls the chief also makes from the one-shot
 /// of the owner's own Slack message: starting, asking and steering a thread.
 pub fn owner_or_chief(

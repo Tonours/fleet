@@ -3,8 +3,8 @@ import type { Reading } from '../src/desktop';
 import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
-import { enlarge, goBack, large, pocket, small, unfit } from './phone';
-import { about, faint, headline, poll, raw, request, seedMessages, shapes, stopped, tinted, unmarked } from './rig';
+import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
+import { about, afterWorkspaceResize, faint, headline, poll, raw, request, scrolls, seedMessages, shapes, stopped, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -318,7 +318,7 @@ test('With nothing that waits, the day says so and offers to write a work', { ta
   await expect(space(page, /^Aujourd’hui$/)).toBeVisible();
   expect(await names(pane(page))).toEqual(['Exporter les factures en CSV', 'Thème sombre du site vitrine', 'Factures en double']);
   await lead(page).getByRole('button', { name: 'Nouveau travail' }).click();
-  await expect(factory(page).getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
+  await expect(factory(page).getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
 });
 
 test('Every key of the day leads somewhere, and Escape comes back from it', { tag: '@flow' }, async ({ page }) => {
@@ -654,6 +654,22 @@ test('A press on what came since makes the list again, and the focus stays on th
   await more(page).click();
   await expect.poll(() => names(group(page, 'Fusionner'))).toEqual(['Garder la session ouverte au changement d’onglet', 'Thème sombre du site vitrine']);
   await expect(title(page)).toBeFocused();
+});
+
+test('A mouse that stays on a row opens its page, and its right button has the menu of the browser', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await start(page, all());
+  const row = work(page, 'Importer les contacts');
+  const leaves = (pointerType: string) =>
+    row.evaluate((el, pointerType) => el.dispatchEvent(new PointerEvent('contextmenu', { pointerType, bubbles: true, cancelable: true })), pointerType);
+  expect(await leaves('mouse')).toBe(true);
+  expect(await leaves('touch')).toBe(false);
+  await row.hover();
+  await page.mouse.down();
+  await page.clock.runFor(2_000);
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(chosen(page)).toHaveText(/Importer les contacts/);
 });
 
 test('The keyboard holds the list too, until it leaves it', { tag: '@flow' }, async ({ page }) => {
@@ -1300,7 +1316,7 @@ test.describe('on a phone', () => {
     await pocket(page);
     await start(page, [invoices()], nothing);
     await lead(page).getByRole('button', { name: 'Nouveau travail' }).tap();
-    const form = factory(page).getByRole('form', { name: 'Nouvel ordre' });
+    const form = factory(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Réparer la redirection');
     await goBack(page);
     await expect(title(page)).toBeVisible();
@@ -1355,10 +1371,11 @@ test.describe('on a phone', () => {
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
   });
 
-  /** Puts a finger on a row. What it gives back lifts it. */
-  async function touch(page: Page, row: Locator) {
-    await row.scrollIntoViewIfNeeded();
-    const { x, y } = (await row.boundingBox())!;
+  /** Puts a finger on the list, beside its rows: on one of them it would ask for its menu. What it gives back lifts it. */
+  async function touch(page: Page, title: string) {
+    const beside = group(page, title).getByRole('heading', { level: 2 });
+    await beside.scrollIntoViewIfNeeded();
+    const { x, y } = (await beside.boundingBox())!;
     const finger = await page.context().newCDPSession(page);
     await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + 40, y: y + 10 }] });
     await drawn(page);
@@ -1368,30 +1385,197 @@ test.describe('on a phone', () => {
   test('A finger holds the list until a moment after it has left', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const { chat } = await start(page, all(), told());
-    const lift = await touch(page, work(page, 'Importer les contacts'));
+    const lift = await touch(page, 'Débloquer');
     const places = await heights(pane(page));
     chat.factory.orders = later();
     await expect(work(page, 'Corriger la redirection')).toContainText('N’attend plus');
     expect(await heights(pane(page))).toEqual(places);
     await lift();
+    await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
+  });
+
+  /** The menu that a finger asks for by staying on a work. */
+  const menu = (page: Page) => page.getByRole('menu');
+  /** The page is at rest there: no hand holds its list any more, and a finger that stops one that scrolls asks for nothing. */
+  const within = async (part: Locator) => {
+    const page = part.page();
+    await page.clock.runFor(1_200);
+    await expect(pane(page)).not.toHaveAttribute('data-hand');
+    await part.scrollIntoViewIfNeeded();
+    await afterWorkspaceResize(page);
+    await page.clock.runFor(200);
+    const { x, y } = (await part.boundingBox())!;
+    return { x: x + 60, y: y + 12 };
+  };
+  /** Its clock is the one of the test: a finger that stays takes no time. */
+  async function touched(page: Page, setup?: Setup) {
+    await pocket(page);
+    await page.clock.install({ time: now });
+    const rig = await start(page, all(), setup);
+    await expect(title(page)).toBeFocused();
+    const hand = await finger(page);
+    return {
+      ...rig, hand,
+      async stays(part: Locator) {
+        await hand.down(await within(part));
+        await page.clock.runFor(450);
+        await expect(menu(page)).toBeVisible();
+        await hand.up();
+      },
+    };
+  }
+
+  test('A finger that stays 450 ms on a work opens its menu there, and lifting it chooses nothing', { tag: '@flow' }, async ({ page }) => {
+    const { chat, hand } = await touched(page, told());
+    await page.clock.pauseAt(now + minute);
+    const row = work(page, 'Importer les contacts');
+    const at = await within(row);
+    // An answer that comes elsewhere scrolls its own page, and a list that keeps its place moves once.
+    for (const part of ['#main-pane textarea', '#main-pane textarea', '[data-part=day]']) await page.locator(part).dispatchEvent('scroll');
+    await hand.down(at);
+    await page.clock.runFor(449);
+    await expect(menu(page)).toHaveCount(0);
+    await page.clock.runFor(1);
+    await expect(menu(page)).toHaveAccessibleName('Importer les contacts');
+    await page.clock.resume();
+    const from = (await row.boundingBox())!;
+    await expect.poll(async () => (await menu(page).boundingBox())!.y - from.y - from.height).toBeCloseTo(4, 0);
+    expect((await menu(page).boundingBox())!.x).toBeCloseTo(from.x, 0);
+    await expect(row).toHaveAttribute('data-popup-open');
+    await hand.up();
+    await page.clock.runFor(5_000);
+
+    // It holds the list as the finger did.
+    const places = await heights(pane(page));
+    chat.factory.orders = later();
+    await expect(work(page, 'Corriger la redirection')).toContainText('N’attend plus');
+    expect(await heights(pane(page))).toEqual(places);
+    await expect(menu(page)).toBeVisible();
+
+    // A press beside it, on the row itself, only closes it. The list stays there as long as after a finger.
+    await page.clock.pauseAt(now + 2 * minute);
+    await page.touchscreen.tap(from.x + from.width - 10, from.y + 12);
+    const gone = async () => {
+      await page.clock.runFor(20);
+      return menu(page).count();
+    };
+    await expect.poll(gone, { intervals: [20] }).toBe(0);
+    await expect(row).toBeFocused();
+    await page.clock.runFor(800);
+    expect(await heights(pane(page))).toEqual(places);
+    await page.clock.runFor(400);
+    await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
+    await expect(pane(page)).toBeVisible();
+  });
+
+  test('The menu of a work opens its page, and its PR where it is read', { tag: '@flow' }, async ({ page }) => {
+    const { stays } = await touched(page, nothing);
+    const opened: string[] = [];
+    await page.exposeFunction('opens', (url: string) => {
+      if (opened.push(url) > 1) throw new Error('no browser');
+    });
+    await page.evaluate(() => {
+      type Invoke = (name: string, args: { url: string }) => Promise<unknown>;
+      const host = window as unknown as { opens(url: string): Promise<void>; __TAURI_INTERNALS__: { invoke: Invoke } };
+      const { invoke } = host.__TAURI_INTERNALS__;
+      host.__TAURI_INTERNALS__.invoke = (name, args) => (name === 'open_web_link' ? host.opens(args.url) : invoke(name, args));
+    });
+    const lines = menu(page).getByRole('menuitem');
+    // The one at the top has it from its title, with the words of its button.
+    const top = lead(page).getByRole('heading', { level: 2, name: /^Corriger la redirection/ });
+    await stays(top);
+    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251']);
+    await lines.nth(1).tap();
+    await expect.poll(() => opened).toEqual([url('portail', 251)]);
+    await expect(menu(page)).toHaveCount(0);
+    await expect(title(page)).toBeVisible();
+    for (const [part, where, link] of [[top, lead(page), url('portail', 251)], [work(page, 'Importer les contacts'), group(page, 'Débloquer'), url('clients', 88)]] as const) {
+      await stays(part);
+      await lines.nth(1).tap();
+      await expect(where.getByRole('status')).toHaveText(`Ouverture impossible · ${link}`);
+    }
+    await stays(work(page, 'Thème sombre'));
+    await expect(lines).toHaveText(['Ouvrir']);
+    await goBack(page);
+    await expect(menu(page)).toHaveCount(0);
+    await expect(title(page)).toBeVisible();
+    await stays(work(page, 'Importer les contacts'));
+    await lines.filter({ hasText: 'Voir ce qui bloque' }).tap();
     await expect(chosen(page)).toHaveText(/Importer les contacts/);
+  });
+
+  test('The menu of a work tells what that work has become', { tag: '@flow' }, async ({ page }) => {
+    const { chat, stays } = await touched(page, told());
+    const row = work(page, 'Corriger la redirection');
+    const lines = menu(page).getByRole('menuitem');
+    await stays(row);
+    await expect(lines).toHaveText(['Lire et fusionner', 'Ouvrir la PR#251']);
+    chat.factory.orders = [session(), contacts(), { ...invoices(), ...redirection(), title: 'Corriger la redirection à la connexion', phase: 'reviewing', who: 'fleet', pr: pr('portail', 300) }];
+    await expect(row).toContainText('#300');
+    await expect(lines).toHaveText(['Ouvrir', 'Ouvrir la PR#300']);
+    await expect(menu(page)).toHaveAccessibleName('Corriger la redirection à la connexion');
+  });
+
+  test('A finger is heard of to its end when the words under it leave', { tag: '@flow' }, async ({ page }) => {
+    const { chat, hand } = await touched(page, told());
+    await page.clock.pauseAt(now + minute);
+    const since = work(page, 'Corriger la redirection').getByText('depuis');
+    await hand.down(await within(since));
+    await expect(pane(page)).toHaveAttribute('data-hand');
+    chat.factory.orders = later();
+    await expect(since).toHaveCount(0);
+    // The page scrolls.
+    await hand.lost();
+    await page.clock.runFor(5_000);
+    await expect(menu(page)).toHaveCount(0);
+    await expect(pane(page)).not.toHaveAttribute('data-hand');
+  });
+
+  test('A finger that moves, lifts sooner, or stops a page that scrolls opens no menu', { tag: '@flow' }, async ({ page }) => {
+    const { hand } = await touched(page);
+    await page.clock.pauseAt(now + minute);
+    const row = work(page, 'Importer les contacts');
+    await hand.down(await within(row));
+    await page.clock.runFor(200);
+    await hand.by(0, 2, 20);
+    await page.clock.runFor(2_000);
+    await expect(menu(page)).toHaveCount(0);
+    await hand.lost();
+    const { x, y } = await within(row);
+    const from = await pane(page).evaluate((el) => el.scrollTop);
+    for (const step of [2, 4]) await scrolls(pane(page), from - step);
+    await hand.down({ x, y: y + 4 });
+    await page.clock.runFor(2_000);
+    await expect(menu(page)).toHaveCount(0);
+    await hand.lost();
+    await hand.down(await within(row));
+    await page.clock.runFor(440);
+    await hand.up();
+    await page.clock.resume();
+    await expect(chosen(page)).toHaveText(/Importer les contacts/);
+    await expect(menu(page)).toHaveCount(0);
   });
 
   test('The list is held until the last finger has left it', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await page.clock.install({ time: now });
-    await start(page, all());
-    const row = work(page, 'Importer les contacts');
+    const { chat } = await start(page, all(), told());
+    const row = work(page, 'Corriger la redirection');
     await row.scrollIntoViewIfNeeded();
     const { x, y } = (await row.boundingBox())!;
+    const since = row.getByText('depuis');
+    const right = (await since.boundingBox())!.x;
     const hand = await page.context().newCDPSession(page);
     const fingers = (type: 'touchStart' | 'touchEnd', ...ids: number[]) =>
-      hand.send('Input.dispatchTouchEvent', { type, touchPoints: ids.map((id) => ({ x: x + 40 + 100 * id, y: y + 10, id })) });
+      hand.send('Input.dispatchTouchEvent', { type, touchPoints: ids.map((id) => ({ x: (id ? right : x) + 40, y: y + 12, id })) });
     await fingers('touchStart', 0, 1);
+    // The words under the second one leave.
+    chat.factory.orders = later();
+    await expect(since).toHaveCount(0);
     await fingers('touchEnd', 0);
     await page.clock.runFor(2_000);
     await expect(pane(page)).toHaveAttribute('data-hand');
-    await fingers('touchEnd');
+    await fingers('touchEnd', 1);
     await page.clock.runFor(2_000);
     await expect(pane(page)).not.toHaveAttribute('data-hand');
   });
@@ -1402,7 +1586,7 @@ test.describe('on a phone', () => {
     const { chat } = await start(page, held('theme', 'double'), told(nothing));
     const why = group(page, 'À l’arrêt').getByRole('paragraph');
     await expect(why).toHaveText('Deux travaux attendent la commande de Fleet et repartiront seuls avec elle.');
-    await touch(page, work(page, 'Thème sombre'));
+    await touch(page, 'À l’arrêt');
     const places = await heights(pane(page));
     chat.factory.orders = held('double');
     await expect(why).toHaveText('Un travail attend la commande de Fleet et repartira seul avec elle.');
@@ -1431,7 +1615,7 @@ test.describe('on a phone', () => {
     await page.getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier' }).tap();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
-    await touch(page, work(page, 'Importer les contacts'));
+    await touch(page, 'Débloquer');
     const places = await heights(pane(page));
     refuses();
     await expect(page.locator('[data-part=late]')).toHaveText('Ce téléphone n’a pas pu oublier atelier. Réessaie.');

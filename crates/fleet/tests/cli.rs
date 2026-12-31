@@ -3119,3 +3119,123 @@ fn shell_word_reads_back_byte_for_byte_in_bash() {
         assert_eq!(String::from_utf8(read.stdout).unwrap(), path, "{word}");
     }
 }
+
+#[test]
+fn say_cli_validates_arguments_reads_strict_utf8_and_forwards_rpc() {
+    run(async {
+        let dir = temp_dir();
+        let msg_path = dir.path().join("recap.txt");
+        let body = "Recap line 1\n  line 2  \n";
+        fs::write(&msg_path, body).expect("write recap");
+        let empty_path = dir.path().join("empty.txt");
+        fs::write(&empty_path, "   \n\t").expect("write empty");
+        let bad_utf8_path = dir.path().join("bad.bin");
+        fs::write(&bad_utf8_path, [0xff_u8, 0xfe, 0x61]).expect("write bad utf8");
+        let huge_path = dir.path().join("huge.txt");
+        fs::write(&huge_path, "a".repeat(70_000)).expect("write huge");
+        let missing_path = dir.path().join("missing.txt");
+
+        let server = recording_server();
+        let env = [("FLEET_SOCKET", text(&server.path))];
+        let msg = text(&msg_path);
+
+        // Happy path: bare channel (--text-file), inline --text, permalink + --key, and `--`.
+        let ok = fleet(&["say", "C0123ABCD", "--text-file", msg], &env).await;
+        assert_eq!(ok.status, 0, "{}", ok.stderr);
+        assert_eq!(
+            server.requests.lock().unwrap()[0],
+            json!({"method":"say","params":{"target":"C0123ABCD","text":body}})
+        );
+
+        let inline = fleet(&["say", "C0123ABCD", "--text", "Inline recap"], &env).await;
+        assert_eq!(inline.status, 0, "{}", inline.stderr);
+        assert_eq!(
+            server.requests.lock().unwrap()[1],
+            json!({"method":"say","params":{"target":"C0123ABCD","text":"Inline recap"}})
+        );
+
+        let with_key = fleet(
+            &[
+                "say",
+                "https://acme.slack.com/archives/C0123ABCD/p1796749589800259",
+                "--text-file",
+                msg,
+                "--key",
+                "recap-1",
+            ],
+            &env,
+        )
+        .await;
+        assert_eq!(with_key.status, 0, "{}", with_key.stderr);
+        assert_eq!(
+            server.requests.lock().unwrap()[2],
+            json!({"method":"say","params":{
+                "target":"https://acme.slack.com/archives/C0123ABCD/p1796749589800259",
+                "text":body,
+                "key":"recap-1"
+            }})
+        );
+
+        let dashed = fleet(&["say", "--text-file", msg, "--", "-bad-target"], &env).await;
+        assert_eq!(dashed.status, 0, "{}", dashed.stderr);
+        assert_eq!(
+            server.requests.lock().unwrap()[3],
+            json!({"method":"say","params":{"target":"-bad-target","text":body}})
+        );
+
+        // Help combined with an invalid flag in both orders prints say usage and exits 0.
+        for help_args in [
+            vec!["say", "--help"],
+            vec!["say", "--help", "--bogus"],
+            vec!["say", "--bogus", "--help"],
+        ] {
+            let ran = fleet(&help_args, &env).await;
+            assert_eq!(ran.status, 0, "{help_args:?}: {}", ran.stderr);
+            assert!(
+                ran.stdout
+                    .contains("say <slack-target> (--text <text> | --text-file <path>)"),
+                "{}",
+                ran.stdout
+            );
+        }
+
+        // Usage errors (exit 2) never touch the daemon socket.
+        let count = counting_server();
+        for bad_args in [
+            vec!["say"],
+            vec!["say", "C0123ABCD"],
+            vec!["say", "C0123ABCD", "--text"],
+            vec!["say", "C0123ABCD", "--text-file"],
+            vec!["say", "C0123ABCD", "--text-file", "--other"],
+            vec!["say", "C0123ABCD", "--text", "hi", "--text-file", msg],
+            vec!["say", "C0123ABCD", "--text", "a", "--text", "b"],
+            vec!["say", "C0123ABCD", "--text-file", msg, "--text-file", msg],
+            vec![
+                "say",
+                "C0123ABCD",
+                "--text-file",
+                msg,
+                "--key",
+                "a",
+                "--key",
+                "b",
+            ],
+            vec!["say", "C0123ABCD", "extra", "--text-file", msg],
+        ] {
+            let ran = fleet(&bad_args, &count.env()).await;
+            assert_eq!(ran.status, 2, "{bad_args:?}: {}", ran.stderr);
+        }
+
+        // Input errors (exit 1): missing file, invalid UTF-8, whitespace-only, oversized file.
+        for bad_file in [
+            text(&missing_path),
+            text(&bad_utf8_path),
+            text(&empty_path),
+            text(&huge_path),
+        ] {
+            let ran = fleet(&["say", "C0123ABCD", "--text-file", bad_file], &count.env()).await;
+            assert_eq!(ran.status, 1, "{bad_file}: {}", ran.stderr);
+        }
+        assert_eq!(count.connections(), 0);
+    });
+}

@@ -67,9 +67,23 @@ enum Link {
     Stray,
     /// A start runs, then answers an error.
     FailReply,
-    /// A Fleet that does not know `machine-view`.
+    /// An older Fleet: no `machine-view`, and a start with fewer fields.
     Old,
 }
+
+/// The fields of a start that every Fleet of a balancer takes.
+const FIRST_FIELDS: [&str; 10] = [
+    "project",
+    "slug",
+    "task",
+    "repo",
+    "discussion",
+    "model",
+    "effort",
+    "harness",
+    "fleet",
+    "dispatch",
+];
 
 /// The machine `mini`, served on a socket.
 struct Mini {
@@ -162,7 +176,14 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
             while race.is_some() && readings() < 2 {
                 sleep(Duration::from_millis(5)).await;
             }
-            let answer = mini.here.start(Some(params)).await;
+            let fields = params.as_object().unwrap();
+            let newer = fields
+                .keys()
+                .find(|key| !FIRST_FIELDS.contains(&key.as_str()));
+            let answer = match newer.filter(|_| link == Link::Old) {
+                Some(key) => Err(CallError::other(format!("{START} does not take {key}"))),
+                None => mini.here.start(Some(params)).await,
+            };
             match link {
                 Link::LoseReply => return,
                 Link::FailReply => Err(CallError::other("database is locked")),
@@ -364,6 +385,39 @@ fn starts_a_thread_on_the_machine_that_has_room_and_answers_as_for_a_start_here(
     });
 }
 
+// it: sends what ends the thread, once, even when the reply is lost
+#[test]
+fn sends_what_ends_the_thread_once_even_when_the_reply_is_lost() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        for (link, slug) in [(Link::Up, "one"), (Link::LoseReply, "two")] {
+            world.mini.link.set(link);
+            let asked = [("slug", json!(slug)), ("done", json!("the login works"))];
+            let started = start(&balancer, &asked).await.unwrap();
+            let there = world.mini.env.thread(started["thread"].as_str().unwrap());
+            assert_eq!(there.slug, slug);
+            assert_eq!(there.done_when.as_deref(), Some("the login works"));
+        }
+        assert_eq!(world.threads(), (0, 2));
+    });
+}
+
+// it: starts here, with what ends the thread, when an older machine does not take it
+#[test]
+fn starts_here_with_what_ends_the_thread_when_an_older_machine_does_not_take_it() {
+    run(async {
+        let world = World::new();
+        world.mini.link.set(Link::Old);
+        let asked = [("done", json!("the login works"))];
+        let started = start(&world.balancer(full()), &asked).await.unwrap();
+        assert!(world.mini.asked.borrow().contains(&START.to_string()));
+        assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
+        let here = world.hub.thread(started["thread"].as_str().unwrap());
+        assert_eq!(here.done_when.as_deref(), Some("the login works"));
+    });
+}
+
 // it: asks nothing of a machine outside its hours and starts the thread here
 #[test]
 fn asks_nothing_of_a_machine_outside_its_hours_and_starts_the_thread_here() {
@@ -398,8 +452,6 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
             .await
             .unwrap();
         let balancer = world.balancer(full());
-        let done = [("slug", json!("done")), ("done", json!("the login works"))];
-        start(&balancer, &done).await.unwrap();
         let talk = [("slug", json!("talk")), ("discussion", json!(true))];
         start(&balancer, &talk).await.unwrap();
         let asked = params(&[("slug", json!("other"))]);
@@ -413,7 +465,7 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
             let refused = why(start(&balancer, &more).await);
             assert!(refused.contains(reason), "{refused}");
         }
-        assert_eq!(world.threads(), (3, 0));
+        assert_eq!(world.threads(), (2, 0));
 
         let queued = project_with(|project| {
             project.repos = world.project.repos.clone();
@@ -1351,7 +1403,7 @@ impl Pair {
 /// Starts `one` here, then `two`, which leaves for `mini`.
 #[cfg(target_os = "linux")]
 async fn start_one_here_and_one_there(hub: &std::path::Path) {
-    let stays = params(&[("slug", json!("one")), ("done", json!("it works"))]);
+    let stays = params(&[("slug", json!("one")), ("plan", json!(true))]);
     let leaves = params(&[("slug", json!("two"))]);
     for start in [stays, leaves] {
         let reply = request(hub, "thread-start", start).await;

@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order } from './factory';
-import { find, open, request, visit } from './rig';
+import { find, open, places, request, visit } from './rig';
+import { act, agent, look, other, sheet, title, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -12,8 +13,10 @@ const why = 'the logic review failed 2 times: no login. Mend it, then `fleet ord
 const stopped = () => order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, acts: ['suspend'] });
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau travail' });
-const button = (page: Page, name: string) => view(page).getByRole('button', { name, exact: true });
-const line = (page: Page) => view(page).locator('[data-part=waiting-line]');
+/** The page of the factory, or the order that stands in its place. */
+const here = (page: Page) => view(page).or(sheet(page));
+const button = (page: Page, name: string) => here(page).getByRole('button', { name, exact: true });
+const line = (page: Page) => here(page).locator('[data-part=waiting-line]');
 const check = 'Vérifier l’envoi';
 const unsure = 'Fleet l’a peut-être reçu. Le vérifier ne l’envoie pas une deuxième fois.';
 
@@ -26,8 +29,32 @@ async function factory(page: Page, orders: FullOrder[] = [stopped()], study?: St
   await visit(page, 'Usine');
   return rig;
 }
+/** The same on the sheet of its first order. */
+async function onSheet(page: Page, orders = [stopped()]) {
+  const rig = await factory(page, orders);
+  await look(page, orders[0].title!);
+  return rig;
+}
 /** From here on, a test moves the clock of the window by hand. */
 const stop = (page: Page) => page.clock.pauseAt(now + 60_000);
+/** What stops an order asks why: its question, with a reason, and the button that sends it. */
+async function asks(page: Page, name: 'Suspendre' | 'Abandonner', reason: string) {
+  await (await other(page, `${name}…`)).click();
+  const ask = page.getByRole('alertdialog');
+  await ask.getByLabel('Pourquoi').fill(reason);
+  return ask.getByRole('button', { name });
+}
+/** Whether the menu of an order still offers to stop it. */
+async function offers(page: Page, name: 'Suspendre' | 'Abandonner', can = true) {
+  const tool = await other(page, `${name}…`);
+  /** A menu comes and leaves with a frame of the window. */
+  await page.clock.runFor(50);
+  if (can) await expect(tool).toBeEnabled();
+  else await expect(tool).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(50);
+  await expect(tool).toHaveCount(0);
+}
 /** The reply is lost, and a second later, in the time of the window, Fleet is asked what it has: `asked` counts it. */
 async function lose(page: Page, held: { release: (how: string) => void }, asked: () => number, how = 'offline') {
   const before = asked();
@@ -36,7 +63,7 @@ async function lose(page: Page, held: { release: (how: string) => void }, asked:
 }
 
 const start = { act: 'start', project: 'web', slug: 'reparer-la-redirection', task: 'Réparer la redirection' } as const;
-const opened = (page: Page) => view(page).getByRole('heading', { level: 2, name: 'Son agent démarre.' });
+const opened = (page: Page) => act(page).getByText('Son agent démarre.');
 /** A request that is ready to leave, and whose reply the test holds. */
 async function typed(page: Page) {
   const rig = await factory(page, []);
@@ -86,20 +113,16 @@ test('A launch says at once what goes on, then for how long, then reads its rece
   await expect(opened(page)).toBeVisible();
   expect(held.calls()).toBe(1);
   expect(chat.factory.orders).toHaveLength(1);
-  await button(page, 'Nouveau travail').click();
+  await places(page).getByRole('button', { name: 'Nouveau travail' }).click();
   await expect(form(page).getByLabel('Demande')).toHaveValue('');
 });
 
 test('What does not lead to a page says it after 300 ms', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest, chat } = await factory(page);
-  await expect(button(page, 'Suspendre…')).toBeVisible();
+  const { holdRequest, chat } = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Demain');
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Suspendre…').press('Enter');
-  await page.clock.runFor(100);
-  const ask = page.getByRole('alertdialog');
-  await ask.getByLabel('Pourquoi').fill('Demain');
-  await ask.getByRole('button', { name: 'Suspendre' }).press('Enter');
+  await sends.press('Enter');
   await expect.poll(held.calls).toBe(1);
   await page.clock.runFor(299);
   await expect(button(page, 'Suspendre…')).toHaveAttribute('data-waiting', '');
@@ -110,7 +133,7 @@ test('What does not lead to a page says it after 300 ms', { tag: '@flow' }, asyn
   await page.clock.runFor(12_000);
   await button(page, check).press('Enter');
   await expect(line(page)).toContainText('Fleet n’a encore rien reçu');
-  await expect(ask).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   chat.factory.act({ act: 'suspend', id: 'export', reason: 'Demain' });
   await button(page, check).press('Enter');
   await expect(button(page, 'Reprendre')).toBeVisible();
@@ -173,7 +196,7 @@ test('An order of before is not the receipt of a new one', { tag: '@flow' }, asy
 
 test('A restart of before is not the receipt of a new one', { tag: '@flow' }, async ({ page }) => {
   const at = now - 500;
-  const { holdRequest } = await factory(page, [{ ...stopped(), movedAt: at, facts: [{ kind: 'retry', by: 'owner', at }] }]);
+  const { holdRequest } = await onSheet(page, [{ ...stopped(), movedAt: at, facts: [{ kind: 'retry', by: 'owner', at }] }]);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
@@ -254,7 +277,7 @@ for (const [what, says] of [
   ['refused', 'Pas parti : Fleet l’a refusé. Rien n’a changé.'],
 ])
   test(`A receipt that is read after the reply changes nothing, when Fleet ${what}`, { tag: '@flow' }, async ({ page }) => {
-    const { chat, holdRequest } = await factory(page);
+    const { chat, holdRequest } = await onSheet(page);
     await expect(button(page, 'Relancer')).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
@@ -267,62 +290,59 @@ for (const [what, says] of [
     holdRequest('orders').release();
     if (says) held.release('rejected');
     else held.pass();
-    await expect(button(page, 'Abandonner…')).toBeEnabled();
+    await offers(page, 'Abandonner');
     await expect(line(page)).toHaveText(says);
     await page.clock.runFor(3000);
     await expect(line(page)).toHaveText(says);
     early.release(before);
     await page.clock.runFor(1000);
-    await expect(button(page, 'Abandonner…')).toBeEnabled();
+    await offers(page, 'Abandonner');
     await expect(line(page)).toHaveText(says);
     expect(held.calls()).toBe(1);
   });
 
-for (const [what, name, act, then] of [
-  ['a restart', 'Relancer', { act: 'retry', id: 'export' }, 'Suspendre…'],
-  ['a suspension', 'Suspendre…', { act: 'suspend', id: 'export', reason: 'Demain' }, 'Reprendre'],
+for (const [what, did] of [
+  ['a restart', { act: 'retry', id: 'export' }],
+  ['a suspension', { act: 'suspend', id: 'export', reason: 'Demain' }],
 ] as const)
   test(`An act keeps its place until its receipt is read, whatever its order offers since: ${what}`, { tag: '@flow' }, async ({ page }) => {
-    const { chat, holdRequest } = await factory(page);
-    await expect(button(page, name)).toBeVisible();
+    const { chat, holdRequest } = await onSheet(page);
+    await expect(sheet(page)).toContainText('Relecture en panne');
+    const sends = did.act === 'suspend' ? await asks(page, 'Suspendre', did.reason) : button(page, 'Relancer');
     await stop(page);
     const held = holdRequest('order');
-    await button(page, name).press('Enter');
-    if (act.act === 'suspend') {
-      const ask = page.getByRole('alertdialog');
-      await ask.getByLabel('Pourquoi').fill(act.reason);
-      await ask.getByRole('button', { name: 'Suspendre' }).press('Enter');
-    }
+    await sends.press('Enter');
     await expect.poll(held.calls).toBe(1);
-    chat.factory.act(act);
+    chat.factory.act(did);
     await page.clock.runFor(21_000);
-    await expect(view(page).locator('[data-order]')).not.toContainText('Relecture en panne');
+    await expect(sheet(page)).not.toContainText('Relecture en panne');
     const place = await button(page, check).boundingBox();
     chat.factory.failure = 'offline';
     await lose(page, held, () => chat.factory.calls.length);
     await expect(line(page)).toHaveText(`Hors connexion. ${unsure}`);
     expect(await button(page, check).boundingBox()).toEqual(place);
-    await expect(button(page, 'Abandonner…')).toBeDisabled();
+    await offers(page, 'Abandonner', false);
     chat.factory.failure = undefined;
     await button(page, check).press('Enter');
-    await expect(button(page, then)).toBeEnabled();
+    if (did.act === 'suspend') await expect(button(page, 'Reprendre')).toBeEnabled();
+    else await offers(page, 'Suspendre');
     await expect(button(page, check)).toHaveCount(0);
     await expect(line(page)).toBeHidden();
     expect(held.calls()).toBe(1);
   });
 
 test('An act that is done takes no second press before the list is read again', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page);
+  const { chat, holdRequest } = await onSheet(page);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
   await button(page, 'Relancer').click();
   await expect.poll(held.calls).toBe(1);
   /** Its order moves meanwhile, for a reason of its own. */
-  await expect(view(page).locator('[data-order]')).toContainText('20 min');
+  await expect(agent(page)).toContainText('20 min');
   chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, movedAt: now + 1000 }));
   await page.clock.runFor(21_000);
-  await expect(view(page).locator('[data-order]')).not.toContainText('20 min');
+  await expect(agent(page)).not.toContainText('20 min');
   const done = chat.factory.act({ act: 'retry', id: 'export' });
   /** The list, the order and what else is read again once it is done: none of them comes. */
   chat.factory.failure = 'timeout';
@@ -331,22 +351,19 @@ test('An act that is done takes no second press before the list is read again', 
   await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
   await page.clock.runFor(5000);
   await button(page, 'Relance…').press('Enter');
-  await expect(button(page, 'Abandonner…')).toBeDisabled();
+  await offers(page, 'Abandonner', false);
   await expect(line(page)).toBeHidden();
   chat.factory.failure = undefined;
   await page.clock.runFor(16_000);
-  await expect(button(page, 'Abandonner…')).toBeEnabled();
+  await offers(page, 'Abandonner');
   await expect(button(page, 'Relance…')).toHaveCount(0);
   expect(chat.factory.acted).toHaveLength(1);
 });
 
 test('The order that one acts on stays on the page, however the list ranks it since', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page, [stopped(), order('menu', 'reviewing', now + 60_000, { title: 'Ouvrir le menu', who: 'owner', hold: why, action: why })]);
-  const [first, chosen] = [view(page).locator('[data-order]').first(), view(page).locator('[data-chosen]')];
-  /** Back from another view, the page shows the first of its list, and nobody chose it. */
-  const views = view(page).getByRole('navigation', { name: 'Vues de l’usine' });
-  for (const name of [/^Lignes/, /^En cours/]) await views.getByRole('button', { name }).click();
-  await expect(chosen).toContainText('Exporter');
+  const { chat, holdRequest } = await onSheet(page, [stopped(), order('menu', 'reviewing', now + 60_000, { title: 'Ouvrir le menu', who: 'owner', hold: why, action: why })]);
+  const first = page.locator('[data-order]').first();
+  await expect(first).toContainText('Exporter');
   await stop(page);
   const held = holdRequest('order');
   await button(page, 'Relancer').click();
@@ -354,47 +371,46 @@ test('The order that one acts on stays on the page, however the list ranks it si
   chat.factory.act({ act: 'retry', id: 'export' });
   await page.clock.runFor(21_000);
   await expect(first).toContainText('Ouvrir le menu');
-  await expect(chosen).toContainText('Exporter');
+  await expect(title(page)).toHaveText('Exporter');
   await expect(button(page, check)).toBeFocused();
   held.release({ version: 1, order: 'export', refused: null });
-  await expect(button(page, 'Suspendre…')).toBeEnabled();
-  await expect(chosen).toContainText('Exporter');
+  await offers(page, 'Suspendre');
+  await expect(title(page)).toHaveText('Exporter');
 });
 
 test('An order that one leaves and comes back to still waits for what it was asked', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page, [stopped(), order('menu', 'building', now, { title: 'Ouvrir le menu' })]);
-  const goTo = (title: string) => view(page).locator('[data-order]').filter({ hasText: title }).click();
+  const { chat, holdRequest } = await onSheet(page, [stopped(), order('menu', 'building', now, { title: 'Ouvrir le menu' })]);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
   await button(page, 'Relancer').click();
   await expect(button(page, 'Relance…')).toBeVisible();
-  await goTo('Ouvrir le menu');
+  await look(page, 'Ouvrir le menu');
   await expect(button(page, 'Relance…')).toHaveCount(0);
-  await expect(button(page, 'Abandonner…')).toBeEnabled();
+  await offers(page, 'Abandonner');
   await page.clock.runFor(4000);
   await expect(line(page)).toBeHidden();
-  await goTo('Exporter');
+  await look(page, 'Exporter');
   await expect(line(page)).toHaveText(/^4 s ?Fleet relance cet ordre\. Tu peux aller ailleurs\.$/);
   await expect(button(page, 'Relance…')).toBeVisible();
-  await expect(button(page, 'Abandonner…')).toBeDisabled();
+  await offers(page, 'Abandonner', false);
   await button(page, 'Relance…').click({ force: true });
   expect(held.calls()).toBe(1);
 
-  await goTo('Ouvrir le menu');
+  await look(page, 'Ouvrir le menu');
   held.release('rejected');
-  await expect(button(page, 'Abandonner…')).toBeEnabled();
-  await goTo('Exporter');
+  await offers(page, 'Abandonner');
+  await look(page, 'Exporter');
   await expect(line(page)).toHaveText('Pas parti : Fleet l’a refusé. Rien n’a changé.');
-  await goTo('Ouvrir le menu');
-  await goTo('Exporter');
+  await look(page, 'Ouvrir le menu');
+  await look(page, 'Exporter');
   await expect(button(page, 'Relancer')).toBeEnabled();
   await expect(line(page), 'a failure is told once').toBeHidden();
   expect(chat.factory.acted).toEqual([]);
 });
 
 test('An act that takes the place of another one by itself lets a press fall for a moment', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page);
+  const { chat, holdRequest } = await onSheet(page);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   const held = holdRequest('order');
@@ -419,14 +435,11 @@ test('An act that takes the place of another one by itself lets a press fall for
 });
 
 test('So does the one that comes once another is over', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page);
-  await expect(button(page, 'Suspendre…')).toBeVisible();
+  const { chat, holdRequest } = await onSheet(page);
+  const sends = await asks(page, 'Suspendre', 'Demain');
   await stop(page);
   const held = holdRequest('order');
-  await button(page, 'Suspendre…').press('Enter');
-  const ask = page.getByRole('alertdialog');
-  await ask.getByLabel('Pourquoi').fill('Demain');
-  await ask.getByRole('button', { name: 'Suspendre' }).press('Enter');
+  await sends.press('Enter');
   await expect.poll(held.calls).toBe(1);
   await page.clock.runFor(15_000);
   await expect(button(page, check)).toBeVisible();
@@ -442,34 +455,30 @@ test('So does the one that comes once another is over', { tag: '@flow' }, async 
 });
 
 test('A question that is open has not moved, and takes its press', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await factory(page);
-  await button(page, 'Abandonner…').click();
-  const ask = page.getByRole('alertdialog');
-  await ask.getByLabel('Pourquoi').fill('Plus utile');
+  const { chat } = await onSheet(page);
+  const sends = await asks(page, 'Abandonner', 'Plus utile');
   await stop(page);
-  chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, acts: ['resume'] }));
+  const aside = { act: 'suspend', id: 'export', reason: 'Demain' } as const;
+  chat.factory.act(aside);
   const read = chat.factory.calls.length;
   await expect.poll(async () => (await page.clock.runFor(250), chat.factory.calls.length), { intervals: [10] }).toBeGreaterThan(read);
   await expect(page.getByRole('button', { name: 'Reprendre', includeHidden: true })).toHaveCount(1);
-  await ask.getByRole('button', { name: 'Abandonner' }).click();
-  await expect.poll(() => chat.factory.acted).toEqual([{ act: 'abandon', id: 'export', reason: 'Plus utile' }]);
+  await sends.click();
+  await expect.poll(() => chat.factory.acted).toEqual([aside, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
 });
 
 /** The browser has an image to show first: from here on, nothing that the window leaves to a task of its own is drawn. */
 const behind = (page: Page) => page.evaluate(() => void (MessagePort.prototype.postMessage = () => {}));
 for (const [how, says, lost] of [
   ['is refused', 'Cet ordre est déjà terminé.', false],
-  ['did not leave', 'Pas parti : hors connexion. Ta raison est gardée.', true],
+  ['did not leave', 'Pas parti : hors connexion. Rien n’a changé.', true],
 ] as const)
   test(`An act that ${how} frees its button in the update that says so: the next press counts`, { tag: '@flow' }, async ({ page }) => {
-    const { chat, holdRequest } = await factory(page);
-    const again = button(page, 'Suspendre…');
-    const ask = page.getByRole('alertdialog');
-    await again.click();
-    await ask.getByLabel('Pourquoi').fill('Après la livraison.');
+    const { chat, holdRequest } = await onSheet(page);
+    await expect(button(page, 'Relancer')).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
-    await ask.getByRole('button', { name: 'Suspendre' }).click();
+    await button(page, 'Relancer').click();
     await expect.poll(held.waiting).toBe(true);
     if (lost) {
       chat.factory.failure = 'offline';
@@ -479,15 +488,25 @@ for (const [how, says, lost] of [
     }
     await behind(page);
     if (lost) await button(page, check).press('Enter');
-    else held.release({ version: 1, order: null, refused: 'order suspend refused: order export is closed' });
+    else held.release({ version: 1, order: null, refused: 'order retry refused: order export is closed' });
     await expect(line(page)).toHaveText(says);
-    await again.press('Enter');
-    await expect(ask).toHaveAttribute('data-open');
-    await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+    await button(page, 'Relancer').press('Enter');
+    await expect.poll(() => chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }]);
   });
 
+test('A reason that did not leave is kept, and says so', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await onSheet(page);
+  const send = await asks(page, 'Suspendre', 'Après la livraison.');
+  chat.factory.failure = 'rejected';
+  await send.click();
+  await expect(line(page)).toHaveText(/^Pas parti : .+\. Ta raison est gardée\.$/);
+  chat.factory.failure = undefined;
+  await (await other(page, 'Suspendre…')).click();
+  await expect(page.getByRole('alertdialog').getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+});
+
 test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await factory(page);
+  const { chat, holdRequest } = await onSheet(page);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   const first = holdRequest('order');
@@ -512,7 +531,7 @@ test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) =
 });
 
 test('A clock that comes late counts no second too many', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest } = await factory(page);
+  const { holdRequest } = await onSheet(page);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   holdRequest('order');
@@ -526,14 +545,14 @@ test('A clock that comes late counts no second too many', { tag: '@flow' }, asyn
 });
 
 test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest } = await factory(page);
+  const { holdRequest } = await onSheet(page);
   await expect(button(page, 'Relancer')).toBeVisible();
   await stop(page);
   holdRequest('order');
   await button(page, 'Relancer').press('Enter');
   await page.clock.runFor(3000);
   await expect(line(page)).toHaveText(/^3 s/);
-  await view(page).evaluate((factory) => {
+  await sheet(page).evaluate((order) => {
     const seen = window as Window & { changed?: string[] };
     seen.changed = [];
     new MutationObserver((all) => {
@@ -541,7 +560,7 @@ test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) =>
         const el = target instanceof Element ? target : target.parentElement!;
         seen.changed!.push(el.closest('[data-part=waiting-line]') ? 'line' : el.outerHTML.slice(0, 120));
       }
-    }).observe(factory, { subtree: true, childList: true, characterData: true, attributes: true });
+    }).observe(order, { subtree: true, childList: true, characterData: true, attributes: true });
   });
   await page.clock.runFor(4000);
   await expect(line(page)).toHaveText(/^7 s/);
@@ -551,28 +570,35 @@ test('Each second changes the line alone', { tag: '@flow' }, async ({ page }) =>
 });
 
 test('On a desk the line comes without moving the act that waits, nor any other', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest } = await factory(page);
-  await expect(button(page, 'Relancer')).toBeVisible();
+  const { holdRequest } = await onSheet(page);
+  const hint = act(page).getByText(/a échoué 2 fois/);
+  await expect(hint).toBeVisible();
   await stop(page);
-  const row = view(page).getByRole('button', { name: /^(En parler à Fleet|Relanc.*|Suspendre…|Abandonner…)$/ });
-  const places = async () => Promise.all((await row.all()).map((one) => one.boundingBox()));
+  const places = async () => Promise.all((await sheet(page).getByRole('button').all()).map((one) => one.boundingBox()));
   const before = await places();
-  expect(before).toHaveLength(4);
-  holdRequest('order');
+  expect(before.length).toBeGreaterThan(6);
+  const held = holdRequest('order');
   await button(page, 'Relancer').click();
   await page.clock.runFor(4000);
   await expect(line(page)).toBeVisible();
+  await expect(hint, 'it stands in the place of the hint').toBeHidden();
   expect(await places()).toEqual(before);
-  const [act, said] = [before[1]!, (await line(page).boundingBox())!];
-  expect(said.x).toBe(act.x);
-  expect(said.y).toBeGreaterThanOrEqual(act.y + act.height);
+  const [pressed, said] = [before.at(-1)!, (await line(page).boundingBox())!];
+  expect(said.x).toBe(pressed.x);
+  expect(said.y + said.height).toBeLessThanOrEqual(pressed.y);
+  held.release('rejected');
+  await expect(hint).toBeVisible();
+  await expect(line(page)).toContainText('Pas parti');
+  expect(await places()).toEqual(before);
 
+  await up(page);
   await button(page, 'Nouveau travail').click();
   await form(page).getByLabel('Demande').fill(start.task);
   await page.clock.runFor(1000);
   await expect(form(page)).toContainText('Fichiers et dossiers réservés');
   const sends = form(page).locator('[type=submit]');
   const place = (await sends.boundingBox())!;
+  holdRequest('order');
   await sends.click();
   await page.clock.runFor(4000);
   await expect(line(page)).toBeVisible();
@@ -654,6 +680,12 @@ type Day = Awaited<ReturnType<typeof day>>;
 const pending = (page: Page, of = '') =>
   page.evaluate((of) => Object.entries(localStorage).find(([key]) => key.includes(of) && key.endsWith(':pending'))![1], of);
 const words = 'Quel test échoue ?';
+/** Fleet has what was written to Nora. */
+const arrives = async (page: Page, { chat }: Day) =>
+  void chat.direct.push({
+    ...{ mission: 'parent', thread: 't2', generation: createHash('sha256').update('t2').digest('hex'), seq: 1 },
+    ...{ operation: (await pending(page)).replace('retry:', ''), message: words, sent: today, received: null, answered: null, reply: null },
+  });
 /** Where a message is written, where it shows, how it leaves, and how Fleet has it when its reply is lost. */
 const talks = {
   'the Chief': {
@@ -666,22 +698,29 @@ const talks = {
     field: 'Message direct à Nora',
     shown: (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' }).getByRole('article').last(),
     sends: 'agent-message',
-    arrives: async (page: Page, { chat }: Day) =>
-      void chat.direct.push({
-        ...{ mission: 'parent', thread: 't2', generation: createHash('sha256').update('t2').digest('hex'), seq: 1 },
-        ...{ operation: (await pending(page)).replace('retry:', ''), message: words, sent: today, received: null, answered: null, reply: null },
-      }),
+    arrives,
+  },
+  'the agent of an order': {
+    field: /^Message direct à /,
+    shown: (page: Page) => agent(page).getByRole('region', { name: /^Échange avec / }).getByRole('article').last(),
+    sends: 'agent-message',
+    arrives,
   },
 } as const;
 for (const [who, { field, shown, sends, arrives }] of Object.entries(talks))
   test(`A message to ${who} says under itself what it waits for, and is never sent twice`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1512, height: 944 });
     await page.clock.install({ time: today });
-    const rig = await day(page, morning());
+    const orders = [order('export', 'building', today, { title: 'Exporter', threadId: 't2' })];
+    const rig = await day(page, { ...morning(), prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, orders }) });
     if (who === 'an agent') {
       await find(page, 'Nora');
       await expect(name(page)).toBeFocused();
       await page.keyboard.press('Enter');
+    }
+    if (who === 'the agent of an order') {
+      await visit(page, 'Usine');
+      await look(page, 'Exporter');
     }
     const box = page.getByRole('textbox', { name: field });
     await box.fill(words);

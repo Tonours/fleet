@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order } from './factory';
 import { here, journal, open, source, visit } from './rig';
+import { look } from './sheet';
 
 // Each entry opens one dialog of the application from the page.
 const dialogs: [string, (page: Page) => Promise<void>][] = [
@@ -124,9 +125,9 @@ const hold = (page: Page) =>
 const left = (page: Page) => page.locator('[data-part=left]');
 const letGo = (page: Page) => left(page).evaluateAll((all) => all.forEach((el) => el.getAnimations()[0].finish()));
 
-for (const [name, trigger, what, zIndex] of [
+for (const [name, trigger, what, zIndex, line] of [
   ['a dialog', (page: Page) => page.getByRole('button', { name: 'Chercher' }), (page: Page) => page.getByRole('dialog'), '40'],
-  ['a question', (page: Page) => page.getByRole('button', { name: 'Abandonner…' }), (page: Page) => page.getByRole('alertdialog'), '50'],
+  ['a question', (page: Page) => page.getByRole('button', { name: 'Autres actions' }), (page: Page) => page.getByRole('alertdialog'), '50', 'Abandonner…'],
   ['a menu', source, (page: Page) => page.getByRole('menu'), '30'],
 ] as const)
   test(`What closes is gone at once, and ${name} leaves a picture that only fades`, { tag: '@flow' }, async ({ page }) => {
@@ -135,9 +136,16 @@ for (const [name, trigger, what, zIndex] of [
     await open(page, undefined, true, true, {
       prepare: (chat) => void Object.assign(chat.factory, { enabled: true, acts: true, orders: [order('export', 'building', Date.now())] }),
     });
-    await page.keyboard.press('u');
-    await trigger(page).click();
-    await expect(what(page)).toBeVisible();
+    /** A question is asked from a menu, which leaves its own picture first. */
+    const press = async () => {
+      await trigger(page).click();
+      if (line) await page.getByRole('menuitem', { name: line }).click();
+      await expect(what(page)).toBeVisible();
+      await letGo(page);
+    };
+    await visit(page, 'Usine');
+    await look(page, 'Ordre export');
+    await press();
     await expect(left(page)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(what(page)).toHaveCount(0);
@@ -159,8 +167,8 @@ for (const [name, trigger, what, zIndex] of [
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await visit(page, 'Usine');
-    await trigger(page).click();
-    await expect(what(page)).toBeVisible();
+    await look(page, 'Ordre export');
+    await press();
     await page.keyboard.press('Escape');
     await expect(what(page)).toHaveCount(0);
     await expect(trigger(page)).toBeFocused();
@@ -175,11 +183,10 @@ test('The picture of a menu keeps the lines that it had, whatever its choice cha
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
   const lines = await menu.innerText();
-  // Another machine has tools of its own.
-  await menu.getByRole('menuitemradio', { name: 'macbook-work' }).click();
+  // The lines of both machines change with the one that is read.
+  await menu.getByRole('menuitem', { name: 'macbook-work' }).click();
   await expect(left(page)).toHaveCount(1);
   expect(await left(page).innerText()).toBe(lines);
-  await expect(left(page).locator('svg')).toHaveCount(1);
 });
 
 test('The list of profiles leaves a picture too, and the keyboard goes to the message once one is chosen', { tag: '@flow' }, async ({ page }) => {

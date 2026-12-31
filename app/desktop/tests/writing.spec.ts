@@ -4,6 +4,7 @@ import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
 import { caretAt, deaf, find, ink, lines, open, poll, result, seedMessages, today, visit } from './rig';
+import { act, look, other } from './sheet';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -50,7 +51,8 @@ async function rename(form: Locator) {
 
 async function ends(page: Page, how: string) {
   await visit(page, 'Usine');
-  await usine(page).getByRole('button', { name: how }).click();
+  await look(page, 'Exporter');
+  await (await other(page, how)).click();
   return page.getByRole('alertdialog');
 }
 
@@ -645,7 +647,7 @@ for (const [name, one] of Object.entries(places))
 async function connected(page: Page, { state }: Rig, on: boolean) {
   state.offline = !on;
   await poll(page);
-  const lost = page.getByRole('button', { name: /^Source Fleet : .*hors connexion/, includeHidden: true });
+  const lost = page.getByRole('button', { name: /^Machine : .*hors connexion/, includeHidden: true });
   await expect(lost).toHaveCount(on ? 0 : 1);
 }
 
@@ -1176,14 +1178,15 @@ for (const [how, what] of [
     await question.getByLabel('Pourquoi').fill('Après la livraison.');
     Object.assign(chat.factory, what);
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await expect(usine(page).getByRole('alert')).toBeVisible();
+    await expect(act(page).getByRole('alert')).toBeVisible();
     Object.assign(chat.factory, { refusal: undefined, failure: undefined });
-    if ('failure' in what) await usine(page).getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
-    await usine(page).getByRole('button', { name: 'Suspendre…' }).press('Enter');
+    if ('failure' in what) await act(page).getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await usine(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
-    await usine(page).getByRole('button', { name: 'Suspendre…' }).press('Enter');
+    await act(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
+    await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+    await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });
 

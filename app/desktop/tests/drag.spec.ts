@@ -3,6 +3,7 @@ import { order } from './factory';
 import { finger, goBack, pocket, small } from './phone';
 import { here, open, otherViews, scrolls, source, tool, visit } from './rig';
 import { syntheticProfileOption } from './scenario';
+import { other } from './sheet';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 test.use({ timezoneId: 'Europe/Paris' });
@@ -20,7 +21,7 @@ const start = (page: Page) =>
 const profiles = (page: Page) => page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
 /** What can stand on the bottom edge, how each one opens, and what has the focus back. */
 const kinds: Record<string, { opens: (page: Page) => Promise<unknown>; from: (page: Page) => Locator; box: (page: Page) => Locator }> = {
-  'a dialog': { opens: (page) => tool(page, 'Diagnostic'), from: source, box: (page) => page.getByRole('dialog', { name: 'Diagnostic' }) },
+  'a dialog': { opens: (page) => source(page).press('?'), from: source, box: (page) => page.getByRole('dialog', { name: 'Raccourcis' }) },
   'a question': { opens: (page) => tool(page, 'Oublier cet ordinateur'), from: source, box: (page) => page.getByRole('alertdialog') },
   'a menu': { opens: (page) => source(page).click(), from: source, box: (page) => page.getByRole('menu') },
   'a choice': { opens: (page) => profiles(page).click(), from: profiles, box: (page) => page.getByRole('listbox', { name: 'Profils Fleet' }) },
@@ -434,8 +435,8 @@ test.describe('a phone held upright', () => {
   test('a sheet never leaves the finger with words in its box', { tag: '@flow' }, async ({ page }) => {
     await start(page);
     await visit(page, 'Usine');
-    await page.locator('[data-order=tva]').first().tap();
-    await page.getByRole('button', { name: 'Abandonner…' }).tap();
+    await page.locator('[data-order=tva] [data-item]').tap();
+    await (await other(page, 'Abandonner…')).tap();
     const sheet = page.getByRole('alertdialog');
     const box = sheet.getByRole('textbox', { name: 'Pourquoi' });
     await box.fill('Le client a changé d’avis');
@@ -451,7 +452,7 @@ test.describe('a phone held upright', () => {
     // Its button closes it, and the words wait there.
     await sheet.getByRole('button', { name: 'Annuler' }).tap();
     await expect(sheet).toHaveCount(0);
-    await page.getByRole('button', { name: 'Abandonner…' }).tap();
+    await (await other(page, 'Abandonner…')).tap();
     await rests(sheet);
     await expect(box).toHaveValue('Le client a changé d’avis');
     // A finger that starts in the box writes there.
@@ -482,7 +483,7 @@ test.describe('a phone held upright', () => {
     await start(page);
     await source(page).tap();
     const sheet = page.getByRole('menu');
-    const row = sheet.getByRole('menuitem', { name: 'Diagnostic' });
+    const row = sheet.getByRole('menuitem', { name: 'Oublier cet ordinateur' });
     await expect(row).toBeVisible();
     const { x, y } = (await row.boundingBox())!;
     const hand = await finger(page);
@@ -494,7 +495,7 @@ test.describe('a phone held upright', () => {
     await hand.by(30, 2);
     await hand.lost();
     await expect.poll(() => low(sheet)).toEqual({ low: 0, veil: 1 });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
     // Under the veil stand the tools.
     const other = (await otherViews(page).boundingBox())!;
     await page.touchscreen.tap(other.x + 10, other.y + 10);

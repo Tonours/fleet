@@ -512,11 +512,15 @@ export function factText({ kind, phase, axis: read, round, status, blocking, rem
 /** How long something has gone on, to the second at first. */
 export const age = (ms: number) => (ms < 60_000 ? `${Math.max(0, Math.floor(ms / 1000))} s` : span(ms));
 
-const amount = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
-export const tokens = (n: number) =>
-  n < 1000 ? plural(n, 'jeton', 'jetons') : n < 999_500 ? `${amount.format(Math.round(n / 1000) * 1000)} jetons` : `${amount.format(n / 1_000_000)} M de jetons`;
-/** What an order used so far, or in all. Nothing before a first count. */
-export const costOf = ({ cost }: OrderRow) => (cost?.total ? `${cost.whole ? '' : 'au moins '}${tokens(cost.total)}` : undefined);
+const figures = new Intl.NumberFormat('fr-FR');
+/** The tokens of an order in all, under a head that says so. */
+export const costOf = ({ cost }: OrderRow) => (cost?.total ? `${cost.whole ? '' : 'au moins '}${figures.format(cost.total)}` : 'pas encore comptés');
+/** Those of one of its steps. The daemon leaves out a step where it found none. */
+export function costIn({ cost }: OrderRow, phase: OrderPhase) {
+  if (!cost?.total) return '';
+  const used = cost.steps[phase];
+  return used ? figures.format(used) : cost.whole ? 'aucun' : 'non compté';
+}
 
 /** What the order took, in counts. A count of zero is left out. */
 export function took({ plans, versions, logic, threat, failed, high, wakes, stalls, retries }: Tally): string[] {

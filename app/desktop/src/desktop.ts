@@ -197,11 +197,16 @@ export const spaces = {
   factory: 'Usine',
   personal: 'Mes PR',
   reviews: 'Reviews',
+  machine: 'Machine',
 };
 export type Space = keyof typeof spaces;
+/** The page of a machine opens from its own button: it has no place in the bar, and no key. */
+export type InBar = Exclude<Space, 'machine'>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
-  (Object.keys(spaces) as Space[]).filter((space) => space !== 'factory' || orders);
+  (Object.keys(spaces) as Space[]).filter((space): space is InBar => space !== 'machine' && (space !== 'factory' || !!orders));
+/** The conversation stands beside its page, or its field alone under it. */
+export const isSheet = (space: Space) => space === 'day' || space === 'machine';
 const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
 /** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[]): Space | undefined {

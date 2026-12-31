@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -10,13 +10,13 @@ import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
 import { Improvements } from './FactoryImproving';
-import { Acts, LineEditor } from './FactoryLine';
+import { LineEditor } from './FactoryLine';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Studied } from './FactoryStudy';
 import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type Step, type StepPhase } from './flow';
-import { rise } from './motion';
 import { NewWork, useLaunch } from './NewWork';
-import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
+import { Marks, PullButton, Since } from './OrderFlow';
+import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
@@ -27,6 +27,10 @@ export interface Aim {
   step?: StepPhase;
   /** To the page that writes a new one. */
   create?: boolean;
+  /** From a page of this space, where closing it leads back. */
+  here?: boolean;
+  /** It has just started: its sheet comes from under its sentence. */
+  starts?: boolean;
 }
 
 interface Props {
@@ -40,33 +44,42 @@ interface Props {
   answer: (thread?: string) => (() => void) | undefined;
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
+  /** The order in hand that shows. None when its owner is there for all of them. */
+  order?: string;
+  /** Every one that they have in hand. */
+  held: readonly string[];
+  /** The link that led here last. */
   aim?: Aim;
   /** Opens an order from what tells of it. */
   open: (id: string) => void;
   /** The owner launched this one, under this name. They can have left the page that asked for it. */
   started: (id: string, name: string, left: boolean) => void;
-  /** The owner chooses another order, or another view. */
+  /** The owner leaves the order that shows for the others. */
   chose: () => void;
-  /** The step that the owner reads. None when they follow the order. */
-  looked: (step?: StepPhase) => void;
-  /** What a link led to shows. */
+  /** The page of an order shows. */
   arrived: (page: HTMLElement) => void;
   /** Whether the page of a new order shows. */
   creates: (shows: boolean) => void;
   /** The order that was asked for and could not be read, or none. */
   loses: (id?: string) => void;
-  /** What stands in the place of its page. */
-  missing: ReactNode;
+  /** What stands in the place of its sheet, under its name. */
+  missing?: { name: string; page: ReactNode };
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
+  /** The sheet of an order takes the whole window, or gives it back. */
+  alone: (alone: boolean) => void;
+  /** Fleet has what the owner wrote to an agent. */
+  onSent: () => void;
 }
 
-/** The lines slide to their new place when their order changes. Nothing moves at the first drawing. */
-function useSlide(ids: string) {
+/** The lines slide to their new place when their order changes. Nothing moves at the first drawing, nor behind a sheet. */
+function useSlide(ids: string, shown: boolean) {
   const list = useRef<HTMLUListElement>(null);
   const places = useRef(new Map<string, number>());
   useLayoutEffect(() => {
     const before = places.current;
+    places.current = new Map();
+    if (!shown) return;
     const rows = [...(list.current?.querySelectorAll<HTMLElement>('[data-order]') ?? [])];
     places.current = new Map(rows.map((row) => [row.dataset.order!, row.offsetTop]));
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -75,30 +88,34 @@ function useSlide(ids: string) {
       if (from !== undefined && from !== row.offsetTop)
         row.animate([{ translate: `0 ${from - row.offsetTop}px` }, { translate: 'none' }], { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
     }
-  }, [ids]);
+  }, [ids, shown]);
   return list;
 }
 
-/**
- * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
- * order, and this space follows it.
- */
-export function Factory({ scope, connection, orders, shown, answer, work, aim, open: opens, started, chose, looked, arrived, creates, loses, missing, talk }: Props) {
+/** The sheet of a work in hand stays as its owner left it while they read another one. */
+function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
+  const [last, keep] = useState(children);
+  if (shows && children !== last) keep(children);
+  return <Activity mode={shows ? 'visible' : 'hidden'}>{shows ? children : last}</Activity>;
+}
+
+/** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
+export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, arrived, creates, loses, missing, talk, alone, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
-  const [picked, pick] = useState<string>();
   const [line, setLine] = useState<string>();
-  /** The link that led here, until the owner chooses an order. */
-  const [came, setCame] = useState<Aim>();
+  /** The one that shows. It stays while another space does, as long as its owner has it in hand. */
+  const [on, follow] = useState(order);
+  const next = shown ? order : held.find((id) => id === on);
+  if (next !== on) follow(next);
   const [followed, setFollowed] = useState<Aim>();
   if (aim !== followed) {
     setFollowed(aim);
-    setCame(aim);
-    if (aim) {
-      setView(aim.create ? 'new' : past.rows.some(({ id }) => id === aim.id) ? 'closed' : 'open');
-      pick(aim.id);
-    }
+    if (aim?.create) setView('new');
+    else if (aim && (aim.starts || !aim.id)) setView('open');
   }
+  /** The link that led to it. */
+  const came = aim?.id === on ? aim : undefined;
   const now = scope.board.at;
   const offline = !connection;
   /** What the owner may do here, and not only see. */
@@ -118,17 +135,14 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   const members = scope.board.desktop.missions.flatMap((mission) => mission.members);
   const improving = improvingOf(page, scope.board);
   const waiting = waitingIn(page, scope.board);
-  /** The one being read stays when it closes, until the owner goes elsewhere. */
-  const had = view === 'closed' ? past.rows : [...open, ...past.rows.filter(({ id }) => id === picked)];
+  const had = view === 'closed' ? past.rows : open;
   const listed = view === 'open' || view === 'closed';
-  /** The outage comes before every order. It is told of the list alone: an order read on its own leaves with its line. */
+  /** The outage comes before every order of the list. */
   const outage = view === 'open' ? failure : undefined;
-  const down = picked ? undefined : outage;
-  const first = down ? undefined : (had.find(({ id }) => id === picked) ?? had[0]);
+  const its = page && on ? [...open, ...past.rows].find(({ id }) => id === on) : undefined;
   /** An older one, that a link leads to: its own reading gives its line. */
-  const older = page && listed && picked && first?.id !== picked ? picked : undefined;
-  const { read, lost } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`);
-  const rows = older && read ? [...had, read.order] : had;
+  const older = page && !its ? on : undefined;
+  const { read, lost } = useOrder(scope, shown ? connection : null, page && on, `${page?.mark ?? its?.movedAt}|${orders.acted}`);
   /** One that is open and that the list does not have: the list is late. */
   const missed = older && read?.order.closedAt === null;
   useEffect(() => {
@@ -146,12 +160,20 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     loses(gone);
     if (gone && lacks.current) arrived(lacks.current);
   }, [gone]);
-  const listing = listed && !awaited && !gone ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
+  const listing = its ?? (older ? read?.order : undefined);
   const row = listing && detailed(listing, read?.order);
   /** The other work is read again without a move of the order: the later of the two readings tells it. */
   const crossed = read && page && Date.parse(read.at) > Date.parse(page.at) ? read.order : row;
-  const lines = rows.filter((one) => !outage?.held.includes(one));
-  const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join());
+  /** Until the one that has just started is read, the page around its sentence stays. */
+  const whole = !!(row || gone || (awaited && !came?.starts));
+  useLayoutEffect(() => alone(whole), [whole]);
+  /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
+  const [drawn, draw] = useState<readonly string[]>([]);
+  const sheets = drawn.filter((id) => held.includes(id));
+  if (row && !sheets.includes(row.id)) sheets.push(row.id);
+  if (sheets.length !== drawn.length || sheets.some((id, i) => id !== drawn[i])) draw(sheets);
+  const lines = had.filter((one) => !outage?.held.includes(one));
+  const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join(), shown && !whole);
   const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
   const byOf = (order: OrderRow) => {
     const harness = memberOf(order)?.pane?.harness;
@@ -159,32 +181,55 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   };
   const show = (next: View) => {
     setView(next);
-    pick(undefined);
-    setCame(undefined);
     chose();
   };
-  const choose = (id?: string) => {
-    if (id === picked) return;
-    pick(id);
-    setCame(undefined);
-    chose();
-  };
-  const writes = view === 'new';
+  const writes = view === 'new' && !on;
   useLayoutEffect(() => creates(writes), [writes]);
-  useBack(shown && view === 'new', () => show('open'));
+  useBack(shown && writes, () => show('open'));
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** The keys go on from the first line when the one that had the focus is gone. */
+  const toFirst = () => (list.current?.querySelector<HTMLElement>('[data-item]') ?? heading.current)?.focus();
+  /** From a sheet back to the page of this space that led to it, on its line when it still has one. */
+  const up = () => {
+    const line = `[data-order="${CSS.escape(on!)}"] [data-item]`;
+    flushSync(chose);
+    const own = list.current?.querySelector<HTMLElement>(line);
+    if (own) own.focus();
+    else toFirst();
+  };
+  /** Who comes from elsewhere goes back there. */
+  const back = came?.here ? up : undefined;
+  useBack(shown && !!row && !!back, up);
   const root = useRef<HTMLElement>(null);
   const launch = useLaunch(scope, (id, name) => {
     orders.act();
-    /** The page that asked for it, unless its owner left it. */
-    const asker = root.current?.querySelector('[data-part=begin]') && root.current;
-    asker?.scrollTo(0, 0);
-    flushSync(() => started(id, name, !asker));
-    rise(asker?.lastElementChild);
+    const form = root.current?.querySelector('[data-part=begin]');
+    /** Who reads something else by then, or turned to the Chief, keeps their page. */
+    const left = !form?.getClientRects().length || !!document.activeElement?.closest('#main-pane');
+    if (form) root.current!.scrollTo(0, 0);
+    flushSync(() => {
+      if (form) setView('open');
+      started(id, name, left);
+    });
+    if (document.activeElement === document.body) heading.current!.focus();
   });
-  const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
-  /** The outage can end with the focus on what tells it: the line that is then chosen takes it. */
+  const outages = useRef<HTMLElement>(null);
+  /** To what holds the orders, whole when the page has room for it. */
+  const toCause = () => {
+    outages.current?.scrollIntoView({ block: 'nearest' });
+    outages.current?.querySelector('h2')?.focus({ preventScroll: true });
+  };
+  const toOutage = () => {
+    flushSync(() => show('open'));
+    toCause();
+  };
+  /** A link that names no order leads there. */
+  useLayoutEffect(() => {
+    if (aim && !aim.id && !aim.create) toCause();
+  }, [aim]);
+  /** The outage can end with the focus on what tells it. */
   const leaves = useCallback((el: HTMLElement | null) => () => {
-    if (el?.contains(document.activeElement)) queueMicrotask(() => document.activeElement === document.body && toRow());
+    if (el?.contains(document.activeElement)) queueMicrotask(() => document.activeElement === document.body && toFirst());
   }, []);
 
   function key(e: KeyboardEvent) {
@@ -193,7 +238,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     const at = names.indexOf(e.target);
     const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: names.length - 1 }[e.key];
     if (to !== undefined) names[Math.max(0, Math.min(names.length - 1, to))].focus();
-    else if (e.key === 'ArrowRight') document.querySelector<HTMLElement>('#factory-pane :is([role=tab][aria-selected=true], [data-part=outage] h2)')?.focus();
+    else if (e.key === 'ArrowRight') e.target.click();
     else return;
     e.preventDefault();
   }
@@ -206,8 +251,14 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   ];
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
 
+  const failed = orders.failure && (
+    <StatusLabel as="p" tone="warning" className="my-3">
+      {orders.failure}.{page && ` Les ordres continuent, cette page date ${dated('de', page.at, now)}.`}
+    </StatusLabel>
+  );
   const unread = (
     <div role="status" className="empty:hidden">
+      {row && !offline && failed}
       {lost && !offline && (
         <StatusLabel as="p" tone="warning" className="mt-3 mb-0">
           {older ? `L’ordre ${older} n’a pas pu être lu` : lost}
@@ -220,28 +271,19 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     <Improvements all={improving} board={scope.board} skew={skew} offline={offline} answer={answer} work={work} />
   );
 
-  /** No line is chosen: there is none, or the one that was asked for is missing. */
-  const none = page && listed && !row && !down;
-  const lacking = gone && missing && (
-    <article ref={lacks} tabIndex={-1} aria-label="Ordre introuvable" className="order-one pt-0">
-      {missing}
-    </article>
-  );
   let body: ReactNode = null;
-  if (awaited) body = <p className="my-6 text-muted-foreground">{offline ? `L’ordre ${older} sera lu au prochain relevé.` : 'Lecture de l’ordre…'}</p>;
-  else if (none && !rows.length && improvements)
+  if (awaited) body = <p className="appear my-6 text-muted-foreground [animation-delay:300ms] [animation-fill-mode:backwards]">{offline ? `L’ordre ${older} sera lu au prochain relevé.` : 'Lecture de l’ordre…'}</p>;
+  else if (page && listed && !had.length && improvements)
     body = (
       <>
         {unread}
-        {lacking}
         {improvements}
       </>
     );
-  else if (none && !rows.length)
+  else if (page && listed && !had.length)
     body = (
       <>
         {unread}
-        {lacking}
         <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
           <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
           <p className="m-0 text-base text-muted-foreground">
@@ -269,24 +311,10 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
         </div>
       </>
     );
-  else if (page && (row || down || none)) {
-    const state = row && stateOf(row, byOf(row));
-    const again = answer(row?.threadId);
-    const merge = row?.who === 'owner' && row.phase === 'ready';
-    const pull = row?.pr && <PullButton pr={row.pr} merge={merge} variant={merge ? 'default' : 'outline'} />;
-    const reply = row && asks(row) && again && (
-      <Button variant="default" onClick={again}>
-        Répondre
-      </Button>
-    );
-    const halted = outage && row && isHalted(row) && (
-      <Button ref={leaves} variant="default" onClick={() => list.current?.querySelector<HTMLElement>('[data-outage] [data-item]')?.focus()}>
-        Voir ce qui bloque
-      </Button>
-    );
-    /** The name of an order, which chooses it. Its step is said where its marks are drawn. */
-    const named = (one: OrderRow, on: boolean, step: Step) => (
-      <button type="button" data-item aria-current={on || undefined} className="order-pick" onFocus={() => choose(one.id)} onClick={() => choose(one.id)}>
+  else if (page && listed) {
+    /** The name of an order, which opens it. Its step is said where its marks are drawn. */
+    const named = (one: OrderRow, step: Step) => (
+      <button type="button" data-item className="order-pick" onClick={() => opens(one.id)}>
         <span className="truncate text-base">{one.title || one.slug}</span>
         <span className="shrink-0 text-muted-foreground">
           {one.project}
@@ -299,6 +327,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     );
     body = (
       <>
+        {!row && unread}
         <ul ref={list} aria-label="Ordres" className="order-rows" onKeyDown={key}>
           {lines.length > 0 && (
             <li aria-hidden className="order-row order-heads">
@@ -307,19 +336,18 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
               <span>{view === 'open' ? 'Maintenant' : 'Issue'}</span>
             </li>
           )}
-          {outage && <OutageRow ref={leaves} outage={outage} on={!!down} choose={() => choose()} skew={skew} offline={offline} />}
+          {outage && <OutageRow ref={leaves} outage={outage} open={toOutage} skew={skew} offline={offline} />}
           {/* One array for both: an order that goes from one part to the other keeps the focus on its name. */}
           {[...lines.map((one) => {
-            const on = one === listing;
-            const flow = flowOf(on && row ? row : one);
-            const { word, mark } = on && state ? state : stateOf(one, byOf(one));
+            const flow = flowOf(one);
+            const { word, mark } = stateOf(one, byOf(one));
             const mine = one.who === 'owner';
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
             const optional = optionalOf(one);
             const left = remarksLeft(one);
             return (
-              <li key={one.id} data-order={one.id} data-chosen={on || undefined} className="order-row">
-                {named(one, on, flow.steps[Math.min(flow.at, 4)])}
+              <li key={one.id} data-order={one.id} className="order-row">
+                {named(one, flow.steps[Math.min(flow.at, 4)])}
                 {optional && (
                   <StatusLabel tone={optional.tone} className={cn('order-optional', !optional.tone && 'text-muted-foreground')}>
                     {optional.words}
@@ -359,11 +387,10 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
               {outage.held.length > 1 ? 'attendent la commande de Fleet et repartiront seuls avec elle' : 'attend la commande de Fleet et repartira seul avec elle'}.
             </li>
           ), ...(outage?.held ?? []).map((one) => {
-            const on = one === listing;
             const { steps, at } = flowOf(one);
             return (
-              <li key={one.id} data-order={one.id} data-halted data-chosen={on || undefined} className="order-row">
-                {named(one, on, steps[at])}
+              <li key={one.id} data-order={one.id} data-halted className="order-row">
+                {named(one, steps[at])}
               </li>
             );
           })]}
@@ -374,46 +401,22 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
           </Button>
         )}
         {improvements}
-        {unread}
-        <p role="status" className="sr-only">
-          {row && state ? `${row.title || row.slug} : ${state.now}` : down && 'La commande de Fleet ne se lance plus.'}
-        </p>
-        {down && <OutagePage ref={leaves} outage={down} target={scope.target} now={now} up={toRow} />}
-        {lacking}
-        {row && state && (
-          <OrderFlow
-            key={row.id}
-            order={row}
-            full={read?.order}
-            crossed={crossed ?? row}
-            state={state}
-            member={memberOf(row)}
-            by={byOf(row)}
-            now={now}
-            skew={skew}
-            offline={offline}
-            work={work(row.threadId)}
-            up={toRow}
-            aim={came?.id === row.id ? came : undefined}
-            looked={looked}
-            arrived={arrived}
-            talk={talk}
-            acts={
-              acts && row.closedAt === null && !(older && lost) ? (
-                <Acts scope={scope} order={row} listed={listing ?? row} offline={offline} acted={orders.act} chosen={() => choose(row.id)}>
-                  {reply}
-                  {halted}
-                  {pull}
-                </Acts>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {reply}
-                  {halted}
-                  {pull}
-                </div>
-              )
-            }
-          />
+        {outage && (
+          <>
+            <p role="status" className="sr-only">
+              La commande de Fleet ne se lance plus.
+            </p>
+            <OutagePage
+              ref={(page) => {
+                outages.current = page;
+                return leaves(page);
+              }}
+              outage={outage}
+              target={scope.target}
+              now={now}
+              up={() => list.current?.querySelector<HTMLElement>('[data-outage] [data-item]')?.focus()}
+            />
+          </>
         )}
       </>
     );
@@ -464,70 +467,122 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     );
 
   return (
-    <section
-      ref={root}
-      aria-label="Usine"
-      data-part="factory"
-      // Without a connection, nothing says that it still goes on.
-      data-offline={offline || undefined}
-      className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
-    >
-      <header data-part="factory-head">
-        <h1
-          tabIndex={-1}
-          className="m-0 text-base font-semibold outline-none"
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowDown' || !(row || down)) return;
-            e.preventDefault();
-            toRow();
-          }}
-        >
-          {!page
-            ? 'Usine'
-            : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
-          {waiting > 0 && `, ${waiting} pour toi`}
-          {oldest && !offline && (
-            <span className="font-normal text-muted-foreground">
-              {waiting > 1 && ', le premier'} depuis <Since at={oldest} skew={skew} />
-            </span>
+    <>
+      <section
+        ref={root}
+        aria-label="Usine"
+        data-part="factory"
+        hidden={!!(row || gone)}
+        // Without a connection, nothing says that it still goes on.
+        data-offline={offline || undefined}
+        className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
+      >
+        <header data-part="factory-head">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            className="m-0 text-base font-semibold outline-none"
+            onKeyDown={(e) => {
+              const first = list.current?.querySelector<HTMLElement>('[data-item]');
+              if (e.key !== 'ArrowDown' || !first) return;
+              e.preventDefault();
+              first.focus();
+            }}
+          >
+            {!page
+              ? 'Usine'
+              : [open.length && ordersOf(open.length), improving.length && improvementsOf(improving.length)].filter(Boolean).join(' et ') || 'Rien en cours'}
+            {waiting > 0 && `, ${waiting} pour toi`}
+            {oldest && !offline && (
+              <span className="font-normal text-muted-foreground">
+                {waiting > 1 && ', le premier'} depuis <Since at={oldest} skew={skew} />
+              </span>
+            )}
+          </h1>
+          {views.length > 1 && (
+            <nav aria-label="Vues de l’usine" className="flex flex-wrap gap-1">
+              {views.map(({ id, name, count }) => (
+                <Button
+                  key={id}
+                  variant="ghost"
+                  aria-current={view === id || undefined}
+                  className="rounded-none -outline-offset-2 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                  onClick={() => show(id)}
+                >
+                  {name}
+                  {!!count && (
+                    <span className="tabular-nums">
+                      {count}
+                      <span className="sr-only"> {count > 1 ? 'propositions' : 'proposition'}</span>
+                    </span>
+                  )}
+                </Button>
+              ))}
+            </nav>
           )}
-        </h1>
-        {views.length > 1 && (
-          <nav aria-label="Vues de l’usine" className="flex flex-wrap gap-1">
-            {views.map(({ id, name, count }) => (
-              <Button
-                key={id}
-                variant="ghost"
-                aria-current={view === id || undefined}
-                className="rounded-none -outline-offset-2 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
-                onClick={() => show(id)}
-              >
-                {name}
-                {!!count && (
-                  <span className="tabular-nums">
-                    {count}
-                    <span className="sr-only"> {count > 1 ? 'propositions' : 'proposition'}</span>
-                  </span>
-                )}
-              </Button>
-            ))}
-          </nav>
-        )}
-        {own && (
-          <Button variant="outline" className="ml-auto" aria-pressed={view === 'new'} onClick={() => show('new')}>
-            Nouveau travail
-          </Button>
-        )}
-      </header>
-      <div role="status" className="empty:hidden">
-        {!page && !orders.failure && <p className="my-6 text-muted-foreground">Lecture des ordres…</p>}
-        {orders.failure && (
-          <StatusLabel as="p" tone="warning" className="my-3">
-            {orders.failure}.{page && ` Les ordres continuent, cette page date ${dated('de', page.at, now)}.`}
-          </StatusLabel>
-        )}
-      </div>
-      <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
-    </section>
+          {own && (
+            <Button variant="outline" className="ml-auto" aria-pressed={view === 'new'} onClick={() => show('new')}>
+              Nouveau travail
+            </Button>
+          )}
+        </header>
+        <div role="status" className="empty:hidden">
+          {!page && !orders.failure && <p className="my-6 text-muted-foreground">Lecture des ordres…</p>}
+          {failed}
+        </div>
+        <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
+      </section>
+      {sheets.map((id) => (
+        <Kept key={id} shows={id === row?.id}>
+          {row && id === row.id && (
+            <Sheet
+              scope={scope}
+              order={row}
+              full={read?.order}
+              crossed={crossed ?? row}
+              listing={listing!}
+              state={stateOf(row, byOf(row))}
+              member={memberOf(row)}
+              by={byOf(row)}
+              now={now}
+              skew={skew}
+              offline={offline}
+              shown={shown}
+              lost={!!older && !!lost}
+              answer={answer(row.threadId)}
+              blocked={failure && isHalted(row) ? toOutage : undefined}
+              work={work(row.threadId)}
+              up={back}
+              aim={came}
+              arrived={arrived}
+              talk={talk}
+              acted={orders.act}
+              onSent={onSent}
+            >
+              {unread}
+            </Sheet>
+          )}
+        </Kept>
+      ))}
+      {gone && missing && (
+        <section aria-label="Ordre" data-part="sheet" className="scroller h-full min-w-0 bg-none wrap-anywhere">
+          <article ref={lacks} aria-label="Ordre introuvable" className="order-one grid-cols-1">
+            <div className="order-sheet max-w-[calc(var(--line)+2*var(--inset))]">
+              <header className="order-head">
+                <div data-part="name">
+                  <h1 tabIndex={-1} className="outline-none">{missing.name}</h1>
+                  <p>
+                    <b>Introuvable</b>
+                    <span>{dated('à', now, now)}</span>
+                  </p>
+                </div>
+                {unread}
+              </header>
+              {missing.page}
+            </div>
+          </article>
+        </section>
+      )}
+    </>
   );
 }

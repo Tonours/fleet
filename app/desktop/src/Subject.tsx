@@ -19,7 +19,7 @@ import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
-import { AgentField, halts, targetOf, useAgentDialogue } from './AgentDialogue';
+import { AgentField, halts, targetOf, useAgentDialogue, type Dialogue } from './AgentDialogue';
 import { Details } from './AgentDetail';
 import { inFull, standing, toldApart, type AgentExactRef, type ObservedAgent, type ObservedRoster } from './agents';
 import { movement, type Asking } from './beside';
@@ -118,8 +118,8 @@ function useStays(walks: boolean) {
 /** The words of a question, as they were written. */
 const Plain = ({ text }: { text: string }) => <p className="m-0 text-base whitespace-pre-wrap text-foreground">{text.trim()}</p>;
 
-/** What a long mission or a long line of its terminal starts with. */
-function Clamped({ text, label, children }: { text: string; label: string; children: ReactNode }) {
+/** What a long text starts with: three lines of a mission or of its terminal, unless `lines` gives it more. */
+export function Clamped({ text, label, lines = 'max-h-15', children }: { text: string; label: string; lines?: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [long, setLong] = useState(false);
@@ -135,7 +135,7 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   }, [text, open]);
   return (
     <>
-      <div ref={box} className={cn(!open && 'max-h-15 overflow-hidden **:-outline-offset-2')}>{children}</div>
+      <div ref={box} className={cn(!open && [lines, 'overflow-hidden **:-outline-offset-2'])}>{children}</div>
       {long && (
         <Button variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Réduire' : label}
@@ -146,7 +146,7 @@ function Clamped({ text, label, children }: { text: string; label: string; child
 }
 
 /** One thing of the exchange, with its time. All are listed anew for each letter to the agent: only what changed is drawn. */
-const Said = memo(function Said({ entry: { key, kind, body, source, time, status, wait }, now, past }: { entry: Entry; now: string; past?: boolean }) {
+export const Said = memo(function Said({ entry: { key, kind, body, source, time, status, wait }, now, past }: { entry: Entry; now: string; past?: boolean }) {
   if (kind === 'mine') {
     const { reference } = extractOriginalDraftFromBody(body);
     return (
@@ -181,6 +181,55 @@ const Said = memo(function Said({ entry: { key, kind, body, source, time, status
   );
 }, (was, { entry, now, past }) =>
   was.now === now && was.past === past && (Object.keys(entry) as (keyof Entry)[]).every((key) => was.entry[key] === entry[key]));
+
+/** What stands in the place of the words of an agent: nothing was read yet, there is nothing to read, or it failed. */
+export function Notice({ dialogue, some, reads, live, stopped, focus }: {
+  dialogue: Dialogue;
+  /** Words show already. */
+  some: boolean;
+  reads: boolean;
+  /** A live field says on its own line that the messages to its agent failed. */
+  live: boolean;
+  stopped?: string;
+  focus: () => void;
+}) {
+  const { known, extended } = dialogue;
+  const failed = !stopped && (dialogue.streamFailed || (dialogue.readFailed && !live));
+  const words = failed
+    ? dialogue.missed
+      ? 'Les messages précédents n’ont pas pu être lus.'
+      : 'Son dernier message n’a pas pu être lu.'
+    : some || (stopped && !known)
+      ? null
+      : !known
+        ? reads && (extended ? 'Chargement…' : directOnly)
+        : !extended
+          ? directOnly
+          : !dialogue.matched
+            ? 'Aucune conversation de terminal identifiée.'
+            : dialogue.more
+              ? 'Aucun message récent de l’agent.'
+              : 'Aucun message de l’agent pour le moment.';
+  return (
+    words && (
+      <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
+        {words}{' '}
+        {failed && (
+          <Button
+            variant="link"
+            className="p-0"
+            onClick={() => {
+              focus();
+              dialogue.retry();
+            }}
+          >
+            Réessayer
+          </Button>
+        )}
+      </p>
+    )
+  );
+}
 
 /** What the owner reads of an agent, its PR, and the field to it. It holds for one exact agent. */
 function Exchange({
@@ -248,7 +297,7 @@ function Exchange({
   const dialogue = useAgentDialogue({
     scope, target, name, moved: moved + (asked?.id ?? ''), shown, reads, often, onSent, reference, onReferenced,
   });
-  const { entries, known, done, earlier, extended, ready, kept, take, pending, call } = dialogue;
+  const { entries, done, earlier, ready, kept, take, pending, call } = dialogue;
   // Re-anchor scroll synchronously on every Exchange commit (e.g. prepending older messages)
   // rather than waiting a frame for Subject's ResizeObserver. A letter moves nothing but its field.
   const letters = useRef(dialogue.written);
@@ -313,26 +362,6 @@ function Exchange({
   const until = top?.at === undefined ? '' : dated('jusqu’à', top.at, now);
   const folds = older || since.some(behind);
   const history = useId();
-
-  /** A live field says it of the messages to its agent, on its own line. */
-  const failed = !stopped && (dialogue.streamFailed || (dialogue.readFailed && !live));
-  const notice = !target
-    ? !top && stopped
-    : failed
-      ? dialogue.missed
-        ? 'Les messages précédents n’ont pas pu être lus.'
-        : 'Son dernier message n’a pas pu être lu.'
-      : top || since.length > 0 || (stopped && !known)
-        ? null
-        : !known
-          ? reads && (extended ? 'Chargement…' : directOnly)
-          : !extended
-            ? directOnly
-            : !dialogue.matched
-              ? 'Aucune conversation de terminal identifiée.'
-              : dialogue.more
-                ? 'Aucun message récent de l’agent.'
-                : 'Aucun message de l’agent pour le moment.';
 
   /** A message on its way leads to the end, wherever the owner reads, and its answer shows there. */
   const sent = call === 'send' && pending;
@@ -403,22 +432,10 @@ function Exchange({
               {top.plain ? <Plain text={top.text} /> : <Markdown body={top.text} />}
             </div>
           )}
-          {notice && (
-            <p role={failed ? 'status' : undefined} className="m-0 text-sm/6">
-              {notice}{' '}
-              {failed && (
-                <Button
-                  variant="link"
-                  className="p-0"
-                  onClick={() => {
-                    focus();
-                    dialogue.retry();
-                  }}
-                >
-                  Réessayer
-                </Button>
-              )}
-            </p>
+          {target ? (
+            <Notice dialogue={dialogue} some={!!top || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
+          ) : (
+            !top && stopped && <p className="m-0 text-sm/6">{stopped}</p>
           )}
         </div>
         {top?.question && <OptionImages question={top.question} />}
@@ -493,7 +510,7 @@ function Exchange({
 }
 
 /** The shape of a field, with its words or the draft it holds. A click brings the live one. */
-function AtRest({ words, label, act, off, hinted }: {
+export function AtRest({ words, label, act, off, hinted }: {
   words: string;
   /** Said before a draft. */
   label?: string;

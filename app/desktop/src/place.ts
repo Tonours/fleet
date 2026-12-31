@@ -199,8 +199,11 @@ export function createPlace() {
   const cut = () => main.scrollTop < put && main.scrollTop + main.clientHeight >= main.scrollHeight - 1;
   /** A scroll begun before what they sent left still goes on: the view stays where that message led it. */
   const drifts = () => owner.holds && follows !== 'lines';
-  /** Scrolled a moment ago, its event is still to come. */
-  const unread = () => Math.abs(main.scrollTop - put) > 1 && !cut() && !drifts();
+  /** A phone can scroll an answer by just one pixel to clear its buttons before the scroll event arrives. */
+  const unread = () => {
+    const by = Math.abs(main.scrollTop - put);
+    return (by > 1 || (by === 1 && held instanceof HTMLTextAreaElement && !!held.style.scrollMarginBottom)) && !cut() && !drifts();
+  };
   /** Where they read from. */
   const from = () => (unread() ? main.scrollTop : put);
   /** They went up to read since they sent something. `away` does not count yet what is still to come. */

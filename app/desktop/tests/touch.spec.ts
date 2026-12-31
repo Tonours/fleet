@@ -335,7 +335,10 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
     await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await awake(page);
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
+    await awake(page);
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
   async 'a free answer from the day'(page, _, adjust) {
@@ -354,7 +357,10 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
     await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await awake(page);
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
+    await awake(page);
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
   async 'a message from the day'(page, _, adjust, prepare) {

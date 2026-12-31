@@ -2149,7 +2149,9 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
-  await expect(view(page).getByRole('button', { name: 'Améliorer 4 décisions' })).toBeVisible();
+  const study = view(page).getByRole('button', { name: 'Améliorer 3 propositions et 1 décision', exact: true });
+  await expect(study).toBeVisible();
+  await expect(study).toContainText('4');
   await show(page, /^Améliorer/);
   const item = decision(page, 'Préserver les cas limites');
   await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();

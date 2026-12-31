@@ -19,6 +19,15 @@ import { useOrder, type Orders } from './useOrders';
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
 
+function badge(proposals: number, decisions = 0) {
+  const count = proposals + decisions;
+  const label = [
+    proposals && `${proposals} proposition${proposals > 1 ? 's' : ''}`,
+    decisions && `${decisions} décision${decisions > 1 ? 's' : ''}`,
+  ].filter(Boolean).join(' et ');
+  return { count, label };
+}
+
 /** An order that a link leads to, on one of its steps when it names one, else what comes first. Each use of the link is another one. */
 export interface Aim {
   id?: string;
@@ -156,11 +165,11 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     e.preventDefault();
   }
 
-  const views: { id: View; name: string; count?: number }[] = [
+  const views: { id: View; name: string; count?: number; label?: string }[] = [
     { id: 'open', name: 'En cours' },
     ...(there.closed ? [{ id: 'closed' as const, name: 'Terminés' }] : []),
-    ...(studied ? [{ id: 'study' as const, name: 'Améliorer', count: proposed + due }] : []),
-    ...(own ? [{ id: 'lines' as const, name: 'Lignes', count: lessons }] : []),
+    ...(studied ? [{ id: 'study' as const, name: 'Améliorer', ...badge(proposed, due) }] : []),
+    ...(own ? [{ id: 'lines' as const, name: 'Lignes', ...badge(lessons) }] : []),
   ];
   const project = line && page?.projects.includes(line) ? line : page?.projects[0];
 
@@ -447,7 +456,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         </h1>
         {views.length > 1 && (
           <nav aria-label="Vues de l’usine" className="flex flex-wrap gap-1">
-            {views.map(({ id, name, count }) => (
+            {views.map(({ id, name, count, label }) => (
               <Button
                 key={id}
                 variant="ghost"
@@ -457,10 +466,10 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
               >
                 {name}
                 {!!count && (
-                  <span className="tabular-nums">
-                    {count}
-                    <span className="sr-only"> {id === 'study' && due ? (count > 1 ? 'décisions' : 'décision') : (count > 1 ? 'propositions' : 'proposition')}</span>
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="tabular-nums">{count}</span>
+                    <span className="sr-only"> {label}</span>
+                  </>
                 )}
               </Button>
             ))}

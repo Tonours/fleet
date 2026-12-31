@@ -134,7 +134,8 @@ fn offers_no_repo_that_claude_code_would_ask_to_trust_and_offers_it_once_trusted
             let config = json!({ "projects": { repo: { "hasTrustDialogAccepted": yes } } });
             fs::write(&file, config.to_string()).unwrap();
         };
-        let repo = project.repos[0].clone();
+        let repo = fs::canonicalize(&project.repos[0]).unwrap();
+        let repo = repo.display().to_string();
         for (kind, on, yes, repos) in [
             (HarnessKind::Claude, "/elsewhere", true, json!([])),
             (HarnessKind::Claude, &repo, false, json!([])),
@@ -146,6 +147,19 @@ fn offers_no_repo_that_claude_code_would_ask_to_trust_and_offers_it_once_trusted
             let here = machine(&env, vec![project.clone()]);
             let read = here.read(Some(&asked)).await.unwrap();
             assert_eq!(read["target"]["projects"], json!({ "p1": repos }));
+        }
+        for unread in [None, Some("{")] {
+            let here = machine(&env, vec![project.clone()]);
+            match unread {
+                Some(text) => fs::write(&file, text).unwrap(),
+                None => fs::remove_file(&file).unwrap(),
+            }
+            let read = here.read(Some(&asked)).await.unwrap();
+            assert_eq!(
+                read["target"]["projects"],
+                json!({ "p1": [] }),
+                "{unread:?}"
+            );
         }
     });
 }

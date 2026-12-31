@@ -9,7 +9,6 @@ use crate::{fixtures, platform};
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
 use fleet::harness::trust::create_trust_reader;
-#[cfg(target_os = "linux")]
 use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -41,8 +40,24 @@ pub fn proc(dir: &Path) -> PathBuf {
     proc
 }
 
+/// Claude Code trusts `repos`, unless a test wrote its configuration in `home`.
+fn trusts(home: &Path, repos: &[String]) -> PathBuf {
+    let file = home.join(".claude.json");
+    if !file.exists() {
+        let real = |repo: &String| fs::canonicalize(repo).map(|path| path.display().to_string());
+        let entry = |repo: &String| {
+            let key = real(repo).unwrap_or_else(|_| repo.clone());
+            (key, json!({ "hasTrustDialogAccepted": true }))
+        };
+        let projects: serde_json::Map<String, Value> = repos.iter().map(entry).collect();
+        fs::write(&file, json!({ "projects": projects }).to_string()).unwrap();
+    }
+    file
+}
+
 pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
     let dir = Path::new(&env.dir);
+    let repos: Vec<String> = projects.iter().flat_map(|one| one.repos.clone()).collect();
     Machine {
         threads: Rc::clone(&env.threads),
         storage: Rc::clone(&env.storage),
@@ -50,7 +65,7 @@ pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
         git: git_path().to_string(),
         proc: proc(dir),
         data: dir.to_path_buf(),
-        trust: create_trust_reader(dir.join(".claude.json")),
+        trust: create_trust_reader(trusts(dir, &repos)),
         blocked_since: Rc::new(|_| Box::pin(async { None })),
     }
 }
@@ -60,6 +75,7 @@ pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
 pub fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str, repo: &str) -> Setup {
     let project = root.join("p1");
     fs::create_dir_all(&project).unwrap();
+    trusts(root, &[repo.to_string()]);
     Setup::with_fleet(write_fleet(FleetFixture {
         toml: Some(format!(
             "timezone = \"Europe/Paris\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\n[homes]\nclaude = {root:?}\n{more}",

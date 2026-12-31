@@ -1216,6 +1216,32 @@ fn lists_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
     });
 }
 
+// it: forgets the proposals of a replaced database, though a thread placed there is still open here
+#[test]
+fn forgets_the_proposals_of_a_replaced_database_though_a_thread_placed_there_is_still_open_here() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        let started = start(&balancer, &[]).await.unwrap();
+        let raw =
+            rusqlite::Connection::open(format!("{}/fleet.sqlite", world.mini.env.dir)).unwrap();
+        proposed(&raw, "p", started["thread"].as_str().unwrap(), "pending");
+        let waiting = |at: i64| {
+            let mut board = json!({});
+            balancer.show(&owner(), &mut board, at);
+            board["proposalsElsewhere"]["count"].clone()
+        };
+        balancer.look(0).await.unwrap();
+        assert_eq!(waiting(0), 1);
+        let no = json!({ "ok": false, "code": "refused", "error": "this is not the Fleet that was read" });
+        let replaced = format!("#!/bin/sh\necho ready; read -r asked; echo '{no}'\n");
+        fs::write(&world.mini.ssh, replaced).unwrap();
+        balancer.look(400_000).await.unwrap();
+        assert_eq!(world.open(), [DispatchState::Started]);
+        assert_eq!(waiting(400_000), Value::Null);
+    });
+}
+
 /// A hub and the machine `mini`, each with a real daemon to start. The
 /// stand-in for ssh notes each request, and obeys the files `off`, `lose` and `say`.
 #[cfg(target_os = "linux")]
@@ -1270,11 +1296,12 @@ impl Pair {
         [there, start_daemon(options).await.unwrap()]
     }
 
-    /// The requests that reached the link, the views apart: they come on their own.
+    /// The requests that reached the link, but for those that come on their own.
     fn calls(&self) -> usize {
         let asked = fs::read_to_string(self.file("asked")).unwrap_or_default();
-        let views = |line: &&str| !line.contains(r#""method":"machine-view""#);
-        asked.lines().filter(views).count()
+        let own = [r#""method":"machine-view""#, r#""method":"machine-settle""#];
+        let sent = |line: &&str| !own.iter().any(|method| line.contains(method));
+        asked.lines().filter(sent).count()
     }
 
     fn storage(setup: &common::support::Setup) -> Storage {

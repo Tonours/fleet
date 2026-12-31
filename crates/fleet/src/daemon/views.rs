@@ -271,9 +271,7 @@ impl Dispatcher {
                 Ok(answer) => views.take(place, ids, &answer, now),
                 // Its database was replaced: nothing of the old one waits,
                 // unless another name leads to it.
-                Err(LinkError::Answered { message, .. })
-                    if ids.is_empty() && message == OTHER_FLEET =>
-                {
+                Err(LinkError::Answered { message, .. }) if message == OTHER_FLEET => {
                     let (items, total) = (Vec::new(), 0);
                     let none = Proposals {
                         items,
@@ -285,7 +283,7 @@ impl Dispatcher {
                     if names.nth(1).is_none() {
                         views.proposals.borrow_mut().insert(place.1.clone(), none);
                     }
-                    Ok(())
+                    if ids.is_empty() { Ok(()) } else { Err(message) }
                 }
                 Err(error) => Err(error.to_string()),
             };

@@ -93,13 +93,17 @@ impl Machine {
 
     /// The project with its repos as `owner/name`, or nothing when it is
     /// unknown here. A repo without a GitHub origin is left out, and so is one
-    /// that Claude Code would stop on to ask whether it is trusted.
+    /// that Claude Code would stop on to ask whether it is trusted, or whose
+    /// trust cannot be read.
     async fn origins(&self, project: &str) -> BTreeMap<String, Vec<String>> {
         let Some(spec) = self.projects.get(project) else {
             return BTreeMap::new();
         };
         let untrusted = match spec.thread_harness.kind {
-            HarnessKind::Claude => self.trust.untrusted(&spec.repos),
+            HarnessKind::Claude => {
+                let known = self.trust.trust(&spec.repos);
+                known.unwrap_or_else(|| spec.repos.clone())
+            }
             _ => Vec::new(),
         };
         let mut origins = Vec::new();

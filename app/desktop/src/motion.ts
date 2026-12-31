@@ -20,3 +20,17 @@ export function rise(page: Element | null | undefined) {
   const timed = moving();
   if (timed) page?.animate([{ opacity: 0.3, translate: '0 1.5rem' }, {}], timed('pass', 'out'));
 }
+
+/**
+ * What a finger let go of, at each frame of 16 ms: it leaves at the speed of the finger, in pixels for a millisecond,
+ * and slows down to its place. The spring never bounces: thrown against its way, it only goes there faster.
+ */
+export function spring(from: number, to: number, speed: number, pull: number) {
+  const way = from - to;
+  const push = speed + pull * way;
+  const held = way > 0 ? Math.max(0, push) : Math.min(0, push);
+  const left = (ms: number) => (way + held * ms) * Math.exp(-pull * ms);
+  const places = [from];
+  for (let ms = 16; ms < 480 && (ms < 96 || Math.abs(left(ms)) > 0.5); ms += 16) places.push(to + left(ms));
+  return [...places, to];
+}

@@ -296,6 +296,18 @@
   scroll-padding-top: 1.5rem;
   background: none;
 }
+/* A message on a phone held sideways, including the time it travels over the keyboard. */
+@utility one-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
+  > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
+  /* With less than that for its words, they take a row of their own. */
+  > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
+  > small { padding-bottom: 0.25rem }
+  > textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
+}
 /* What sends a form, once it stays over the keyboard. */
 @utility pinned {
   position: sticky;
@@ -602,10 +614,13 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
+  /* What the keyboard of a phone pushes up goes under what stands over its page (`softKeyboard.ts`). */
+  [data-clips] { overflow: clip }
+  [data-clips] > #main-pane { z-index: 1 }
   /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
      coming as one goes down, it would push the field. */
   @media (height < 30rem) {
-    main:has([data-part=priority]) .foot:not(:focus-within) > .foot-line {
+    main:has([data-part=priority]) .foot:not(:focus-within, [data-writes]) > .foot-line {
       min-height: 1.75rem;
       @media (pointer: coarse) { min-height: 3.25rem }
     }
@@ -2090,8 +2105,8 @@
     }
     /* The field stays over the keyboard while the owner writes there, and so does what sends a form. Each field of the
        form comes into view over it, and so does its answer. */
-    .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
-    :is(form, section):focus-within > [data-part=sends] { @apply pinned }
+    .foot:is(:focus-within, [data-writes]) { position: sticky; bottom: 0; z-index: 10 }
+    :is(form, section):is(:focus-within, [data-writes]) > [data-part=sends] { @apply pinned }
     :is(form, section):has(> [data-part=sends]) :is(input, select, textarea, [role=alert]) {
       scroll-margin-block: 0.5rem 4.25rem;
       @variant thin { scroll-margin-block: 0.25rem 3.5rem }
@@ -2100,46 +2115,42 @@
     @variant half {
       textarea { --room: 35dvh }
       /* Who answers a question has its act right under it. The message to Fleet leaves them its room. */
-      main:has([data-part=ask-decision]:focus-within textarea) {
+      main:has([data-part=ask-decision]:is(:focus-within, [data-writes]) textarea) {
         --foot: 0px;
         .foot { position: relative }
       }
     }
     /* The day then takes the place of that message, which a screen reader still reads. */
     @media (width < 40rem) and (height < 40rem), (height < 20rem) {
-      [data-part=split]:has(#day-pane [data-part=ask-decision]:focus-within textarea) {
+      [data-part=split]:has(#day-pane [data-part=ask-decision]:is(:focus-within, [data-writes]) textarea) {
         > #day-pane { grid-area: 1 / 1 / -1 / -1 }
         > #main-pane { clip-path: inset(50%) }
       }
     }
     @media (height < 30rem) { textarea { --room: 7rem } }
+    /* The old row keeps its room in the page until the inset arrives. */
+    .foot[data-compact] {
+      :is(form, div).composer-box { @apply one-row; margin-bottom: var(--fold) }
+      [data-part=profile-picker][data-usual] { @apply sr-only }
+      > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { visibility: hidden }
+    }
     @variant thin {
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
       textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
-      .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea, input:is(:focus, [data-writes])) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
-      .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
-      :is(form, div).composer-box {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: end;
-        > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
-        > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
-        /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
-        > small { padding-bottom: 0.25rem }
-      }
+      .foot:has(textarea:is(:focus, [data-writes])) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
+      :is(form, div).composer-box { @apply one-row }
       /* The usual model leaves them its room, unless a key goes to it. */
-      .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
+      .foot:is(:focus-within, [data-writes]):not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
       /* What is said over the button of an answer leaves it its room too, except how far the text is from its limit. */
-      [data-part=ask-decision]:focus-within:has(textarea) > .acts {
+      [data-part=ask-decision]:is(:focus-within, [data-writes]):has(textarea) > .acts {
         > :not(:first-child, :focus-within, :has([data-part=limit])), [data-part=limit] ~ * { @apply sr-only }
       }
     }

@@ -61,3 +61,9 @@ test('a window that gives a part of its width to another one keeps its height', 
   assert.equal(after(tablet, [1280, 450, true], [640, 450, true, false], [640, 800]), false);
   assert.equal(after(tablet, [640, 450, true, false], [640, 580, true]), true, 'a lower keyboard is still one');
 });
+
+test('a tablet that turned before it shares its width still knows its height', () => {
+  const shares = [[800, 1280], [1280, 450, true], [640, 450, true, false]];
+  assert.equal(after(...shares, [640, 580]), true, 'a lower keyboard is still one');
+  assert.equal(after(...shares, [640, 780]), false);
+});

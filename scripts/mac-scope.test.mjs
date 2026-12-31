@@ -8,12 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./mac-scope.sh', import.meta.url));
 
-// Runs the script on the merge commit of a pull request. Its base received a change of everything meanwhile.
-function scope(t, change, event = 'pull_request') {
+function repository(t, event) {
   const folder = mkdtempSync(join(tmpdir(), 'mac-scope-'));
   t.after(() => rmSync(folder, { recursive: true }));
   const env = { PATH: process.env.PATH, HOME: folder, GIT_CONFIG_NOSYSTEM: '1', GITHUB_EVENT_NAME: event };
-  const run = (command, ...args) => execFileSync(command, args, { cwd: folder, env, encoding: 'utf8' });
+  const run = (command, ...args) => execFileSync(command, args, { cwd: folder, env, encoding: 'utf8', stdio: 'pipe' });
   const commit = message => {
     run('git', 'add', '--all');
     run('git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '--quiet', '--allow-empty', '-m', message);
@@ -25,6 +24,12 @@ function scope(t, change, event = 'pull_request') {
   run('git', 'init', '--quiet', '--initial-branch=main');
   ['crates/old.rs', 'crates/kept.rs', 'app/desktop/old.ts', 'docs/old.md'].forEach(path => write(path));
   commit('base');
+  return { folder, run, commit, write };
+}
+
+// Runs the script on the merge commit of a pull request. Its base received a change of everything meanwhile.
+function scope(t, change, event = 'pull_request') {
+  const { folder, run, commit, write } = repository(t, event);
   run('git', 'switch', '--quiet', '--create', 'change');
   if (Array.isArray(change)) change.forEach(path => write(path));
   else change(folder);
@@ -62,5 +67,10 @@ for (const [name, change, expected] of [
 ]) {
   test(`a pull request that changes ${name}`, t => assert.equal(scope(t, change), expected));
 }
+
+test('without the commit before, it fails and answers nothing', t => {
+  const { run } = repository(t, 'pull_request');
+  assert.throws(() => run('sh', script), ({ status, stdout }) => status > 0 && stdout === '');
+});
 
 test('a push to main needs a Mac for everything', t => assert.equal(scope(t, ['docs/cli.md'], 'push'), both));

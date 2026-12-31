@@ -713,6 +713,10 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
             run.contains("npm run test:built")
         });
         let half = half.expect("a half of the tests");
+        assert!(
+            half["continue-on-error"].is_null(),
+            "a failed half of {name}"
+        );
         if half["background"].as_bool() == Some(true) {
             assert!(before.iter().any(|step| step["wait"] == half["id"]));
         }

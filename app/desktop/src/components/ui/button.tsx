@@ -1,5 +1,6 @@
 import { cva, type VariantProps } from 'class-variance-authority';
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Turning } from '#components/turning';
 import { cn } from '#lib/utils';
 
@@ -37,7 +38,10 @@ export type Variant = NonNullable<Variants['variant']>;
  */
 export const firstClick = (act: (e: MouseEvent) => unknown) => (e: MouseEvent) => (e.detail < 2 ? act(e) : undefined);
 
-/** True while what an act gave is on its way. One that gives no promise is over at once. */
+/**
+ * True while what an act gave is on its way. One that gives no promise is over at once. Its end shows in the same update
+ * as what came of it: a later one, which a busy browser puts off, would let a press fall on a button that looks free.
+ */
 export function useFollowed(): [boolean, (given: unknown) => void] {
   const [going, set] = useState(false);
   return [
@@ -45,7 +49,7 @@ export function useFollowed(): [boolean, (given: unknown) => void] {
     (given) => {
       if (!(given instanceof Promise)) return;
       set(true);
-      void given.finally(() => set(false));
+      void given.finally(() => flushSync(() => set(false)));
     },
   ];
 }

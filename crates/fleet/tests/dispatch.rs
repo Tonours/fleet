@@ -53,6 +53,9 @@ use tokio::time::sleep;
 enum Link {
     Up,
     Down,
+    SilentRead,
+    SlowProjectRead,
+    ReadError,
     /// The start waits on its way, and the caller sees the link close.
     LoseStart,
     /// The same, and nothing answers from then on.
@@ -221,9 +224,14 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
                 _ => answer,
             }
         }
+        READ if link == Link::ReadError => Err(CallError::other("cannot read the load")),
         READ => {
             if let Some(hook) = mini.on_read.borrow().as_ref() {
                 hook();
+            }
+            if link == Link::SilentRead || link == Link::SlowProjectRead && params["project"] != ""
+            {
+                std::future::pending::<()>().await;
             }
             let second = readings() == 2;
             let mut read = mini.here.read(Some(params)).await.unwrap();
@@ -773,24 +781,119 @@ fn keeps_every_other_start_here_without_a_word_to_the_machines() {
     });
 }
 
-// it: starts here when the machine is down, paused or full, and says nothing of it
 #[test]
-fn starts_here_when_the_machine_is_down_paused_or_full_and_says_nothing_of_it() {
+fn skips_a_silent_machine_on_the_next_start_and_starts_here() {
+    run(async {
+        let world = World::new();
+        let pace = Pace {
+            read: Pace::default().read,
+            ..FAST
+        };
+        let mut settings = full();
+        settings.machines.push(Declared {
+            name: "spare".into(),
+            ssh: "spare-alias".into(),
+            ..settings.machines[0].clone()
+        });
+        let balancer = hub_with(
+            &world.hub,
+            world.project.clone(),
+            &world.mini,
+            settings,
+            pace,
+        );
+        world.mini.link.set(Link::SilentRead);
+
+        for slug in ["first", "second"] {
+            let started = start(&balancer, &[("slug", json!(slug))]).await.unwrap();
+            assert_eq!(started["outcome"], "started");
+            let here = world.hub.thread(started["thread"].as_str().unwrap());
+            assert_eq!(here.slug, slug);
+            assert_eq!(*world.mini.asked.borrow(), [READ, READ], "{slug}");
+        }
+        assert_eq!((world.threads(), world.open()), ((2, 0), vec![]));
+    });
+}
+
+#[test]
+fn probes_after_one_slow_read_and_uses_the_machine_on_the_next_start() {
+    run(async {
+        let world = World::new();
+        let pace = Pace {
+            read: Pace::default().read,
+            poll: Duration::from_millis(100),
+            ..FAST
+        };
+        let balancer = hub_with(&world.hub, world.project.clone(), &world.mini, full(), pace);
+        world.mini.link.set(Link::SlowProjectRead);
+        let follow = balancer.follow();
+        start(&balancer, &[("slug", json!("slow"))]).await.unwrap();
+        assert_eq!(world.threads(), (1, 0));
+
+        tokio::time::timeout(pace.poll + pace.read, async {
+            while !world
+                .hub
+                .log()
+                .iter()
+                .any(|line| line.ends_with("mini answers placement reads again"))
+            {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("a single missed reading is cleared by the next background probe");
+        assert_eq!(*world.mini.asked.borrow(), [READ, READ]);
+        assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
+
+        world.mini.link.set(Link::LoseReply);
+        let started = start(&balancer, &[]).await.unwrap();
+        let open = world.hub.storage.open_dispatches().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].thread.as_deref(), started["thread"].as_str());
+        assert_eq!(world.threads(), (1, 1));
+        let asked = world.mini.asked.borrow();
+        let placement_and_receipts: Vec<_> = asked
+            .iter()
+            .map(String::as_str)
+            .filter(|method| *method != VIEW)
+            .collect();
+        assert_eq!(placement_and_receipts, [READ, READ, READ, START, SETTLE]);
+        follow.abort();
+    });
+}
+
+#[test]
+fn keeps_asking_a_machine_that_answered_with_an_error() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        world.mini.link.set(Link::ReadError);
+        start(&balancer, &[("slug", json!("read-error"))])
+            .await
+            .unwrap();
+        assert_eq!(world.threads(), (1, 0));
+        world.mini.link.set(Link::Up);
+        start(&balancer, &[]).await.unwrap();
+        assert_eq!(world.threads(), (1, 1));
+        assert_eq!(*world.mini.asked.borrow(), [READ, READ, START]);
+    });
+}
+
+// it: starts here when the machine is paused or full, and says nothing of it
+#[test]
+fn starts_here_when_the_machine_is_paused_or_full_and_says_nothing_of_it() {
     run(async {
         let world = World::new();
         let balancer = world.balancer(full());
         let at = |slug: &str| [("slug", json!(slug))];
-        world.mini.link.set(Link::Down);
-        start(&balancer, &at("down")).await.unwrap();
-        world.mini.link.set(Link::Up);
         world.mini.env.storage.set_paused(true).unwrap();
         start(&balancer, &at("paused")).await.unwrap();
         world.mini.env.storage.set_paused(false).unwrap();
-        assert_eq!(world.threads(), (2, 0));
+        assert_eq!(world.threads(), (1, 0));
         for slug in ["one", "two", "three"] {
             start(&balancer, &at(slug)).await.unwrap();
         }
-        assert_eq!(world.threads(), (3, 2), "two at once on mini");
+        assert_eq!(world.threads(), (2, 2), "two at once on mini");
         assert_eq!(world.failed(), [""; 0]);
     });
 }
@@ -1394,6 +1497,11 @@ fn shows_the_owner_alone_what_a_thread_elsewhere_says_read_at_its_pace_and_kept_
         assert_eq!(view(9_999)["stale"], true, "the clock was set back");
         assert_eq!(view(100_000)["thread"]["note"], "MARK");
 
+        start(&balancer, &[("slug", json!("outage"))])
+            .await
+            .unwrap();
+        assert_eq!(world.threads(), (1, 1));
+        assert_eq!(world.open(), [DispatchState::Started]);
         world.mini.link.set(Link::Up);
         let fields = ThreadFields::default();
         there
@@ -1403,6 +1511,11 @@ fn shows_the_owner_alone_what_a_thread_elsewhere_says_read_at_its_pace_and_kept_
         balancer.settle().await.unwrap();
         balancer.look(110_000).await.unwrap();
         assert_eq!(view(110_000)["thread"]["kept"], "not pushed");
+        assert_eq!(
+            hub.open_dispatches().unwrap()[0].thread_state,
+            Some(ThreadState::Resolved)
+        );
+        assert_eq!(world.threads(), (1, 1));
         let before = asked();
         balancer.look(139_999).await.unwrap();
         assert_eq!(asked(), before, "a kept worktree is read less");

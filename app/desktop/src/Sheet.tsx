@@ -9,12 +9,12 @@ import { dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member, Scope } from './desktop';
 import { composing } from './dialogue';
-import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
+import { costIn, costOf, isGiven, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
-import { Act, actOf, adrift, Margin } from './Margin';
+import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
+import { Act, actOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
-import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
+import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
@@ -232,6 +232,8 @@ interface Props {
   skew: number;
   /** While nothing is read, nothing is told as going on. */
   offline: boolean;
+  /** The hour of the reading that its line is of, when it is not the last one. */
+  late?: string;
   /** The space is on screen. */
   shown: boolean;
   /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
@@ -244,6 +246,7 @@ interface Props {
   work?: () => void;
   /** Back to the page of its space that led to it, when one did. */
   up?: () => void;
+  onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
   /** It shows, and takes the focus of what led to it. */
@@ -256,7 +259,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, recalled, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, shown, recalled, answer, blocked, work, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -280,7 +283,6 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const closed = order.closedAt !== null;
   const started = !!pr || tally.versions > 0;
   const objected = objections(order);
-  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
   const wide = started && (order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
   const seen = member && seenPull(member, scope.board);
@@ -316,6 +318,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     }
     const part = box.current!.querySelector<HTMLElement>(`[data-part=order-part][data-step=${step}]`);
     if (!part) return;
+    /** An open foot covers what it leads to. */
+    if (told) flushSync(() => tell(false));
     part.scrollIntoView({ block: 'start' });
     contents.current!.ask(step);
     still.hold();
@@ -355,7 +359,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = actOf({ order, state, acts, recalled, answer, blocked });
+  const button = actOf({ order, state, acts, recalled, answer, blocked, next: onward.next });
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
@@ -368,6 +372,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     e.preventDefault();
   }
 
+  /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
+  const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
+  const missing = (order.phase === 'delivered' && lacked) || [];
   const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
   return (
     <section
@@ -438,7 +445,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={order} caution={decides ? undefined : cautionOf(order)} />
+              <Checks step={checks} order={order} caution={cautionOf(order)} />
               <Reviews step={review} order={order} full={full} />
             </div>
             <Course flow={flow} order={order} full={full} now={now} started={started} />
@@ -470,13 +477,17 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             order={order}
             state={state}
             acts={acts}
-            missing={order.phase === 'delivered' ? full?.missingAtMerge : undefined}
+            files={{ left: unread, apart: !!known && !!pr?.head && known.head !== pr.head }}
+            missing={missing}
+            late={late}
+            at={now}
             button={button}
+            drop={onward.drop}
             offline={offline}
             folds={folds}
             open={told}
             unfold={tell}
-            read={() => go('reviewing')}
+            go={go}
             write={member && (() => {
               flushSync(() => talking(true));
               onToField(field.current);
@@ -485,7 +496,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
         </Margin>
       </article>
       <p role="status" className="sr-only">
-        {title} : {state.now}
+        {title} : {state.now} {[briefly(leftOf(order)), late && `État ${dated('de', late, now)}`].filter(Boolean).join('. ')}
       </p>
       {acts.asks}
       {spent && <Spent order={order} title={title} close={() => show(false)} />}

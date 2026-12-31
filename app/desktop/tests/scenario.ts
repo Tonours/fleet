@@ -1175,6 +1175,8 @@ function proofPeer(clock: () => number) {
   let published = seen();
   type SimulatedRequest = import('../src/ReviewRequest').Entry & { repo: string; number: number };
   const invitations: SimulatedRequest[] = [];
+  /** The key of a withdrawal, and the request that it ends. */
+  const withdrawals = new Map<string, string>();
   const sending = {
     retireLost: false,
     retireCalls: 0,
@@ -1294,7 +1296,8 @@ function proofPeer(clock: () => number) {
     );
     if (q.action === 'detail') return { ...base, history: own, routes };
     if (q.action === 'operation' && sending.readError) return 'timeout';
-    const old = invitations.find((x) => x.operation === (q.target ?? q.operation));
+    const key = q.target ?? q.operation!;
+    const old = invitations.find((x) => x.operation === (withdrawals.get(key) ?? key));
     if (old) {
       if (q.action === 'retire') {
         sending.retireCalls++;
@@ -1322,6 +1325,7 @@ function proofPeer(clock: () => number) {
       if (q.action === 'activity')
         return { ...base, activity: old.activity?.filter((a) => a.id < q.before!).slice(0, 11) };
       if (q.action === 'revoke') {
+        withdrawals.set(q.operation!, old.operation);
         old.revoked = clock();
         if (old.watch) follow('withdrawn');
       }
@@ -1331,7 +1335,7 @@ function proofPeer(clock: () => number) {
       }
       return { ...base, state: old.state, request: old };
     }
-    if (q.action === 'operation') return { ...base, state: 'absent' };
+    if (q.action === 'operation') return { ...base, state: 'absent', request: null };
     if (own.some((x) => x.state === 'unknown' || (x.state === 'delivered' && !x.revoked)))
       return { ...base, state: 'active' };
     if (q.head !== head || q.seen !== seen()) return { ...base, state: 'changed' };

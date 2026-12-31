@@ -48,7 +48,7 @@ for (const actionable of [false, true])
         expect(await words.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
       await page.setViewportSize({ width: 900, height: 1382 });
-      expect(await whole(), 'on one page').toBe(true);
+      await expect.poll(whole, 'on one page').toBe(true);
     },
   );
 

@@ -1,4 +1,4 @@
-import { ChevronDown, MessageSquare, X } from 'lucide-react';
+import { ChevronDown, CornerDownLeft, MessageSquare, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
 import { FootLine } from '#components/foot-line';
 import { StatusLabel, StatusMark } from '#components/status-label';
@@ -11,8 +11,8 @@ import { dated } from './board';
 import { useCall } from './Call';
 import { isFinished, type Member, type Scope } from './desktop';
 import type { AgentTarget } from './dialogue';
-import { asks, cautionOf, flowOf, optionalOf, remarksLeft, weakness, type State } from './flow';
-import { pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
+import { asks, briefly, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
+import { lower, pieceName, sinceOf, span, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
 import { moving } from './motion';
@@ -261,8 +261,16 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
   );
 }
 
+/** Where its owner goes from an order that is merged. */
+export interface Onward {
+  /** To the next work that waits for them, when one does. The tab of the merged one closes behind them. */
+  next?: { key: string; name: string; open: () => void };
+  /** Closes its tab. */
+  drop: () => void;
+}
+
 /** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
-export function actOf({ order: { pr }, order, state: { act }, acts: { frees, waits }, recalled, answer, blocked }: {
+export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits }, recalled, answer, blocked, next }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -272,8 +280,16 @@ export function actOf({ order: { pr }, order, state: { act }, acts: { frees, wai
   answer?: () => void;
   /** Leads to what holds every order. */
   blocked?: () => void;
+  next?: Onward['next'];
 }): ReactElement | undefined {
   if (waits) return frees;
+  if (phase === 'delivered')
+    return next && (
+      <Button key={`next:${next.key}`} variant="outline" data-part="next" title={next.name} className="group" onClick={next.open}>
+        <span className="truncate">{`Suivant\u00a0: ${next.name}`}</span>
+        <CornerDownLeft aria-hidden className="hidden size-4 shrink-0 group-focus-visible:block phone:hidden!" />
+      </Button>
+    );
   if (blocked)
     return (
       <Button key="cause" variant="default" onClick={blocked}>
@@ -286,65 +302,123 @@ export function actOf({ order: { pr }, order, state: { act }, acts: { frees, wai
         Répondre
       </Button>
     ) : undefined;
-  if (act === 'Fusionner') return pr ? <PullButton key="merge" pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
+  if (act === 'Fusionner') return pr ? <PullButton key={recalled ? 'pull' : 'merge'} pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
   return frees ?? (act === 'Débloquer' && pr ? <PullButton key="pull" pr={pr} merge={false} /> : undefined);
 }
 
-/** An act can leave with the focus: what says where its order is takes it, or the talk that covers it. */
+/** An act can leave with the focus: the way on from a merge takes it, or what says where its order is, or the talk that covers it. */
 const leaves = (el: HTMLElement | null) => () => {
   if (!el?.contains(document.activeElement)) return;
-  const all = [el.closest('[data-part=act]'), el.closest('aside')!.querySelector('.order-notes')] as HTMLElement[];
+  const [act, notes] = [el.closest<HTMLElement>('[data-part=act]')!, el.closest('aside')!.querySelector<HTMLElement>('.order-notes')];
   queueMicrotask(() => {
-    for (const one of all) if (document.activeElement === document.body) one.focus({ preventScroll: true });
+    for (const one of [act.querySelector<HTMLElement>('[data-part=next]'), act, notes]) if (document.activeElement === document.body) one?.focus({ preventScroll: true });
   });
 };
 
 /**
- * What is left to the owner of an order: what it stands on, and its `button`. Where the page is small, one line says it
- * and opens. Folded, it still says what is not plain.
+ * Once it is merged, its title and what stands over it go down to their new place, for the act that comes stands where
+ * the one before it was. What was merged while its owner was elsewhere is found so.
  */
-export function Act({ order, state: { act, now, then, word, mark }, acts, missing, button, offline, folds, open, unfold, read, write }: {
+function useLands(merged: boolean) {
+  const own = useRef<HTMLElement>(null);
+  const was = useRef(merged);
+  const places = useRef(new Map<Element, number>());
+  useLayoutEffect(() => () => void (was.current = true), []);
+  useLayoutEffect(() => {
+    const before = places.current;
+    const timed = merged && !was.current && moving();
+    was.current = merged;
+    places.current = new Map();
+    /** On a page that is not drawn there is no place to come from. */
+    const foot = own.current?.getClientRects().length && own.current.parentElement;
+    if (!foot) return;
+    const end = foot.getBoundingClientRect().bottom;
+    for (const one of [...foot.children]) {
+      const el = one === own.current ? one.querySelector('h2') : one;
+      if (!el) continue;
+      const over = end - el.getBoundingClientRect().top;
+      places.current.set(el, over);
+      if (timed && before.has(el)) el.animate([{ translate: `0 ${over - before.get(el)!}px` }, {}], timed('pass', 'out'));
+    }
+  });
+  return own;
+}
+
+/** The part of the page that each thing leads to. */
+const parts: Record<Left['to'], string> = { result: 'Résultat', building: 'Changement', checking: 'Contrôles', reviewing: 'Relecture' };
+/** What a merge goes without, each of them to the part that tells it. */
+const Names = ({ all, go }: { all: Left[]; go: (to: Place) => void }) =>
+  all.map(({ says, to, tone }) => (
+    <Button
+      key={says}
+      variant="link"
+      data-tone={tone}
+      aria-label={`${says}, dans ${parts[to]}`}
+      className={cn('justify-self-start border-0 p-0 text-left text-[0.78125rem]/4.5 text-pretty decoration-(--under) phone:min-h-11', tone ? 'text-foreground' : 'font-normal text-(--say)')}
+      onClick={() => go(to)}
+    >
+      <span>{says}</span>
+    </Button>
+  ));
+
+/**
+ * What is left to the owner of an order: what it stands on, what nothing proves of it, and its `button`. Where the page is
+ * small, one line says what is not plain, and opens on the rest.
+ */
+export function Act({ order, state: { act, now, then, word, mark }, acts, files, missing, late, at, button, drop, offline, folds, open, unfold, go, write }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
-  /** What its merge did not wait for. */
-  missing?: FullOrder['missingAtMerge'];
+  files: Files;
+  /** What its merge did not wait for, by name. */
+  missing: string[];
+  /** The hour of the reading that it comes from, when it is not the last one. */
+  late?: string;
+  at: string;
   button?: ReactElement;
+  /** Closes the tab of a merged one. */
+  drop: () => void;
   offline: boolean;
   folds: boolean;
   open: boolean;
   unfold: (open: boolean) => void;
-  /** Leads to what its reviews left to read. */
-  read: () => void;
+  /** Leads to a part of the page. */
+  go: (to: Place) => void;
   /** Opens the talk, to write in it. */
   write?: () => void;
 }) {
   const id = useId();
-  const falls = useFalls(button?.key);
   const closed = order.closedAt !== null;
+  const merged = order.phase === 'delivered';
+  const own = useLands(merged);
+  const falls = useFalls(button?.key ?? (merged ? 'merged' : undefined));
   const named = !!(act || button) || closed;
   /** What comes next is not known without a connection. */
   if (offline && !named && !acts.problem) return null;
   const brief = named && folds && !open;
-  const decides = act === 'Fusionner' || act === 'Trancher';
-  const words = brief && act !== 'Débloquer' ? act === 'Trancher' && now : (named || !offline) && `${now} ${then}`;
-  const weak = brief && decides && weakness(order.pr?.weakened ?? []);
-  const optional = decides || closed ? optionalOf(order) : undefined;
-  const caution = decides ? cautionOf(order) : undefined;
-  const left = remarksLeft(order);
+  const merges = act === 'Fusionner';
+  const settles = act === 'Trancher';
+  const dates = late && (merges || settles) && `, d’après l’état ${dated('de', late, at)}`;
+  const title = dates ? (merges ? 'Prêt' : word) + dates : word;
+  const left = leftOf(order, files);
+  const first = left.filter(({ tone }) => tone);
+  const words = merges ? undefined : brief && act !== 'Débloquer' ? settles && now : merged ? then : (named || !offline) && `${now} ${then}`;
+  /** Folded, what nothing proves stands in the place of the title: the tab under it says the state. */
+  const short = brief && (merged ? word : merges && !dates && briefly(left));
+  /** Under a title that says something else. */
+  const told = settles ? first : dates ? left : [];
+  const optional = closed ? optionalOf(order) : undefined;
   /** What its act waits for takes their place, unless the owner asks for them. */
   const shows = !!acts.problem || (folds && open);
   const points = (
     <div id={id} data-part="points" data-brief={brief || undefined}>
       {words && <p>{words}</p>}
-      {!!missing?.length && (
+      {brief ? told.length > 0 && <p>{briefly(left)}</p> : <Names all={first} go={go} />}
+      {!brief && merges && provedOf(order, files).map((says) => <p key={says}>{says}</p>)}
+      {!brief && <Names all={left.filter(({ tone }) => !tone)} go={go} />}
+      {missing.length > 0 && (
         <StatusLabel as="p" tone="warning">
-          Fusionné alors qu’il manquait encore ceci : {missing.map(pieceName).join(', ').toLowerCase()}.
-        </StatusLabel>
-      )}
-      {weak && (
-        <StatusLabel as="p" tone="warning">
-          {weak}.
+          Fusionné alors qu’il manquait encore ceci : {missing.map((name) => lower(pieceName(name))).join(', ')}.
         </StatusLabel>
       )}
       {optional && (
@@ -352,35 +426,39 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, missin
           {optional.words}.
         </StatusLabel>
       )}
-      {caution && (
-        <StatusLabel as="p" tone="warning">
-          {caution}
-        </StatusLabel>
-      )}
-      {!brief && left && (
-        <Button variant="link" className="justify-self-start p-0 text-left text-[0.78125rem]/4.5 font-normal text-(--say)" onClick={read}>
-          {left}
-        </Button>
-      )}
       {!brief && acts.says && <p>{acts.says}</p>}
     </div>
   );
   return (
-    <section data-part="act" data-step="ready" tabIndex={-1} aria-label={named ? word : 'La suite'}>
+    <section
+      ref={own}
+      data-part="act"
+      data-step="ready"
+      tabIndex={-1}
+      aria-label={named ? title : 'La suite'}
+      onClickCapture={(e) => falls(e) && e.stopPropagation()}
+    >
       {named && (
         <h2>
           {folds ? (
             <button type="button" aria-expanded={open} aria-controls={id} onClick={() => unfold(!open)}>
-              <StatusMark tone={mark} />
-              <span>
-                <span>{word}</span> {brief && left && <span className="fact">{remarksOf(order.remarks!)} à lire</span>}
-              </span>
+              {short ? (
+                <span data-part="short">
+                  {!merged && <span className="sr-only">{word}. </span>}
+                  {short}
+                </span>
+              ) : (
+                <>
+                  <StatusMark tone={dates ? 'muted' : mark} />
+                  <span>{title}</span>
+                </>
+              )}
               <ChevronDown aria-hidden className={cn('ml-auto size-4', open && 'rotate-180')} />
             </button>
           ) : (
             <>
-              <Ring at={flowOf(order).at} tone={mark} />
-              {word}
+              <Ring at={flowOf(order).at} tone={dates ? 'muted' : mark} says seen />
+              {title}
             </>
           )}
         </h2>
@@ -388,9 +466,14 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, missin
       {shows && points}
       <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
       {brief && acts.says && <div className="sr-only">{acts.says}</div>}
+      {merged && (
+        <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
+          Fermer l’onglet
+        </Button>
+      )}
       {button && (
-        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !!write) || undefined} onClickCapture={(e) => falls(e) && e.stopPropagation()}>
-          {folds && write && (
+        <div key={button.key} ref={leaves} data-part="does" data-folds={folds || undefined} data-writes={(folds && !merged && !!write) || undefined}>
+          {folds && !merged && write && (
             <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
               <MessageSquare aria-hidden className="size-4" />
             </Button>

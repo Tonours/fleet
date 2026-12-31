@@ -584,7 +584,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
   const larger = useLarger(field, written, () => {
     const last = proposals.length ? undefined : dialogue.entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
     return last && { who: name, when: dateLabel(last.time, dialogue.scope.board.at), body: last.body };
-  });
+  }, leaves);
   const about = useId();
   useItsEnd(field, proposals.at(-1));
   return (

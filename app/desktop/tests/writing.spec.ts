@@ -1354,6 +1354,51 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   await expect(reduce(box)).toBeHidden();
 });
 
+test('a large message makes room for an open completion list even when the words need no more height', { tag: '@flow' }, async ({ page }) => {
+  await open(page, ({ desktop }) => { desktop.skills = true; }, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois ');
+  await field.pressSequentially('/p');
+  const list = box.getByRole('listbox');
+  await expect(list).toBeVisible();
+  await expand(box).click();
+  await expect(reduce(box)).toBeVisible();
+  await expect.poll(() => list.evaluate((el) => {
+    const field = el.parentElement!.querySelector('textarea')!;
+    const { paddingTop, lineHeight } = getComputedStyle(field);
+    return el.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + parseFloat(paddingTop) + 2 * parseFloat(lineHeight);
+  })).toBe(true);
+});
+
+test('a large message emptied by hand keeps the field until its file leaves', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  const remove = box.getByRole('button', { name: 'Retirer notes.txt' });
+  await expect(remove).toBeVisible();
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await expect(reduce(box)).toBeVisible();
+  await field.press('Enter');
+  await expect(remove).toBeHidden();
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message gives the caret back when its last button leaves', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await reduce(box).press('Escape');
+  await expect(reduce(box)).toBeHidden();
+  await expect(field).toBeFocused();
+});
+
 test('a large message rises from the foot and gets out of the way of a control behind it', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 25) });
   const box = await found['a message to Fleet'](page);

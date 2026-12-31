@@ -169,6 +169,7 @@ function List({ id, field, acts, names, at, take }: {
     const text = field.current!;
     const sizes = new ResizeObserver(puts);
     sizes.observe(text);
+    sizes.observe(text.parentElement!);
     text.addEventListener('scroll', puts, { passive: true });
     return () => {
       sizes.disconnect();

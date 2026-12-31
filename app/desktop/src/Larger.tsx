@@ -1,5 +1,5 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject, type TouchEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject, type TouchEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '#components/ui/button';
 import { useBack } from './back';
@@ -31,18 +31,16 @@ interface Answered {
  * it keeps its height on the page, so nothing moves behind it: what is in it goes over its top edge (`style.css`). The
  * words stay where they are, and so does the line that one writes. `answers` is read once it is large.
  */
-export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: string, answers: () => Answered | undefined) {
+export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: string, answers: () => Answered | undefined, reset: boolean) {
   /** How high its foot was, once it is large. */
   const [low, set] = useState(0);
   const large = low > 0;
-  const erased = useRef(false);
   /** Near the start, expanding can bring the first line into view and lose the original offset. */
   const place = useRef<{ top: number; at: number; width: number; value: string }>(undefined);
   /** What has left leaves a small box. Who deletes all of it goes on in the large one. */
   useLayoutEffect(() => {
-    if (!text && !erased.current) set(0);
-    erased.current = false;
-  }, [text]);
+    if (reset) set(0);
+  }, [reset]);
 
   function turn(on: boolean) {
     if (on === large) return;
@@ -85,6 +83,9 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     const el = field.current!;
     const foot = el.closest<HTMLElement>('.foot')!;
     const page = foot.closest<HTMLElement>('.scroller')!;
+    /** Under the day the transcript is hidden, so it cannot tell the grid the height of the foot. */
+    const split = foot.closest('[data-part=workspace][data-day]')?.closest<HTMLElement>('[data-part=split]');
+    split?.style.setProperty('--large-foot', `${low}px`);
     const head = [...page.querySelectorAll('[data-part=head], .order-who')].find((one) => one.getClientRects().length);
     let [high, tall] = [0, 0];
     const measure = () => {
@@ -99,14 +100,16 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     };
     /** What it covers cannot have the focus unseen. */
     const leaves = ({ target }: FocusEvent) => {
-      const [part, own] = [target as HTMLElement, foot].map((one) => one.getBoundingClientRect());
-      if (!foot.contains(target as Node) && part.left < own.right && part.right > own.left && !inView(target as HTMLElement)) set(0);
+      if (!(target instanceof HTMLElement) || !page.contains(target) || foot.contains(target)) return;
+      const [part, own] = [target, foot].map((one) => one.getBoundingClientRect());
+      if (part.left < own.right && part.right > own.left && !inView(target)) set(0);
     };
     measure();
     const sizes = new ResizeObserver(measure);
     for (const one of [el, foot, page, head]) if (one) sizes.observe(one);
     document.addEventListener('focusin', leaves);
     return () => {
+      split?.style.removeProperty('--large-foot');
       place.current = undefined;
       sizes.disconnect();
       document.removeEventListener('focusin', leaves);
@@ -115,26 +118,28 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     };
   }, [low]);
 
-  const said = large && answers();
+  const said = large ? answers() : undefined;
+  const body = said?.body;
+  const excerpt = useMemo(() => body && endOf(body), [body]);
+  const offered = long.test(text);
   return {
+    sent: () => set(0),
     /** For the box. */
     box: {
       'data-larger': large || undefined,
-      onInputCapture(e: FormEvent) {
-        erased.current = e.target === field.current && !field.current?.value;
-      },
       onKeyDown(e: KeyboardEvent) {
         if (!large || e.key !== 'Escape' || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
         e.preventDefault();
         e.stopPropagation();
         turn(false);
+        if (document.activeElement === document.body) field.current?.focus({ preventScroll: true });
       },
     },
     /** Over the words: the grip of a phone, and the end of what one answers. */
     top: (
       <>
         {large && <span aria-hidden data-part="rising-edge" />}
-        {(large || long.test(text)) && (
+        {(large || offered) && (
           <span
             aria-hidden
             data-part="grip"
@@ -154,19 +159,19 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
             }}
           />
         )}
-        {said && (
+        {said && excerpt && (
           <div aria-hidden data-part="answers" className="border-b border-border px-2.75 pt-2.5 pb-2 text-xs/4.5 phone:px-3.5 [@media(height<25rem)]:hidden">
             <b className="mr-2 font-medium">{said.who}</b>
             <time className="text-xs">{said.when}</time>
             <div className="flex max-h-[2lh] flex-col justify-end overflow-hidden">
-              <span>{endOf(said.body)}</span>
+              <span>{excerpt}</span>
             </div>
           </div>
         )}
       </>
     ),
     /** Among the acts under the words. */
-    act: (large || long.test(text)) && (
+    act: (large || offered) && (
       <Button
         variant="ghost"
         size="icon"

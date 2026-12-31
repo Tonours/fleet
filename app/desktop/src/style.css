@@ -2204,7 +2204,7 @@
   /* Under the day its column is as low as its foot: it goes over the day, which keeps its place under it. */
   [data-part=split]:has([data-part=workspace][data-day] .composer-box[data-larger]) {
     @variant under {
-      grid-template-rows: minmax(0, 1fr) calc(var(--composer) + 1px);
+      grid-template-rows: minmax(0, 1fr) calc(var(--large-foot) + 1px);
       > #day-pane { isolation: isolate }
       > #main-pane { z-index: 1; grid-row: 1 / -1; border-top-width: 0; background: none }
       > #main-pane > main { display: grid; align-content: end }

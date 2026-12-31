@@ -1797,6 +1797,7 @@ export function Conversation({
       pendingAttachmentIds.current = { operation: op, ids: pendingFiles.map((item) => item.id) };
       sent.current.add(op);
       place.leaves();
+      larger.sent();
       arrived(pendingRecord);
       onSent?.();
       composerInput.current?.focus({ preventScroll: true });
@@ -1816,6 +1817,7 @@ export function Conversation({
     pendingAttachmentIds.current = { operation: op, ids };
     sent.current.add(op);
     place.leaves();
+    larger.sent();
     leave({ ...pendingRecord, files: ids, sent: Date.now() });
     sequence.current++;
     setBusy(true);
@@ -2028,7 +2030,7 @@ export function Conversation({
   const larger = useLarger(composerInput, wake ? '' : written, () => {
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
     return last && { who: 'Le Chief', when: dateLabel(last.finished ?? last.sent, poll.at), body: last.reply! };
-  });
+  }, !!wake);
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');

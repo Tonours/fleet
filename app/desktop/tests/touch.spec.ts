@@ -831,6 +831,17 @@ for (const [who, reach] of Object.entries({
   });
 
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+test('a large message stays open when its menu rises over it', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await field(page).fill('Un\nDeux\nTrois');
+  await page.getByRole('button', { name: 'Agrandir le champ' }).tap();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: /^Joindre un fichier,/ }).tap();
+  await expect(page.getByRole('menu')).toBeInViewport();
+  await expect(page.locator('.composer-box[data-larger]')).toBeVisible();
+});
+
 test('the grip of a large message over the day keeps the keyboard until a second pull down', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, true);
@@ -849,10 +860,13 @@ test('the grip of a large message over the day keeps the keyboard until a second
     await hand.by(by, 4);
     await (cancelled ? hand.lost() : hand.up());
   };
+  const day = page.locator('#day-pane');
+  const height = await day.evaluate((el) => el.clientHeight);
   await pull(-60, true);
   await expect(button).toBeVisible();
   await pull(-60);
   await expect.poll(() => lines(text)).toBeGreaterThan(15);
+  await expect.poll(() => day.evaluate((el) => el.clientHeight)).toBe(height);
   await expect(text).toBeFocused();
   await page.setViewportSize({ width: 360, height: 500 });
   await expect.poll(() => lines(text)).toBeGreaterThan(8);

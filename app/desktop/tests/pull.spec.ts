@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { beside, cause, day, every, morning, name, now, portal, search, type Ask } from './beside';
 import { changed, checks, many, pulls } from './pull';
-import { faint, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked } from './rig';
+import { faint, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -21,7 +21,6 @@ async function opens(page: Page, agent: string) {
   await page.keyboard.press('Enter');
   await expect(name(page)).toHaveText(agent);
 }
-const space = (page: Page, name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
 
 const section = (page: Page) => beside(page).locator('[data-part=agent-pull]');
 const rows = (page: Page) => section(page).getByRole('list', { name: 'Fichiers changés' }).getByRole('listitem');
@@ -542,11 +541,11 @@ test('A page that is hidden reads nothing, and reads again when it shows', { tag
   await rows(page).nth(1).locator('summary').click();
   /** « Mes PR » opens on the same PR, and reads it for itself. */
   const list = async () => {
-    await space(page, 'Mes PR');
+    await visit(page, 'Mes PR');
     await expect(page.getByText(/GitHub lu le/)).toBeVisible();
   };
   for (const [red, fact, leave, back] of [
-    ['espace', 'Draft', list, () => space(page, 'Fleet')],
+    ['espace', 'Draft', list, () => visit(page, 'Fleet')],
     ['agent', 'Checks failed', () => opens(page, 'Nora'), () => page.keyboard.press('Escape')],
     ['liste', 'Conflicts with base', () => every(page), () => page.keyboard.press('Escape')],
   ] as const) {
@@ -583,8 +582,8 @@ test('A reading that failed keeps the title and the link, and is made again on d
   await expect.poll(() => pull.parts()).toEqual(['detail', 'files 1', 'detail', 'files 1']);
   await expect(failed).toBeVisible();
   pull.state.answer = undefined;
-  await space(page, 'Mes PR');
-  await space(page, 'Fleet');
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
   await expect(rows(page)).toHaveCount(3);
   await expect(failed).toHaveCount(0);
   await expect(section(page)).toContainText('« prix » est rouge.');
@@ -685,13 +684,13 @@ test('What was folded and unfolded comes back with the subject, and with its nex
 test('Two pages of the same PR show the same files unfolded', { tag: '@flow' }, async ({ page }) => {
   const { pull, refresh } = await start(page);
   await expect(rows(page)).toHaveCount(3);
-  await space(page, 'Mes PR');
+  await visit(page, 'Mes PR');
   await opens(page, 'Iris');
   await expect(rows(page)).toHaveCount(3);
   for (const n of [0, 2]) await rows(page).nth(n).locator('summary').click();
   await expect.poll(() => unfolded(page)).toEqual([2]);
   await page.keyboard.press('Escape');
-  await space(page, 'Fleet');
+  await visit(page, 'Fleet');
   await expect(rows(page)).toHaveCount(3);
   expect(await unfolded(page), 'the page at rest, that was under it').toEqual([2]);
   for (const [n, open] of [[1, [1, 2]], [0, [0, 1, 2]], [0, [1, 2]]] as const) {

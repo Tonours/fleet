@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { large } from './phone';
-import { open, plus, poll, tab } from './rig';
+import { open, plus, poll, today } from './rig';
 
 /** From a line to a long page, and each way for a reply to end. */
 const uneven = [1, 9, 2, 14, 4, 1, 6];
@@ -17,12 +17,12 @@ const turn = (n: number, message = 'Question ' + n) => ({
 
 const messages = (page: Page) => page.locator('[data-part=transcript] > article');
 
-async function start(page: Page, change: (turns: ReturnType<typeof turn>[]) => void = () => {}, today = false) {
+async function start(page: Page, change: (turns: ReturnType<typeof turn>[]) => void = () => {}, onDay = false) {
   let tick = 0;
   const rig = await open(page, (board) => {
     board.at = new Date(Date.parse(board.at) + 1000 * ++tick).toISOString();
   }, true, false, {
-    today,
+    today: onDay,
     prepare(chat) {
       const turns = Array.from({ length: 20 }, (_, n) => turn(n));
       change(turns);
@@ -128,10 +128,9 @@ test('a message under the hand is not measured again', { tag: '@flow' }, async (
 test('messages at rest are not measured again', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const times = await measured(page);
-  const spaces = page.getByRole('navigation', { name: 'Espaces' });
-  await spaces.getByRole('button', { name: 'Mes PR' }).click();
+  await page.keyboard.press('p');
   await expect(messages(page).last()).toBeHidden();
-  await spaces.getByRole('button', { name: 'Fleet' }).click();
+  await page.keyboard.press('f');
   await expect(messages(page).last()).toBeVisible();
   await page.getByRole('main').hover();
   for (let i = 0; i < 10; i++) {
@@ -213,14 +212,13 @@ test('a jump and a way back to Fleet leave no blank', { tag: '@flow' }, async ({
     await main.evaluate((el, to) => (el.scrollTop = to), to);
     await drawn(page);
   }
-  const spaces = page.getByRole('navigation', { name: 'Espaces' });
   /** From the top nothing scrolls on the way back. */
   for (const top of [3000, 1e6, 0]) {
     await main.evaluate((el, top) => (el.scrollTop = top), top);
     await drawn(page);
-    await spaces.getByRole('button', { name: 'Mes PR' }).click();
+    await page.keyboard.press('p');
     await expect(messages(page).last()).toBeHidden();
-    await spaces.getByRole('button', { name: 'Fleet' }).click();
+    await page.keyboard.press('f');
     await expect(messages(page).last()).toBeVisible();
     await drawn(page);
   }
@@ -244,8 +242,7 @@ test('messages that come behind another space have their height as soon as Fleet
   await start(page);
   const at = await read(page);
   const before = await at();
-  const spaces = page.getByRole('navigation', { name: 'Espaces' });
-  await spaces.getByRole('button', { name: 'Mes PR' }).click();
+  await page.keyboard.press('p');
   await expect(messages(page).last()).toBeHidden();
   /** Nothing is read there, but what the Chief says by itself comes with the board. */
   await messages(page).nth(3).evaluate((one) => {
@@ -268,7 +265,7 @@ test('messages that come behind another space have their height as soon as Fleet
     }
     return seen.size;
   });
-  await spaces.getByRole('button', { name: 'Fleet' }).click();
+  await page.keyboard.press('f');
   expect(await lengths).toBe(1);
   await honest(page);
   await expect(messages(page)).toHaveCount(26);
@@ -284,9 +281,9 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
       await one.setViewportSize({ width, height });
       await one.bringToFront();
       await start(one, () => {}, true);
-      await expect(tab(one, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+      await expect(today(one)).toHaveAttribute('aria-current', 'page');
       const seen = await blanks(one);
-      await tab(one, 'Fleet').click();
+      await one.keyboard.press('f');
       await expect(messages(one).last()).toBeVisible();
       await drawn(one);
       expect(await seen()).toEqual([]);
@@ -296,7 +293,7 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
     await honest(page);
   });
 
-for (const away of ['Aujourd’hui', 'Mes PR'] as const)
+for (const [away, key] of [['Aujourd’hui', '0'], ['Mes PR', 'p']] as const)
   test(`a phone that turns on ${away} comes back to what was read near the end`, { tag: '@flow' }, async ({ page, context }) => {
     const whole = await context.newPage();
     await drawsAll(whole);
@@ -309,12 +306,12 @@ for (const away of ['Aujourd’hui', 'Mes PR'] as const)
       await drawn(one);
       const all = one.locator('[data-part=transcript] > *');
       const first = await all.evaluateAll((all) => all.findIndex((el) => el.getBoundingClientRect().bottom > 120));
-      await tab(one, away).click();
+      await one.keyboard.press(key);
       await drawn(one);
       await one.setViewportSize({ width: 412, height: 915 });
       await drawn(one);
       const seen = await blanks(one);
-      await tab(one, 'Fleet').click();
+      await one.keyboard.press('f');
       await drawn(one);
       expect(await seen()).toEqual([]);
       stood.push(await all.nth(first).evaluate((el) => Math.round(el.getBoundingClientRect().top)));
@@ -374,25 +371,25 @@ const changes: Record<string, (page: Page, rig: Rig) => Promise<unknown>> = {
     }),
   /** Beside the day the conversation has a column of its own, and in a narrow window it is not there. */
   'the day and back': async (page) => {
-    await tab(page, 'Aujourd’hui').click();
+    await today(page).click();
     await drawn(page);
     await page.setViewportSize({ width: 1440, height: 800 });
     await drawn(page);
-    await tab(page, 'Fleet').click();
+    await page.keyboard.press('f');
   },
   'a window that gets narrow on the day': async (page) => {
-    await tab(page, 'Aujourd’hui').click();
+    await today(page).click();
     await drawn(page);
     await page.setViewportSize({ width: 700, height: 800 });
     await drawn(page);
-    await tab(page, 'Fleet').click();
+    await page.keyboard.press('f');
   },
   'a window that gets narrow behind another space': async (page) => {
-    await tab(page, 'Mes PR').click();
+    await page.keyboard.press('p');
     await drawn(page);
     await page.setViewportSize({ width: 700, height: 800 });
     await drawn(page);
-    await tab(page, 'Fleet').click();
+    await page.keyboard.press('f');
   },
   'a larger text': (page) => page.evaluate(() => void (document.documentElement.style.fontSize = '20px')),
   'a longer reply': async (page, rig) => {
@@ -608,7 +605,7 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
   /** Less than one conversation, for six that were taken away. */
   expect((await nodes()) - measured).toBeLessThan(own);
 
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: 'Mes PR' }).click();
+  await page.keyboard.press('p');
   await expect(messages(page).last()).toBeHidden();
   const waiting = await nodes();
   await messages(page).evaluateAll(async (all) => {

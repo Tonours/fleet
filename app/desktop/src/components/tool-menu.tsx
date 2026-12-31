@@ -1,5 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
+import { Check } from 'lucide-react';
 import { createContext, useContext, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { cn } from '#lib/utils';
 import { Back } from '../back';
 import { fades, Lines } from '../fades';
 import { phone } from '../media';
@@ -15,6 +17,10 @@ export interface Tool {
   disabled?: boolean;
   /** The key that does the same, empty while single keys are off. A phone has none, and does not show the line. */
   shortcut?: string;
+  /** The key that does the same. The line stays on a phone, without it. */
+  key?: string;
+  /** Its page shows. */
+  current?: boolean;
   /** It acts during the click and opens nothing here. The browser only lets a file be chosen like that. */
   now?: boolean;
 }
@@ -29,17 +35,21 @@ const Choose = createContext<(tool: Tool) => void>(() => {});
 export function ToolLine({ tool }: { tool: Tool }) {
   const choose = useContext(Choose);
   // Only read when the menu opens.
-  if (tool.shortcut !== undefined && matchMedia(phone).matches) return null;
+  const touched = matchMedia(phone).matches;
+  if (tool.shortcut !== undefined && touched) return null;
+  const key = tool.shortcut || (!touched && tool.key);
   return (
     <Menu.Item
       className={menuRow}
       disabled={tool.disabled}
-      aria-keyshortcuts={tool.shortcut || undefined}
+      aria-current={tool.current ? 'page' : undefined}
+      aria-keyshortcuts={key || undefined}
       onClick={() => (tool.now ? tool.open() : choose(tool))}
     >
       <span className="shrink-0">{tool.label}</span>
-      {tool.detail && <span className="text-right text-balance text-muted-foreground tabular-nums">{tool.detail}</span>}
-      {tool.shortcut && <Kbd aria-hidden>{tool.shortcut}</Kbd>}
+      {tool.detail && <span className={cn('text-right text-balance text-muted-foreground tabular-nums', key && 'ml-auto')}>{tool.detail}</span>}
+      {tool.current && <Check aria-hidden className="ml-auto size-4 shrink-0 text-muted-foreground" />}
+      {key && <Kbd aria-hidden>{key}</Kbd>}
     </Menu.Item>
   );
 }

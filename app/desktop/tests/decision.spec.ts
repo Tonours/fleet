@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { appWindow, draftChoices, journal, open, reviewChoices, secondClick } from './rig';
+import { appWindow, draftChoices, journal, open, reviewChoices, secondClick, visit } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 /** The questions answered since the app opened. They stay in the conversation. */
@@ -346,8 +346,8 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
   await expect.poll(held.waiting).toBe(true);
 
   // Switch away to Mes PR and immediately back to Fleet while `answer` is still in flight.
-  await page.getByRole('navigation').getByRole('button', { name: 'Mes PR' }).click();
-  await page.getByRole('navigation').getByRole('button', { name: 'Fleet' }).click();
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
   await page.waitForTimeout(150);
   // No concurrent `decision` operation lookup may run while `send()` owns the lock.
   expect(calls.filter((c) => c.decision && 'operation' in c.decision)).toEqual([]);
@@ -372,15 +372,14 @@ test('A decision that is left and read again keeps no button waiting for the fir
       chat.handle = (request) => (request.decision ? 'timeout' : handle(request));
     },
   });
-  const space = (name: string) => page.getByRole('navigation').getByRole('button', { name });
   const again = card(page).getByRole('button', { name: 'Recharger' });
   await expect(again).toBeVisible();
   const lost = rig.holdRequest('decision');
   await again.click();
   await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
-  await space('Mes PR').click();
+  await visit(page, 'Mes PR');
   const next = rig.holdRequest('decision');
-  await space('Fleet').click();
+  await visit(page, 'Fleet');
   await expect.poll(next.waiting).toBe(true);
   next.release('timeout');
   await expect(again).toBeEnabled();

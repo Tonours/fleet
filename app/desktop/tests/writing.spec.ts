@@ -3,7 +3,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, find, open, poll, result, seedMessages } from './rig';
+import { caretAt, find, open, poll, result, seedMessages, today, visit } from './rig';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -20,7 +20,6 @@ interface Place {
 type Rig = Awaited<ReturnType<typeof open>>;
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const usine = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 
 const factory = (page: Page) =>
@@ -36,13 +35,13 @@ const factory = (page: Page) =>
   });
 
 async function newOrder(page: Page) {
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await usine(page).getByRole('button', { name: 'Nouvel ordre' }).click();
   return page.getByRole('form', { name: 'Nouvel ordre' });
 }
 
 async function ends(page: Page, how: string) {
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await usine(page).getByRole('button', { name: how }).click();
   return page.getByRole('alertdialog');
 }
@@ -54,7 +53,7 @@ async function unfold(text: Locator, by: Locator) {
 }
 
 async function pull(page: Page) {
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   const result = page.getByRole('button', { name: 'Voir le résultat' });
   await unfold(result, page.getByText('Affiner les droits'));
   await result.click();
@@ -102,7 +101,7 @@ const places: Record<string, Place> = {
   },
   'an answer from the day': {
     async reach(page) {
-      await space(page, /^Aujourd’hui/).click();
+      await today(page).click();
       const card = page.locator('[data-part=day] [data-part=ask-decision]');
       await unfold(card.getByRole('textbox'), card.locator('[data-option-other]'));
       return card;
@@ -119,7 +118,7 @@ const places: Record<string, Place> = {
   'the line of a project': {
     start: factory,
     async reach(page) {
-      await space(page, /^Usine/).click();
+      await visit(page, 'Usine');
       await usine(page).getByRole('button', { name: /^Lignes/ }).click();
       const line = page.getByRole('article', { name: 'Ligne de web' });
       await unfold(line.getByLabel('Nom de l’étape 1'), line.getByRole('button', { name: 'Ajouter une étape' }));
@@ -149,7 +148,7 @@ const places: Record<string, Place> = {
         },
       }),
     async reach(page) {
-      await space(page, /^Fleet/).click();
+      await visit(page, 'Fleet');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
       await page.getByRole('button', { name: 'Refuser…' }).click();
@@ -279,7 +278,7 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of [/^Reviews/, /^Fleet/]) await space(page, name).click();
+    for (const name of ['Reviews', 'Fleet'] as const) await visit(page, name);
     await is(4);
     await page.reload();
     await is();
@@ -442,7 +441,7 @@ const lists: Parameters<typeof open>[1] = ({ prs }) => {
 test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
   await field.fill('a');
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
@@ -459,7 +458,7 @@ test('A filter stays where the owner writes it, on a page that already keeps its
 test('What is beside a filter that its page cannot move does not go under its head', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Reviews/).click();
+  await visit(page, 'Reviews');
   await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true }).fill('a');
   await late(page, rig, true);
   await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
@@ -560,7 +559,7 @@ test('the works stay under the finger while less than half of an answer shows ov
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
   await late(page, rig, true);
   await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);

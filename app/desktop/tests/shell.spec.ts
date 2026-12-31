@@ -2,17 +2,21 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   appWindow,
   choose,
-  dot,
   headline,
+  here,
   open,
   openCheck,
+  otherViews,
+  places,
   readingLine,
   recall,
   request,
   reviewChoices,
   seedMessages,
   stopped,
-  tab,
+  today,
+  viewOf,
+  visit,
 } from './rig';
 import { personal } from './personal';
 
@@ -21,30 +25,31 @@ test.use({
   launchOptions: { executablePath: process.env.CHROMIUM_PATH, ignoreDefaultArgs: ['--hide-scrollbars'] },
 });
 
-const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {font-size:${px}px}` });
+const ink = (page: Page) => page.evaluate(() => getComputedStyle(document.body).color);
 
-test('each space shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
+const keys = [
+  ['Mes PR', '2'],
+  ['Reviews', '3'],
+  ['Fleet', '1'],
+] as const;
+
+test('each view shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  await expect(nav(page).locator('kbd')).toHaveText(['0', '1', '2', '3']);
-  for (const [name, key] of [
-    ['Mes PR', '2'],
-    ['Reviews', '3'],
-    ['Fleet', '1'],
-  ]) {
-    const tab = nav(page).getByRole('button', { name, exact: true });
-    await expect(tab).toHaveAttribute('aria-keyshortcuts', key);
-    await page.keyboard.press(key.toLowerCase());
-    await expect(tab).toHaveAttribute('aria-current', 'page');
+  await otherViews(page).click();
+  await expect(page.getByRole('menuitem').locator('kbd')).toHaveText(['1', '2', '3']);
+  for (const [name, key] of keys) await expect(viewOf(page, name)).toHaveAttribute('aria-keyshortcuts', key);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  for (const [name, key] of keys) {
+    await page.keyboard.press(key);
+    await expect(here(page)).toHaveAccessibleName(name);
     await expect(page.getByRole('main', { name: 'Fleet · ' + name })).toBeVisible();
   }
-  // Legacy alias `4` still opens Reviews.
-  await page.keyboard.press('3');
-  await expect(nav(page).getByRole('button', { name: 'Reviews', exact: true })).toHaveAttribute('aria-current', 'page');
   /** The day has its own scroller, beside the conversation. */
-  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-keyshortcuts', '0');
+  await expect(today(page)).toHaveAttribute('aria-keyshortcuts', '0');
   await page.keyboard.press('0');
-  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
   await expect(page.getByRole('main', { name: 'Conversation avec Fleet' })).toBeVisible();
 });
@@ -56,12 +61,12 @@ test('a waiting decision is counted on the day, from every space', { tag: '@flow
   });
   for (const key of ['p', 'r', 'a', 'f']) {
     await page.keyboard.press(key);
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 13 pour toi');
-    await expect(dot(page, 'Aujourd’hui')).toBeVisible();
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui 13 pour toi');
+    await expect(today(page).getByText('13 pour toi')).toHaveCSS('color', await ink(page));
   }
   waiting = false;
   await refresh();
-  await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 5 pour toi');
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 5 pour toi');
 });
 
 test('1 on Fleet moves to the headline, where a digit answers', { tag: '@flow' }, async ({ page }) => {
@@ -70,7 +75,7 @@ test('1 on Fleet moves to the headline, where a digit answers', { tag: '@flow' }
   const options = card.locator('input[type=radio]');
   await expect(options.first()).toBeVisible();
   // From another space, the first press only comes back.
-  await nav(page).getByRole('button', { name: 'Mes PR', exact: true }).click();
+  await visit(page, 'Mes PR');
   await page.keyboard.press('1');
   await expect(card.locator('input:checked')).toHaveCount(0);
   await page.getByRole('main').focus();
@@ -323,7 +328,7 @@ test('1 with columns moves the focus, never the conversation', { tag: '@flow' },
 
 test('1 on Fleet leaves the focus alone when nothing waits', { tag: '@flow' }, async ({ page }) => {
   await open(page, b => { b.needsYou.questions.items = []; }, true, true);
-  const actions = page.getByRole('button', { name: 'Rechercher' }).first();
+  const actions = page.getByRole('button', { name: 'Chercher' });
   await actions.focus();
   await page.keyboard.press('1');
   await expect(actions).toBeFocused();
@@ -334,7 +339,8 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['0', 'A', '1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
+    ...['0', 'A', 'Alt 0', 'Alt 1–9', '←', '→', 'N', 'Suppr'],
+    ...['1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
     ...['←', '→', '↑', '↓', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
     ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'Ctrl/⌘ .', 'H', '?'],
@@ -359,7 +365,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(22);
+  expect(pairs).toHaveLength(26);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
   await expect(help.locator('dd')).toContainText(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']);
   const columns = () =>
@@ -371,7 +377,7 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
   expect(await columns()).toBe(1);
 });
 
-test('the header keeps two lines with large text', { tag: '@flow' }, async ({ page }) => {
+test('the bar keeps its one line with large text', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 720 });
   await open(page);
   await page.keyboard.press('p');
@@ -385,7 +391,7 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
         }),
       ).size,
   );
-  expect(lines).toBe(2);
+  expect(lines).toBe(1);
   for (const width of [360, 420, 900]) {
     await page.setViewportSize({ width, height: 720 });
     await zoom(page, 32);
@@ -400,69 +406,52 @@ test('the header keeps two lines with large text', { tag: '@flow' }, async ({ pa
   }
 });
 
-/** Edges of the bar, its tabs, the waiting mark and the smallest target, in pixels. */
+/** The places of the bar, its height and its smallest target, in pixels. */
 const header = (page: Page) =>
   page.evaluate(() => {
     const head = document.querySelector('header')!;
-    const tabs = [...head.querySelectorAll('nav button')];
-    const active = head.querySelector('nav [aria-current=page]')!;
-    const source = head.querySelector('[data-part=source] .truncate')!;
-    const line = active.querySelector('[data-part=here]')!.getBoundingClientRect();
-    const first = tabs[0];
-    const dot = first.querySelector('[data-part=dot]')!.getBoundingClientRect();
-    const range = document.createRange();
-    const texts = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
-    range.selectNodeContents(texts.nextNode()!);
-    const key = first.querySelector('kbd')!.getBoundingClientRect();
-    const rule = head.getBoundingClientRect().bottom - parseFloat(getComputedStyle(head).borderBottomWidth);
-    const sizes = [...head.querySelectorAll('button')].map((el) => el.getBoundingClientRect());
+    const shown = [...head.querySelectorAll('button')].filter((one) => one.checkVisibility());
+    const [bar, lit] = [head, head.querySelector('.tab[data-lit]')!].map((one) => one.getBoundingClientRect());
+    const ground = (one: Element) => getComputedStyle(one).backgroundColor;
     return {
-      rows: new Set(tabs.map((el) => Math.round(el.getBoundingClientRect().top))).size,
-      marked: tabs.map((el) => !!el.querySelector('[data-part=here]')),
-      line: [line.height, line.width - active.getBoundingClientRect().width, active.getBoundingClientRect().bottom - line.bottom],
-      icons: head.querySelectorAll('nav svg').length,
-      grounds: [...new Set(tabs.map((el) => getComputedStyle(el).backgroundColor))],
-      toRule: Math.abs(rule - active.getBoundingClientRect().bottom),
-      toWord: dot.left - range.getBoundingClientRect().right,
-      toKey: key.width ? key.left - dot.right : null,
-      target: Math.min(...sizes.flatMap((r) => [r.width, r.height])),
-      height: head.getBoundingClientRect().height,
-      cut: source.scrollWidth > source.clientWidth,
+      rows: new Set(shown.map((one) => one.getBoundingClientRect()).map(({ top, bottom }) => Math.round((top + bottom) / 2))).size,
+      places: [...head.querySelectorAll('.tab')].map((one) => ({ name: one.querySelector('[data-part=tab-name]')!.textContent, ground: ground(one) === ground(document.body) })),
+      toRule: Math.round(Math.max(Math.abs(bar.bottom - lit.bottom), Math.abs(bar.top - lit.top))),
+      target: Math.min(...shown.map((one) => one.getBoundingClientRect()).flatMap(({ width, height }) => [width, height])),
+      height: bar.height,
+      /** One that is said and not shown has a box of 1 px. */
+      cut: [...head.querySelectorAll('[data-part=tab-name], [data-part=tab-word]')].filter((one) => one.clientWidth > 1 && one.scrollWidth > one.clientWidth).map((one) => one.textContent),
     };
   });
 
 test(
-  'G3 · the current tab has a line on the rule of the bar and the mark stays by its word',
+  'G3 · the place that shows has the ground of its page, and covers the rule under the bar',
   { tag: '@flow' },
   async ({ page }) => {
     await open(page);
     await page.keyboard.press('p');
-    await expect(dot(page, 'Aujourd’hui')).toBeVisible();
     for (const width of [360, 420, 900, 1440]) {
       await page.setViewportSize({ width, height: 720 });
-      const at = await header(page);
-      expect.soft(at.rows, width + ' px').toBe(1);
-      expect(at.marked).toEqual([false, false, true, false]);
-      expect(at.line).toEqual([2, 0, 0]);
-      /** On a phone the source has a line of its own, under the spaces. */
       const phone = width < 521;
-      expect(at.toRule).toBe(phone ? 44 : 0);
-      // Words alone: no ground, no icon.
-      expect(at.grounds).toEqual(['rgba(0, 0, 0, 0)']);
-      expect(at.icons).toBe(0);
-      expect(at.height).toBe(phone ? 89 : 48);
-      expect.soft(at.toWord, width + ' px').toBeCloseTo(8, 0);
-      // G7: resting tabs hide the shortcut keycap so digits never read as counts.
-      expect.soft(at.toKey, width + ' px').toBeNull();
-      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(phone ? 44 : 24);
-      expect.soft(at.cut, width + ' px').toBe(false);
+      await expect(async () => {
+        const { target, ...at } = await header(page);
+        expect(at, width + ' px').toEqual({
+          rows: 1,
+          places: [{ name: 'Aujourd’hui', ground: false }, { name: 'Mes PR', ground: true }],
+          /** The bar of a phone has its rule over it. */
+          toRule: phone ? 1 : 0,
+          height: phone ? 59 : 56,
+          cut: [],
+        });
+        expect(target, width + ' px').toBeGreaterThanOrEqual(phone ? 44 : 24);
+      }).toPass();
     }
     await page.setViewportSize({ width: 420, height: 720 });
     await zoom(page, 32);
     const large = await header(page);
     expect(large.height).toBeLessThanOrEqual(313);
     expect(large.target).toBeGreaterThanOrEqual(24);
-    expect(large.cut).toBe(false);
+    expect(large.cut).toEqual([]);
   },
 );
 
@@ -486,7 +475,7 @@ test('G4 · the column shows its focus to the keyboard only', { tag: '@flow' }, 
   await page.emulateMedia({ contrast: 'more' });
   expect(await outline()).toEqual({ visible: true, style: 'solid', drawn: true, ink: true });
   await page.emulateMedia({ contrast: 'no-preference' });
-  await nav(page).getByRole('button', { name: 'Reviews', exact: true }).click();
+  await visit(page, 'Reviews');
   await expect(main).toBeFocused();
   expect(await outline()).toMatchObject({ visible: false, style: 'none' });
   expect(await readingLine(page)).toBeNull();
@@ -513,7 +502,7 @@ test('an empty read-only screen says what happens and recovers from offline', { 
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
   /** Another source opens on its day. */
-  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await page.keyboard.press('f');
   await expect(title).toHaveText('Rien ne t’attend.');
   expect(options.refuse).toBe(false);
@@ -553,44 +542,31 @@ test('Filtering the palette keeps the search and close controls still', { tag: '
 });
 
 test(
-  'G7 · space tabs omit resting shortcut digits to avoid counter confusion while keeping shortcuts discoverable',
+  'G7 · the bar shows no bare digit that reads as a count, and each place still tells its key',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await open(page, undefined, true, true);
-    const tabs = nav(page).getByRole('button');
+    const places = await page.locator('header').boundingBox();
+    const words = async () => (await page.locator('header').innerText()).split('\n').filter(Boolean);
+    const resting = await words();
+    expect(resting).toEqual(['Aujourd’hui', '13 pour toi', 'Fleet', 'Nouveau travail', 'Autres vues', 'Chercher', 'Ctrl K', 'Ce poste']);
 
-    // At rest, space tabs display only their names — no bare `1` or `2` that could read as counters.
-    const resting = await tabs.evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).innerText.trim()));
-    expect(resting.map((words) => words.replace(/\s+/g, ' '))).toEqual(['Aujourd’hui 13 pour toi', 'Fleet', 'Mes PR', 'Reviews']);
-    await expect(nav(page).locator('[data-part=shortcut-hint]:visible')).toHaveCount(0);
+    // The key of a place is in its tooltip, and beside its name in the menu.
+    await expect(today(page)).toHaveAttribute('title', /^Touche 0$/m);
+    await today(page).hover();
+    expect(await words()).toEqual(resting);
+    await otherViews(page).click();
+    for (const [name, key] of keys) await expect(viewOf(page, name).locator('kbd')).toHaveText(key);
+    await page.keyboard.press('Escape');
 
-    // Hovering and keyboard-focusing reveal the labeled shortcut hint without shifting header or tabs.
-    const headerBefore = await page.locator('header').boundingBox();
-    const tabsBefore = await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left));
-
-    await tabs.nth(3).hover();
-    const reviewsHint = tabs.nth(3).locator('[data-part=shortcut-hint]');
-    await expect(reviewsHint).toBeVisible();
-    await expect(reviewsHint).toContainText('Touche');
-    await expect(reviewsHint.locator('kbd')).toHaveText('3');
-    expect(await page.locator('header').boundingBox()).toEqual(headerBefore);
-    expect(await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left))).toEqual(
-      tabsBefore,
-    );
-
-    await page.mouse.move(0, 0);
-    await expect(reviewsHint).toBeHidden();
-
-    // Keyboard focus reveals the hint too, with zero horizontal overflow.
+    // The keyboard goes along the bar and moves nothing in it, with zero horizontal overflow.
     for (let i = 0; i < 10; i++) {
-      if (await tabs.first().evaluate((el) => el === document.activeElement)) break;
+      if (await today(page).evaluate((el) => el === document.activeElement)) break;
       await page.keyboard.press('Shift+Tab');
     }
-    await expect(tabs.first()).toBeFocused();
-    const dayHint = tabs.nth(0).locator('[data-part=shortcut-hint]');
-    await expect(dayHint).toBeVisible();
-    await expect(dayHint.locator('kbd')).toHaveText('0');
+    await expect(today(page)).toBeFocused();
+    expect(await page.locator('header').boundingBox()).toEqual(places);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     ).toBe(0);

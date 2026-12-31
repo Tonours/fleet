@@ -38,6 +38,22 @@ interface Props {
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
   aim?: Aim;
+  /** Opens an order from what tells of it. */
+  open: (id: string) => void;
+  /** The owner launched this one, under this name. */
+  started: (id: string, slug: string) => void;
+  /** The owner chooses another order, or another view. */
+  chose: () => void;
+  /** The step that the owner reads. None when they follow the order. */
+  looked: (step?: StepPhase) => void;
+  /** What a link led to shows. */
+  arrived: (page: HTMLElement) => void;
+  /** Whether the page of a new order shows. */
+  creates: (shows: boolean) => void;
+  /** The order that was asked for and could not be read, or none. */
+  loses: (id?: string) => void;
+  /** What stands in the place of its page. */
+  missing: ReactNode;
   /** Speaks of an order to the Chief. */
   talk?: DiscussionAction;
 }
@@ -64,7 +80,7 @@ function useSlide(ids: string) {
  * The factory: every order on one line, then the chosen one with its way in five steps. The daemon alone moves an
  * order, and this space follows it.
  */
-export function Factory({ scope, connection, orders, shown, answer, work, aim, talk }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, work, aim, open: opens, started, chose, looked, arrived, creates, loses, missing, talk }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [picked, pick] = useState<string>();
@@ -115,8 +131,19 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   useEffect(() => {
     if (missed) orders.act();
   }, [missed]);
+  const closed = older && !missed ? read?.order : undefined;
+  useEffect(() => {
+    if (closed) orders.meet(closed);
+  }, [closed]);
   const awaited = older && !read && !lost;
-  const listing = listed && !awaited ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
+  /** No other one takes the place of the one that cannot be read. */
+  const gone = older && !read && lost ? older : undefined;
+  const lacks = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    loses(gone);
+    if (gone && lacks.current) arrived(lacks.current);
+  }, [gone]);
+  const listing = listed && !awaited && !gone ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
   const lines = rows.filter((one) => !outage?.held.includes(one));
   const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join());
@@ -129,12 +156,16 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     setView(next);
     pick(undefined);
     setCame(undefined);
+    chose();
   };
   const choose = (id?: string) => {
     if (id === picked) return;
     pick(id);
     setCame(undefined);
+    chose();
   };
+  const writes = view === 'new';
+  useLayoutEffect(() => creates(writes), [writes]);
   useBack(shown && view === 'new', () => show('open'));
   const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
   /** The outage can end with the focus on what tells it: the line that is then chosen takes it. */
@@ -175,19 +206,28 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     <Improvements all={improving} board={scope.board} skew={skew} offline={offline} answer={answer} work={work} />
   );
 
+  /** No line is chosen: there is none, or the one that was asked for is missing. */
+  const none = page && listed && !row && !down;
+  const lacking = gone && missing && (
+    <article ref={lacks} tabIndex={-1} aria-label="Ordre introuvable" className="order-one pt-0">
+      {missing}
+    </article>
+  );
   let body: ReactNode = null;
   if (awaited) body = <p className="my-6 text-muted-foreground">{offline ? `L’ordre ${older} sera lu au prochain relevé.` : 'Lecture de l’ordre…'}</p>;
-  else if (page && listed && !row && !down && improvements)
+  else if (none && !rows.length && improvements)
     body = (
       <>
         {unread}
+        {lacking}
         {improvements}
       </>
     );
-  else if (page && listed && !row && !down)
+  else if (none && !rows.length)
     body = (
       <>
         {unread}
+        {lacking}
         <div className="grid max-w-[34rem] justify-items-start gap-3 py-16">
           <h2 className="m-0 text-2xl font-semibold tracking-tight text-foreground">{page.projects.length ? 'Aucun ordre en cours' : 'Aucun projet ne prend d’ordre'}</h2>
           <p className="m-0 text-base text-muted-foreground">
@@ -215,7 +255,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         </div>
       </>
     );
-  else if (page && (row || down)) {
+  else if (page && (row || down || none)) {
     const state = row && stateOf(row, byOf(row));
     const again = answer(row?.threadId);
     const merge = row?.who === 'owner' && row.phase === 'ready';
@@ -322,9 +362,10 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         {improvements}
         {unread}
         <p role="status" className="sr-only">
-          {row && state ? `${row.title ?? row.slug} : ${state.now}` : 'La commande de Fleet ne se lance plus.'}
+          {row && state ? `${row.title ?? row.slug} : ${state.now}` : down && 'La commande de Fleet ne se lance plus.'}
         </p>
         {down && <OutagePage ref={leaves} outage={down} target={scope.target} now={now} up={toRow} />}
+        {lacking}
         {row && state && (
           <OrderFlow
             key={row.id}
@@ -339,9 +380,11 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
             work={work(row.threadId)}
             up={toRow}
             aim={came?.id === row.id ? came : undefined}
+            looked={looked}
+            arrived={arrived}
             talk={talk}
             acts={
-              acts && row.closedAt === null ? (
+              acts && row.closedAt === null && !(older && lost) ? (
                 <Acts scope={scope} order={row} offline={offline} acted={orders.act}>
                   {reply}
                   {halted}
@@ -369,13 +412,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         acted={orders.act}
         going={improving.map(({ one }) => one.id)}
         agent={work}
-        opens={(id) => {
-          const to = open.some((one) => one.id === id) ? 'open' : past.rows.some((one) => one.id === id) ? 'closed' : undefined;
-          return to && (() => {
-            show(to);
-            pick(id);
-          });
-        }}
+        opens={(id) => ([...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined)}
       />
     );
   else if (page && view === 'lines' && project)
@@ -404,10 +441,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         projects={page.projects}
         expects={!!page.expectations}
         offline={offline}
-        started={(id) => {
+        started={(id, slug) => {
           orders.act();
-          show('open');
-          pick(id);
+          started(id, slug);
         }}
       />
     );

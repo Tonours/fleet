@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirm, menu, open } from './rig';
+import { confirm, menu, open, places } from './rig';
 import { goBack, heard, pocket, small } from './phone';
 
 test.use(small);
@@ -7,7 +7,13 @@ test.use(small);
 const code = 'fleet-phone:1:eyJ2IjoxfQ';
 const heading = (page: Page, name: string) => page.getByRole('heading', { name });
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
-const bar = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
+
+/** What the terminal of a computer answers to a phone that scans its code. */
+const pairs = {
+  phone_scan: () => code,
+  phone_pair_start: () => ({ host: 'atelier', check: '048213' }),
+  phone_pair_wait: () => ({ name: 'atelier' }),
+};
 
 /** A phone that no computer knows yet. `answer` ends the wait for the owner, on the computer. */
 async function unpaired(page: Page) {
@@ -19,7 +25,7 @@ async function unpaired(page: Page) {
     phone_pair_wait: () => new Promise((yes, no) => (answer = { yes: (name) => yes({ name }), no })),
     phone_pair_cancel: () => null,
   });
-  await open(page, undefined, true, true, { drawn: false });
+  await open(page, undefined, true, true, { drawn: false, today: true });
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
   return { ...phone, answer: () => answer };
 }
@@ -27,13 +33,13 @@ async function unpaired(page: Page) {
 test('a phone shows the pairing alone, then Fleet with the name of its computer', { tag: '@flow' }, async ({ page }) => {
   const { calls, answer } = await unpaired(page);
   await expect(page.getByRole('main')).toContainText('fleet phone pair');
-  await expect(bar(page)).toHaveCount(0);
+  await expect(places(page)).toHaveCount(0);
   await button(page, 'Scanner le code').click();
   await expect(heading(page, 'Compare les deux nombres')).toBeFocused();
   await expect(page.locator('[data-part=check]')).toContainText('048 213');
   await expect(page.getByRole('main')).toContainText('Sur atelier, le terminal doit montrer le même nombre.');
   answer().yes('atelier');
-  await expect(bar(page)).toBeVisible();
+  await expect(places(page)).toBeVisible();
   await expect(page.locator('[data-part=source]')).toHaveText('atelier');
   expect(calls).toEqual(['phone_status', 'phone_scan', 'phone_pair_start', 'phone_pair_wait']);
 });
@@ -75,7 +81,7 @@ test('a phone that is paired already opens Fleet', { tag: '@flow' }, async ({ pa
     throw 'invalid';
   };
   await button(page, 'Scanner le code').click();
-  await expect(bar(page)).toBeVisible();
+  await expect(places(page)).toBeVisible();
   await expect(page.locator('[data-part=source]')).toHaveText('atelier');
 });
 
@@ -141,15 +147,15 @@ test('a phone that cannot tell what it is says so, and is never taken for a comp
       return { paired: true, name: 'atelier' };
     },
   });
-  await open(page, undefined, true, true, { drawn: false });
+  await open(page, undefined, true, true, { drawn: false, today: true });
   await expect(heading(page, 'Fleet n’a pas démarré')).toBeVisible();
-  await expect(bar(page)).toHaveCount(0);
+  await expect(places(page)).toHaveCount(0);
   await button(page, 'Réessayer').click();
   await expect.poll(() => calls.length).toBe(2);
   await expect(heading(page, 'Fleet n’a pas démarré')).toBeVisible();
   fails = false;
   await button(page, 'Réessayer').click();
-  await expect(bar(page)).toBeVisible();
+  await expect(places(page)).toBeVisible();
   await expect(page.locator('[data-part=source]')).toHaveText('atelier');
 });
 
@@ -183,19 +189,29 @@ test('the owner forgets the computer, is told what is left to do there, and find
   await forget();
   await confirm(page, 'Oublier');
   await expect(page.locator('[data-part=late]')).toHaveText('Ce téléphone n’a pas pu oublier atelier. Réessaie.');
-  await expect(bar(page)).toBeVisible();
+  await expect(places(page)).toBeVisible();
 
   answers.phone_forget = () => null;
   await forget();
   await confirm(page, 'Oublier');
   await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
-  await expect(bar(page)).toHaveCount(0);
+  await expect(places(page)).toHaveCount(0);
 
-  Object.assign(answers, {
-    phone_scan: () => code,
-    phone_pair_start: () => ({ host: 'atelier', check: '048213' }),
-    phone_pair_wait: () => ({ name: 'atelier' }),
-  });
+  Object.assign(answers, pairs);
   await button(page, 'Scanner le code').click();
   await expect(field).toHaveValue('Relance la CI');
+});
+
+test('the works in hand leave with the computer that the owner forgets', { tag: '@flow' }, async ({ page }) => {
+  const { answers } = await pocket(page, { phone_forget: () => null });
+  await page.addInitScript(() => localStorage.setItem('fleet:in-hand:local', JSON.stringify([{ id: 'order:dark', order: 'dark', name: 'Thème sombre', page: { to: 'order' } }])));
+  await open(page, undefined, true, true, { today: true });
+  await expect(places(page)).toContainText('Thème sombre');
+  await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).click();
+  await confirm(page, 'Oublier');
+  await expect(heading(page, 'Appairer ce téléphone')).toBeVisible();
+  Object.assign(answers, pairs);
+  await button(page, 'Scanner le code').click();
+  await expect(places(page)).toContainText('Aujourd’hui');
+  await expect(places(page)).not.toContainText('Thème sombre');
 });

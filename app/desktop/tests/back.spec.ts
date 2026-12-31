@@ -2,18 +2,16 @@ import { expect, test, type Page } from '@playwright/test';
 import { afternoon, day, every, name, subjects } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, invitation, menu, open, result, seedMessages } from './rig';
+import { confirm, find, here, invitation, menu, open, result, seedMessages, visit } from './rig';
 import { goBack, pocket, small } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
-const here = (page: Page) => page.locator('nav [aria-current=page]');
 /** Fleet goes back to the day, its home. Nothing of the app is left in the history there: the phone leaves it. */
-async function leaves(page: Page) {
-  await expect(here(page)).toHaveText(/^Fleet/);
-  await goBack(page);
+async function leaves(page: Page, from: 'Fleet' | 'Aujourd’hui' = 'Fleet') {
+  await expect(here(page)).toHaveText(new RegExp(`^${from}`));
+  if (from === 'Fleet') await goBack(page);
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
   await page.goBack();
@@ -55,7 +53,7 @@ test('the back button closes what is open, the last one first, then leaves the a
   await expect(list.locator('[data-reference]')).toHaveCount(3);
   await goBack(page);
   await expect(list).toHaveCount(0);
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });
 
 test('the back button goes back from page to page, and leaves the app from its home', { tag: '@flow' }, async ({ page }) => {
@@ -70,30 +68,28 @@ test('the back button goes back from page to page, and leaves the app from its h
   await goBack(page);
   await expect(subjects(page)).toBeHidden();
 
-  await tab(page, /^Mes PR/).tap();
-  await tab(page, /^Reviews/).tap();
+  // A finger goes through the day between two views, a key does not.
+  await page.keyboard.press('p');
+  await expect(here(page)).toHaveText(/Mes PR/);
+  await page.keyboard.press('r');
   await expect(here(page)).toHaveText(/Reviews/);
   await goBack(page);
   await expect(here(page)).toHaveText(/Mes PR/);
   await goBack(page);
-  await expect(here(page)).toHaveText(/Fleet/);
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });
 
 test('a page opened from another space goes back to it', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await day(page, afternoon());
-  await tab(page, /^Reviews/).tap();
-  await page.getByRole('button', { name: 'Rechercher' }).tap();
-  await page.getByRole('searchbox').fill('Nora');
-  await page.getByRole('option').first().tap();
+  await visit(page, 'Reviews');
+  await find(page, 'Nora');
   await expect(name(page)).toHaveText('Nora');
   await goBack(page);
   await expect(name(page)).toHaveCount(0);
   await expect(here(page)).toHaveText(/Reviews/);
   await goBack(page);
-  await expect(here(page)).toHaveText(/Fleet/);
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });
 
 test('the back button goes back in a result before it closes it', { tag: '@flow' }, async ({ page }) => {
@@ -142,7 +138,7 @@ test('the back button goes back from a new order to the orders, with what was ty
     prepare: ({ factory }) =>
       void Object.assign(factory, { enabled: true, acts: true, orders: [order('export', 'reviewing', now, { title: 'Exporter' })] }),
   });
-  await tab(page, /^Usine/).tap();
+  await visit(page, 'Usine');
   const form = page.getByRole('form', { name: 'Nouvel ordre' });
   await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
   await form.getByLabel('Demande').fill('Réparer la redirection');
@@ -153,7 +149,7 @@ test('the back button goes back from a new order to the orders, with what was ty
   await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
   await goBack(page);
   await goBack(page);
-  await expect(here(page)).toHaveText(/Fleet/);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 test('the back button closes the lists of the field, and keeps its text', { tag: '@flow' }, async ({ page }) => {
@@ -181,11 +177,12 @@ test('what closes by its own button leaves nothing to go back to', { tag: '@flow
   await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
   await page.getByRole('option').first().tap();
   await expect(page.getByRole('option')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Rechercher' }).tap();
+  await visit(page, 'Aujourd’hui');
+  await page.getByRole('button', { name: 'Chercher' }).tap();
   await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await (await menu(page)).getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
   await confirm(page, 'Annuler');
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await leaves(page);
+  await leaves(page, 'Aujourd’hui');
 });

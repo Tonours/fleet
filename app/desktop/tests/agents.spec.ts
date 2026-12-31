@@ -376,7 +376,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
     expect(Math.abs(after.anchorTop - before.anchorTop), mode).toBeLessThanOrEqual(1);
   }
   // Positive control: button opener restores focus to the button.
-  const trigger = page.getByRole('button', { name: 'Rechercher', exact: true });
+  const trigger = page.getByRole('button', { name: 'Chercher', exact: true });
   await trigger.focus();
   await page.keyboard.press('Control+k');
   await page.keyboard.press('Escape');

@@ -1,0 +1,69 @@
+import { useLayoutEffect, useMemo, useState } from 'react';
+import { calling, fresh, open, told, type Calls, type Late, type Tab } from './inHand';
+import { inHand } from './kept';
+import type { Hand } from './Tabs';
+import { worksIn, type Day } from './works';
+
+/** The works in hand of a source, and what each one says at this reading. */
+export function useInHand(
+  target: string,
+  day: Day,
+  {
+    today,
+    shows,
+    orders,
+    ...known
+  }: {
+    /** Its owner looks at the day, which shows them all. */
+    today: boolean;
+    /** Whether its page is the one that shows. */
+    shows: (tab: Tab) => boolean;
+    /** The order that they have just launched, and the one that its page could not read. */
+    launched?: string;
+    unknown?: string;
+    /** The pull requests of « Reviews », and whether each one is read. */
+    followed: ReadonlyMap<string, boolean>;
+    /** They are not read yet, or could not be. */
+    orders?: 'reading' | 'failed';
+    /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
+    late?: Late;
+    stale?: Late;
+  },
+) {
+  const store = inHand(target);
+  const tabs = store.use();
+  const works = useMemo(() => worksIn(day), [day]);
+  useLayoutEffect(() => {
+    const now = fresh(store.get(), works, !!orders);
+    if (now !== store.get()) store.set(now);
+  }, [store, works, orders]);
+
+  const on = tabs.find(shows);
+  const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));
+  const [was, call] = useState<Calls>();
+  const seen = says.find(({ tab }) => tab === on)?.work?.key;
+  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
+  if (now !== was) call(now);
+  const calls = now?.calls ?? new Set<string>();
+
+  return {
+    tabs,
+    works,
+    /** The one whose page shows. */
+    on,
+    hands: says.map(({ tab: { id, name }, work, ...one }): Hand => ({ ...one, id, name, calls: !!work && calls.has(work.key) })),
+    /** A work without a tab began to wait: the day tells it. */
+    calls: [...calls].some((key) => !says.some(({ work }) => work?.key === key)),
+    find: (id?: string) => (id === undefined ? undefined : store.get().find((tab) => tab.id === id)),
+    /** Takes a work in hand, or another page of one that is there. Returns its tab. */
+    take(work: Omit<Tab, 'id'>) {
+      const now = open(store.get(), work);
+      store.set(now.tabs);
+      return now.id;
+    },
+    turn(id: string, page: Tab['page']) {
+      store.set(store.get().map((tab) => (tab.id === id && tab.page !== page ? { ...tab, page } : tab)));
+    },
+    close: (id: string) => store.set(store.get().filter((tab) => tab.id !== id)),
+  };
+}

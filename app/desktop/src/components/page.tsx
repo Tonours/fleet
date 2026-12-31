@@ -2,13 +2,14 @@ import { ChevronLeft, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { follow } from '../follow';
 import { behindModal, holdFocus } from '../modal';
 
 /** The owner has just opened a page. */
 export interface Arrival {
   /** Gives the focus back to what opened it. Without it, the page reads what had the focus. */
   back?: () => void;
+  /** What had the focus there when the owner left. It takes it again, if it still shows. */
+  to?: HTMLElement;
   /** To write there: its field takes the focus when it is alive. */
   writes?: boolean;
   /** Its title or its field has had the focus. */
@@ -31,8 +32,6 @@ export interface Place {
   hide?: () => void;
 }
 
-const followHead = follow('--cover');
-
 /** From a title, the keys that read on move the page under it. */
 function scrolls({ key, shiftKey, currentTarget }: KeyboardEvent<HTMLElement>) {
   const box = currentTarget.closest('aside')!.querySelector<HTMLElement>('.scroller');
@@ -51,8 +50,8 @@ function scrolls({ key, shiftKey, currentTarget }: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * A page beside the conversation: its head, then what it holds. In a window of one page it covers the conversation,
- * and its head is the bar.
+ * A page beside the conversation: its head, then what it holds. In a window of one page it covers the conversation, not
+ * the bar.
  */
 export function Page({
   one,
@@ -105,7 +104,8 @@ export function Page({
       if (!current) return;
       arrival.met = true;
       arrival.back ??= holdFocus();
-      if (!(arrival.writes && enter?.())) heading.current?.focus({ preventScroll: true });
+      if (arrival.to?.getClientRects().length) arrival.to.focus({ preventScroll: true });
+      else if (!(arrival.writes && enter?.())) heading.current?.focus({ preventScroll: true });
       meet(arrival);
     });
     return () => {
@@ -142,7 +142,7 @@ export function Page({
       onKeyDown={(e) => !behindModal(e.nativeEvent) && onKeyDown?.(e)}
       className="appear group/page absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]"
     >
-      <div ref={one ? followHead : undefined} data-part="head" className="gutter">
+      <div data-part="head" className="gutter">
         {one && (
           <Button
             variant="ghost"

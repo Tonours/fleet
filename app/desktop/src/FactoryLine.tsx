@@ -189,7 +189,7 @@ export function Named({ scope, offline, project, task }: { scope: Scope; offline
 type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; project?: string };
 
 /** A request to carry to a PR. */
-export function NewOrder({ scope, projects, expects, offline, started }: { scope: Scope; projects: string[]; expects: boolean; offline: boolean; started: (order: string) => void }) {
+export function NewOrder({ scope, projects, expects, offline, started }: { scope: Scope; projects: string[]; expects: boolean; offline: boolean; started: (order: string, slug: string) => void }) {
   const draft = draftAt<Typed>(`${cachePrefix(scope)}order:draft`);
   const typed = draft.use();
   const form: Typed = { task: '', ...typed };
@@ -207,7 +207,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
     // The form can have been left, and what it held changed since: then it stays as it is.
     if (draft.get() !== typed) return;
     change({ task: '', expected: undefined, mustNotChange: undefined, slug: undefined });
-    if (here.current) started(order);
+    if (here.current) started(order, slug.trim());
   });
   const refused = useRef<HTMLDivElement>(null);
   const from = useRef<HTMLElement>(null);

@@ -11,9 +11,19 @@ const letters: Record<Space, string> = { day: 'A', chief: 'F', factory: 'U', per
 
 const groupsOf = (all: Space[]): Group[] => [
   [
-    'Espaces',
+    'Travaux ouverts',
     [
-      ...all.map((space): Group[1][number] => [
+      [['0', letters.day, 'Alt 0'], 'Aujourd’hui', true],
+      [['Alt 1–9'], 'Le travail ouvert à cette place'],
+      [['←', '→'], 'Place précédente, suivante'],
+      [['N'], 'Nouveau travail'],
+      [['Suppr'], 'Fermer l’onglet qui a le focus'],
+    ],
+  ],
+  [
+    'Autres vues',
+    [
+      ...all.filter((space) => space !== 'day').map((space): Group[1][number] => [
         [keyOf(space, all), letters[space]],
         space === 'chief' ? 'Fleet, puis ce qui t’attend' : spaces[space],
         true,

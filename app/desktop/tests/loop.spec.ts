@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
-import { hide, open } from './rig';
+import { hide, open, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -40,7 +40,7 @@ const factory = async (page: Page, ids = ['one', 'two', 'three']) => {
         ],
       }),
   });
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  await visit(page, 'Usine');
   return rig;
 };
 

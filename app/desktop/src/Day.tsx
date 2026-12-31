@@ -22,6 +22,7 @@ import { clearing, inView, leads } from './inView';
 import { moving } from './motion';
 import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
+import { Ring } from './Ring';
 import { singleKeys } from './singleKeys';
 import { aloneOf, gestures, haltOf, holding, titleOf, worksOf, type Day, type Gesture, type Held, type Kept, type Mine, type Work } from './works';
 
@@ -51,6 +52,8 @@ interface Props {
   /** The groups that the owner unfolded, kept while another page shows. */
   unfolded: RefObject<readonly string[]>;
   heading: Ref<HTMLHeadingElement>;
+  /** Under a finger: the search, the other views and the source, that the bar has no room for. */
+  tools?: ReactNode;
   keys: AnswerKeys;
   /** The one that the page shows. An outage goes before it, unless it stood there first. */
   request?: Request;
@@ -216,9 +219,9 @@ export function Stage({ card, shows }: { card: HTMLElement; shows: (on: boolean)
 }
 
 /** « ⊙ Corriger la redirection  portail #251 », then since when at the end of the line, or under it when both do not fit. */
-const Line = ({ mark, name, whole, project, pull, children }: Pick<Work, 'mark' | 'name' | 'whole' | 'project' | 'pull'> & { children: ReactNode }) => (
+const Line = ({ at, mark, name, whole, project, pull, children }: Pick<Work, 'at' | 'mark' | 'name' | 'whole' | 'project' | 'pull'> & { children: ReactNode }) => (
   <>
-    <StatusMark tone={mark} className="h-lh w-4.5" />
+    {at === undefined ? <StatusMark tone={mark} className="h-lh w-4.5" /> : <Ring at={at} tone={mark} className="h-lh" />}
     <span className="flex min-w-0 grow flex-wrap items-baseline gap-x-3">
       <span title={whole} className="w-min min-w-0 grow font-medium wrap-break-word">
         {name}
@@ -245,7 +248,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, skew, offline, reading, whole, visit, unfolded, heading, keys, request, strip, notes, open, repair, create, write }: Props) {
+export function Today({ day, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -385,6 +388,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
                 </button>
               )}
             </span>
+            {tools && <span data-part="tools">{tools}</span>}
             {!reading && !offline && alone && <span data-part="alone">{alone}</span>}
           </p>
           <h1

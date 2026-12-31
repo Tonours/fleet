@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order } from './factory';
-import { journal, open, source } from './rig';
+import { here, journal, open, source, visit } from './rig';
 
 // Each entry opens one dialog of the application from the page.
 const dialogs: [string, (page: Page) => Promise<void>][] = [
@@ -86,9 +86,10 @@ test(
 );
 
 for (const [name, show] of dialogs.slice(0, 2)) {
+  /** The window gets narrow under it: its opener goes from the bar to the head of the day, and still has the focus back. */
   test(`${name} has a single vertical scroller even when the controls wrap`, { tag: '@flow' }, async ({ page }) => {
-    await open(page, undefined, true, true);
-    const trigger = name === 'Raccourcis' ? source(page) : page.getByRole('button', { name, exact: true });
+    await open(page, undefined, true, true, { today: true });
+    const trigger = name === 'Raccourcis' ? source(page) : page.getByRole('button', { name: 'Chercher', exact: true });
     await trigger.focus();
     await show(page);
     const dialog = page.getByRole('dialog', { name });
@@ -124,7 +125,7 @@ const left = (page: Page) => page.locator('[data-part=left]');
 const letGo = (page: Page) => left(page).evaluateAll((all) => all.forEach((el) => el.getAnimations()[0].finish()));
 
 for (const [name, trigger, what, zIndex] of [
-  ['a dialog', (page: Page) => page.getByRole('button', { name: 'Rechercher' }), (page: Page) => page.getByRole('dialog'), '40'],
+  ['a dialog', (page: Page) => page.getByRole('button', { name: 'Chercher' }), (page: Page) => page.getByRole('dialog'), '40'],
   ['a question', (page: Page) => page.getByRole('button', { name: 'Abandonner…' }), (page: Page) => page.getByRole('alertdialog'), '50'],
   ['a menu', source, (page: Page) => page.getByRole('menu'), '30'],
 ] as const)
@@ -134,8 +135,7 @@ for (const [name, trigger, what, zIndex] of [
     await open(page, undefined, true, true, {
       prepare: (chat) => void Object.assign(chat.factory, { enabled: true, acts: true, orders: [order('export', 'building', Date.now())] }),
     });
-    const space = (name: string | RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
-    await space(/^Usine/).click();
+    await page.keyboard.press('u');
     await trigger(page).click();
     await expect(what(page)).toBeVisible();
     await expect(left(page)).toHaveCount(0);
@@ -152,13 +152,13 @@ for (const [name, trigger, what, zIndex] of [
       }),
     ).toEqual({ duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', zIndex, moves: 0, named: 0 });
     // The page behind it answers.
-    await space('Mes PR').click();
-    await expect(space('Mes PR')).toHaveAttribute('aria-current', 'page');
+    await visit(page, 'Mes PR');
+    await expect(here(page)).toHaveText(/^Mes PR/);
     await letGo(page);
     await expect(left(page)).toHaveCount(0);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await space(/^Usine/).click();
+    await visit(page, 'Usine');
     await trigger(page).click();
     await expect(what(page)).toBeVisible();
     await page.keyboard.press('Escape');

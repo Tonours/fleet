@@ -180,6 +180,20 @@ export async function compareChiefDecision(page, save, record, settle) {
   await expect(dialog).toHaveCount(0);
 }
 
+/** Two PRs to read, opened from the day. Each has its place along the top, and the first one shows. */
+export async function worksScene(page, file, settle) {
+  const places = page.getByRole('navigation', { name: 'Travaux ouverts' }).locator('[data-tab]');
+  for (const at of [0, 1]) {
+    await page.keyboard.press('0');
+    await page.locator('[data-group=read] [data-item]').nth(at).click();
+    await expect(places).toHaveCount(at + 2);
+  }
+  await places.nth(1).click();
+  await expect(places.nth(1)).toHaveAttribute('aria-current', 'page');
+  await settle(page);
+  await page.screenshot({ path: file, animations: 'disabled', caret: 'hide' });
+}
+
 export async function conversationScene(page, dist, now, file, settle, isDark) {
   await page.clock.install({ time: now - 60_000 });
   await page.clock.pauseAt(now);

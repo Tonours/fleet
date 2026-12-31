@@ -3,6 +3,7 @@ import { useLayoutEffect, useState } from 'react';
 import { Button } from '#components/ui/button';
 import App from './App';
 import { listenToBack } from './back';
+import { inHand } from './kept';
 import { Pairing } from './Pairing';
 import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
 
@@ -18,8 +19,11 @@ export function Entry() {
       for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
     }
     pairWith(next?.paired ? next.name : undefined);
-    /** This early reading failed, or belongs to the computer that was forgotten. */
-    if (next && !next.paired) delete window.firstRead;
+    /** This early reading failed, or belongs to the computer that was forgotten. So do the works in hand. */
+    if (next && !next.paired) {
+      delete window.firstRead;
+      inHand('local').set([]);
+    }
     setStatus(next);
   }
   async function start() {

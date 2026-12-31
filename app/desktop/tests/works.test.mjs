@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { waitingList } from '../src/waiting.ts';
-import { aloneOf, dayOf, gestures, haltOf, holding, titleOf } from '../src/works.ts';
+import { aloneOf, dayOf, gestures, haltOf, holding, titleOf, worksIn } from '../src/works.ts';
 import { cases, halts, order as made } from './factory.ts';
 
 const at = '2026-12-24T10:00:00Z';
@@ -23,7 +23,7 @@ const order = (id, edit = {}) => made(id, edit.phase ?? 'building', now, { proje
 const mine = (action, edit = {}) => ({ who: 'owner', action, ...edit });
 
 /** A day, from what the daemon gives. `answered` has left the window and not the reading yet. Agents that share `decisions` are of one mission. */
-function read({ members = [], decisions, orders = [], needs = {}, groups = {}, requests = [], answered = [] }) {
+function read({ members = [], decisions, orders = [], past = [], needs = {}, groups = {}, requests = [], answered = [] }) {
   const mission = (id, members, decisions = []) => ({ id: `m-${id}`, name: id, fact: '', members, decisions });
   const list = (items = []) => ({ items, more: 0 });
   const board = {
@@ -39,7 +39,7 @@ function read({ members = [], decisions, orders = [], needs = {}, groups = {}, r
     },
   };
   const { items } = observedAgents(board, { offline: false, target: 'local', connection: 'c', sleeping: true, finished: true });
-  return dayOf({ board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders });
+  return dayOf({ board, agents: items, waits: waitingList(present(board, { committed: answered }), board), orders, past });
 }
 
 /** The page as it reads: each gesture, then its rows as « name: why ». */
@@ -522,4 +522,76 @@ test('under a hand an outage keeps its place and says how it is now, and one tha
   assert.deepEqual([holding(one, two).outage.held.length, holding(one, two).outage.left], [2, undefined]);
   assert.deepEqual([holding(one, over).outage.held.length, holding(one, over).outage.left], [1, true]);
   assert.deepEqual([holding(over, one).outage, holding(over, one).more], [undefined, 0]);
+});
+
+test('a work says in two or three words what happens in it', () => {
+  const word = (given) => worksIn(read(given)).map(({ word }) => word);
+  const asking = (needs, edit = asks) => ({ members: [agent('ci', edit)], needs });
+  const questions = (n) => ({ questions: Array.from({ length: n }, (_, i) => ask(`q${i}`, 'portail/ci')) });
+  assert.deepEqual(word(asking(questions(1))), ['Une question']);
+  assert.deepEqual(word(asking(questions(3))), ['Trois questions']);
+  assert.deepEqual(word(asking({ proposals: [{ id: 'p', agent: 'portail/ci', summary: 'Publier le site' }] })), ['Un accord']);
+  assert.deepEqual(word(asking({ blocked: [{ name: 'ci', session: 's-ci' }] }, { pane: pane('blocked') })), ['Au terminal']);
+  assert.deepEqual(word({ ...asking(questions(1)), answered: ['q0'] }), ['Reprend']);
+  assert.deepEqual(word({ members: [agent('ci', asks)] }), ['Une question']);
+  assert.deepEqual(word({ members: [agent('ci', { pane: pane('blocked') })] }), ['Au terminal']);
+  const silent = agent('ci', { activity: { tool: null, at: new Date(ago(50)).toISOString(), stalled: true } });
+  assert.deepEqual(word({ members: [silent] }), ['Sans activité']);
+  assert.deepEqual(word({ members: [agent('ci', { state: 'failed', fact: 'Failed: quota' })] }), ['En échec']);
+  assert.deepEqual(word({ members: [agent('ci')] }), ['En cours']);
+
+  const requests = [{ repo: 'Atelier/portail', number: 42, title: 'docs: corriger les exemples', author: 'camille' }];
+  assert.deepEqual(word({ requests }), ['À relire']);
+  assert.deepEqual(word({ requests, members: [agent('ci', { pr: { number: 42, state: 'OPEN', url: url(42) } })] }), ['À relire']);
+  const listed = Object.entries({ merge: 'Approved', feedback: 'Changes requested', announce: 'Review required · not announced', blocked: 'Behind base · no follow-up observed' });
+  assert.deepEqual(listed.flatMap(([group, fact]) => word({ groups: { [group]: [pull(8, fact)] } })), ['Prêt à fusionner', 'Un retour', 'À faire relire', 'Bloqué']);
+  const going = ['Checks running', 'Conflicts with base', 'Blocked by branch rules', 'Order b says when it may ship', 'Approved · Blocked by branch rules'];
+  assert.deepEqual(going.flatMap((fact) => word({ groups: { progress: [pull(8, fact, { forYou: false })] } })), [
+    'CI en cours', 'Conflits', 'Fusion bloquée', 'Pas encore à fusionner', 'Approuvée',
+  ]);
+
+  for (const { word: said, own, phases } of cases)
+    for (const phase of phases) {
+      const given = [order('a', { phase, ...own })];
+      const [work] = worksIn(read(given[0].closedAt === null ? { orders: given } : { past: given }));
+      assert.equal(work.word, said);
+    }
+});
+
+test('a work tells its order, its agent and its PR, and how far it is', () => {
+  const pr = { number: 7, url: url(7), weakened: [] };
+  const found = (given) => worksIn(read(given)).map(({ order, thread, pr, at }) => [order, thread, pr, at]);
+  const key = (number) => `personal:atelier/portail#${number}`;
+  assert.deepEqual(found({ orders: [order('a', { pr }), order('b', { threadId: undefined })], members: [agent('ci')], groups: { progress: [pull(9, 'Checks running')] } }), [
+    ['a', 't-a', key(7), 1],
+    ['b', undefined, undefined, 1],
+    [undefined, 'ci', undefined, undefined],
+    [undefined, undefined, key(9), undefined],
+  ]);
+  const requests = [{ repo: 'Atelier/portail', number: 7, title: 'docs: corriger les exemples', author: 'camille' }];
+  assert.deepEqual(found({ orders: [order('a', { pr })], requests }), [['a', 't-a', key(7), 1]]);
+  assert.deepEqual(found({ members: [agent('ci', { pr: { number: 7, state: 'OPEN', url: url(7) } })], requests }), [[undefined, 'ci', key(7), undefined]]);
+});
+
+test('what is over or put aside is in no row, and says so to who still has it in hand', () => {
+  const day = read({
+    orders: [order('a', { who: 'nobody', suspended: 'Plus tard', action: 'suspended, `fleet order resume a` takes it up again: Plus tard' })],
+    past: [order('b', { phase: 'delivered' }), order('c', { phase: 'abandoned' })],
+    members: [
+      agent('t-b', { state: 'resolved', fact: 'Merged', pr: { number: 7, state: 'MERGED', url: url(7) } }),
+      agent('ci', { state: 'resolved', fact: 'Merged', pr: { number: 8, state: 'MERGED', url: url(8) } }),
+      agent('fin', { fact: 'Finishing after merge', pr: { number: 9, state: 'MERGED', url: url(9) } }),
+      agent('tva', { state: 'resolved', fact: 'Stopped' }),
+    ],
+  });
+  assert.deepEqual(reads(day), {});
+  assert.deepEqual(worksIn(day).map(({ order, thread, word, at }) => [order ?? thread, word, at]), [
+    ['a', 'Suspendu', 1],
+    ['fin', 'Fusionné', undefined],
+    ['ci', 'Fusionné', undefined],
+    ['t-b', 'Fusionné', undefined],
+    ['tva', 'Travail arrêté', undefined],
+    ['b', 'Fusionné', 5],
+    ['c', 'Abandonné', 0],
+  ]);
 });

@@ -4,7 +4,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, goBack, large, pocket, small, unfit } from './phone';
-import { about, faint, headline, poll, raw, request, seedMessages, shapes, stopped, tinted, unmarked } from './rig';
+import { about, faint, headline, here, offered, poll, raw, request, seedMessages, shapes, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -14,7 +14,6 @@ const lead = (page: Page) => pane(page).locator('[data-part=lead]');
 const group = (page: Page, name: string) => pane(page).getByRole('region', { name, exact: true });
 /** A row, by the words that it holds. */
 const work = (page: Page, words: string | RegExp) => pane(page).locator('[data-item]').filter({ hasText: words });
-const space = (page: Page, name: string | RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const factory = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 const chosen = (page: Page) => factory(page).locator('[data-item][aria-current=true]');
 /** The names of the rows, in their order. One that has left is between brackets. */
@@ -97,7 +96,8 @@ test('The window opens on what waits for its owner, sorted by what they do of it
   await expect(title(page)).toHaveAccessibleDescription(asked);
   await expect(pane(page).locator('header')).toContainText('Mercredi 16 décembre, 08:45');
   await expect(pane(page).locator('header')).toContainText('Trois autres avancent sans toi');
-  await expect(space(page, 'Aujourd’hui 9 pour toi')).toHaveAttribute('aria-current', 'page');
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 9 pour toi');
+  await expect(today(page)).toHaveAttribute('aria-current', 'page');
 
   await expect(lead(page).getByRole('heading', { name: asked })).toBeVisible();
   await expect(pane(page).getByRole('heading', { level: 2 }).filter({ hasNotText: asked })).toHaveText(['Répondre', 'Fusionner', 'Débloquer', 'Relectures', 'Sans toi']);
@@ -113,19 +113,19 @@ test('A row opens the page of its work, and leaving that page gives it back', { 
   // On macOS, WebKit does not give the focus to a button that is pressed.
   await page.addInitScript(() => addEventListener('mousedown', (e) => e.preventDefault()));
   await start(page, all());
-  const opens: [string, string, () => Promise<void>][] = [
-    ['Importer les contacts', 'Usine', async () => {
+  const opens: [string, () => Promise<void>][] = [
+    ['Importer les contacts', async () => {
       await expect(chosen(page)).toHaveText(/Importer les contacts/);
       await expect(factory(page).getByRole('heading', { level: 2, name: /réveillé 3 fois sans rien apporter de nouveau/ })).toBeVisible();
     }],
-    ['Navigation au clavier', 'Fleet', () => expect(name(page)).toHaveText('Navigation au clavier')],
-    ['Affiner les droits', 'Mes PR', () => expect(page.locator('main :focus')).toContainText('affiner les droits')],
-    ['Corriger les exemples', 'Reviews', () => expect(page.locator('main :focus')).toContainText('corriger les exemples')],
-    ['Thème sombre du site vitrine', 'Usine', () => expect(chosen(page)).toHaveText(/Thème sombre du site vitrine/)],
+    ['Navigation au clavier', () => expect(name(page)).toHaveText('Navigation au clavier')],
+    ['Affiner les droits', () => expect(page.locator('main :focus')).toContainText('affiner les droits')],
+    ['Corriger les exemples', () => expect(page.locator('main :focus')).toContainText('corriger les exemples')],
+    ['Thème sombre du site vitrine', () => expect(chosen(page)).toHaveText(/Thème sombre du site vitrine/)],
   ];
-  for (const [words, where, shows] of opens) {
+  for (const [words, shows] of opens) {
     await work(page, words).click();
-    await expect(space(page, new RegExp(`^${where}`))).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(new RegExp(`^${words}`));
     await shows();
     await expect(pane(page)).toBeHidden();
     // One press closes what a page has opened, the next one leaves it.
@@ -181,7 +181,7 @@ test('What waits next opens once the owner has answered, and the counts follow',
   expect(chat.decisions.calls).toHaveLength(1);
   await expect(title(page)).toHaveText('Huit travaux t’attendent, dont deux questions');
   await expect(title(page)).toBeFocused();
-  await expect(space(page, 'Aujourd’hui 8 pour toi')).toBeVisible();
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 8 pour toi');
   expect(await names(group(page, 'Répondre'))).toEqual(['Filtres de recherche']);
   await expect(work(page, 'Reparer la ci')).toContainText('Ta réponse est partie');
   await expect(lead(page).getByRole('radio', { checked: true })).toHaveCount(0);
@@ -227,7 +227,7 @@ test('An outage comes before all, and holds the works that start again by themse
   await expect(factory(page).getByRole('heading', { level: 2, name: 'Cet ordre attend la commande de Fleet.' })).toBeVisible();
 
   chat.factory.orders = [session(), contacts(), invoices(), theme(), starting()];
-  await space(page, /^Aujourd’hui/).click();
+  await visit(page, 'Aujourd’hui');
   await page.clock.runFor(21_000);
   await expect(title(page)).toHaveText('Huit travaux t’attendent, dont trois questions');
   await expect(halted).toHaveCount(0);
@@ -236,7 +236,7 @@ test('An outage comes before all, and holds the works that start again by themse
 test('From an outage, Enter leads to what puts the command of Fleet back', { tag: '@flow' }, async ({ page }) => {
   await start(page, [{ ...theme(), ...halts() }], nothing);
   await expect(title(page)).toHaveText('Une panne t’attend');
-  await expect(space(page, 'Aujourd’hui 1 pour toi')).toBeVisible();
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 1 pour toi');
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(factory(page).getByRole('heading', { level: 2, name: 'La commande de Fleet ne se lance plus' })).toBeVisible();
@@ -247,10 +247,10 @@ test('From an outage, the digits lead to the spaces, never to an answer that doe
   await expect(lead(page)).toHaveAccessibleName('À réparer');
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('2');
-  await expect(space(page, /^Usine/)).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Usine/);
   await page.keyboard.press('0');
   await page.keyboard.press('1');
-  await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Fleet/);
   await expect(request(page).getByRole('radio').first()).toBeVisible();
   await expect(request(page).getByRole('radio', { checked: true })).toHaveCount(0);
 });
@@ -315,7 +315,7 @@ test('With nothing that waits, the day says so and offers to write a work', { ta
   await start(page, [invoices(), theme(), starting()], nothing);
   await expect(title(page)).toHaveText('Rien ne t’attend');
   await expect(pane(page).locator('header')).toContainText('Trois travaux avancent sans toi');
-  await expect(space(page, /^Aujourd’hui$/)).toBeVisible();
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
   expect(await names(pane(page))).toEqual(['Exporter les factures en CSV', 'Thème sombre du site vitrine', 'Factures en double']);
   await lead(page).getByRole('button', { name: 'Nouveau travail' }).click();
   await expect(factory(page).getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
@@ -354,14 +354,14 @@ test('Every key of the day leads somewhere, and Escape comes back from it', { ta
   await expect(title(page)).toBeFocused();
 
   await page.keyboard.press('f');
-  await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Fleet/);
   await expect(headline(page)).toBeFocused();
   await expect(request(page).getByRole('radio').nth(1)).toBeChecked();
   await page.keyboard.press('Escape');
   await expect(title(page)).toBeFocused();
   for (const [key, name] of [['p', 'Mes PR'], ['r', 'Reviews'], ['u', 'Usine']]) {
     await page.keyboard.press(key);
-    await expect(space(page, new RegExp(`^${name}`))).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(new RegExp(`^${name}`));
     await expect(focus).toHaveCount(1);
     await page.keyboard.press(key === 'r' ? 'a' : '0');
     await expect(pane(page)).toBeVisible();
@@ -430,7 +430,7 @@ test('A row that moved while its page was read comes into view, and without it t
     await work(page, words).click();
     await expect(chosen(page)).toHaveText(new RegExp(words));
     chat.factory.orders = orders;
-    await expect(space(page, `Aujourd’hui ${waits} pour toi`)).toBeVisible();
+    await expect(today(page)).toHaveAccessibleName(`Aujourd’hui ${waits} pour toi`);
     await page.keyboard.press('0');
     await expect(pane(page)).toBeVisible();
   };
@@ -449,12 +449,12 @@ test('Nothing is counted until the orders are read, and a day that lacks them sa
   await expect(title(page)).toHaveText('Lecture de la journée…');
   await expect(pane(page).locator('[data-part=ghost]')).toBeVisible();
   await expect(pane(page).locator('[data-work], [data-part=lead], [data-part=alone]')).toHaveCount(0);
-  await expect(space(page, /^Aujourd’hui$/)).toBeVisible();
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui lecture…');
   chat.factory.failure = 'timeout';
   answers();
   await expect(title(page)).toHaveText('Six travaux t’attendent, dont trois questions');
   await expect(pane(page)).toContainText('Il manque les ordres à cette page.');
-  await expect(space(page, 'Aujourd’hui 6 pour toi')).toBeVisible();
+  await expect(today(page)).toHaveAccessibleName('Aujourd’hui 6 pour toi');
 });
 
 test('Until the day is read, no key acts on what does not show yet', { tag: '@flow' }, async ({ page }) => {
@@ -467,7 +467,7 @@ test('Until the day is read, no key acts on what does not show yet', { tag: '@fl
   await expect(title(page)).toHaveText('Lecture de la journée…');
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('1');
-  await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Fleet/);
   await expect(request(page).getByRole('radio').first()).toBeVisible();
   await expect(request(page).getByRole('radio', { checked: true })).toHaveCount(0);
   answers();
@@ -513,7 +513,7 @@ test('Orders that Fleet no longer gives are not counted, nor told', { tag: '@flo
   await expect(pane(page)).toContainText('Les ordres de cette page datent');
   options.refuse = true;
   await poll(page);
-  await expect(space(page, /^Usine/)).toHaveCount(0);
+  await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
   await expect(title(page)).toHaveText('Six travaux t’attendent, dont trois questions');
   await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
   await expect(pane(page)).not.toContainText('Les ordres de cette page');
@@ -550,7 +550,7 @@ test('Once Fleet takes no orders any more, its clock still tells how long a work
   await expect(work(page, 'Droits des invites')).toContainText('depuis 25 min');
   options.refuse = true;
   await poll(page);
-  await expect(space(page, /^Usine/)).toHaveCount(0);
+  await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
   ahead = 10;
   await poll(page);
   await expect(work(page, 'Droits des invites')).toContainText('depuis 35 min');
@@ -559,7 +559,7 @@ test('Once Fleet takes no orders any more, its clock still tells how long a work
 test('A Fleet that takes no orders lacks none of them', { tag: '@flow' }, async ({ page }) => {
   await start(page, [], { ...morning(), prepare: ({ factory }) => void (factory.enabled = false) });
   await expect(title(page)).toHaveText('Six travaux t’attendent, dont trois questions');
-  await expect(space(page, /^Usine/)).toHaveCount(0);
+  await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
   await expect(pane(page).locator('[data-part=top]')).not.toContainText(/Connexion|ordres/);
 });
 
@@ -776,7 +776,7 @@ test('While the list holds a question back, the digits lead to the spaces', { ta
   await poll(page);
   await expect(more(page)).toBeVisible();
   await page.keyboard.press('1');
-  await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(here(page)).toHaveText(/^Fleet/);
   await expect(request(page).getByRole('radio').first()).toBeVisible();
   await expect(request(page).getByRole('radio', { checked: true })).toHaveCount(0);
 });
@@ -829,7 +829,8 @@ test('A question that left before its owner opens it is told, and no other one t
   await expect(page.getByRole('option')).toHaveCount(1);
   asks.pop();
   await poll(page);
-  await expect(page.locator('nav[aria-label=Espaces] button').first()).toContainText('7');
+  // The search stands over it: only what it says can be read.
+  await expect(page.locator('nav[aria-label="Travaux ouverts"] [data-tab=day]')).toContainText('7');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('option')).toHaveCount(0);
   await expect(lead(page).getByRole('heading', { name: asked })).toHaveCount(0);
@@ -1162,19 +1163,19 @@ test('A page comes from its side of the bar, and at once for who asked for still
   await still(page);
   await start(page, all());
   await finish(page);
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await expect.poll(() => moves(page)).toEqual(['factory-pane from 16px in 240 ms']);
   await finish(page);
   /** A page as wide as the window does not widen it while it comes. */
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   await expect.poll(() => page.locator('[data-part=split]').evaluate((el) => el.getAnimations().length)).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
   await finish(page);
-  await space(page, /^Aujourd’hui/).click();
+  await visit(page, 'Aujourd’hui');
   await expect.poll(() => moves(page)).toEqual(['day-pane from -16px in 240 ms']);
   await finish(page);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await expect(factory(page)).toBeVisible();
   expect(await moves(page)).toEqual([]);
 });
@@ -1218,9 +1219,8 @@ test.describe('on a phone', () => {
       await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
       await expect(pane(page).getByText('Trois autres avancent sans toi')).toBeInViewport({ ratio: 1 });
       await expect(lead(page).getByRole('radio').first()).toBeVisible();
-      const news = page.getByRole('navigation', { name: 'Espaces' }).locator('button:has(> [data-part=dot])');
-      await expect(news).toHaveText([/^Mes PR/, /^Reviews/]);
-      expect(await news.evaluateAll((all) => all.filter((one) => one.querySelector(':scope > [data-part=dot]')!.getBoundingClientRect().left < one.firstElementChild!.getBoundingClientRect().right).length), 'a dot over its words').toBe(0);
+      await viewSays(page, 'Mes PR', 'du nouveau');
+      await viewSays(page, 'Reviews', 'nouvelle demande');
       for (const by of [1, 2]) {
         if (by > 1) await enlarge(page, by);
         for (const name of ['Répondre', 'Fusionner', 'Débloquer', 'Relectures', 'Sans toi']) {
@@ -1250,7 +1250,7 @@ test.describe('on a phone', () => {
     });
 
   for (const { from, go } of [
-    { from: 'Fleet', go: (page: Page, home: boolean) => space(page, home ? /^Aujourd’hui/ : /^Fleet/).tap() },
+    { from: 'Fleet', go: (page: Page, home: boolean) => visit(page, home ? 'Aujourd’hui' : 'Fleet') },
     { from: 'its own page on the side', go: (page: Page, home: boolean) => page.setViewportSize(home ? small.viewport : { width: 844, height: 390 }) },
   ])
     test(`Its field shows whole after a long conversation read in ${from}, which is found again where it was`, { tag: '@flow' }, async ({ page }) => {
@@ -1289,7 +1289,7 @@ test.describe('on a phone', () => {
     await expect(chosen(page)).toHaveText(/Thème sombre/);
     await goBack(page);
     await expect(work(page, 'Thème sombre')).toBeInViewport();
-    await space(page, /^Mes PR/).tap();
+    await visit(page, 'Mes PR');
     await expect(pane(page)).toBeHidden();
     await goBack(page);
     await expect(title(page)).toBeVisible();
@@ -1305,7 +1305,7 @@ test.describe('on a phone', () => {
     await goBack(page);
     await expect(title(page)).toBeVisible();
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
-    await space(page, /^Usine/).tap();
+    await visit(page, 'Usine');
     await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
   });
 
@@ -1328,7 +1328,7 @@ test.describe('on a phone', () => {
     await page.evaluate(() => void window.dispatchEvent(new Event('fleet:day')));
     await expect(title(page)).toBeFocused();
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
-    await space(page, /^Fleet/).tap();
+    await visit(page, 'Fleet');
     await expect(name(page)).toHaveText('Navigation au clavier');
   });
 
@@ -1337,7 +1337,7 @@ test.describe('on a phone', () => {
     await start(page, all(), { ...nothing, adjust: (board) => void (board.desktop!.proofs = true) });
     await expect(title(page)).toBeVisible();
     const alert = () => page.evaluate(() => void window.dispatchEvent(new Event('fleet:day')));
-    await space(page, /^Mes PR/).tap();
+    await visit(page, 'Mes PR');
     await page.getByText('Affiner les droits').tap();
     await page.getByRole('button', { name: 'Voir le résultat' }).tap();
     await expect(page.getByRole('dialog', { name: 'Résultat de la PR' })).toBeVisible();
@@ -1445,7 +1445,7 @@ test.describe('on a phone', () => {
     const field = page.locator('#main-pane [data-part=composer] textarea');
     await field.fill('Où en est la vitrine ?');
     await page.locator('#main-pane [data-part=composer]').getByRole('button', { name: /^Envoyer/ }).tap();
-    await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Fleet/);
     await expect(page.locator('main')).toContainText('Où en est la vitrine ?');
     await goBack(page);
     await expect(title(page)).toBeVisible();
@@ -1461,16 +1461,16 @@ test.describe('on a phone', () => {
     const composer = page.locator('#main-pane [data-part=composer]');
     await composer.locator('textarea').fill('Où en est la vitrine ?');
     await composer.getByRole('button', { name: /^Envoyer/ }).tap();
-    await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Fleet/);
     await expect(name(page)).toBeHidden();
     await expect(page.locator('main').getByText('Où en est la vitrine ?')).toBeInViewport();
   });
 
   /** Sends a message from this page. Its receipt comes once the test lets it. */
-  async function sends(page: Page, from: RegExp) {
+  async function sends(page: Page, from: View | 'Aujourd’hui') {
     await pocket(page);
     const { holdRequest } = await start(page, all());
-    await space(page, from).tap();
+    await visit(page, from);
     const composer = page.locator('#main-pane [data-part=composer]');
     await composer.locator('textarea').fill('Où en est la vitrine ?');
     const sent = holdRequest('message');
@@ -1482,19 +1482,16 @@ test.describe('on a phone', () => {
     };
   }
 
-  for (const [from, ...then] of [[/^Aujourd’hui/, /^Mes PR/], [/^Fleet/, /^Aujourd’hui/], [/^Aujourd’hui/, /^Mes PR/, /^Aujourd’hui/]])
-    test(`A message sent from ${from.source.slice(1)} that arrives late takes its owner nowhere${then.length > 1 ? ', once they are back' : ''}`, { tag: '@flow' }, async ({ page }) => {
+  for (const [from, ...then] of [['Aujourd’hui', 'Mes PR'], ['Fleet', 'Aujourd’hui'], ['Aujourd’hui', 'Mes PR', 'Aujourd’hui']] as const)
+    test(`A message sent from ${from} that arrives late takes its owner nowhere${then.length > 1 ? ', once they are back' : ''}`, { tag: '@flow' }, async ({ page }) => {
       const arrives = await sends(page, from);
-      for (const to of then) {
-        await space(page, to).tap();
-        await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
-      }
+      for (const to of then) await visit(page, to);
       await arrives();
-      await expect(space(page, then.at(-1)!)).toHaveAttribute('aria-current', 'page');
+      await expect(here(page)).toHaveText(new RegExp(`^${then.at(-1)}`));
     });
 
   test('A message sent from Fleet that arrives late leaves open what its owner reads since', { tag: '@flow' }, async ({ page }) => {
-    const arrives = await sends(page, /^Fleet/);
+    const arrives = await sends(page, 'Fleet');
     await every(page);
     await subjects(page).getByRole('listitem').getByRole('button').first().tap();
     await expect(name(page)).toBeVisible();
@@ -1505,28 +1502,27 @@ test.describe('on a phone', () => {
   const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement).blur());
 
   test('A message that arrives late opens Fleet for an owner who has turned to nothing else', { tag: '@flow' }, async ({ page }) => {
-    const arrives = await sends(page, /^Aujourd’hui/);
+    const arrives = await sends(page, 'Aujourd’hui');
     await blur(page);
     await arrives();
-    await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Fleet/);
   });
 
-  for (const [from, to] of [[/^Aujourd’hui/, /^Mes PR/], [/^Fleet/, /^Aujourd’hui/]])
-    test(`A message sent from ${from.source.slice(1)} that arrives late leaves its owner on a page where nothing has the focus`, { tag: '@flow' }, async ({ page }) => {
+  for (const [from, to] of [['Aujourd’hui', 'Mes PR'], ['Fleet', 'Aujourd’hui']] as const)
+    test(`A message sent from ${from} that arrives late leaves its owner on a page where nothing has the focus`, { tag: '@flow' }, async ({ page }) => {
       const arrives = await sends(page, from);
-      await space(page, to).tap();
-      await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+      await visit(page, to);
       await blur(page);
       await arrives();
-      await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+      await expect(here(page)).toHaveText(new RegExp(`^${to}`));
     });
 
   test('A message that arrives late leaves its owner on the question that they have opened since', { tag: '@flow' }, async ({ page }) => {
-    const arrives = await sends(page, /^Aujourd’hui/);
+    const arrives = await sends(page, 'Aujourd’hui');
     await work(page, 'Droits des invites').tap();
     await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
     await arrives();
-    await expect(space(page, /^Aujourd’hui/)).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
     await expect(title(page)).toBeFocused();
   });
 
@@ -1555,12 +1551,12 @@ test.describe('on a phone', () => {
     let lost = false;
     chat.handle = (asked) => (lost && 'conversation' in asked ? 'timeout' : handle(asked));
     const before = async () => {
-      await space(page, /^Fleet/).tap();
+      await visit(page, 'Fleet');
       await page.getByRole('button', { name: 'Messages précédents' }).tap();
       await expect(page.locator('[data-part=transcript]').getByText('Tour 39', { exact: true })).toBeAttached();
     };
     await before();
-    await space(page, /^Aujourd’hui/).tap();
+    await visit(page, 'Aujourd’hui');
     await expect(composer.locator('textarea')).toBeVisible();
 
     const fails = async (goes: () => Promise<unknown>) => {
@@ -1578,7 +1574,7 @@ test.describe('on a phone', () => {
       await expect(again).toHaveCount(0);
     };
     await before();
-    await fails(() => space(page, /^Aujourd’hui/).tap());
+    await fails(() => visit(page, 'Aujourd’hui'));
     // The page goes back in its history a moment after it left Fleet, which would stop the reload.
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
     await fails(() => page.reload());

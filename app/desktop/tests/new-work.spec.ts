@@ -114,11 +114,10 @@ test('A sentence that names no project, or two, is asked about, and starts nothi
   await act(page).click();
   await expect(project(page)).toBeFocused();
   expect(chat.factory.acted).toEqual([]);
-  /** Its list is open: the keys go there until it closes. */
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
+  /** Its list is open, and on a Mac the system draws it: no key of a test goes there. */
+  await project(page).selectOption('web');
   await expect(act(page)).toHaveAccessibleName('Lancer sur web');
-  await page.keyboard.press('Control+Enter');
+  await act(page).press('Enter');
   await expect.poll(() => chat.factory.acted).toMatchObject([{ act: 'start', project: 'web' }]);
 });
 

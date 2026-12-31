@@ -252,8 +252,8 @@ function Slow({ since, skew }: { since: number; skew: number }) {
 }
 
 /** The plan, as long as no version follows from it: its agent, that Fleet starts, then what it writes. The one that it is at has the `look` of its step. */
-export function Plan({ step, look, order, by, skew }: Shown & { look: Look; by: string; skew: number }) {
-  const starts = isStarting(order);
+export function Plan({ step, look, order, by, skew, offline }: Shown & { look: Look; by: string; skew: number; offline: boolean }) {
+  const starts = !offline && isStarting(order);
   const agent = by === 'Son agent' ? 'son agent' : by;
   const there = isThere(order) || step.mark === 'done';
   const asked = 'Lire le code concerné et écrire le plan';

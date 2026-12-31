@@ -222,6 +222,7 @@ interface Version {
   order: OrderRow;
   full?: FullOrder;
   seen: ReturnType<typeof seenPull>;
+  decides: boolean;
 }
 const moves = (one?: string, other?: string) => !!one && !!other && one !== other;
 /** Whether another version came since. The first one replaces none, and files that catch up with the commit of their order complete it. */
@@ -298,7 +299,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const pull = member && seenPull(member, scope.board);
     return pull && pull.url.toLowerCase() === order.pr?.url.toLowerCase() ? pull : null;
   }, [member, scope.board, order.pr?.url]);
-  const latest: Version = { order, full, seen };
+  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
+  const latest: Version = { order, full, seen, decides };
   const [read, turn] = useState(latest);
   /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
   const waits = shown && isNext(read, latest);
@@ -317,7 +319,6 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
-  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
   const wide = started && (version.order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
   const pull = version.seen;
@@ -369,7 +370,10 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
 
   /** To the version that came: its page is read from its first line. */
   const toLatest = () => {
-    flushSync(() => turn(latest));
+    flushSync(() => {
+      if (!sided) open(false);
+      turn(latest);
+    });
     still.toTop();
     heading.current!.focus({ preventScroll: true });
   };
@@ -485,7 +489,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           <div className="order-body" data-wide={wide || undefined}>
             <div>
-              {!started ? <Plan step={plan} look={stateIn(plan).look} order={version.order} by={by} skew={skew} /> : expected && <Result all={expected} heard={heard} />}
+              {!started ? <Plan step={plan} look={stateIn(plan).look} order={version.order} by={by} skew={skew} offline={offline} /> : expected && <Result all={expected} heard={heard} />}
               <Change step={code} order={version.order} head={known?.head} slot={hold}>
                 {known && (
                   <PullSection
@@ -501,7 +505,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={version.order} caution={decides && !waits ? undefined : cautionOf(version.order)} />
+              <Checks step={checks} order={version.order} caution={version.decides ? undefined : cautionOf(version.order)} />
               <Reviews step={review} order={version.order} full={version.full} />
             </div>
             <Course flow={flow} order={version.order} full={version.full} now={now} started={started} />

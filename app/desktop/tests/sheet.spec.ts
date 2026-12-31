@@ -390,6 +390,48 @@ for (const [how, one, then, reads, says] of [
     await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);
   });
 
+test('A later version leaves the warning where it was read', { tag: '@flow' }, async ({ page }) => {
+  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.';
+  const { chat } = await read(page, ready({ caution }));
+  await expect(act(page)).toContainText('Preuve plus faible');
+  const checks = part(page, 'Contrôles');
+  await expect(checks).not.toContainText('Preuve plus faible');
+  chat.factory.orders = [second(ready({ caution }))];
+  await expect(next(page)).toBeVisible();
+  await expect(checks).not.toContainText('Preuve plus faible');
+});
+
+test('A late reply cannot erase the files of the version still being read', { tag: '@flow' }, async ({ page }) => {
+  const { chat, pull, github } = await read(page, checking());
+  const files = part(page, 'Changement');
+  await expect(files).toContainText('afterLogin.ts');
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = false;
+  github.answer = () => {
+    asked = true;
+    return held;
+  };
+  pull.updatedAt = new Date(now + 1000).toISOString();
+  await poll(page);
+  await expect.poll(() => asked).toBe(true);
+  pull.head = '2'.repeat(40);
+  chat.factory.orders = [second(checking())];
+  await expect(next(page)).toBeVisible();
+  answer();
+  await poll(page);
+  await expect(files).toContainText('afterLogin.ts');
+});
+
+test('A disconnected start no longer counts or promises another try', { tag: '@flow' }, async ({ page }) => {
+  const { state } = await read(page, starting({ movedAt: now - 60_000, createdAt: now - 60_000 }));
+  await expect(part(page, 'Plan')).toContainText('Fleet essaie encore');
+  state.offline = true;
+  await poll(page);
+  await expect(agent(page)).toContainText('Ce que tu lis date de');
+  await expect(part(page, 'Plan')).not.toContainText(/Fleet lance|Fleet essaie encore|\d+ s/);
+});
+
 test('The first version shows by itself, and who comes back to a sheet has the last one', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await read(page, planning());
   await expect(version(page)).toHaveText('Lancépas encore de version');
@@ -1184,6 +1226,34 @@ test.describe('on a phone', () => {
       await expect(talk).toHaveCount(0);
       await expect.poll(() => top(page)).toBe(place);
     }
+  });
+
+  test('Reading a new version uncovers the sheet even after an act failed over the talk', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const { chat } = await read(page, contested());
+    chat.factory.refusal = 'order redirection moved';
+    await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
+    await expect(act(page)).toContainText('order redirection moved');
+    await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).tap();
+    await expect(title(page)).toBeHidden();
+    chat.factory.orders = [second(contested())];
+    await act(page).getByRole('button', { name: 'Lire la version 2' }).press('Enter');
+    await expect(title(page)).toBeFocused();
+    await expect(version(page)).toHaveText(/^Version 2/);
+  });
+
+  test('Back closes the talk after returning through the tab from the day', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, ready());
+    const talk = agent(page).getByRole('region', { name: 'Échange avec Claude' });
+    await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).tap();
+    await expect(talk).toBeVisible();
+    await visit(page, 'Aujourd’hui');
+    await inHand(page, 'Corriger').tap();
+    await expect(talk).toBeVisible();
+    await goBack(page);
+    await expect(talk).toHaveCount(0);
+    await expect(title(page)).toBeVisible();
   });
 
   test('Back closes the talk of a sheet that one came back to before the sheet', { tag: '@flow' }, async ({ page }) => {

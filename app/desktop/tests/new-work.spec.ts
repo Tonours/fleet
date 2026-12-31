@@ -206,6 +206,18 @@ async function launched(page: Page) {
   return { ...rig, held, arrives: () => rig.chat.factory.act({ act: 'start', project: 'api', slug: 'trier-la-liste-de-api', task: 'Trier la liste de api' }) };
 }
 
+test('An order opened before its confirmation still leads there when the owner returns to the launch', { tag: '@flow' }, async ({ page }) => {
+  const { held, arrives } = await launched(page);
+  arrives();
+  await view(page).getByRole('button', { name: 'En cours' }).click();
+  await row(page, 'Trier la liste').click();
+  await leads(page, 'Trier la liste de api');
+  await page.keyboard.press('n');
+  await expect(act(page)).toHaveAccessibleName('Lancement…');
+  held.pass();
+  await leads(page, 'Trier la liste de api');
+});
+
 test('A launch whose answer was lost has its page all the same, once Fleet has it', { tag: '@flow' }, async ({ page }) => {
   const { chat, held, arrives } = await launched(page);
   arrives();

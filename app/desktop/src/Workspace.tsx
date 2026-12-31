@@ -1037,7 +1037,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       go(space, false, true, tab);
       setTrail(behind.slice(0, -1));
     }
-  });
+  }, 'base');
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -1954,7 +1954,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
-              const closed = inHand.met(id) && !same(inHand.tabs, { order: id });
+              const closed = inHand.met(id) === 'closed';
               begin(id, name);
               if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}

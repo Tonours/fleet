@@ -616,6 +616,7 @@
   }
   /* What the keyboard of a phone pushes up goes under what stands over its page (`softKeyboard.ts`). */
   [data-clips] { overflow: clip }
+  [data-clips] > #main-pane { z-index: 1 }
   /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
      coming as one goes down, it would push the field. */
   @media (height < 30rem) {

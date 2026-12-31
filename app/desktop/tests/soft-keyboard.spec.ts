@@ -207,3 +207,35 @@ for (const kind of ['answer', 'work', 'dialog']) {
     await whole(act);
   });
 }
+
+test('the message stays over the day while the keyboard rises', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, false, { today: true });
+  await field(page).tap();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await tell(page, 780, 456);
+  await draw(page, 1);
+  await expect.poll(() => bottom(box(page))).toBeLessThanOrEqual(456);
+  await whole(field(page));
+  await whole(send(page));
+});
+
+test('a change of direction during resize keeps the position before the new layout', { tag: '@flow' }, async ({ page }) => {
+  await talk(page);
+  await tell(page, 780, 456);
+  await draw(page, 1);
+  await page.setViewportSize({ width: 360, height: 456 });
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  const up = await top(field(page));
+  await tell(page, 456, 780);
+  await page.evaluate((time) => {
+    addEventListener('resize', () => {
+      const detail = { from: 780, to: 456, time, since: Date.now(), curve: [0, 0.6, 1] };
+      dispatchEvent(new CustomEvent('fleet:keyboard', { detail }));
+    }, { once: true });
+  }, time);
+  await page.setViewportSize(small.viewport);
+  await afterWorkspaceResize(page);
+  await draw(page, 1);
+  await expect.poll(() => top(field(page))).toBe(up);
+});

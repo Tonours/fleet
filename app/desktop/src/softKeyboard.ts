@@ -78,7 +78,7 @@ function fold(field: Element | undefined) {
   if (!box || !foot) return;
   const before = box.offsetHeight;
   foot.setAttribute('data-compact', '');
-  const by = before - box.offsetHeight;
+  const by = Math.max(0, before - box.offsetHeight);
   foot.style.setProperty('--fold', by + 'px');
   return {
     by,
@@ -179,6 +179,7 @@ function cast(field: Element | undefined, to: number, folded = 0) {
 /** How far from its place in the page something was drawn last. */
 const off = (part: Part | undefined) => (part?.mark.getClientRects().length ? part.at - place(part.mark).top : 0);
 
+const textField = 'textarea, input:not([type=checkbox], [type=radio])';
 let listens = false;
 
 /**
@@ -189,6 +190,7 @@ export function listenToKeyboard() {
   if (listens) return;
   listens = true;
   let way: Way | undefined;
+  let layout: ResizeObserver | undefined;
   let parts: Part[] = [];
   let moves: Animation[] = [];
   let field: Element | undefined;
@@ -212,10 +214,13 @@ export function listenToKeyboard() {
   let wait = 0;
 
   const watch = () => {
+    if (innerHeight !== height || innerWidth !== width) return;
     for (const part of parts) part.at = place(part.mark).top;
     frame = requestAnimationFrame(watch);
   };
   function stop() {
+    layout?.disconnect();
+    layout = undefined;
     cancelAnimationFrame(frame);
     clearTimeout(wait);
     for (const move of moves) move.cancel();
@@ -245,17 +250,23 @@ export function listenToKeyboard() {
       return move;
     });
     for (const { el, within } of parts) if (!within) el.parentElement?.setAttribute('data-clips', '');
-    watch();
+    /** Until the old layout is measured against the new one, its marks are the ones taken before resize. */
+    if ((next.held ?? to) < height) watch();
     /** Once it stands, what it pushed stays there until the page has the size that it leaves. */
     if (next.held === undefined) wait = window.setTimeout(rest, time - ago + (to > innerHeight - 1 ? 50 : late));
   }
   function told({ detail }: CustomEvent<Way>) {
     if (way) {
       const elapsed = moves[0]?.currentTime;
-      return go({ ...detail, from: reached(way, typeof elapsed === 'number' ? elapsed : Date.now() - way.since) });
+      const from = reached(way, typeof elapsed === 'number' ? elapsed : Date.now() - way.since);
+      const next = { ...detail, from };
+      /** A reversal during resize needs the new floors before it can move. */
+      if (layout) way = next;
+      else go(next);
+      return;
     }
     const el = document.activeElement;
-    if (el?.matches('textarea, input')) field = el;
+    if (el?.matches(textField)) field = el;
     if (!field?.isConnected) field = undefined;
     const target = detail.held ?? detail.to;
     if (target < innerHeight) {
@@ -278,14 +289,15 @@ export function listenToKeyboard() {
     if (!way && innerHeight >= full) writes();
     if (turned) rest();
     if (!way) return keepFieldInView();
-    const on = way;
     stop();
     folded?.release();
     folded = undefined;
     /** Before it is drawn, and after all that finds its place again in the new size. */
-    const sizes = new ResizeObserver(() => {
-      sizes.disconnect();
-      if (on !== way) return;
+    layout = new ResizeObserver(() => {
+      layout?.disconnect();
+      layout = undefined;
+      const on = way;
+      if (!on) return;
       if (had < thin && innerHeight >= thin) folded = fold(field);
       const words = parts.find((part) => part.mark === field);
       if (words && field && innerHeight < had && !field.closest('.foot')) {
@@ -309,10 +321,10 @@ export function listenToKeyboard() {
       if (on.to > innerHeight + 1) go(on);
       else rest();
     });
-    sizes.observe(document.body);
+    layout.observe(document.body);
   }
   addEventListener('focusin', ({ target }) => {
-    if (writing.length && target instanceof HTMLElement && target.matches('textarea, input') && target !== field) {
+    if (writing.length && target instanceof HTMLElement && target.matches(textField) && target !== field) {
       field = target;
       writes(field);
     }

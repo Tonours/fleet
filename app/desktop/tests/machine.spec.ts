@@ -140,8 +140,7 @@ test('A search closed over the page of a machine gives the focus to its title, w
 
 test('Beside the page of a machine the Chief keeps its conversation, under its own title', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 900 });
-  const { chat } = await start(page, night());
-  seedMessages(chat, 30);
+  await start(page, { ...night(), prepare: (chat) => seedMessages(chat, 30) });
   await machine(page);
   const chief = page.locator('#main-pane');
   await expect(chief).toContainText('Tour 29');

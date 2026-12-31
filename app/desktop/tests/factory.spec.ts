@@ -1577,6 +1577,7 @@ test('An order that stopped is started again or given up, with its reason', { ta
 });
 
 test('An order is put aside with its reason and taken up again, where the daemon can', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
   const mine = order('export', 'building', now, { title: 'Exporter', acts: ['suspend'], who: 'owner', action: 'answer its question: `fleet context --question q1`' });
   const { chat } = await factory(page, [mine, order('ancien', 'building', now, { title: 'Ancien' })]);
   await enter(page);
@@ -1601,8 +1602,12 @@ test('An order is put aside with its reason and taken up again, where the daemon
   await expect(view(page).getByRole('heading', { level: 1 })).not.toContainText('pour toi');
 
   await look(page, 'Exporter');
-  await act(page).getByRole('button', { name: 'Reprendre' }).click();
-  await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+  const resume = act(page).getByRole('button', { name: 'Reprendre' });
+  await expect(resume).toBeVisible();
+  // The margin ignores a press in the first 300 ms after the action changes.
+  await page.clock.runFor(300);
+  await resume.click();
+  await expect(resume).toHaveCount(0);
   await expect(await other(page, 'Suspendre…')).toBeVisible();
   expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Après la livraison.' }, { act: 'resume', id: 'export' }]);
 });

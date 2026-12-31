@@ -34,7 +34,7 @@ macro_rules! undo_desktop {
         concat!(
             "DROP TABLE factory_told; ",
             "DROP TABLE slack_says; ",
-            "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
+            "DROP TABLE dispatches; DROP TABLE dispatch_receipts; DROP TABLE dispatch_past_branches; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
             "DROP TABLE factory_improvements; DROP TABLE factory_studies; ",
             "DROP TRIGGER factory_orders_branch; DROP TABLE factory_facts; DROP TABLE factory_orders; ",
@@ -5009,7 +5009,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v107.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v108.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5035,7 +5035,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     assert_eq!(tables(&schema_dump(&old)), tables(&released));
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v107.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v108.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 

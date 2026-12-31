@@ -4998,6 +4998,31 @@ fn conflict_start_defers_while_another_thread_holds_the_branch() {
 }
 
 #[test]
+fn conflict_start_defers_while_a_thread_on_another_machine_holds_the_branch() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let id = conflict_event(&rig).await;
+        let sent = fleet::storage::db::NewDispatch {
+            id: "d1".into(),
+            project: "p1".into(),
+            slug: "away".into(),
+            kind: fleet::storage::db::ThreadKind::Thread,
+            machine: "mini".into(),
+            ssh: "mini".into(),
+            fleet: "f1".into(),
+            repo: "o/r".into(),
+            branch: Some("fix-7".into()),
+        };
+        rig.storage.record_dispatch(&sent).expect("dispatch");
+        answer_view(&rig, pr_view());
+        let error = rig.prs.dispatch_start(&id).await.expect_err("deferred");
+        assert_eq!(error.message(), "Branch fix-7 is held by thread p1/away.");
+        assert!(matches!(error, DispatchError::Deferred(_)), "{error:?}");
+        assert!(rig.started.borrow().is_empty());
+    });
+}
+
+#[test]
 fn pagination_reads_two_pages_passes_cursor_and_ends_merged_prs() {
     run(async {
         let rig = rig(&["o/r"]);

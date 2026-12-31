@@ -14,6 +14,7 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
+import type { Tabs } from './inHand';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { host } from './phone';
@@ -58,6 +59,12 @@ type PersonalProps = Scope & {
   resetFilter?: number;
   /** Synchronously select a PR before layout focus runs (e.g. from the palette on compact screens). */
   jump?: { pull: string; seq: number };
+  /** What the owner has in hand: the page of each pull request stays as it was left. */
+  held: Tabs;
+  /** The one that this view shows. */
+  tab?: string;
+  /** The owner chooses another pull request. */
+  chose: () => void;
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
@@ -71,6 +78,9 @@ export function Personal({
   setRecent,
   resetFilter = 0,
   jump,
+  held,
+  tab,
+  chose,
   inspect,
   consult,
   discuss,
@@ -79,7 +89,7 @@ export function Personal({
 }: PersonalProps) {
   const { board } = scope;
   const { prs } = board;
-  const [picked, pick] = useState('');
+  const [picked, pick] = useState(jump?.pull ?? '');
   const [prQuery, setPrQuery] = useState('');
   const [listOpen, setListOpen] = useState(false);
   const [lastReset, setLastReset] = useState(resetFilter);
@@ -121,17 +131,30 @@ export function Personal({
   const rows = groups.flatMap((group) => group.items);
   const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
+  /** The pages that are drawn: the one that shows, and those of the works in hand. Two works of one pull request have each their own. */
+  const [drawn, draw] = useState<readonly { key: number; tab?: string; pr: (typeof rows)[number] }[]>([]);
   const chosen = prs?.groups?.flatMap(group => group.items).find(row => identity(row) === picked);
+  const known = [...drawn.map(({ pr }) => pr), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
   // An incomplete poll cannot establish that the selected PR has left the list.
-  const missing =
-    !prs ||
-    (prs.read < prs.total &&
-      !chosen &&
-      last &&
-      identity(last) === picked);
-  const removed = !missing && !chosen && last && identity(last) === picked;
-  const selected = missing ? last : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
+  const missing = !prs || (prs.read < prs.total && !chosen && known);
+  /** One that a tab leads to can have left before this list ever had it. */
+  const led = !!picked && jump?.pull === picked;
+  const removed = !missing && !chosen && (known || led);
+  const selected = missing ? (known ?? (led ? undefined : last)) : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
+  const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
+  /** A page goes with the tab that its owner closes, unless this view shows it by itself. */
+  const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && identity(one.pr) === selection));
+  const page =
+    left.find((one) => identity(one.pr) === selection && one.tab === tab) ??
+    left.find((one) => identity(one.pr) === selection && !(one.tab && tab));
+  const kept = left.flatMap((one) => {
+    if (one !== page) return workOf(one)?.pr === pullKey('personal', one.pr) ? one : [];
+    const owner = one.tab ? workOf(one)?.id : tab;
+    return owner === one.tab && selected === one.pr ? one : { ...one, tab: owner, pr: selected! };
+  });
+  if (selected && !page) kept.push({ key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, pr: selected });
+  if (kept.length !== drawn.length || kept.some((one, i) => one !== drawn[i])) draw(kept);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs) {
       if (!removed) remember(selected);
@@ -238,7 +261,10 @@ export function Personal({
                       data-target={pullKey('personal', pr)}
                       key={identity(pr)}
                       onClick={(event) => {
-                        if (selection !== identity(pr)) event.currentTarget.closest('main')?.scrollTo(0, 0);
+                        if (selection !== identity(pr)) {
+                          chose();
+                          event.currentTarget.closest('main')?.scrollTo(0, 0);
+                        }
                         pick(identity(pr));
                         if (collapsible && listOpen) {
                           collapsedByPick.current = true;
@@ -275,23 +301,29 @@ export function Personal({
         </aside>
         {removed ? (
           <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
-            {last.repo} #{last.number} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
+            {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
           </p>
-        ) : selected ? (
+        ) : !selected && (prs ? (
+          <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
+        ) : led && (
+          <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
+            {picked.replace('#', ' #')} sera lue au prochain relevé de GitHub.
+          </p>
+        ))}
+        {kept.map(({ key, pr }) => (
           <PersonalDetail
-            key={identity(selected)}
+            key={key}
             scope={scope}
             omitted={!!missing}
-            outsideHour={!missing && recent && !isRecent(selected, at)}
-            pr={selected}
-            active={active}
+            outsideHour={!missing && recent && !isRecent(pr, at)}
+            pr={pr}
+            hidden={key !== page?.key}
+            active={active && key === page?.key}
             inspect={missing ? undefined : inspect}
             discuss={discuss}
             talkAbout={talkAbout}
           />
-        ) : (
-          prs && <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
-        )}
+        ))}
       </div>
     );
   }

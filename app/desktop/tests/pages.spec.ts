@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
-import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source, unmarked } from './rig';
+import { choose, headline, menu, places, poll, recall, request, scrolls, seedMessages, source, unmarked } from './rig';
 import { halts, order } from './factory';
 import { enlarge, pocket, small } from './phone';
 
@@ -92,9 +92,8 @@ for (const size of ['phone', 'one', 'two', 'three'] as const)
 
     const bar = (await page.getByRole('banner').boundingBox())!;
     const title = (await name(page).boundingBox())!;
-    expect(title.y + title.height <= bar.y + bar.height, 'its title is in the bar on one page').toBe(!columns(size));
-    const spaces = page.getByRole('navigation');
-    await (columns(size) ? expect(spaces).toBeVisible() : expect(spaces).toBeHidden());
+    expect(title.y >= bar.y + bar.height || title.y + title.height <= bar.y, 'its title is in its page, not in the bar').toBe(true);
+    await expect(places(page)).toBeVisible();
     await expect(back(page)).toHaveCount(columns(size) ? 0 : 1);
     await expect(cross(page)).toHaveCount(columns(size) ? 1 : 0);
 
@@ -195,7 +194,7 @@ for (const size of ['phone', 'two'] as const)
 test.describe('on a phone', () => {
   test.use(small);
   for (const text of [1, 2])
-    test(`A page starts under its head, and the conversation keeps its place under a bar of several lines, text × ${text}`, { tag: '@flow' }, async ({ page }) => {
+    test(`A page starts under its head, and the conversation keeps its place under it, text × ${text}`, { tag: '@flow' }, async ({ page }) => {
       await pocket(page);
       await day(page, {
         ...morning(),
@@ -206,7 +205,7 @@ test.describe('on a phone', () => {
       });
       if (text > 1) await enlarge(page, text);
       const place = () => page.locator('main').evaluate((el) => [el.scrollTop, el.getBoundingClientRect().top, el.clientHeight]);
-      const gap = () => beside(page).evaluate((el) => el.getBoundingClientRect().top - el.querySelector('[data-part=head]')!.getBoundingClientRect().bottom);
+      const gap = () => beside(page).evaluate((el) => el.querySelector('.scroller')!.getBoundingClientRect().top - el.querySelector('[data-part=head]')!.getBoundingClientRect().bottom);
       for (const up of [600, 0]) {
         await transcript(page).evaluate((el, up) => (el.scrollTop = el.scrollHeight - el.clientHeight - up), up);
         const before = await place();
@@ -266,7 +265,7 @@ for (const size of ['two', 'three'] as const)
             .filter({ visible: true })
             .evaluateAll((all) => all.map((el) => [el.getBoundingClientRect().top, el.getBoundingClientRect().height].map(Math.round))),
         )
-        .toEqual(Array(count).fill([3 * root, rems * root]));
+        .toEqual(Array(count).fill([3.5 * root, rems * root]));
     await expect(headline(page)).toHaveText('Bonjour. Une décision t’attend.');
     await heads(3.5);
 
@@ -281,7 +280,7 @@ for (const size of ['two', 'three'] as const)
     await every(page);
     await heads(4);
 
-    /** On one page the head of a page is the bar. */
+    /** On one page the head of a page is lower. */
     await resize(page, 'one');
     await expect.poll(async () => (await subjects(page).locator('[data-part=head]').boundingBox())!.height).toBe(48);
     await resize(page, size);

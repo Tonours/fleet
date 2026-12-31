@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from 'react';
 import { Button } from '#components/ui/button';
 import type { Scope } from './desktop';
 import { Named, useAct } from './FactoryLine';
-import { draftOf, sameAs, type OrderDraft } from './factory';
+import { draftOf, sameAs, titleOf, type OrderDraft } from './factory';
 import type { Orders } from './useOrders';
 import { WaitingLine } from './waiting-line';
 
@@ -12,18 +12,21 @@ interface Desk {
   offline: boolean;
   /** Leads to the order that a draft became. */
   open: (id: string) => void;
+  /** Takes in hand the one that has just started, while its owner reads on. */
+  started: (id: string, name: string) => void;
 }
 
 /** Where the owner can start an order that a reply holds: the conversation of the Chief, when the daemon lets them act. */
 export const Drafts = createContext<Desk | null>(null);
 
-function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: OrderDraft; desk: Desk }) {
+function Draft({ draft, desk: { scope, orders, offline, open, started } }: { draft: OrderDraft; desk: Desk }) {
   const { page, past } = orders;
   /** What this window started has its place at once, before the next reading. */
   const [made, setMade] = useState<string>();
   const { busy, wait, problem, send } = useAct(scope, (id) => {
     setMade(id);
     orders.act();
+    started(id, titleOf(task) || slug);
   });
   const { project, repo, slug, task } = draft;
   const known = [...(page?.open ?? []), ...past.rows];

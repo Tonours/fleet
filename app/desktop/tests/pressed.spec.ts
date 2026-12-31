@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { order } from './factory';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, open, poll, stopped } from './rig';
+import { find, open, poll, stopped, visit } from './rig';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -22,7 +22,7 @@ async function factory(page: Page, orders: FullOrder[] = [order('export', 'revie
       Object.assign(chat.factory, { enabled: true, acts: true, orders, study });
     },
   });
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  await visit(page, 'Usine');
   return rig;
 }
 

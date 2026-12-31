@@ -14,6 +14,7 @@ mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::gh::{FakeGh, fake_gh};
 use common::support::run;
 #[cfg(target_os = "linux")]
 use common::temp_dir;
@@ -40,9 +41,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-#[cfg(target_os = "linux")]
-use support::git;
-use support::{Env, as_session, owner, params, project_with, setup};
+use support::{Env, as_session, git, owner, params, project_with, setup, setup_with};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::sleep;
@@ -88,6 +87,7 @@ const FIRST_FIELDS: [&str; 10] = [
 /// The machine `mini`, served on a socket.
 struct Mini {
     env: Env,
+    gh: FakeGh,
     link: Cell<Link>,
     here: Machine,
     /// The starts that wait on their way.
@@ -103,8 +103,15 @@ struct Mini {
     ssh: PathBuf,
 }
 
+/// Threads that read GitHub from `gh`.
+fn with_gh(project: &ProjectSpec, gh: &FakeGh) -> Env {
+    let binary = gh.binary.to_string_lossy().into_owned();
+    setup_with(vec![project.clone()], |deps| deps.gh = Some(binary))
+}
+
 fn mini(project: ProjectSpec) -> Rc<Mini> {
-    let env = setup(vec![project.clone()]);
+    let gh = fake_gh();
+    let env = with_gh(&project, &gh);
     let dir = PathBuf::from(&env.dir);
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
@@ -119,6 +126,7 @@ fn mini(project: ProjectSpec) -> Rc<Mini> {
     let listener = UnixListener::bind(socket).unwrap();
     let mini = Rc::new(Mini {
         env,
+        gh,
         link: Cell::new(Link::Up),
         here,
         lost: RefCell::default(),
@@ -289,6 +297,11 @@ fn hub_with(
 
 struct World {
     hub: Env,
+    gh: FakeGh,
+    /// The clone of the repo on the hub.
+    clone: String,
+    /// The bare repository that the hub fetches from.
+    origin: String,
     project: ProjectSpec,
     mini: Rc<Mini>,
     /// The clone of the repo on `mini`.
@@ -297,9 +310,13 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let ((project, _), (there, _)) = (web(), web());
+        let ((project, ssh), (there, _)) = (web(), web());
+        let gh = fake_gh();
         Self {
-            hub: setup(vec![project.clone()]),
+            hub: with_gh(&project, &gh),
+            gh,
+            clone: project.repos[0].clone(),
+            origin: ssh.display().to_string().replace(".ssh", ""),
             project,
             checkout: there.repos[0].clone(),
             mini: mini(there),
@@ -415,6 +432,197 @@ fn starts_here_with_what_ends_the_thread_when_an_older_machine_does_not_take_it(
         assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
         let here = world.hub.thread(started["thread"].as_str().unwrap());
         assert_eq!(here.done_when.as_deref(), Some("the login works"));
+    });
+}
+
+const BRANCH: &str = "feat/eng-5-scope";
+
+fn on_branch(slug: &str) -> [(&'static str, Value); 2] {
+    [("slug", json!(slug)), ("branch", json!(BRANCH))]
+}
+
+// it: sends a start on a new branch, once, even when the reply is lost, and keeps that branch from every other start until the thread is over
+#[test]
+fn sends_a_start_on_a_new_branch_once_and_keeps_that_branch_from_any_other_start_meanwhile() {
+    run(async {
+        for link in [Link::Up, Link::LoseReply] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            world.mini.link.set(link);
+            let started = start(&balancer, &on_branch("one")).await.unwrap();
+            world.mini.link.set(Link::Up);
+            assert_eq!(started["branch"], BRANCH);
+            let id = started["thread"].as_str().unwrap();
+            let there = world.mini.env.thread(id);
+            assert_eq!(there.branch.as_deref(), Some(BRANCH));
+            assert_eq!(world.threads(), (0, 1));
+
+            let held = format!(
+                "thread start refused: branch {BRANCH} is held by thread p1/one on another machine: steer that thread or resolve it first"
+            );
+            assert_eq!(why(start(&balancer, &on_branch("two")).await), held);
+            let pr = json!({
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "headRefName": BRANCH,
+                "state": "OPEN",
+                "isCrossRepository": false,
+            });
+            world.gh.set(&json!({ "prs": [pr] }));
+            git(&world.origin, &["branch", BRANCH, "main"]);
+            let pr = [("slug", json!("two")), ("pr", json!(7))];
+            assert_eq!(why(start(&balancer, &pr).await), held);
+            world.gh.set(&json!({ "prs": [] }));
+            assert_eq!(world.threads(), (0, 1));
+
+            let over = ThreadFields::default();
+            let storage = &world.mini.env.storage;
+            storage
+                .set_thread_state(id, ThreadState::Resolved, &over)
+                .unwrap();
+            balancer.settle().await.unwrap();
+            start(&balancer, &on_branch("two")).await.unwrap();
+            assert_eq!(world.threads(), (1, 0), "its work goes on here");
+        }
+    });
+}
+
+// it: goes on here from what a thread on another machine pushed on the branch
+#[test]
+fn goes_on_here_from_what_a_thread_on_another_machine_pushed_on_the_branch() {
+    run(async {
+        for pushed in [true, false] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            let first = start(&balancer, &on_branch("one")).await.unwrap();
+            let tip = if pushed {
+                let work = format!("{}.work", world.origin);
+                git("/", &["clone", "--quiet", &world.origin, &work]);
+                git(
+                    &work,
+                    &["commit", "--quiet", "--allow-empty", "-m", "there"],
+                );
+                git(
+                    &work,
+                    &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                );
+                git(&work, &["rev-parse", "HEAD"])
+            } else {
+                git(&world.clone, &["rev-parse", "origin/main"])
+            };
+            let over = ThreadFields::default();
+            let storage = &world.mini.env.storage;
+            storage
+                .set_thread_state(
+                    first["thread"].as_str().unwrap(),
+                    ThreadState::Resolved,
+                    &over,
+                )
+                .unwrap();
+            balancer.settle().await.unwrap();
+            let next = start(&balancer, &on_branch("two")).await.unwrap();
+            let here = world.hub.thread(next["thread"].as_str().unwrap());
+            assert_eq!(git(&here.dir, &["rev-parse", "HEAD"]), tip, "{pushed}");
+            assert_eq!(here.branch.as_deref(), Some(BRANCH));
+        }
+    });
+}
+
+// it: keeps here a start on a branch that is here, or that a thread here is about to take
+#[test]
+fn keeps_here_a_start_on_a_branch_that_is_here_or_that_a_thread_here_is_about_to_take() {
+    run(async {
+        let world = World::new();
+        git(&world.clone, &["branch", BRANCH, "main"]);
+        start(&world.balancer(full()), &on_branch("one"))
+            .await
+            .unwrap();
+        assert_eq!(world.threads(), (1, 0));
+        assert_eq!(*world.mini.asked.borrow(), [""; 0]);
+
+        let world = World::new();
+        let storage = &world.hub.storage;
+        storage
+            .record_thread(&NewThread {
+                id: "t0".to_string(),
+                project: "p2".to_string(),
+                slug: "other-clone".to_string(),
+                repo: Some("/another/clone".to_string()),
+                dir: "/d/t0".to_string(),
+                task: "do it".to_string(),
+                created_by: "owner".to_string(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        storage.set_thread_branch("t0", BRANCH).unwrap();
+        start(&world.balancer(full()), &on_branch("one"))
+            .await
+            .unwrap();
+        assert_eq!(
+            *world.mini.asked.borrow(),
+            [""; 0],
+            "on it in another clone"
+        );
+
+        let world = Rc::new(World::new());
+        let taking = Rc::downgrade(&world);
+        let took = Cell::new(false);
+        let take: Box<dyn Fn()> = Box::new(move || {
+            if took.replace(true) {
+                return;
+            }
+            let threads = Rc::clone(&taking.upgrade().unwrap().hub.threads);
+            tokio::task::spawn_local(async move {
+                let asked = params(&on_branch("first"));
+                threads.start(&owner(), Some(&asked)).await.unwrap();
+            });
+        });
+        world.mini.on_read.replace(Some(take));
+        let balancer = world.balancer(full());
+        let _ = start(&balancer, &on_branch("second")).await;
+        let holders = |env: &Env| {
+            let on_it = env.storage.threads_on_branch(BRANCH).unwrap();
+            on_it.len()
+        };
+        while holders(&world.hub) + holders(&world.mini.env) == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(holders(&world.hub) + holders(&world.mini.env), 1);
+        world.mini.on_read.replace(None);
+    });
+}
+
+// it: starts here, on its branch, what another machine cannot start on it
+#[test]
+fn starts_here_on_its_branch_what_another_machine_cannot_start_on_it() {
+    run(async {
+        for case in ["known", "blind", "older", "lost"] {
+            let world = World::new();
+            match case {
+                "known" => {
+                    git(&world.checkout, &["branch", BRANCH, "main"]);
+                }
+                "blind" => {
+                    let failure = json!({ "prs": [], "exit": 4, "stderr": "not logged in" });
+                    world.mini.gh.set(&failure);
+                }
+                "older" => world.mini.link.set(Link::Old),
+                _ => world.mini.link.set(Link::LoseStart),
+            }
+            let started = start(&world.balancer(full()), &on_branch("one"))
+                .await
+                .unwrap();
+            assert!(world.mini.asked.borrow().contains(&START.to_string()));
+            assert_eq!((world.threads(), world.open()), ((1, 0), vec![]), "{case}");
+            assert_eq!(started["branch"], BRANCH, "{case}");
+            assert_eq!(world.failed(), [""; 0], "{case}");
+        }
     });
 }
 
@@ -931,6 +1139,8 @@ fn sends_an_answer_to_the_one_machine_whose_thread_asked_and_nowhere_when_two_di
             machine: "other".into(),
             ssh: "other".into(),
             fleet: there.journal_epoch().unwrap(),
+            repo: "acme/web".into(),
+            branch: None,
         };
         hub.record_dispatch(&twin).unwrap();
         hub.dispatch_started("d2", id, ThreadState::Working, None)
@@ -1225,6 +1435,8 @@ fn lists_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
             machine: "mini-by-vpn".into(),
             ssh: "mini-by-vpn".into(),
             fleet: there.journal_epoch().unwrap(),
+            repo: "acme/web".into(),
+            branch: None,
         };
         let hub = &world.hub.storage;
         hub.record_dispatch(&twin).unwrap();

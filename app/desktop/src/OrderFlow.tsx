@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, Circle, CircleDot, Minus, X } from 'lucide-react';
-import { Fragment, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SVGProps } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SVGProps } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Running } from '#components/turning';
@@ -396,23 +396,36 @@ interface Props {
   up: () => void;
   /** A link leads to one of its steps. */
   aim?: { step?: StepPhase };
+  /** The step that its owner chooses to read. None when they follow the order. */
+  looked: (step?: StepPhase) => void;
+  /** The link that leads here has its page. */
+  arrived: (page: HTMLElement) => void;
   talk?: DiscussionAction;
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, state: { mark, now: head, then }, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
+export function OrderFlow({ order, full, state: { mark, now: head, then }, member, by, now, skew, offline, work, acts, up, aim, looked, arrived, talk }: Props) {
   const flow = flowOf(order);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
-  const [looked, look] = useState<StepPhase>();
+  const [chosen, choose] = useState<StepPhase>();
   const [followed, setFollowed] = useState<Props['aim']>();
   if (aim !== followed) {
     setFollowed(aim);
-    if (aim) look(aim.step === main(flow) ? undefined : aim.step);
+    if (aim) choose(aim.step === main(flow) ? undefined : aim.step);
   }
-  const read = looked ?? main(flow);
+  const read = chosen ?? main(flow);
+  function look(step: StepPhase) {
+    const own = step === main(flow) ? undefined : step;
+    choose(own);
+    looked(own);
+  }
+  const page = useRef<HTMLElement>(null);
   const tabs = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (aim) arrived(page.current!);
+  }, [aim]);
   const way = wayBack(flow, by);
   const { steps, at } = flow;
   const reading = steps.findIndex(({ phase }) => phase === read);
@@ -420,7 +433,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const caution = cautionOf(order);
   const crossings = crossingsOf(order.closedAt === null && full ? full : order);
-  const title = order.title ?? order.slug;
+  const title = order.title || order.slug;
   const cost = costOf(order);
   const optional = optionalOf(order);
   const left = remarksLeft(order);
@@ -433,7 +446,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
     const to = { ArrowLeft: reading - 1, ArrowRight: reading + 1, Home: 0, End: steps.length - 1 }[e.key];
     if (to !== undefined) {
       const next = steps[Math.max(0, Math.min(steps.length - 1, to))].phase;
-      look(next === main(flow) ? undefined : next);
+      look(next);
       tabs.current?.querySelector<HTMLElement>(`[data-step=${next}]`)?.focus();
     } else if (e.key === 'ArrowUp' || e.key === 'Escape') up();
     else if (e.key === 'ArrowDown') panel.current?.focus();
@@ -442,7 +455,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   }
 
   return (
-    <article aria-label={title} className="order-one">
+    <article ref={page} tabIndex={-1} aria-label={title} className="order-one">
       <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
         <div className="min-w-0 flex-1 basis-96">
           <h2 key={head} className={cn('m-0 text-2xl font-semibold tracking-tight text-balance text-foreground', head !== first && 'arrive')}>
@@ -539,7 +552,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
                 aria-controls="step-panel"
                 tabIndex={step.phase === read ? 0 : -1}
                 className="order-step"
-                onClick={() => look(step.phase === main(flow) ? undefined : step.phase)}
+                onClick={() => look(step.phase)}
               >
                 <span className="flex items-center gap-2 text-base font-semibold">
                   <Sign mark={step.mark} ask={asks(order)} />

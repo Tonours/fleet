@@ -128,8 +128,9 @@ jobs:
           printf 'hw.ramSize=3072\nhw.cpu.ncore=4\ndisk.dataPartition.size=4G\n' >> "$ANDROID_AVD_HOME/phone.avd/config.ini"
           # The camera reads its picture again each time it opens.
           cp assets/brand/fleet-logo.png out/camera.png
+          # Its older renderer in software, SwiftShader without ANGLE, ends the emulator on a field whose text fades.
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -camera-back "imagefile:$PWD/out/camera.png" > out/emulator.log 2>&1 &
+            -gpu swangle_indirect -camera-back "imagefile:$PWD/out/camera.png" > out/emulator.log 2>&1 &
           timeout 180 adb wait-for-device
           timeout 300 sh -c 'until [ "$(adb shell getprop sys.boot_completed)" = 1 ]; do sleep 1; done'
       - name: Pair, read, decide, revoke

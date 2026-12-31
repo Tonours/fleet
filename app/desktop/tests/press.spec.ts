@@ -3,7 +3,7 @@ import { order } from './factory';
 import { personal } from './personal';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, headline, open, plus, seedMessages, tour } from './rig';
+import { find, headline, open, plus, seedMessages, today, tour, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -41,8 +41,9 @@ const factory = (page: Page) =>
       });
     },
   });
-const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+/** The pointer rests in a corner where nothing answers it. */
+const away = (page: Page) => page.mouse.move(2, page.viewportSize()!.height - 2);
 const queue = (page: Page) =>
   open(page, undefined, true, true, {
     now,
@@ -59,14 +60,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.mouse.down();
       expect(await shade(box)).toBe(over(shown));
       // It lets go once the pointer has slid off, and nothing is done.
-      await page.mouse.move(2, 2);
+      await away(page);
       await expect(box).not.toHaveAttribute('data-press');
       await page.mouse.up();
     };
     await factory(page);
-    await pressed(page.getByRole('button', { name: 'Rechercher' }));
-    await pressed(space(page, /^Usine/));
-    await space(page, /^Usine/).click();
+    await pressed(page.getByRole('button', { name: 'Chercher' }));
+    await pressed(today(page));
+    await visit(page, 'Usine');
     await pressed(view(page).getByRole('button', { name: 'Relancer' }), main);
     await pressed(view(page).getByRole('button', { name: 'Abandonner…' }));
     await pressed(view(page).getByRole('tab').nth(1));
@@ -131,12 +132,12 @@ async function flat(page: Page, seen: Set<string>) {
   for (const { x, y, kind, name } of await places(page)) {
     if (seen.has(kind)) continue;
     seen.add(kind);
-    await page.mouse.move(0, 0);
+    await away(page);
     const rest = await painted(page, x, y);
     await page.mouse.move(x, y);
     if (Math.abs((await painted(page, x, y)) - rest) < 8) same.push(name);
   }
-  await page.mouse.move(0, 0);
+  await away(page);
   return same;
 }
 
@@ -194,14 +195,14 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
 
 test('What is off says nothing under the pointer, whatever its kind', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await expect(view(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
   const kinds = new Set<string | null>();
   for (const one of await page.locator('[data-variant]:visible').all()) {
     kinds.add(await one.getAttribute('data-variant'));
     await one.evaluate((el) => el.setAttribute('aria-disabled', 'true'));
     const look = () => one.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
-    await page.mouse.move(0, 0);
+    await away(page);
     const rest = await look();
     await one.hover({ force: true });
     expect(await look(), await one.innerText()).toEqual(rest);
@@ -254,7 +255,7 @@ test('The line of a list is pressed from one edge to the other', { tag: '@flow' 
   expect(await shade(row)).toBe(over(shades.light.press));
   expect(await sides()).not.toBe(before);
   expect((await sides()).split('rgba(20, 20, 30, 0.07)')).toHaveLength(3);
-  await page.mouse.move(2, 2);
+  await away(page);
   await page.mouse.up();
   await expect(marked(page)).toHaveCount(0);
   // The wheel takes it away from under the hand.
@@ -270,16 +271,16 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   await page.clock.install({ time: now });
   await page.emulateMedia({ forcedColors: 'active' });
   const { holdRequest } = await factory(page);
-  const search = page.getByRole('button', { name: 'Rechercher' });
+  const search = page.getByRole('button', { name: 'Chercher' });
   await search.hover();
   await expect(search).toHaveCSS('outline-style', 'none');
   await page.mouse.down();
   await expect(search).toHaveCSS('outline-style', 'solid');
-  await page.mouse.move(2, 2);
+  await away(page);
   await page.mouse.up();
   await expect(search).toHaveCSS('outline-style', 'none');
   // It keeps the line until its mark comes.
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   holdRequest('order');
   const ends = view(page).getByRole('button', { name: 'Abandonner…' });
   await expect(ends).toBeVisible();
@@ -314,7 +315,7 @@ test('The pointer shades at once, what it leaves goes back in 100 ms, and what c
       { once: true },
     ),
   );
-  await page.mouse.move(2, 2);
+  await away(page);
   await expect(page.locator('body')).toHaveAttribute('data-left', `${shaded} 0.1s`);
   await expect(marked(page)).toHaveCount(0);
   expect(await ground(first)).toBe(rest);
@@ -342,14 +343,14 @@ test('The pointer shades at once, what it leaves goes back in 100 ms, and what c
 
 test('What comes under a pointer that stays still takes no shade until it moves', { tag: '@flow' }, async ({ page }) => {
   await factory(page);
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   const row = view(page).locator('[data-order=menu]');
   await expect(row).toBeVisible();
   const at = await middle(row);
-  await space(page, /^Fleet/).click();
+  await visit(page, 'Fleet');
   await page.mouse.move(at.x, at.y);
   await expect(headline(page)).toBeVisible();
-  await space(page, /^Usine/).evaluate((tab: HTMLElement) => tab.click());
+  await page.keyboard.press('u');
   await expect(row).toBeVisible();
   const rest = await ground(row);
   await expect.poll(() => row.evaluate((el) => el.matches(':hover'))).toBe(true);
@@ -380,7 +381,8 @@ test.describe('under a finger', () => {
     await touch('touchMove', { x: on.x, y: on.y + 60 });
     await expect(link).not.toHaveAttribute('data-press');
     await touch('touchEnd');
-    const search = page.getByRole('button', { name: 'Rechercher' });
+    await visit(page, 'Aujourd’hui');
+    const search = page.getByRole('button', { name: 'Chercher' });
     await touch('touchStart', await middle(search));
     expect(await shade(search)).toBe(over(shades.light.press));
     await touch('touchEnd');

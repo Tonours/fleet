@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { failureOf, failures } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
@@ -13,7 +13,7 @@ const breath = 250;
 export const why = (error: unknown) => failures[failureOf(error)] ?? 'Lecture impossible';
 
 /** Two lists of closed orders, the newer reading of each one kept. */
-const joined = (first: OrderRow[], then: OrderRow[]) => [...first, ...then.filter(({ id }) => !first.some((row) => row.id === id))];
+const joined = (first: readonly OrderRow[], then: readonly OrderRow[]) => [...first, ...then.filter(({ id }) => !first.some((row) => row.id === id))];
 
 /**
  * The orders, read all the time that the daemon has some: the bar counts them from any space. The daemon alone moves
@@ -23,6 +23,10 @@ export function useOrders(scope: Scope, connection: string | null) {
   const [page, setPage] = useState<OrderPage>();
   /** Every closed order read so far, the latest first, and where the older ones go on. */
   const [past, setPast] = useState<{ rows: OrderRow[]; next: string | null }>({ rows: [], next: null });
+  /** Older ones, each read on its own. */
+  const [apart, setApart] = useState<readonly OrderRow[]>([]);
+  /** Every closed order that is known by now. */
+  const closed = useMemo(() => joined(past.rows, apart), [past.rows, apart]);
   const [failure, setFailure] = useState<string>();
   /** Counts what the owner did here, which is read at once. */
   const [acted, setActed] = useState(0);
@@ -82,13 +86,23 @@ export function useOrders(scope: Scope, connection: string | null) {
     }
     setBusy(false);
   }
-  return { page, past, more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
+  return { page, past, closed, meet: (order: OrderRow) => setApart((all) => joined([order], all)), more, busy, skew, acted, act: () => setActed((n) => n + 1), failure: scope.lost ?? failure };
 }
 export type Orders = ReturnType<typeof useOrders>;
 
-/** One order in full, read again each time that it moves, whatever the list does meanwhile. */
+interface Read {
+  order: FullOrder;
+  at: string;
+}
+/** How many orders stay as they were read last: more than one has in hand. */
+const most = 60;
+
+/**
+ * One order in full, read again each time that it moves, whatever the list does meanwhile. One that its owner comes back
+ * to shows at once as it was, on the line that they left.
+ */
 export function useOrder(scope: Scope, connection: string | null, id: string | undefined, moved: unknown) {
-  const [read, setRead] = useState<{ order: FullOrder; at: string }>();
+  const [known, keep] = useState<ReadonlyMap<string, Read>>(new Map());
   const [lost, setLost] = useState<string>();
   const asked = useRef(id);
   useEffect(() => {
@@ -101,7 +115,7 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
       try {
         const reply = await exchange(scope, 'orders', { order: id });
         if (!live || !('order' in reply)) return;
-        setRead(reply);
+        keep((all) => new Map([...[...all].filter(([one]) => one !== id).slice(1 - most), [id, reply]]));
         setLost(undefined);
       } catch (error) {
         if (live) setLost(why(error));
@@ -114,7 +128,7 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
       clearTimeout(timer);
     };
   }, [connection, id, moved]);
-  return { read: read?.order.id === id ? read : undefined, lost };
+  return { read: id ? known.get(id) : undefined, lost };
 }
 
 const listeners = new Set<() => void>();

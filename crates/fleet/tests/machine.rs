@@ -18,7 +18,9 @@ use common::support::run;
 use common::temp_dir;
 use fleet::config::schema::{HarnessKind, ProjectSpec};
 use fleet::daemon::machine::Machine;
+use fleet::daemon::panes::PaneStatus;
 use fleet::daemon::socket::CallError;
+use fleet::runtime::AgentStatus;
 #[cfg(target_os = "linux")]
 use fleet::storage::db::{NewQuestion, PrState, QuestionFrom, Storage, ThreadPr};
 use fleet::storage::db::{SessionOutcome, ThreadFields, ThreadState};
@@ -164,9 +166,9 @@ fn offers_no_repo_that_claude_code_would_ask_to_trust_and_offers_it_once_trusted
     });
 }
 
-// it: says since when the terminal of a thread waits for a key, while its session is open
+// it: says what the agent of a thread does and since when it waits for a key, while its session is open
 #[test]
-fn says_since_when_the_terminal_of_a_thread_waits_for_a_key_while_its_session_is_open() {
+fn says_what_the_agent_of_a_thread_does_while_its_session_is_open() {
     run(async {
         let (project, _) = web();
         let env = setup(vec![project.clone()]);
@@ -176,19 +178,27 @@ fn says_since_when_the_terminal_of_a_thread_waits_for_a_key_while_its_session_is
         let session = env.storage.thread(id).unwrap().unwrap().session_id.unwrap();
         let fleet = env.storage.journal_epoch().unwrap();
         let asked = json!({ "fleet": fleet, "dispatches": ["d1"] });
-        let blocked = async |here: &Machine| {
+        let said = async |here: &Machine| {
             let view = here.view(Some(&asked)).await.unwrap();
-            view["threads"]["d1"]["blocked"].clone()
+            let thread = &view["threads"]["d1"];
+            json!([thread["pane"], thread["blocked"]])
         };
-        assert_eq!(blocked(&here).await, Value::Null);
         let waits = session.clone();
-        here.blocked_since = Rc::new(move |one| {
-            let since = (one == waits).then_some(0);
-            Box::pin(async move { since })
-        });
-        assert_eq!(blocked(&here).await, "1970-01-01T00:00:00.000Z");
+        here.blocked_since = Rc::new(move |one| (one == waits).then_some(0));
+        for (status, expected) in [
+            (AgentStatus::Working, json!(["working", null])),
+            (AgentStatus::Idle, json!(["idle", null])),
+            (
+                AgentStatus::Blocked,
+                json!(["blocked", "1970-01-01T00:00:00.000Z"]),
+            ),
+        ] {
+            here.pane_state =
+                Rc::new(move |_| Box::pin(async move { Ok(PaneStatus::Agent(status)) }));
+            assert_eq!(said(&here).await, expected);
+        }
         env.end_session(&session, SessionOutcome::Ended);
-        assert_eq!(blocked(&here).await, Value::Null);
+        assert_eq!(said(&here).await, json!([null, null]));
     });
 }
 
@@ -268,9 +278,9 @@ fn says_why_there_is_no_thread_and_refuses_for_good_a_start_it_was_asked_about_f
         let refused = here.settle(Some(&stranger)).unwrap_err();
         assert!(refused.message().contains("not the Fleet that was read"));
         assert_eq!(threads(&env), 1);
-        let branch = ask(&env, "d6", &[("branch", json!("feat/x"))]);
-        let error = here.start(Some(&branch)).await.unwrap_err();
-        assert_eq!(error.message(), "machine-start does not take branch");
+        let plan = ask(&env, "d6", &[("plan", json!(true))]);
+        let error = here.start(Some(&plan)).await.unwrap_err();
+        assert_eq!(error.message(), "machine-start does not take plan");
     });
 }
 

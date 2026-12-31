@@ -530,8 +530,7 @@ for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
     const box = await (three ? list(page) : columns ? beside(page) : page.getByRole('main')).boundingBox();
     await door.press('Enter');
     await expect(decisions(page).getByRole('heading', { level: 2 })).toBeFocused();
-    /** Alone, its head takes one line of the two of the bar. */
-    await expect.poll(() => decisions(page).boundingBox()).toEqual(columns ? box : { ...box, y: 52, height: height - 52 });
+    await expect.poll(() => decisions(page).boundingBox()).toEqual(box);
     if (three) await expect(name(page), 'what is read stays').toContainText(search.agent);
     await page.keyboard.press('Escape');
     await expect(decisions(page)).toHaveCount(0);

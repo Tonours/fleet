@@ -133,7 +133,7 @@ export const unfit = (page: Page) =>
     const zooms = fields.filter((el) => parseFloat(getComputedStyle(el).fontSize) < 16);
     const past = controls.filter((el) => {
       const { left, right } = el.getBoundingClientRect();
-      return (left < -1 || right > innerWidth + 1) && !el.closest('nav');
+      return (left < -1 || right > innerWidth + 1) && !el.closest('nav:not([data-part=thumb])');
     });
     const slides = shown(document, '*').filter(
       (el) =>

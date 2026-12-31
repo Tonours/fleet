@@ -1756,7 +1756,7 @@ export function Conversation({
     const body = letter(about, words.trim() ? words : attachmentOnly, attachmentLines);
     if (body === null) {
       setBusy(false);
-      setFeedback('Message trop long. Limite de 8 Kio.');
+      setFeedback('Message trop long, 8 Ko au plus.');
       return;
     }
     const message: Message = {
@@ -2016,8 +2016,8 @@ export function Conversation({
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
   const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
-  const extra = surplus(topics.at(-1), written, room);
-  const sendable = (!!words.trim() || files.length > 0) && !extra;
+  const limit = surplus(topics.at(-1), written, room);
+  const sendable = (!!words.trim() || files.length > 0) && !limit.past;
   const halted =
     stopped ||
     (page && !messageAvailable && (
@@ -2362,7 +2362,7 @@ export function Conversation({
             <Field
               inert={!!wake}
               ref={composerInput}
-              excess={extra}
+              limit={limit}
               aria-label="Message à Fleet"
               aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"

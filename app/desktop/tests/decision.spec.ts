@@ -274,11 +274,11 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await next.click();
   const second = card(page).getByRole('textbox', { name: 'Ta réponse' });
   await second.fill('b'.repeat(4000));
-  await expect(card(page).getByText('299 caractères de trop.')).toBeVisible();
+  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses')).toBeVisible();
   await expect(next).toBeDisabled();
   await card(page).getByRole('button', { name: 'Retour' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('299 caractères de trop.'), 'either can give way').toBeVisible();
+  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses'), 'either can give way').toBeVisible();
   await next.click();
   await second.fill('b'.repeat(4000 - 299));
   await next.click();
@@ -286,7 +286,7 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await next.click();
   await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('19 caractères de trop.')).toBeVisible();
+  await expect(card(page).getByText('19 caractères de trop avec tes autres réponses')).toBeVisible();
   expect(rig.chat.decisions.calls).toEqual([]);
   const review = card(page).getByRole('button', { name: 'Revenir à la relecture' });
   await expect(review).toBeHidden();

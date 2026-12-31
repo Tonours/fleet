@@ -392,22 +392,29 @@ fn local_date(ms: f64) -> String {
 fn codex_day_dirs(
     home: &str,
     since_ms: f64,
+    through_ms: Option<i64>,
     mut list: impl FnMut(&str) -> Vec<String>,
 ) -> Vec<String> {
     let floor = local_date(since_ms - DAY_MS);
+    let ceiling = through_ms.map(|end| local_date(end as f64 + DAY_MS));
+    let later = |date: &str| ceiling.as_deref().is_some_and(|last| date > last);
     let root = join(&[home, "sessions"]);
     let mut dirs = Vec::new();
     let digits = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
     for year in list(&root) {
-        if !digits(&year, 4) || format!("{year}-12-31") < floor {
+        if !digits(&year, 4) || format!("{year}-12-31") < floor || later(&year) {
             continue;
         }
         for month in list(&join(&[&root, &year])) {
-            if !digits(&month, 2) || format!("{year}-{month}-31") < floor {
+            if !digits(&month, 2)
+                || format!("{year}-{month}-31") < floor
+                || later(&format!("{year}-{month}"))
+            {
                 continue;
             }
             for day in list(&join(&[&root, &year, &month])) {
-                if digits(&day, 2) && format!("{year}-{month}-{day}") >= floor {
+                let date = format!("{year}-{month}-{day}");
+                if digits(&day, 2) && date >= floor && !later(&date) {
                     dirs.push(join(&[&root, &year, &month, &day]));
                 }
             }
@@ -476,7 +483,7 @@ fn candidates(kind: TranscriptKind, forms: &[String], since_ms: f64, home: &str)
             since_ms,
         ),
         TranscriptKind::Codex => candidates_in(
-            &codex_day_dirs(home, since_ms, entries),
+            &codex_day_dirs(home, since_ms, None, entries),
             |name| name.starts_with("rollout-") && is_jsonl(name),
             since_ms,
         ),

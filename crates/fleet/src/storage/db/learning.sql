@@ -21,12 +21,17 @@ CREATE TRIGGER factory_session AFTER INSERT ON sessions WHEN NEW.thread IS NOT N
 END;
 
 -- Older sessions have no recorded admission. The current session is
--- known directly. Otherwise use the interval of the surviving thread.
+-- known directly. Clock changes make timestamps ambiguous after an id
+-- was reused, so only use the interval for a single admission.
 UPDATE sessions AS s SET factory_order = (
     SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
         AND t.created_at = o.created_at AND t.project = o.project
         AND t.slug = o.slug AND t.repo = o.repo
-    WHERE o.thread = s.thread AND (s.id = t.session_id OR s.started_at >= o.created_at)
+    WHERE o.thread = s.thread AND (s.id = t.session_id OR (
+        s.started_at >= o.created_at AND NOT EXISTS (
+            SELECT 1 FROM factory_orders other WHERE other.thread = o.thread AND other.id <> o.id
+        )
+    ))
         AND (o.closed_at IS NULL OR s.started_at <= o.closed_at)
     ORDER BY o.rowid DESC LIMIT 1
 ) WHERE thread IN (SELECT thread FROM factory_orders);
@@ -35,7 +40,8 @@ UPDATE sessions AS s SET factory_order = (
 -- Bind each question to the order that was open when it was asked. At
 -- upgrade, a retained answer can belong to a pruned predecessor. The
 -- current session is authoritative even when the clock has moved back.
--- For older sessions use their start, or the question time if sessionless.
+-- For older sessions use their binding. For a sessionless question,
+-- a timestamp alone cannot distinguish two admissions of the same id.
 ALTER TABLE questions ADD COLUMN factory_order TEXT;
 UPDATE questions AS q SET factory_order = (
     SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
@@ -44,7 +50,9 @@ UPDATE questions AS q SET factory_order = (
     WHERE o.closed_at IS NULL AND q.from_thread = t.id
         AND (q.project IS NULL OR q.project = t.project)
         AND CASE
-            WHEN q.session_id IS NULL THEN q.created_at >= t.created_at
+            WHEN q.session_id IS NULL THEN q.created_at >= t.created_at AND NOT EXISTS (
+                SELECT 1 FROM factory_orders other WHERE other.thread = o.thread AND other.id <> o.id
+            )
             WHEN q.session_id = t.session_id THEN 1
             ELSE EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id
                          AND s.factory_order = o.id)

@@ -96,7 +96,7 @@ pub fn read_usage(
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
     let mut scan = Summary::default();
-    let (paths, unlisted) = files(kind, &forms, home, from_ms, codex_since_ms);
+    let (paths, unlisted) = files(kind, &forms, home, from_ms, codex_since_ms, None);
     read.partial = unlisted;
     for path in paths {
         let Ok(info) = fs::metadata(&path) else {
@@ -153,12 +153,16 @@ pub(crate) fn study_files(
     cwd: &str,
     home: &str,
     from: i64,
+    to: i64,
     budget: &mut Budget,
 ) -> Option<Vec<String>> {
+    if to < from {
+        return None;
+    }
     let root = fs::canonicalize(home).ok()?;
     let forms = cwd_forms(cwd);
     let known: HashSet<_> = forms.iter().cloned().collect();
-    let (paths, partial) = files(kind, &forms, home, from as f64, from as f64);
+    let (paths, partial) = files(kind, &forms, home, from as f64, from as f64, Some(to));
     if partial || paths.len() > 4096 {
         return None;
     }
@@ -199,6 +203,7 @@ fn files(
     home: &str,
     from_ms: f64,
     codex_since_ms: f64,
+    through_ms: Option<i64>,
 ) -> (Vec<String>, bool) {
     let mut unlisted = false;
     let mut dirs: Vec<String> = Vec::new();
@@ -228,7 +233,7 @@ fn files(
             }
         }
         TranscriptKind::Codex => {
-            dirs = codex_day_dirs(home, codex_since_ms, |dir| {
+            dirs = codex_day_dirs(home, codex_since_ms, through_ms, |dir| {
                 listing(dir).unwrap_or_else(|| {
                     unlisted = true;
                     Vec::new()
@@ -265,9 +270,24 @@ fn files(
                 unlisted = true;
                 continue;
             };
-            if info.is_file() && mtime_ms(&info) >= from_ms - MTIME_SLACK_MS {
-                found.push(path);
+            let modified = mtime_ms(&info);
+            if !info.is_file() || modified < from_ms - MTIME_SLACK_MS {
+                continue;
             }
+            if let Some(end) = through_ms
+                && modified.floor() > end as f64
+            {
+                // A resumed transcript can span the boundary. Keep it only
+                // when the filesystem confirms it already existed then.
+                let born = info
+                    .created()
+                    .ok()
+                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+                if born.is_none_or(|at| at.as_millis() as i128 > i128::from(end)) {
+                    continue;
+                }
+            }
+            found.push(path);
         }
     }
     found.sort();
@@ -1032,6 +1052,98 @@ mod tests {
     use super::*;
 
     #[test]
+    fn study_discovery_spends_nothing_on_later_files() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/--work--");
+        fs::create_dir_all(&dir).unwrap();
+        let end = parse_ms("2020-06-05T00:00:00.000Z").unwrap();
+        let line = b"{\"type\":\"session\",\"cwd\":\"/work\"}\n";
+        for (name, at, body) in [
+            ("before", end, line.as_slice()),
+            ("after", end + 1, b"broken\n"),
+        ] {
+            let file = dir.join(format!("{name}.jsonl"));
+            fs::write(&file, body).unwrap();
+            File::open(file)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at as u64))
+                .unwrap();
+        }
+        let mut budget = Budget {
+            file_bytes: line.len() as u64,
+            left: line.len() as u64 * 2,
+        };
+        let files = study_files(
+            TranscriptKind::Pi,
+            "/work",
+            home.path().to_str().unwrap(),
+            end,
+            end,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(
+            files,
+            [dir.join("before.jsonl")
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap()]
+        );
+        assert_eq!(budget.left, 0);
+    }
+
+    #[test]
+    fn study_discovery_keeps_a_transcript_resumed_after_the_window() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/--work--");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("resumed.jsonl");
+        fs::write(&path, b"{\"type\":\"session\",\"cwd\":\"/work\"}\n").unwrap();
+        let file = File::open(&path).unwrap();
+        let Ok(born) = file.metadata().unwrap().created() else {
+            // Some filesystems provide no evidence that the file existed at the cutoff.
+            return;
+        };
+        let end = born
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        file.set_modified(born + std::time::Duration::from_secs(60))
+            .unwrap();
+        let found = study_files(
+            TranscriptKind::Pi,
+            "/work",
+            home.path().to_str().unwrap(),
+            end,
+            end,
+            &mut Budget::default(),
+        )
+        .unwrap();
+        assert_eq!(found, [path.canonicalize().unwrap().to_str().unwrap()]);
+    }
+
+    #[test]
+    fn a_later_codex_directory_cannot_make_an_earlier_study_incomplete() {
+        let home = tempfile::tempdir().unwrap();
+        let sessions = home.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        fs::write(sessions.join("2026"), "").unwrap();
+        let end = parse_ms("2025-01-01T00:00:00.000Z").unwrap();
+        assert_eq!(
+            study_files(
+                TranscriptKind::Codex,
+                "/work",
+                home.path().to_str().unwrap(),
+                end,
+                end,
+                &mut Budget::default()
+            ),
+            Some(vec![])
+        );
+    }
+
+    #[test]
     fn study_discovery_distinguishes_missing_and_unreadable_codex_folders() {
         let home = tempfile::tempdir().unwrap();
         let read = || {
@@ -1040,6 +1152,7 @@ mod tests {
                 "/work",
                 home.path().to_str().unwrap(),
                 0,
+                parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
                 &mut Budget::default(),
             )
         };
@@ -1079,6 +1192,7 @@ mod tests {
                     "/work",
                     home.path().to_str().unwrap(),
                     0,
+                    parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
                     &mut Budget::default(),
                 )
             };

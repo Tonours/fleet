@@ -2091,7 +2091,37 @@ fn escalate_in(
     Ok(escalated)
 }
 
+/// A repeated question keeps its id, but its asking session can change.
+fn question_order(conn: &Connection, question: &NewQuestion) -> Res<Option<String>> {
+    let QuestionFrom::Thread(thread) = &question.from else {
+        return Ok(None);
+    };
+    query_one(
+        conn,
+        "SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
+             AND t.created_at = o.created_at AND t.project = o.project
+             AND t.slug = o.slug AND t.repo = o.repo
+         WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL
+             AND t.id = ?1 AND (?2 IS NULL OR t.project = ?2)
+             AND (?3 IS NULL OR EXISTS (
+                 SELECT 1 FROM sessions s WHERE s.id = ?3
+                     AND s.thread = t.id AND s.factory_order = o.id
+             ))
+         ORDER BY o.rowid DESC LIMIT 1",
+        params![thread, question.project, question.session_id],
+        |r| r.get(0),
+    )
+}
+
 fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(QuestionRecord, bool)> {
+    insert_question(conn, question, question_order(conn, question)?.as_deref())
+}
+
+fn insert_question(
+    conn: &Connection,
+    question: &NewQuestion,
+    order: Option<&str>,
+) -> Res<(QuestionRecord, bool)> {
     let (from_agent, from_thread) = match &question.from {
         QuestionFrom::Agent(agent) => (Some(agent.as_str()), None),
         QuestionFrom::Thread(thread) => (None, Some(thread.as_str())),
@@ -2100,17 +2130,7 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
         conn,
         "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest,
              session_id, text, options, status, created_at, factory_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?,
-             (SELECT o.id FROM factory_orders o JOIN threads t ON t.id = o.thread
-                  AND t.created_at = o.created_at AND t.project = o.project
-                  AND t.slug = o.slug AND t.repo = o.repo
-              WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL
-                  AND t.id = ?3 AND (?4 IS NULL OR t.project = ?4)
-                  AND (?7 IS NULL OR EXISTS (
-                      SELECT 1 FROM sessions s WHERE s.id = ?7
-                          AND s.thread = t.id AND s.factory_order = o.id
-                  ))
-              ORDER BY o.rowid DESC LIMIT 1))",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
         params![
             question.id,
             from_agent,
@@ -2122,6 +2142,7 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
             question.text,
             json_text(&question.options)?,
             question.created_at,
+            order,
         ],
     )?;
     let row = match &question.from {

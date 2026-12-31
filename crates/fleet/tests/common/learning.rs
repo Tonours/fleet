@@ -1408,7 +1408,7 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
         });
         answered(&line, "stale", 0, [None, Some("old answer")], "owner");
         asks(&line, "sessionless", |q| {
-            q.created_at = "2001-01-01T00:00:00.000Z".into()
+            q.created_at = "2099-01-01T00:00:00.000Z".into()
         });
         answered(&line, "sessionless", 1, [None, Some("old answer")], "owner");
         line.env
@@ -1416,7 +1416,7 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
         db(&line.env)
             .execute_batch(
                 "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at;
-             UPDATE sessions SET started_at='2001-01-01T00:00:00.000Z' WHERE id='s1';",
+             UPDATE sessions SET started_at='2099-01-01T00:00:00.000Z' WHERE id='s1';",
             )
             .unwrap();
         let pruned = storage
@@ -1437,7 +1437,14 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             &prior.project,
         );
         // Both orders are open before the migration and only one thread is live.
-        asks(&line, "before", |q| q.created_at = order.created_at.clone());
+        line.env.session("s2", &order.thread, "worker");
+        db(&line.env)
+            .execute(
+                "UPDATE threads SET session_id='s2' WHERE id=?",
+                [&order.thread],
+            )
+            .unwrap();
+        asks(&line, "before", |q| q.session_id = Some("s2".into()));
         answered(&line, "before", 1, [None, Some("before")], "owner");
         upgrade_learning(&line.env);
         let stale: i64 = db(&line.env)
@@ -1451,7 +1458,6 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
         asks(&line, "after", |_| {});
         answered(&line, "after", 2, [None, Some("after")], "owner");
         // Even a question recorded *now* can come from the retained old session.
-        line.env.session("s2", &order.thread, "worker");
         for (id, session) in [("delayed", "s1"), ("current", "s2")] {
             asks(&line, id, |q| q.session_id = Some(session.into()));
             answered(&line, id, 3, [None, Some("reply")], "owner");
@@ -1473,6 +1479,79 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
             let facts = storage.order_facts(id).unwrap();
             assert_eq!(facts.last().unwrap().body["ownerQuestions"], expected);
         }
+    });
+}
+
+#[test]
+fn asking_again_binds_the_answer_to_the_order_of_the_asking_session() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let prior = storage.order(&line.id).unwrap().unwrap();
+        asks(&line, "reopen", |q| q.session_id = Some("s1".into()));
+        assert!(storage.withdraw_question("reopen").unwrap());
+        line.env
+            .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+        db(&line.env)
+            .execute(
+                "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at",
+                [],
+            )
+            .unwrap();
+        let gone = storage
+            .prune_threads(
+                &[line.thread()],
+                &[prior.thread.clone()].into(),
+                i64::MAX,
+                false,
+            )
+            .unwrap();
+        assert_eq!(gone.removed, std::slice::from_ref(&prior.thread));
+        let order = admit_sample(
+            &line.env,
+            &prior.slug,
+            &prior.thread,
+            &prior.repo,
+            &prior.project,
+        );
+        line.env.session("s2", &order.thread, "worker");
+
+        for id in ["reopen", "move"] {
+            if id == "move" {
+                // This question is still open when the new session takes it over.
+                asks(&line, id, |q| q.session_id = Some("s1".into()));
+            }
+            let again = NewQuestion {
+                id: format!("second-{id}"),
+                from: QuestionFrom::Thread(order.thread.clone()),
+                project: Some(order.project.clone()),
+                chain: order.thread.clone(),
+                digest: id.into(),
+                session_id: Some("s2".into()),
+                text: format!("What about {id}?"),
+                options: Vec::new(),
+                created_at: order.created_at.clone(),
+            };
+            let (row, _) = storage.ask_question(&again, false, false).unwrap();
+            assert_eq!(row.id, id);
+            assert_eq!(row.opened, if id == "reopen" { 1 } else { 0 });
+            answered(&line, id, 0, [None, Some("from the new order")], "owner");
+            let bound: Option<String> = db(&line.env)
+                .query_row(
+                    "SELECT factory_order FROM questions WHERE id=?",
+                    [id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(bound.as_deref(), Some(order.id.as_str()), "{id}");
+        }
+        assert!(
+            storage
+                .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                .unwrap()
+        );
+        let facts = storage.order_facts(&order.id).unwrap();
+        assert_eq!(facts.last().unwrap().body["ownerQuestions"], 2);
     });
 }
 
@@ -2459,6 +2538,14 @@ fn an_overlap_at_a_handover_omits_both_ambiguous_windows() {
     });
 }
 
+fn written_at(path: &Path, at: i64) {
+    let modified = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at.try_into().unwrap());
+    std::fs::File::open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+}
+
 #[test]
 fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent_session() {
     run(async {
@@ -2492,13 +2579,21 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
         ] {
             let path = folder.join(format!("rollout-{name}.jsonl"));
             std::fs::write(
-                path,
+                &path,
                 format!(
                     "{}\n",
                     json!({"type":"session_meta","payload":{"cwd":cwd,"source":source}})
                 ),
             )
             .unwrap();
+            written_at(&path, fleet::time::parse_ms(to).unwrap());
+        }
+        // More sessions than the per-window limit, all in this same directory,
+        // but none can supply evidence for the order that just ended.
+        for n in 0..65 {
+            let path = folder.join(format!("rollout-after-{n}.jsonl"));
+            std::fs::copy(folder.join("rollout-one.jsonl"), &path).unwrap();
+            written_at(&path, fleet::time::parse_ms(to).unwrap() + 2_000 + n);
         }
         made.call(json!({"act":"run"})).await.unwrap();
         made.settled().await;
@@ -2654,6 +2749,10 @@ fn factory_experiment_shares_the_study_reader_with_etabli() {
             format!("{}\n{event}\n", json!({"type":"session","cwd":"/work"})),
         )
         .unwrap();
+        written_at(
+            &dir.join("log.jsonl"),
+            fleet::time::parse_ms("2026-12-01T00:00:00.000Z").unwrap(),
+        );
 
         // Run Etabli, with two local reviewer executables and an isolated home.
         let bin = made.scripts.join("bin");
@@ -3109,6 +3208,7 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
         made.keep_threads();
         let folder = Path::new(&made.env.dir).join("codex/sessions/2026/11/30");
         std::fs::create_dir_all(&folder).unwrap();
+        let start = fleet::time::parse_ms("2026-11-30T00:00:00.000Z").unwrap();
         for n in 0..15 {
             let path = folder.join(format!("rollout-{n}.jsonl"));
             let cwd = if n == 0 { "/work" } else { "/other" };
@@ -3117,14 +3217,19 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
             if n > 0 {
                 std::fs::OpenOptions::new()
                     .write(true)
-                    .open(path)
+                    .open(&path)
                     .unwrap()
                     .set_len(1024 * 1024)
                     .unwrap();
             }
+            written_at(&path, start + 1_000);
         }
-        let start = fleet::time::parse_ms("2026-11-30T00:00:00.000Z").unwrap();
         for n in 0..11 {
+            if n > 0 {
+                let path = folder.join(format!("rollout-pane-{n}.jsonl"));
+                std::fs::copy(folder.join("rollout-0.jsonl"), &path).unwrap();
+                written_at(&path, start + 3000 * n + 1_000);
+            }
             let from = fleet::time::iso_string(start + 3000 * n);
             let end = (n < 10).then(|| fleet::time::iso_string(start + 3000 * n + 2000));
             conn.execute(
@@ -3148,12 +3253,13 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
         );
         for win in windows {
             assert_eq!(win["files"].as_array().map(Vec::len), Some(1), "{win}");
-            assert!(
-                win["files"][0]
-                    .as_str()
-                    .unwrap()
-                    .ends_with("/rollout-0.jsonl")
-            );
+            let n = (fleet::time::parse_ms(win["from"].as_str().unwrap()).unwrap() - start) / 3000;
+            let name = if n == 0 {
+                "/rollout-0.jsonl".into()
+            } else {
+                format!("/rollout-pane-{n}.jsonl")
+            };
+            assert!(win["files"][0].as_str().unwrap().ends_with(&name), "{win}");
         }
     });
 }

@@ -249,6 +249,18 @@ impl Storage {
         })
     }
 
+    /// A dispatch of this machine, over or not.
+    pub fn dispatch(&self, id: &str) -> Result<Option<DispatchRecord>, StorageError> {
+        self.with("read dispatch", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM dispatches WHERE id = ?",
+                [id],
+                dispatch_row,
+            )
+        })
+    }
+
     /// The dispatches that hold a slug, oldest first.
     pub fn open_dispatches(&self) -> Result<Vec<DispatchRecord>, StorageError> {
         self.with("read open dispatches", |conn| {
@@ -257,6 +269,19 @@ impl Storage {
                 "SELECT * FROM dispatches WHERE state IN ('sent','started') ORDER BY created_at, rowid",
                 [],
                 dispatch_row,
+            )
+        })
+    }
+
+    /// The SSH alias and the Fleet of each machine that has had a thread of
+    /// this one.
+    pub fn dispatch_places(&self) -> Result<Vec<(String, String)>, StorageError> {
+        self.with("read dispatch places", |conn| {
+            query_all(
+                conn,
+                "SELECT DISTINCT ssh, fleet FROM dispatches WHERE read_at IS NOT NULL",
+                [],
+                |row| Ok((row.get("ssh")?, row.get("fleet")?)),
             )
         })
     }
@@ -323,19 +348,38 @@ impl Storage {
 
     /// Whether another machine placed `thread` here.
     pub fn was_placed(&self, thread: &str) -> Result<bool, StorageError> {
+        Ok(self.placed_by(thread)?.is_some())
+    }
+
+    /// The dispatch of another machine that started `thread` here.
+    pub fn placed_by(&self, thread: &str) -> Result<Option<String>, StorageError> {
         self.with("read thread receipt", |conn| {
-            let placed: Option<i64> = query_value(
+            query_value(
                 conn,
-                "SELECT 1 FROM dispatch_receipts WHERE thread = ? LIMIT 1",
+                "SELECT dispatch FROM dispatch_receipts WHERE thread = ? LIMIT 1",
                 [thread],
-            )?;
-            Ok(placed.is_some())
+            )
         })
     }
 
     /// The thread that a dispatch started here.
     pub fn dispatch_receipt(&self, dispatch: &str) -> Result<Option<Receipt>, StorageError> {
         self.with("read dispatch receipt", |conn| receipt_on(conn, dispatch))
+    }
+
+    /// The unknown effects, then the proposals, that threads placed here leave
+    /// to the owner, each with its dispatch. A thread that has ended counts.
+    pub fn placed_proposals(&self) -> Result<Vec<(String, ProposalRecord)>, StorageError> {
+        self.with("read proposals of placed threads", |conn| {
+            query_all(
+                conn,
+                "SELECT p.*, r.dispatch FROM proposals p JOIN dispatch_receipts r ON r.thread = p.agent
+                 WHERE p.status IN ('pending', 'unknown') AND p.decider_at IS NOT NULL
+                 GROUP BY p.id ORDER BY p.status = 'pending', p.expires_at, p.created_at, p.rowid",
+                [],
+                |row| Ok((row.get("dispatch")?, proposal_row(row)?)),
+            )
+        })
     }
 
     /// The thread that each dispatch in `ids` started here. One without a

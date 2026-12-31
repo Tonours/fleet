@@ -1332,6 +1332,81 @@ fn answers_a_question_with_its_seen_token_after_one_confirm() {
 }
 
 #[test]
+fn decides_what_a_thread_on_another_machine_asks_as_one_of_here() {
+    run(async {
+        let asked = question_item(json!([{ "key": "1a", "label": "main" }]))["question"].clone();
+        let mut there = thread("t1", "away", json!({ "questions": [asked.clone()] }));
+        there["open"] = json!(true);
+        let waiting = pending_proposal()["needsYou"]["proposals"]["items"].clone();
+        let elsewhere = |asked: bool| {
+            let mut there = there.clone();
+            if !asked {
+                there["questions"] = json!([]);
+            }
+            let view = json!({ "is": "shown", "at": iso(now()), "stale": false, "thread": there });
+            with(
+                &empty(),
+                json!({
+                    "elsewhere": [{
+                        "thread": "t1", "project": "p1", "slug": "away", "machine": "mini",
+                        "state": "working", "error": null, "readAt": iso(now()), "stale": false,
+                        "view": view,
+                    }],
+                    "proposalsElsewhere": { "items": waiting, "count": 1, "stale": 0, "unread": false },
+                }),
+            )
+        };
+        for (asks, item, opened, keys, confirms, call) in [
+            (
+                true,
+                json!({ "kind": "question", "question": asked }),
+                "question Q1 · from",
+                &["1a", "\r"][..],
+                "y confirms",
+                (
+                    "answer-question",
+                    json!({ "id": "Q1", "key": "1a", "seen": "S1" }),
+                ),
+            ),
+            (
+                false,
+                proposal_item("pending", "short"),
+                "a approve",
+                &["a"],
+                "y confirms",
+                ("approve", json!({ "id": "P1", "via": "board" })),
+            ),
+        ] {
+            let (calls, sent) = recorded(item);
+            let snapshot = elsewhere(asks);
+            let s = session_with(
+                Rc::new(Cell::new(now())),
+                80,
+                24,
+                fetch_with(move || Ok(snapshot.clone())),
+                60_000,
+                Some(calls),
+            );
+            wait_for(|| header_of(&s.out).contains(" · live"), 2000).await;
+            assert!(!s.out.screen().iter().any(|row| row.contains("mini")));
+            s.keys.emit("\r");
+            wait_for(|| shown(&s.out, "enter decide"), 2000).await;
+            s.keys.emit("\r");
+            wait_for(|| shown(&s.out, opened), 2000).await;
+            for key in keys {
+                s.keys.emit(key);
+            }
+            wait_for(|| shown(&s.out, confirms), 2000).await;
+            s.keys.emit("y");
+            wait_for(|| !written(&sent).is_empty(), 2000).await;
+            assert_eq!(written(&sent), vec![(call.0.to_string(), call.1)]);
+            s.keys.emit("\x03");
+            assert_restored(&s, 0).await;
+        }
+    });
+}
+
+#[test]
 fn sends_a_long_text_answer_whole_with_no_shows() {
     run(async {
         let (s, sent) = decide_session(Rc::new(Cell::new(now())), question_item(json!([])));

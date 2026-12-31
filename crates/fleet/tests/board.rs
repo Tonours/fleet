@@ -334,7 +334,7 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
     let there = "p1/lost on another machine, working";
     assert_eq!(printed(at(0)), [there], "started again since");
     let stale = format!("{there}, not read since");
-    assert_eq!(printed(at(2 * MINUTE)), [stale]);
+    assert_eq!(printed(at(2 * MINUTE)), [stale.as_str()]);
     let json = board_json(&snap(&at(0)), None).unwrap();
     assert_eq!(json.get("lostStarts"), None);
     assert_eq!(json["elsewhere"][0]["machine"], "mini");
@@ -343,6 +343,150 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
         |wanted: &str| fleet::board::render::topo_text(at(0), Some(wanted), 120, None).unwrap();
     assert_eq!(topo("Lost"), Some(vec![there.to_string()]));
     assert_eq!(topo("nothing"), None);
+
+    let shown = |view: Value| {
+        let mut board = at(0);
+        board["elsewhere"][0]["view"] = view;
+        board
+    };
+    let question = json!({
+        "id": "q9", "from": { "thread": "t9" }, "text": "Which one?",
+        "options": [], "status": "open", "createdAt": iso(now()), "escalatedAt": iso(now()),
+        "answer": null, "asker": "lost", "seen": "s9",
+    });
+    let thread = |more: Value| {
+        let mut thread = json!({
+            "id": "t9", "state": "working", "open": true, "error": null, "resolution": null,
+            "kept": null, "pr": null, "note": null, "noteAt": null, "wake": null, "checks": null,
+            "review": null, "questions": [],
+        });
+        let more = more.as_object().unwrap().clone();
+        thread.as_object_mut().unwrap().extend(more);
+        json!({ "is": "shown", "at": iso(now()), "stale": false, "thread": thread })
+    };
+    let lines = |board: Value| {
+        let lines = fleet::board::render::topo_text(board, None, 120, None).unwrap();
+        lines.unwrap().join("\n")
+    };
+    let needs = |board: Value| {
+        let lines = fleet::board::render::needs_text(board).unwrap();
+        let asked = lines.iter().filter(|line| line.contains("q9"));
+        asked.count()
+    };
+    let pr = json!({ "number": 7, "url": "https://github.com/a/b/pull/7", "state": "OPEN", "waiting": "checks failed" });
+    for (more, fact) in [
+        (json!({}), "Working"),
+        (json!({ "open": false }), "No agent running"),
+        (json!({ "pr": pr }), "Checks failed"),
+        (
+            json!({ "state": "resolved", "kept": "not pushed" }),
+            "Saved work: not pushed",
+        ),
+    ] {
+        let board = shown(thread(more));
+        assert_eq!(needs(board.clone()), 0);
+        let said = lines(board);
+        assert!(said.contains(fact), "{fact}: {said}");
+        assert!(
+            !said.contains("another machine") && !said.contains("mini"),
+            "{said}"
+        );
+    }
+    let since = iso(now() - 2 * MINUTE);
+    let blocked = shown(thread(json!({ "state": "starting", "blocked": since })));
+    let json = board_json(&snap(&blocked), None).unwrap();
+    assert_eq!(json["need"], 1);
+    let said = lines(blocked);
+    assert!(
+        said.contains("Pane blocked") && !said.contains("Starting"),
+        "{said}"
+    );
+    let asking = shown(thread(json!({ "questions": [question] })));
+    assert_eq!(needs(asking.clone()), 1);
+    assert_eq!(board_json(&snap(&asking), None).unwrap()["need"], 1);
+    let said = lines(asking);
+    assert_eq!(said.matches("Answer question").count(), 1, "{said}");
+    assert!(!said.contains("Working"), "{said}");
+    let mut old = shown(thread(json!({})));
+    old["elsewhere"][0]["view"]["stale"] = json!(true);
+    assert!(lines(old.clone()).contains(&stale));
+    let json = board_json(&snap(&old), None).unwrap();
+    assert_eq!(json["elsewhere"][0]["stale"], true);
+    let one = |wanted: &str| {
+        let board = shown(thread(json!({})));
+        fleet::board::render::topo_text(board, Some(wanted), 120, None).unwrap()
+    };
+    assert!(one("p1/Lost").is_some() && one("p1/other").is_none());
+    assert!(lines(old).contains("Working"));
+    for unread in [
+        thread(json!({ "id": 5 })),
+        thread(json!({ "questions": [{}] })),
+    ] {
+        let said = lines(shown(unread));
+        assert!(said.contains(there) && !said.contains("Working"), "{said}");
+    }
+    let mut taken = shown(thread(json!({})));
+    let twin = taken["elsewhere"][0].clone();
+    taken["elsewhere"].as_array_mut().unwrap().push(twin);
+    assert_eq!(printed(taken), [there], "one id for two threads");
+    let mut ended = shown(thread(json!({})));
+    let mut other = ended["elsewhere"][0]["view"]["thread"].clone();
+    for (key, value) in [("project", "p1"), ("slug", "ended"), ("kind", "thread")] {
+        other[key] = json!(value);
+    }
+    other["state"] = json!("resolved");
+    ended["recent"] = json!({ "items": [other], "more": 0 });
+    assert_eq!(
+        printed(ended),
+        [there],
+        "the id of a thread that ended here"
+    );
+    let cut = shown(json!({ "is": "cut", "stale": false, "thread": null }));
+    assert_eq!(printed(cut), [format!("{there}, too large to show")]);
+    let mut waiting = at(0);
+    let proposal = |id: &str, status: &str| {
+        json!({
+            "id": id, "agent": "t9", "project": "p1", "tool": "gh.comment", "args": "{}",
+            "summary": format!("Say {id}"), "expiresAt": iso(now() + 1000), "status": status,
+            "dispatch": "d3",
+        })
+    };
+    let items = [
+        proposal("p-lost", "unknown"),
+        proposal("p-new", "pending"),
+        proposal("p-new", "pending"),
+        json!({ "id": 5 }),
+    ];
+    waiting["proposalsElsewhere"] =
+        json!({ "items": items, "count": 5, "stale": 0, "unread": false });
+    let needs = snap(&waiting).needs_you;
+    for (list, id, more) in [(needs.unknown, "p-lost", 0), (needs.proposals, "p-new", 3)] {
+        assert_eq!((list.items.len(), list.more), (1, more), "{id}");
+        assert_eq!(list.items[0].id, id);
+    }
+    let said = lines(waiting.clone());
+    assert!(
+        said.contains("Approve proposal")
+            && said.contains("5 need you")
+            && !said.contains("on another machine, not"),
+        "{said}"
+    );
+    waiting["proposalsElsewhere"]["stale"] = json!(2);
+    let told = board_json(&snap(&waiting), None).unwrap();
+    assert_eq!(
+        told["proposalsElsewhere"],
+        json!({ "count": 5, "stale": 2, "unread": false })
+    );
+    let said = lines(waiting);
+    assert!(
+        said.contains("\n2 proposals on another machine, not read since"),
+        "{said}"
+    );
+    let unread = "another machine cannot be read";
+    assert!(!said.contains(unread), "{said}");
+    let mut blind = at(0);
+    blind["proposalsElsewhere"] = json!({ "items": [], "count": 0, "stale": 0, "unread": true });
+    assert!(lines(blind).contains(unread));
 
     storage
         .dispatch_started("d3", "t9", ThreadState::Failed, Some("no login"))

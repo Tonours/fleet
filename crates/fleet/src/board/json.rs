@@ -523,10 +523,14 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
                 "state": thread.state,
                 "error": thread.error.as_deref().map(clean),
                 "readAt": thread.read_at,
-                "stale": thread.stale,
+                "stale": thread.old(),
             })
         });
         board["elsewhere"] = threads.collect();
+    }
+    if let Some(waiting) = &snapshot.proposals_elsewhere {
+        board["proposalsElsewhere"] =
+            json!({ "count": waiting.count, "stale": waiting.stale, "unread": waiting.unread });
     }
     if !snapshot.lost_starts.is_empty() {
         let starts = snapshot.lost_starts.iter().map(|start| {

@@ -1079,9 +1079,13 @@
     > i:nth-child(3n + 2) { width: 80% }
     > i:nth-child(3n) { width: 35%; margin-bottom: 0.75rem }
   }
-  /* A machine has the page of the day: how it is, then its works and its readings, under a line. */
+  /* A machine has the page of the day: how it is, then its works, its lists and its readings, each under a line. */
   [data-part=machine] {
-    [data-part=works] { margin-top: 1rem; border-top: 1px solid var(--border) }
+    [data-part=works] {
+      margin-top: 1rem;
+      border-top: 1px solid var(--border);
+      > [data-part=lists] > section:first-child, > [data-part=lists] + section { border-top: 1px solid var(--border) }
+    }
     [data-part=ghost] { margin-top: 0.625rem }
     /* How long one waits ends its line, and must not read as the start of the next column. */
     [data-group=going] ul { column-gap: 2.5rem }

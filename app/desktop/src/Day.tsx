@@ -145,7 +145,7 @@ export function useStill(held: boolean, page: RefObject<HTMLElement | null>, ove
     const [scroller, top, rows] = [page.current, over.current, list.current];
     /** The rows that the hand unfolds are there later. */
     const texts = () => [...scroller.querySelectorAll<HTMLElement>('[data-work], .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
-    const place = () => scroller.getBoundingClientRect().top + rows.offsetTop;
+    const place = () => Math.round(rows.getBoundingClientRect().top + scroller.scrollTop);
     /** What is written over them holds the page instead (`steady.ts`). */
     const writes = () => {
       const field = document.activeElement;

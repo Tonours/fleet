@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import type { FullOrder, OrderPhase } from '../src/factory';
+import { repositories } from './access';
 import { cause, day, name, night, now, portal, put, search, type Subject } from './beside';
+import { sessions } from './blockages';
 import { order } from './factory';
 import { enlarge, finger, goBack, pocket, small, unfit } from './phone';
 import {
@@ -16,7 +18,7 @@ const pane = (page: Page) => page.locator('[data-part=machine]');
 const title = (page: Page) => pane(page).getByRole('heading', { level: 1 });
 const health = (page: Page) => pane(page).locator('[data-part=health]');
 const retry = (page: Page) => health(page).getByRole('button', { name: 'Réessayer' });
-const part = (page: Page, name: 'Travaux' | 'Lectures') => pane(page).getByRole('region', { name, exact: true });
+const part = (page: Page, name: 'Travaux' | 'Terminaux' | 'Accès' | 'Lectures') => pane(page).getByRole('region', { name, exact: true });
 const rows = (page: Page) => part(page, 'Travaux').locator('[data-work]');
 const work = (page: Page, words: string) => rows(page).locator('[data-item]').filter({ hasText: words });
 /** The names of the works, in their order. One that has left is between brackets. */
@@ -77,7 +79,7 @@ test('The menu leads to the page of a machine: how it is, what it works on, and 
   await lines.filter({ hasText: 'Ce poste' }).click();
   await expect(title(page)).toHaveText('Ce poste');
   await expect(title(page)).toBeFocused();
-  await expect(health(page)).toContainText('Elle répond.');
+  await expect(health(page)).toContainText('Fleet répond.');
   await expect.poll(() => names(page)).toEqual(all);
   await expect(work(page, 'Reparer la ci')).toHaveText(/portaildepuis 45 minOn corrige la cause de la panne, ou on retire le test \?$/);
   await expect(part(page, 'Lectures').getByRole('listitem')).toHaveText(['Travaux et agents08:45', 'GitHub08:44', 'Linear08:43']);
@@ -181,7 +183,7 @@ test('A machine that gives no sign any more keeps what it said last, with its ho
   await expect(health(page)).toContainText('Ses agents continuent peut-être. Ce que tu lis ici date de sa dernière réponse.');
   await expect(health(page)).toContainText('Vérifie que le daemon Fleet est lancé sur ce poste ou choisis le Mac dans le menu.');
   await expect(health(page)).toContainText('Sinon, nouvel essai automatique.');
-  await expect(health(page)).not.toContainText(/Elle répond|Lire à nouveau|brouillon/);
+  await expect(health(page)).not.toContainText(/Fleet répond|Lire à nouveau|brouillon/);
   await expect(page.locator('[data-part=stopped]:visible'), 'it is said once').toHaveCount(0);
   await expect(source(page)).toHaveText('Ce poste ne répond plus');
   await expect(source(page)).toHaveAccessibleName('Machine : Ce poste ne répond plus, hors connexion depuis 08:45');
@@ -202,7 +204,7 @@ test('A machine that gives no sign any more keeps what it said last, with its ho
   await page.keyboard.press('Enter');
   await expect(health(page).getByRole('button', { name: 'Nouvel essai…' })).toBeVisible();
   reading.pass();
-  await expect(health(page)).toContainText('Elle répond.');
+  await expect(health(page)).toContainText('Fleet répond.');
   await expect(health(page).locator('[data-part=strip]')).toHaveCount(0);
   await expect.poll(() => marks(page)).toEqual(['attention', 'attention', 'attention', 'running', 'turning']);
   await expect(title(page)).toBeFocused();
@@ -217,7 +219,7 @@ for (const [failure, button, says, more] of [
   test(`A reading that fails on « ${failure} » says what is wrong, and what its owner can do of it`, { tag: '@flow' }, async ({ page }) => {
     const { options } = await start(page);
     await machine(page);
-    await expect(health(page)).toContainText('Elle répond.');
+    await expect(health(page)).toContainText('Fleet répond.');
     options.failure = failure;
     await poll(page);
     await expect(health(page).getByRole('status')).toHaveText(says);
@@ -235,7 +237,7 @@ test('What the owner was writing is told kept while their machine gives no sign'
   await expect(health(page)).toContainText('Ton brouillon est gardé.');
   state.offline = false;
   await retry(page).click();
-  await expect(health(page)).toContainText('Elle répond.');
+  await expect(health(page)).toContainText('Fleet répond.');
   await expect(field(page)).toHaveValue('Relance les tests');
 });
 
@@ -256,7 +258,7 @@ test('The other machine opens on its own page once it answers, even after a fail
   await page.locator('main').getByRole('button', { name: 'Réessayer' }).click();
   await expect(title(page)).toHaveText('macbook-work');
   await expect(title(page)).toBeFocused();
-  await expect(health(page)).toContainText('Elle répond.');
+  await expect(health(page)).toContainText('Fleet répond.');
 
   const reading = holdRequest('snapshot');
   await choose(page, 'Ce poste');
@@ -333,7 +335,7 @@ test('A page says which reading is late, which one never came, and what the last
 
   change = (board) => void (board.paused = true);
   await poll(page);
-  await expect(health(page)).toContainText('Elle répond. Pendant la pause, vérifie l’heure de chaque lecture.');
+  await expect(health(page)).toContainText('Fleet répond. Pendant la pause, vérifie l’heure de chaque lecture.');
   await expect(pane(page).locator('[data-part=strip]')).toHaveText(/^Fleet est en pause, rien ne part\.Pour reprendre, lance fleet resume sur ce poste\./);
   await expect(part(page, 'Lectures')).toContainText('État relevé pendant la pause.');
   await expect((await menu(page)).getByRole('menuitem', { name: 'Ce poste' })).toHaveText('Ce posteen pause');
@@ -483,6 +485,138 @@ test('Under a hand a work that asks something is still there, and a second one o
   chat.factory.orders = [session(), { ...theme(), ...closed }, one('suite', 'building', 'Suite de la session', { pr })];
   await expect.poll(() => names(page)).toEqual([...all, 'Suite de la session']);
   await expect(work(page, 'Thème sombre du site').locator('[data-part=says]')).toHaveText('La PR #12 est fermée.');
+});
+
+/** This many agents blocked in a terminal, and repositories that Claude Code does not trust. */
+const lists = (blocked: number, refused: number): Setup['prepare'] => ({ access, blockages }) => {
+  Object.assign(blockages, { enabled: true, sessions: sessions('iris', now - 60 * minute, ...Array<'blocked'>(blocked).fill('blocked')) });
+  Object.assign(access, { enabled: true, items: repositories('api', ...Array<boolean>(refused).fill(false)) });
+};
+
+/** Two agents wait in their terminal: one of the works, and one that no work has. A repository waits to be trusted. */
+const stuck = (board: Reading) => {
+  read(board);
+  board.needsYou.blocked = { items: [{ name: 'navigation-au-clavier', session: 'session-t5' }, { name: 'iris' }], more: 0 };
+  board.needsYou.trust = { items: [{ project: 'api' }], more: 0 };
+};
+const said = (page: Page, words: string) => work(page, words).locator('[data-part=says]');
+/** How far the name of a private list stands under the top of the page. */
+const under = async (page: Page, name: 'Terminaux' | 'Accès') =>
+  Math.round((await part(page, name).getByRole('heading').boundingBox())!.y - (await pane(page).boundingBox())!.y);
+
+test('A work that waits in its terminal leads to the terminals of the page, and what no work has is only there', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, { prepare: lists(9, 30), adjust: stuck });
+  await expect(today(page).locator('[data-work]').filter({ hasText: /Iris|api/ })).toHaveCount(2);
+  await machine(page);
+  await expect.poll(() => names(page)).toEqual(all);
+  await expect(said(page, 'Navigation au clavier')).toHaveText('Cet agent est bloqué.');
+  const terminals = part(page, 'Terminaux');
+  await expect(terminals.getByRole('listitem')).toHaveCount(9);
+  expect(chat.blockages.calls).toHaveLength(1);
+  await work(page, 'Navigation au clavier').click();
+  await expect(terminals.getByRole('heading')).toBeFocused();
+  await expect(title(page)).toHaveText('Ce poste');
+  await expect.poll(() => chat.blockages.calls.length, 'it is read again').toBe(2);
+  await expect(terminals.getByRole('listitem')).toHaveCount(9);
+  await expect.poll(() => under(page, 'Terminaux'), 'it stands at the top').toBeLessThan(24);
+});
+
+test('Without the list of the terminals, a work that waits in its own opens its request', { tag: '@flow' }, async ({ page }) => {
+  await start(page, { adjust: stuck });
+  await machine(page);
+  await expect(said(page, 'Navigation au clavier')).toHaveText('Cet agent est bloqué.');
+  await expect(part(page, 'Terminaux')).toHaveCount(0);
+  await work(page, 'Navigation au clavier').click();
+  await expect(pane(page)).toBeHidden();
+  await expect(page.getByText('Pour savoir pourquoi, ouvre sa session.')).toBeVisible();
+});
+
+test('Under a hand on a private list the works go on over it, and none of its lines moves', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, { prepare: lists(2, 3) });
+  await machine(page);
+  await expect.poll(() => names(page)).toEqual(all);
+  const row = part(page, 'Accès').getByRole('button', { name: 'api · dépôt 2 sur 3' });
+  const place = async () => Math.round((await row.boundingBox())!.y);
+  await row.hover();
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  const before = await place();
+  for (const orders of [[session(), theme(), one('tva', 'building', 'Arrondir la TVA')], [], [theme()]]) {
+    chat.factory.orders = orders;
+    await expect.poll(() => names(page), 'they are the ones of now').toHaveLength(3 + orders.length);
+    await expect.poll(place).toBe(before);
+  }
+  const room = async () => Math.round((await part(page, 'Travaux').boundingBox())!.height);
+  const kept = await room();
+  await title(page).hover();
+  await expect(pane(page)).not.toHaveAttribute('data-hand');
+  await expect.poll(room, 'without a hand they take the room that they need').toBeLessThan(kept);
+});
+
+test('The list that was asked for comes to the top at once, and stays there while the one over it is read', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await start(page, { prepare: lists(9, 30) });
+  const over = holdRequest('blockages');
+  await find(page, 'Accès par dépôt');
+  const name = part(page, 'Accès').getByRole('heading');
+  await expect(name).toBeFocused();
+  await expect(part(page, 'Accès').getByRole('listitem')).toHaveCount(30);
+  await expect(part(page, 'Terminaux')).toHaveText('TerminauxRelevé des agents…');
+  await expect.poll(() => under(page, 'Accès')).toBeLessThan(24);
+  const before = await under(page, 'Accès');
+  over.pass();
+  await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(9);
+  await expect.poll(() => under(page, 'Accès')).toBe(before);
+  // Who goes elsewhere in the page is not brought back.
+  await scrolls(pane(page), 0);
+  chat.factory.orders = [];
+  await expect.poll(() => names(page)).toHaveLength(3);
+  const drawn = (el: Element) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop))));
+  expect(await pane(page).evaluate(drawn)).toBe(0);
+});
+
+test('The next rows of a private list take nothing from who writes by then', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page, { prepare: lists(130, 0) });
+  await machine(page);
+  const agents = part(page, 'Terminaux');
+  await expect(agents.getByRole('listitem')).toHaveCount(100);
+  const next = holdRequest('blockages');
+  await agents.getByRole('button', { name: 'Afficher la suite' }).press('Enter');
+  await expect.poll(next.waiting).toBe(true);
+  await field(page).fill('Qui est');
+  next.pass();
+  await expect(agents.getByRole('listitem')).toHaveCount(130);
+  await page.keyboard.type(' bloqué ?');
+  await expect(field(page)).toHaveValue('Qui est bloqué ?');
+});
+
+test('Read from its title, the page shows a list once the one over it is there', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await start(page, { prepare: lists(2, 3) });
+  const over = holdRequest('blockages');
+  await machine(page);
+  await expect.poll(() => chat.access.calls.length).toBe(1);
+  // The board is read again, then once more: its first answer has reached the page.
+  for (let i = 0; i < 2; i++) await poll(page);
+  await expect(part(page, 'Terminaux')).toHaveText('TerminauxRelevé des agents…');
+  await expect(part(page, 'Accès')).toHaveText('AccèsVérification des accès…');
+  over.pass();
+  await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(2);
+  await expect(part(page, 'Accès').getByRole('listitem')).toHaveCount(3);
+  await expect(title(page)).toBeFocused();
+});
+
+test('A private list that is read again keeps its rows, and its act waits', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await start(page, { prepare: lists(2, 3) });
+  await machine(page);
+  const agents = part(page, 'Terminaux');
+  await expect(agents.getByRole('listitem')).toHaveCount(2);
+  const again = holdRequest('blockages');
+  await agents.getByRole('button', { name: 'Relever à nouveau' }).press('Enter');
+  await expect(agents.getByRole('button', { name: 'Relevé…' })).toBeFocused();
+  await expect(agents.getByRole('listitem')).toHaveCount(2);
+  chat.blockages.sessions.length = 1;
+  again.pass();
+  await expect(agents.getByRole('listitem')).toHaveCount(1);
+  await expect(agents.getByRole('button', { name: 'Relever à nouveau' })).toBeFocused();
+  expect([chat.blockages.calls.length, chat.access.calls.length]).toEqual([2, 1]);
 });
 
 test('Who comes back after half an hour finds the page of a machine from its title', { tag: '@flow' }, async ({ page }) => {
@@ -649,6 +783,44 @@ test.describe('on a phone', () => {
     await expect(retry(page)).toBeInViewport({ ratio: 1 });
     const [act, aside] = await Promise.all([retry(page), health(page).getByText('Sinon, nouvel essai automatique.')].map((one) => one.boundingBox()));
     expect(act!.x + act!.width, 'one line for the act and what comes without it').toBeLessThan(aside!.x);
+  });
+
+  for (const [width, height] of [[360, 780], [430, 932], [844, 390]])
+    test(`At ${width} × ${height} the lists of a machine fit a finger, and the back button leads out of one step at a time`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await pocket(page);
+      await start(page, { prepare: lists(2, 3) });
+      await visit(page, 'Usine');
+      await find(page, 'Accès par dépôt');
+      const access = part(page, 'Accès');
+      await expect(access.getByRole('heading')).toBeInViewport({ ratio: 1 });
+      await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(2);
+      const row = access.getByRole('button', { name: 'api · dépôt 2 sur 3' });
+      expect(await unfit(page)).toEqual([]);
+      await row.tap();
+      const detail = access.getByRole('group', { name: 'Détail exact' });
+      await expect(detail).toContainText('Pour identifier le dépôt, lance sur atelier :');
+      await expect(detail.getByRole('heading')).toBeInViewport({ ratio: 1 });
+      expect(await unfit(page), 'its detail').toEqual([]);
+      await goBack(page);
+      await expect(detail).toHaveCount(0);
+      await expect(row).toBeFocused();
+      await goBack(page);
+      await expect(factory(page)).toBeVisible();
+      await goBack(page);
+      await expect(today(page)).toBeVisible();
+    });
+
+  test('Under a finger too, a work that waits in its terminal brings the terminals to the top', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { prepare: lists(9, 30), adjust: stuck });
+    await machine(page, 'atelier');
+    const terminals = part(page, 'Terminaux');
+    await expect(terminals.getByRole('listitem')).toHaveCount(9);
+    await work(page, 'Navigation au clavier').tap();
+    await expect(terminals.getByRole('heading')).toBeFocused();
+    await expect(terminals.getByRole('listitem')).toHaveCount(9);
+    await expect.poll(() => under(page, 'Terminaux')).toBeLessThan(24);
   });
 
   test('A finger that stays on a work of a machine opens its menu, which leads to that work and back', { tag: '@flow' }, async ({ page }) => {

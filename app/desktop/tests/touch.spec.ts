@@ -441,6 +441,32 @@ for (const [what, held, phone, stale] of [
     await expect.poll(() => clear(late)).toBe(true);
   });
 
+test('what comes over a form, and what leaves, moves neither the field nor what is written there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(upright[0]);
+  await pocket(page);
+  await bars(page);
+  const { state } = await factory(page);
+  await space(page, /^Usine/).tap();
+  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  const field = page.getByRole('form', { name: 'Nouvel ordre' }).getByLabel('Résultat attendu');
+  await field.tap();
+  await type(page, upright);
+  await page.keyboard.insertText('Un mot');
+  await expect.poll(() => clear(field)).toBe(true);
+  const before = await topOf(field);
+  for (const [what, strip] of [
+    ['late', page.locator('[data-part=late] > *')],
+    ['offline', page.locator('[data-part=stopped]')],
+  ] as const)
+    for (const is of [true, false]) {
+      state[what] = is;
+      await poll(page);
+      await expect(strip.first()).toBeVisible({ visible: is });
+      await expect.poll(() => topOf(field), what).toBe(before);
+      expect(await clear(field), what).toBe(true);
+    }
+});
+
 /** By the wheel, as by a finger: a press of the test would bring into view what no hand can. */
 test('sideways, a form that opens in a dialog scrolls to its end before the keyboard does', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize(sideways[0]);

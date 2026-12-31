@@ -20,13 +20,22 @@ export function broughtBack(target: HTMLElement) {
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
 export function clearing(main: HTMLElement) {
   let { top, bottom } = main.getBoundingClientRect();
-  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], .foot')) {
+  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .foot')) {
     if (!part.getClientRects().length || getComputedStyle(part).position !== 'sticky') continue;
     const box = part.getBoundingClientRect();
     if (part.matches('.foot')) bottom = Math.min(bottom, box.top);
     else top = Math.max(top, box.bottom);
   }
   return { top, bottom };
+}
+
+/**
+ * How much further than `from` its page goes for a field to stay where it was on the screen, `by` lower on that page as
+ * it now is. Its first line, which stood `under` what is pinned, still shows if it did.
+ */
+export function along(page: HTMLElement, field: Element, by: number, under: number, from: number) {
+  const room = field.getBoundingClientRect().top + page.scrollTop - from - clearing(page).top;
+  return under > -1 ? Math.min(by, Math.max(0, room)) : by;
 }
 
 /** With columns the request is pinned over the page: it scrolls in its own box, if it has to, and all of that box shows. */

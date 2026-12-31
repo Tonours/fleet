@@ -10,6 +10,7 @@ use super::desktop_access::DesktopAccess;
 use super::desktop_blockages::DesktopBlockages;
 use super::exchange::{INTERLOCUTOR, actor, owner_or_direct_chief, owner_or_exchange};
 use super::jobs::Jobs;
+use super::machine::{self, Machine};
 use super::panes::{PaneStateFn, Panes};
 use super::socket::{Access, CallError, CallResult, Methods};
 use super::tasks::Slot;
@@ -116,6 +117,47 @@ pub(super) fn decision_methods(
         super::desktop_attention::METHOD.into(),
         sync_method(Access::OwnerTerminal, move |params, _| {
             queue.call(&reader, params)
+        }),
+    );
+}
+
+/// What another Fleet of the owner calls to place a thread on this machine.
+fn machine_methods(
+    methods: &mut Methods,
+    projects: &ProjectCatalog,
+    git: &str,
+    data: &Path,
+    storage: &Rc<Storage>,
+    threads: &Rc<super::threads::Threads>,
+) {
+    let here = Rc::new(Machine::new(
+        Rc::clone(threads),
+        Rc::clone(storage),
+        projects.clone(),
+        git,
+        Path::new("/proc"),
+        data,
+    ));
+    let reader = Rc::clone(&here);
+    methods.insert(
+        machine::READ.into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let here = Rc::clone(&reader);
+            async move { here.read(params.as_ref()).await }
+        }),
+    );
+    let settler = Rc::clone(&here);
+    methods.insert(
+        machine::SETTLE.into(),
+        sync_method(Access::OwnerTerminal, move |params, _| {
+            settler.settle(params.as_ref())
+        }),
+    );
+    methods.insert(
+        machine::START.into(),
+        async_method(Access::OwnerTerminal, move |params, _| {
+            let here = Rc::clone(&here);
+            async move { here.start(params.as_ref()).await }
         }),
     );
 }
@@ -951,6 +993,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
+    machine_methods(
+        &mut methods,
+        &board_deps.fleet.projects,
+        &config.binaries.git,
+        &options.data_dir,
+        &storage,
+        &threads,
+    );
     {
         let threads = Rc::clone(&threads);
         methods.insert(

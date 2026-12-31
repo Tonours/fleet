@@ -572,6 +572,9 @@ version. Parameters below are required unless marked optional. Use the
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |
 | `jump` | `owner` | Optional `session` inside `params` selects the destination | Focused `session`, `name` | `internal` |
+| `machine-read` | `owner-terminal` | `project` that a start is for | `fleet`, the identity of this database, and `target` with this machine's CPUs, memory, disk, `paused`, `running` threads and the project's repos as `owner/name` | `internal` |
+| `machine-settle` | `owner-terminal` | `fleet` as read, `dispatches`, 64 ids at most | `threads` by dispatch, each with `thread`, `held`, `state`, `error`, `session`, `dir`, `branch`, `base` and `profile`. A dispatch that is absent has no thread, and is refused for good from then on | `internal` |
+| `machine-start` | `owner-terminal` | `fleet` as read, `dispatch`, then `project`, `slug`, `task`, and optional `repo` as `owner/name`, `discussion`, `model`, `effort` and `harness` | Exactly one of `started`, the reply of `thread-start`, `receipt`, a thread as in `machine-settle`, or `refused`, why there is no thread. One dispatch starts one thread at most | `internal` |
 | `merge` | `owner` | `pr`, a GitHub pull request URL | `repo`, `number`, source commit `head` from the pull request | `internal` |
 | `metrics` | `any` | Optional duration string `since` (default `7d`) | Metrics for the time window | `internal` |
 | `mode` | `public` | None | `mode` running (`null` = base), `pending`, `modes`, `modeError`, `stale` (open sessions still to move onto the running mode), `moves` (per other mode, the open sessions a switch to it would move). The `board` snapshot carries the same object as `mode`. | `internal` |

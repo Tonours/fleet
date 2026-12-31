@@ -2529,7 +2529,8 @@ impl Drop for Hold {
 
 /// How `start_as` ends: `Now` records and launches, `Check` stops before
 /// writing anything (a start being queued), `Item` records the thread queued
-/// start `id` becomes, in the transaction that sets it `started`.
+/// start `id` becomes, in the transaction that sets it `started`, `Dispatch`
+/// records the thread another machine asked for with its receipt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartMode {
     FollowReview(String),
@@ -2539,6 +2540,7 @@ enum StartMode {
     /// Work admitted with its order or the decision to launch it.
     Factory(Box<crate::storage::db::FactoryWork>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
+    Dispatch(String),
 }
 
 /// Marks a queue pass in flight for as long as it lives, so an early return,

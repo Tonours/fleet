@@ -34,7 +34,7 @@ export const isPinned = (opening: Element) => getComputedStyle(opening).position
 
 /** What scrolls a request, and what shows of it there: over its own acts, once they stay over the keyboard. */
 function around(request: Element) {
-  const main = request.closest('main')!;
+  const main = request.closest<HTMLElement>('main, [data-part=day]')!;
   const opening = request.closest('[data-part=opening]');
   const own = opening && isPinned(opening) && request.closest('[data-part=priority]');
   const { top, bottom } = own ? own.getBoundingClientRect() : clearing(main);

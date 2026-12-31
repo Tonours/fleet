@@ -457,9 +457,11 @@ export function sourceFreshness(
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (date: Date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 
-// Index by the live local weekday, even if the system timezone changes.
+// Index by the live local weekday and month, even if the system timezone changes.
 const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone: 'UTC' });
 const weekdays = Array.from({ length: 7 }, (_, day) => weekday.format(Date.UTC(2023, 0, 1 + day)));
+const monthName = new Intl.DateTimeFormat('fr-FR', { month: 'long', timeZone: 'UTC' });
+const monthNames = Array.from({ length: 12 }, (_, month) => monthName.format(Date.UTC(2023, month)));
 export const months = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 
 /** `12 déc.`, with its year when the reading is from another one. */
@@ -520,6 +522,14 @@ export function momentLabel(value: string): string {
   const offset = -date.getTimezoneOffset();
   const gap = `UTC${offset < 0 ? '-' : '+'}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
   return `${dayOf(date)}, ${clock(date)} · ${timeZone} (${gap})`;
+}
+
+/** « Jeudi 14 janvier, 09:00 »: the day and the hour of a reading, at the head of the page. */
+export function dayAndHour(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return 'Date inconnue';
+  const day = weekdays[date.getDay()];
+  return `${day[0].toUpperCase()}${day.slice(1)} ${date.getDate() === 1 ? '1er' : date.getDate()} ${monthNames[date.getMonth()]}, ${clock(date)}`;
 }
 
 /** The heading of one day in a list. */

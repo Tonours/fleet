@@ -12,6 +12,7 @@ import {
   reviewChoices,
   seedMessages,
   stopped,
+  tab,
 } from './rig';
 import { personal } from './personal';
 
@@ -25,7 +26,7 @@ const zoom = (page: Page, px: number) => page.addStyleTag({ content: `:root {fon
 
 test('each space shows its key and names the scroller', { tag: '@flow' }, async ({ page }) => {
   await open(page);
-  await expect(nav(page).locator('kbd')).toHaveText(['1', '2', '3']);
+  await expect(nav(page).locator('kbd')).toHaveText(['0', '1', '2', '3']);
   for (const [name, key] of [
     ['Mes PR', '2'],
     ['Reviews', '3'],
@@ -40,23 +41,27 @@ test('each space shows its key and names the scroller', { tag: '@flow' }, async 
   // Legacy alias `4` still opens Reviews.
   await page.keyboard.press('3');
   await expect(nav(page).getByRole('button', { name: 'Reviews', exact: true })).toHaveAttribute('aria-current', 'page');
+  /** The day has its own scroller, beside the conversation. */
+  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-keyshortcuts', '0');
+  await page.keyboard.press('0');
+  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
+  await expect(page.getByRole('main', { name: 'Conversation avec Fleet' })).toBeVisible();
 });
 
-test('a waiting decision marks Fleet from the other spaces', { tag: '@flow' }, async ({ page }) => {
+test('a waiting decision is counted on the day, from every space', { tag: '@flow' }, async ({ page }) => {
   let waiting = true;
   const { refresh } = await open(page, (board) => {
     if (!waiting) board.needsYou.questions.items = [];
   });
-  const tab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
-  const waits = dot(page, 'Fleet');
-  await expect(waits).toHaveCount(0);
-  await page.keyboard.press('p');
-  await expect(waits).toBeVisible();
-  await expect(tab).toHaveAccessibleDescription('Décisions en attente');
+  for (const key of ['p', 'r', 'a', 'f']) {
+    await page.keyboard.press(key);
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 13 pour toi');
+    await expect(dot(page, 'Aujourd’hui')).toBeVisible();
+  }
   waiting = false;
   await refresh();
-  await expect(waits).toHaveCount(0);
-  await expect(tab).toHaveAccessibleDescription('');
+  await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 5 pour toi');
 });
 
 test('1 on Fleet moves to the headline, where a digit answers', { tag: '@flow' }, async ({ page }) => {
@@ -329,7 +334,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
   await page.keyboard.press('?');
   const help = page.getByRole('dialog', { name: 'Raccourcis' });
   await expect(help.locator('kbd')).toHaveText([
-    ...['1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
+    ...['0', 'A', '1', 'F', '2', 'P', '3', 'R', 'J', 'K'],
     ...['←', '→', '↑', '↓', 'Échap'],
     ...['1–9', '↑', '↓', 'Entrée', 'Échap'],
     ...['Entrée', 'Maj Entrée', '/', 'Ctrl/⌘ K', 'Ctrl/⌘ .', 'H', '?'],
@@ -354,9 +359,9 @@ test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, as
       };
     }),
   );
-  expect(pairs).toHaveLength(21);
+  expect(pairs).toHaveLength(22);
   for (const pair of pairs) expect(pair).toEqual({ order: ['DT', 'DD'], keys: true, shown: true });
-  await expect(help.locator('dd')).toContainText(['Fleet', 'Mes PR', 'Reviews']);
+  await expect(help.locator('dd')).toContainText(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']);
   const columns = () =>
     help
       .locator('section')
@@ -432,23 +437,24 @@ test(
   async ({ page }) => {
     await open(page);
     await page.keyboard.press('p');
-    await expect(dot(page, 'Fleet')).toBeVisible();
+    await expect(dot(page, 'Aujourd’hui')).toBeVisible();
     for (const width of [360, 420, 900, 1440]) {
       await page.setViewportSize({ width, height: 720 });
       const at = await header(page);
       expect.soft(at.rows, width + ' px').toBe(1);
-      expect(at.marked).toEqual([false, true, false]);
+      expect(at.marked).toEqual([false, false, true, false]);
       expect(at.line).toEqual([2, 0, 0]);
-      expect(at.toRule).toBe(0);
+      /** On a phone the source has a line of its own, under the spaces. */
+      const phone = width < 521;
+      expect(at.toRule).toBe(phone ? 44 : 0);
       // Words alone: no ground, no icon.
       expect(at.grounds).toEqual(['rgba(0, 0, 0, 0)']);
       expect(at.icons).toBe(0);
-      expect(at.height).toBe(width < 521 ? 52 : 48);
-      expect.soft(at.toWord, width + ' px').toBeGreaterThanOrEqual(-1);
-      expect.soft(at.toWord, width + ' px').toBeLessThanOrEqual(3);
+      expect(at.height).toBe(phone ? 89 : 48);
+      expect.soft(at.toWord, width + ' px').toBeCloseTo(8, 0);
       // G7: resting tabs hide the shortcut keycap so digits never read as counts.
       expect.soft(at.toKey, width + ' px').toBeNull();
-      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(width < 521 ? 44 : 24);
+      expect.soft(at.target, width + ' px').toBeGreaterThanOrEqual(phone ? 44 : 24);
       expect.soft(at.cut, width + ' px').toBe(false);
     }
     await page.setViewportSize({ width: 420, height: 720 });
@@ -506,6 +512,9 @@ test('an empty read-only screen says what happens and recovers from offline', { 
   state.offline = false;
   bare = true;
   await page.getByRole('button', { name: 'Réessayer' }).click();
+  /** Another source opens on its day. */
+  await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('f');
   await expect(title).toHaveText('Rien ne t’attend.');
   expect(options.refuse).toBe(false);
 });
@@ -553,15 +562,15 @@ test(
 
     // At rest, space tabs display only their names — no bare `1` or `2` that could read as counters.
     const resting = await tabs.evaluateAll((buttons) => buttons.map((b) => (b as HTMLElement).innerText.trim()));
-    expect(resting).toEqual(['Fleet', 'Mes PR', 'Reviews']);
+    expect(resting.map((words) => words.replace(/\s+/g, ' '))).toEqual(['Aujourd’hui 13 pour toi', 'Fleet', 'Mes PR', 'Reviews']);
     await expect(nav(page).locator('[data-part=shortcut-hint]:visible')).toHaveCount(0);
 
     // Hovering and keyboard-focusing reveal the labeled shortcut hint without shifting header or tabs.
     const headerBefore = await page.locator('header').boundingBox();
     const tabsBefore = await tabs.evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect().left));
 
-    await tabs.nth(2).hover();
-    const reviewsHint = tabs.nth(2).locator('[data-part=shortcut-hint]');
+    await tabs.nth(3).hover();
+    const reviewsHint = tabs.nth(3).locator('[data-part=shortcut-hint]');
     await expect(reviewsHint).toBeVisible();
     await expect(reviewsHint).toContainText('Touche');
     await expect(reviewsHint.locator('kbd')).toHaveText('3');
@@ -579,9 +588,9 @@ test(
       await page.keyboard.press('Shift+Tab');
     }
     await expect(tabs.first()).toBeFocused();
-    const fleetHint = tabs.nth(0).locator('[data-part=shortcut-hint]');
-    await expect(fleetHint).toBeVisible();
-    await expect(fleetHint.locator('kbd')).toHaveText('1');
+    const dayHint = tabs.nth(0).locator('[data-part=shortcut-hint]');
+    await expect(dayHint).toBeVisible();
+    await expect(dayHint.locator('kbd')).toHaveText('0');
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     ).toBe(0);

@@ -198,7 +198,7 @@ test('G9 · the doubt survives a lost connection and a reload', { tag: '@flow' }
 
   state.offline = true;
   await refresh();
-  await expect(line).toContainText('Connexion interrompue · Suivi actif au dernier état reçu.');
+  await expect(line).toContainText('Suivi actif au dernier état reçu.');
   await expect(line).not.toContainText('Je vérifie');
   await expect(line).toContainText('Fleet ignore si l’alerte est partie');
   await expect(summary).toContainText('Envoi d’alerte à vérifier');

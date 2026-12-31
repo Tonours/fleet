@@ -335,6 +335,14 @@ test('the wait of a publication ends with its button', { tag: '@flow' }, async (
   await expect(dialog.getByRole('button', { name: 'Préparer la section Vérifications' })).toBeEnabled();
 });
 
+test('A result gives the cause of a reading that failed', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const { dialog, options } = await result(page);
+  options.failure = 'timeout';
+  await page.clock.fastForward(5100);
+  await expect(dialog.getByText('Fleet ne répond pas · envoi suspendu')).toBeVisible();
+});
+
 test('G8 · reconnecting cannot restore consent to publish', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install();
   const { dialog, chat, state } = await result(page);

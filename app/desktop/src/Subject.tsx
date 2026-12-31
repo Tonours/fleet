@@ -572,7 +572,7 @@ export const Subject = memo(
       agent && !item
         ? gone
         : roster.stale
-          ? 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi.'
+          ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.`
           : target
             ? undefined
             : 'Discussion indisponible pour ce fil sur cet hôte.';

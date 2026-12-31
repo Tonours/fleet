@@ -185,7 +185,7 @@ for (const size of ['phone', 'two'] as const)
     await starts('Tous les sujets');
     rig.state.offline = true;
     await poll(page);
-    await expect(subjects(page).getByText(/^Connexion interrompue/)).toBeVisible();
+    await expect(subjects(page).getByText(/^Dernier relevé/)).toBeVisible();
     await starts('Tous les sujets');
   });
 

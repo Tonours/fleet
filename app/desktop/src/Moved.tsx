@@ -182,7 +182,7 @@ export function MovedColumn({
       >
         {roster.stale && (
           <StatusLabel as="p" tone="warning" className="mx-(--inset) my-3 text-sm">
-            {`Dernier relevé · ${roster.timeLabel} (${roster.offline ? 'hors ligne' : 'en pause'})`}
+            Dernier relevé · {roster.timeLabel}
           </StatusLabel>
         )}
         {lines.length > 0 && (

@@ -698,7 +698,7 @@ test('What stops an agent says that a draft waits under a text that the owner em
 
   host = {};
   await connected(rig, false);
-  await stops(page, 'Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
+  await stops(page, 'Hors connexion · Discussion suspendue. Ton brouillon est gardé.');
   await expect(field(page), 'the field stays as the owner left it').toHaveValue('');
   await connected(rig, true);
   const nora = rig.subjects.findIndex(({ id }) => id === 't2');

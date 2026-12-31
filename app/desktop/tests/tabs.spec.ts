@@ -197,6 +197,33 @@ const faded = (page: Page) =>
     });
   });
 
+test('A launch read in the background leaves the active agent tab alone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { chat } = await start(page, [], { subjects: [{ ...search }], prepare: ({ factory }) => void (factory.expects = true) });
+  await row(page, 'Filtres de recherche').click();
+  await expect(name(page)).toHaveText('Nora');
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  const { handle } = chat.factory;
+  chat.factory.handle = async (q) => {
+    await held;
+    return handle(q);
+  };
+  await page.keyboard.press('n');
+  await page.getByRole('textbox', { name: 'Demande' }).fill('Trier la liste de portail');
+  await page.keyboard.press('Control+Enter');
+  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+  await place(page, 'Filtres de recherche').click();
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('La suite');
+  await expect(field).toBeFocused();
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  read();
+  await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(1);
+  await expect(lit(page)).toContainText('Filtres de recherche');
+  await expect(field).toBeFocused();
+});
+
 test.describe('bar', () => {
   test('A work that one opens stays in hand, where it was opened', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());

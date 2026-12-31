@@ -167,11 +167,11 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => {
-    if (!whole || !came?.starts) return;
+    if (!shown || !whole || !came?.starts) return;
     /** Who turned to the Chief while it was read keeps their page. */
     if (document.activeElement?.closest('#main-pane')) chose();
     else begins(came);
-  }, [whole, came, begins]);
+  }, [shown, whole, came, begins]);
   /** The sheets that are drawn: the one that shows, and those of the works in hand that their owner opened. */
   const [drawn, draw] = useState<readonly string[]>([]);
   const sheets = drawn.filter((id) => held.includes(id));

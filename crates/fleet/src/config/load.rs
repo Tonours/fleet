@@ -985,6 +985,7 @@ pub fn load_config_in(config_dir: &Path, overlay: &Overlay, mode: Option<&str>) 
             slack: toml.slack,
             firebase,
             host: toml.host,
+            balancer: toml.balancer,
             superagent: toml.superagent,
             profiles: toml.profiles,
             fallbacks: toml.fallbacks,

@@ -268,9 +268,9 @@ impl Objections<'_> {
     }
 
     /// How many characters of each fit in `room` bytes. `None` when all of them do.
-    fn cut(&self, room: usize) -> Option<usize> {
+    fn cut(&self, room: usize, round: u64) -> Option<usize> {
         let mut keep = WHOLE_TEXT_CHARS;
-        while keep > 0 && self.ask(keep, "", ROUNDS + 1).len() > room {
+        while keep > 0 && self.ask(keep, "", round).len() > room {
             keep = keep * 9 / 10;
         }
         (keep < WHOLE_TEXT_CHARS).then_some(keep)
@@ -924,7 +924,8 @@ impl Orders {
                 // Without its request the review fails, and says so.
                 let request = request.as_ref().map_or(0, String::len);
                 let room = MAX_INTENT_BYTES.saturating_sub(request + MAX_SINCE_BYTES);
-                if let Some(cut) = objections.cut(room) {
+                let round = body["round"].as_u64().unwrap_or(1);
+                if let Some(cut) = objections.cut(room, round) {
                     body["cut"] = json!(cut);
                 }
             }

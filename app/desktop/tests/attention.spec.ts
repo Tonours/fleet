@@ -297,14 +297,14 @@ test(
       await page.setViewportSize({ width, height: 800 });
       // The button moves between the day's header and the bar at this breakpoint.
       await afterWorkspaceResize(page);
-      const at = await source(page).locator('[data-part=late-dot]').evaluate((mark) => {
+      const at = () => source(page).locator('[data-part=late-dot]').evaluate((mark) => {
         const name = mark.nextElementSibling!;
         return {
           gap: name.getBoundingClientRect().left - mark.getBoundingClientRect().right,
           cut: name.scrollWidth > name.clientWidth,
         };
       });
-      expect(at, width + ' px').toEqual({ gap: 8, cut: false });
+      await expect.poll(at, width + ' px').toEqual({ gap: 8, cut: false });
     }
 
     // The menu of the bar opens the page of the machine, which takes the focus.

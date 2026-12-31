@@ -141,12 +141,17 @@ for (const [name, trigger, what, zIndex, line] of [
       await trigger(page).click();
       if (line) await page.getByRole('menuitem', { name: line }).click();
       await expect(what(page)).toBeVisible();
+    };
+    /** Each menu that led there has left its own picture too. */
+    const allGo = async (pictures: number) => {
+      await expect(left(page)).toHaveCount(pictures);
       await letGo(page);
+      await expect(left(page)).toHaveCount(0);
     };
     await visit(page, 'Usine');
     await look(page, 'Ordre export');
     await press();
-    await expect(left(page)).toHaveCount(0);
+    await allGo(line ? 2 : 1);
     await page.keyboard.press('Escape');
     await expect(what(page)).toHaveCount(0);
     await expect(trigger(page)).toBeFocused();
@@ -162,11 +167,7 @@ for (const [name, trigger, what, zIndex, line] of [
     // The page behind it answers.
     await visit(page, 'Mes PR');
     await expect(here(page)).toHaveText(/^Mes PR/);
-    // The view can change before its menu unmounts. Release both paused
-    // fades together, once the menu has left its own picture.
-    await expect(left(page)).toHaveCount(2);
-    await letGo(page);
-    await expect(left(page)).toHaveCount(0);
+    await allGo(2);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await visit(page, 'Usine');

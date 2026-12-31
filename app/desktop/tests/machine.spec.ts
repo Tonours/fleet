@@ -435,6 +435,7 @@ test('The keys go from a work to the next one, to the field and back to the day'
   await page.keyboard.press('0');
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await machine(page);
+  await expect(title(page)).toBeFocused();
   await page.keyboard.press('n');
   await expect(factory(page).getByRole('form', { name: 'Nouveau travail' }).getByRole('textbox', { name: 'Demande' })).toBeFocused();
 });

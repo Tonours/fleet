@@ -972,10 +972,11 @@ export const Workspace = memo(function Workspace(props: Props) {
    * Escape leaves one thing at a time: the text being written, what is unfolded in the conversation, the page
    * opened last, then the answers. A name that opens is no control of the answers: every key keeps its meaning
    * there. The headline and the question are none either, but the digits stay with the options.
+   * The search opens from anywhere: the line of a menu that is off refuses every key but Tab.
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
     main.current?.removeAttribute('data-pointer-focus');
-    if (composing(e) || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
+    if (composing(e) || e.altKey || !(e.target instanceof HTMLElement)) return;
     if (behindModal(e)) return;
     const key = e.key.toLowerCase();
     if (e.metaKey || e.ctrlKey) {
@@ -985,6 +986,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       return;
     }
+    if (e.defaultPrevented) return;
     const at = e.target;
     const asked = at.closest('[data-part=priority]');
     if (at.matches('[data-part=opening] :is(h1, h2, h3)') && !(asked && asked.scrollHeight > asked.clientHeight) && place.page(e)) {
@@ -1236,7 +1238,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   const recall = waits.length > 0 && (
     <Button variant="link" data-part="recall" className="gap-2 border-0 p-0 text-foreground" onClick={() => toRequest(lost && next[0])}>
-      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-xs bg-attention" />
+      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-full bg-attention" />
       {reminder(waits)}
     </Button>
   );

@@ -110,7 +110,7 @@ function Observation({ proof, pair, at, past, peers = [] }: {
       {c.kind === 'ui' && (c.before || c.after) && (
         <div className={sides}>
           {(['Avant', 'Après'] as const).map((name, i) => (
-            <figure key={name} className="min-w-0 rounded-md border p-3">
+            <figure key={name} className="min-w-0 rounded-lg border p-3">
               <figcaption className={side}>{name}</figcaption>
               {pair && (
                 <img

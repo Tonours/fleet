@@ -43,7 +43,7 @@ export function SourceMenu<Target extends string>({
           aria-label={`Source Fleet : ${names[target]}, ${state}`}
           className="my-1 -mr-2.5 h-8 max-w-max min-w-0 grow basis-22 gap-1.5 self-center px-2.5 py-0 data-popup-open:bg-accent data-popup-open:text-foreground phone:my-0 phone:-mr-2 phone:h-11 phone:basis-22.5 phone:gap-0.5 phone:pr-2 phone:pl-0.5"
         >
-          {late && <span aria-hidden data-part="late-dot" className="size-2 shrink-0 rounded-xs bg-warning phone:mr-1" />}
+          {late && <span aria-hidden data-part="late-dot" className="size-2 shrink-0 rounded-full bg-warning phone:mr-1" />}
           <span className="min-w-0 truncate">{names[target]}</span>
           <ChevronDown aria-hidden className={cn('size-3.5 shrink-0', late && 'max-[23.4rem]:hidden')} />
         </Button>

@@ -344,6 +344,7 @@ impl Storage {
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),
+            pr_events: tokio::sync::Notify::new(),
         })
     }
 

@@ -134,7 +134,7 @@ function Clamped({ text, label, children }: { text: string; label: string; child
   }, [text, open]);
   return (
     <>
-      <div ref={box} className={cn(!open && 'max-h-15 overflow-hidden')}>{children}</div>
+      <div ref={box} className={cn(!open && 'max-h-15 overflow-hidden **:-outline-offset-2')}>{children}</div>
       {long && (
         <Button variant="link" className="h-auto p-0" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Réduire' : label}
@@ -670,7 +670,7 @@ export const Subject = memo(
           aria-label="Conversation de l’agent"
           tabIndex={0}
           data-part="subject"
-          className="column scroller min-h-0 flex-1 overscroll-contain focus-visible:shadow-[inset_0_1px_var(--foreground)] [overflow-anchor:none]"
+          className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
             <Exchange

@@ -2,14 +2,17 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { find, journal, menu, open, seedMessages, tool, tour } from './rig';
+import { find, journal, menu, open, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, large, pocket, small, unfit } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
-const fits = async (page: Page, where: string) => expect.soft(await unfit(page), where).toEqual([]);
+const fits = async (page: Page, where: string) => {
+  expect.soft(await unfit(page), where).toEqual([]);
+  expect.soft(await unmarked(page), where).toEqual([]);
+};
 
 const long = 'un_nom_que_rien_ne_coupe_'.repeat(6);
 const reply = [
@@ -137,6 +140,17 @@ for (const [held, viewport] of [
       await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
       await expect(page.getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
       await fits(page, 'new order');
+    });
+
+    test('fits its pages and a finger: an image that waits to be sent', { tag: '@flow' }, async ({ page }) => {
+      await talk(page);
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'capture.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+      });
+      await expect(page.getByRole('button', { name: 'Retirer capture.png' })).toBeVisible();
+      await fits(page, 'an image');
     });
 
     test('fits its pages and a finger: what waits for a fingerprint', { tag: '@flow' }, async ({ page }) => {

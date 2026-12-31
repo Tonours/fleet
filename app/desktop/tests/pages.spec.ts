@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
-import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source } from './rig';
+import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source, unmarked } from './rig';
 import { halts, order } from './factory';
 import { enlarge, pocket, small } from './phone';
 
@@ -1277,6 +1277,17 @@ test('A mission that a narrower window cuts can still be read whole', { tag: '@f
   await resize(page, 'phone');
   await whole.click();
   await expect(beside(page).getByRole('button', { name: 'Réduire' })).toBeVisible();
+});
+
+test('A link that starts a shortened mission shows its whole ring', { tag: '@flow' }, async ({ page }) => {
+  await resize(page, 'two');
+  const task = { thread: 't3', id: 'task', source: 'task' as const, at: ago(40), text: '[Le format](https://example.org/csv) est fixé. ' + 'Exporte les contacts avec les colonnes de la liste. '.repeat(12).trim() };
+  await day(page, { ...morning(), asks: [], prepare: (chat) => void chat.stream.unshift(task) });
+  await opens(page, 'Export csv');
+  await fold(page).click();
+  await expect(beside(page).getByRole('button', { name: 'Voir la consigne complète' })).toBeVisible();
+  await expect(beside(page).getByRole('link', { name: 'Le format' })).toBeVisible();
+  expect(await unmarked(page)).toEqual([]);
 });
 
 test('The menu holds « Tous les sujets » first', { tag: '@flow' }, async ({ page }) => {

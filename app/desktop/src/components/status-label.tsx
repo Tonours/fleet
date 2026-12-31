@@ -1,13 +1,16 @@
-import { Circle, CircleCheck, CircleDashed, CircleDot, CircleX, TriangleAlert } from 'lucide-react';
+import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleX, createLucideIcon } from 'lucide-react';
 import type { HTMLAttributes } from 'react';
 import { Running } from '#components/turning';
 import { cn } from '#lib/utils';
 
+/** Lit, without a rim: the one mark that calls. */
+const Lamp = createLucideIcon('lamp', [['circle', { cx: 12, cy: 12, r: 6, fill: 'currentColor', stroke: 'none', key: 'lamp' }]]);
+
 const tones = {
   // Reserved for a choice that waits for the person. Only the sign is orange: on the tint of a line,
   // it is too light for a word.
-  attention: ['text-foreground', CircleDot, 'text-attention'],
-  warning: ['text-warning', TriangleAlert],
+  attention: ['text-foreground', Lamp, 'text-attention'],
+  warning: ['text-warning', CircleAlert],
   destructive: ['text-destructive', CircleX],
   success: ['text-success', CircleCheck],
   muted: ['text-muted-foreground', CircleDashed],

@@ -97,6 +97,23 @@ pub(crate) struct FollowupRead<'a> {
     pub conflict: bool,
 }
 
+/// For each PR in `?1`, its first open conflict and its first open feedback or red event.
+/// The `+` keeps `kind` from choosing the index: without statistics SQLite
+/// would read every event of these kinds and compare each with every PR.
+#[doc(hidden)]
+pub const PR_FOLLOWUPS: &str = "WITH candidates AS (
+      SELECT k.key AS idx,e.*,e.rowid AS seq,t.ended_at AS ended,
+       EXISTS(SELECT 1 FROM slack_posts p WHERE p.kind='event' AND p.item=e.id AND p.generation='' AND p.closed_at IS NULL) AS posted
+      FROM json_each(?1) k JOIN owner_events e ON e.subject=((k.value->>'repo')||'#'||(k.value->>'number')) COLLATE NOCASE
+      LEFT JOIN ticks t ON e.tick=t.id AND t.trigger='events'
+      WHERE e.closed_at IS NULL AND (+e.kind='feedback' OR (+e.kind='red' AND k.value->>'red') OR (+e.kind='conflict' AND k.value->>'conflict'))
+       AND e.body->>'repo'=k.value->>'repo' COLLATE NOCASE AND e.body->>'number'=k.value->>'number'
+       AND e.body->>'head'=k.value->>'head' AND e.body->>'branch'=k.value->>'branch'
+    ), ranked AS (
+     SELECT *,row_number() OVER (PARTITION BY idx,kind='conflict'
+     ORDER BY (tick IS NOT NULL) DESC,(ended IS NOT NULL) DESC,posted DESC,created_at DESC,seq DESC) AS priority FROM candidates
+    ) SELECT * FROM ranked WHERE priority=1 ORDER BY idx,kind='conflict'";
+
 impl Storage {
     /// An event assignment survives roster changes. Old installations could
     /// prune the tick row and leave only its id on the event.
@@ -170,32 +187,45 @@ impl Storage {
         prs: &[FollowupRead<'_>],
         checkouts: &[Checkout],
     ) -> Result<Vec<Option<(Followup, bool)>>, StorageError> {
-        self.with("read specialist PR follow-ups",|conn|{
+        self.with("read specialist PR follow-ups", |conn| {
             // Rank conflicts separately. A handled review must never hide an open conflict.
-            let rows=query_all(conn,
-            "WITH candidates AS (
-              SELECT k.key AS idx,e.*,e.rowid AS seq,t.ended_at AS ended,
-               EXISTS(SELECT 1 FROM slack_posts p WHERE p.kind='event' AND p.item=e.id AND p.generation='' AND p.closed_at IS NULL) AS posted
-              FROM json_each(?1) k JOIN owner_events e ON e.subject=((k.value->>'repo')||'#'||(k.value->>'number')) COLLATE NOCASE
-              LEFT JOIN ticks t ON e.tick=t.id AND t.trigger='events'
-              WHERE e.closed_at IS NULL AND (e.kind='feedback' OR (e.kind='red' AND k.value->>'red') OR (e.kind='conflict' AND k.value->>'conflict'))
-               AND e.body->>'repo'=k.value->>'repo' COLLATE NOCASE AND e.body->>'number'=k.value->>'number'
-               AND e.body->>'head'=k.value->>'head' AND e.body->>'branch'=k.value->>'branch'
-            ), ranked AS (
-             SELECT *,row_number() OVER (PARTITION BY idx,kind='conflict'
-             ORDER BY (tick IS NOT NULL) DESC,(ended IS NOT NULL) DESC,posted DESC,created_at DESC,seq DESC) AS priority FROM candidates
-            ) SELECT * FROM ranked WHERE priority=1 ORDER BY idx,kind='conflict'",
-            [json_text(prs)?],|r|Ok((r.get::<_,u32>("idx")? as usize,event_row(r)?,r.get::<_,bool>("posted")?)))?;
-            let mut results=vec![None;prs.len()];
-            let rank=|status:Followup|match status{
-                Followup::Missing=>0,Followup::Unknown=>1,Followup::Busy=>2,Followup::Queued=>3,Followup::InTick=>4,Followup::Handled=>5,
+            let rows = query_all(conn, PR_FOLLOWUPS, [json_text(prs)?], |r| {
+                Ok((
+                    r.get::<_, u32>("idx")? as usize,
+                    event_row(r)?,
+                    r.get::<_, bool>("posted")?,
+                ))
+            })?;
+            let mut results = vec![None; prs.len()];
+            let rank = |status: Followup| match status {
+                Followup::Missing => 0,
+                Followup::Unknown => 1,
+                Followup::Busy => 2,
+                Followup::Queued => 3,
+                Followup::InTick => 4,
+                Followup::Handled => 5,
             };
-            for (idx,event,posted) in rows{
-                let Some(owner)=specialist_assignment(conn,&event.id)? else{continue};
-                let choice=if let Some(agent)=owner.agent{
-                    (SpecialistStart::for_event(&event,owner.tick.as_deref(),&agent,checkouts).status_on(conn,false)?,posted)
-                }else{(Followup::Unknown,false)};
-                if results[idx].is_none_or(|(status,_)|rank(choice.0)<rank(status)){results[idx]=Some(choice);}
+            for (idx, event, posted) in rows {
+                let Some(owner) = specialist_assignment(conn, &event.id)? else {
+                    continue;
+                };
+                let choice = if let Some(agent) = owner.agent {
+                    (
+                        SpecialistStart::for_event(
+                            &event,
+                            owner.tick.as_deref(),
+                            &agent,
+                            checkouts,
+                        )
+                        .status_on(conn, false)?,
+                        posted,
+                    )
+                } else {
+                    (Followup::Unknown, false)
+                };
+                if results[idx].is_none_or(|(status, _)| rank(choice.0) < rank(status)) {
+                    results[idx] = Some(choice);
+                }
             }
             Ok(results)
         })

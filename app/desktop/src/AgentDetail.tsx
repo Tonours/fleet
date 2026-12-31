@@ -136,7 +136,7 @@ function Facts({ item, roster, when }: {
           {item.verifiedResult.revision && (
             <p className="m-0 text-xs/5 text-muted-foreground">
               Révision ·{' '}
-              <code className="rounded bg-secondary px-1 py-0.5 text-foreground">
+              <code className="rounded-xs bg-secondary px-1 py-0.5 text-foreground">
                 {item.verifiedResult.shortRevision}
               </code>
               {item.verifiedResult.revision.length > 7 && (

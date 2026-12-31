@@ -620,6 +620,16 @@ test('A menu opened from another one keeps the keyboard', { tag: '@flow' }, asyn
   }
 });
 
+test('The search opens from a line of a menu that is off', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const lines = await plus(page);
+  await expect(lines).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(lines.getByRole('menuitem', { disabled: true })).toBeFocused();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox')).toBeFocused();
+});
+
 test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const search = page.getByRole('dialog', { name: 'Rechercher' });
@@ -819,9 +829,9 @@ test('A choice gets square corners with its image, not while the image loads', {
   await open(page, undefined, true, true, { compare: true });
   const choice = page.locator('[data-part=option]').first();
   await expect(choice).toBeVisible();
-  await expect(choice).toHaveCSS('border-top-left-radius', '6px');
+  await expect(choice).toHaveCSS('border-top-left-radius', '9px');
   await page.evaluate(() => dispatchEvent(new Event('images')));
   await expect(page.locator('[data-part=ask-decision] img').first()).toBeVisible();
   await expect(choice).toHaveCSS('border-top-left-radius', '0px');
-  await expect(choice).toHaveCSS('border-bottom-left-radius', '6px');
+  await expect(choice).toHaveCSS('border-bottom-left-radius', '9px');
 });

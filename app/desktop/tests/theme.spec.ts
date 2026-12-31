@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { personal } from './personal';
-import { choose, faint, filled, open, seedMessages, shapes, tinted, tour, unmarked } from './rig';
+import { entries } from './queue';
+import { choose, faint, filled, find, focusMark, open, plus, seedMessages, shapes, source, tinted, tour, unmarked } from './rig';
 import { syntheticProfileOption } from './scenario';
 
 /** The colours the system and the top layer really use. */
@@ -168,7 +169,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       el.tabIndex = -1;
       el.focus({ preventScroll: true });
     });
-    await expect.poll(() => relief(words)).toBeGreaterThanOrEqual(8);
+    expect(await focusMark(page, words)).toEqual({ ring: { width: 2, offset: 4, ink: false }, asked: { width: 2, offset: 4, ink: true } });
 
     await page.locator('input[type=file]').setInputFiles({
       name: 'capture.png',
@@ -178,9 +179,28 @@ for (const colorScheme of ['light', 'dark'] as const) {
     const remove = page.getByRole('button', { name: 'Retirer capture.png' });
     await remove.hover();
     await remove.focus();
-    // Both colours are on their way at the same pace.
-    await expect(remove).toHaveCSS('background-color', colorScheme === 'dark' ? 'rgb(48, 48, 53)' : 'rgb(230, 230, 234)');
-    expect((await levels(remove)).ink, 'the cross').toBeGreaterThanOrEqual(120);
+    expect(await focusMark(page, remove.locator('svg'))).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
+    await expect.poll(async () => (await levels(remove)).ink, 'the cross').toBeGreaterThanOrEqual(120);
+  });
+
+  test(`G2 · what is off keeps a ring that shows, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const now = Date.parse('2026-12-15T10:00:00Z');
+    const { holdRequest } = await open(page, undefined, true, true, {
+      now,
+      eligible: false,
+      prepare: ({ queue }) => void Object.assign(queue, { enabled: true, items: entries('proposal', 2, now, 'p') }),
+    });
+    await expect((await plus(page)).locator('[data-disabled]').first()).toBeVisible();
+    expect(await unmarked(page)).toEqual([]);
+    await page.keyboard.press('Escape');
+    await find(page, 'Toutes les demandes');
+    const row = page.getByRole('dialog').locator('[data-reference]');
+    await expect(row).toHaveCount(2);
+    holdRequest('attention');
+    await row.first().click();
+    await expect(row.last()).toHaveCSS('opacity', '0.5');
+    expect(await unmarked(page)).toEqual([]);
   });
 }
 
@@ -230,31 +250,54 @@ test(
     expect(await fault(`${composer} textarea { font-size: 13px !important }`, shapes)).toEqual([
       expect.stringContaining('texte 13px'),
     ]);
-    expect(await fault(`${composer} { border-radius: 9px !important }`, shapes)).toEqual([
-      expect.stringContaining('coin 9px'),
-    ]);
-    expect(await fault(`${composer} { box-shadow: 0 1px 3px #0003 !important }`, shapes)).toEqual([
-      expect.stringContaining('ombre'),
-    ]);
+    for (const corner of ['7px', '50%', '999px'])
+      expect(await fault(`${composer} { border-radius: ${corner} !important }`, shapes)).toEqual([
+        expect.stringContaining('coin ' + corner),
+      ]);
+    for (const shadow of ['0 1px 3px #0003', '0 1px 2px 20px #0003'])
+      expect(await fault(`${composer} { box-shadow: ${shadow} !important }`, shapes)).toEqual([expect.stringContaining('ombre')]);
+    const mark = '[data-part=opening] [data-part=dot]';
+    await expect(page.locator(mark)).toHaveCount(1);
+    for (const corner of ['0px', '5%'])
+      expect(await fault(`${mark} { border-radius: ${corner} !important }`, shapes)).toEqual([expect.stringContaining('coin ' + corner)]);
+    // Each one is measured twice: as the window comes, then for a system that asks for more contrast.
     const search = '[aria-label=Rechercher]:focus-visible';
-    expect(await fault(`${search} { background: var(--background) !important }`, unmarked)).toEqual([
-      'Rechercher · rien ne change',
-    ]);
-    expect(await fault(`${search} { outline: 2px solid currentColor !important }`, unmarked)).toEqual([
-      'Rechercher · anneau',
-    ]);
     expect(await fault(`${search} { outline: none !important }`, unmarked)).toEqual([
       'Rechercher · sans anneau',
+      'Rechercher · sans anneau',
+    ]);
+    for (const line of ['2px solid', '1px dashed'])
+      expect(await fault(`[aria-label=Rechercher] { outline: ${line} var(--ring) !important }`, unmarked)).toEqual([
+        'Rechercher · anneau sans clavier',
+        'Rechercher · anneau sans clavier',
+      ]);
+    expect(await fault(`${search} { opacity: 0.5 !important }`, unmarked)).toEqual([
+      expect.stringMatching(/^Rechercher · anneau pâle 2\.\d+$/),
+    ]);
+    expect(await fault(`${search} { outline-color: var(--edge) !important }`, unmarked)).toEqual([
+      expect.stringMatching(/^Rechercher · anneau pâle 1\.\d+$/),
+      'Rechercher · sans anneau',
+    ]);
+    expect(await fault(`${search} { outline-offset: 2rem !important }`, unmarked)).toEqual([
+      'Rechercher · anneau coupé',
+      'Rechercher · anneau coupé',
+    ]);
+    // The ring of a line is drawn over it, past its two sides.
+    expect(await fault('.bleed::after { opacity: 0.5 !important }', unmarked)).toEqual([expect.stringMatching(/ · anneau pâle 2\.\d+$/)]);
+    const cut = expect.stringMatching(/ · anneau coupé$/);
+    expect(await fault('.bleed { overflow: hidden !important }', unmarked)).toEqual([cut, cut]);
+    expect(await fault('[data-part=split] > *::before { content: none !important }', unmarked)).toEqual([
+      'Fleet · Fleet · rien ne change',
     ]);
     await clean();
   },
 );
 
 for (const [reducedMotion, times] of [
-  ['no-preference', { button: '0.1s', dialog: 'arrive 0.16s', focused: '0s' }],
-  ['reduce', { button: '0s', dialog: 'none 0s', focused: '0s' }],
+  ['no-preference', { button: '0.1s', dialog: 'open 0.18s' }],
+  ['reduce', { button: '0s', dialog: 'appear 0.1s' }],
 ] as const) {
-  test(`A gesture takes 100 ms, what arrives takes 160 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
+  test(`A gesture takes 100 ms, what arrives takes 180 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await open(page, undefined, true, true);
     const search = page.getByRole('button', { name: 'Rechercher' });
@@ -274,9 +317,53 @@ for (const [reducedMotion, times] of [
     await expect(dialog.locator('input')).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(close).toBeFocused();
-    expect(await close.evaluate(lasts)).toBe(times.focused);
+    // Read in the same frame as the focus: a ring on its way would be thinner.
+    expect(
+      await close.evaluate((el: HTMLElement) => {
+        el.blur();
+        el.focus();
+        const { outlineStyle, outlineWidth } = getComputedStyle(el);
+        return `${outlineStyle} ${outlineWidth}`;
+      }),
+    ).toBe('solid 2px');
   });
 }
+
+test('A dialog rises, a menu comes from the edge it hangs on, and both can be read at once', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, undefined, true, true);
+  // They stay at their first frame: what moves depends on when it is read.
+  await page.addStyleTag({ content: '.veil, .layer, .picker-list { animation-play-state: paused !important }' });
+  const at = (moving: Locator, time: number) =>
+    moving.evaluate((el, time) => {
+      el.getAnimations()[0].currentTime = time;
+      const { opacity, translate } = getComputedStyle(el);
+      return { opacity, translate };
+    }, time);
+  const menus = [
+    [source(page), page.getByRole('menu'), '0px -4px'],
+    [page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }), page.getByRole('menu'), '0px 4px'],
+    [page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }), page.getByRole('listbox', { name: 'Profils Fleet' }), '0px 4px'],
+  ] as const;
+  for (const [trigger, menu, translate] of menus) {
+    await trigger.click();
+    await expect(menu).toBeVisible();
+    expect(await at(menu, 0)).toEqual({ opacity: '1', translate });
+    // It has not arrived yet, and closes all the same.
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await page.getByPlaceholder('Écrire au Chief…').fill('/');
+  expect(await at(page.getByRole('listbox', { name: 'Commandes et skills' }), 0)).toEqual({ opacity: '1', translate: '0px 4px' });
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  await expect(dialog).toBeVisible();
+  expect(await at(dialog, 0)).toEqual({ opacity: '0', translate: '0px 8px' });
+  expect(await at(dialog, 45)).toMatchObject({ opacity: '1' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
 
 test('The line under a space slides for the pointer alone, and nothing arrives twice', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });

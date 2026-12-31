@@ -14,11 +14,11 @@ use super::kinds::{HarnessExit, HarnessResult, Usage, harness_args, parse_harnes
 use crate::config::schema::{HarnessProfile, js_trim};
 use crate::errno;
 use crate::exec::{ExecError, ExecOptions, exec_file};
-use crate::peer::native::{self, NativeError, ProcessInfo, ProcessTable, SnapshotReader};
+use crate::peer::native::{self, NativeError, ProcessInfo, ProcessTable, TreeReader};
 use regex::Regex;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
 use std::io;
 use std::os::unix::process::ExitStatusExt;
@@ -130,18 +130,19 @@ pub type Snapshot = native::ProcessSnapshot;
 
 type Listener = Rc<dyn Fn(&Snapshot)>;
 type SnapshotReply = oneshot::Sender<Result<Snapshot, NativeError>>;
+type SnapshotRequest = (HashSet<i32>, SnapshotReply);
 type ScanResult = Result<(), NativeError>;
 
-struct ScanWorker(std::sync::mpsc::Sender<SnapshotReply>);
+struct ScanWorker(std::sync::mpsc::Sender<SnapshotRequest>);
 
 impl ScanWorker {
-    fn new(read: SnapshotReader) -> Result<Self, NativeError> {
-        let (send, receive) = std::sync::mpsc::channel::<SnapshotReply>();
+    fn new(mut read: TreeReader) -> Result<Self, NativeError> {
+        let (send, receive) = std::sync::mpsc::channel::<SnapshotRequest>();
         std::thread::Builder::new()
             .name("fleet-process-scan".into())
             .spawn(move || {
-                for reply in receive {
-                    let _ = reply.send(read());
+                for (followed, reply) in receive {
+                    let _ = reply.send(read(&followed));
                 }
             })
             .map_err(|error| NativeError(format!("start process scanner: {error}")))?;
@@ -265,6 +266,8 @@ impl ProcessScanner {
         }
     }
 
+    /// `listener` gets the trees of the trackers. The snapshot may leave out the
+    /// processes that belong to none.
     pub fn on_scan(self: &Rc<Self>, listener: Listener) -> Subscription {
         let id = self.next_id();
         self.listeners.borrow_mut().push((id, listener));
@@ -287,21 +290,30 @@ impl ProcessScanner {
         }))
     }
 
+    fn followed(&self) -> HashSet<i32> {
+        let trackers = self.trackers.borrow();
+        trackers
+            .iter()
+            .flat_map(|(_, tracker)| tracker.pids())
+            .collect()
+    }
+
     async fn read(&self) -> Result<Snapshot, NativeError> {
-        let Some(read) = self.table.snapshot_reader() else {
-            return self.table.snapshot();
-        };
         let (reply, receive) = oneshot::channel();
         {
             let mut worker = self.worker.borrow_mut();
             if worker.is_none() {
+                let Some(read) = self.table.tree_reader() else {
+                    drop(worker);
+                    return self.table.snapshot();
+                };
                 *worker = Some(ScanWorker::new(read)?);
             }
             if worker
                 .as_ref()
                 .expect("initialized scanner")
                 .0
-                .send(reply)
+                .send((self.followed(), reply))
                 .is_err()
             {
                 worker.take();
@@ -411,7 +423,7 @@ impl ProcessScanner {
         }
         self.check_discovery()?;
         let mut pending = VecDeque::from([peer]);
-        let mut visited = std::collections::HashSet::new();
+        let mut visited = HashSet::new();
         let mut table = Snapshot::new();
         while let Some(pid) = pending.pop_front() {
             if pid <= 1 || !visited.insert(pid) {
@@ -583,6 +595,11 @@ impl Tracker {
         self.root_started_at_ms
     }
 
+    /// An exited session leader stays among them.
+    pub(crate) fn pids(&self) -> Vec<i32> {
+        self.tracked.borrow().keys().copied().collect()
+    }
+
     pub fn matches(&self, pid: i32, started_at_ms: f64) -> bool {
         self.tracked
             .borrow()
@@ -621,8 +638,7 @@ impl Tracker {
             return;
         }
         self.last_scan.set(Some(started));
-        let pids: Vec<_> = self.tracked.borrow().keys().copied().collect();
-        self.fold(table, index, pids);
+        self.fold(table, index, self.pids());
     }
 
     fn fold(&self, table: &Snapshot, index: &SnapshotIndex, pids: impl IntoIterator<Item = i32>) {

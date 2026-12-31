@@ -351,11 +351,16 @@ for (const width of [900, 1280]) {
       ...Array.from({ length: 6 }, (_, index) => ({ number: index + 2 })),
     ], [], true);
     const panel = reviews(page);
-    await panel.getByRole('button', { name: 'À vérifier (1)' }).click();
+    const chosen = panel.getByRole('button', { name: 'À vérifier (1)' });
+    await chosen.click();
     const rows = panel.locator(wide ? 'button[data-item]' : 'summary');
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText(recorded);
     await expect(rows).toContainText(unavailable);
+    // The system can draw its own colours: a line says then which half is chosen.
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(chosen).toHaveCSS('text-decoration-line', 'underline');
+    await expect(panel.getByRole('button', { name: 'Toutes (7)' })).toHaveCSS('text-decoration-line', 'none');
     expect(rig.calls).toEqual([{ read: { space: 'reviews', mark: false, cursor: expect.any(Object) } }]);
   });
 

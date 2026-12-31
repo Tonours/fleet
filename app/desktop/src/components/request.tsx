@@ -264,9 +264,7 @@ export function Go({ able: ready, waiting, className, children, ...props }: Omit
       aria-disabled={!able}
       className={cn(
         'group/go min-w-28 px-6',
-        able
-          ? 'focus-visible:px-3 group-has-[[data-enter]:focus]/decision:px-3 phone:px-6!'
-          : 'border-border text-muted-foreground hover:bg-background disabled:opacity-100 aria-disabled:opacity-100',
+        able && 'focus-visible:px-3 group-has-[[data-enter]:focus]/decision:px-3 phone:px-6!',
         className,
       )}
       {...props}

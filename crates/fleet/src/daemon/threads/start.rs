@@ -226,7 +226,7 @@ impl Threads {
     /// Whether a thread, live or resolved, has the name `slug` in the project.
     pub fn holds(&self, project: &str, slug: &str) -> CallResult<bool> {
         let holders = self.storage.thread_by_ref(&format!("{project}/{slug}"))?;
-        Ok(!holders.is_empty())
+        Ok(!holders.is_empty() || self.storage.dispatch_on(project, slug)?.is_some())
     }
 
     /// Refuses a slug a live thread has, or a resolved thread whose worktree
@@ -247,6 +247,11 @@ impl Threads {
                 kept.id,
                 kept.kept.as_deref().unwrap_or("worktree kept")
             ))),
+            (None, None) if self.storage.dispatch_on(slug, name)?.is_some() => {
+                Err(CallError::Refused(format!(
+                    "thread start refused: {slug}/{name} is already a thread on another machine"
+                )))
+            }
             (None, None) => Ok(()),
         }
     }
@@ -536,6 +541,45 @@ impl Threads {
     /// Whether this daemon starts the agent of a thread now.
     pub(crate) fn starts_agent_of(&self, id: &str) -> bool {
         self.launches.borrow().contains(id)
+    }
+
+    /// Starts the thread that another machine placed here, for the owner. Its
+    /// `repo` is a GitHub `owner/name`, found among the project's own.
+    pub(crate) async fn start_dispatched(
+        self: &Rc<Self>,
+        mut fields: super::super::asks::Params,
+        dispatch: &str,
+    ) -> TResult<ThreadStartResult> {
+        let slug = text(&fields, "project")?;
+        let known = || {
+            let project = self.projects.get(&slug);
+            project.ok_or_else(|| CallError::Range(format!("unknown project {slug}")))
+        };
+        if let Some(origin) = optional_text(&fields, "repo")? {
+            let repo = self
+                .repo_of_origin(&slug, &known()?, None, &origin, "it needs one repo")
+                .await?;
+            fields.insert("repo".into(), Value::from(repo));
+        }
+        // After the wait for git: the project may have changed meanwhile.
+        if !self.plain_start(&known()?, &fields, &text(&fields, "slug")?) {
+            return Err(CallError::refused(format!(
+                "thread start refused: project {slug} has a queue, a relay or a ticket team for it here"
+            ))
+            .into());
+        }
+        let mode = StartMode::Dispatch(dispatch.to_string());
+        self.start_as("owner".into(), None, fields, None, mode, None, None)
+            .await?
+            .ok_or_else(|| CallError::Other("thread start recorded nothing".into()).into())
+    }
+
+    /// Whether an owner's start with `fields` is the same on every machine: no
+    /// queue, relay or ticket of this one has a say in it.
+    pub(crate) fn plain_start(&self, project: &ProjectSpec, fields: &Params, slug: &str) -> bool {
+        project.queue.is_none()
+            && (project.relay.is_none() || !takes_project_relay(fields))
+            && self.tickets(None, slug).is_empty()
     }
 
     /// A new order's id.
@@ -959,7 +1003,9 @@ impl Threads {
                 self.ticket_free(&tickets, &created_by, &mode)?;
                 None
             }
-            StartMode::Check | StartMode::Now | StartMode::Order(_) => parent,
+            StartMode::Check | StartMode::Now | StartMode::Order(_) | StartMode::Dispatch(_) => {
+                parent
+            }
             StartMode::PrEvent(guard) => {
                 let dir = repo
                     .as_deref()
@@ -1137,6 +1183,12 @@ impl Threads {
             )
             .into());
         }
+        if binding.is_some() && matches!(mode, StartMode::Dispatch(_)) {
+            return Err(CallError::refused(
+                "thread start refused: a mission of this machine holds this ticket",
+            )
+            .into());
+        }
         let request = if let StartMode::FollowReview(key) = &mode {
             let stale = || CallError::refused(SUPERSEDED);
             let r = self.storage.current_review(key)?.ok_or_else(stale)?;
@@ -1222,6 +1274,7 @@ impl Threads {
                 target.as_ref().map(|(n, url)| (*n, url.as_str())),
                 Some((&binding, request)),
                 None,
+                None,
             )?
         } else {
             match (&mode, pr, pr_target.as_deref()) {
@@ -1230,6 +1283,9 @@ impl Threads {
                 }
                 (StartMode::Order(order), _, _) => {
                     self.storage.record_order_thread(&new_thread, order)?
+                }
+                (StartMode::Dispatch(id), _, _) => {
+                    self.storage.record_dispatched_thread(&new_thread, id)?
                 }
                 (StartMode::PrEvent(guard), _, _) => self
                     .storage
@@ -1263,6 +1319,7 @@ impl Threads {
             match &mode {
                 StartMode::Item(item) => format!(" from queued start {item}"),
                 StartMode::Order(order) => format!(" for order {}", order.id),
+                StartMode::Dispatch(id) => format!(" for dispatch {id}"),
                 _ => String::new(),
             }
         ));

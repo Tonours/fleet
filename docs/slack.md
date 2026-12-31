@@ -525,7 +525,7 @@ The *Reviews* group of the board and of `topo` shows active, queued and attentio
 
 ## What you get
 
-The daemon checks every minute, like the herdr notifications, and posts each item once.
+The daemon checks every minute and posts each item once.
 
 | Item | Shows | Buttons |
 | --- | --- | --- |
@@ -659,7 +659,7 @@ Fleet reads `ProgramArguments` from the top-level dictionary of the launchd plis
 
 Notifications about the same subject are grouped, in herdr and in Slack. The subject is the known root thread, otherwise the exact repository and PR number, otherwise the event's own subject.
 
-- **herdr** batches the pending items of a subject in one sweep, with the number of events and a bounded preview. Request sounds take precedence over completion sounds. A batch is acknowledged atomically after display; a crash between display and acknowledgement can repeat it.
+- **herdr** batches the pending items of a subject in one [check](board.md#interruptions), with the number of events and a bounded preview. Request sounds take precedence over completion sounds. A batch is acknowledged atomically after display; a crash between display and acknowledgement can repeat it.
 - **Slack** puts the event cards of a subject and channel in one thread for 24 hours from the root sending attempt. Every event keeps its own card, metadata and action guards. In a channel, replies with action buttons are also broadcast; informational replies stay in the thread. DMs never request a broadcast.
 - Questions, proposals, unknown effects, progress, digests and review results keep their own roots and routing. Quiet, mute and digest settings remain Slack-specific.
 - Free text under an event thread still follows its existing chief or subscriber routing, so subscribers can receive replies concerning the whole subject.

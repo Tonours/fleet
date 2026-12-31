@@ -96,7 +96,7 @@ export function Split({ columns, children }: { columns: boolean; children: React
       tabIndex={0}
       style={{ gridArea: `1 / ${line + 2}` }}
       // On the right of the line: the scroll bar of the column before is on its left.
-      className="z-20 w-2 cursor-col-resize touch-none justify-self-start select-none hover:shadow-[inset_2px_0_var(--edge)] focus-visible:shadow-[inset_2px_0_var(--foreground)] active:shadow-[inset_2px_0_var(--foreground)]"
+      className="z-20 w-2 cursor-col-resize touch-none justify-self-start select-none -outline-offset-2 hover:shadow-[inset_2px_0_var(--edge)] active:shadow-[inset_2px_0_var(--foreground)]"
       // The focus stays in the field where the owner writes.
       onMouseDown={(e) => e.preventDefault()}
       onPointerDown={(e: PointerEvent<HTMLDivElement>) => {

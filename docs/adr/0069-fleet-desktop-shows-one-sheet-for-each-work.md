@@ -42,7 +42,7 @@ The values live in `app/desktop/src/style.css`. A text is measured on the ground
 | `--warning` | to look at, in words | `#a34a10` | 5.4 on `#fbf4e4` | `#ffab78` | 8.1 on `#2f2615` |
 | `--primary-hover` | the filled button under the pointer | `#333339` | – | `#e8e8ec` | – |
 | `--control` | a plain button | `#fff` | – | `#26262b` | – |
-| `--control-hover` | a plain button under the pointer | `#f9f9fa` | – | `#2f2f35` | – |
+| `--control-hover` | a plain button under the pointer | `#f7f7f8` | – | `#2f2f35` | – |
 | `--hover` | any other thing under the pointer | `#f7f7f8` | – | `#1b1b1f` | – |
 | `--chip` | the ground of a key | `#f1f1f3` | – | `#303035` | – |
 | `--switched` | the chosen half of a switch | `#fff` | – | `#303035` | – |
@@ -90,7 +90,8 @@ Sizes are written in `rem`, so that the window still grows by one eighth from 2,
 | Bar | 56 px high. A tab has 136 to 224 px, the open one 184 at least and 340 at most | – |
 | Icon | 15 px, a line of 1.8 | 16 and 1.8 under a finger |
 | Hover, press | 100 ms | `--quick`, as today |
-| What arrives | 180 ms, `cubic-bezier(.2, .7, .2, 1)` | `--move`, new. `--settle` (160 ms) leaves with the last page that uses it |
+| What arrives | 180 ms, `cubic-bezier(.2, .7, .2, 1)` | `--settle`, which had 160 ms |
+| What leaves | 120 ms, `cubic-bezier(.4, 0, 1, 1)` | `--leave`, new |
 | Depth | A hairline of 1 px. A shadow only under what floats | By night a lighter ground replaces it |
 
 ## Components

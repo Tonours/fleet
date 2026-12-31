@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { order } from './factory';
 import { journal, open, source } from './rig';
 
 // Each entry opens one dialog of the application from the page.
@@ -108,3 +109,147 @@ for (const [name, show] of dialogs.slice(0, 2)) {
     await expect(trigger).toBeFocused();
   });
 }
+
+/** The picture of what closed stays until the test lets it go. */
+const hold = (page: Page) =>
+  page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...how) {
+      const fade = animate.apply(this, how);
+      if (this.matches('[data-part=left]')) fade.pause();
+      return fade;
+    };
+  });
+const left = (page: Page) => page.locator('[data-part=left]');
+const letGo = (page: Page) => left(page).evaluateAll((all) => all.forEach((el) => el.getAnimations()[0].finish()));
+
+for (const [name, trigger, what, zIndex] of [
+  ['a dialog', (page: Page) => page.getByRole('button', { name: 'Rechercher' }), (page: Page) => page.getByRole('dialog'), '40'],
+  ['a question', (page: Page) => page.getByRole('button', { name: 'Abandonner…' }), (page: Page) => page.getByRole('alertdialog'), '50'],
+  ['a menu', source, (page: Page) => page.getByRole('menu'), '30'],
+] as const)
+  test(`What closes is gone at once, and ${name} leaves a picture that only fades`, { tag: '@flow' }, async ({ page }) => {
+    await hold(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await open(page, undefined, true, true, {
+      prepare: (chat) => void Object.assign(chat.factory, { enabled: true, acts: true, orders: [order('export', 'building', Date.now())] }),
+    });
+    const space = (name: string | RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
+    await space(/^Usine/).click();
+    await trigger(page).click();
+    await expect(what(page)).toBeVisible();
+    await expect(left(page)).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(what(page)).toHaveCount(0);
+    await expect(trigger(page)).toBeFocused();
+    await expect(left(page)).toHaveCount(1);
+    expect(
+      await left(page).evaluate((el) => {
+        const { duration, easing } = el.getAnimations()[0].effect!.getTiming();
+        const { zIndex } = getComputedStyle(el);
+        const moves = el.getAnimations({ subtree: true }).filter((one) => one.playState === 'running').length;
+        return { duration, easing, zIndex, moves, named: el.querySelectorAll('[id], [role]').length };
+      }),
+    ).toEqual({ duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', zIndex, moves: 0, named: 0 });
+    // The page behind it answers.
+    await space('Mes PR').click();
+    await expect(space('Mes PR')).toHaveAttribute('aria-current', 'page');
+    await letGo(page);
+    await expect(left(page)).toHaveCount(0);
+    // With less motion asked, nothing is left.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await space(/^Usine/).click();
+    await trigger(page).click();
+    await expect(what(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(what(page)).toHaveCount(0);
+    await expect(trigger(page)).toBeFocused();
+    await expect(left(page)).toHaveCount(0);
+  });
+
+test('What closes while it opens fades from where it had come', { tag: '@flow' }, async ({ page }) => {
+  await hold(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, undefined, true, true);
+  const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+  /** The page thinks that this long went by since it was asked first. */
+  const later = (time: number) =>
+    page.evaluate((time) => {
+      const now = performance.timeOrigin;
+      performance.now = () => now + time;
+    }, time);
+  for (const [open, state] of [
+    [0, { opacity: '0', translate: '0px 8px' }],
+    [180, { opacity: '1', translate: 'none' }],
+  ] as const) {
+    await later(0);
+    await page.keyboard.press('Control+k');
+    await expect(dialog).toBeVisible();
+    await later(open);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(
+      await left(page).locator('.layer').evaluate((el) => {
+        const { opacity, translate } = getComputedStyle(el);
+        return { opacity, translate };
+      }),
+    ).toEqual(state);
+    await letGo(page);
+    await expect(left(page)).toHaveCount(0);
+  }
+});
+
+test('A dialog fades from where it was read', { tag: '@flow' }, async ({ page }) => {
+  await hold(page);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, undefined, true, true);
+  await page.keyboard.press('?');
+  const dialog = page.getByRole('dialog', { name: 'Raccourcis' });
+  await expect(dialog).toBeVisible();
+  const scroller = '.overflow-y-auto';
+  await dialog.locator(scroller).evaluate(
+    (el) =>
+      new Promise((moved) => {
+        el.addEventListener('scroll', moved, { once: true });
+        el.scrollTop = 90;
+      }),
+  );
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(await left(page).locator(scroller).evaluate((el) => el.scrollTop)).toBe(90);
+});
+
+test('A dialog that takes the place of another one finds its veil there', { tag: '@flow' }, async ({ page }) => {
+  await hold(page);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(
+    page,
+    (b) => {
+      b.needsYou.blocked.more = 3;
+      b.needsYou.unknown.more = 2;
+    },
+    true,
+    true,
+    {
+      prepare: (chat) => {
+        chat.queue.enabled = true;
+        chat.blockages.enabled = true;
+      },
+    },
+  );
+  const veil = page.locator('.veil:not([data-part=left] *)');
+  const pictured = left(page).locator('.veil');
+  await page.getByRole('button', { name: 'Toutes les demandes' }).click();
+  await expect(veil).toHaveCSS('animation-name', 'appear');
+  await page.getByRole('dialog').getByRole('button', { name: 'Voir les agents bloqués' }).click();
+  await expect(page.getByRole('dialog', { name: 'Agents bloqués' })).toBeVisible();
+  await expect(veil).toHaveCSS('animation-name', 'none');
+  await expect(left(page)).toHaveCount(1);
+  await expect(pictured).toHaveCount(0);
+  await letGo(page);
+  await expect(left(page)).toHaveCount(0);
+  // The last one takes it away.
+  await page.keyboard.press('Escape');
+  await expect(pictured).toHaveCount(1);
+});

@@ -3,6 +3,7 @@ import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react
 import { flushSync } from 'react-dom';
 import { cn } from '#lib/utils';
 import { useBack } from '../../back';
+import { fades } from '../../fades';
 import { useReturnFocus } from '../../modal';
 import { Button } from './button';
 
@@ -70,7 +71,7 @@ export function Dialog({
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
       <Base.Portal>
-        <Base.Backdrop className="appear fixed inset-0 z-40 bg-(--scrim)" />
+        <Base.Backdrop ref={fades} className="veil fixed inset-0 z-40 bg-(--scrim)" />
         <Base.Popup
           ref={setPopup}
           aria-label={label}
@@ -79,7 +80,7 @@ export function Dialog({
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
             // The clear border shows in forced colours, where nothing draws the shadow.
-            'arrive layer @container fixed inset-x-0 top-(--above) bottom-(--below) z-40 m-auto flex h-fit max-h-[min(94vh-var(--above)-var(--below),48rem)] w-[min(94vw,30rem)] flex-col rounded-md border border-transparent wrap-anywhere shadow-overlay text-foreground',
+            'layer @container fixed inset-x-0 top-(--above) bottom-(--below) z-40 m-auto flex h-fit max-h-[min(94vh-var(--above)-var(--below),48rem)] w-[min(94vw,30rem)] flex-col rounded-lg border border-transparent wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}
@@ -98,7 +99,7 @@ export function Dialog({
               // A 0% basis inside h-fit collapses the body to min-h-16 in macOS WebKit.
               whole ? 'flex-none' : 'flex-auto overflow-y-auto overscroll-contain',
               // A header inside the scroller stays still as its results change.
-              header == null ? 'rounded-t-md [scrollbar-gutter:stable]' : 'pt-4',
+              header == null ? 'rounded-t-lg [scrollbar-gutter:stable]' : 'pt-4',
               inset,
             )}
           >
@@ -106,8 +107,9 @@ export function Dialog({
           </div>
           {footer && (
             <div
+              data-part="dialog-foot"
               className={cn(
-                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-md border-t border-border bg-surface-subtle py-3',
+                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-border bg-surface-subtle py-3',
                 inset,
               )}
             >

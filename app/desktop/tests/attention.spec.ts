@@ -473,7 +473,7 @@ for (const [width, height, colorScheme] of [
         await page.keyboard.press('Shift+Tab');
         await page.keyboard.press('Tab');
         await expect(locator).toBeFocused();
-        expect(await focusMark(page, locator)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+        expect(await focusMark(page, locator)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
         const box = (await locator.boundingBox())!;
         expect(box.width).toBeGreaterThan(24);
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1);

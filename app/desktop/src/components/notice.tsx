@@ -1,8 +1,8 @@
-import { CircleX, TriangleAlert } from 'lucide-react';
+import { CircleAlert, CircleX } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '#lib/utils';
 
-const tones = { warning: [TriangleAlert, 'text-warning'], destructive: [CircleX, 'text-destructive'] } as const;
+const tones = { warning: [CircleAlert, 'text-warning'], destructive: [CircleX, 'text-destructive'] } as const;
 
 /** One line under the bar, above every column: what to know before reading them. */
 export function Notice({ tone = 'warning', children }: { tone?: keyof typeof tones; children: ReactNode }) {

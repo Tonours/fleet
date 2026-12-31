@@ -140,7 +140,7 @@ function Outcome({ run, at, latest }: { run: ReviewRun; at: string; latest?: str
   return (
     <div
       data-part="outcome"
-      className="rounded-md border border-border bg-surface-subtle/50 px-4 py-3"
+      className="rounded-lg border border-border bg-surface-subtle/50 px-4 py-3"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <strong className="break-all font-mono text-xs text-foreground">
@@ -515,6 +515,21 @@ export function Reviews({
     setOnlyCheck(check);
     setSelectedPull('');
   }
+  const byState = (attentionCount > 0 || onlyCheck) && (
+    <div role="group" aria-label="Filtrer par état" className="flex w-fit max-w-full flex-wrap rounded-md bg-accent p-0.5">
+      {([['Toutes', items.length, false], ['À vérifier', attentionCount, true]] as const).map(([name, count, check]) => (
+        <Button
+          key={name}
+          variant="ghost"
+          aria-pressed={onlyCheck === check}
+          className="rounded-sm px-2.5 py-0.75 -outline-offset-2 aria-pressed:bg-switched aria-pressed:text-foreground aria-pressed:shadow-(--switched-depth) forced-colors:aria-pressed:underline"
+          onClick={() => filter(check)}
+        >
+          {name} ({count})
+        </Button>
+      ))}
+    </div>
+  );
   if (desktop && d.dialogue && items.length > 0) {
     const latestSha = selected?.candidates.length === 1 ? selected.candidates[0] : undefined;
     const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
@@ -557,31 +572,12 @@ export function Reviews({
                   type="search"
                   aria-label="Filtrer les reviews"
                   placeholder="Filtrer les reviews…"
-                  className="bg-background pl-8"
+                  className="pl-8"
                   value={query}
                   onChange={(e) => search(e.target.value)}
                 />
               </div>
-              {(attentionCount > 0 || onlyCheck) && (
-                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
-                  <Button
-                    variant="ghost"
-                    aria-pressed={!onlyCheck}
-                    className="px-2 aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
-                    onClick={() => filter(false)}
-                  >
-                    Toutes ({items.length})
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    aria-pressed={onlyCheck}
-                    className="px-2 aria-pressed:bg-secondary aria-pressed:font-semibold aria-pressed:text-foreground"
-                    onClick={() => filter(true)}
-                  >
-                    À vérifier ({attentionCount})
-                  </Button>
-                </div>
-              )}
+              {byState}
             </div>
           )}
           <div className="scroller min-h-0 flex-1 overscroll-contain">
@@ -640,7 +636,7 @@ export function Reviews({
             {error && <p role="status">{error}</p>}
             {next && (
               <Button
-                variant="soft"
+                variant="outline"
                 className="mt-2"
                 aria-disabled={disabled || busy}
                 during="Lecture…"
@@ -737,7 +733,7 @@ export function Reviews({
               <div className="mt-6">
                 <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
                 <Button
-                  variant="soft"
+                  variant="outline"
                   className="mt-2"
                   onClick={() =>
                     talkAbout.open({
@@ -799,26 +795,7 @@ export function Reviews({
               onChange={(e) => search(e.target.value)}
             />
           </div>
-          {(attentionCount > 0 || onlyCheck) && (
-            <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filtrer par état">
-              <Button
-                variant="ghost"
-                aria-pressed={!onlyCheck}
-                className={!onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
-                onClick={() => filter(false)}
-              >
-                Toutes ({items.length})
-              </Button>
-              <Button
-                variant="ghost"
-                aria-pressed={onlyCheck}
-                className={onlyCheck ? 'bg-surface-strong text-foreground' : undefined}
-                onClick={() => filter(true)}
-              >
-                À vérifier ({attentionCount})
-              </Button>
-            </div>
-          )}
+          {byState}
         </div>
       )}
       {sections.map(

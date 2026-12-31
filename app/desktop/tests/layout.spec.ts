@@ -841,7 +841,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.keyboard.press('j');
       const row = page.locator('aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
-      expect(await focusMark(page, row)).toMatchObject({ ring: null, asked: { width: 2, ink: true } });
+      expect(await focusMark(page, row)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
     }
   });
 }
@@ -882,23 +882,24 @@ test('A decision put first from the list leaves navigation shortcuts to Fleet', 
   await expect(question).toContainText('Autoriser une synchronisation manuelle');
 });
 
-test('Keyboard focus darkens the composer border, without a ring', { tag: '@flow' }, async ({ page }) => {
+test('Keyboard focus draws one ring, around the whole message', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const form = page.locator('[data-part=composer] form');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await page.getByRole('main').focus();
-  const [rest, darker, ink] = await form.evaluate((el) => {
+  const [ring, ink] = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));
-    probe.style.color = 'var(--muted-foreground)';
+    probe.style.color = 'var(--ring)';
     const { color } = getComputedStyle(probe);
     probe.remove();
-    return [getComputedStyle(el).borderTopColor, color, getComputedStyle(document.body).color];
+    return [color, getComputedStyle(document.body).color];
   });
-  await input.focus();
-  expect(rest).not.toBe(darker);
-  await expect(form).toHaveCSS('border-top-color', darker);
   for (const part of [form, input]) await expect(part).toHaveCSS('outline-style', 'none');
-  // With more contrast asked, one ring, around the whole box.
+  await input.focus();
+  await expect(form).toHaveCSS('outline', `2px solid ${ring}`);
+  await expect(input).toHaveCSS('outline-style', 'none');
+  // With more contrast asked, the same one in ink.
+  expect(ring).not.toBe(ink);
   await page.emulateMedia({ contrast: 'more' });
   await expect(form).toHaveCSS('outline', `2px solid ${ink}`);
   await expect(input).toHaveCSS('outline-style', 'none');

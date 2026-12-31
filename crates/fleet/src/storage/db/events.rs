@@ -1,6 +1,13 @@
 //! Owner PRs and events, with the ticks they admit.
 use super::*;
 
+/// The live threads, discussions aside, whose panes ran for `?2` milliseconds or more
+/// at `?1`, counted from the start of their budget.
+/// The `+` keeps `kind` from choosing the index: without statistics SQLite
+/// would read every pane session once per live thread.
+#[doc(hidden)]
+pub const THREADS_OVER_BUDGET: &str = "SELECT * FROM threads t WHERE t.state NOT IN ('resolved', 'failed') AND t.kind != 'discussion' AND (SELECT COALESCE(SUM(MAX(0, CAST(ROUND((MIN(julianday(COALESCE(s.ended_at, ?1)), julianday(?1)) - MAX(julianday(s.started_at), julianday(COALESCE(t.budget_from, t.created_at)))) * 86400000) AS INTEGER))), 0) FROM sessions s WHERE s.thread = t.id AND +s.kind = 'pane') >= ?2 ORDER BY t.created_at, t.rowid";
+
 impl Storage {
     pub fn owner_prs(&self) -> Result<Vec<OwnerPr>, StorageError> {
         self.with("read owner prs", |conn| {
@@ -29,7 +36,8 @@ impl Storage {
         changes: &EventChanges,
         at: &str,
     ) -> Result<Vec<String>, StorageError> {
-        self.with("apply owner events", |conn| {
+        let mut pr_added = false;
+        let added = self.with("apply owner events", |conn| {
             transaction(conn, true, || {
                 for repo in &changes.repos {
                     execute(
@@ -102,7 +110,8 @@ impl Storage {
                         ],
                     )? > 0
                     {
-                        if matches!(event.kind, EventKind::Approved | EventKind::Ready | EventKind::Feedback | EventKind::Red | EventKind::Conflict | EventKind::Ended | EventKind::Thread) {
+                        pr_added |= event.kind.is_pr();
+                        if event.kind.is_pr() || event.kind == EventKind::Thread {
                             journal::journal_in(conn, "event", event.thread.as_deref(), &event.subject, event.kind.as_str())?;
                         }
                         added.push(id);
@@ -110,7 +119,17 @@ impl Storage {
                 }
                 Ok(added)
             })
-        })
+        })?;
+        if pr_added {
+            self.pr_events.notify_one();
+        }
+        Ok(added)
+    }
+
+    /// Waits until a commit stored new PR events. One stored while nobody waits ends the
+    /// next wait at once; only the notification loop may wait.
+    pub(crate) async fn pr_events_stored(&self) {
+        self.pr_events.notified().await;
     }
 
     pub fn event(&self, id: &str) -> Result<Option<OwnerEvent>, StorageError> {
@@ -527,7 +546,7 @@ impl Storage {
         self.with("read threads over budget", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM threads t WHERE t.state NOT IN ('resolved', 'failed') AND t.kind != 'discussion' AND (SELECT COALESCE(SUM(MAX(0, CAST(ROUND((MIN(julianday(COALESCE(s.ended_at, ?1)), julianday(?1)) - MAX(julianday(s.started_at), julianday(COALESCE(t.budget_from, t.created_at)))) * 86400000) AS INTEGER))), 0) FROM sessions s WHERE s.thread = t.id AND s.kind = 'pane') >= ?2 ORDER BY t.created_at, t.rowid",
+                THREADS_OVER_BUDGET,
                 params![now, budget_ms],
                 thread_row,
             )

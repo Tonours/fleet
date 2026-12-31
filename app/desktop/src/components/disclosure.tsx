@@ -1,7 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { cn } from '#lib/utils';
-import { bleed } from './ui/button';
 
 /** A native `details`, so find-in-page opens it. `item` puts it on the J and K path. */
 export function Disclosure({
@@ -18,7 +17,7 @@ export function Disclosure({
     >
       <summary
         data-item={item ? '' : undefined}
-        className={cn('cursor-pointer list-none rounded-sm py-2 text-foreground hover:bg-accent [&::-webkit-details-marker]:hidden', bleed)}
+        className="bleed cursor-pointer list-none rounded-sm py-2 text-foreground hover:bg-accent [&::-webkit-details-marker]:hidden"
       >
         <span className="flex items-start gap-2">
           <ChevronRight className="my-0.5 size-4 shrink-0 text-muted-foreground" />

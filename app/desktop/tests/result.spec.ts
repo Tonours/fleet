@@ -117,6 +117,7 @@ test('9A-1 · opening a complete observation never records it', { tag: '@flow' }
   await add.click();
   for (const name of ['Scénario', 'Étapes suivies', 'Comportement observé'])
     await dialog.getByLabel(name).fill(name);
+  expect(await filled(page)).toEqual(['Enregistrer mon observation']);
   await dialog.getByText('Plus tard').click();
   // The kept draft is complete: its button is ready at once, where the first click was.
   await add.dblclick();
@@ -304,8 +305,10 @@ test('lifting the block of a lost publication waits on its button', { tag: '@flo
   await dialog.getByText('Préparer la section Vérifications').click();
   await dialog.getByRole('button', { name: 'Publier sur la PR' }).click();
   await dialog.getByRole('button', { name: 'Vérifier la publication' }).click();
+  const lift = dialog.getByRole('button', { name: 'Relire la PR et lever le blocage' });
+  await expect(lift).toBeEnabled();
   const held = holdRequest('proof');
-  await dialog.getByRole('button', { name: 'Relire la PR et lever le blocage' }).click();
+  await lift.click();
   const waits = dialog.locator('button[data-waiting]');
   await expect(waits).toHaveAccessibleName('Lecture…');
   await expect(waits).toBeFocused();

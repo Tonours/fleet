@@ -1929,6 +1929,77 @@ async function fits(page: Page) {
   expect(clipped).toEqual([]);
 }
 
+test('Factory learning shows the plan pilot before the first order closes', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [reading], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!, { last: null, unread: 0, improvements: [] });
+    Object.assign(peer.study!.diagnostics!, {
+      orders: 0, pilot: { orders: 1, planned: 1, failures: 0, unknown: 0, decision: 'monitor' },
+    });
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const study = studyPage(page);
+  await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('Plans (1 sur 1)');
+  await expect(study.getByText(/^Mesures sur/)).toHaveCount(0);
+  await expect(study.getByRole('table')).toHaveCount(0);
+});
+
+test('Factory learning opens a verified order beyond the first page of history', { tag: '@flow' }, async ({ page }) => {
+  const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });
+  const { chat } = await factory(page, [over, old], (peer) => {
+    learned(peer);
+    peer.size = 1;
+    const item = peer.study!.improvements.at(-1)!;
+    item.work = old.id;
+    Object.assign(item.learning!, { workKind: 'order', pruned: false });
+  });
+  await enter(page);
+  await show(page, /^Améliorer/);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item.getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
+  await item.getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(rows(page).filter({ hasText: 'Ranger les factures' })).toHaveAttribute('aria-current', 'true');
+  expect(chat.factory.calls).toContainEqual(expect.objectContaining({ order: old.id }));
+  expect(chat.factory.calls.some(call => 'before' in call && call.before)).toBe(false);
+});
+
+test('Factory learning activates only a confirmed change on its original target once', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const proposal = peer.study!.improvements[0];
+  const item = peer.study!.improvements.at(-1)!;
+  const progress = item.learning!;
+  const activate = (one: Improvement) => peer.act({
+    act: 'learn', id: one.id, revision: one.learning!.revision, change: { kind: 'activate' },
+  });
+  const rejected = (one: Improvement) => {
+    const before = structuredClone(one);
+    expect(activate(one)).toMatchObject({ order: null, refused: expect.any(String) });
+    expect(one).toEqual(before);
+  };
+  rejected(proposal);
+  progress.bound = false;
+  rejected(item);
+  progress.bound = true;
+  for (const stage of ['working', 'abandoned', 'unknown', 'blocked'] as const) {
+    progress.stage = stage;
+    rejected(item);
+  }
+  progress.stage = 'unknown';
+  progress.canVerify = true;
+  peer.confirmedMerges.set(item.work!, 99);
+  rejected(item);
+  progress.canVerify = false;
+  progress.stage = 'merged';
+  expect(activate(item)).toMatchObject({ order: item.id, refused: null });
+  expect(progress).toMatchObject({ stage: 'observing', activatedAt: now, revision: 2 });
+  peer.now += 60_000;
+  rejected(item);
+  expect(progress.activatedAt).toBe(now);
+});
+
 test('Factory learning keeps an edited brief on refusal, attaches the selected proof and records a dismissal', { tag: '@flow' }, async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -2325,7 +2396,6 @@ test('Factory learning requests owner confirmation to check a stale pull request
   const { chat } = await factory(page, [], (peer) => {
     learned(peer);
     Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'unknown', canVerify: true });
-    peer.refusal = 'the original pull request could not be confirmed as merged';
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await enter(page);
@@ -2339,7 +2409,7 @@ test('Factory learning requests owner confirmation to check a stale pull request
   await confirm.click();
   await expect(item).toContainText('Fusion de la PR initiale non confirmée');
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toHaveCount(0);
-  chat.factory.refusal = undefined;
+  chat.factory.confirmedMerges.set('t1', 26);
   await confirm.click();
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
   expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'learn', revision: 1, change: { kind: 'activate' } });

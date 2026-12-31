@@ -321,6 +321,8 @@ export function factoryPeer(now: number) {
     projects: ['web'],
     orders: [] as FullOrder[],
     threads: [] as Member[],
+    /** Pull request confirmed by a fresh lookup for the original thread. */
+    confirmedMerges: new Map<string, number>(),
     /** Closed orders of one page. */
     size: 25,
     failure: undefined as string | undefined,
@@ -455,6 +457,16 @@ export function factoryPeer(now: number) {
         if (change.kind === 'launch' && (item.state !== 'open' || !progress.bound || !progress.route)) {
           return refused('the improvement is no longer open on its original target');
         }
+        if (change.kind === 'activate') {
+          const { activatedAt, bound, canVerify, pr, stage, workKind } = progress;
+          const verify = stage === 'unknown' && workKind === 'thread' && canVerify && pr != null;
+          if (item.state !== 'started' || !item.work || !workKind || !bound || activatedAt != null || (stage !== 'merged' && !verify)) {
+            return refused('only a merged change on the original target can be activated once');
+          }
+          if (verify && peer.confirmedMerges.get(item.work) !== pr) {
+            return refused('the original pull request could not be confirmed as merged');
+          }
+        }
         if (change.kind === 'verdict') {
           const issue = checkVerdict(item, change, peer.orders);
           if (issue) return refused(issue);
@@ -483,6 +495,7 @@ export function factoryPeer(now: number) {
           progress.reason = change.reason;
         } else if (change.kind === 'activate') {
           progress.stage = 'observing';
+          progress.canVerify = false;
           progress.activatedAt = now;
         } else if (change.kind === 'verdict') {
           progress.stage = 'evaluated';

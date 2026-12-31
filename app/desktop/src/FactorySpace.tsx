@@ -376,8 +376,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         acted={orders.act}
         going={improving.map(({ one }) => one.id)}
         agent={work}
-        opens={(id) => {
-          const to = open.some((one) => one.id === id) ? 'open' : past.rows.some((one) => one.id === id) ? 'closed' : undefined;
+        opens={(id, knownOrder) => {
+          const to = open.some((one) => one.id === id) ? 'open' : knownOrder || past.rows.some((one) => one.id === id) ? 'closed' : undefined;
           return to && (() => {
             show(to);
             pick(id);

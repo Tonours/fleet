@@ -17,8 +17,8 @@ interface Props {
   now: string;
   offline: boolean;
   acted: () => void;
-  /** Opens the order that an improvement became, when the list has it. */
-  opens: (work: string) => (() => void) | undefined;
+  /** A verified order can be fetched directly. Legacy work may be a thread. */
+  opens: (work: string, knownOrder: boolean) => (() => void) | undefined;
   /** The improvements whose agent is still at it. */
   going: string[];
   /** Opens the agent that carries one outside of any order. */
@@ -178,7 +178,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
               const progress = one.learning;
               const legacy = progress?.stage === 'unknown' && !progress.workKind;
               const work = mayLinkWork(progress) ? one.work : null;
-              const go = work && progress?.workKind !== 'thread' ? opens(work) : undefined;
+              const go = work && progress?.workKind !== 'thread' ? opens(work, progress?.workKind === 'order') : undefined;
               const see = work && !go && progress?.workKind !== 'order' ? agent(work) : undefined;
               const became = progress ? `${stageOf(progress)} · ${one.target}`
                 : one.state !== 'started' ? 'écartée' : `${going.includes(one.id) ? 'en cours' : 'lancée'} sur ${one.target}`;

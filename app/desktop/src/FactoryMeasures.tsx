@@ -45,9 +45,20 @@ function labels(counts: Record<string, number>, names: Record<string, string>) {
   return Object.entries(counts).filter(([, n]) => n > 0).map(([key, n]) => `${names[key] ?? key} (${n})`).join(' · ');
 }
 
+function PlanPilot({ pilot }: Pick<Diagnostics, 'pilot'>) {
+  if (!pilot.orders) return null;
+  return (
+    <section aria-label="Pilote des plans" className="text-sm/5">
+      <h4 className="m-0 text-sm font-medium">Pilote des plans</h4>
+      <p className="m-0">Plans ({pilot.planned} sur {pilot.orders}) · Échecs attribués au plan ({pilot.failures}) · Causes à déterminer ({pilot.unknown})</p>
+      <p className="m-0 text-muted-foreground">{pilotText[pilot.decision]}</p>
+    </section>
+  );
+}
+
 export function Observations({ sample }: { sample: Diagnostics }) {
   const { pilot } = sample;
-  if (!sample.orders) return null;
+  if (!sample.orders) return <PlanPilot pilot={pilot} />;
   const why = labels(sample.causes, causes);
   return (
     <Disclosure summary={`Mesures sur ${ordersOf(sample.orders)} terminé${sample.orders > 1 ? 's' : ''}${sample.truncated ? ' · historique limité' : ''}`}>
@@ -76,13 +87,7 @@ export function Observations({ sample }: { sample: Diagnostics }) {
           </tbody>
         </table>
         <Totals sample={sample} />
-        {pilot.orders > 0 && (
-          <section aria-label="Pilote des plans">
-            <h4 className="m-0 text-sm font-medium">Pilote des plans</h4>
-            <p className="m-0">Plans ({pilot.planned} sur {pilot.orders}) · Échecs attribués au plan ({pilot.failures}) · Causes à déterminer ({pilot.unknown})</p>
-            <p className="m-0 text-muted-foreground">{pilotText[pilot.decision]}</p>
-          </section>
-        )}
+        <PlanPilot pilot={pilot} />
       </div>
     </Disclosure>
   );

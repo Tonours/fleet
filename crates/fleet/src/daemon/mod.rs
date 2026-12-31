@@ -38,6 +38,7 @@ pub mod modes;
 pub mod notification_groups;
 pub mod orders;
 pub mod panes;
+pub mod placement;
 pub mod pr_overview;
 pub mod progress;
 pub mod projects;

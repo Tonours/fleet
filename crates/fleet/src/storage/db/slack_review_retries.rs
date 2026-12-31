@@ -225,7 +225,8 @@ impl Storage {
     }
 
     /// Moves the start of a waiting attempt without counting another one. A start that
-    /// failed may have freed the name of its discussion, which reads as failed again.
+    /// failed may have freed the name of its discussion, which reads as failed again
+    /// unless a thread on another machine took that name.
     pub fn postpone_slack_review_retry(
         &self,
         thread: &str,
@@ -241,7 +242,8 @@ impl Storage {
                 execute(
                     conn,
                     "UPDATE threads SET state = 'failed', error = 'its review could not start again', resolution = NULL, resolved_at = NULL, resolved_head = NULL, resolve_reason = NULL, kept = NULL, updated_at = ?
-                     WHERE id = ? AND state = 'resolved' AND resolve_reason = ?",
+                     WHERE id = ? AND state = 'resolved' AND resolve_reason = ?
+                       AND NOT EXISTS (SELECT 1 FROM dispatches d WHERE d.project = threads.project AND d.slug = threads.slug AND d.state IN ('sent','started'))",
                     params![now(), thread, FREED_FOR_RETRY],
                 )?;
                 Ok(())

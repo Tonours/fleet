@@ -874,7 +874,8 @@ export function Conversation({
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
-  const [page, setPage] = useState<Page & { loadedBefore?: Turn }>();
+  /** `ended`: its last turn was read alone and is over. The page is read again, for what came after it. */
+  const [page, setPage] = useState<Page & { loadedBefore?: Turn; ended?: boolean }>();
   const id = useRef<string | undefined>(subject?.saved ?? (!subject ? 'global' : undefined));
   const [offset, setOffset] = useState(0);
   /** The first turn of each page that the owner left behind on the way to older ones. */
@@ -1042,6 +1043,10 @@ export function Conversation({
   const alive = useRef(true);
   const sequence = useRef(0);
   const loading = useRef(false);
+  /** The `sequence` that the turn being written is read in. A page and this turn are never read together. */
+  const following = useRef<number>(undefined);
+  /** The page was to be read during that time. */
+  const overdue = useRef(false);
   const paused = scope.board.paused;
   const disabled = scope.disabled || paused || busy;
   /** Of the conversation: an older page does not hold it. */
@@ -1281,7 +1286,9 @@ export function Conversation({
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
   useEffect(() => {
-    if (!loading.current && !scope.disabled && !busy) reload((n) => n + 1);
+    if (loading.current || scope.disabled || busy) return;
+    if (following.current === sequence.current) overdue.current = true;
+    else reload((n) => n + 1);
   }, [poll]);
   useEffect(() => onReturn(() => reload((n) => n + 1)), []);
 
@@ -1500,14 +1507,41 @@ export function Conversation({
       setDragging(false);
     }
   }, [canStageFiles, dragging]);
+  /** Only the turn being written, unless the page itself is in doubt. What a newer page has replaced is dropped. */
+  const follow = useEffectEvent(() => {
+    if (loading.current || following.current === sequence.current || away()) return;
+    const operation = page?.turns.at(-1)?.operation;
+    if (!operation || page?.ended || error || uncertain) return reload((n) => n + 1);
+    const read = sequence.current;
+    const current = () => alive.current && sequence.current === read;
+    following.current = read;
+    overdue.current = false;
+    exchange(scope, 'operation', { epoch, operation })
+      .then(
+        ({ turn }) => {
+          if (!current()) return;
+          const ended = turn?.state !== 'pending';
+          if (turn)
+            setPage((was) =>
+              was?.turns.at(-1)?.operation === operation
+                ? { ...was, turns: [...was.turns.slice(0, -1), turn], ended }
+                : was,
+            );
+          if (ended || overdue.current) reload((n) => n + 1);
+        },
+        () => current() && reload((n) => n + 1),
+      )
+      .finally(() => {
+        if (following.current === read) following.current = undefined;
+      });
+  });
   // Stream live thinking/tool steps and partial text while a turn is running.
+  const follows = isPending || !!page?.ended;
   useEffect(() => {
-    if (!active || !isPending || scope.disabled || busy || paused) return;
-    const timer = window.setInterval(() => {
-      if (!loading.current && !away()) reload((n) => n + 1);
-    }, 350);
+    if (!active || !follows || scope.disabled || busy || paused) return;
+    const timer = window.setInterval(follow, 350);
     return () => window.clearInterval(timer);
-  }, [active, isPending, scope.disabled, busy, paused]);
+  }, [active, follows, scope.disabled, busy, paused]);
 
   async function addFiles(list: FileList | File[]) {
     if (!canStageFiles) return;

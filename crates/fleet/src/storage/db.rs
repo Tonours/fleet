@@ -19,7 +19,7 @@ pub(crate) mod work_results;
 pub use ci_recovery::{CiChecks, CiIncident, CiResults};
 mod specialist_pr;
 pub(crate) use specialist_pr::FollowupRead;
-pub use specialist_pr::{Checkout, Followup, SpecialistStart};
+pub use specialist_pr::{Checkout, Followup, PR_FOLLOWUPS, SpecialistStart};
 mod attention;
 pub use attention::DesktopWatch;
 pub(crate) mod agent_dialogue;
@@ -47,6 +47,7 @@ pub use review_followup::ReviewFollowup;
 mod tech_pr;
 mod thread_prune;
 mod thread_steps;
+mod unsynced;
 pub use journal::{JournalEvent, JournalFilter, JournalPage, wake_label};
 pub use relays::RelayRecord;
 pub use tech_pr::{OwnerPrReview, OwnerReviewState, TechPrMessage, TechPrScan};
@@ -270,10 +271,13 @@ mod asks;
 pub(crate) mod board_rows;
 mod decisions;
 mod events;
+pub use events::THREADS_OVER_BUDGET;
 mod fix_grants;
 mod reuse;
 pub use fix_grants::FixGrant;
+mod dispatches;
 mod migrations;
+pub use dispatches::{DispatchRecord, DispatchState, NewDispatch, Receipt};
 mod orders;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 mod studies;
@@ -480,6 +484,21 @@ string_enum!(EventKind {
     Spend => "spend",
     Report => "report",
 });
+
+impl EventKind {
+    /// True for the events the PR watch stores.
+    pub fn is_pr(self) -> bool {
+        matches!(
+            self,
+            Self::Approved
+                | Self::Ready
+                | Self::Feedback
+                | Self::Red
+                | Self::Conflict
+                | Self::Ended
+        )
+    }
+}
 
 string_enum!(SlackMode {
     Buttons => "buttons",
@@ -2762,6 +2781,8 @@ pub struct Storage {
     /// Why the daemon holds launches after a mode fallback at boot. Memory
     /// only: the owner's pause flag is untouched and a restart clears it.
     mode_hold: RefCell<Option<String>>,
+    /// Holds one permit once a commit stored new PR events.
+    pr_events: tokio::sync::Notify,
 }
 
 impl fmt::Debug for Storage {
@@ -2793,6 +2814,7 @@ impl Storage {
             reads: RefCell::default(),
             mode: RefCell::default(),
             mode_hold: RefCell::default(),
+            pr_events: tokio::sync::Notify::new(),
         })
     }
 
@@ -3015,7 +3037,7 @@ impl Storage {
         &self,
         buckets: &BTreeMap<(i64, String), crate::health::Counts>,
     ) -> Result<(), StorageError> {
-        self.with("flush health", |conn| transaction(conn, true, || {
+        self.with_unsynced("flush health", |conn| transaction(conn, true, || {
             for ((hour, key), c) in buckets {
                 execute(conn, "INSERT INTO health_buckets(hour,key,calls,ok,failed,timeouts,cancelled,duration_us,max_us)
                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
@@ -3038,7 +3060,7 @@ impl Storage {
             until.div_euclid(hour) * hour + if until.rem_euclid(hour) == 0 { 0 } else { hour };
         self.with("read health", |conn| {
             let mut result = serde_json::json!({"since":iso_string(floor),"until":iso_string(ceil),
-                "bucketMs":hour,"crashLossBoundMs":crate::health::FLUSH_MS,
+                "bucketMs":hour,"crashLossBoundMs":crate::health::FLUSH_MS,"powerLossBoundMs":null,
                 "host":{},"command":{},"socket":{},"board":{},"runtime":{}});
             let mut stmt = conn.prepare_cached("SELECT key,sum(calls),sum(ok),sum(failed),sum(timeouts),sum(cancelled),sum(duration_us),max(max_us) FROM health_buckets WHERE hour >= ?1 AND hour < ?2 GROUP BY key ORDER BY key")?;
             let mut rows = stmt.query(params![floor,ceil])?;

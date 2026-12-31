@@ -55,7 +55,7 @@ test('an order, its agent and its PR are one work, under a name that does not ch
   const held = { members: [agent('t-a')], groups: { progress: [pull(7, 'Checks running', { forYou: false })] } };
   const [before, after] = [read({ ...held, orders: [alone], groups: {} }), read({ ...held, orders: [opened] })];
   assert.deepEqual(reads(after), { 'Sans toi': ['Ordre a: Écrit le code'] });
-  assert.deepEqual([before, after].map(({ going }) => going.map(({ key }) => key)), [['order:a'], ['order:a']]);
+  assert.deepEqual([before, after].map(({ going }) => going.map(({ key }) => key)), [['t-a'], ['t-a']]);
   assert.equal(after.going[0].pull, 7);
 
   // The daemon can read its PR before its order. A draft says nothing of it, and its agent has it.
@@ -82,8 +82,8 @@ test('an agent without an order, and a PR without an agent, are works too', () =
     groups: { waiting: [pull(8, 'Awaiting review', { forYou: false }), pull(9, 'Awaiting review', { forYou: false })] },
   });
   assert.deepEqual(day.going.map(({ key, name, pull }) => [key, name, pull]), [
-    ['agent:ci', 'Ci', 8],
-    ['agent:tva', 'Tva', undefined],
+    ['ci', 'Ci', 8],
+    ['tva', 'Tva', undefined],
     ['pull:personal:atelier/portail#9', 'PR 9', 9],
   ]);
   assert.deepEqual(day.waits, []);
@@ -170,7 +170,7 @@ test('a question is asked by its work, once, and leaves with its answer', () => 
 test('the question that an order waits for is its own, even when its agent is not in the reading', () => {
   const orders = ['a', 'b'].map((id) => order(id, mine(`answer its question: \`fleet context --question q-${id}\``)));
   const alone = read({ orders: [orders[0]], needs: { questions: [ask('q-a', 'portail/a', 5)] } });
-  assert.deepEqual(alone.waits.map(({ key, says, asks }) => [key, says, asks]), [['order:a', 'On garde q-a ?', ['id:q-a']]]);
+  assert.deepEqual(alone.waits.map(({ key, says, asks }) => [key, says, asks]), [['t-a', 'On garde q-a ?', ['id:q-a']]]);
   // One answer for two of them: the reading has it under the first one alone.
   const group = { questions: [{ ...ask('g', 'portail/t-a', 5, 'Même règle ?'), members: ['q-a', 'q-b'] }] };
   const members = [agent('t-a', asks), agent('t-b', asks)];
@@ -184,7 +184,7 @@ test('an order that shares its question waits as long as the others, with the ra
   const orders = [order('b', mine('answer its question: `fleet context --question q-b`', { waitsSince: ago(1) }))];
   const members = ['a', 'b', 'c'].map((id) => agent(`t-${id}`, asks));
   const questions = [{ ...ask('g', 'portail/t-a', 5, 'Même règle ?'), members: ['q-a', 'q-b'], priority: 1 }, { ...ask('late', 'portail/t-c', 50), priority: 2 }];
-  assert.deepEqual(read({ orders, members, needs: { questions } }).waits.map(({ key }) => key), ['agent:t-a', 'order:b', 'agent:t-c']);
+  assert.deepEqual(read({ orders, members, needs: { questions } }).waits.map(({ key }) => key), ['t-a', 't-b', 't-c']);
 });
 
 test('what the agent of an order asks goes with this order, even when the reading leaves the agent out', () => {
@@ -194,10 +194,10 @@ test('what the agent of an order asks goes with this order, even when the readin
   };
   const text = 'Watchdog: a (t-a) needs attention. No sign for an hour. Inspect its task and current session before deciding how to continue.';
   const proposals = (...names) => names.map((agent, i) => ({ id: `p${i}`, agent, summary: `Publier ${i} ?` }));
-  assert.deepEqual(works({}, { proposals: proposals('t-a', 'portail/a'), questions: [ask('w', 't-a', 0, text)] }), [[['order:a', ['id:w', 'proposal:p0', 'proposal:p1']]], ['order:b']]);
+  assert.deepEqual(works({}, { proposals: proposals('t-a', 'portail/a'), questions: [ask('w', 't-a', 0, text)] }), [[['t-a', ['id:w', 'proposal:p0', 'proposal:p1']]], ['t-b']]);
   // An older daemon does not say the thread of an order.
   const older = mine('answer its question: `fleet context --question q1`', { threadId: undefined });
-  assert.deepEqual(works(older, { proposals: proposals('portail/a'), questions: [ask('q1', 't-a'), ask('q2', 'portail/a')] }), [[['order:a', ['id:q1', 'id:q2', 'proposal:p0']]], ['order:b']]);
+  assert.deepEqual(works(older, { proposals: proposals('portail/a'), questions: [ask('q1', 't-a'), ask('q2', 'portail/a')] }), [[['order:a', ['id:q1', 'id:q2', 'proposal:p0']]], ['t-b']]);
 });
 
 test('the Chief answers first what an agent asks: its order goes on until the question is for its owner', () => {
@@ -241,15 +241,15 @@ test('a check goes with the agent that it names, and has its own row when nobody
     },
   });
   assert.deepEqual(day.waits.map(({ key, gesture, mark, leads }) => [key, gesture, mark, leads.to]), [
-    ['agent:tva', 'answer', 'attention', 'request'],
-    ['agent:x1', 'free', 'destructive', 'request'],
+    ['tva', 'answer', 'attention', 'request'],
+    ['x1', 'free', 'destructive', 'request'],
     ['ask:unknown:u1', 'free', 'attention', 'request'],
     ['ask:trust:d1', 'free', 'attention', 'request'],
   ]);
-  assert.deepEqual(day.going.map(({ key }) => key), ['agent:x2']);
+  assert.deepEqual(day.going.map(({ key }) => key), ['x2']);
   // The terminal of its agent waits while its order goes on.
   const blocked = read({ orders: [order('a')], members: [agent('t-a', { pane: pane('blocked') })], needs: { blocked: [{ name: 't-a', session: 's-t-a' }] } });
-  assert.deepEqual(blocked.waits.map(({ key, gesture, leads }) => [key, gesture, leads.to]), [['order:a', 'free', 'request']]);
+  assert.deepEqual(blocked.waits.map(({ key, gesture, leads }) => [key, gesture, leads.to]), [['t-a', 'free', 'request']]);
 });
 
 test('an agent that nobody frees waits for its owner, one that rests does not', () => {
@@ -353,8 +353,12 @@ test('it is also one work with the order that goes on with the PR', () => {
   ]) {
     const day = read({ orders: [order('a', edit)], members, requests });
     assert.deepEqual(reads(day), asked);
-    assert.deepEqual(day.waits.map(({ key, whole, pull, leads }) => [key, whole, pull, leads]), [['order:a', undefined, 7, { to: 'pull', space: 'reviews', target: 'reviews:atelier/portail#7' }]]);
+    assert.deepEqual(day.waits.map(({ key, whole, pull, leads }) => [key, whole, pull, leads]), [['t-a', undefined, 7, { to: 'pull', space: 'reviews', target: 'reviews:atelier/portail#7' }]]);
   }
+  // The review of another PR of its agent has its own row.
+  const both = [...requests, { ...requests[0], number: 5 }];
+  const old = agent('t-a', { pr: { number: 5, state: 'OPEN', url: url(5) } });
+  assert.deepEqual(read({ orders: [order('a', { pr })], members: [old], requests: both }).waits.map(({ pull }) => pull), [7, 5]);
   // What the order itself waits for goes first.
   const closed = order('a', mine('PR #7 is closed: reopen it or abandon the order', { pr }));
   assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
@@ -370,7 +374,7 @@ test('the longest wait comes first, then what nothing dates', () => {
     members: [agent('ci', { state: 'failed', fact: 'Failed: quota' }), agent('tva', { activity: { tool: null, at: new Date(ago(14)).toISOString(), stalled: true } })],
     needs: { questions: [ask('q', 'ailleurs/ci', 1)] },
   });
-  assert.deepEqual(day.waits.map(({ key }) => key), ['ask:id:q', 'order:b', 'agent:tva', 'order:a', 'agent:ci']);
+  assert.deepEqual(day.waits.map(({ key }) => key), ['ask:id:q', 't-b', 'tva', 't-a', 'ci']);
 });
 
 test('the title counts the rows under it', () => {
@@ -412,24 +416,31 @@ test('under a hand every row keeps its place, and says what became of its work',
   const now = read({ orders: [order('a'), merge('c'), closed('d', 1), closed('f', 60), stopped('g')] });
   const held = holding(drawn, now);
   assert.deepEqual(rows(held.waits), [
-    ['order:a', 'merge', 'Écrit le code', true],
-    ['order:b', 'merge', 'N’attend plus', true],
-    ['order:c', 'free', 'Il ne manque que ta fusion.', undefined],
+    ['t-a', 'merge', 'Écrit le code', true],
+    ['t-b', 'merge', 'N’attend plus', true],
+    ['t-c', 'free', 'Il ne manque que ta fusion.', undefined],
     ['ask:unknown:u1', 'free', '', true],
   ]);
   assert.deepEqual(rows(held.going), [
-    ['order:d', undefined, 'La PR #100 est fermée.', true],
-    ['order:e', undefined, 'Terminé', true],
+    ['t-d', undefined, 'La PR #100 est fermée.', true],
+    ['t-e', undefined, 'Terminé', true],
   ]);
   assert.deepEqual(rows(held.halted), [
-    ['order:g', undefined, 'À l’arrêt', undefined],
-    ['order:h', undefined, 'Reparti', true],
+    ['t-g', undefined, 'À l’arrêt', undefined],
+    ['t-h', undefined, 'Reparti', true],
   ]);
   assert.equal(held.more, 2);
   const renamed = holding(drawn, read({ orders: [order('a', { title: 'Un autre titre', pr: { number: 12, url: url(12), weakened: [] } })] })).waits[0];
   assert.deepEqual([renamed.name, renamed.pull, renamed.left], ['Un autre titre', 12, true]);
   // What the title counts is on screen: the rows that have not left, and the line of the others.
   assert.equal(held.waits.filter(({ left }) => !left).length + held.more, now.waits.length);
+});
+
+test('orders that are read late keep the rows of their agents, under a hand too', () => {
+  const seen = { members: [agent('t-a', asks), agent('t-b')], needs: { questions: [ask('q', 'portail/t-a')] } };
+  const held = holding(read(seen), read({ ...seen, orders: [order('a', mine('answer its question')), order('b')] }));
+  assert.deepEqual([...held.waits, ...held.going].map(({ name, left }) => [name, left]), [['Ordre a', undefined], ['Ordre b', undefined]]);
+  assert.equal(held.more, 0);
 });
 
 test('under a hand an outage keeps its place and says how it is now, and one that comes takes none', () => {

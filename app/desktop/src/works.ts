@@ -24,7 +24,7 @@ export type Leads =
 
 /** An order, its agent and its PR are one work. So is an agent without an order, or a PR that no agent follows. */
 export interface Work {
-  /** The same as long as the work lives: its order, else its thread, else its PR, else what it asks. */
+  /** The same as long as the work lives: its thread, which an order shares with its agent, else its PR, else what it asks. */
   key: string;
   name: string;
   /** Its whole name, for the tooltip. */
@@ -177,9 +177,9 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     asked.delete(thread);
     return requests;
   };
-  /** The review that is asked of a PR, once. */
-  const reviewOf = (pull: Parameters<typeof pullKey>[1] | null) => {
-    const key = pull ? pullKey('reviews', pull) : '';
+  /** The first review that is asked of these PRs, once. The others keep their own row. */
+  const reviewOf = (...pulls: (Parameters<typeof pullKey>[1] | null)[]) => {
+    const key = pulls.map((pull) => (pull ? pullKey('reviews', pull) : '')).find((key) => reviews.has(key)) ?? '';
     const review = reviews.get(key);
     reviews.delete(key);
     return review;
@@ -195,8 +195,8 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     // Its agent can have the PR before it.
     const prs = [repo && { repo, number: pr!.number }, agent && memberPull(agent)].filter((one) => !!one);
     for (const one of prs) pulls.add(pullKey('personal', one));
-    const review = prs.map(reviewOf).find(Boolean);
-    const work = { key: `order:${id}`, name: order.title ?? slug, project, pull: pr?.number, leads: { to: 'order', id } as const };
+    const review = reviewOf(...prs);
+    const work = { key: thread, name: order.title ?? slug, project, pull: pr?.number, leads: { to: 'order', id } as const };
     const { word, mark, act } = stateOf(order, 'Son agent');
     const requests = take(thread);
     const own = isMine(order) && act;
@@ -229,7 +229,7 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     if (listed) pulls.add(pullKey('personal', listed.row));
     const review = reviewOf(item.pull);
     const work = review ?? {
-      key: `agent:${member.id}`,
+      key: member.id,
       // As what it asks is known by: its terminal can have another name.
       name: shortName(member.id, board),
       whole: wholeName(member.id, board),
@@ -292,7 +292,7 @@ export interface Held extends Day {
   waits: Kept<Mine>[];
   going: Kept<Work>[];
   halted: Kept<Work>[];
-  /** The one that was there, `left` once Fleet's command is back. One that came since is not here. */
+  /** The one that was there, as it is now, `left` once Fleet's command is back. One that comes where none was is not here. */
   outage?: Outage & { left?: boolean };
   /** How many works wait since, that have no row yet. */
   more: number;

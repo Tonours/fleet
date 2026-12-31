@@ -193,6 +193,22 @@ impl Storage {
         })
     }
 
+    /// When the last unanswered ask of `thread` reached its agent: at its
+    /// typing, or with the wake that carried it.
+    pub fn last_ask_typed(&self, thread: &str) -> Result<Option<String>, StorageError> {
+        self.with("read last ask typed", |conn| {
+            Ok(query_one(
+                conn,
+                "SELECT MAX(IFNULL(w.started_at, a.typed_at)) FROM asks a \
+                 LEFT JOIN wakes w ON w.key = ?1 || ':asked:' || a.id \
+                 WHERE a.to_agent = ?2 AND a.status <> 'answered' AND a.typed_at IS NOT NULL",
+                params![thread, format!("{THREAD_ASK}{thread}")],
+                |row| row.get(0),
+            )?
+            .flatten())
+        })
+    }
+
     pub(crate) fn thread_dialogue(
         &self,
         thread: &str,

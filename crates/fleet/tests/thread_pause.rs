@@ -386,6 +386,36 @@ fn puts_a_working_thread_to_sleep_with_a_resume_wake_and_the_resume_wakes_it() {
     });
 }
 
+// it: hands the text of a steer whose turn the pause cut to the session the resume starts, once
+#[test]
+fn a_steer_cut_by_a_pause_is_in_the_handoff_of_the_next_session() {
+    run(async {
+        let t = setup();
+        t.working("t1");
+        fleet::daemon::routing::steer(
+            &t.storage,
+            &fleet::peer::caller::Caller::Owner,
+            Some(&json!({"id": "t1", "request": "Look again."})),
+        )
+        .expect("steer");
+        t.threads.steered("t1");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        t.pause(&["s-t1"]).wait().await;
+        t.storage.set_paused(false).expect("resume");
+        t.threads.sweep().await.expect("sweep");
+        t.threads.sweep().await.expect("next sweep");
+        let prompts = t.panes.prompts.borrow();
+        let told: Vec<&str> = prompts
+            .iter()
+            .filter(|(_, text)| text.contains("Look again."))
+            .map(|(session, _)| session.as_str())
+            .collect();
+        assert_eq!(told, ["s-t1", "w1"]);
+    });
+}
+
 // it: sleeps a blocked thread whose pane was working and wakes it blocked on its open question
 #[test]
 fn sleeps_a_blocked_thread_whose_pane_was_working_and_wakes_it_blocked_on_its_open_question() {

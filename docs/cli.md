@@ -636,7 +636,7 @@ A run inspects at most 50 resolved rows, within a 30-second assessment budget, a
 
 ### fleet thread sleep \<thread\>
 
-Puts a `working` thread to sleep now, PR or not: closes its session and pane, keeps its worktree, and logs `thread <id> sleeping: the owner put it to sleep`. Its pane must be `idle` or `done`, with no open question, undelivered answer or pending wake; otherwise it answers `thread <id> stays awake: <why>` and changes nothing. A thread already sleeping answers its state; any other state, a thread with no open pane or one on another host is refused. Without a PR nothing wakes it on a schedule: a [`thread steer`](#steer-a-thread-or-stop-a-job), an answer or a wake rule does. See [Sleep and wake](threads.md#sleep-and-wake).
+Puts a `working` thread to sleep now, PR or not: closes its session and pane, keeps its worktree, and logs `thread <id> sleeping: the owner put it to sleep`. Its pane must be `idle` or `done`, with no open question, undelivered answer, pending wake or unanswered ask typed less than 30 s ago; otherwise it answers `thread <id> stays awake: <why>` and changes nothing. A thread already sleeping answers its state; any other state, a thread with no open pane or one on another host is refused. Without a PR nothing wakes it on a schedule: a [`thread steer`](#steer-a-thread-or-stop-a-job), an answer or a wake rule does. See [Sleep and wake](threads.md#sleep-and-wake).
 
 ### fleet thread start
 

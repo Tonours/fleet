@@ -12,8 +12,7 @@ impl Threads {
             return self.cancel_waiting(caller, params);
         }
         let (id, next, project, by) = self.plan_handover(caller, params, true)?;
-        let wait = if self.inflight.borrow().contains(&id) || self.typed_into.borrow().contains(&id)
-        {
+        let wait = if self.inflight.borrow().contains(&id) {
             HandoverWait::InFlight
         } else {
             let done = self
@@ -299,15 +298,11 @@ impl Threads {
 
     /// Applies each waiting handover whose thread is free again, once.
     pub(super) async fn apply_handovers(self: &Rc<Self>) -> CallResult<()> {
-        let typed_into = self.typed_into.take();
         for row in self.storage.waiting_handovers()? {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if typed_into.contains(&row.thread)
-                || self.typed_into.borrow().contains(&row.thread)
-                || self.inflight.borrow().contains(&row.thread)
-            {
+            if self.inflight.borrow().contains(&row.thread) {
                 self.storage.set_deferred_waits_on(&row.id, "in-flight")?;
                 continue;
             }
@@ -572,6 +567,7 @@ impl Threads {
                 .into_iter()
                 .find(|entry| entry.ended_at.is_none()),
         };
+        let mut asked = false;
         if let Some(session) = &from {
             if self.is_foreign_session(session) {
                 let owner = session.runtime.as_deref().unwrap_or("unknown");
@@ -590,6 +586,7 @@ impl Threads {
                         .to_string(),
                     )));
                 }
+                asked = self.just_asked(id, session)?;
                 if reads_input(&session.harness)
                     && let Some(block) =
                         reset_block(&*self.panes, &session.harness, &session.id, "thread").await?
@@ -608,6 +605,9 @@ impl Threads {
         }
         if self.storage.waiting_answer(id)? {
             return Ok(Err(HandoverWait::Answer));
+        }
+        if asked {
+            return Ok(Err(HandoverWait::InFlight));
         }
         if self.halted() {
             return Err(CallError::Other("daemon stopped".into()));

@@ -3445,6 +3445,37 @@ fn keeps_a_busy_affected_pane_and_an_unaffected_one() {
     });
 }
 
+// it: keeps an affected pane that was given a steer less than 30 s ago
+#[test]
+fn keeps_an_affected_pane_just_given_a_steer() {
+    run(async {
+        let t = moving("lean");
+        t.kept();
+        t.set_state("t1", ThreadState::Working, Some("k1"));
+        t.panes.set_status(IDLE);
+        fleet::daemon::routing::steer(
+            &t.env.storage,
+            &fleet::peer::caller::Caller::Owner,
+            Some(&json!({"id": "t1", "request": "Look again."})),
+        )
+        .expect("steer");
+        t.env.threads.steered("t1");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(t.panes.prompt_ids(), vec!["k1"]);
+        t.wakes(&[new_wake(
+            "t1:job-done:j1",
+            WakeRuleName::JobDone,
+            "job j1 done",
+        )]);
+        t.env.storage.set_mode(Some("lean"));
+        t.sweep().await;
+        assert!(t.panes.ended().is_empty());
+        assert_eq!(t.panes.prompt_ids(), vec!["k1", "k1"]);
+    });
+}
+
 // it: keeps an affected idle pane with typed input or background work, so the wake goes to it
 #[test]
 fn keeps_an_affected_idle_pane_with_a_draft_or_background_work() {

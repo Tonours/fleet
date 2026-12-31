@@ -141,6 +141,8 @@ pub const PR_SWEEP_MS: u64 = 60_000;
 const QUIET_PR_SWEEPS: u64 = 5;
 const BUSY_WAIT_MS: u64 = 30_000;
 const BUSY_POLL_MS: u64 = 50;
+/// How long a session stays open after an ask was typed into it.
+const JUST_ASKED_MS: i64 = 30_000;
 const SLEEP_AFTER_MS: i64 = 2 * 60_000;
 const GH_TIMEOUT_MS: u64 = 30_000;
 const PR_FIELDS: &str =
@@ -2481,9 +2483,6 @@ pub struct Threads {
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
     threads_root: String,
     inflight: RefCell<HashSet<String>>,
-    /// Threads an ask was typed into since a pass last applied the handovers:
-    /// their agent may not report its new turn yet.
-    typed_into: RefCell<HashSet<String>>,
     pending: RefCell<Vec<Done>>,
     last_errors: Seen,
     not_typed: Seen,
@@ -2709,7 +2708,6 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
                 .into_owned()
         }),
         inflight: RefCell::new(HashSet::new()),
-        typed_into: RefCell::new(HashSet::new()),
         pending: RefCell::new(Vec::new()),
         last_errors: RefCell::new(HashMap::new()),
         not_typed: RefCell::new(HashMap::new()),

@@ -4,13 +4,13 @@ import { Command } from '#components/command';
 import { Button, useFalls, useFollowed, type Wait } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { matches, targetOf } from './AgentDialogue';
-import { dated, hostOf, inSentence } from './board';
+import { dated, hostOf, inSentence, unsent } from './board';
 import { hears, type Member, type Scope } from './desktop';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { silence } from './facts';
 import type { FullOrder, OrderRow } from './factory';
-import type { OrderActs } from './FactoryLine';
+import { refusedBeforeSending, type OrderActs } from './FactoryLine';
 import { holdOf, silentSince, waysOut, type Cause, type Does, type Hold, type Way } from './holds';
 import { Fact, Part, type Place } from './OrderFlow';
 import { host } from './phone';
@@ -240,7 +240,7 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
     const { message } = await until(exchange(scope, 'agent-message', { ...request, message: words }), {
       says: 'Fleet transmet ton indice. Tu peux aller ailleurs.',
       told,
-      certain: (error) => error === 'rejected' || error === 'refused',
+      certain: refusedBeforeSending,
       async receipt() {
         const found = await exchange(scope, 'agent-message', request);
         return found.message ? found : undefined;
@@ -252,6 +252,7 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
   }
   const drop = () => kept.set(null);
   async function relaunch() {
+    fail('');
     const stays = () => (kept.get()?.sent ? 'Ton indice est arrivé, il ne partira pas deux fois.' : 'Ton indice reste ici.');
     if (await acts.send({ act: 'retry', id: order.id }, goesOn, words ? { call: deliver, stays } : undefined)) drop();
   }
@@ -261,13 +262,15 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
       await deliver(tell);
       drop();
     } catch (error) {
-      fail(`Pas parti : ${inSentence(whyNot(error))}. Ton indice reste ici.`);
+      fail(unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. Ton indice reste ici.`);
     }
   }
   const paused = scope.board.paused || scope.disabled;
   const said = offline || scope.disabled ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : paused ? 'Fleet est en pause. Ton indice reste ici.' : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
   const press = acts.during('retry', 'Relance…');
-  const label = limit.past ? 'Indice trop long' : late ? 'Envoyer' : 'Relancer';
+  /** The order can stop again before the reply to a message sent on its own. */
+  const alone = late || sending;
+  const label = limit.past ? 'Indice trop long' : alone ? 'Envoyer' : 'Relancer';
   return (
     <li>
       <form className="order-way" onSubmit={(e) => e.preventDefault()}>
@@ -287,10 +290,10 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
           />
           {kept.refused() && <Unkept />}
         </div>
-        <WaitingLine wait={late ? wait : own?.wait} problem={late ? problem : own?.problem}>
+        <WaitingLine wait={alone ? wait : own?.wait} problem={problem || (!alone ? own?.problem : undefined)}>
           <p id={`${id}said`}>{said}</p>
         </WaitingLine>
-        {late ? (
+        {alone ? (
           <div data-part="late">
             <Button variant="ghost" disabled={sending} onClick={drop}>
               Retirer

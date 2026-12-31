@@ -132,6 +132,35 @@ test('A lost hint reply is checked before retrying the order', { tag: '@flow' },
   await expect(ways(page)).toHaveCount(0);
 });
 
+test('A canceled signature keeps the hint editable without a receipt request', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  const call = rig.holdRequest('agent-message');
+  await hint(page).fill('Vérifie le chemin.');
+  await relaunch(page).click();
+  await expect.poll(call.waiting).toBe(true);
+  call.release('canceled');
+  await expect(way(page, 'Donner un indice et relancer')).toContainText('Empreinte annulée, rien n’est parti.');
+  await expect(hint(page)).toBeEditable();
+  await expect.poll(() => rig.calls.filter((call) => call['agent-message'])).toEqual([]);
+});
+
+test('A late send keeps its place if the order stops again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  await hint(page).fill('Vérifie le chemin.');
+  rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
+  const call = rig.holdRequest('agent-message');
+  await ways(page).getByRole('button', { name: 'Envoyer' }).press('Enter');
+  await expect.poll(call.waiting).toBe(true);
+  rig.chat.factory.orders = [stalled({ movedAt: now + minute })];
+  await expect(hint(page)).toBeVisible();
+  await expect(ways(page).getByRole('button', { name: 'Envoi…' })).toBeDisabled();
+  await expect(ways(page).getByRole('button', { name: /^Relancer/ })).toHaveCount(0);
+  call.pass();
+  await expect(ways(page).getByRole('button', { name: /^Relancer/ })).toBeEnabled();
+  await expect.poll(() => letters(rig)).toEqual(['Vérifie le chemin.']);
+  await expect.poll(() => rig.chat.factory.acted).toEqual([]);
+});
+
 test('A paused agent keeps the hint here', { tag: '@flow' }, async ({ page }) => {
   await read(page, stalled(), { adjust: (board) => void (board.paused = true) });
   await hint(page).fill('À reprendre');
@@ -172,7 +201,7 @@ test('A work that goes on by itself leaves to its owner what they were writing',
   await expect(written.getByRole('textbox')).toHaveValue('Regarde login.');
   await expect(sheet(page).locator('[data-step=held]')).toHaveCount(0);
   const sent = rig.holdRequest('agent-message');
-  await written.getByRole('button', { name: 'Envoyer' }).click();
+  await written.getByRole('button', { name: 'Envoyer' }).press('Enter');
   await expect.poll(sent.waiting).toBe(true);
   await expect(written.getByRole('textbox')).toHaveAttribute('readonly', '');
   await expect(written.getByRole('button', { name: 'Retirer' })).toBeDisabled();
@@ -193,6 +222,7 @@ test('A command is written whole, is copied, and its act checks that it worked',
   const rig = await read(page, reserved(), { ...hears, prepare: (chat) => void (chat.factory.follows = false) });
   await expect(part(page, 'Il lui faut un fichier réservé')).toContainText('config/routes.yml');
   await expect(names(page)).toHaveText(['Donner ton accord pour ce fichier', 'Faire sans', 'Continuer sans Fleet']);
+  await expect(sheet(page)).toContainText('sauf si tu autorises sa modification');
   const first = way(page, 'Donner ton accord pour ce fichier');
   await expect(first.locator('pre')).toHaveText('fleet order retry redirection --allow config/routes.yml');
   const copy = first.getByRole('button', { name: 'Copier' });
@@ -387,6 +417,21 @@ test('A silent agent can be nudged once, with a visible message and without an o
   await expect(stop).toContainText('Message envoyé');
   await expect.poll(() => rig.calls.flatMap((call) => call['agent-message']?.message ?? [])).toEqual([message]);
   await expect.poll(() => rig.chat.factory.acted).toEqual([]);
+});
+
+test('An old agent page offers no nudge or terminal for a replacement session', { tag: '@flow' }, async ({ page }) => {
+  let session = 'session-t0';
+  const rig = await day(page, {
+    subjects: [{ id: 't0', project: 'portail', slug: 'importer-les-contacts', agent: 'Iris', activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } }],
+    adjust: ({ desktop }) => { desktop.jump = true; desktop.missions[0].members[0].session = session; },
+  });
+  await find(page, 'Iris');
+  const stop = page.getByRole('region', { name: /Plus rien ne bouge depuis/ });
+  await expect(stop).toBeVisible();
+  session = 'another-session';
+  await rig.refresh();
+  await expect(page.getByText('Aucune autre session n’a été substituée.')).toBeVisible();
+  await expect(stop).toHaveCount(0);
 });
 
 test('A later silence does not inherit a failed nudge', { tag: '@flow' }, async ({ page }) => {

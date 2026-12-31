@@ -276,8 +276,8 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   {
     phases: ['reviewing'], own: { action: `paths.reserved: ${reserved.why}`, evidence: [reserved, ...evidence({ 'review.logic': only('logic') })] },
     word: 'Complète la PR', mark: 'running', now: 'Fichiers réservés : il touche docs/a.md, réservé.',
-    then: 'Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne. Seul Claude a répondu à 1 objection grave. Ensuite : nouveaux contrôles, puis ta décision sur l’objection. Tu n’as rien à faire.',
-    listed: 'Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne. Ensuite : nouveaux contrôles, puis la relecture. Tu n’as rien à faire.',
+    then: 'Son agent doit le remettre comme il était, sauf si tu autorises sa modification. Seul Claude a répondu à 1 objection grave. Ensuite : nouveaux contrôles, puis ta décision sur l’objection. Tu n’as rien à faire.',
+    listed: 'Son agent doit le remettre comme il était, sauf si tu autorises sa modification. Ensuite : nouveaux contrôles, puis la relecture. Tu n’as rien à faire.',
   },
   {
     phases: ['checking'],

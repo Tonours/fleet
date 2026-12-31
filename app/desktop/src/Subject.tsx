@@ -694,7 +694,7 @@ export const Subject = memo(
           className="column scroller min-h-0 flex-1 overscroll-contain [overflow-anchor:none]"
         >
           <div className="flex min-h-full flex-col">
-            {!finished && !asked && (
+            {item && !finished && !asked && (
               <Silent scope={scope} member={member} offline={roster.stale} onSent={onSent} />
             )}
             <Exchange

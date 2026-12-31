@@ -71,7 +71,7 @@ const goesOn: Partial<Record<Act['act'], string>> = {
 /** What is still there when it did not leave. */
 const stays: Partial<Record<Act['act'], string>> = { start: 'Ta demande reste ici.', suspend: 'Ta raison est gardée.', abandon: 'Ta raison est gardée.' };
 /** The failures that tell that Fleet did nothing. After any other, only its receipt says. */
-const certain = ['locked', 'canceled', 'invalidated', 'refused', 'incompatible', 'rejected'];
+export const refusedBeforeSending = (error: unknown) => !!unsent(error) || error === 'refused' || error === 'incompatible' || error === 'rejected';
 
 /** The act that was sent, what it waits for, and why it did not leave. */
 interface Sent {
@@ -131,7 +131,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
       const { order, refused } = await until(exchange(scope, 'order', act), {
         says,
         told,
-        certain: (error) => certain.includes(String(error)),
+        certain: refusedBeforeSending,
         async receipt(since) {
           const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
           const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));

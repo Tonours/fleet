@@ -266,7 +266,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
       const [, path, base] = /^it changes (.+), which no order may: put it back as it is on (\S+?)(?:\. |\.?$)/.exec(lacks[0]?.why ?? '') ?? [];
       return {
         place: path,
-        why: tells(`${by} l’a changé. Sans ton accord, ce fichier doit rester intact. La relecture attend.`),
+        why: tells(`${by} l’a changé. Sans ton accord, ce fichier doit rester intact.`),
         proofs: [],
         seen: { says: seen('Vu par Fleet', 'stalled') },
         ways: some(

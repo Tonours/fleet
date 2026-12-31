@@ -323,7 +323,7 @@ const lost =
 
 /** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. What holds it is in `holds.ts`. */
 const said: [RegExp, (...values: string[]) => string][] = [
-  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne`],
+  [/^it changes (.+), which no order may: put it back .+$/, (path) => `Il touche ${path}, réservé. Son agent doit le remettre comme il était, sauf si tu autorises sa modification`],
   [
     /^(.+) requires no check on GitHub, so every one that reports on the PR counts instead\. .+$/s,
     (base) =>

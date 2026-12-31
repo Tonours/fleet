@@ -438,6 +438,26 @@ for (const width of [1512, 1200])
     expect(await place(button)).toEqual(before);
   });
 
+test('A second window waits while the first one sends its corrections', { tag: '@flow' }, async ({ page, context }) => {
+  const rig = await two(page);
+  const sent = rig.holdRequest('agent-message');
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect.poll(sent.calls).toBe(1);
+  const other = await context.newPage();
+  await other.clock.install({ time: now });
+  const next = await start(other);
+  await expect(boxes(other)).toHaveCount(2);
+  /** Fleet can still answer that it has no receipt. */
+  await other.clock.runFor(2000);
+  await poll(other);
+  await expect(field(other, 1)).toHaveAttribute('readonly');
+  sent.pass();
+  await expect(gone(page)).toHaveCount(2);
+  await expect(gone(other)).toHaveCount(2);
+  expect(has(rig)).toEqual([both]);
+  expect(has(next)).toEqual([]);
+});
+
 test('An earlier reading cannot replace another window’s receipt', { tag: '@flow' }, async ({ page }) => {
   const rig = await two(page);
   await word(page).fill('Merci.');
@@ -445,7 +465,8 @@ test('An earlier reading cannot replace another window’s receipt', { tag: '@fl
   await page.evaluate(() => {
     const [key, text] = Object.entries(localStorage).find(([key]) => key.includes(':corrections:'))!;
     const state = JSON.parse(text);
-    const to = Object.keys(localStorage).find((name) => name.includes(':agent:') && name.endsWith(':draft'))!.slice(0, -6);
+    const [draft] = Object.entries(localStorage).find(([name, value]) => name.includes(':agent:') && name.endsWith(':draft') && value === 'Merci.')!;
+    const to = draft.slice(0, -6);
     state.leaving = { operation: 'other', ids: [state.items[0].id], head: state.items[0].head, to, told: 'Un' };
     localStorage.setItem(key, JSON.stringify(state));
   });

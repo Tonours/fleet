@@ -178,6 +178,17 @@ test('An order whose agent has finished offers no new corrections', { tag: '@flo
   await expect(line(page, 9)).not.toHaveAttribute('tabindex');
 });
 
+test('A sheet keeps the corrections alone when this host stops showing files', { tag: '@flow' }, async ({ page }) => {
+  let detail = true;
+  await start(page, ready(), undefined, { adjust: (board) => void (board.desktop.personalDetail = detail) });
+  await corrects(page, 9, 'Garde le jour.');
+  await page.keyboard.press('Escape');
+  detail = false;
+  await poll(page);
+  await expect(codeIn(sheet(page))).toHaveCount(0);
+  await expect(field(page, 1)).toHaveValue('Garde le jour.');
+});
+
 test('A correction can be withdrawn from the sheet without the files', { tag: '@flow' }, async ({ page }) => {
   const { pull } = await start(page);
   await corrects(page, 9, 'Garde le jour.');
@@ -187,6 +198,10 @@ test('A correction can be withdrawn from the sheet without the files', { tag: '@
   await page.keyboard.press('Escape');
   await expect(codeIn(sheet(page))).toHaveCount(0);
   await expect(field(page, 1)).toHaveValue('Garde le jour.');
+  await field(page, 1).fill('');
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.type('Et la nuit.');
+  await expect(field(page, 1)).toHaveValue('Et la nuit.');
   await box(page, 1).getByRole('button').click();
   await expect(merge(page)).toBeVisible();
 });

@@ -76,9 +76,12 @@ export function showRemark(card: HTMLElement) {
     return brings(page, first, last);
   }
   const box = card.getBoundingClientRect();
-  const last = box.bottom + (bottom < page.getBoundingClientRect().bottom ? 24 : 12);
-  const first = [lineOf(card)?.getBoundingClientRect().top ?? box.top, box.top].find((start) => last - start <= bottom - top);
-  brings(page, first ?? last - bottom + top, last);
+  const first = lineOf(card)?.getBoundingClientRect().top ?? box.top;
+  const room = bottom - top;
+  /** Give up the space over the foot before letting the header cover the line. */
+  const gap = bottom < page.getBoundingClientRect().bottom ? 24 : 12;
+  const last = box.bottom + Math.min(gap, Math.max(0, room - (box.bottom - first)));
+  brings(page, Math.max(first, last - room), last);
 }
 
 /**

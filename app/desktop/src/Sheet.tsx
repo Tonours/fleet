@@ -7,7 +7,7 @@ import { Dialog } from '#components/ui/dialog';
 import { useBack } from './back';
 import { dated } from './board';
 import type { DiscussionAction } from './Conversation';
-import { useLeftToSend } from './corrections';
+import { correctionsOf, useLeftToSend } from './corrections';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
@@ -295,6 +295,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const waits = useLeftToSend(scope, pr?.url);
   /** Even without the files or their agent, what waits can still be read and withdrawn. */
   const address = pullAt(pr?.url);
+  const writing = correctionsOf(scope, address).open.useOf(Boolean);
   const change = pull ?? (address && { ...address, state: '' });
   const merging = state.act === 'Fusionner' && !recalled;
   const title = order.title || order.slug;
@@ -441,7 +442,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             <div>
               {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
               <Change step={code} order={order} head={known?.head} slot={hold}>
-                {change && (known || waits) ? (
+                {change && (known || waits || writing) ? (
                   <PullSection
                     scope={scope}
                     pull={change}

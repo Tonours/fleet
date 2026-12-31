@@ -644,6 +644,16 @@ for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': l
       await expect(back).toBeInViewport({ ratio: 1 });
     });
 
+test('A phone held sideways has room for the line and its correction after Escape', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await pocket(page);
+  await bars(page);
+  const { line, card } = await corrected(page);
+  await expect(line(10)).toBeFocused();
+  await expect.poll(() => clear(line(10).locator('[data-part=number]'))).toBe(true);
+  await expect.poll(() => clear(card(2))).toBe(true);
+});
+
 for (const where of pages)
   test(`under a finger one row leads to each correction of the ${where}, and their word comes once it is asked for`, { tag: '@flow' }, async ({ page }) => {
     await pocket(page);

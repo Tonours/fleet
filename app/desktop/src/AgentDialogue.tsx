@@ -509,23 +509,29 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
       release(operation);
       return warn('Reçu impossible à conserver. Rien envoyé.');
     }
-    void follow(exchange(scope, 'agent-message', { target, epoch, operation, message: body }), 'Envoi…', body);
+    return follow(exchange(scope, 'agent-message', { target, epoch, operation, message: body }), 'Envoi…', body);
   }
   /** The app has started again before its reply came: Fleet is asked what it has, and nothing leaves again. */
   const lost = !!returns && !flight && reads && !disabled;
+  const elsewhere = shown && !!leaving && !returns && !flight;
   useEffect(() => {
-    if (lost) void follow(Promise.reject(unheard), 'Lecture du reçu…');
-  }, [lost]);
+    if (!leaving || !(lost || elsewhere)) return;
+    let active = true;
+    void desk.exclusive(() => {
+      if (!active) return;
+      /** Another window can still have been sending when we opened this page. */
+      desk.kept.change((state) => state);
+      if (desk.kept.get().leaving?.operation !== leaving.operation) return;
+      if (elsewhere) return release(leaving.operation);
+      return follow(Promise.reject(unheard), 'Lecture du reçu…');
+    });
+    return () => { active = false; };
+  }, [desk, lost, elsewhere, leaving?.operation]);
   /** Fleet answers again: it can say what it has. */
   useEffect(() => {
     const wait = desk.flight.get()?.wait;
     if (!disabled && wait?.doubt) wait.check();
   }, [disabled]);
-  /** What was on its way to another agent of this pull request was not heard by this one: it waits again. */
-  const elsewhere = shown && !!leaving && !returns && !flight;
-  useEffect(() => {
-    if (elsewhere) release(leaving.operation);
-  }, [elsewhere, leaving]);
 
   /** Claude takes a message while it works. */
   const later = worker?.pane?.state === 'working' && worker.pane.harness !== 'claude';
@@ -646,7 +652,7 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     pull,
     waits,
     returns: !!returns,
-    sendBack,
+    sendBack: () => desk.exclusive(sendBack),
     /** The owner has a word to add to them. */
     said: !!toSend(writing).trim(),
     contents: (state: Corrections) => contents(state, writing),

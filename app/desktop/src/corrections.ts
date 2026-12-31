@@ -45,6 +45,10 @@ function desk(key: string) {
   };
   return {
     kept,
+    /** Serialise sends and receipt checks for this PR across windows. Closing a window releases its lock. */
+    exclusive(act: () => void | Promise<void>) {
+      return navigator.locks ? navigator.locks.request(key, act) : act();
+    },
     open,
     gone,
     adds: shared(false),

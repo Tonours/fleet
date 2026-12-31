@@ -355,17 +355,19 @@ impl Orders {
     }
 
     /// How many changes of its line Fleet proposes to the owner of a project.
-    pub(super) fn proposed(&self, project: &str) -> CallResult<usize> {
+    pub(super) fn proposed(&self, project: &str) -> CallResult<(usize, usize)> {
         // A file that cannot be read says so on the line of its project.
         let Ok(Own {
             added: Ok(line), ..
         }) = self.own(project)
         else {
-            return Ok(0);
+            return Ok((0, 0));
         };
         let (lessons, _, health) = self.lessons(project, &line)?;
-        Ok(lessons.as_array().map_or(0, Vec::len)
-            + health["blocked"].as_array().map_or(0, Vec::len))
+        Ok((
+            lessons.as_array().map_or(0, Vec::len),
+            health["blocked"].as_array().map_or(0, Vec::len),
+        ))
     }
 
     /// The families that can review.

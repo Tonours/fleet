@@ -777,7 +777,12 @@ impl Orders {
         Ok(id.trim().to_string())
     }
 
-    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, String> {
+    pub(super) async fn ask(
+        &self,
+        gh: &str,
+        query: &str,
+        fields: &[&str],
+    ) -> Result<Value, String> {
         let mut args = vec!["api".to_string(), "graphql".into()];
         args.extend(fields.iter().map(ToString::to_string));
         args.extend(["--hostname".into(), "github.com".into()]);

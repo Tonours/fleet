@@ -3,6 +3,7 @@
 
 use super::{OrderPhase, Orders, learning::changed, signals::Readings};
 use crate::daemon::socket::{CallError, CallResult};
+use crate::daemon::threads::pr_ref;
 use crate::storage::db::{Improvement, ImprovementState, Learning, Subject};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
@@ -45,11 +46,13 @@ impl Finding {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Work {
     stage: &'static str,
     pr: Option<i64>,
     pruned: bool,
+    /// Origin and number of the last open PR of a thread Fleet no longer polls.
+    verify: Option<(String, i64)>,
 }
 
 fn thread_stage(row: &Value) -> &'static str {
@@ -57,7 +60,10 @@ fn thread_stage(row: &Value) -> &'static str {
         return "merged";
     }
     if row["prState"] == "OPEN" {
-        return "working";
+        return match row["state"].as_str() {
+            Some("resolved" | "failed") | None => "unknown",
+            _ => "working",
+        };
     }
     match row["state"].as_str() {
         Some("resolved") if row["resolution"] == "closed" || row["prState"] == "CLOSED" => {
@@ -115,13 +121,29 @@ impl Orders {
                     json!({
                         "state": thread.state, "resolution": thread.resolution,
                         "prState": thread.pr.as_ref().map(|pr| pr.state),
-                        "pr": thread.pr.map(|pr| pr.number),
+                        "pr": thread.pr.as_ref().map(|pr| pr.number),
+                        "prUrl": thread.pr.map(|pr| pr.url),
                     })
                 };
+                let pr = row["pr"].as_i64();
+                let stage = if pruned && row["prState"] == "OPEN" && row["resolution"] != "merged" {
+                    "unknown"
+                } else {
+                    thread_stage(&row)
+                };
+                let verify = match row["prUrl"].as_str().and_then(pr_ref) {
+                    Some((number, Some(repo)))
+                        if stage == "unknown" && row["prState"] == "OPEN" && pr == Some(number) =>
+                    {
+                        Some((repo, number))
+                    }
+                    _ => None,
+                };
                 Ok(Work {
-                    stage: thread_stage(&row),
-                    pr: row["pr"].as_i64(),
+                    stage,
+                    pr,
                     pruned,
+                    verify,
                 })
             }
             _ => Ok(stage("unknown")),
@@ -148,6 +170,7 @@ impl Orders {
         Ok(json!({
             "revision": record.revision, "stage": stage, "workKind": launch["kind"],
             "pr": work.pr, "pruned": work.pruned, "edited": launch["edited"],
+            "canVerify": stage == "unknown" && work.verify.is_some() && self.gh.is_some(),
             "reason": record.get("dismiss")["reason"], "activatedAt": active,
             "verdict": verdict, "judgedAt": record.at("verdict").and_then(parse_ms),
             "rollback": verdict["value"] == "harmed",
@@ -170,7 +193,41 @@ impl Orders {
         Ok(scope)
     }
 
-    pub(super) fn assess_work(
+    /// Showing the study is local. Only an explicit activation may refresh a
+    /// stale observation, using the same PR that belonged to this launch.
+    async fn confirmed_merge(&self, repo: &str, number: i64) -> bool {
+        let Some(gh) = self.gh.as_deref() else {
+            return false;
+        };
+        let Some((owner, name)) = repo.split_once('/') else {
+            return false;
+        };
+        let query = "query($owner:String!,$name:String!,$number:Int!) {
+            repository(owner:$owner,name:$name) { pullRequest(number:$number) { number state url } }
+        }";
+        let answer = self
+            .ask(
+                gh,
+                query,
+                &[
+                    "-f",
+                    &format!("owner={owner}"),
+                    "-f",
+                    &format!("name={name}"),
+                    "-F",
+                    &format!("number={number}"),
+                ],
+            )
+            .await;
+        let Ok(answer) = answer else { return false };
+        let pr = &answer["data"]["repository"]["pullRequest"];
+        answer["errors"].is_null()
+            && pr["state"] == "MERGED"
+            && pr["number"] == number
+            && pr["url"].as_str().and_then(pr_ref) == Some((number, Some(repo.to_string())))
+    }
+
+    pub(super) async fn assess_work(
         &self,
         id: &str,
         revision: i64,
@@ -209,15 +266,29 @@ impl Orders {
                 json!({"value":f.verdict,"finding":f.finding.trim(),"orders":f.orders}),
             )
         } else {
-            if record.at("activate").is_some()
-                || self.work(&one, &record)?.stage != "merged"
-                || !self.still_bound(&one)?
-            {
+            if record.at("activate").is_some() || !self.still_bound(&one)? {
                 return Err(CallError::refused(
                     "only a merged change on the original target can be activated once",
                 ));
             }
-            ("activate", json!({"source":"owner"}))
+            let work = self.work(&one, &record)?;
+            let mut proof = json!({"source":"owner"});
+            if let Some((repo, number)) = &work.verify {
+                if !self.confirmed_merge(repo, *number).await {
+                    return Err(CallError::refused(
+                        "the original pull request could not be confirmed as merged",
+                    ));
+                }
+                if !self.still_bound(&one)? || self.work(&one, &record)? != work {
+                    return Err(changed());
+                }
+                proof["confirmed"] = json!({"repo":repo,"number":number});
+            } else if work.stage != "merged" {
+                return Err(CallError::refused(
+                    "only a merged change on the original target can be activated once",
+                ));
+            }
+            ("activate", proof)
         };
         if !self
             .storage

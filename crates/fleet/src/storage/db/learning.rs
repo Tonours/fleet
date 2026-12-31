@@ -3,7 +3,7 @@
 
 use super::*;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The work and the decision to launch it share one admission transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +168,20 @@ pub(super) fn decide_on(
 }
 
 impl Storage {
+    /// Only names for the comparison window and the owner's citations.
+    pub fn order_labels(&self, ids: &BTreeSet<&str>) -> Result<Value, StorageError> {
+        self.with("read order names", |conn| {
+            let names = query_all(conn,
+                "SELECT id, project, slug FROM factory_orders WHERE id IN (SELECT value FROM json_each(?))",
+                [json_text(ids)?],
+                |row| Ok((row.get::<_, String>(0)?, json!({
+                    "project": row.get::<_, String>(1)?, "slug": row.get::<_, String>(2)?
+                }))),
+            )?;
+            Ok(Value::Object(names.into_iter().collect()))
+        })
+    }
+
     /// Only an exact repeat can identify a restart without an owner judgement.
     pub fn resumed_as(&self, order: &Order) -> Result<Option<String>, StorageError> {
         self.with("find a repeated order", |conn| {

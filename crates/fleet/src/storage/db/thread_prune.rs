@@ -36,7 +36,7 @@ pub(super) fn delete_thread_rows(
         "WITH removed AS (SELECT * FROM threads WHERE id IN ({gone}))
          INSERT INTO factory_learning(improvement,kind,body,recorded_at)
          SELECT i.id, 'receipt',json_object('state',t.state,'resolution',t.resolution,
-                'prState',t.pr_state,'pr',t.pr_number),?2
+                'prState',t.pr_state,'pr',t.pr_number,'prUrl',t.pr_url),?2
          FROM removed t JOIN factory_improvements i ON i.work=t.id
          JOIN factory_learning l ON l.improvement=i.id AND l.kind='launch'
          WHERE json_extract(l.body,'$.kind')='thread'

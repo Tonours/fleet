@@ -90,9 +90,8 @@ impl Storage {
                 conn,
                 "SELECT c.value AS counts FROM factory_studies s, json_each(s.body,'$.coverage') c
                  WHERE s.status='complete' AND c.key=?
-                 AND COALESCE(json_extract(c.value,'$.countersComplete'), json_extract(c.value,'$.complete')) = 1
-                 AND json_extract(c.value,'$.traces') > 0
-                 ORDER BY s.seq DESC LIMIT 1",
+                 ORDER BY (COALESCE(json_extract(c.value,'$.countersComplete'), json_extract(c.value,'$.complete'), 0) = 1
+                    AND COALESCE(json_extract(c.value,'$.traces'), 0) > 0) DESC, s.seq DESC LIMIT 1",
                 [order],
                 |row| json_column(row, "counts"),
             )?
@@ -214,18 +213,33 @@ impl Storage {
         })
     }
 
-    /// Every improvement that waits for the owner, then the last `decided` ones, and
-    /// each older one whose thread goes on or whose PR is open.
+    /// Keep pending work and unjudged changes visible. A known abandonment
+    /// leaves the display with other old decisions.
     pub fn improvements(&self, decided: usize) -> Result<Vec<Improvement>, StorageError> {
         self.with("read improvements", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
+                "WITH pending AS (
+                    SELECT i.id FROM factory_improvements i
+                    JOIN factory_learning l ON l.improvement=i.id AND l.kind='launch'
+                    LEFT JOIN factory_orders o ON o.id=i.work AND json_extract(l.body,'$.kind')='order'
+                    LEFT JOIN threads t ON t.id=i.work AND json_extract(l.body,'$.kind')='thread'
+                        AND t.created_at=json_extract(l.body,'$.createdAt')
+                        AND t.project=json_extract(l.body,'$.project')
+                    LEFT JOIN factory_learning r ON r.improvement=i.id AND r.kind='receipt'
+                    WHERE i.state='started'
+                        AND NOT EXISTS (SELECT 1 FROM factory_learning v WHERE v.improvement=i.id AND v.kind='verdict')
+                        AND (o.phase <> 'abandoned'
+                            OR (r.body IS NULL AND t.state NOT IN ('resolved','failed'))
+                            OR COALESCE(json_extract(r.body,'$.prState'),t.pr_state) IN ('OPEN','MERGED')
+                            OR COALESCE(json_extract(r.body,'$.resolution'),t.resolution)='merged'
+                            OR EXISTS (SELECT 1 FROM factory_learning a WHERE a.improvement=i.id AND a.kind='activate'))
+                 )
+                 SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
                     SELECT id FROM factory_improvements WHERE state <> 'open' ORDER BY decided_at DESC, study DESC, id LIMIT ?)
-                    OR (state = 'started'
-                        AND EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=factory_improvements.id AND l.kind='launch')
-                        AND NOT EXISTS (SELECT 1 FROM factory_learning v WHERE v.improvement=factory_improvements.id AND v.kind='verdict'))
-                    OR work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
+                    OR id IN (SELECT id FROM pending)
+                    OR (work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
+                        AND NOT EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=factory_improvements.id AND l.kind='launch'))
                     ORDER BY state <> 'open', decided_at DESC, study DESC, id",
                 [i64::try_from(decided).unwrap_or(i64::MAX)],
                 improvement_row,

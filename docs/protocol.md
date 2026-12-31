@@ -307,10 +307,12 @@ GitHub nothing and moves nothing.
 - `expectations` in a row has the sentences that the owner wrote at the start: the `name` of each (`expected` or `mustNotChange`), its `text`,
   its `state` (`shown`, `contradicted` or `unchecked`) and the `place` that settles it, or what the review missed. It is what the last complete Logic
   review says, when it read the change of now. It is null when the owner wrote none, and older daemons leave it out.
-- `lessons` in a page gives, for each project that has some, how many proposals its line waits on.
+- `lessons` in a page counts proposals each project can apply. The optional
+  `blockedLessons` counts proposals that require room or conflict with a rule.
 - A line may include `health` with `sample`, `limit`, `capacity`, `rules` and `blocked`.
   Exposure and recurrence are observations over recorded lines. A blocked proposal
-  did not fit. It gives no authority to alter the recipe.
+  did not fit. Its optional `add` shows the proposed change. Owners can
+  dismiss its id through the normal workflow revision check.
 - `learning: true` in a page advertises owner feedback. On a closed row returned
   for one order by `desktop-orders` or `order-show`, `learning` holds the latest `revision`,
   `outcome`, `cause`, `at`, `source`, `pr`, `restart`, `restartSource`, `suggestions`
@@ -344,6 +346,11 @@ GitHub nothing and moves nothing.
   `dismissed`, `working`, `blocked`, `merged`, `abandoned`, `observing`,
   `evaluated` or `unknown`. The state of the proposal stays separate. Neither
   a requested model nor a missing work identity proves what ran.
+  A thread that ended with an open PR has stage `unknown`. Where
+  `canVerify` is true the owner can request activation. Fleet then verifies
+  the original PR on GitHub. Reading a page makes no GitHub request.
+  Optional `witnesses` maps ids offered for a verdict or cited by the owner
+  to their `project` and `slug`. Only the ids travel in the verdict.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.

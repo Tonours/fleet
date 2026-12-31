@@ -75,14 +75,14 @@ A project can ask for more than the recipe, never for less: its own steps, reser
 
 When the same trouble comes back in the last orders, Fleet proposes one addition for it. You add it or set it aside, then see in how many orders the trouble came before and after ([ADR 0057](adr/0057-a-line-learns-only-by-its-owner.md)).
 
-Every ten closed orders, a model also reads what their agents did and proposes three improvements at most, of the code, of Fleet or of Etabli's rules. Each one shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
+Once ten closed orders have new evidence, a model reads what their agents did and proposes up to three improvements to the code, Fleet or Etabli's rules. A new owner observation makes an earlier order eligible again. Each proposal shows its cause and quotes. You start it or set it aside, and you merge its PR ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)). `fleet order study --run` asks for one now.
 
 ## Check whether an improvement helped
 
 1. **Record what happened.** On a closed order in **Usine**, use **Noter le résultat**. If a later PR corrects or reverts the change, give its number, the cause and, for an abandonment, any order that took over. A later PR or another order with the same request is a lead. Confirm the link yourself. An unevaluated delivery stays unknown.
 2. **Check the proposal.** Open **Améliorer**. Read the quotes alongside the trace coverage, the proposed remedy and the measure it should change. A quote can be accurate while the explanation is wrong. If you have a repeatable failure, ask for a test or a check in the brief. If you set a proposal aside, say why. Future studies see the decision in context.
 3. **Try the idea.** Optionally [compare variants on a synthetic task](cli.md#test-a-proposal). Inspect the failures and the independent control. This can suggest a variant to try. Keep a test of the actual failure in the affected repository. Edit the brief and start it when you are ready.
-4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. This records a date. It deploys nothing.
+4. **Distinguish merge from use.** A new rule may take effect days after its PR merges. Once you know it is in use, choose **Confirmer la mise en service**. If the agent stopped while its PR was open, Fleet can check the original PR on GitHub when you confirm. Only a verified merge can proceed. This records a date. It deploys nothing.
 5. **Come back to the result.** Compare later orders and cite the ones that support your conclusion. Look for more rework or weakened tests, even when the change saves tokens. If the evidence is thin, record an inconclusive finding. You can revise a finding. If it shows harm, decide whether to undo the change in its repository. Fleet never reverts it on its own.
 
 The [owner terminal](cli.md#record-an-observation) can do the same work. A new
@@ -97,10 +97,14 @@ orders closed before the first order of the study began. Later orders must
 start after activation and be closed. Both sides exclude the whole study
 batch and the order implementing the change. Fleet looks at up to 40 candidates
 per side, stopping at ten that can answer the chosen question. The figures
-can change when further evidence arrives.
+can change when further evidence arrives. The study prompts you to review
+the result at ten eligible orders, when the search reaches its limit, or
+after 30 days. You can decide earlier or leave it in observation. Only you
+can record a verdict.
 
-Each indicator has its own denominator. A repeated tool call needs a complete
-trace. An order without a Logic review says nothing about what that review
+Each indicator has its own denominator. Repeated reads and tool calls require
+complete counters, even if the text of the study was shortened. An order
+without a Logic review says nothing about what that review
 would have found. A failure counts at most once per order. The 95% Wilson
 interval gives a sense of sample uncertainty. Similar orders can share a cause,
 and the workload, model and rules can all change together. Read the orders
@@ -109,7 +113,9 @@ Partial and missing counts appear separately.
 
 Under **Lignes**, **Suivi des règles** shows which rules the orders actually
 carried. The first and last dates come from observed use. They cannot date
-an installation. A full line keeps suggestions that did not fit visible.
+an installation. A finding can name a file without telling us how often
+it was reviewed. Fleet shows those recurrences without a rate. On a full
+line you can inspect or dismiss an addition while keeping your draft.
 If trouble keeps returning, consider a check. If a rule looks obsolete,
 review its removal in the usual workflow diff. All edits still go through
 the owner and the base recipe still applies.

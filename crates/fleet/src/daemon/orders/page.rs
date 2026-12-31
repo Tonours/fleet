@@ -392,10 +392,14 @@ impl Orders {
         };
         let projects = self.taking();
         let mut lessons = Map::new();
+        let mut blocked = Map::new();
         for project in &projects {
-            let found = self.proposed(project)?;
+            let (found, waiting) = self.proposed(project)?;
             if found > 0 {
                 lessons.insert(project.clone(), json!(found));
+            }
+            if waiting > 0 {
+                blocked.insert(project.clone(), json!(waiting));
             }
         }
         Ok(json!({
@@ -406,6 +410,7 @@ impl Orders {
             "expectations": true,
             "learning": true,
             "lessons": lessons,
+            "blockedLessons": blocked,
             "study": self.studied()?,
             "open": rows(&open)?,
             "closed": rows(&closed)?,

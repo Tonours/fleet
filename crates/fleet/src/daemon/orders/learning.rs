@@ -167,8 +167,8 @@ impl Orders {
             change,
         } = record;
         match change {
-            Change::Activate {} => self.assess_work(&id, revision, None)?,
-            Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding))?,
+            Change::Activate {} => self.assess_work(&id, revision, None).await?,
+            Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding)).await?,
             Change::Launch {
                 request,
                 include_report,

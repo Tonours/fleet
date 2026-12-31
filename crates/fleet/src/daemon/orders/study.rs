@@ -139,6 +139,13 @@ struct Place {
     fleet: bool,
 }
 
+/// A pending decision must still launch through the route the owner saw.
+/// Once launched, only the durable identity matters.
+struct Target {
+    binding: String,
+    route: &'static str,
+}
+
 impl Found {
     /// An older reader sends neither measurement field. Keep that absence
     /// visible. It cannot make a measured claim about a later cohort.
@@ -182,9 +189,16 @@ impl Place {
         Launch::checkout(&self.project.slug, &self.repo, self.route())
     }
 
+    fn matching(&self, one: &Improvement) -> Option<(String, u64)> {
+        if one.state == ImprovementState::Open && one.body["proposedRoute"] != self.route() {
+            return None;
+        }
+        self.checkout()
+            .filter(|(binding, _)| one.body["binding"] == *binding)
+    }
+
     fn matches(&self, one: &Improvement) -> bool {
-        self.binding()
-            .is_some_and(|binding| one.body["binding"] == binding)
+        self.matching(one).is_some()
     }
 
     fn route(&self) -> &'static str {
@@ -336,7 +350,7 @@ impl Orders {
     }
 
     /// What the script is told of the orders, and of what was proposed before.
-    fn told_of(&self, orders: &[String]) -> CallResult<(Value, BTreeMap<String, String>)> {
+    fn told_of(&self, orders: &[String]) -> CallResult<(Value, BTreeMap<String, Target>)> {
         let mut readings = Readings::default();
         let mut told = Vec::new();
         let mut from = BTreeSet::new();
@@ -372,7 +386,15 @@ impl Orders {
         let places = self.places(&from);
         let bindings = places
             .iter()
-            .filter_map(|place| Some((place.project.slug.clone(), place.binding()?)))
+            .filter_map(|place| {
+                Some((
+                    place.project.slug.clone(),
+                    Target {
+                        binding: place.binding()?,
+                        route: place.route(),
+                    },
+                ))
+            })
             .collect::<BTreeMap<_, _>>();
         let targets: Vec<Value> = places
             .iter()
@@ -384,7 +406,11 @@ impl Orders {
         let shared: Vec<_> = places
             .iter()
             .filter(|place| place.rules || place.fleet)
-            .filter_map(|place| bindings.get(&place.project.slug).cloned())
+            .filter_map(|place| {
+                bindings
+                    .get(&place.project.slug)
+                    .map(|target| target.binding.clone())
+            })
             .collect();
         for one in self.storage.previous_improvements(orders, &shared, SHOWN)? {
             let state = match one.state {
@@ -514,11 +540,29 @@ impl Orders {
             let bound = place.as_ref().is_some_and(|place| place.matches(&one));
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
             let mut progress = self.progress(&one, &record, &mut readings)?;
+            let after = &progress["comparison"]["after"];
+            let ids: BTreeSet<_> = [
+                &after["ids"],
+                &after["available"],
+                &progress["verdict"]["orders"],
+            ]
+            .into_iter()
+            .flat_map(|list| list.as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+            if !ids.is_empty() {
+                progress["witnesses"] = self.storage.order_labels(&ids)?;
+            }
             progress["bound"] = json!(bound);
-            progress["route"] = json!(place.filter(|_| bound).map(|p| p.route()));
+            progress["route"] = if one.state == ImprovementState::Started {
+                record.get("launch")["route"].clone()
+            } else {
+                json!(place.filter(|_| bound).map(|p| p.route()))
+            };
             let mut body = one.body;
             if let Some(fields) = body.as_object_mut() {
                 fields.remove("binding");
+                fields.remove("proposedRoute");
             }
             body["learning"] = progress;
             for quote in body["evidence"].as_array_mut().into_iter().flatten() {
@@ -644,10 +688,7 @@ impl Orders {
                 one.body["target"].as_str().unwrap_or(UNKNOWN)
             ))
         })?;
-        let Some((binding, device)) = place
-            .checkout()
-            .filter(|(binding, _)| one.body["binding"] == *binding)
-        else {
+        let Some((binding, device)) = place.matching(&one) else {
             return Err(CallError::refused(
                 "the target changed or is not bound to this study, study it again",
             ));
@@ -766,7 +807,7 @@ fn found(
     report: Report,
     orders: &[String],
     tools: &BTreeMap<String, usize>,
-    bindings: &BTreeMap<String, String>,
+    bindings: &BTreeMap<String, Target>,
 ) -> Result<(Value, Vec<Value>), String> {
     if report.schema_version != 1 {
         return Err("its report has another schema_version".into());
@@ -798,14 +839,15 @@ fn found(
         let Ok(one) = serde_json::from_value::<Found>(proposed) else {
             continue;
         };
-        let Some(binding) = bindings.get(&one.target) else {
+        let Some(target) = bindings.get(&one.target) else {
             continue;
         };
         if !one.valid(orders) || !slugs.insert(one.slug.clone()) {
             continue;
         }
         let mut stored = json!(one);
-        stored["binding"] = json!(binding);
+        stored["binding"] = json!(target.binding);
+        stored["proposedRoute"] = json!(target.route);
         kept.push(stored);
         if kept.len() == 3 {
             break;

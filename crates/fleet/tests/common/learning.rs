@@ -357,6 +357,11 @@ fn an_owner_observes_merged_work_then_corrects_their_verdict_using_comparable_or
         );
         let seen = proposal(&made).await;
         assert_eq!(seen["learning"]["stage"], "evaluated");
+        assert_eq!(
+            seen["learning"]["witnesses"]["o-next"],
+            json!({"slug":"next","project":"p1"})
+        );
+        assert!(seen["learning"]["witnesses"]["o-wrong"].is_null());
         assert_eq!(seen["learning"]["verdict"]["value"], "helped");
         made.call(decide(revision(&seen), "harmed", json!(["o-next"])))
             .await
@@ -752,7 +757,9 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
         assert_eq!(full["health"]["blocked"][0]["add"]["guidance"], text);
         assert_eq!(full["health"]["rules"][0]["suggestion"], "consolidate");
         assert!(full["health"]["rules"][0]["lastUsed"].is_null());
-        assert_eq!(made.orders.page(None).unwrap()["lessons"]["p1"], 1);
+        let page = made.orders.page(None).unwrap();
+        assert!(page["lessons"]["p1"].is_null());
+        assert_eq!(page["blockedLessons"]["p1"], 1);
         let active = json!({"guidance":[text]});
         set_line(&made.orders, &full["revision"], &active).unwrap();
         for n in 0..10 {
@@ -1262,6 +1269,7 @@ fn a_new_delivery_route_does_not_invalidate_the_merged_work() {
         let next = orders(&made.env, spec(&made.repo));
         let one = &next.study_call(Some(&json!({}))).await.unwrap()["improvements"][0];
         assert_eq!(one["learning"]["stage"], "merged");
+        assert_eq!(one["learning"]["route"], "thread");
         assert_eq!(one["learning"]["bound"], true);
         next.study_call(Some(&record(
             "i1-1",
@@ -1320,5 +1328,152 @@ fn shared_decisions_and_pending_suggestions_remain_visible_to_the_next_project()
         );
         assert!(!settled.iter().any(|one| one["id"] == "stale"));
         assert_eq!(settled.len(), 21);
+    });
+}
+
+#[test]
+fn the_owner_can_verify_an_open_pr_after_resolution_and_after_pruning() {
+    run(async {
+        for prune in [false, true] {
+            let made = Studied::new(1, false, Some(&[measured("tests")]));
+            let thread = work(&made).await;
+            let storage = &made.env.storage;
+            let url = "https://github.com/acme/a/pull/17";
+            storage
+                .set_thread_pr(
+                    &thread,
+                    Some(&ThreadPr {
+                        number: 17,
+                        url: url.into(),
+                        state: PrState::Open,
+                        waiting: None,
+                    }),
+                )
+                .unwrap();
+            made.env
+                .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+            db(&made.env).execute("UPDATE threads SET state='resolved',resolved_at='2020-01-01T00:00:00.000Z' WHERE id=?",[&thread]).unwrap();
+            let unresolved = proposal(&made).await;
+            assert_eq!(unresolved["learning"]["stage"], "unknown");
+            assert_eq!(
+                unresolved["learning"]["canVerify"], false,
+                "gh is unavailable"
+            );
+            if prune {
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+                assert!(storage.thread(&thread).unwrap().is_none());
+            }
+            let gh = fake_gh();
+            let mut project = spec(&made.repo);
+            project.orders = false;
+            let reopened = orders_reading(&made.env, project, Some(&gh));
+            let one = &reopened.study_call(Some(&json!({}))).await.unwrap()["improvements"][0];
+            assert_eq!(one["learning"]["stage"], "unknown");
+            assert_eq!(one["learning"]["canVerify"], true);
+            assert_eq!(one["learning"]["pruned"], prune);
+            assert!(gh.calls().is_empty(), "showing a study stays local");
+            let change = record("i1-1", revision(one), json!({"kind":"activate"}));
+            let verify = async || reopened.study_call(Some(&change)).await;
+            let answer = |state: &str, url: &str| {
+                let body = json!({"data":{"repository":{"pullRequest":{"number":17,"state":state,"url":url}}}});
+                gh.set(&json!({"stdout":body.to_string()}));
+            };
+            for (state, address) in [
+                ("OPEN", url),
+                ("CLOSED", url),
+                ("MERGED", "https://github.com/acme/b/pull/17"),
+            ] {
+                answer(state, address);
+                assert!(verify().await.is_err());
+                assert_eq!(revision(&proposal(&made).await), revision(one));
+            }
+            answer("MERGED", url);
+            verify().await.unwrap();
+            assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+            assert!(verify().await.is_err());
+            assert_eq!(gh.calls().len(), 4);
+        }
+    });
+}
+
+#[test]
+fn a_terminal_abandonment_can_age_out_but_an_unjudged_merge_stays_visible() {
+    run(async {
+        for takes in [true, false] {
+            let made = Studied::new(1, takes, Some(&[measured("tests")]));
+            let work = work(&made).await;
+            let conn = db(&made.env);
+            let settle = |merge: bool| {
+                if takes {
+                    conn.execute(
+                        "UPDATE factory_orders SET phase=?1,closed_at=created_at WHERE id=?2",
+                        [if merge { "delivered" } else { "abandoned" }, work.as_str()],
+                    )
+                    .unwrap();
+                } else {
+                    conn.execute(
+                        "UPDATE threads SET state='resolved',resolution=?1,pr_state=?2 WHERE id=?3",
+                        if merge {
+                            ["merged", "MERGED", work.as_str()]
+                        } else {
+                            ["closed", "CLOSED", work.as_str()]
+                        },
+                    )
+                    .unwrap();
+                }
+            };
+            let shown = || made.env.storage.improvements(0).unwrap().len();
+            assert_eq!(shown(), 1);
+            settle(true);
+            assert_eq!(shown(), 1);
+            settle(false);
+            assert_eq!(shown(), 0);
+            assert_eq!(proposal(&made).await["learning"]["stage"], "abandoned");
+        }
+    });
+}
+
+#[test]
+fn a_finding_mentions_a_file_without_proving_how_many_orders_reviewed_it() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let facts = [(
+            "review_end",
+            json!({"status":"complete","axis":"logic","findings":[{"severity":"medium","text":"file: src/view.ts"}]}),
+        )];
+        for n in 0..3 {
+            closed(&made.env, &made.repo, &format!("old{n}"), None, &facts);
+        }
+        let line = line_of(&made.orders);
+        let active = json!({"guidance": [line["lessons"][0]["add"]["guidance"]]});
+        set_line(&made.orders, &line["revision"], &active).unwrap();
+        closed(&made.env, &made.repo, "next", Some(&active), &facts);
+        let rule = &line_of(&made.orders)["health"]["rules"][0];
+        assert_eq!(rule["recurrences"], 1);
+        assert_eq!(rule["eligible"], 0);
+        assert!(rule["suggestion"].is_null());
+    });
+}
+
+#[test]
+fn an_open_proposal_never_silently_switches_between_a_thread_and_an_order() {
+    run(async {
+        let made = Studied::new(1, false, Some(&[measured("tests")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let next = orders(&made.env, spec(&made.repo));
+        let one = &next.study_call(Some(&json!({}))).await.unwrap()["improvements"][0];
+        assert_eq!(one["learning"]["bound"], false);
+        assert!(
+            next.study_call(Some(&json!({"act":"start","id":"i1-1"})))
+                .await
+                .is_err()
+        );
+        assert!(
+            next.study_call(Some(&json!({"act":"experiment","id":"i1-1"})))
+                .await
+                .is_err()
+        );
+        assert_eq!(count(&made.env, "threads"), 0);
     });
 }

@@ -619,12 +619,21 @@ node agent-evals/factory.mjs < "$dir/case.json"
 This prints a task and a control without calling a model. The export has
 only the schema version, id, revision, binding, suite digest, target class, metric and
 counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
-explain the trusted baseline, variants, trial limits and paid run.
+explain how to prepare `$dir/experiment.json` with a trusted baseline,
+variants and trial limits. The preview above produces no importable record.
 
 With `--config`, passing `--claude FILE` runs an offline client. Etabli marks
 the result `offline` even for a single trial. Omitting `--claude FILE` starts
 paid trials. A complete single trial within budget, with passing controls
 and no regression, then gives `small_sample`. Neither result recommends a variant.
+
+After checking the budget, run the **paid trials** and save their result
+in the same shell and Etabli checkout. For an offline run, add
+`--claude /absolute/path/to/fixture` before the input redirection.
+
+```sh
+node agent-evals/factory.mjs --config "$dir/experiment.json" < "$dir/case.json" > "$dir/record.json"
+```
 
 For Fleet and Etabli to suggest a variant, run at least three trials. The
 variant must fix at least two failures. Every variant must keep all previous

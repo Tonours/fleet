@@ -484,24 +484,26 @@ fn queued(page: &Page<ProposalRecord>, desktop: bool) -> Value {
     listed(
         page.items
             .iter()
-            .map(|proposal| {
-                let mut row = json!({
-                    "project": proposal.project,
-                    "id": proposal.id,
-                    "agent": proposal.agent,
-                    "tool": proposal.tool,
-                    "summary": proposal.summary,
-                    "expiresAt": proposal.expires_at,
-                });
-                if !desktop {
-                    let args = format!("{:#}", proposal.args);
-                    row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
-                }
-                row
-            })
+            .map(|proposal| proposal_row(proposal, desktop))
             .collect(),
         page.total,
     )
+}
+
+pub(super) fn proposal_row(proposal: &ProposalRecord, desktop: bool) -> Value {
+    let mut row = json!({
+        "project": proposal.project,
+        "id": proposal.id,
+        "agent": proposal.agent,
+        "tool": proposal.tool,
+        "summary": proposal.summary,
+        "expiresAt": proposal.expires_at,
+    });
+    if !desktop {
+        let args = format!("{:#}", proposal.args);
+        row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
+    }
+    row
 }
 
 fn review_request_json(status: &SlackReviewStatus) -> Value {

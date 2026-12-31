@@ -3,7 +3,8 @@
 
 use super::board::STALE_MS;
 use super::dispatch::Dispatcher;
-use super::machine::{VIEW, VIEW_MAX};
+use super::machine::{OTHER_FLEET, VIEW, VIEW_MAX};
+use super::machine_link::LinkError;
 use super::socket::{CallError, CallResult};
 use crate::exec::join_all;
 use crate::peer::caller::Caller;
@@ -25,9 +26,12 @@ type Place = (String, String);
 #[derive(Default)]
 pub(super) struct Views {
     threads: RefCell<BTreeMap<String, Watch>>,
-    places: RefCell<BTreeMap<Place, Waiting>>,
+    /// When each machine was asked last.
+    places: RefCell<BTreeMap<Place, Option<i64>>>,
+    /// By Fleet: two machines may be one Fleet under two names.
+    proposals: RefCell<BTreeMap<String, Proposals>>,
     /// The machines whose last view failed, logged once.
-    blind: RefCell<BTreeSet<String>>,
+    blind: RefCell<BTreeSet<Place>>,
 }
 
 /// The thread of one open dispatch.
@@ -45,11 +49,12 @@ enum Seen {
     Cut,
 }
 
-#[derive(Default)]
-struct Waiting {
-    asked: Option<i64>,
-    /// How many proposals wait there, and when it was read.
-    proposals: Option<(i64, i64)>,
+/// What waits for the owner on one machine, read `at`.
+struct Proposals {
+    items: Vec<Value>,
+    /// More than `items` when they did not all fit.
+    total: usize,
+    at: i64,
 }
 
 /// A time to come counts as old: the clock was set back.
@@ -61,9 +66,12 @@ impl Views {
     /// Reads this machine again soon: a thread that ends can leave proposals.
     pub fn revisit(&self, ssh: &str, fleet: &str) {
         let place = (ssh.to_string(), fleet.to_string());
-        if let Some(waiting) = self.places.borrow_mut().get_mut(&place) {
-            waiting.asked = None;
+        if let Some(asked) = self.places.borrow_mut().get_mut(&place) {
+            *asked = None;
         }
+        // An empty list says nothing any more until it is read again.
+        let mut proposals = self.proposals.borrow_mut();
+        proposals.retain(|one, seen| one != fleet || seen.total > 0);
     }
 
     /// Picks what to read at `now`, and forgets what is over.
@@ -76,6 +84,7 @@ impl Views {
         let late = |asked: i64, pace: i64| !(0..pace).contains(&(now - asked));
         let mut threads = self.threads.borrow_mut();
         let mut places = self.places.borrow_mut();
+        let mut proposals = self.proposals.borrow_mut();
         let mut due = BTreeMap::<Place, Vec<String>>::new();
         let mut known: BTreeSet<Place> = idle.collect();
         threads.retain(|id, _| open.iter().any(|one| one.id == *id));
@@ -104,54 +113,77 @@ impl Views {
             }
         }
         places.retain(|place, _| known.contains(place));
+        proposals.retain(|fleet, _| known.iter().any(|(_, one)| one == fleet));
         for place in known {
-            let waiting = places.entry(place.clone()).or_default();
-            let pace = match waiting.proposals {
-                Some((1.., _)) => REST_MS,
-                _ => IDLE_MS,
+            let pace = match proposals.get(&place.1) {
+                Some(Proposals { total: 0, .. }) => IDLE_MS,
+                _ => REST_MS,
             };
-            if due.contains_key(&place) || waiting.asked.is_none_or(|asked| late(asked, pace)) {
-                waiting.asked = Some(now);
+            let asked = places.entry(place.clone()).or_default();
+            if due.contains_key(&place) || asked.is_none_or(|asked| late(asked, pace)) {
+                *asked = Some(now);
                 due.entry(place).or_default();
             }
         }
         due
     }
 
-    /// Reads the thread of `dispatch` again soon, without the question that was
-    /// just answered.
-    pub fn acted(&self, dispatch: &str, answered: Option<&str>) {
+    /// Reads the thread and its machine again soon, without the question or the
+    /// proposal that was just decided, if any is known to be.
+    pub fn acted(&self, there: &DispatchRecord, decided: Option<&str>) {
+        for ((_, fleet), asked) in self.places.borrow_mut().iter_mut() {
+            if *fleet == there.fleet {
+                *asked = None;
+            }
+        }
+        if let Some(seen) = self.proposals.borrow_mut().get_mut(&there.fleet) {
+            let before = seen.items.len();
+            seen.items.retain(|one| one["id"].as_str() != decided);
+            seen.total -= before - seen.items.len();
+        }
         let mut threads = self.threads.borrow_mut();
-        let Some(watch) = threads.get_mut(dispatch) else {
+        let Some(watch) = threads.get_mut(&there.id) else {
             return;
         };
         watch.asked = None;
         if let Some((_, Seen::Thread(view))) = &mut watch.seen
             && let Some(questions) = view["questions"].as_array_mut()
         {
-            questions.retain(|question| question["id"].as_str() != answered);
+            questions.retain(|question| question["id"].as_str() != decided);
         }
     }
 
-    /// The dispatches whose thread was last seen asking `question`.
-    fn asking(&self, question: &str) -> Vec<String> {
+    /// The dispatches whose thread was last seen with this question or proposal.
+    fn holding(&self, item: &str) -> BTreeSet<String> {
+        let proposals = self.proposals.borrow();
+        let proposals = proposals
+            .values()
+            .flat_map(|seen| &seen.items)
+            .filter(|one| one["id"] == item)
+            .filter_map(|one| one["dispatch"].as_str().map(str::to_string));
         let threads = self.threads.borrow();
         let asks = |watch: &Watch| match &watch.seen {
             Some((_, Seen::Thread(view))) => {
                 let asked = view["questions"].as_array();
-                asked.is_some_and(|asked| asked.iter().any(|one| one["id"] == question))
+                asked.is_some_and(|asked| asked.iter().any(|one| one["id"] == item))
             }
             _ => false,
         };
         let asking = threads.iter().filter(|(_, watch)| asks(watch));
-        asking.map(|(id, _)| id.clone()).collect()
+        asking.map(|(id, _)| id.clone()).chain(proposals).collect()
     }
 
     /// Keeps an answer that says something of every thread asked, else nothing
     /// of it.
     fn take(&self, place: &Place, ids: &[String], answer: &Value, now: i64) -> Result<(), String> {
         let unexpected = || "unexpected answer".to_string();
-        let count = answer["proposals"].as_i64().ok_or_else(unexpected)?;
+        let items = answer["proposals"]["items"].as_array();
+        let items = items.ok_or_else(unexpected)?;
+        let total = answer["proposals"]["total"].as_u64();
+        let total = total.and_then(|total| usize::try_from(total).ok());
+        let total = total
+            .filter(|total| *total >= items.len())
+            .ok_or_else(unexpected)?;
         let cut = answer["cut"].as_array().ok_or_else(unexpected)?;
         let mut threads = self.threads.borrow_mut();
         let mut read = Vec::new();
@@ -174,8 +206,12 @@ impl Views {
                 watch.seen = Some((now, seen));
             }
         }
-        let mut places = self.places.borrow_mut();
-        places.entry(place.clone()).or_default().proposals = Some((count, now));
+        if self.places.borrow().get(place) == Some(&Some(now)) {
+            let items = items.clone();
+            let at = now;
+            let read = Proposals { items, total, at };
+            self.proposals.borrow_mut().insert(place.1.clone(), read);
+        }
         Ok(())
     }
 
@@ -213,10 +249,7 @@ impl Dispatcher {
             open.retain(|one| one.state == DispatchState::Started);
             Ok(open)
         };
-        let machines = &self.deps.settings.machines;
-        let mut idle = storage.dispatch_places()?;
-        idle.retain(|(ssh, _)| machines.iter().any(|machine| machine.ssh == *ssh));
-        let due = views.due(started()?, idle.into_iter(), now);
+        let due = views.due(started()?, self.places()?.into_iter(), now);
         let reads = due.iter().flat_map(|(place, ids)| {
             let pages = ids
                 .chunks(VIEW_MAX)
@@ -234,15 +267,34 @@ impl Dispatcher {
             .borrow_mut()
             .retain(|id, _| open.iter().any(|one| one.id == *id));
         for (place, ids, answer) in answers {
-            let taken = answer
-                .map_err(|error| error.to_string())
-                .and_then(|answer| views.take(place, ids, &answer, now));
+            let taken = match answer {
+                Ok(answer) => views.take(place, ids, &answer, now),
+                // Its database was replaced: nothing of the old one waits,
+                // unless another name leads to it.
+                Err(LinkError::Answered { message, .. })
+                    if ids.is_empty() && message == OTHER_FLEET =>
+                {
+                    let (items, total) = (Vec::new(), 0);
+                    let none = Proposals {
+                        items,
+                        total,
+                        at: now,
+                    };
+                    let places = views.places.borrow();
+                    let mut names = places.keys().filter(|(_, fleet)| *fleet == place.1);
+                    if names.nth(1).is_none() {
+                        views.proposals.borrow_mut().insert(place.1.clone(), none);
+                    }
+                    Ok(())
+                }
+                Err(error) => Err(error.to_string()),
+            };
             match taken {
                 Ok(()) => {
-                    views.blind.borrow_mut().remove(&place.0);
+                    views.blind.borrow_mut().remove(place);
                 }
                 Err(error) => {
-                    if views.blind.borrow_mut().insert(place.0.clone()) {
+                    if views.blind.borrow_mut().insert(place.clone()) {
                         self.log(&format!("cannot view: {}: {error}", place.0));
                     }
                 }
@@ -251,43 +303,47 @@ impl Dispatcher {
         Ok(())
     }
 
-    /// The dispatch whose thread asked the owner `question`, answered or not:
-    /// from the last views, else from the machines themselves. Two machines may
-    /// give one id to two questions: such a one goes nowhere.
-    pub(super) async fn asker(&self, question: &str) -> CallResult<Option<DispatchRecord>> {
-        let mut open = self.deps.storage.open_dispatches()?;
-        open.retain(|one| one.state == DispatchState::Started);
-        let mut found = self.views.asking(question);
-        let mut places = BTreeMap::<Place, Vec<&str>>::new();
-        for one in &open {
-            let place = (one.ssh.clone(), one.fleet.clone());
-            places.entry(place).or_default().push(&one.id);
-        }
-        let reads = places.iter().flat_map(|((ssh, fleet), ids)| {
-            ids.chunks(VIEW_MAX).map(move |ids| async move {
-                let params = json!({ "fleet": fleet, "dispatches": ids, "question": question });
-                let answer = self
-                    .ask(ssh, VIEW, params, self.deps.pace.read)
-                    .await
-                    .ok()?;
-                let id = answer["question"]["dispatch"].as_str()?;
-                ids.contains(&id).then(|| id.to_string())
-            })
-        });
+    /// The machines that had a thread of this hub, but for those taken out of
+    /// the settings.
+    fn places(&self) -> CallResult<Vec<Place>> {
+        let machines = &self.deps.settings.machines;
+        let mut places = self.deps.storage.dispatch_places()?;
+        places.retain(|(ssh, _)| machines.iter().any(|machine| machine.ssh == *ssh));
+        Ok(places)
+    }
+
+    /// The dispatch whose thread left this question or proposal to the owner,
+    /// decided or not: from the last views, else from the machines themselves.
+    /// Two machines may give one id to two of them: such a one goes nowhere.
+    pub(super) async fn holder(&self, item: &str) -> CallResult<Option<DispatchRecord>> {
+        let storage = &self.deps.storage;
+        let mut found = self.views.holding(item);
         if found.is_empty() {
+            let mut places: BTreeSet<Place> = self.places()?.into_iter().collect();
+            let mut open = storage.open_dispatches()?;
+            open.retain(|one| one.state == DispatchState::Started);
+            places.extend(open.into_iter().map(|one| (one.ssh, one.fleet)));
+            let reads = places.iter().map(|(ssh, fleet)| async move {
+                let params = json!({ "fleet": fleet, "dispatches": [], "item": item });
+                let answer = self.ask(ssh, VIEW, params, self.deps.pace.read).await;
+                Some(answer.ok()?["item"]["dispatch"].as_str()?.to_string())
+            });
             found.extend(join_all(reads.collect()).await.into_iter().flatten());
         }
-        open.retain(|one| found.contains(&one.id));
-        if open.len() > 1 {
-            let names = open
+        let mut held = Vec::new();
+        for id in &found {
+            held.extend(storage.dispatch(id)?);
+        }
+        if held.len() > 1 {
+            let names = held
                 .iter()
                 .map(|one| format!("{}/{}", one.project, one.slug));
             return Err(CallError::range(format!(
-                "question {question} is ambiguous, nothing was sent: {} ask it",
-                names.collect::<Vec<_>>().join(" and ")
+                "{item} is ambiguous, nothing was sent: it is one of {}",
+                names.collect::<Vec<_>>().join(" and one of ")
             )));
         }
-        Ok(open.pop())
+        Ok(held.pop())
     }
 
     /// Adds to `board` what the threads on other machines show, for the owner
@@ -300,19 +356,21 @@ impl Dispatcher {
         for row in rows.into_iter().flatten() {
             row["view"] = self.views.of(row, now);
         }
+        let proposals = self.views.proposals.borrow();
+        let count: usize = proposals.values().map(|seen| seen.total).sum();
+        let old = proposals.values().filter(|seen| stale(seen.at, now));
+        let blind = self.views.blind.borrow();
         let places = self.views.places.borrow();
-        let mut fleets = BTreeMap::new();
-        for ((_, fleet), waiting) in places.iter() {
-            if let Some((count, at)) = waiting.proposals {
-                let last = fleets.entry(fleet).or_insert((at, count));
-                *last = std::cmp::max_by_key(*last, (at, count), |&(at, _)| (at <= now, at));
-            }
-        }
-        fleets.retain(|_, (_, count)| *count > 0);
-        if !fleets.is_empty() {
+        let unread = places
+            .keys()
+            .any(|place| blind.contains(place) && !proposals.contains_key(&place.1));
+        if count > 0 || unread {
+            let items = proposals.values().flat_map(|seen| &seen.items);
             board["proposalsElsewhere"] = json!({
-                "count": fleets.values().map(|(_, count)| count).sum::<i64>(),
-                "stale": fleets.values().any(|(at, _)| stale(*at, now)),
+                "items": items.collect::<Vec<_>>(),
+                "count": count,
+                "stale": old.map(|seen| seen.total).sum::<usize>(),
+                "unread": unread,
             });
         }
     }
@@ -342,14 +400,14 @@ mod tests {
         }
     }
 
-    // it: never brings back a question answered while its view was on its way
+    // it: never brings back a question or a proposal decided while its view was on its way
     #[test]
-    fn never_brings_back_a_question_answered_while_its_view_was_on_its_way() {
+    fn never_brings_back_a_question_or_a_proposal_decided_while_its_view_was_on_its_way() {
         let views = Views::default();
         let place = ("mini".to_string(), "f1".to_string());
         let ids = ["d1".to_string()];
         let answer = json!({
-            "proposals": 0,
+            "proposals": { "items": [{ "id": "p1", "dispatch": "d1" }], "total": 2 },
             "cut": [],
             "threads": { "d1": { "id": "t1", "questions": [{ "id": "q1" }] } },
         });
@@ -358,12 +416,20 @@ mod tests {
         views.due(vec![open("d1")], std::iter::empty(), 0);
         views.take(&place, &ids, &answer, 0).unwrap();
         assert_eq!(asked(0), json!([{ "id": "q1" }]));
+        for known in ["q1", "p1"] {
+            assert_eq!(views.holding(known), BTreeSet::from(ids.clone()));
+        }
 
         views.due(vec![open("d1")], std::iter::empty(), 10_000);
-        views.acted("d1", Some("q1"));
+        views.acted(&open("d1"), Some("q1"));
+        views.acted(&open("d1"), Some("p1"));
         views.take(&place, &ids, &answer, 10_000).unwrap();
         assert_eq!(asked(10_000), json!([]));
-        assert_eq!(views.asking("q1"), [""; 0]);
+        for decided in ["q1", "p1"] {
+            assert_eq!(views.holding(decided), BTreeSet::new());
+        }
+        let left = views.proposals.borrow()["f1"].total;
+        assert_eq!(left, 1, "one more was not listed");
         let due = views.due(vec![open("d1")], std::iter::empty(), 10_001);
         assert_eq!(due[&place], ids, "read again at once");
     }

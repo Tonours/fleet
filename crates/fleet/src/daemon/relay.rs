@@ -1,6 +1,6 @@
 //! The owner's commands on a thread that the balancer placed on another
-//! machine, or on a question it asked: the same command, run by the Fleet that
-//! has the thread.
+//! machine, or on a question or a proposal it left to them: the same command,
+//! run by the Fleet that has the thread.
 
 use super::asks::{record, text, thread_elsewhere};
 use super::dispatch::Dispatcher;
@@ -18,36 +18,46 @@ const LEAST: Duration = Duration::from_secs(1);
 
 struct Relayed {
     method: &'static str,
-    /// The parameter that names the thread, then the one that names a question.
+    /// The parameter that names the thread, then those that name a question or
+    /// a proposal.
     thread: Option<&'static str>,
-    question: Option<&'static str>,
+    items: &'static [&'static str],
     /// Shorter than what the command waits for its answer, and than the 8 s
     /// after which it reads again.
     within: Duration,
     changes: bool,
 }
 
-const RELAYED: [Relayed; 7] = [
-    relayed("thread-steer", Some("id"), None, 9, true),
-    relayed("thread-resolve", Some("id"), None, 290, true),
-    relayed("thread-sleep", Some("id"), None, 290, true),
-    relayed("thread-cost", Some("id"), None, 290, false),
-    relayed("context", Some("thread"), Some("question"), 7, false),
-    relayed("item", None, Some("id"), 7, false),
-    relayed("answer-question", None, Some("id"), 9, true),
+const RELAYED: [Relayed; 10] = [
+    relayed("thread-steer", Some("id"), &[], 9, true),
+    relayed("thread-resolve", Some("id"), &[], 290, true),
+    relayed("thread-sleep", Some("id"), &[], 290, true),
+    relayed("thread-cost", Some("id"), &[], 290, false),
+    relayed(
+        "context",
+        Some("thread"),
+        &["question", "proposal"],
+        7,
+        false,
+    ),
+    relayed("item", None, &["id"], 7, false),
+    relayed("answer-question", None, &["id"], 9, true),
+    relayed("approve", None, &["id"], 9, true),
+    relayed("reject", None, &["id"], 9, true),
+    relayed("settle", None, &["id"], 9, true),
 ];
 
 const fn relayed(
     method: &'static str,
     thread: Option<&'static str>,
-    question: Option<&'static str>,
+    items: &'static [&'static str],
     within: u64,
     changes: bool,
 ) -> Relayed {
     Relayed {
         method,
         thread,
-        question,
+        items,
         within: Duration::from_secs(within),
         changes,
     }
@@ -56,7 +66,7 @@ const fn relayed(
 /// What a call names that is not here.
 enum Target {
     Thread(Box<DispatchRecord>),
-    Question(String),
+    Item(String),
 }
 
 /// Sends each relayed method to the machine of its thread, when the owner asks
@@ -80,10 +90,10 @@ pub fn relay_methods(methods: &mut Methods, storage: &Rc<Storage>, dispatcher: &
                 }
                 let dispatcher = Rc::clone(&dispatcher);
                 Box::pin(async move {
-                    let (there, question) = match there? {
+                    let (there, item) = match there? {
                         None => return Ok(Value::Null),
                         Some(Target::Thread(there)) => (*there, None),
-                        Some(Target::Question(id)) => match dispatcher.asker(&id).await? {
+                        Some(Target::Item(id)) => match dispatcher.holder(&id).await? {
                             Some(there) => (there, Some(id)),
                             None => {
                                 return Err(CallError::range(format!(
@@ -97,7 +107,7 @@ pub fn relay_methods(methods: &mut Methods, storage: &Rc<Storage>, dispatcher: &
                         &dispatcher,
                         relayed,
                         &there,
-                        question.as_deref(),
+                        item.as_deref(),
                         params,
                         ctx.since,
                     )
@@ -108,43 +118,47 @@ pub fn relay_methods(methods: &mut Methods, storage: &Rc<Storage>, dispatcher: &
     }
 }
 
-/// The thread or the question of another machine that the call names, if any. A
-/// question is only known to be of none here, once a thread was placed.
+/// The thread, the question or the proposal of another machine that the call
+/// names, if any. The last two are only known not to be here, once a thread was
+/// placed.
 fn target(
     storage: &Storage,
     relayed: &Relayed,
     params: Option<&Value>,
 ) -> CallResult<Option<Target>> {
-    let named = |key: Option<&str>| params?.get(key?)?.as_str();
-    if let Some(thread) = named(relayed.thread) {
+    let named = |key: &str| params?.get(key)?.as_str();
+    if let Some(thread) = relayed.thread.and_then(named) {
         let there = thread_elsewhere(storage, thread)?;
         return Ok(there.map(|there| Target::Thread(Box::new(there))));
     }
-    let Some(id) = named(relayed.question) else {
+    let Some(id) = relayed.items.iter().find_map(|key| named(key)) else {
         return Ok(None);
     };
     let here = storage.question(id)?.is_some()
         || storage.proposal(id)?.is_some()
         || storage.dispatch_places()?.is_empty();
-    Ok((!here).then(|| Target::Question(id.to_string())))
+    Ok((!here).then(|| Target::Item(id.to_string())))
 }
 
 async fn send(
     dispatcher: &Dispatcher,
     relayed: &Relayed,
     there: &DispatchRecord,
-    question: Option<&str>,
+    item: Option<&str>,
     params: Option<&Value>,
     since: Instant,
 ) -> CallResult<Value> {
     let name = format!("{}/{}", there.project, there.slug);
     let mut params = record(params)?;
-    let read = match (question, relayed.thread) {
+    let read = match (item, relayed.thread) {
         (None, Some(key)) => {
             params.insert(key.into(), json!(there.thread));
             format!("--thread {}", text(&params, key)?)
         }
-        _ => format!("--question {}", question.unwrap_or_default()),
+        _ if relayed.method == "answer-question" => {
+            format!("--question {}", item.unwrap_or_default())
+        }
+        _ => format!("--proposal {}", item.unwrap_or_default()),
     };
     let asked = json!({
         "fleet": there.fleet,
@@ -162,6 +176,9 @@ async fn send(
         Ok(answer) => answer,
         Err(error) => {
             dispatcher.log(&format!("{} {}: {error}", there.id, relayed.method));
+            if relayed.changes && !matches!(error, LinkError::NotSent(_)) {
+                dispatcher.views.acted(there, None);
+            }
             return Err(match error {
                 LinkError::NotSent(_) => CallError::other(format!(
                     "{name}: nothing was sent, its machine does not answer; try again later"
@@ -182,7 +199,7 @@ async fn send(
         }
     };
     if relayed.changes {
-        dispatcher.views.acted(&there.id, question);
+        dispatcher.views.acted(there, item);
     }
     if relayed.method == "thread-resolve" {
         dispatcher.settle_now(there).await;

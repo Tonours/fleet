@@ -435,12 +435,49 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
     let cut = shown(json!({ "is": "cut", "stale": false, "thread": null }));
     assert_eq!(printed(cut), [format!("{there}, too large to show")]);
     let mut waiting = at(0);
-    waiting["proposalsElsewhere"] = json!({ "count": 2, "stale": false });
-    assert_eq!(
-        board_json(&snap(&waiting), None).unwrap()["proposalsElsewhere"]["count"],
-        2
+    let proposal = |id: &str, status: &str| {
+        json!({
+            "id": id, "agent": "t9", "project": "p1", "tool": "gh.comment", "args": "{}",
+            "summary": format!("Say {id}"), "expiresAt": iso(now() + 1000), "status": status,
+            "dispatch": "d3",
+        })
+    };
+    let items = [
+        proposal("p-lost", "unknown"),
+        proposal("p-new", "pending"),
+        proposal("p-new", "pending"),
+        json!({ "id": 5 }),
+    ];
+    waiting["proposalsElsewhere"] =
+        json!({ "items": items, "count": 5, "stale": 0, "unread": false });
+    let needs = snap(&waiting).needs_you;
+    for (list, id, more) in [(needs.unknown, "p-lost", 0), (needs.proposals, "p-new", 3)] {
+        assert_eq!((list.items.len(), list.more), (1, more), "{id}");
+        assert_eq!(list.items[0].id, id);
+    }
+    let said = lines(waiting.clone());
+    assert!(
+        said.contains("Approve proposal")
+            && said.contains("5 need you")
+            && !said.contains("on another machine, not"),
+        "{said}"
     );
-    assert!(lines(waiting).contains("\n2 proposals wait on another machine: they cannot"));
+    waiting["proposalsElsewhere"]["stale"] = json!(2);
+    let told = board_json(&snap(&waiting), None).unwrap();
+    assert_eq!(
+        told["proposalsElsewhere"],
+        json!({ "count": 5, "stale": 2, "unread": false })
+    );
+    let said = lines(waiting);
+    assert!(
+        said.contains("\n2 proposals on another machine, not read since"),
+        "{said}"
+    );
+    let unread = "another machine cannot be read";
+    assert!(!said.contains(unread), "{said}");
+    let mut blind = at(0);
+    blind["proposalsElsewhere"] = json!({ "items": [], "count": 0, "stale": 0, "unread": true });
+    assert!(lines(blind).contains(unread));
 
     storage
         .dispatch_started("d3", "t9", ThreadState::Failed, Some("no login"))

@@ -249,6 +249,18 @@ impl Storage {
         })
     }
 
+    /// A dispatch of this machine, over or not.
+    pub fn dispatch(&self, id: &str) -> Result<Option<DispatchRecord>, StorageError> {
+        self.with("read dispatch", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM dispatches WHERE id = ?",
+                [id],
+                dispatch_row,
+            )
+        })
+    }
+
     /// The dispatches that hold a slug, oldest first.
     pub fn open_dispatches(&self) -> Result<Vec<DispatchRecord>, StorageError> {
         self.with("read open dispatches", |conn| {
@@ -336,13 +348,17 @@ impl Storage {
 
     /// Whether another machine placed `thread` here.
     pub fn was_placed(&self, thread: &str) -> Result<bool, StorageError> {
+        Ok(self.placed_by(thread)?.is_some())
+    }
+
+    /// The dispatch of another machine that started `thread` here.
+    pub fn placed_by(&self, thread: &str) -> Result<Option<String>, StorageError> {
         self.with("read thread receipt", |conn| {
-            let placed: Option<i64> = query_value(
+            query_value(
                 conn,
-                "SELECT 1 FROM dispatch_receipts WHERE thread = ? LIMIT 1",
+                "SELECT dispatch FROM dispatch_receipts WHERE thread = ? LIMIT 1",
                 [thread],
-            )?;
-            Ok(placed.is_some())
+            )
         })
     }
 
@@ -351,18 +367,18 @@ impl Storage {
         self.with("read dispatch receipt", |conn| receipt_on(conn, dispatch))
     }
 
-    /// How many proposals of threads placed here wait for the owner, a thread
-    /// that has ended included.
-    pub fn placed_proposals(&self) -> Result<i64, StorageError> {
-        self.with("count proposals of placed threads", |conn| {
-            Ok(query_value(
+    /// The unknown effects, then the proposals, that threads placed here leave
+    /// to the owner, each with its dispatch. A thread that has ended counts.
+    pub fn placed_proposals(&self) -> Result<Vec<(String, ProposalRecord)>, StorageError> {
+        self.with("read proposals of placed threads", |conn| {
+            query_all(
                 conn,
-                "SELECT count(*) FROM proposals
-                 WHERE status IN ('pending', 'unknown') AND decider_at IS NOT NULL
-                   AND agent IN (SELECT thread FROM dispatch_receipts WHERE thread IS NOT NULL)",
+                "SELECT p.*, r.dispatch FROM proposals p JOIN dispatch_receipts r ON r.thread = p.agent
+                 WHERE p.status IN ('pending', 'unknown') AND p.decider_at IS NOT NULL
+                 GROUP BY p.id ORDER BY p.status = 'pending', p.expires_at, p.created_at, p.rowid",
                 [],
-            )?
-            .unwrap_or_default())
+                |row| Ok((row.get("dispatch")?, proposal_row(row)?)),
+            )
         })
     }
 

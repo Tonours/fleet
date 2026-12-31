@@ -2,7 +2,7 @@
 //! the start itself (`[balancer]`). One dispatch starts one thread at most.
 
 use super::asks::{Params, record, text};
-use super::board::{add_signals, expire};
+use super::board::{add_signals, expire, proposal_row};
 use super::machine_link::MAX_REPLY;
 use super::placement::Reading;
 use super::socket::{CallError, CallResult};
@@ -23,8 +23,8 @@ pub const SETTLE: &str = "machine-settle";
 pub const CALL: &str = "machine-call";
 pub const VIEW: &str = "machine-view";
 /// The methods of the owner that `machine-call` runs on a thread placed here,
-/// or on a question it asked the owner.
-pub const RELAYED: [&str; 7] = [
+/// or on a question or a proposal it left to the owner.
+pub const RELAYED: [&str; 10] = [
     "thread-steer",
     "thread-resolve",
     "thread-sleep",
@@ -32,7 +32,12 @@ pub const RELAYED: [&str; 7] = [
     "context",
     "item",
     "answer-question",
+    "approve",
+    "reject",
+    "settle",
 ];
+/// The refusal of a call meant for another database.
+pub const OTHER_FLEET: &str = "this is not the Fleet that was read";
 /// Dispatches one `machine-settle` may ask about.
 pub const SETTLE_MAX: usize = 64;
 /// Dispatches one `machine-view` may ask about.
@@ -41,6 +46,8 @@ pub const VIEW_MAX: usize = 16;
 /// link takes. An id counts three times: it can name a thread, a cut one and the
 /// one of the question.
 const VIEW_BYTES: usize = MAX_REPLY as usize - 64 * 1024;
+/// What the proposals of one `machine-view` may weigh, taken from the above.
+const PROPOSAL_BYTES: usize = 512 * 1024;
 /// The fields of a thread start that another machine may run.
 pub const START_FIELDS: [&str; 8] = [
     "project",
@@ -169,11 +176,12 @@ impl Machine {
 
     /// `machine-view`: the thread of each dispatch as its owner sees it, or
     /// `null` for one that has none now. It settles nothing. `cut` names the
-    /// threads that did not fit in the reply. With `question`, also the dispatch
-    /// and the status of that one, answered or not.
+    /// threads that did not fit in the reply. `proposals` are those of every
+    /// thread placed here, over or not. With `item`, also the dispatch and the
+    /// status of that question or proposal, decided or not.
     pub fn view(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
-        only(&fields, &["fleet", "dispatches", "question"], VIEW)?;
+        only(&fields, &["fleet", "dispatches", "item"], VIEW)?;
         self.same_fleet(&fields)?;
         let mut ids = dispatch_ids(&fields, VIEW_MAX)?;
         let mut once = HashSet::new();
@@ -192,6 +200,20 @@ impl Machine {
         let asking: HashSet<&str> = records.iter().map(|thread| thread.id.as_str()).collect();
         let questions = super::decisions::questions_of(&self.storage, &asking)?;
         let mut left = VIEW_BYTES.saturating_sub(3 * json!(ids).to_string().len());
+        let waiting = self.storage.placed_proposals()?;
+        let (mut proposals, mut room) = (Vec::new(), PROPOSAL_BYTES);
+        for (dispatch, proposal) in &waiting {
+            let mut row = proposal_row(proposal, false);
+            row["dispatch"] = json!(dispatch);
+            row["status"] = json!(proposal.status);
+            let bytes = row.to_string().len();
+            if bytes > room {
+                continue;
+            }
+            room -= bytes;
+            proposals.push(row);
+        }
+        left = left.saturating_sub(PROPOSAL_BYTES - room);
         let (mut threads, mut cut) = (BTreeMap::new(), Vec::new());
         for (id, receipt) in &receipts {
             let Some(thread) = receipt.as_ref().and_then(|receipt| receipt.record.as_ref()) else {
@@ -211,26 +233,32 @@ impl Machine {
             "at": at,
             "threads": threads,
             "cut": cut,
-            "proposals": self.storage.placed_proposals()?,
+            "proposals": { "items": proposals, "total": waiting.len() },
         });
-        if fields.contains_key("question") {
-            let question = self.storage.question(&text(&fields, "question")?)?;
-            answer["question"] = question
-                .filter(|question| question.escalated_at.is_some())
-                .and_then(|question| {
-                    let QuestionFrom::Thread(asker) = &question.from else {
-                        return None;
-                    };
-                    let (dispatch, _) = receipts.iter().find(|(_, receipt)| {
-                        receipt
-                            .as_ref()
-                            .is_some_and(|receipt| receipt.thread == *asker)
-                    })?;
-                    Some(json!({ "dispatch": dispatch, "status": question.status }))
-                })
+        if fields.contains_key("item") {
+            let item = self.placed_item(&text(&fields, "item")?)?;
+            answer["item"] = item
+                .map(|(dispatch, status)| json!({ "dispatch": dispatch, "status": status }))
                 .unwrap_or_default();
         }
         Ok(answer)
+    }
+
+    /// The dispatch of the thread that left this question or proposal to the
+    /// owner, and its status.
+    fn placed_item(&self, id: &str) -> CallResult<Option<(String, Value)>> {
+        let (thread, status) = match (self.storage.question(id)?, self.storage.proposal(id)?) {
+            (Some(question), None) if question.escalated_at.is_some() => match question.from {
+                QuestionFrom::Thread(asker) => (asker, json!(question.status)),
+                _ => return Ok(None),
+            },
+            (None, Some(proposal)) if proposal.decider_at.is_some() => {
+                (proposal.agent, json!(proposal.status))
+            }
+            _ => return Ok(None),
+        };
+        let dispatch = self.storage.placed_by(&thread)?;
+        Ok(dispatch.map(|dispatch| (dispatch, status)))
     }
 
     /// `machine-call`: the method to run and its parameters, once they are known
@@ -241,31 +269,32 @@ impl Machine {
         self.same_fleet(&fields)?;
         let method = text(&fields, "method")?;
         let asked = record(fields.get("params"))?;
-        let (question, id) = match method.as_str() {
-            "context" if asked.len() == 1 && asked.contains_key("thread") => {
-                (false, text(&asked, "thread")?)
-            }
-            "context" if asked.len() == 1 && asked.contains_key("question") => {
-                (true, text(&asked, "question")?)
-            }
+        let (item, id) = match method.as_str() {
             "context" => {
-                return Err(CallError::other(format!(
-                    "{CALL} reads the context of one thread or one question"
-                )));
+                let one = ["thread", "question", "proposal"]
+                    .into_iter()
+                    .find(|key| asked.len() == 1 && asked.contains_key(*key));
+                let Some(key) = one else {
+                    return Err(CallError::other(format!(
+                        "{CALL} reads the context of one thread, one question or one proposal"
+                    )));
+                };
+                (key != "thread", text(&asked, key)?)
             }
-            "item" | "answer-question" => (true, text(&asked, "id")?),
+            "item" | "answer-question" | "approve" | "reject" | "settle" => {
+                (true, text(&asked, "id")?)
+            }
             other if RELAYED.contains(&other) => (false, text(&asked, "id")?),
             other => return Err(CallError::other(format!("{CALL} does not run {other}"))),
         };
-        let receipt = self.storage.dispatch_receipt(&text(&fields, "dispatch")?)?;
-        let Some(thread) = receipt.and_then(|receipt| receipt.record) else {
-            return Err(CallError::refused("this start has no thread here"));
-        };
-        let meant = if question {
-            self.storage.question(&id)?.is_some_and(|question| {
-                question.from == QuestionFrom::Thread(thread.id) && question.escalated_at.is_some()
-            })
+        let dispatch = text(&fields, "dispatch")?;
+        let meant = if item {
+            self.placed_item(&id)?.is_some_and(|(of, _)| of == dispatch)
         } else {
+            let receipt = self.storage.dispatch_receipt(&dispatch)?;
+            let Some(thread) = receipt.and_then(|receipt| receipt.record) else {
+                return Err(CallError::refused("this start has no thread here"));
+            };
             thread.id == id
         };
         if !meant {
@@ -283,7 +312,7 @@ impl Machine {
         if text(fields, "fleet")? == self.storage.journal_epoch()? {
             return Ok(());
         }
-        Err(CallError::refused("this is not the Fleet that was read"))
+        Err(CallError::refused(OTHER_FLEET))
     }
 }
 

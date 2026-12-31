@@ -69,6 +69,25 @@ fn question(db: &Storage, id: &str, thread: &str, escalated: bool) {
     }
 }
 
+/// A proposal of `agent`, handed to the owner or not.
+#[cfg(target_os = "linux")]
+fn proposal(
+    db: &std::path::Path,
+    id: &str,
+    agent: &str,
+    status: &str,
+    decided: bool,
+    expires: &str,
+) {
+    let at = decided.then_some("2026-12-31T00:00:00.000Z");
+    let added = rusqlite::Connection::open(db).unwrap().execute(
+        "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
+         SELECT ?1, ?2, 'p1', ?1, ?1, session_id, 'gh.comment', '{}', 'Say hi', '[]', ?3, '2026-12-31T00:00:00.000Z', ?5 || '-01-01T00:00:00.000Z', ?4 FROM threads LIMIT 1",
+        rusqlite::params![id, agent, status, at, expires],
+    );
+    assert_eq!(added.unwrap(), 1);
+}
+
 // it: tells what the machine has left, what runs on it and the repos of the project
 #[test]
 fn tells_what_the_machine_has_left_what_runs_on_it_and_the_repos_of_the_project() {
@@ -305,8 +324,8 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
         let setup = installed(root.path(), &herdr, "", &web().0.repos[0]);
         let daemon = start_daemon(setup.options()).await.unwrap();
         let socket = daemon.socket_path.clone();
-        let db = setup.data_dir().join("fleet.sqlite");
-        let db = common::database::open_storage(db).unwrap();
+        let db_file = setup.data_dir().join("fleet.sqlite");
+        let db = common::database::open_storage(db_file.clone()).unwrap();
         let fleet = db.journal_epoch().unwrap();
         let start = async |dispatch: &str, slug: &str| {
             let asked = params(&[
@@ -326,6 +345,15 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
             ("q-other", &other, true),
         ] {
             question(&db, id, from, escalated);
+        }
+        for (id, agent, decided) in [
+            ("p-mine", mine.as_str(), true),
+            ("p-more", &mine, true),
+            ("p-early", &mine, false),
+            ("p-other", &other, true),
+            ("p-local", "publisher", true),
+        ] {
+            proposal(&db_file, id, agent, "pending", decided, "2099");
         }
         let whole = |method: &str, asked: Value| json!({ "fleet": fleet, "dispatch": "d1", "method": method, "params": asked });
         let call = async |asked: Value| request(&socket, "machine-call", asked).await;
@@ -350,7 +378,7 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
         let context = |asked: Value| whole("context", asked);
         let (elsewhere, shape) = (
             "is not of the thread of this start",
-            "machine-call reads the context of one thread or one question",
+            "machine-call reads the context of one thread, one question or one proposal",
         );
         let refused = [
             (stranger, "this is not the Fleet that was read"),
@@ -387,7 +415,19 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
                 elsewhere,
             ),
         ];
-        for (asked, why) in refused {
+        let decisions = ["p-early", "p-other", "p-local"]
+            .into_iter()
+            .flat_map(|id| {
+                [
+                    context(json!({ "proposal": id })),
+                    whole("item", json!({ "id": id })),
+                    whole("approve", json!({ "id": id })),
+                    whole("reject", json!({ "id": id, "reason": "style" })),
+                    whole("settle", json!({ "id": id, "outcome": "done" })),
+                ]
+                .map(|asked| (asked, elsewhere))
+            });
+        for (asked, why) in refused.into_iter().chain(decisions) {
             let reply = call(asked.clone()).await;
             let said = reply["error"].as_str().unwrap_or_default();
             assert!(
@@ -416,7 +456,17 @@ fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_o
         done("answer-question", answer).await;
         let answered = db.question("q-mine").unwrap().unwrap();
         assert_eq!(answered.answer.unwrap().text.as_deref(), Some("the first"));
+        let seen = done("context", json!({ "proposal": "p-mine" })).await;
+        assert_eq!(seen["proposal"]["id"], "p-mine", "{seen}");
+        done("approve", json!({ "id": "p-mine" })).await;
+        let decision = |id: &str| db.proposal(id).unwrap().unwrap().decision;
+        assert!(decision("p-mine").is_some());
         done("thread-resolve", json!({ "id": mine, "noReport": true })).await;
+        done("reject", json!({ "id": "p-more", "reason": "style" })).await;
+        assert!(decision("p-more").is_some(), "its thread is over");
+        for none in ["p-early", "p-other", "p-local"] {
+            assert!(decision(none).is_none(), "{none}");
+        }
         let state = |id: &str| db.thread(id).unwrap().unwrap().state;
         assert_eq!(state(&mine), ThreadState::Resolved);
         assert_eq!(state(&other), ThreadState::Working);
@@ -445,7 +495,7 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
         let socket = daemon.socket_path.clone();
         let file = setup.data_dir().join("fleet.sqlite");
         let raw = rusqlite::Connection::open(&file).unwrap();
-        let db = common::database::open_storage(file).unwrap();
+        let db = common::database::open_storage(file.clone()).unwrap();
         let fleet = db.journal_epoch().unwrap();
         let start = async |dispatch: &str, slug: &str| {
             let asked = params(&[
@@ -485,8 +535,8 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
         assert_eq!(quiet["threads"].as_object().unwrap().len(), 2);
         assert_eq!(quiet["threads"].get("d9"), Some(&Value::Null));
         assert_eq!(quiet["cut"], json!([]));
-        assert_eq!(quiet["proposals"], 0);
-        assert_eq!(quiet.get("question"), None);
+        assert_eq!(quiet["proposals"], json!({ "items": [], "total": 0 }));
+        assert_eq!(quiet.get("item"), None);
         start("d9", "later").await;
 
         question(&db, "q-mine", &mine, true);
@@ -540,12 +590,14 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
         assert_eq!(reviewed["threads"]["d1"]["review"], "awaiting");
 
         let route = async |id: &str| {
-            let answer = view(json!({ "question": id })).await;
-            answer.get("question").expect("an answer").clone()
+            let answer = view(json!({ "item": id })).await;
+            answer.get("item").expect("an answer").clone()
         };
         let open = json!({ "dispatch": "d1", "status": "open" });
         assert_eq!(route("q-mine").await, open);
-        for none in ["q-early", "q-other", "q-nowhere", "mine"] {
+        let another = json!({ "dispatch": "d2", "status": "open" });
+        assert_eq!(route("q-other").await, another);
+        for none in ["q-early", "q-nowhere", "mine"] {
             assert_eq!(route(none).await, Value::Null, "{none}");
         }
         for (seen, taken) in [(json!("older"), false), (seen, true)] {
@@ -561,23 +613,24 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
             json!([])
         );
 
-        let session = db.thread(&mine).unwrap().unwrap().session_id.unwrap();
+        let (one, both) = (&["p-mine"][..], &["p-lost", "p-mine"][..]);
+        let listed = |view: &Value| {
+            let items = view["proposals"]["items"].as_array().unwrap();
+            let ids = items
+                .iter()
+                .map(|one| one["id"].as_str().unwrap().to_string());
+            ids.collect::<Vec<_>>()
+        };
         for (id, agent, status, decided, expires, waiting) in [
-            ("p-mine", mine.as_str(), "pending", true, "2099", 1),
-            ("p-lost", mine.as_str(), "unknown", true, "2099", 2),
-            ("p-early", mine.as_str(), "pending", false, "2099", 2),
-            ("p-done", mine.as_str(), "done", true, "2099", 2),
-            ("p-late", mine.as_str(), "pending", true, "2020", 2),
-            ("p-local", "publisher", "pending", true, "2099", 2),
+            ("p-mine", mine.as_str(), "pending", true, "2099", one),
+            ("p-lost", mine.as_str(), "unknown", true, "2099", both),
+            ("p-early", mine.as_str(), "pending", false, "2099", both),
+            ("p-done", mine.as_str(), "done", true, "2099", both),
+            ("p-late", mine.as_str(), "pending", true, "2020", both),
+            ("p-local", "publisher", "pending", true, "2099", both),
         ] {
-            let at = decided.then_some("2026-12-31T00:00:00.000Z");
-            raw.execute(
-                "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
-                 VALUES (?1, ?2, 'p1', ?1, ?1, ?3, 'gh.comment', '{}', 'Say hi', '[]', ?4, '2026-12-31T00:00:00.000Z', ?6 || '-01-01T00:00:00.000Z', ?5)",
-                rusqlite::params![id, agent, session, status, at, expires],
-            )
-            .unwrap();
-            assert_eq!(view(json!({})).await["proposals"], waiting, "{id}");
+            proposal(&file, id, agent, status, decided, expires);
+            assert_eq!(listed(&view(json!({})).await), waiting, "{id}");
         }
         let done = json!({ "id": mine, "noReport": true });
         let done = request(&socket, "thread-resolve", done).await;
@@ -586,7 +639,27 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
         assert_eq!(ended["threads"]["d1"]["state"], "resolved");
         assert_eq!(ended["threads"]["d1"]["open"], false);
         assert_eq!(ended["threads"]["d1"]["note"], Value::Null);
-        assert_eq!(view(json!({ "dispatches": [] })).await["proposals"], 2);
+        let ended = view(json!({ "dispatches": [] })).await;
+        assert_eq!(listed(&ended), both);
+        let lost = &ended["proposals"]["items"][0];
+        for (key, value) in [("dispatch", "d1"), ("status", "unknown"), ("agent", &mine)] {
+            assert_eq!(lost[key], value, "{lost}");
+        }
+        for (id, status) in [("p-mine", "pending"), ("p-done", "done")] {
+            let found = json!({ "dispatch": "d1", "status": status });
+            assert_eq!(route(id).await, found, "{id}");
+        }
+        for none in ["p-early", "p-local"] {
+            assert_eq!(route(none).await, Value::Null, "{none}");
+        }
+        let long = "s".repeat(300 * 1024);
+        raw.execute("UPDATE proposals SET summary = ?1", [&long])
+            .unwrap();
+        let cut = view(json!({})).await;
+        assert_eq!(listed(&cut), ["p-lost"], "the other does not fit");
+        assert_eq!(cut["proposals"]["total"], 2);
+        raw.execute("UPDATE proposals SET summary = 'Say hi'", [])
+            .unwrap();
 
         let ids = |count: usize| (0..count).map(|n| format!("x{n}")).collect::<Vec<_>>();
         let whole = view(json!({ "dispatches": ids(16) })).await;
@@ -600,7 +673,7 @@ fn shows_the_threads_placed_here_to_their_owner_settles_nothing_and_names_what_d
                 json!({ "fleet": "another" }),
                 "this is not the Fleet that was read",
             ),
-            (json!({ "question": null }), "question must be a string"),
+            (json!({ "item": null }), "item must be a string"),
             (
                 json!({ "threads": [mine] }),
                 "machine-view does not take threads",

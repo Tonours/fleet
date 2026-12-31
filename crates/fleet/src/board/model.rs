@@ -566,8 +566,13 @@ pub struct ElsewhereView {
 /// The proposals that wait on other machines.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ProposalsElsewhere {
+    /// Moved to those of the snapshot by `adopt`.
+    pub items: Vec<Value>,
     pub count: usize,
-    pub stale: bool,
+    /// How many of them come from a machine that no longer answers.
+    pub stale: usize,
+    /// Whether a machine could not be read, with no list of it that still holds.
+    pub unread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -645,9 +650,31 @@ impl Snapshot {
     }
 
     /// Puts the threads of other machines that were read among those of this
-    /// one, with their questions. One that this version cannot read, or whose id
-    /// is taken, stays in `elsewhere` alone.
+    /// one, with their questions and their proposals. A thread that this version
+    /// cannot read, or whose id is taken, stays in `elsewhere` alone, and such a
+    /// proposal is one more that is not listed.
     fn adopt(&mut self) {
+        let needs = &mut self.needs_you;
+        if let Some(waiting) = &mut self.proposals_elsewhere {
+            needs.proposals.more += waiting.count;
+            for item in std::mem::take(&mut waiting.items) {
+                let unknown = item["status"] == "unknown";
+                let Ok(item) = serde_json::from_value::<BoardProposal>(item) else {
+                    continue;
+                };
+                let mut known = needs.unknown.items.iter().chain(&needs.proposals.items);
+                if known.any(|other| other.id == item.id) {
+                    continue;
+                }
+                needs.proposals.more = needs.proposals.more.saturating_sub(1);
+                let list = if unknown {
+                    &mut needs.unknown
+                } else {
+                    &mut needs.proposals
+                };
+                list.items.push(item);
+            }
+        }
         for row in &mut self.elsewhere {
             let Some(mut view) = row.view.as_mut().and_then(|view| view.thread.take()) else {
                 continue;

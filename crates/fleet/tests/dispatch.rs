@@ -824,6 +824,13 @@ fn sends_an_answer_to_the_one_machine_whose_thread_asked_and_nowhere_when_two_di
         balancer.look(0).await.unwrap();
         let _ = answer("q-there", owner()).await;
         assert_eq!((sent(VIEW), sent(CALL)), (2, 2), "seen");
+        balancer.look(1).await.unwrap();
+        assert_eq!(sent(VIEW), 3, "read again after an answer that failed");
+        balancer.look(2).await.unwrap();
+        assert_eq!(sent(VIEW), 3);
+        let nowhere = why(answer("q-nowhere", owner()).await);
+        assert!(nowhere.contains("is not here"), "{nowhere}");
+        assert_eq!((sent(VIEW), sent(CALL)), (4, 2), "asked, nothing sent");
 
         let twin = NewDispatch {
             id: "d2".into(),
@@ -1025,9 +1032,19 @@ fn shows_the_owner_alone_what_a_thread_elsewhere_says_read_at_its_pace_and_kept_
     });
 }
 
-// it: counts the proposals that wait elsewhere, once their thread is over too
+/// A proposal of `agent` that waits for the owner in this database.
+fn proposed(raw: &rusqlite::Connection, id: &str, agent: &str, status: &str) {
+    let added = raw.execute(
+        "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
+         SELECT ?1, ?2, project, ?1, ?1, session_id, 'gh.comment', '{}', 'Say ' || ?1, '[]', ?3, created_at, '2099-01-01T00:00:00.000Z', created_at FROM threads LIMIT 1",
+        [id, agent, status],
+    );
+    assert_eq!(added.unwrap(), 1);
+}
+
+// it: lists the proposals that wait elsewhere, once their thread is over too
 #[test]
-fn counts_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
+fn lists_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
     run(async {
         let world = World::new();
         let balancer = world.balancer(full());
@@ -1048,16 +1065,28 @@ fn counts_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
             .unwrap();
         let raw =
             rusqlite::Connection::open(format!("{}/fleet.sqlite", world.mini.env.dir)).unwrap();
-        raw.execute(
-            "INSERT INTO proposals (id, agent, project, chain, digest, session_id, tool, args, summary, preconditions, status, created_at, expires_at, decider_at)
-             SELECT 'p', id, project, 'c', 'd', session_id, 'gh.comment', '{}', 'Say hi', '[]', 'pending', created_at, '2099-01-01T00:00:00.000Z', created_at FROM threads WHERE id = ?1",
-            [id],
-        )
-        .unwrap();
+        proposed(&raw, "p", id, "pending");
         balancer.settle().await.unwrap();
         assert_eq!(world.open(), []);
+        world.mini.link.set(Link::Down);
+        balancer.look(500).await.unwrap();
+        let unread = json!({ "items": [], "count": 0, "stale": 0, "unread": true });
+        assert_eq!(waiting(500), Some(unread), "it may have left one");
+        world.mini.link.set(Link::Up);
+        balancer.look(30_499).await.unwrap();
+        assert_eq!(waiting(30_499).unwrap()["unread"], true);
+        balancer.look(30_500).await.unwrap();
+        assert_eq!(waiting(30_500).unwrap()["count"], 1);
         balancer.look(1_000).await.unwrap();
-        let one = |stale: bool| Some(json!({ "count": 1, "stale": stale }));
+        let dispatch = there.placed_by(id).unwrap();
+        let one = |stale: bool| {
+            let row = json!({
+                "id": "p", "agent": id, "project": "p1", "tool": "gh.comment", "args": "{}",
+                "summary": "Say p", "expiresAt": "2099-01-01T00:00:00.000Z",
+                "dispatch": dispatch, "status": "pending",
+            });
+            Some(json!({ "items": [row], "count": 1, "stale": u8::from(stale), "unread": false }))
+        };
         assert_eq!(waiting(1_000), one(false), "read again once it is over");
         assert_eq!(waiting(91_000), one(true));
         assert_eq!(waiting(999), one(true), "the clock was set back");
@@ -1066,10 +1095,21 @@ fn counts_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
         assert_eq!(agent, json!({}));
 
         let fresh = world.balancer(full());
+        let after = |at: i64| {
+            let mut board = json!({});
+            fresh.show(&owner(), &mut board, at);
+            board["proposalsElsewhere"].clone()
+        };
+        assert_eq!(after(0), Value::Null, "not asked yet");
+        world.mini.link.set(Link::Down);
         fresh.look(0).await.unwrap();
-        let mut board = json!({});
-        fresh.show(&owner(), &mut board, 0);
-        assert_eq!(board["proposalsElsewhere"]["count"], 1, "after a restart");
+        let unread = json!({ "items": [], "count": 0, "stale": 0, "unread": true });
+        assert_eq!(after(0), unread, "a proposal may wait there");
+        world.mini.link.set(Link::Up);
+        fresh.look(29_999).await.unwrap();
+        assert_eq!(after(29_999), unread);
+        fresh.look(30_000).await.unwrap();
+        assert_eq!(Some(after(30_000)), one(false), "after a restart");
 
         raw.execute("UPDATE proposals SET status = 'done'", [])
             .unwrap();
@@ -1112,7 +1152,67 @@ fn counts_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
         let cut = "#!/bin/sh\ncase \"$*\" in *mini-by-vpn*) exit 255;; esac\n";
         fs::write(&world.mini.ssh, script.replace("#!/bin/sh\n", cut)).unwrap();
         balancer.look(100_000).await.unwrap();
-        assert_eq!(waiting(100_000), one(false), "the clock was set back");
+        for at in [100_000, 129_999, 800_000] {
+            let read = waiting(at).map(|seen| seen["count"].clone());
+            assert_eq!(read, Some(json!(1)), "the clock was set back: {at}");
+        }
+
+        rusqlite::Connection::open(format!("{}/fleet.sqlite", world.hub.dir))
+            .unwrap()
+            .execute("UPDATE dispatches SET fleet = 'gone', state = 'closed'", [])
+            .unwrap();
+        let before = asked();
+        for at in [900_000, 1_199_999] {
+            fresh.look(at).await.unwrap();
+            assert_eq!(asked(), before + 1, "asked once");
+            assert_eq!(after(at), Value::Null, "its database was replaced");
+        }
+
+        let no = json!({ "ok": false, "code": "refused", "error": "this is not the Fleet that was read" });
+        let real = there.journal_epoch().unwrap();
+        for (rows, stand_in, count, unread) in [
+            (
+                "UPDATE dispatches SET ssh = 'mini-by-vpn' WHERE id = 'd2'",
+                format!(
+                    "case \"$*\" in *mini-by-vpn*) echo ready; read -r asked; echo '{no}'; exit 0;; esac"
+                ),
+                1,
+                false,
+            ),
+            (
+                "UPDATE dispatches SET fleet = 'gone' WHERE id = 'd2'",
+                format!(
+                    "echo ready; read -r asked; case \"$asked\" in *gone*) echo '{no}';; esac; exit 0"
+                ),
+                0,
+                true,
+            ),
+        ] {
+            let raw =
+                rusqlite::Connection::open(format!("{}/fleet.sqlite", world.hub.dir)).unwrap();
+            raw.execute(
+                "UPDATE dispatches SET state = 'closed', ssh = 'mini-alias', fleet = ?1",
+                [&real],
+            )
+            .unwrap();
+            raw.execute(rows, []).unwrap();
+            let text = script.replace("#!/bin/sh\n", &format!("#!/bin/sh\n{stand_in}\n"));
+            fs::write(&world.mini.ssh, text).unwrap();
+            let mut settings = full();
+            let mut other = settings.machines[0].clone();
+            other.ssh = "mini-by-vpn".into();
+            settings.machines.push(other);
+            let hub = world.balancer(settings);
+            hub.look(0).await.unwrap();
+            let mut board = json!({});
+            hub.show(&owner(), &mut board, 0);
+            let seen = &board["proposalsElsewhere"];
+            assert_eq!(
+                (&seen["count"], &seen["unread"]),
+                (&json!(count), &json!(unread)),
+                "{rows}"
+            );
+        }
     });
 }
 
@@ -1336,6 +1436,133 @@ fn shows_and_answers_a_question_of_a_thread_on_another_machine_as_one_of_here() 
         let (ok, said) = cli(&socket, &answer("q-second")).await;
         assert!(ok, "never seen by this daemon: {said}");
         assert!(given("q-second").is_some());
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+    });
+}
+
+// it: decides a proposal of a thread on another machine as one of here, once, its thread over or not
+#[cfg(target_os = "linux")]
+#[test]
+fn decides_a_proposal_of_a_thread_on_another_machine_as_one_of_here_once_its_thread_over_or_not() {
+    run(async {
+        let pair = Pair::new();
+        let [there, here] = pair.start().await;
+        start_one_here_and_one_there(&here.socket_path).await;
+        let mini = Pair::storage(&pair.mini);
+        let id = mini.live_threads(None, 9).unwrap().items[0].id.clone();
+        let raw = rusqlite::Connection::open(pair.mini.data_dir().join("fleet.sqlite")).unwrap();
+        for (proposal, agent, status) in [
+            ("p-yes", id.as_str(), "pending"),
+            ("p-no", &id, "pending"),
+            ("p-lost", &id, "pending"),
+            ("p-after", &id, "pending"),
+            ("p-line", &id, "pending"),
+            ("p-effect", &id, "unknown"),
+            ("p-local", "publisher", "pending"),
+        ] {
+            proposed(&raw, proposal, agent, status);
+        }
+        let args = json!({ "scope": "project", "owner": "p1", "text": "Tests run on SQLite." })
+            .to_string();
+        raw.execute(
+            "UPDATE proposals SET tool = 'fleet.remember', args = ?1 WHERE id = 'p-line'",
+            [args],
+        )
+        .unwrap();
+        let cli = async |socket: &std::path::Path, args: &[&str]| {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_fleet"))
+                .args(args)
+                .env("FLEET_SOCKET", socket)
+                .env_remove("FLEET_SESSION_ID")
+                .output()
+                .await
+                .unwrap();
+            let said = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+            assert!(!said.contains("mini"), "names no machine: {said}");
+            (output.status.success(), said)
+        };
+        let socket = here.socket_path.clone();
+        let end = Instant::now() + Duration::from_secs(20);
+        let said = loop {
+            let (ok, said) = cli(&socket, &["topo"]).await;
+            assert!(ok, "{said}");
+            if said.contains("p-effect") {
+                break said;
+            }
+            assert!(Instant::now() < end, "{said}");
+            sleep(Duration::from_millis(50)).await;
+        };
+        for waits in ["p-yes", "p-no", "p-lost", "p-after"] {
+            assert!(said.contains(waits), "{waits}: {said}");
+        }
+        assert!(!said.contains("p-local"), "{said}");
+        assert!(!said.contains("on another machine"), "{said}");
+
+        let status = |id: &str| mini.proposal(id).unwrap().unwrap();
+        let (ok, said) = cli(&socket, &["context", "--proposal", "p-yes"]).await;
+        assert!(ok && said.contains("Say p-yes"), "{said}");
+        let line = "remember for project p1: Tests run on SQLite.";
+        for (shows, taken) in [("remember for project p1: No.", false), (line, true)] {
+            let (ok, said) = cli(&socket, &["approve", "p-line", "--shows", shows]).await;
+            assert_eq!(ok, taken, "{said}");
+            assert!(taken || said.contains("--shows does not match"), "{said}");
+            assert_eq!(status("p-line").decision.is_some(), taken);
+        }
+        let (ok, said) = cli(&socket, &["approve", "p-yes"]).await;
+        assert!(ok, "{said}");
+        assert!(status("p-yes").decision.unwrap().reason.is_none());
+        let (_, said) = cli(&socket, &["topo"]).await;
+        assert!(!said.contains("p-yes") && said.contains("p-no"), "{said}");
+        let no = ["reject", "p-no", "--reason", "style", "--note", "Not now."];
+        let (ok, said) = cli(&socket, &no).await;
+        assert!(ok, "{said}");
+        let told = status("p-no").decision.unwrap().note;
+        assert_eq!(told.as_deref(), Some("Not now."));
+        let (ok, said) = cli(&socket, &["settle", "p-effect", "done"]).await;
+        assert!(ok, "{said}");
+        assert_eq!(status("p-effect").status.as_str(), "done");
+        let before = pair.calls();
+        for other in ["p-local", "p-nowhere"] {
+            let (ok, said) = cli(&socket, &["approve", other]).await;
+            assert!(!ok && said.contains("is not here"), "{said}");
+        }
+        assert!(status("p-local").decision.is_none());
+        assert_eq!(pair.calls(), before);
+
+        fs::write(pair.file("lose"), "").unwrap();
+        let before = pair.calls();
+        let (ok, said) = cli(&socket, &["approve", "p-lost"]).await;
+        assert_eq!(pair.calls(), before + 1, "sent once");
+        let read = "not confirmed; read it with `fleet context --proposal p-lost`";
+        assert!(!ok && said.contains(read), "{said}");
+        fs::remove_file(pair.file("lose")).unwrap();
+        let first = status("p-lost").decision;
+        assert!(first.is_some());
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (ok, said) = cli(&socket, &["topo"]).await;
+            assert!(ok && Instant::now() < end, "{said}");
+            if !said.contains("p-lost") {
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        let (ok, said) = cli(&socket, &["approve", "p-lost"]).await;
+        assert!(!ok && said.contains("proposal p-lost is "), "{said}");
+        assert_eq!(status("p-lost").decision, first);
+
+        for how in ["--no-report", "--discard"] {
+            let (ok, said) = cli(&socket, &["thread", "resolve", "two", how]).await;
+            assert!(ok, "{said}");
+        }
+        assert_eq!(Pair::storage(&pair.hub).open_dispatches().unwrap(), []);
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+        let [there, here] = pair.start().await;
+        let (ok, said) = cli(&here.socket_path, &["approve", "p-after"]).await;
+        assert!(ok, "never seen by this daemon: {said}");
+        assert!(status("p-after").decision.is_some());
         here.stop().await.unwrap();
         there.stop().await.unwrap();
     });

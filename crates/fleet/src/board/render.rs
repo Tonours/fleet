@@ -9,9 +9,8 @@
 
 use super::keys::{Entry, EntryKind};
 use super::model::{
-    BoardAgent, BoardBrief, BoardPane, LastRun, PrGroup, PrOverview, PrRow, ProposalsElsewhere,
-    ReviewPr, ReviewRecord, ReviewRequest, ReviewWatch, RoutineRow, Routines, Snapshot,
-    WatcherHealth,
+    BoardAgent, BoardBrief, BoardPane, LastRun, PrGroup, PrOverview, PrRow, ReviewPr, ReviewRecord,
+    ReviewRequest, ReviewWatch, RoutineRow, Routines, Snapshot, WatcherHealth,
 };
 use super::style::{PaintOptions, Part, Tone, cut, paint, plain, tone, width};
 use super::topic::{PANES_GROUP, Stage, Topic, Topics, matches, topics};
@@ -1623,23 +1622,20 @@ fn elsewhere(snapshot: &Snapshot, wanted: impl Fn(&str) -> bool) -> Vec<String> 
 }
 
 fn proposals_elsewhere(snapshot: &Snapshot) -> Vec<String> {
-    let line = |waiting: &ProposalsElsewhere| {
-        let (s, wait) = if waiting.count == 1 {
-            ("", "waits")
-        } else {
-            ("s", "wait")
-        };
-        let stale = if waiting.stale {
-            ", not read since"
-        } else {
-            ""
-        };
-        format!(
-            "{} proposal{s} {wait} on another machine{stale}: they cannot be decided from here yet",
-            waiting.count
-        )
+    let Some(waiting) = &snapshot.proposals_elsewhere else {
+        return Vec::new();
     };
-    snapshot.proposals_elsewhere.iter().map(line).collect()
+    let s = if waiting.stale == 1 { "" } else { "s" };
+    let stale = format!(
+        "{} proposal{s} on another machine, not read since",
+        waiting.stale
+    );
+    let unread = "another machine cannot be read: a proposal may wait there";
+    let lines = [
+        (waiting.stale > 0).then_some(stale),
+        waiting.unread.then(|| unread.to_string()),
+    ];
+    lines.into_iter().flatten().collect()
 }
 
 /// The starts sent to another machine that have no confirmed thread.

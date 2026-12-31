@@ -301,7 +301,7 @@ function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?
   const contested = reviews.filter(({ axis }) => full?.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
   const owed = phase === 'reviewing' ? owedOf(order) : undefined;
   /** Nothing else goes on there: it waits for its owner, will once the checks pass, or ended there. */
-  const settles = (mark === 'mine' && objections(order) > 0) || (owed !== 'review' && pieces.some(isContested) && ['mine', 'next', 'stopped'].includes(mark));
+  const settles = (mark === 'mine' && objections(order) > 0) || (owed === 'decision' && pieces.some(isContested) && ['mine', 'next', 'stopped'].includes(mark));
   const read = owed === 'nothing' && (mark === 'mine' || (mark === 'next' && order.phase === 'checking'));
   const lead = settles
     ? 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'
@@ -309,7 +309,7 @@ function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?
       ? 'Les contrôles qui ont tourné sur cette version passent.'
       : mark === 'next' && (owed === 'unsure' || owed === 'decision')
         ? 'Cette étape vient quand les contrôles passent.'
-        : (leads[phase][read ? 'done' : mark] ?? leads[phase].next);
+        : (leads[phase][read ? 'done' : mark === 'mine' && owed === 'unsure' ? 'stopped' : mark] ?? leads[phase].next);
   const used = order.cost?.steps[phase];
   const spent = [ms !== undefined && `${span(ms)} en tout`, used && tokens(used)].filter(Boolean).join(' · ');
   return (

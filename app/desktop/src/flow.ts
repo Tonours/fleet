@@ -87,22 +87,29 @@ const openOf = ({ steps }: Flow) => steps[3].pieces.filter(isOpen);
 
 /**
  * What the reviews of this version still owe. As in the daemon, every one that a reviewer gives comes before the decision
- * of its owner. `unsure` where nothing says why one is missing: it is to give or to settle.
+ * of its owner. `unsure` where nothing says why one is missing: it is to give or to settle. The attack tests are its
+ * agent's to keep, and hold no review.
  */
 export function owedOf(order: OrderRow): 'nothing' | 'review' | 'decision' | 'unsure' {
   const open = openOf(flowOf(order));
   if (!open.length) return 'nothing';
   if (open.some((piece) => lacking(piece) && !ofOwner(piece) && (piece.state === 'waiting' || piece.why))) return 'review';
   const [now] = awaited(order);
-  return open.some(ofOwner) && open.every((piece) => ofOwner(piece) || piece.name === now) ? 'decision' : 'unsure';
+  return open.some(ofOwner) && open.every((piece) => ofOwner(piece) || [now, 'review.attack_tests'].includes(piece.name)) ? 'decision' : 'unsure';
 }
+
+/**
+ * The version that this reading is of. An older daemon does not say its commit: the last move of the order stands for it.
+ * An agent that answers in words alone hands the same commit over again, and its reviews are judged anew.
+ */
+const versionOf = ({ pr, movedAt, tally }: OrderRow) => pr && `${pr.head ?? movedAt} ${tally.versions}`;
 
 /**
  * The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state, and
  * what was said of an earlier version says nothing of this one.
  */
 export const detailed = (row: OrderRow, full?: OrderRow): OrderRow =>
-  full && full.pr?.head === row.pr?.head ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
+  full && versionOf(full) === versionOf(row) ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
 
 export function flowOf(order: OrderRow): Flow {
   const evidence = evidenceOf(order);
@@ -240,7 +247,8 @@ function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decis
     if (owed === 'decision') return `Ensuite : ${checks && `${checks}, puis `}${decision}.`;
     return `${checks && `Ensuite : ${checks}. `}${endOf(order, agent)}`;
   }
-  const others = left.filter(({ name }) => name !== now);
+  // Reviews run side by side: one that waits beside another does not come after it.
+  const others = left.filter(({ name, state }) => name !== now && !(at === 3 && state === 'waiting'));
   const first = others.find((piece) => !isContested(piece));
   if (!first) return others.length ? `Ensuite${at === 3 ? ', sans autre défaut' : ''} : ${decision}.` : endOf(order, agent);
   const ofAgent = ({ name }: Piece) => name === 'review.attack_tests' || steps[1].pieces.some((piece) => piece.name === name);
@@ -249,7 +257,7 @@ function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decis
     return `Ensuite : ${agent} complète la PR${then.length && then.every(isContested) ? `, puis ${decision}` : ''}.`;
   }
   if (fails(first)) return `Ensuite : ${agent} corrige ce qu’une relecture a déjà trouvé.`;
-  if (at === 3) return first.state === 'waiting' ? endOf(order, agent) : '';
+  if (at === 3) return '';
   return first.why ? ahead[2] : 'Ensuite : la relecture.';
 }
 

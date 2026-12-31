@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
-import { cautionOf, detailed, flowOf, main, optionalOf, remarksLeft, stateOf, wayBack } from '../src/flow.ts';
+import { cautionOf, detailed, flowOf, main, optionalOf, owedOf, remarksLeft, stateOf, wayBack } from '../src/flow.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -209,7 +209,7 @@ test('an order whose PR is merged says merged, and that nothing is deployed', ()
 
 test('each thing that the daemon says of an order has one word, one mark, one act and one sentence', () => {
   const failed = evidence({ 'checks.required': { state: 'missing', why: 'Tests failed' }, 'review.logic': refused });
-  for (const { phases, own, now, then: next, ...says } of cases)
+  for (const { phases, own, now, then: next, listed = next, ...says } of cases)
     for (const phase of phases) {
       const one = whole('web-1', phase, 0, own);
       const name = `${phase}: ${one.action}`;
@@ -217,8 +217,7 @@ test('each thing that the daemon says of an order has one word, one mark, one ac
       assert.deepEqual({ act: undefined, ...state, now: said }, { act: undefined, ...says, now }, name);
       assert.doesNotMatch(state.word, /\d{3}/, name);
       if (next) assert.equal(then, next, name);
-      const listed = stateOf(row(one), 'Claude');
-      assert.deepEqual(listed, { ...state, now, then: next ? listed.then : then }, `${name}, in a list, which gives no why`);
+      assert.deepEqual(stateOf(row(one), 'Claude'), { ...state, now, then: listed ?? then }, `${name}, in a list, which gives no why`);
       if (one.who === 'nobody') continue;
       const mine = one.who === 'owner';
       assert.equal(/Tu n’as rien à faire\.$/.test(then), !mine, `${name}: ${then}`);
@@ -299,6 +298,26 @@ test('what sent an earlier version back says nothing of the one that was pushed 
   assert.equal(word(now), 'Complète la PR');
   assert.deepEqual(wayBack(flowOf(now), 'Claude'), { words: 'Un défaut renvoie au code', from: 'reviewing', on: false });
   assert.equal(marks(detailed({ ...pushed, pr: read.pr }, read)), 'done now again bad next', 'the version that was read');
+  // An older daemon does not say the commit: an order that moved since can propose another one.
+  const older = { ...read, pr: { number: 7 }, movedAt: 1 };
+  assert.equal(marks(detailed({ ...pushed, pr: older.pr, movedAt: 2 }, older)), 'done now next next next');
+  assert.equal(marks(detailed({ ...pushed, pr: older.pr, movedAt: 1 }, older)), 'done now again bad next', 'the version that was read');
+  // Its agent can answer in words alone: the same commit, handed over again, is judged anew.
+  const checked = { ...pushed, who: 'github', pr: read.pr, action: 'checks.required: Tests runs', evidence: [{ name: 'checks.required', state: 'waiting' }, { name: 'review.logic', state: 'missing' }] };
+  assert.equal(told(detailed(checked, read))[1], 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.');
+  assert.equal(told(detailed({ ...checked, tally: { ...read.tally, versions: 2 } }, read))[1], 'Ensuite : la relecture. Tu n’as rien à faire.');
+  // Without a PR there is no version yet.
+  const plan = { name: 'plan.ready', state: 'missing', why: 'no READY plan was handed over' };
+  assert.deepEqual(detailed({ evidence: [{ name: 'plan.ready', state: 'missing' }], pr: null, movedAt: 2 }, { evidence: [plan], pr: null, movedAt: 1 }).evidence, [plan]);
+});
+
+test('the reviews are over once nothing but the word of its owner is left of them', () => {
+  const owed = (...others) => owedOf(order('checking', { who: 'github', action: 'checks.required: Tests runs', evidence: [{ name: 'checks.required', state: 'waiting', why: 'Tests runs' }, ...others] }));
+  assert.equal(owed({ name: 'review.logic', state: 'given' }), 'nothing');
+  assert.equal(owed(answered()), 'decision');
+  assert.equal(owed(answered(), { name: 'review.attack_tests', state: 'missing', why: 'the threat review lists 2 attack tests: keep them in the suite' }), 'decision');
+  assert.equal(owed(answered(), { name: 'review.threat', state: 'missing' }), 'unsure', 'nothing says why it is missing');
+  assert.equal(owed(answered(), { name: 'review.threat', state: 'waiting', why: 'round 2 starts once the checks pass' }), 'review');
 });
 
 test('a change that is refused is back at the code, and the step that refused it is read first', () => {

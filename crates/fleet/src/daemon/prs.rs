@@ -1222,7 +1222,8 @@ impl Prs {
         (found, complete, repos)
     }
 
-    /// The thread not yet resolved that holds `branch` in a watched checkout of `repo`.
+    /// The thread not yet resolved that holds `branch` in a watched checkout of `repo`, or on
+    /// another machine.
     fn branch_holder(
         &self,
         repo: &str,
@@ -1230,7 +1231,7 @@ impl Prs {
         watched: &[Watched],
     ) -> Result<Option<String>, StorageError> {
         let repo = repo.to_lowercase();
-        Ok(self
+        let here = self
             .storage()
             .threads_on_branch(branch)?
             .into_iter()
@@ -1240,7 +1241,12 @@ impl Prs {
                         known.slug == repo && thread.repo.as_deref() == Some(known.dir.as_str())
                     })
             })
-            .map(|thread| format!("{}/{}", thread.project, thread.slug)))
+            .map(|thread| format!("{}/{}", thread.project, thread.slug));
+        if here.is_some() {
+            return Ok(here);
+        }
+        let elsewhere = self.storage().dispatch_on_branch(Some(&repo), branch)?;
+        Ok(elsewhere.map(|(_, holder)| holder))
     }
 
     fn order_on(

@@ -6,11 +6,12 @@ import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
+import { filesRead } from './filesRead';
 import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
-import { checksLine, madeByTool, rowsOf } from './pull';
-import { FileChanges, NextFiles } from './PullFiles';
+import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
+import { FileChanges, NextFiles, type Came } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
@@ -69,6 +70,7 @@ function KnownPull({
   opens,
   active,
   held,
+  came,
 }: {
   scope: Scope;
   pull: SeenPull;
@@ -76,6 +78,7 @@ function KnownPull({
   opens: number;
   active: boolean;
   held: RefObject<HTMLElement | null>;
+  came: RefObject<Came>;
 }) {
   const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
 
@@ -119,6 +122,7 @@ function KnownPull({
   }
 
   const id = identity(pull);
+  const compared = `${known.head} ${counted?.baseBranch}`;
   const [, redraw] = useState(0);
   function fold(rows: [string, boolean | undefined][]) {
     const chosen = new Map(folds.get(id));
@@ -135,14 +139,17 @@ function KnownPull({
   const change = useRef<HTMLElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const pressed = useRef<HTMLElement>(null);
-  /** The keyboard goes on from the first file that came, one to read if there is one, unless the owner went elsewhere meanwhile. */
+  /** The keyboard goes on from the first file that came, one still to read if there is one, unless the owner went elsewhere meanwhile. */
   useLayoutEffect(() => {
     if (short || !pressed.current) return;
     const stayed = held.current === pressed.current;
     pressed.current = null;
     if (!stayed) return;
-    const came = shown.slice(wanted - 20).sort((one, other) => +madeByTool(one.path) - +madeByTool(other.path));
-    for (const row of came.flatMap(({ path }) => rowsOf(path))) {
+    const arrived = shown
+      .slice(wanted - 20)
+      .map((file) => ({ path: file.path, last: madeByTool(file.path) ? 2 : +filesRead().has(versionOf(file, id, compared)) }))
+      .sort((one, other) => one.last - other.last);
+    for (const row of arrived.flatMap(({ path }) => rowsOf(path))) {
       const shows = change.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"] summary`);
       if (shows) return shows.focus({ preventScroll: true });
     }
@@ -213,7 +220,7 @@ function KnownPull({
         <FileChanges
           ref={change}
           id={id}
-          compared={`${known.head} ${counted?.baseBranch}`}
+          compared={compared}
           url={pull.url}
           files={shown}
           total={Math.max(shown.length, counted?.changed ?? 0)}
@@ -221,6 +228,7 @@ function KnownPull({
           chosen={folds.get(id)}
           fold={fold}
           active={active}
+          came={came}
           next={next}
         />
       )}
@@ -282,6 +290,7 @@ export function PullSection({
   const { known } = pull;
   /** What has the focus in here. React tells no blur of what it takes off the page: it is still named then. */
   const held = useRef<HTMLElement>(null);
+  const came = useRef<Came>({});
   /** What leaves with the focus gives it to the title of the page, where the digits still answer. */
   const watch = useCallback(
     (section: HTMLElement) => {
@@ -309,7 +318,9 @@ export function PullSection({
       }}
       onBlur={({ target }) => {
         /** Behind another window it keeps the focus. */
-        if (target !== document.activeElement) held.current = null;
+        if (target === document.activeElement) return;
+        held.current = null;
+        came.current.keys = undefined;
       }}
       className="-mx-(--inset) border-t pb-6"
     >
@@ -344,6 +355,7 @@ export function PullSection({
           opens={opens}
           active={active}
           held={held}
+          came={came}
         />
       )}
     </section>

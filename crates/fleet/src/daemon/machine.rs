@@ -2,14 +2,19 @@
 //! the start itself (`[balancer]`). One dispatch starts one thread at most.
 
 use super::asks::{Params, record, text};
-use super::board::{add_signals, expire, proposal_row};
+use super::board::{
+    BoardPaneState, PANE_READ_MS, add_signals, expire, proposal_row, read_pane_state,
+};
 use super::machine_link::MAX_REPLY;
+use super::panes::PaneStateFn;
 use super::placement::Reading;
-use super::socket::{CallError, CallResult, LocalFuture};
+use super::socket::{CallError, CallResult};
 use super::threads::{Threads, github_origin};
 use crate::config::schema::{HarnessKind, ProjectCatalog};
+use crate::exec::join_all;
 use crate::harness::trust::TrustReader;
 use crate::host::load::{self, Load};
+use crate::runtime::AgentStatus;
 use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{QuestionFrom, Receipt, Storage, ThreadRecord};
 use crate::time::{iso_string, now_ms};
@@ -50,7 +55,7 @@ const VIEW_BYTES: usize = MAX_REPLY as usize - 64 * 1024;
 /// What the proposals of one `machine-view` may weigh, taken from the above.
 const PROPOSAL_BYTES: usize = 512 * 1024;
 /// The fields of a thread start that another machine may run.
-pub const START_FIELDS: [&str; 8] = [
+pub const START_FIELDS: [&str; 10] = [
     "project",
     "slug",
     "task",
@@ -59,9 +64,11 @@ pub const START_FIELDS: [&str; 8] = [
     "model",
     "effort",
     "harness",
+    "done",
+    "branch",
 ];
 
-pub type BlockedSince = Rc<dyn Fn(&str) -> LocalFuture<'static, Option<i64>>>;
+pub type BlockedSince = Rc<dyn Fn(&str) -> Option<i64>>;
 
 pub struct Machine {
     pub threads: Rc<Threads>,
@@ -71,7 +78,8 @@ pub struct Machine {
     pub proc: PathBuf,
     pub data: PathBuf,
     pub trust: TrustReader,
-    /// Since when the terminal of a session waits for a key, if it still does.
+    pub pane_state: PaneStateFn,
+    /// Since when the terminal of a session waits for a key, as last noted.
     pub blocked_since: BlockedSince,
 }
 
@@ -211,18 +219,28 @@ impl Machine {
             proposals.push(row);
         }
         left = left.saturating_sub(PROPOSAL_BYTES - room);
+        let panes = join_all(
+            receipts
+                .iter()
+                .map(|(_, receipt)| self.pane_of(&rows, receipt.as_ref()))
+                .collect(),
+        )
+        .await;
         let (mut threads, mut cut) = (BTreeMap::new(), Vec::new());
-        for (id, receipt) in &receipts {
+        for ((id, receipt), pane) in receipts.iter().zip(panes) {
             let Some(thread) = receipt.as_ref().and_then(|receipt| receipt.record.as_ref()) else {
                 threads.insert(*id, Value::Null);
                 continue;
             };
             let mut view = thread_view(&rows, thread, questions.get(&thread.id));
-            let open = thread.session_id.as_deref();
-            let blocked = match open.filter(|_| view["open"] == true) {
-                Some(session) => (self.blocked_since)(session).await,
-                None => None,
+            let pane = pane?;
+            let blocked = match (&thread.session_id, pane) {
+                (Some(session), Some(BoardPaneState::Agent(AgentStatus::Blocked))) => {
+                    (self.blocked_since)(session)
+                }
+                _ => None,
             };
+            view["pane"] = json!(pane.map(BoardPaneState::as_str));
             view["blocked"] = json!(blocked.map(iso_string));
             let bytes = view.to_string().len();
             if bytes > left {
@@ -245,6 +263,22 @@ impl Machine {
                 .unwrap_or_default();
         }
         Ok(answer)
+    }
+
+    /// What the agent of a thread does, while its session is open.
+    async fn pane_of(
+        &self,
+        rows: &BoardRows,
+        receipt: Option<&Receipt>,
+    ) -> CallResult<Option<BoardPaneState>> {
+        let thread = receipt.and_then(|receipt| receipt.record.as_ref());
+        let open = thread.filter(|thread| rows.session(thread).is_some());
+        match open.and_then(|thread| thread.session_id.as_deref()) {
+            Some(session) => read_pane_state(&self.pane_state, session, Some(PANE_READ_MS))
+                .await
+                .map(Some),
+            None => Ok(None),
+        }
     }
 
     /// The dispatch of the thread that left this question or proposal to the

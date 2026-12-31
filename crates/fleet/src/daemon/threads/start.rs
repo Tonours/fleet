@@ -263,6 +263,47 @@ impl Threads {
         }
     }
 
+    /// Refuses a branch that a thread on another machine holds, in the repository
+    /// `origin`, or in any one when it does not read.
+    fn branch_free(&self, origin: Option<&str>, branch: &str, mode: &StartMode) -> CallResult<()> {
+        match (self.storage.dispatch_on_branch(origin, branch)?, mode) {
+            (None, _) => Ok(()),
+            (Some((open, _)), StartMode::TakeOver(own)) if open == *own => Ok(()),
+            (Some((_, holder)), _) => Err(CallError::Refused(format!(
+                "thread start refused: branch {branch} is held by thread {holder} on another machine: steer that thread or resolve it first"
+            ))),
+        }
+    }
+
+    /// Whether `branch` is new to this machine: its checkout `repo` has none of
+    /// that name, no thread here is on it or about to be, in any repository, as
+    /// two clones may share an origin, and no other machine has had one on it.
+    /// The threads are read last, with no wait after.
+    pub(crate) async fn new_branch(
+        &self,
+        repo: &str,
+        origin: Option<&str>,
+        branch: &str,
+    ) -> CallResult<bool> {
+        let local = format!("refs/heads/{branch}");
+        let listed = self
+            .git(&["-C", repo, "for-each-ref", "--count=1", &local])
+            .await;
+        if !listed.is_ok_and(|refs| refs.is_empty()) {
+            return Ok(false);
+        }
+        let starting = self
+            .starting_branches
+            .borrow()
+            .values()
+            .any(|(_, held)| held == branch);
+        let on_it = self.storage.threads_on_branch(branch)?;
+        let held = on_it
+            .iter()
+            .any(|thread| thread.state != ThreadState::Resolved || thread.kept.is_some());
+        Ok(!starting && !held && !self.storage.branch_was_sent(origin, branch)?)
+    }
+
     pub(super) fn tickets(&self, branch: Option<&str>, slug: &str) -> Vec<String> {
         let mut found: Vec<String> = [branch, Some(slug)]
             .into_iter()
@@ -543,11 +584,23 @@ impl Threads {
             let project = self.projects.get(&slug);
             project.ok_or_else(|| CallError::Range(format!("unknown project {slug}")))
         };
-        if let Some(origin) = optional_text(&fields, "repo")? {
+        let origin = optional_text(&fields, "repo")?;
+        if let Some(origin) = &origin {
             let repo = self
-                .repo_of_origin(&slug, &known()?, None, &origin, "it needs one repo")
+                .repo_of_origin(&slug, &known()?, None, origin, "it needs one repo")
                 .await?;
             fields.insert("repo".into(), Value::from(repo));
+        }
+        // Before anything is written: a refusal lets the other machine start it.
+        if let Some(branch) = optional_text(&fields, "branch")? {
+            let repo = text(&fields, "repo")?;
+            if !self.new_branch(&repo, origin.as_deref(), &branch).await? {
+                return Err(CallError::refused(format!(
+                    "thread start refused: branch {branch} is not new here"
+                ))
+                .into());
+            }
+            self.without_pr(&repo, Some(&branch)).await?;
         }
         // After the wait for git: the project may have changed meanwhile.
         if !self.plain_start(&known()?, &fields, &text(&fields, "slug")?) {
@@ -567,7 +620,9 @@ impl Threads {
     pub(crate) fn plain_start(&self, project: &ProjectSpec, fields: &Params, slug: &str) -> bool {
         project.queue.is_none()
             && (project.relay.is_none() || !takes_project_relay(fields))
-            && self.tickets(None, slug).is_empty()
+            && self
+                .tickets(fields.get("branch").and_then(Value::as_str), slug)
+                .is_empty()
     }
 
     /// Every check of an owner's start, with nothing written.
@@ -1163,6 +1218,9 @@ impl Threads {
                 "project {slug} changed while preparing the thread; retry"
             ))
             .into());
+        }
+        if let Some(branch) = &branch {
+            self.branch_free(upstream.as_deref(), branch, &mode)?;
         }
         let mut new_thread = crate::storage::db::NewThread {
             id: id.clone(),

@@ -124,6 +124,7 @@ fn serve(socket: &str) {
 }
 
 fn answer(shared: &Shared, method: &str, params: &Value) -> Result<Value, &'static str> {
+    crate::wakes::lag();
     pause(match method {
         "terminal.run" => 80,
         "terminal.label" => 40,

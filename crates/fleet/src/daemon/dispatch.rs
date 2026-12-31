@@ -6,7 +6,7 @@
 use super::asks::{Params, record, text};
 use super::call_guard::named_loop;
 use super::machine::{Machine, READ, SETTLE, SETTLE_MAX, START, START_FIELDS};
-use super::machine_link::{LinkError, SSH, call};
+use super::machine_link::{LinkError, Links, SSH};
 use super::placement::{Ask, Place, Reading, place};
 use super::slack::quiet::in_quiet;
 use super::socket::{CallError, CallResult};
@@ -23,7 +23,7 @@ use crate::time::now_ms;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
@@ -73,6 +73,7 @@ pub struct DispatcherDeps {
 pub struct Dispatcher {
     pub(super) deps: DispatcherDeps,
     pub(super) views: Views,
+    pub(super) links: Links,
     /// One start is placed at a time, so the next one counts it.
     placing: Mutex<()>,
     /// The dispatches whose start still runs here: the sweep leaves them.
@@ -169,13 +170,25 @@ impl Drop for Hand<'_> {
 
 impl Dispatcher {
     pub fn new(deps: DispatcherDeps) -> Rc<Self> {
+        let keep = deps.ssh.is_none();
+        Self::with_links(deps, keep)
+    }
+
+    pub(super) fn with_links(deps: DispatcherDeps, keep: bool) -> Rc<Self> {
         let placement_reads = deps
             .settings
             .machines
             .iter()
             .map(|_| MissedReadings::default())
             .collect();
+        let aliases = deps
+            .settings
+            .machines
+            .iter()
+            .filter(|_| deps.settings.enabled && keep)
+            .map(|machine| machine.ssh.clone());
         Rc::new(Self {
+            links: Links::new(deps.ssh.clone().unwrap_or_else(|| SSH.into()), aliases),
             deps,
             views: Views::default(),
             placing: Mutex::new(()),
@@ -608,8 +621,9 @@ impl Dispatcher {
         params: Value,
         limit: Duration,
     ) -> Result<Value, LinkError> {
-        let ssh = self.deps.ssh.as_deref().unwrap_or(Path::new(SSH));
-        call(ssh, host, method, params, limit).await
+        self.links
+            .call(host, method, params, limit, self.deps.pace.read)
+            .await
     }
 
     pub(super) fn log(&self, line: &str) {

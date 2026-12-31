@@ -4,7 +4,7 @@ mod common;
 
 use common::support::run;
 use common::temp_dir;
-use fleet::daemon::machine_link::{LinkError, MAX_REPLY, REMOTE, SSH_OPTIONS, call};
+use fleet::daemon::machine_link::{LinkError, Links, MAX_REPLY, REMOTE, SSH_OPTIONS, call};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::fs;
@@ -14,8 +14,295 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use tokio::time::{sleep, timeout};
 
 const LIMIT: Duration = Duration::from_secs(20);
+const READ: Duration = Duration::from_millis(400);
+
+fn kept(dir: &Path) -> PathBuf {
+    ssh(
+        dir,
+        &format!(
+            r#"cd '{}'
+master=no
+socket=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -M) master=yes ;;
+        -S) shift; socket=$1 ;;
+    esac
+    shift
+done
+if [ "$master" = yes ]; then
+    printf '%s %s\n' "$$" "$socket" >> masters
+    exec sleep 60
+fi
+if [ -f stale ] && [ "$(cat stale)" = "$socket" ]; then
+    exec sleep 60
+fi
+if [ -f unready ]; then
+    echo waiting
+else
+    echo ready
+fi
+read -r request || exit 0
+printf '%s\n' "$request" >> requests
+if [ -f hold ] && [ "$request" = '{{"method":"machine-start","params":{{}}}}' ]; then
+    while [ ! -f release ]; do sleep 0.02; done
+fi
+[ -f lost ] && exit 255
+echo '{{"ok":true,"result":7}}'
+"#,
+            dir.display(),
+        ),
+    )
+}
+
+async fn master_started(dir: &Path, index: usize) -> (i32, PathBuf) {
+    timeout(LIMIT, async {
+        loop {
+            let started = fs::read_to_string(dir.join("masters")).unwrap_or_default();
+            if let Some((pid, path)) = started
+                .lines()
+                .nth(index)
+                .and_then(|line| line.split_once(' '))
+            {
+                return (pid.parse().unwrap(), path.into());
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+async fn next_master(dir: &Path, index: usize) -> (i32, PathBuf, UnixListener) {
+    let (pid, path) = master_started(dir, index).await;
+    let listener = UnixListener::bind(&path).unwrap();
+    (pid, path, listener)
+}
+
+async fn read_link(links: &Links) -> Result<Value, LinkError> {
+    links
+        .call("mini", "machine-read", json!({}), READ, READ)
+        .await
+}
+
+#[test]
+fn an_unfinished_login_exits_and_removes_its_socket_folder() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (reply, (pid, socket)) = tokio::join!(read_link(&links), master_started(dir.path(), 0));
+        assert!(matches!(reply, Err(LinkError::NotSent(_))), "{reply:?}");
+        let folder = socket.parent().unwrap();
+        timeout(READ * 5, async {
+            while folder.exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(fleet::peer::native::kill(pid, 0).is_err());
+        links.stop().await;
+    });
+}
+
+#[test]
+fn a_missing_control_listener_cannot_open_another_ssh_transport() {
+    run(async {
+        let dir = temp_dir();
+        let config = dir.path().join("config");
+        let unexpected = dir.path().join("unexpected-proxy");
+        fs::write(
+            &config,
+            format!("IgnoreUnknown FleetConfigTest\nFleetConfigTest yes\nHost mini\n ProxyCommand /usr/bin/touch '{}'\n", unexpected.display()),
+        )
+        .unwrap();
+        let master = dir.path().join("master");
+        fs::rename(kept(dir.path()), &master).unwrap();
+        let script = ssh(
+            dir.path(),
+            &format!(
+                r#"for arg; do
+    if [ "$arg" = -M ]; then
+        exec '{}' "$@"
+    fi
+done
+exec /usr/bin/ssh -F '{}' "$@"
+"#,
+                master.display(),
+                config.display(),
+            ),
+        );
+        let links = Links::new(script, ["mini".to_owned()]);
+        let disappear = async {
+            let (_, _, listener) = next_master(dir.path(), 0).await;
+            drop(listener);
+        };
+        let (reply, ()) = tokio::join!(read_link(&links), disappear);
+        assert!(matches!(reply, Err(LinkError::NotSent(_))), "{reply:?}");
+        assert!(
+            !reply
+                .unwrap_err()
+                .to_string()
+                .contains("Bad configuration option")
+        );
+        assert!(!unexpected.exists());
+        links.stop().await;
+    });
+}
+
+#[test]
+fn shares_a_login_with_its_own_deadline_and_removes_the_master_on_stop() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let mut reading = std::pin::pin!(read_link(&links));
+        tokio::select! {
+            reply = &mut reading => panic!("read finished before login: {reply:?}"),
+            _ = sleep(READ * 2) => {}
+        }
+        let (pid, socket, _listener) = next_master(dir.path(), 0).await;
+        assert!(socket.as_os_str().len() + 17 < 104, "{socket:?}");
+        let folder = socket.parent().unwrap();
+        assert_eq!(
+            fs::metadata(folder).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(reading.await, Ok(json!(7)));
+        assert_eq!(
+            tokio::join!(read_link(&links), read_link(&links)),
+            (Ok(json!(7)), Ok(json!(7)))
+        );
+        let masters = dir.path().join("masters");
+        assert_eq!(fs::read_to_string(&masters).unwrap().lines().count(), 1);
+        links.stop().await;
+        assert!(!folder.exists(), "{folder:?}");
+        assert!(
+            fleet::peer::native::kill(pid, 0).is_err(),
+            "master {pid} survived stop"
+        );
+
+        let without_mini = Links::new(kept(dir.path()), ["another".to_owned()]);
+        assert_eq!(read_link(&without_mini).await, Ok(json!(7)));
+        assert_eq!(fs::read_to_string(masters).unwrap().lines().count(), 1);
+        without_mini.stop().await;
+    });
+}
+
+#[test]
+fn replaces_a_stale_master_within_the_read_budget() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (reply, (pid, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(reply, Ok(json!(7)));
+        fs::write(
+            dir.path().join("stale"),
+            socket.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+
+        let before = Instant::now();
+        let (retried, (_, replacement, _listener)) = tokio::join!(
+            links.call("mini", "machine-start", json!({}), LIMIT, READ),
+            next_master(dir.path(), 1),
+        );
+        assert_eq!(retried, Ok(json!(7)));
+        assert!(before.elapsed() < READ * 3);
+        assert!(!socket.exists());
+        assert!(fleet::peer::native::kill(pid, 0).is_err());
+        assert_ne!(replacement, socket);
+        assert_eq!(read_link(&links).await, Ok(json!(7)));
+        let sent = fs::read_to_string(dir.path().join("requests")).unwrap();
+        assert_eq!(
+            sent.lines()
+                .filter(|line| line.contains("machine-start"))
+                .count(),
+            1
+        );
+        links.stop().await;
+    });
+}
+
+#[test]
+fn sends_a_start_only_after_ready_and_never_replays_a_lost_reply() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        fs::write(dir.path().join("unready"), "").unwrap();
+        let send = || links.call("mini", "machine-start", json!({}), LIMIT, READ);
+        let (before, _) = tokio::join!(send(), next_master(dir.path(), 0));
+        assert!(matches!(before, Err(LinkError::NotSent(_))), "{before:?}");
+        let requests = dir.path().join("requests");
+        assert!(!requests.exists());
+
+        fs::remove_file(dir.path().join("unready")).unwrap();
+        assert_eq!(read_link(&links).await, Ok(json!(7)));
+        fs::remove_file(&requests).unwrap();
+        fs::write(dir.path().join("lost"), "").unwrap();
+        let accept_replay = async {
+            let (_, _, _listener) = next_master(dir.path(), 1).await;
+            std::future::pending::<()>().await;
+        };
+        let after = tokio::select! {
+            reply = send() => reply,
+            () = accept_replay => unreachable!(),
+        };
+        assert!(matches!(after, Err(LinkError::Unknown(_))), "{after:?}");
+        let sent = fs::read_to_string(requests).unwrap();
+        assert_eq!(sent.lines().count(), 1, "{sent}");
+        assert_eq!(
+            serde_json::from_str::<Value>(sent.trim()).unwrap()["method"],
+            "machine-start"
+        );
+        links.stop().await;
+    });
+}
+
+#[test]
+fn retiring_a_stalled_session_does_not_cut_a_start_already_sent() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (reply, (pid, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(reply, Ok(json!(7)));
+        fs::write(dir.path().join("hold"), "").unwrap();
+
+        let request = links.call("mini", "machine-start", json!({}), LIMIT, READ);
+        let other = async {
+            timeout(READ * 5, async {
+                let path = dir.path().join("requests");
+                while !fs::read_to_string(&path).unwrap().contains("machine-start") {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            fs::write(
+                dir.path().join("stale"),
+                socket.as_os_str().as_encoded_bytes(),
+            )
+            .unwrap();
+
+            let stalled = read_link(&links).await;
+            assert!(matches!(stalled, Err(LinkError::NotSent(_))), "{stalled:?}");
+            assert!(fleet::peer::native::kill(pid, 0).is_ok());
+            let masters = fs::read_to_string(dir.path().join("masters")).unwrap();
+            assert_eq!(masters.lines().count(), 1, "{masters}");
+            fs::write(dir.path().join("release"), "").unwrap();
+        };
+        let (started, ()) = tokio::join!(request, other);
+        assert_eq!(started, Ok(json!(7)));
+        let (recovered, _) = tokio::join!(read_link(&links), next_master(dir.path(), 1));
+        assert_eq!(recovered, Ok(json!(7)));
+        links.stop().await;
+        assert!(fleet::peer::native::kill(pid, 0).is_err());
+    });
+}
 
 /// An `ssh` that notes its arguments, then runs `body`.
 fn ssh(dir: &Path, body: &str) -> PathBuf {
@@ -81,8 +368,17 @@ fn asks_the_daemon_of_another_machine_once_with_the_owners_ssh_alias() {
             [json!({"method": "machine-read", "params": {"project": "p1"}})]
         );
         let args = fs::read_to_string(dir.path().join("asked")).unwrap();
-        let mut expected = SSH_OPTIONS.to_vec();
-        expected.extend(["mini", REMOTE]);
+        let mut expected = vec!["-oControlPersist=no"];
+        let option = "-oForkAfterAuthentication=no";
+        if std::process::Command::new("/usr/bin/ssh")
+            .args([option, "-V"])
+            .output()
+            .is_ok_and(|out| out.status.success())
+        {
+            expected.push(option);
+        }
+        expected.extend(SSH_OPTIONS);
+        expected.extend(["-oControlMaster=no", "-S", "none", "mini", REMOTE]);
         assert_eq!(args.lines().collect::<Vec<_>>(), expected);
     });
 }

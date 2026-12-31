@@ -1,5 +1,8 @@
-//! The link from a hub to the Fleet of another machine: one ssh for one
-//! request, and `fleet machine serve` at its other end.
+//! Each request gets an SSH session running `fleet machine serve`.
+
+mod master;
+
+pub use master::Links;
 
 use crate::control::run::on_local_runtime;
 use crate::exec::spawn;
@@ -9,6 +12,7 @@ use std::fmt;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -26,6 +30,24 @@ pub const SSH_OPTIONS: [&str; 7] = [
     "-oServerAliveInterval=5",
     "-oServerAliveCountMax=2",
 ];
+const NO_FORK: &str = "-oForkAfterAuthentication=no";
+static SUPPORTS_NO_FORK: LazyLock<bool> = LazyLock::new(|| {
+    std::process::Command::new(SSH)
+        .args([NO_FORK, "-V"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+});
+
+/// Older OpenSSH releases always stay in the foreground without `-f`.
+fn foreground(command: &mut Command) -> &mut Command {
+    command.arg("-oControlPersist=no");
+    if *SUPPORTS_NO_FORK {
+        command.arg(NO_FORK);
+    }
+    command
+}
 /// The daemon writes `fleet` in its data folder, which is seldom on the `PATH`
 /// of a session without a terminal, and comes before an older one that is.
 pub const REMOTE: &str = r#"exec /bin/sh -c 'export PATH="$HOME/.local/share/fleet/bin:$HOME/Library/Application Support/fleet/bin:$PATH" && exec fleet machine serve'"#;
@@ -62,10 +84,35 @@ pub async fn call(
     params: Value,
     limit: Duration,
 ) -> Result<Value, LinkError> {
+    call_using(ssh, host, method, &params, limit, None).await.0
+}
+
+async fn call_using(
+    ssh: &Path,
+    host: &str,
+    method: &str,
+    params: &Value,
+    limit: Duration,
+    control: Option<(&Path, Duration)>,
+) -> (Result<Value, LinkError>, bool) {
     let request = format!("{}\n", json!({ "method": method, "params": params }));
     let sent = Cell::new(false);
+    let stalled = Cell::new(false);
     let said = RefCell::default();
-    let reply = timeout(limit, ask(ssh, host, &request, &sent, &said))
+    let mut command = Command::new(ssh);
+    foreground(&mut command)
+        .args(SSH_OPTIONS)
+        .arg("-oControlMaster=no");
+    if let Some((socket, _)) = control {
+        command
+            .args(["-oProxyCommand=/usr/bin/false", "-S"])
+            .arg(socket);
+    } else {
+        command.args(["-S", "none"]);
+    }
+    command.args([host, REMOTE]);
+    let ready_limit = control.map(|(_, limit)| (limit, &stalled));
+    let reply = timeout(limit, ask(command, &request, &sent, &said, ready_limit))
         .await
         .unwrap_or_else(|_| {
             let late = format!("no reply to {method} in {} s", limit.as_secs());
@@ -75,8 +122,12 @@ pub async fn call(
             })
         })
         .and_then(|line| serde_json::from_slice(&line).map_err(|error| error.to_string()));
-    let reply: Value = reply.map_err(|why| {
-        if sent.get() {
+    (outcome(reply, sent.get()), stalled.get())
+}
+
+fn outcome(reply: Result<Value, String>, sent: bool) -> Result<Value, LinkError> {
+    let reply = reply.map_err(|why| {
+        if sent {
             LinkError::Unknown(why)
         } else {
             LinkError::NotSent(why)
@@ -96,16 +147,13 @@ pub async fn call(
 /// The reply line. `sent` turns true before the first byte of the request, and
 /// `said` takes what ssh says of a failure.
 async fn ask(
-    ssh: &Path,
-    host: &str,
+    mut command: Command,
     request: &str,
     sent: &Cell<bool>,
     said: &RefCell<Vec<u8>>,
+    ready_limit: Option<(Duration, &Cell<bool>)>,
 ) -> Result<Vec<u8>, String> {
-    let mut command = Command::new(ssh);
     command
-        .args(SSH_OPTIONS)
-        .args([host, REMOTE])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -121,7 +169,14 @@ async fn ask(
     let mut replies = BufReader::new(replies.take(READY.len() as u64 + MAX_REPLY));
     let talk = async move {
         let mut line = Vec::new();
-        replies.read_until(b'\n', &mut line).await?;
+        let ready = replies.read_until(b'\n', &mut line);
+        match ready_limit {
+            Some((limit, stalled)) => timeout(limit, ready).await.map_err(|_| {
+                stalled.set(true);
+                io::Error::new(io::ErrorKind::TimedOut, "the machine did not say ready")
+            })??,
+            None => ready.await?,
+        };
         if line == READY.as_bytes() {
             line.clear();
             sent.set(true);
@@ -134,8 +189,13 @@ async fn ask(
         }
         io::Result::Ok(None)
     };
-    // A reply ends both at once; without one, ssh says why until it leaves.
-    let answered = async { talk.await.ok().flatten().map_or(Ok(()), Err) };
+    let answered = async {
+        match talk.await {
+            Ok(Some(line)) => Err(Ok(line)),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Err(Err(error.to_string())),
+            _ => Ok(()),
+        }
+    };
     let listened = async {
         let mut chunk = [0; 1024];
         while let Ok(read @ 1..) = reasons.read(&mut chunk).await {
@@ -146,7 +206,7 @@ async fn ask(
         Ok(())
     };
     match tokio::try_join!(answered, listened) {
-        Err(line) => Ok(line),
+        Err(reply) => reply,
         Ok(_) => Err(reason(said).unwrap_or("the link closed before the reply".to_string())),
     }
 }

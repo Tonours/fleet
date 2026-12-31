@@ -647,7 +647,7 @@ test('the works stay under the finger while less than half of an answer shows ov
   await day.evaluate((el, by) => (el.scrollTop += by), -10 - (await over()));
   await expect.poll(async () => Math.abs((await over()) + 10)).toBeLessThan(2);
   const works = page.locator('[data-part=works]');
-  await works.dispatchEvent('touchstart');
+  await works.dispatchEvent('touchstart', { changedTouches: [{ identifier: 0, clientX: 0, clientY: 0 }] });
   await stays(works, (is) => late(page, rig, is));
 });
 

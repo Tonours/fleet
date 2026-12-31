@@ -13,7 +13,8 @@ use fleet::daemon::threads::{ThreadDeps, Threads, create_threads};
 use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
-    NewThread, PaneFields, SessionEnd, SessionOutcome, Storage, StorageError, ThreadRecord,
+    NewThread, NewWake, PaneFields, SessionEnd, SessionOutcome, Storage, StorageError,
+    ThreadFields, ThreadRecord, ThreadState, WakeRuleName,
 };
 use serde_json::{Map, Value, json};
 use std::cell::{Cell, RefCell};
@@ -185,6 +186,10 @@ pub struct Stub {
     pub screens: RefCell<VecDeque<CallResult<String>>>,
     pub next: Cell<u32>,
     pub start_gate: RefCell<Option<Done>>,
+    /// The start of a named thread also waits for its own gate.
+    pub start_gates: RefCell<HashMap<String, Done>>,
+    /// Every start asked for, before any gate opens.
+    pub start_asks: RefCell<Vec<String>>,
     pub start_hook: RefCell<Option<StartHook>>,
     pub state_hook: RefCell<Option<StateHook>>,
     pub end_failures: RefCell<VecDeque<CallError>>,
@@ -258,8 +263,10 @@ impl ExchangePanes for Handle {
     fn start(&self, request: PaneRequest) -> LocalFuture<'static, CallResult<PaneStartResult>> {
         let stub = Rc::clone(&self.0);
         Box::pin(async move {
+            stub.start_asks.borrow_mut().push(request.name.clone());
             let gate = stub.start_gate.borrow().clone();
-            if let Some(gate) = gate {
+            let own = stub.start_gates.borrow().get(&request.name).cloned();
+            for gate in gate.into_iter().chain(own) {
                 gate.wait().await;
             }
             let hook = stub.start_hook.borrow().clone();
@@ -473,6 +480,62 @@ impl Env {
             .expect("record thread")
     }
 
+    /// Puts a recorded thread to sleep.
+    pub fn sleep(&self, id: &str) {
+        self.storage
+            .set_thread_state(id, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("sleep");
+    }
+
+    /// Four threads whose agents start and do not come up until the gate opens: they
+    /// take every slot of the wakes.
+    pub fn take_slots(&self) -> Done {
+        let gate = Done::new();
+        let taken = ["slot1", "slot2", "slot3", "slot4"];
+        for id in taken {
+            self.record(id, "p1");
+            self.sleep(id);
+            let wake = NewWake {
+                head: None,
+                key: format!("{id}:resumed"),
+                rule: WakeRuleName::Resumed,
+                event: "go on".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            self.storage.record_wakes(id, &[wake]).expect("record");
+            let gates = &self.panes.start_gates;
+            gates.borrow_mut().insert(id.into(), gate.clone());
+            self.threads.woken(id);
+        }
+        assert!(
+            self.panes
+                .start_asks
+                .borrow()
+                .ends_with(&taken.map(String::from))
+        );
+        gate
+    }
+
+    /// Lets the agents of [`Env::take_slots`] come up, and waits for their slots.
+    pub async fn free_slots(&self, gate: Done) {
+        gate.finish();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        for id in ["slot1", "slot2", "slot3", "slot4"] {
+            while let Some(wake) = self.storage.pending_wakes(id).expect("wakes").first() {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the wake {} never ended: {:?}",
+                    wake.key,
+                    self.log()
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
     /// The owner puts the order of the thread aside (`suspend`), or takes it up again (`resume`).
     pub fn order(&self, thread: &str, kind: &str) {
         rusqlite::Connection::open(format!("{}/fleet.sqlite", self.dir))
@@ -624,6 +687,8 @@ fn build(dir: String, projects: Vec<ProjectSpec>, extra: impl FnOnce(&mut Thread
         screens: RefCell::default(),
         next: Cell::new(0),
         start_gate: RefCell::default(),
+        start_gates: RefCell::default(),
+        start_asks: RefCell::default(),
         start_hook: RefCell::default(),
         state_hook: RefCell::default(),
         end_failures: RefCell::default(),

@@ -20,6 +20,9 @@ pub const HANG: &str = "claude.hang";
 pub fn dispatch() {
     let args: Vec<String> = std::env::args().collect();
     let called = Path::new(&args[0]);
+    if called.ends_with("claude") {
+        crate::wakes::before_boot();
+    }
     let code = match called.file_name().and_then(|name| name.to_str()) {
         Some("hc") => crate::hc::main(&args[1..]),
         Some("gh") => gh(&bin_dir(called), &args[1..]),

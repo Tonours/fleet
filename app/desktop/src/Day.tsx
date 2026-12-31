@@ -15,14 +15,18 @@ import {
 import { flushSync } from 'react-dom';
 import { Go } from '#components/request';
 import { StatusMark } from '#components/status-label';
+import { ToolLine, ToolMenu, type Hung } from '#components/tool-menu';
 import { Button } from '#components/ui/button';
 import { dayAndHour } from './board';
 import type { AnswerKeys } from './Decision';
+import { heed, useHold } from './drag';
 import { clearing, inView, leads } from './inView';
 import { moving } from './motion';
 import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
+import { pullUrl } from './references';
 import { singleKeys } from './singleKeys';
+import { useWebLink } from './WebLink';
 import { aloneOf, gestures, haltOf, holding, titleOf, worksOf, type Day, type Gesture, type Held, type Kept, type Mine, type Work } from './works';
 
 /** What the owner is asked, when it stands open at the top of the day. */
@@ -71,44 +75,59 @@ interface Props {
 const few = 5;
 const many = 8;
 
+/** What can be on the list. Each finger is one, by its number. */
+type Hand = 'mouse' | 'keys' | 'menu' | number;
+
 /**
- * Whether a hand is on the list: the pointer over it, a finger, or the keyboard in it. It is still there a moment after
- * it left, so that who comes back finds the rows where they were.
+ * Whether a hand is on the list: the pointer over it, a finger, the keyboard in it, or the menu of one of its rows. It is
+ * still there a moment after it left, so that who comes back finds the rows where they were.
  */
 function useHand(anew: unknown) {
   const [on, hold] = useState(false);
-  const hands = useRef(new Set<'mouse' | 'finger' | 'keys'>());
+  const hands = useRef(new Set<Hand>());
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** The menu that a finger asked for gives the focus back to its row: that is not the keyboard. */
+  const given = useRef(false);
   const release = () => {
     clearTimeout(later.current);
     hands.current.clear();
+    given.current = false;
     hold(false);
   };
-  const comes = (hand: 'mouse' | 'finger' | 'keys') => {
+  const comes = (hand: Hand) => {
     clearTimeout(later.current);
     hands.current.add(hand);
     hold(true);
   };
-  const leaves = (hand: 'mouse' | 'finger' | 'keys', after: number) => {
+  const leaves = (hand: Hand, after: number) => {
     if (!hands.current.delete(hand) || hands.current.size) return;
     clearTimeout(later.current);
     later.current = setTimeout(hold, after, false);
   };
-  /** Another finger can still be there. */
-  const lifts = ({ touches, currentTarget }: TouchEvent) =>
-    !Array.from(touches).some(({ target }) => currentTarget.contains(target as Node)) && leaves('finger', 1200);
   useLayoutEffect(release, [anew]);
   useEffect(() => () => clearTimeout(later.current), []);
   return {
     on,
     release,
+    /** Only a finger asks for it, and takes as long to come back. */
+    menu(open: boolean) {
+      given.current = !open;
+      if (open) comes('menu');
+      else leaves('menu', 1200);
+    },
     list: {
       onPointerMove: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && comes('mouse'),
       onPointerLeave: ({ pointerType }: PointerEvent) => pointerType !== 'touch' && leaves('mouse', 350),
-      onTouchStart: () => comes('finger'),
-      onTouchEnd: lifts,
-      onTouchCancel: lifts,
-      onFocus: ({ target }: FocusEvent) => target.matches(':focus-visible') && comes('keys'),
+      onTouchStart({ changedTouches }: TouchEvent) {
+        for (const touch of Array.from(changedTouches)) {
+          comes(touch.identifier);
+          heed(touch, () => leaves(touch.identifier, 1200));
+        }
+      },
+      onFocus({ target }: FocusEvent) {
+        if (!given.current && target.matches(':focus-visible')) comes('keys');
+        given.current = false;
+      },
       onBlur: ({ currentTarget, relatedTarget }: FocusEvent) => !currentTarget.contains(relatedTarget) && leaves('keys', 350),
     },
   };
@@ -231,6 +250,12 @@ const Line = ({ mark, name, whole, project, pull, children }: Pick<Work, 'mark' 
   </>
 );
 
+/** Where its PR is read on GitHub: its key has the repository. */
+function pullOf({ pr = '' }: Work) {
+  const [, repo, number] = /^personal:(.+)#(\d+)$/.exec(pr) ?? [];
+  return repo && pullUrl(repo, Number(number));
+}
+
 /** The hour of the last reading. It goes by even when nothing else has changed. */
 const Hour = () => <span>{dayAndHour(usePoll().at)}</span>;
 
@@ -275,12 +300,23 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
     seen.more > 0 && `${seen.more} ${seen.more > 1 ? 'travaux' : 'travail'}`,
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
-  useMoves(list, ghosts, new Set([...seen.waits, ...seen.going, ...seen.halted].map(({ key }) => key)));
+  const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
+  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)));
 
   const press = (work: Work) => {
     hand.release();
     open(work);
   };
+  /** The work that a finger stayed on, and the one before it while its menu leaves. */
+  const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
+  const hold = useHold<Kept<Work | Mine>>((work, on) => {
+    hand.menu(true);
+    hang({ work, on, open: true });
+  });
+  /** As its row tells it now. */
+  const kept = menu && (shown.find(({ key }) => key === menu.work.key) ?? menu.work);
+  const pull = useWebLink(kept && pullOf(kept));
+  const unopened = ({ key }: Work) => menu?.work.key === key && pull.failure;
   /** What Enter does from the title. An answer has its own keys: from there it goes to the field, as in Fleet. */
   const act = reading || asked || outage?.left ? undefined : outage ? repair : first ? () => press(first) : seen.waits.length ? undefined : (create ?? write);
   /** What was pressed can leave with the focus: the title takes it. */
@@ -302,7 +338,9 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
       <button
         type="button"
         data-item
+        data-popup-open={(menu?.open && menu.work.key === work.key) || undefined}
         className="work"
+        {...hold(work)}
         onClick={({ currentTarget }) => {
           currentTarget.focus({ preventScroll: true });
           press(work);
@@ -315,6 +353,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           </span>
         )}
       </button>
+      {unopened(work)}
     </li>
   );
   const group = (id: string, title: string, works: readonly Kept<Work>[], most: number, before?: ReactNode) => {
@@ -416,7 +455,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
               asked.card
             ) : (
               <>
-                <h2>
+                <h2 {...(first && { tabIndex: -1, ...hold(first) })}>
                   {outage ? (
                     <Line mark={outage.left ? 'resting' : 'destructive'} name="La commande de Fleet">{!outage.left && waits(outage.since)}</Line>
                   ) : first ? (
@@ -434,6 +473,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
                       ? first.says
                       : 'Écris-la, un agent peut commencer tout de suite.'}
                 </p>
+                {first && unopened(first)}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <Go able={!!act} onClick={act} className="aria-disabled:opacity-100">
                     {outage ? 'Voir ce qui bloque' : first ? first.act : 'Nouveau travail'}
@@ -458,6 +498,20 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           </div>
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
+      )}
+      {menu && kept && (
+        <ToolMenu
+          hung={{ ...menu, name: kept.name }}
+          side="bottom"
+          align="start"
+          toggled={(open) => {
+            hand.menu(open);
+            hang({ ...menu, open });
+          }}
+        >
+          <ToolLine tool={{ label: 'act' in kept && !kept.left ? kept.act : 'Ouvrir', open: () => press(kept) }} />
+          {pull.item && <ToolLine tool={{ label: 'Ouvrir la PR', detail: pull.item.label.replace(/.*#/, '#'), open: pull.activate }} />}
+        </ToolMenu>
       )}
     </section>
   );

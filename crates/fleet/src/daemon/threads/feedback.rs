@@ -540,7 +540,7 @@ impl Threads {
             })?;
             self.publish_breaker(&current, events);
         }
-        self.wake(&thread.id).await?;
+        self.wake(&thread.id, Start::IfFree).await?;
         Ok(true)
     }
 

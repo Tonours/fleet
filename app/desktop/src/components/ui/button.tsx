@@ -35,7 +35,7 @@ export type Variant = NonNullable<Variants['variant']>;
  * For an action that cannot be taken back, when its button takes the place of the one just pressed:
  * the second click of a double click is not the answer. The keyboard reports no count.
  */
-export const firstClick = (act: () => unknown) => (e: MouseEvent) => (e.detail < 2 ? act() : undefined);
+export const firstClick = (act: (e: MouseEvent) => unknown) => (e: MouseEvent) => (e.detail < 2 ? act(e) : undefined);
 
 /** True while what an act gave is on its way. One that gives no promise is over at once. */
 export function useFollowed(): [boolean, (given: unknown) => void] {

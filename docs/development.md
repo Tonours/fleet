@@ -129,6 +129,7 @@ A pull request takes a Mac only for what it touches, and Linux runs everything f
 
 - When it changes nothing outside `app/desktop`, `docs` and the Markdown files at the root, no Mac runs the Rust suite.
 - When it changes nothing outside `crates`, `plugin`, `skills`, the Cargo files at the root and those same words, no Mac runs the interface tests. `native` still builds the window there, and reads through a restart of the changed daemon.
+- When it changes words only, no Mac runs at all.
 - Any other path, such as a workflow or a script, needs both. `scripts/mac-scope.sh` holds these lists.
 
 Every commit of `main` has everything on both systems. A fault that only a Mac shows, in a part that a pull request does not touch, thus appears on `main`.

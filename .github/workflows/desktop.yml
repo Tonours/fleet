@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      daemon: ${{ steps.scope.outputs.daemon }}
       window: ${{ steps.scope.outputs.window }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -188,7 +189,7 @@ jobs:
       # Each system says whether it is at fault.
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(needs.scope.outputs.daemon == 'false' && needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -311,14 +312,16 @@ jobs:
     permissions: {}
     steps:
       # GitHub can report a matrix as successful when one of its machines never started, so each system signs.
-      # A change that leaves the window alone has no Mac in its interface job.
+      # The Macs do not sign for what a change leaves alone.
       - name: Require both jobs on both systems, and the APK
         run: |
           test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success success"
-          test "${{ join(needs.native.outputs.*, ' ') }}" = "passed passed"
-          test "${{ needs.interface.outputs.Linux }}" = passed
+          test "${{ needs.interface.outputs.Linux }} ${{ needs.native.outputs.Linux }}" = "passed passed"
           if test "${{ needs.scope.outputs.window }}" != false; then
             test "${{ needs.interface.outputs.macOS }}" = passed
+          fi
+          if test "${{ needs.scope.outputs.daemon }} ${{ needs.scope.outputs.window }}" != "false false"; then
+            test "${{ needs.native.outputs.macOS }}" = passed
           fi
 
   # The only job here that holds the key of the owner. It runs the tools of the runner, and nothing of this repository

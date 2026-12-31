@@ -656,45 +656,46 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
         assert!(step[0][key].is_null(), "{key} on the verdict");
     }
     let command = step[0]["run"].as_str().expect("verdict command");
-    let given = |results: [&str; 4], window: &str, [linux, mac, native]: [&str; 3]| {
+    let given = |results: [&str; 4], [daemon, window]: [&str; 2], signed: [&str; 4]| {
         let values = [
             ("needs.scope.result", results[0]),
             ("needs.interface.result", results[1]),
             ("needs.native.result", results[2]),
             ("needs.android.result", results[3]),
+            ("needs.scope.outputs.daemon", daemon),
             ("needs.scope.outputs.window", window),
-            ("needs.interface.outputs.Linux", linux),
-            ("needs.interface.outputs.macOS", mac),
-            ("join(needs.native.outputs.*, ' ')", native),
+            ("needs.interface.outputs.Linux", signed[0]),
+            ("needs.interface.outputs.macOS", signed[1]),
+            ("needs.native.outputs.Linux", signed[2]),
+            ("needs.native.outputs.macOS", signed[3]),
         ];
         passes(command, &values)
     };
-    let signed = ["passed", "passed", "passed passed"];
     for case in 0..256 {
         let result = |place: u32| {
             ["success", "failure", "cancelled", "skipped"][case / 4_usize.pow(place) % 4]
         };
         let results = [0, 1, 2, 3].map(result);
         let green = results == ["success"; 4];
-        assert_eq!(given(results, "true", signed), green, "{results:?}");
+        assert_eq!(
+            given(results, ["true"; 2], ["passed"; 4]),
+            green,
+            "{results:?}"
+        );
     }
-    // GitHub gives an empty string for a system that signed nothing. A change that leaves the window alone has no Mac in
-    // its interface job.
-    for window in ["true", "", "false"] {
-        for linux in ["passed", ""] {
-            for mac in ["passed", ""] {
-                for native in ["passed passed", "passed ", " passed", " "] {
-                    let signed = [linux, mac, native];
-                    let mac = mac == "passed" || window == "false";
-                    let green = linux == "passed" && mac && native == "passed passed";
-                    assert_eq!(
-                        given(["success"; 4], window, signed),
-                        green,
-                        "window {window:?}, signed {signed:?}"
-                    );
-                }
-            }
-        }
+    // GitHub gives an empty string for a system that signed nothing. The Macs do not sign for what a change leaves alone.
+    for case in 0..144 {
+        let answer = |place: u32| ["true", "", "false"][case / 16 / 3_usize.pow(place) % 3];
+        let scope @ [_, window] = [0, 1].map(answer);
+        let signed = [0, 1, 2, 3].map(|place| ["passed", ""][case >> place & 1]);
+        let [linux, mac, native_linux, native_mac] = signed.map(|name| name == "passed");
+        let interface = linux && (mac || window == "false");
+        let native = native_linux && (native_mac || scope == ["false"; 2]);
+        assert_eq!(
+            given(["success"; 4], scope, signed),
+            interface && native,
+            "scope {scope:?}, signed {signed:?}"
+        );
     }
 
     for name in jobs {
@@ -754,13 +755,16 @@ fn gives_one_desktop_verdict_from_both_jobs_on_both_systems() {
 fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
     use serde_json::json;
     let [ci, desktop] = ["ci.yml", "desktop.yml"].map(workflow_file);
-    for (workflow, output) in [(&ci, "daemon"), (&desktop, "window")] {
+    for (workflow, outputs) in [(&ci, &["daemon"][..]), (&desktop, &["daemon", "window"])] {
         let job = &workflow["jobs"]["scope"];
         for key in ["if", "needs", "continue-on-error", "env", "defaults"] {
-            assert!(job[key].is_null(), "{key} on the scope of the {output}");
+            assert!(job[key].is_null(), "{key} on the scope");
         }
-        let given = format!("${{{{ steps.scope.outputs.{output} }}}}");
-        assert_eq!(pairs(&job["outputs"]), [(output, given.as_str())]);
+        let given = pairs(&job["outputs"]);
+        assert!(given.iter().map(|(name, _)| name).eq(outputs));
+        for (name, value) in given {
+            assert_eq!(value, format!("${{{{ steps.scope.outputs.{name} }}}}"));
+        }
         let steps = steps(workflow, "scope");
         let [checkout, scope] = steps.as_slice() else {
             panic!("checkout, then the script: {steps:?}");
@@ -779,9 +783,7 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
         .iter()
         .find(|step| step["id"].as_str() == Some("other-half"))
         .expect("the other half of the interface tests");
-    let systems = |job: &str| desktop["jobs"][job]["strategy"]["matrix"]["os"].clone();
-    let both = json!(["ubuntu-24.04", "macos-15"]);
-    assert_eq!(json!(systems("native")), both);
+    let systems = |job: &str| &desktop["jobs"][job]["strategy"]["matrix"]["os"];
     // A job reads the answer of another one only when it needs it.
     for (workflow, job) in [
         (&ci, "macos-build"),
@@ -792,29 +794,45 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
         assert_eq!(needs, Some("scope"), "{job}");
     }
     // Without an answer, the Macs run it all.
-    for (answer, used) in [("true", true), ("", true), ("false", false)] {
-        let evaluate_with = |output: &str, expression: &Value, system: &str| {
+    let answers = ["true", "", "false"];
+    for (daemon, window) in answers
+        .iter()
+        .flat_map(|daemon| answers.map(|window| (*daemon, window)))
+    {
+        let evaluate = |expression: &Value, outputs: &serde_json::Value, system: &str| {
             let given = json!({
-                "needs": { "scope": { "outputs": { output: answer } } },
+                "needs": { "scope": { "outputs": outputs } },
                 "runner": { "os": system },
             });
             evaluate_in(expression.as_str().expect("expression"), &given)
         };
+        let [for_daemon, for_window] = [daemon != "false", window != "false"];
         for job in ["macos-build", "macos-tests"] {
-            let condition = &ci["jobs"][job]["if"];
-            let runs = evaluate_with("daemon", condition, "Linux");
-            assert_eq!(runs, json!(used), "{job}");
+            let runs = evaluate(
+                &ci["jobs"][job]["if"],
+                &json!({ "daemon": daemon }),
+                "Linux",
+            );
+            assert_eq!(runs, json!(for_daemon), "{job}, daemon {daemon:?}");
         }
-        let evaluate =
-            |expression: &Value, system: &str| evaluate_with("window", expression, system);
-        let interface = if used {
-            both.clone()
-        } else {
-            json!(["ubuntu-24.04"])
-        };
-        assert_eq!(evaluate(&systems("interface"), "Linux"), interface);
-        assert_eq!(evaluate(&half["if"], "Linux"), json!(true));
-        assert_eq!(evaluate(&half["if"], "macOS"), json!(used));
+        let scope = json!({ "daemon": daemon, "window": window });
+        for (job, mac) in [
+            ("interface", for_window),
+            ("native", for_daemon || for_window),
+        ] {
+            let expected = if mac {
+                json!(["ubuntu-24.04", "macos-15"])
+            } else {
+                json!(["ubuntu-24.04"])
+            };
+            assert_eq!(
+                evaluate(systems(job), &scope, "Linux"),
+                expected,
+                "{job} {scope}"
+            );
+        }
+        assert_eq!(evaluate(&half["if"], &scope, "Linux"), json!(true));
+        assert_eq!(evaluate(&half["if"], &scope, "macOS"), json!(for_window));
     }
 }
 

@@ -463,7 +463,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
 ];
 
 /** The start of a sentence that follows a colon. A name that begins it keeps its letters. */
-const lower = (text: string) => (/^(?:PR|CI|[A-ZÀ-Ý]{2})/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
+export const lower = (text: string) => (/^(?:PR|CI|[A-ZÀ-Ý]{2})/.test(text) ? text : text[0].toLowerCase() + text.slice(1));
 
 /** In French, or as the daemon wrote it when this window does not know the sentence. */
 export function say(text: string): string {

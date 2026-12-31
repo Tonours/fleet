@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
@@ -9,10 +10,12 @@ import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
 import { Improvements } from './FactoryImproving';
-import { Acts, LineEditor, NewOrder } from './FactoryLine';
+import { Acts, LineEditor } from './FactoryLine';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Studied } from './FactoryStudy';
 import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type Step, type StepPhase } from './flow';
+import { rise } from './motion';
+import { NewWork, useLaunch } from './NewWork';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
 import { useOrder, type Orders } from './useOrders';
 
@@ -136,6 +139,26 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     setCame(undefined);
   };
   useBack(shown && view === 'new', () => show('open'));
+  const root = useRef<HTMLElement>(null);
+  /** From the page of a new work to an order. The focus goes with it, unless one writes elsewhere meanwhile. */
+  const leave = (id: string) => {
+    const space = root.current!;
+    const at = document.activeElement;
+    const elsewhere = at !== document.body && !space.contains(at);
+    flushSync(() => {
+      show(past.rows.some((one) => one.id === id) ? 'closed' : 'open');
+      pick(id);
+    });
+    space.scrollTo(0, 0);
+    if (!elsewhere) (space.querySelector<HTMLElement>('[data-item][aria-current=true]') ?? space.querySelector('h1'))?.focus();
+  };
+  const launch = useLaunch(scope, (id) => {
+    orders.act();
+    const left = !root.current?.querySelector('[data-part=begin]');
+    if (left) return;
+    leave(id);
+    rise(root.current?.lastElementChild);
+  });
   const toRow = () => list.current?.querySelector<HTMLElement>('[aria-current=true]')?.focus();
   /** The outage can end with the focus on what tells it: the line that is then chosen takes it. */
   const leaves = useCallback((el: HTMLElement | null) => () => {
@@ -399,21 +422,21 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     );
   else if (page && view === 'new')
     body = (
-      <NewOrder
+      <NewWork
         scope={scope}
         projects={page.projects}
         expects={!!page.expectations}
+        orders={[...page.open, ...past.rows]}
         offline={offline}
-        started={(id) => {
-          orders.act();
-          show('open');
-          pick(id);
-        }}
+        aim={aim}
+        launch={launch}
+        show={leave}
       />
     );
 
   return (
     <section
+      ref={root}
       aria-label="Usine"
       data-part="factory"
       // Without a connection, nothing says that it still goes on.
@@ -463,7 +486,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
         )}
         {own && (
           <Button variant="outline" className="ml-auto" aria-pressed={view === 'new'} onClick={() => show('new')}>
-            Nouvel ordre
+            Nouveau travail
           </Button>
         )}
       </header>

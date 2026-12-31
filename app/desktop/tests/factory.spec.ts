@@ -1259,16 +1259,19 @@ test('A line that cannot be read is mended as it shows', { tag: '@flow' }, async
   expect(chat.factory.lines.web).toMatchObject({ revision: 'r2', workflow: plain });
 });
 
+/** The name of a work that is not launched yet. */
+const named = (form: Locator) => form.getByRole('button', { name: /^Nom du travail/ });
+
 test('The owner starts an order here, and a refusal keeps what was typed', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, [], (peer) => { peer.follows = true; });
   await enter(page);
-  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
-  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion\n\nElle va à l’accueil.');
-  await expect(form.getByLabel('Nom')).toHaveValue('reparer-la-redirection-apres');
+  await expect(named(form)).toHaveText('reparer-la-redirection-apres');
   chat.factory.refusal = 'project web has 2 repos: pass --repo';
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
-  await expect(form.getByRole('alert')).toContainText('Ce projet a plusieurs dépôts');
+  await expect(form.getByRole('alert')).toHaveText(/^Fleet ne l’a pas lancé\. Ce projet a plusieurs dépôts.*\. Ta demande reste ici\.$/);
   await expect(form.getByLabel('Demande')).toHaveValue(/^Réparer/);
   chat.factory.refusal = undefined;
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
@@ -1283,8 +1286,8 @@ test('The owner starts an order here, and a refusal keeps what was typed', { tag
 
 const writing = async (page: Page) => {
   await enter(page);
-  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
-  return view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  return view(page).getByRole('form', { name: 'Nouveau travail' });
 };
 const migrations = { revision: 'r1', workflow: { ...plain, keep: ['migrations'] } };
 
@@ -1292,9 +1295,9 @@ test('The owner sees what no order may change, and is told when the request name
   const { chat, holdRequest } = await factory(page, [], (peer) => { peer.lines.web = migrations; });
   const form = await writing(page);
   const request = form.getByLabel('Demande');
-  await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* même si la demande l’autorise\. .* hors d’un ordre\.$/);
+  await expect(request).toHaveAccessibleDescription(/réservés : \.github, scripts et migrations\..* même si la demande l’autorise : .* passe par un terminal\.$/);
   await request.pressSequentially('Laisser scripts/ci.sh et db/migrations/1.sql');
-  await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations. Aucun ordre n’y touche, même si elle l’autorise');
+  await expect(form.getByRole('status')).toContainText('Cette demande nomme scripts et migrations. Aucun travail lancé d’ici n’y touche, même si elle l’autorise');
   expect(chat.factory.asked.filter(({ task }) => task).length).toBeLessThan(20);
   await request.fill('Réécrire les scripts, sauf db/migrations/1.sql');
   await expect(form.getByRole('status')).toContainText('Cette demande nomme migrations.');
@@ -1314,11 +1317,12 @@ test('The owner reads what an order may change although other names are reserved
   });
   const form = await writing(page);
   const request = form.getByLabel('Demande');
+  await form.getByLabel('Projet').selectOption('web');
   await expect(request).toHaveAccessibleDescription(
-    /hors d’un ordre\. Exception : sous \.claude, un ordre change ce que la demande dit\. Chaque version reçoit alors une relecture de sécurité\.$/,
+    /passe par un terminal\. Exception : sous \.claude, un travail change ce que la demande dit\. Chaque version reçoit alors une relecture de sécurité\.$/,
   );
   await form.getByLabel('Projet').selectOption('api');
-  await expect(request).toHaveAccessibleDescription(/ : \.github, scripts et \.Claude\..* hors d’un ordre\.$/);
+  await expect(request).toHaveAccessibleDescription(/ : \.github, scripts et \.Claude\..* passe par un terminal\.$/);
   await edit(page);
   const reserved = editor(page).getByLabel('Fichiers et dossiers réservés');
   await expect(reserved).toHaveAccessibleDescription(/ Il ouvre \.claude, .* écris ce nom ici pour le fermer\.$/);
@@ -1334,6 +1338,7 @@ test('Another project says its own reserved names, and never those of the one be
   const form = await writing(page);
   const request = form.getByLabel('Demande');
   const task = 'Laisser scripts/ci.sh et db/migrations/1.sql';
+  await form.getByLabel('Projet').selectOption('web');
   await request.fill(task);
   await expect(form.getByRole('status')).toContainText('nomme scripts et migrations.');
   const held = holdRequest('line');
@@ -1376,7 +1381,7 @@ test('An order starts with what its owner expects, and a refusal keeps it', { ta
   const asked = { act: 'start', project: 'web', slug: 'reparer-la-redirection', task: 'Réparer la redirection' };
   expect(chat.factory.acted.at(-1)).toEqual({ ...asked, expected: 'La page demandée s’ouvre', mustNotChange: 'Les mots de passe' });
 
-  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
   await expect(expected).toHaveValue('');
   await expect(same).toHaveValue('');
   await form.getByLabel('Demande').fill('Réparer le menu');
@@ -1389,7 +1394,7 @@ test('An older daemon is not asked for what it would refuse', { tag: '@flow' }, 
   const { chat } = await factory(page, []);
   const form = await writing(page);
   await form.getByLabel('Demande').fill('Réparer le menu');
-  await expect(form.getByRole('textbox')).toHaveCount(2);
+  await expect(form.getByRole('textbox')).toHaveCount(1);
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect.poll(() => chat.factory.acted.at(-1)).toEqual({ act: 'start', project: 'web', slug: 'reparer-le-menu', task: 'Réparer le menu' });
 });
@@ -1424,33 +1429,41 @@ test('The merge shows what its owner expected, and green is what the review saw 
   await expect(own).toHaveCount(0);
 });
 
-test('An order that starts late leaves what was typed since', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest } = await factory(page, []);
-  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+test('An order that starts late leaves what was typed since in a window that started over', { tag: '@flow' }, async ({ page }) => {
+  let over = false;
+  const { holdRequest, refresh } = await open(page, (b) => void (b.desktop.feed.reset = over), true, true, {
+    now,
+    prepare: (chat) => void Object.assign(chat.factory, { enabled: true, acts: true, orders: [] }),
+  });
+  const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   const again = async () => {
     await enter(page);
-    await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
+    await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
   };
   await again();
   await form.getByLabel('Demande').fill('Réparer la redirection');
   const held = holdRequest('order');
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect.poll(held.waiting).toBe(true);
-  await show(page, 'En cours');
+  over = true;
+  await refresh();
+  over = false;
+  await expect(form).toHaveCount(0);
   await again();
-  await form.getByLabel('Nom').fill('seconde-idee');
+  await named(form).click();
+  await form.getByLabel('Nom du travail').fill('seconde-idee');
   held.release({ version: 1, order: 'reparer-la-redirection', refused: null });
   await show(page, 'En cours');
   await again();
   await expect(form.getByLabel('Demande')).toHaveValue('Réparer la redirection');
-  await expect(form.getByLabel('Nom')).toHaveValue('seconde-idee');
+  await expect(named(form)).toHaveText('seconde-idee');
 });
 
 test('An order goes on being the owner’s to act on once its project takes no more', { tag: '@flow' }, async ({ page }) => {
   await factory(page, [reading], (peer) => { peer.projects = []; });
   await enter(page);
   await expect(view(page).getByRole('button', { name: 'Abandonner…' })).toBeVisible();
-  await expect(view(page).getByRole('button', { name: 'Nouvel ordre' })).toHaveCount(0);
+  await expect(view(page).getByRole('button', { name: 'Nouveau travail' })).toHaveCount(0);
 });
 
 test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {

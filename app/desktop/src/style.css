@@ -560,7 +560,15 @@
     &[data-mark=stopped] { border-color: var(--input); color: var(--muted-foreground) }
   }
 
-  .order-rows { margin: 0.5rem -0.75rem 0; padding: 0; list-style: none }
+  .order-rows {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    margin: 0.5rem -0.75rem 0;
+    padding: 0;
+    list-style: none;
+    /* What one outage holds has its name alone, side by side. Every other line takes the width. */
+    > :not([data-halted]) { grid-column: 1 / -1 }
+  }
   .order-row {
     position: relative;
     display: grid;
@@ -572,7 +580,7 @@
     border-radius: 6px;
     &:not(.order-heads, [data-chosen]):hover { background: var(--surface-subtle) }
     &[data-chosen] { background: var(--secondary) }
-    & + &:not([data-chosen], [data-chosen] + *)::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
+    & + &:not([data-chosen], [data-chosen] + *, [data-halted])::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
   }
   .order-heads { min-height: 1.75rem; color: var(--muted-foreground) }
   .order-pick {
@@ -608,6 +616,9 @@
     min-width: 0;
     > button { position: relative; z-index: 1 }
   }
+
+  .order-halted { margin: 1rem 0.75rem 0.25rem; color: var(--muted-foreground) }
+  .order-row[data-halted] { grid-template-columns: minmax(0, 1fr) }
 
   .order-one { margin-top: 1rem; padding-top: 1.5rem; border-top: 1px solid var(--border) }
   .order-way, .order-flow { --gap: 2rem; --step: calc((100% - 4 * var(--gap)) / 5) }
@@ -726,6 +737,12 @@
     .order-row:has(> .order-marks) { grid-template-columns: 11rem minmax(0, 1fr) }
     .order-pick { grid-column: 1 / -1 }
     .order-marks + .order-doing { justify-content: flex-end; text-align: right }
+    [data-outage] {
+      display: flex;
+      flex-wrap: wrap;
+      > .order-pick { flex: 0 0 100% }
+      > .order-doing { margin-left: auto }
+    }
   }
   /* Too narrow for five steps side by side: they go down the page. */
   @container factory (width < 46rem) {
@@ -868,7 +885,7 @@
     header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { height: 0 }
     /* The factory: its views on one line that scrolls, and the five marks of an order beside a larger button. */
     @container factory (width < 46rem) {
-      [data-part=factory-head] > h1 { flex: 1 }
+      [data-part=factory-head] > h1 { flex: 1 1 9em }
       [data-part=factory-head] > nav { order: 1; flex: 0 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none }
       [data-part=factory-head] > nav > button { flex: none; padding-inline: 0.5rem }
       .order-row { grid-template-columns: auto minmax(0, 1fr) }

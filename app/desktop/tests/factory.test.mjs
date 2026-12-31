@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState } from '../src/factory.ts';
+import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { cautionOf, detailed, flowOf, main, optionalOf, remarksLeft, stateOf, wayBack } from '../src/flow.ts';
-import { cases, evidence, order as whole, row } from './factory.ts';
+import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
 /** The part of a file from one item to the next one. */
@@ -119,12 +119,52 @@ test('a sentence inside another one is said in French too', () => {
     'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
   assert.match(say('its agent was woken once and brought nothing new: look at its thread, then `fleet order retry x`'), /réveillé une fois/);
-  const english = (why) => `Fleet's own command does not run, so every command of its agent is refused: ${why}. Once it runs again, Fleet goes on by itself`;
+  const english = (why) => halts(why).hold;
   const refused = (why) => say(english(why));
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
   assert.match(refused('fleet timed out after 10000 ms'), /^La commande de Fleet ne se lance plus\. .+ L’ordre repartira seul dès qu’elle marchera : fleet timed out after 10000 ms$/);
   assert.match(say(`${english('/a/fleet is gone')}; its PR was not read: gh: HTTP 502`), /seul : \/a\/fleet\. Sa PR n’a pas pu être lue : gh: HTTP 502$/);
   assert.equal(say('something new'), 'something new');
+});
+
+test('what Fleet’s own command holds is one outage for its owner, however many orders it holds', () => {
+  const board = { desktop: { missions: [] } };
+  const held = (id, waitsSince, own) => ({ ...order('building', { ...halts('/a.b/app/fleet is gone'), ...own }), id, waitsSince });
+  const merge = { ...order('ready', { who: 'owner', action: 'merge x on GitHub', waitsSince: 8 }), id: 'merge' };
+  const open = [held('b', 9), merge, held('c', 7), { ...order('building'), id: 'goes on' }, held('d', 11)];
+  const { held: all, ...said } = outageOf(open);
+  assert.deepEqual(all.map(({ id }) => id), ['b', 'c', 'd']);
+  assert.deepEqual(said, { since: 7, file: '/a.b/app/fleet', failure: undefined });
+  assert.equal(waitingIn({ open }, board), 2);
+  assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'b', 'c', 'goes on', 'd'], 'none of them waits for its owner by itself');
+  assert.equal(waitingIn({ open: [merge] }, board), 1);
+  assert.equal(outageOf([merge]), undefined);
+  // It can be there and not run, and its PR can be unread as well.
+  const slow = halts('fleet timed out after 10000 ms');
+  const failed = (own) => { const { file, failure } = outageOf([held('e', 3, own)]); return [file, failure]; };
+  assert.deepEqual(failed({ ...slow, action: `${slow.action}; its PR was not read: gh: HTTP 502` }), [undefined, 'fleet timed out after 10000 ms']);
+  // What it answers can end like the words of a file that is gone.
+  assert.deepEqual(failed(halts('fleet: the licence of this machine is gone')), [undefined, 'fleet: the licence of this machine is gone']);
+  const other = '/a.b/app/fleet answers /opt/other/fleet is gone';
+  assert.deepEqual(failed(halts(other)), [undefined, other]);
+  // Each order has the cause of its own last try: the last of them says how the command is now.
+  const tried = [{ ...held('g', 3), movedAt: 1 }, { ...held('h', 5, slow), movedAt: 2 }];
+  for (const orders of [tried, tried.toReversed()]) assert.equal(outageOf(orders).failure, 'fleet timed out after 10000 ms');
+  // Until its PR is read again, an order does not try the command: what it says of it can be over.
+  assert.equal(outageOf([held('i', 3, { who: 'fleet', action: 'reads the PR again; the last try failed: gh: HTTP 502' })]), undefined);
+  // Put aside, an order waits for its owner to take it up again.
+  assert.equal(outageOf([held('f', 3, { who: 'nobody', suspended: 'later', action: 'suspended, `fleet order resume f` takes it up again: later' })]), undefined);
+});
+
+test('an order that waits for Fleet’s own command is stopped where its agent is, and is not its owner’s to move', () => {
+  assert.equal(marks(order('building', halts())), 'done stopped next next next');
+  assert.equal(marks(order('reviewing', { ...halts(), evidence: [{ name: 'checks.required', state: 'given' }, refused] })), 'done stopped again bad next');
+  assert.equal(told(order('building', halts())).join(' '), 'Cet ordre attend la commande de Fleet. Elle ne se lance plus. Il repartira seul avec elle.');
+  const unread = { ...halts(), action: `${halts().action}; its PR was not read: gh: HTTP 502` };
+  assert.equal(
+    told(order('building', unread)).join(' '),
+    'Cet ordre attend la commande de Fleet. Elle ne se lance plus. Sa PR n’a pas pu être lue non plus : gh: HTTP 502. Il repartira seul une fois les deux revenues.',
+  );
 });
 
 test('the open PRs that hold an order are named, with the one that carries it', () => {
@@ -662,7 +702,7 @@ test('witness labels preserve the id for ambiguous names and missing metadata', 
 });
 
 test('an ended thread with an outstanding PR remains visible and counts once alongside due reviews', async () => {
-  const { improvingOf, waitingIn } = await import('../src/factory.ts');
+  const { improvingOf } = await import('../src/factory.ts');
   const member = { id: 'old', state: 'resolved', fact: 'done', pr: { state: 'OPEN', number: 12 } };
   const board = { at: '2026-01-01T10:00:00Z', desktop: { missions: [{ members: [member] }] } };
   const one = { id: 'a', state: 'started', work: 'old', learning: { stage: 'unknown', workKind: 'thread', bound: true, canVerify: true, pr: 12 } };
@@ -670,6 +710,8 @@ test('an ended thread with an outstanding PR remains visible and counts once alo
   const page = { study: { improvements: [one, closed] } };
   assert.deepEqual(improvingOf(page, board).map((x) => x.one.id), ['a']);
   assert.equal(waitingIn(page, board), 2);
+  const open = ['c', 'd', 'e'].map((id) => ({ ...order('building', halts('/app/fleet is gone')), id }));
+  assert.equal(waitingIn({ ...page, open }, board), 3, 'one outage plus two distinct decisions');
   one.learning.canVerify = false;
   assert.equal(waitingIn(page, board), 2);
   one.learning.pruned = true;

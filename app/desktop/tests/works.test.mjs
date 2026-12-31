@@ -590,6 +590,12 @@ test('an order that is closed is still one work with its agent and its PR', () =
   assert.equal(worksIn(read({ past: [past[1]] }))[0].thread, undefined);
 });
 
+test('an order whose request starts with signs alone goes by its short name, open or closed', () => {
+  const nameless = (id, given) => order(id, { slug: `menu-${id}`, title: '', ...given });
+  const day = read({ orders: [nameless('a')], past: [nameless('b', { phase: 'delivered' }), nameless('c', { title: null, phase: 'abandoned' })] });
+  assert.deepEqual(worksIn(day).map(({ name }) => name), ['menu-a', 'menu-b', 'menu-c']);
+});
+
 test('what is over or put aside is in no row, and says so to who still has it in hand', () => {
   const day = read({
     orders: [order('a', { who: 'nobody', suspended: 'Plus tard', action: 'suspended, `fleet order resume a` takes it up again: Plus tard' })],

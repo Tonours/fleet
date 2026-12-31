@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order, type factoryPeer } from './factory';
 import { pocket, small } from './phone';
-import { here, open, visit } from './rig';
+import { here, open, places, visit } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
@@ -235,6 +235,21 @@ test('A launch whose answer was lost is found again by its words', { tag: '@flow
   await page.keyboard.press('Control+Enter');
   await leads(page, 'Trier la liste de api');
   expect(chat.factory.acted, 'it is opened, and not started again').toHaveLength(starts);
+});
+
+test('A request that starts with a line of signs alone goes by the name that its owner writes', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await start(page);
+  await begin(page, '');
+  await request(page).fill('###\nTrier la liste de web');
+  await name(page).click();
+  await renaming(page).fill('Tri des listes');
+  const list = holdRequest('orders');
+  await renaming(page).press('Control+Enter');
+  const tab = places(page).locator('[data-part=tabs] [data-part=tab-name]');
+  await expect(tab, 'before the list has it').toHaveText('tri-des-listes');
+  list.pass();
+  await expect(row(page, 'tri-des-listes')).toHaveAttribute('aria-current', 'true');
+  await expect(tab).toHaveText('tri-des-listes');
 });
 
 test('Who comes back before the answer finds the launch on its way, then what came of it', { tag: '@flow' }, async ({ page }) => {

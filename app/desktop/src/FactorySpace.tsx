@@ -285,7 +285,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
     /** The name of an order, which chooses it. Its step is said where its marks are drawn. */
     const named = (one: OrderRow, on: boolean, step: Step) => (
       <button type="button" data-item aria-current={on || undefined} className="order-pick" onFocus={() => choose(one.id)} onClick={() => choose(one.id)}>
-        <span className="truncate text-base">{one.title ?? one.slug}</span>
+        <span className="truncate text-base">{one.title || one.slug}</span>
         <span className="shrink-0 text-muted-foreground">
           {one.project}
           {one.pr && ` #${one.pr.number}`}
@@ -374,7 +374,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
         {improvements}
         {unread}
         <p role="status" className="sr-only">
-          {row && state ? `${row.title ?? row.slug} : ${state.now}` : down && 'La commande de Fleet ne se lance plus.'}
+          {row && state ? `${row.title || row.slug} : ${state.now}` : down && 'La commande de Fleet ne se lance plus.'}
         </p>
         {down && <OutagePage ref={leaves} outage={down} target={scope.target} now={now} up={toRow} />}
         {lacking}

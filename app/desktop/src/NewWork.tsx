@@ -113,7 +113,7 @@ export function useLaunch(scope: Scope, started: (order: string, name: string) =
   const { send, ...answer } = useAct(scope, (order) => {
     const writtenSince = written.get() !== typed.current;
     if (!writtenSince) written.set(null);
-    started(order, titleOf(typed.current!.task));
+    started(order, titleOf(typed.current!.task) || nameOf(typed.current!.slug));
   });
   return {
     ...answer,

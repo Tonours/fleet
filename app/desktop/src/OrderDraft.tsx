@@ -26,7 +26,7 @@ function Draft({ draft, desk: { scope, orders, offline, open, started } }: { dra
   const { busy, wait, problem, send } = useAct(scope, (id) => {
     setMade(id);
     orders.act();
-    started(id, titleOf(task));
+    started(id, titleOf(task) || slug);
   });
   const { project, repo, slug, task } = draft;
   const known = [...(page?.open ?? []), ...past.rows];

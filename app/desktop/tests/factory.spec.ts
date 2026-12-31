@@ -1884,6 +1884,21 @@ test('The Chief writes an order and only the owner starts it, once', { tag: '@fl
   await expect(draft(page).getByRole('button', { name: 'Lancer sur web' })).toBeVisible();
 });
 
+test('An order whose request starts with a line of signs alone goes by its short name', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await answered(page, written.replace('Ouvrir', '###\nOuvrir'), []);
+  const tab = places(page).locator('[data-part=tabs] [data-part=tab-name]');
+  const list = holdRequest('orders');
+  await draft(page).getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(tab, 'before the list has it').toHaveText('menu-clavier');
+  list.pass();
+  await draft(page).getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(rows(page)).toHaveText([/^menu-clavier/]);
+  await expect(view(page).getByRole('article', { name: 'menu-clavier' })).toBeVisible();
+  await expect(tab).toHaveText('menu-clavier');
+  await page.reload();
+  await expect(tab, 'the next time that the window opens').toHaveText('menu-clavier');
+});
+
 test('An order that the Chief wrote waits in its own card, and is still there when it did not leave', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const { chat, holdRequest } = await answered(page, `Je te propose ceci.\n\n${written}`, []);

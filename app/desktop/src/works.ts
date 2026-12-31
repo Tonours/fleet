@@ -247,7 +247,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     const review = reviewOf(its);
     const { word, mark, act } = stateOf(order, 'Son agent');
     const work = {
-      key: thread, name: order.title ?? slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined,
+      key: thread, name: order.title || slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined,
       order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, word, leads: { to: 'order', id } as const,
     };
     const requests = take(thread);
@@ -350,7 +350,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     const [thread, its] = [threadOfOrder(order), pullOf(order)];
     const { word, mark } = stateOf(order, 'Son agent');
     day.aside.push({
-      key: `order:${id}`, name: title ?? slug, project, pull: pr?.number, pr: its && prOf(its),
+      key: `order:${id}`, name: title || slug, project, pull: pr?.number, pr: its && prOf(its),
       order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, mark, says: word, word, leads: { to: 'order', id },
     });
   }

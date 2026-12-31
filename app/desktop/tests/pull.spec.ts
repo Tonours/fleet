@@ -1429,14 +1429,78 @@ for (const [kind, by] of [['base', 'base'], ['commit', 'head']] as const)
     await expect(readOnes(page)).toHaveText([/rates\.ts/]);
   });
 
-test('The hand is on the next file once a click has put its button there, in the version of that moment', { tag: '@flow' }, async ({ page }) => {
+const mark = (page: Page, path: string) => section(page).getByRole('button', { name: 'Marquer lu, ' + path });
+/** Puts the pointer on a control, or `up` from it, and tells the button that is there from then on, without a move. */
+async function rests(control: Locator, up = 0) {
+  const { x, y, width, height } = (await control.boundingBox())!;
+  const at = [x + width / 2, y + height / 2 - up];
+  await control.page().mouse.move(at[0], at[1]);
+  return () => control.page().evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.getAttribute('aria-label'), at);
+}
+for (const [kind, by] of [['base', 'base'], ['commit', 'head']] as const)
+  test(`A click marks no other file that another ${kind} put under a hand at rest`, { tag: '@flow' }, async ({ page }) => {
+    const { pull } = await start(page);
+    const under = await rests(mark(page, 'src/rates.ts'));
+    pull.first.files.shift();
+    await replaces(page, pull, by);
+    await expect.poll(under).toBe('Marquer lu, src/241.ts');
+    await click(page);
+    await expect(code(page, 'src/241.ts')).toBeFocused();
+    await expect(count(page)).toHaveText('2 fichiers à lire');
+    await click(page);
+    await expect(readOnes(page)).toHaveText([/241\.ts/]);
+  });
+
+/** Two lines more, which are as high as the row of a file: once they fold, the button of the next one is where this one was. */
+const longerOf = (words: string) => changed('', {}, words).patch + '\n+one\n+two';
+function longer() {
   const pull = pulls();
-  /** Two lines more: once they fold, the button of the next file is where this one was. */
-  pull.first.files[0].patch += '\n+one\n+two';
+  pull.first.files[0].patch = longerOf('src/rates.ts');
+  return pull;
+}
+
+test('A click marks no file whose button came under a hand that was on its lines', { tag: '@flow' }, async ({ page }) => {
+  const pull = longer();
   await start(page, 'two', pull);
-  const mark = (path: string) => section(page).getByRole('button', { name: 'Marquer lu, ' + path });
-  await mark('src/rates.ts').click();
-  await expect(mark('src/241.ts'), 'the page put it under a pointer that did not move').toHaveAttribute('data-still');
+  const { height } = (await code(page, 'src/rates.ts').locator('[data-part=code-line]').last().boundingBox())!;
+  const under = await rests(mark(page, 'src/rates.ts'), 2 * height);
+  expect(await under()).toBeUndefined();
+  await replaces(page, pull, 'base');
+  await expect.poll(under).toBe('Marquer lu, src/rates.ts');
+  await click(page);
+  await expect(code(page, 'src/rates.ts')).toBeFocused();
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+});
+
+test('A click marks the next file once L has put its button under a hand at rest', { tag: '@flow' }, async ({ page }) => {
+  await start(page, 'two', longer());
+  const under = await rests(mark(page, 'src/rates.ts'));
+  await page.keyboard.press('l');
+  await expect.poll(under).toBe('Marquer lu, src/241.ts');
+  await click(page);
+  await expect(readOnes(page)).toHaveText([/rates\.ts/, /241\.ts/]);
+});
+
+test('A click marks no file that L led to before the hand went to another one', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page, 'three');
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(code(page, 'src/241.ts')).toBeFocused();
+  const under = await rests(mark(page, 'ci.yml'));
+  /** The file over them unfolds: it is as high as the row of the next one and what it holds. */
+  await replaces(page, pull, 'base', { lines: longerOf });
+  await expect.poll(under).toBe('Marquer lu, src/241.ts');
+  await click(page);
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await click(page);
+  await expect(readOnes(page)).toHaveText([/241\.ts/]);
+});
+
+test('The hand is on the next file once a click has put its button there, in the version of that moment', { tag: '@flow' }, async ({ page }) => {
+  const pull = longer();
+  await start(page, 'two', pull);
+  await mark(page, 'src/rates.ts').click();
+  await expect(mark(page, 'src/241.ts'), 'the page put it under a pointer that did not move').toHaveAttribute('data-still');
   await replaces(page, pull, 'base', { nth: 1 });
   await click(page);
   await expect(count(page)).toHaveText('3 fichiers, 2 à lire');

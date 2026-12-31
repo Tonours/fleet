@@ -79,9 +79,9 @@ function shows(file: HTMLElement | null) {
 type Version = { file: string; version: string };
 /**
  * The file that the hand is on, by its button, and the one that the keyboard is in, each in the version that was there
- * when it came.
+ * when it came. `led` is the one that an act of the owner has just led to, until the hand moves.
  */
-export type Came = { hand?: Version; keys?: Version };
+export type Came = { hand?: Version; keys?: Version; led?: Version };
 
 /** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
 const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
@@ -292,7 +292,7 @@ export function FileChanges({
     const row = shown.querySelector('summary')!;
     if (!shown.querySelector('details')!.open) flushSync(() => row.click());
     (shown.querySelector('pre') ?? row).focus({ preventScroll: true });
-    came.current.keys = now(file);
+    came.current.keys = came.current.led = now(file);
     if (inView(row) && inView(shown.querySelector<HTMLElement>('[data-part=mark]')!)) return;
     const previous = shown.previousElementSibling;
     const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section[aria-labelledby]')!;
@@ -317,11 +317,14 @@ export function FileChanges({
     (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
   }
 
-  /** A press counts for the version that was there when the hand or the keyboard came. What took its place since shows first. */
+  /**
+   * A press counts for the version that was there when the hand or the keyboard came. What took its place since shows
+   * first. `L` also marks a file that the keyboard is not in.
+   */
   function press(file: ChangedFile, by: 'hand' | 'keys') {
     const [was, is] = [came.current[by], now(file)];
     came.current[by] = is;
-    if (was?.file === is.file && was.version !== is.version) return lead(file);
+    if (was?.version !== is.version && (by === 'hand' || was?.file === is.file)) return lead(file);
     if (isRead(file)) markRead([is.version], false);
     else goOn([file]);
   }
@@ -361,10 +364,14 @@ export function FileChanges({
         aria-label={`${words}, ${file.path}`}
         aria-keyshortcuts={letters && !done ? 'L' : undefined}
         className="-ml-3 phone:min-h-11"
-        onPointerEnter={({ pointerType, currentTarget }) => {
-          /** Another commit puts the same button under a hand at rest: it did not come again. A finger always does. */
-          const rests = pointerType !== 'touch' && 'still' in currentTarget.dataset && came.current.hand?.file === now(file).file;
-          if (!rests) came.current.hand = now(file);
+        /** React tells of no `pointerenter` when what was under the pointer has left the page. */
+        onPointerOver={({ pointerType, currentTarget, relatedTarget }) => {
+          if (currentTarget.contains(relatedTarget as Node | null)) return;
+          const { hand, led } = came.current;
+          const is = now(file);
+          /** What the page puts under a hand at rest is not where it came, unless an act led there. A finger always comes. */
+          if (pointerType === 'touch' || !('still' in currentTarget.dataset)) came.current.hand = is;
+          else if (hand?.file !== is.file) came.current.hand = led?.file === is.file ? led : undefined;
         }}
         onClick={firstClick(({ detail }) => press(file, detail ? 'hand' : 'keys'))}
       >
@@ -453,6 +460,9 @@ export function FileChanges({
           const row = target.closest<HTMLElement>('[data-row]')!.dataset.row;
           const file = own.find(({ path }) => path === row);
           came.current.keys = file && now(file);
+        }}
+        onPointerMove={() => {
+          came.current.led = undefined;
         }}
         className="m-0 list-none border-b p-0"
       >

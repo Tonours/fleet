@@ -128,12 +128,12 @@ test('Space on the next send button waits for the question to wake up', { tag: '
   await expect.poll(() => sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }, { id: 'place', keys: ['k1'] }]);
 });
 
-for (const key of ['Enter', 'Space', '2'])
+for (const key of ['Enter', 'Space', '2', 'ArrowDown', 'ArrowUp'])
   test(`A control still covered after scrolling ignores ${key}`, { tag: '@flow' }, async ({ page }) => {
     const rig = await day(page, asks(cause, place));
     await answers(page).first().check();
     await awake(page);
-    const focused = key === '2' ? answers(page).first() : act(page);
+    const focused = key === 'Enter' || key === 'Space' ? act(page) : answers(page).first();
     await focused.focus();
     await page.addStyleTag({ content: 'body::after { content: ""; position: fixed; inset: 0; z-index: 9999 }' });
     await page.keyboard.press(key);
@@ -404,6 +404,17 @@ test('A settled multiple choice shows its exact choices and the remaining note',
   await poll(page);
   await expect(card(page).getByRole('checkbox', { checked: true })).toHaveCount(2);
   await expect(told(page)).toContainText('La réponse est « Retirer le test », « Corriger la cause », « Préviens le support. ».');
+  await expect(box(page)).toHaveValue('Préviens le support.');
+});
+
+test('A former multiple choice with an explicit answer key keeps the note separate', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  becomes(rig, 'cause', over((q) => {
+    Object.assign(q, { mode: 'multiple', status: 'answered', answer: { key: 'k1', text: 'Préviens le support.', at } });
+  }));
+  await poll(page);
+  await expect(card(page).getByRole('checkbox').last()).toBeChecked();
   await expect(box(page)).toHaveValue('Préviens le support.');
 });
 

@@ -221,6 +221,7 @@ function Question({
       e.preventDefault();
       e.stopPropagation();
       const target = lines[nextIdx];
+      if (broughtBack(target) === 'covered') return;
       target.focus();
       const optionKey = target.getAttribute('data-option-key');
       if (!multiple && optionKey) toggleOption(optionKey);
@@ -830,7 +831,7 @@ function Renewed({
 
 /** Multiple choices arrive as successive [key] labels, including their line breaks, followed by the owner's note. */
 function answerOf({ id, answer, mode, options, max }: Prompt): Answer {
-  if (mode !== 'multiple' || !answer?.text) return { id, keys: answer?.key ? [answer.key] : [], text: answer?.text };
+  if (mode !== 'multiple' || answer?.key || !answer?.text) return { id, keys: answer?.key ? [answer.key] : [], text: answer?.text };
   const keys: string[] = [];
   let text = answer.text;
   while (text && keys.length < (max ?? options.length)) {

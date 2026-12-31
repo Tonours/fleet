@@ -537,7 +537,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
     ready: <p className="m-0 text-sm/5 text-muted-foreground">Toujours toi, sur GitHub.</p>,
   };
   return (
-    <article aria-label={`Ligne de ${project}`} className="grid content-start gap-6 [&_:is(input,textarea)]:scroll-mb-32 half:[&_:is(input,textarea)]:scroll-mb-44 thin:[&_:is(input,textarea)]:scroll-mb-14">
+    <article aria-label={`Ligne de ${project}`} className="grid content-start gap-6 [&_:is(input,textarea)]:scroll-mb-32 half:[&_:is(input,textarea)]:scroll-mb-44 thin:min-[32.5rem]:[&_:is(input,textarea)]:scroll-mb-14">
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Ligne de {project}</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">

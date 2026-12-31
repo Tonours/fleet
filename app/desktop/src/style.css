@@ -995,8 +995,8 @@
     @variant thin {
       textarea { max-height: 3.5rem }
       /* The bar leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) { > header, aside > .gutter { display: none } }
-      /* What comes under the bar too, that a screen reader still reads. */
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) { > header, aside > .gutter { @apply sr-only } }
+      /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
       .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
@@ -1008,8 +1008,11 @@
         > div:not(:last-child) { flex-basis: 100% }
         > textarea { flex: 1 1 0; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
       }
-      /* Under an answer stands more than its act. */
-      [data-part=ask-decision]:focus-within:has(textarea) > .acts { @apply pinned }
+      /* Under an answer stands more than its act. What comes next is drawn there once one goes to it. */
+      [data-part=ask-decision]:focus-within:has(textarea) > .acts {
+        @apply pinned;
+        > p:not(:focus-within) { @apply sr-only }
+      }
     }
     /* The factory: its views on one line that scrolls, and the five marks of an order beside a larger button. */
     @container factory (width < 46rem) {

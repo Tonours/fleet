@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -258,6 +258,17 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust) => Pro
     await card.locator('[data-option-other]').tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
+  /** Three buttons under one answer. */
+  async 'an answer to correct'(page, text = 1) {
+    await open(page, undefined, true, true);
+    if (text > 1) await enlarge(page, text);
+    await draftChoices(page);
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('checkbox', { name: 'Contacts' }).check();
+    await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
   async 'the reason of a refusal'(page) {
     const { list } = await requests(page);
     await list.locator('[data-reference]').first().tap();
@@ -354,8 +365,9 @@ const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page:
   await expect.poll(() => clear(send)).toBe(true);
 };
 
+const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
 const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];
-for (const [held, phone] of Object.entries({ upright, 'upright, a larger one,': larger, sideways }))
+for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
   for (const what of Object.keys(fields))
     test(`the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone));
 
@@ -363,6 +375,7 @@ for (const [held, phone] of Object.entries({ upright, 'upright, a larger one,': 
 for (const [what, phone, text] of [
   ...['a correction', 'a check'].flatMap((what) => [[what, upright, 115], [what, larger, 115], [what, larger, 130]] as const),
   ['the instructions of a line', sideways, 115],
+  ['an answer to correct', sideways, 130],
 ] as const)
   test(`with a text of ${text} %, the keyboard of a phone ${phone[0].width} px wide covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone, text / 100));
 
@@ -503,6 +516,29 @@ for (const [what, says, reach] of [
     await expect(line).toHaveText(says);
     await page.setViewportSize(sideways[0]);
     await expect.poll(() => clear(line)).toBe(true);
+  });
+
+for (const [what, acts] of Object.entries({
+  'a free answer': (page: Page) => [
+    page.getByRole('button', { name: 'Rechercher' }),
+    page.locator('[data-part=request-acts]').getByRole('button', { name: 'Navigation' }),
+  ],
+  'a message to an agent': (page: Page) => [beside(page).getByRole('button', { name: 'Retour' })],
+}))
+  test(`sideways, what leaves its room to ${what} is still read, and a key brings it back`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(sideways[0]);
+    await pocket(page);
+    await bars(page);
+    const [field] = await fields[what](page);
+    await field.tap();
+    await type(page, sideways);
+    for (const act of acts(page)) {
+      await field.focus();
+      await expect(act).toHaveCount(1);
+      await expect.poll(() => clear(act)).toBe(false);
+      await act.focus();
+      await expect.poll(() => clear(act)).toBe(true);
+    }
   });
 
 test('on a phone that draws late, a field shows over the keyboard before its first letter', { tag: '@flow' }, async ({ page }) => {

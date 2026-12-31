@@ -33,14 +33,18 @@ export const actOf = (field: Element) =>
 
 /**
  * The keyboard leaves half of the screen to the app. The field being written in stays in what is left, and so does
- * the button that sends it, when there is room for both. By the second frame the page has found its own place.
+ * the button that sends it, when there is room for both: under an answer, over as many rows as its buttons take.
+ * By the second frame the page has found its own place.
  */
 export function keepFieldInView() {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       const field = document.activeElement;
-      if (!field?.matches('input, textarea')) return;
-      for (const part of [actOf(field), field]) part?.scrollIntoView({ block: 'nearest' });
+      if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
+      const act = actOf(field);
+      const acts = act?.closest<HTMLElement>('.acts');
+      if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4}px`;
+      for (const part of [act, field]) part?.scrollIntoView({ block: 'nearest' });
     }),
   );
 }

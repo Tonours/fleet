@@ -33,7 +33,7 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE slack_says; ",
-            "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
+            "DROP TABLE dispatches; DROP TABLE dispatch_receipts; DROP TABLE dispatch_past_branches; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
             "DROP TABLE factory_improvements; DROP TABLE factory_studies; ",
             "DROP TRIGGER factory_orders_branch; DROP TABLE factory_facts; DROP TABLE factory_orders; ",
@@ -5008,7 +5008,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v106.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v108.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5034,7 +5034,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     assert_eq!(tables(&schema_dump(&old)), tables(&released));
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v106.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v108.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 
@@ -11489,7 +11489,7 @@ fn v69_upgrade_keeps_open_sessions_on_base_and_records_the_mode_on_new_ones() {
     for sql in v69.iter().filter(|sql| sql.starts_with("owner_events")) {
         back.execute_batch(sql.split_once(':').unwrap().1).unwrap();
     }
-    back.execute_batch(undo_desktop!("ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;"))
+    back.execute_batch(undo_desktop!("ALTER TABLE relays DROP COLUMN go; ALTER TABLE queue_caps DROP COLUMN hold; ALTER TABLE tickets DROP COLUMN move_attempts; ALTER TABLE questions DROP COLUMN reminded_at; DROP TABLE review_followups; DROP TABLE reaction_triggers; DROP TABLE reaction_gate; DROP TABLE reviewer_slack; DROP TABLE fixed_notices; DROP TABLE followups; ALTER TABLE threads DROP COLUMN resolve_reason; ALTER TABLE threads DROP COLUMN done_evidence; ALTER TABLE threads DROP COLUMN done_when; DROP TABLE ladder; ALTER TABLE sessions DROP COLUMN launch; ALTER TABLE sessions DROP COLUMN follow_up; ALTER TABLE sessions DROP COLUMN mode; PRAGMA user_version = 69;"))
         .unwrap();
     // Every v69 object comes back as it was (open also adds its own
     // runtime indexes, which a v69 daemon recreates anyway).

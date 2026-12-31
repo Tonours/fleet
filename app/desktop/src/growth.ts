@@ -1,13 +1,20 @@
 /** The width that each field was measured at: 0 while it is hidden. */
 const widths = new WeakMap<Element, number>();
+/** When what is too long will be tinted, in a field that is typed in. */
+const later = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 /** A field shows again, or its column has another width: its text takes other lines. As wide as it was, it needs no less. */
 const sizes = new ResizeObserver((entries) => {
   for (const { target } of entries) {
+    const field = target as HTMLTextAreaElement;
+    const same = field.getBoundingClientRect().width === widths.get(field);
     /** It has left with its page, which tells a last size: nothing holds it here. */
-    if (!target.isConnected) {
-      sizes.unobserve(target);
-      widths.delete(target);
-    } else grow(target as HTMLTextAreaElement, target.getBoundingClientRect().width === widths.get(target));
+    if (!field.isConnected) {
+      sizes.unobserve(field);
+      widths.delete(field);
+    } else if (same && later.has(field)) {
+      fit(field, true);
+      edges(field);
+    } else grow(field, same);
   }
 });
 /**
@@ -34,16 +41,73 @@ function edges(field: HTMLTextAreaElement) {
 }
 const scrolled = ({ currentTarget }: Event) => edges(currentTarget as HTMLTextAreaElement);
 
+/** What a field does not say: where its words are. Here they are on the same lines, in a tree that styles nothing else. */
+let twin: HTMLElement | undefined;
+function twinOf(field: HTMLTextAreaElement, text: string) {
+  if (!twin) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position: fixed; inset: 0 auto auto 0; contain: layout style; visibility: hidden';
+    twin = document.createElement('div');
+    host.attachShadow({ mode: 'closed' }).append(twin);
+    document.documentElement.append(host);
+  }
+  const { font, letterSpacing, padding, width } = getComputedStyle(field);
+  Object.assign(twin.style, { boxSizing: 'border-box', whiteSpace: 'pre-wrap', overflowWrap: 'break-word', font, letterSpacing, padding, width });
+  twin.textContent = text;
+  return twin.firstChild!;
+}
+
+/** Past so much of it, what is too long is one block: a browser would draw thousands of lines each time. */
+const most = { characters: 4000, lines: 60 };
+
+/** What does not fit, from `data-past` on, is tinted where it is: one layer for each line, behind the words. */
+function tint(field: HTMLTextAreaElement) {
+  const { value, dataset, style } = field;
+  const start = Number(dataset.past);
+  const end = value.trimEnd().length;
+  if (!dataset.past || start >= end) return void style.removeProperty('--excess');
+  const words = twinOf(field, value.slice(0, start + most.characters));
+  const range = document.createRange();
+  range.setStart(words, start);
+  range.setEnd(words, Math.min(end, start + most.characters));
+  const parts = [...range.getClientRects()];
+  const lines: DOMRect[] = [];
+  /** The space where a line ends has a place of its own. */
+  for (const part of parts) {
+    const line = lines.at(-1);
+    if (line?.y === part.y) line.width = part.right - line.x;
+    else if (part.width) lines.push(part);
+  }
+  /** From its second line on: the first one can start under words that fit. */
+  const rest = (lines.length > most.lines || end > start + most.characters) && (lines.splice(Math.max(1, Math.min(lines.length, most.lines) - 1))[0] ?? parts.at(-1));
+  if (rest) {
+    const { paddingRight, paddingBottom, width } = getComputedStyle(field);
+    lines.push(new DOMRect(rest.x, rest.y, parseFloat(width) - parseFloat(paddingRight) - rest.x, field.scrollHeight - parseFloat(paddingBottom) - rest.y));
+  }
+  const layers = lines.map(({ x, y, width, height }) => `linear-gradient(var(--tint) 0 0) ${x}px ${y}px / ${width}px ${height}px no-repeat local`);
+  style.setProperty('--excess', layers.join());
+}
+
 /**
  * A field is as high as its text, up to the limit of its style. Call it in a layout effect when the text
  * changes: its width is followed from there. Measured, the field is short for a moment: what holds it keeps
  * its height, or the page and the lists around it would lose their place. Each measure is one more layout of a page
  * that can hold a long talk: `added` says that the text was only added to at its end, so it needs no less than before.
- * Says whether the field got taller.
+ * What is `typed` shows first, and what of it is too long is tinted once the hand rests. What is taken away takes its
+ * tint along, as a key can be held for long. Says whether the field got taller.
  */
-export function grow(field: HTMLTextAreaElement, added = false) {
+export function grow(field: HTMLTextAreaElement, added = false, typed = false) {
   const taller = fit(field, added);
   edges(field);
+  if (!typed || !field.dataset.past) tint(field);
+  else if (added || !later.has(field)) {
+    clearTimeout(later.get(field));
+    const draws = () => {
+      later.delete(field);
+      tint(field);
+    };
+    later.set(field, setTimeout(draws, 100));
+  }
   return taller;
 }
 

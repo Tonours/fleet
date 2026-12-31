@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 const LIMIT: i64 = 100;
-const PANE_READ_MS: u64 = 500;
+pub(super) const PANE_READ_MS: u64 = 500;
 const DECIDED_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long an ended one-shot stays a row.
 const ONE_SHOT_MS: i64 = 30 * 60 * 1000;

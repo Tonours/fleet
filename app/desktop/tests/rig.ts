@@ -18,8 +18,15 @@ export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 /** The button at the end of the bar: the source, and in its name how fresh it is. */
 export const source = (page: Page) => page.getByRole('button', { name: /^Source Fleet : / });
 
+/** Under a finger the tools stand in the head of the day: this goes there. */
+async function toTools(page: Page) {
+  const thumb = await page.evaluate(() => matchMedia('(width <= 32.5rem), (pointer: coarse)').matches);
+  if (thumb && (await places(page).count()) && !(await today(page).getAttribute('aria-current'))) await today(page).click();
+}
+
 /** The menu of the bar, open: every subject, the sources and the tools. */
 export async function menu(page: Page) {
+  await toTools(page);
   await source(page).click();
   const open = page.getByRole('menu');
   // It opens on the next frame.
@@ -105,10 +112,40 @@ export const recall = (page: Page) => page.locator('[data-part=recall]');
 /** What the text in the field is about, when the app proposed it. */
 export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
 
-/** One space, in the bar. The day says how many works wait there after its name. */
-export const tab = (page: Page, space: 'Aujourd’hui' | 'Fleet' | 'Mes PR' | 'Reviews') =>
-  page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: new RegExp(`^${space}`) });
-export const dot = (...space: Parameters<typeof tab>) => tab(...space).locator('[data-part=dot]');
+/** The places of the bar: the day, then the works in hand, then the view that shows. */
+export const places = (page: Page) => page.getByRole('navigation', { name: 'Travaux ouverts' });
+/** The one that shows. */
+export const here = (page: Page) => places(page).locator('[aria-current=page]');
+/** The day, first along the top. It says how many works wait there after its name. */
+export const today = (page: Page) => places(page).locator('[data-tab=day]');
+/** The views of before. One menu holds them. */
+export type View = 'Fleet' | 'Usine' | 'Mes PR' | 'Reviews';
+export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
+export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
+/** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
+export async function visit(page: Page, view: View | 'Aujourd’hui') {
+  if (view === 'Aujourd’hui') await today(page).click();
+  else {
+    await toTools(page);
+    await otherViews(page).click();
+    await viewOf(page, view).click();
+  }
+  await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
+}
+/** Reads the menu of the other views, then shuts it. */
+async function inViews(page: Page, read: () => Promise<void>) {
+  await toTools(page);
+  await otherViews(page).click();
+  await read();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+/** What it says of one of them after its name, and nothing without `words`. */
+export const viewSays = (page: Page, view: View, words = '') =>
+  inViews(page, () => expect(viewOf(page, view)).toHaveAccessibleName(`${view} ${words}`.trim()));
+/** The ones that it offers, in its order. */
+export const offered = (page: Page, views: View[]) =>
+  inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers.
@@ -425,14 +462,14 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
-  // Before the first frame, as a press of the pointer: the day never shows, and no key gave the focus.
+  // Before the first frame, then a press of the pointer: the day never shows, and no key gave the focus.
   if (!today)
     await page.addInitScript(() =>
       new MutationObserver((_, bar) => {
-        const fleet = [...document.querySelectorAll('header nav button')].find((button) => button.querySelector('span')?.textContent === 'Fleet');
-        if (!fleet) return;
+        if (!document.querySelector('header nav')) return;
         bar.disconnect();
-        fleet.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
       }).observe(document, { childList: true, subtree: true }),
     );
   await page.goto('https://fleet.test');
@@ -984,7 +1021,7 @@ function marks(page: Page, asked: boolean) {
         // As the keyboard does it: the browser brings the control into view, with the room that its margins ask for.
         el.focus();
         const read = () => {
-          if (asked || !el.matches('main, [role=tabpanel], ul, [data-part=subject]')) return fault(el);
+          if (asked || !el.matches('main, .order-one, [role=tabpanel], ul, [data-part=subject]')) return fault(el);
           const seen = look(el).some(
             ({ colors, shadow }, i) =>
               colors.some((color, side) => differs(color, rest[i].colors[side] ?? [])) ||
@@ -1007,13 +1044,13 @@ function marks(page: Page, asked: boolean) {
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. The day has a size for its facts, one for what stands open, and one for its title
- * on a phone. A large screen has them all one eighth larger.
+ * a hairline has one of 2 px at most. The day has a size for its facts, which is the one of the words of a place in the
+ * bar, one for what stands open, and one for its title on a phone. A large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : [])].map((size) => size * root + 'px');
+    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.matches('[data-part=tab-word]') ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1190,6 +1227,7 @@ export function inSight(page: Page) {
     const all = (what: string, within: ParentNode = document) => [...within.querySelectorAll(what)].filter(seen).map(name);
     const controls = 'button, a[href], summary, textarea, input';
     const foot = document.querySelector('[data-part=composer]')!.getBoundingClientRect();
+    const bar = document.querySelector('header')!.getBoundingClientRect();
     const columns = [...document.querySelectorAll('[data-part=split] > :not([data-part=edge])')];
     return {
       columns: columns.map((column) => words(column).join(' ')),
@@ -1198,8 +1236,9 @@ export function inSight(page: Page) {
       /** Those of each column. The others are in the bar. */
       inside: columns.map((column) => all(controls, column)),
       fields: all('textarea, input:not([type=radio], [type=checkbox], [type=file])'),
-      bar: document.querySelector('header')!.getBoundingClientRect().height / root,
-      under: Math.round(innerHeight - foot.bottom),
+      bar: bar.height / root,
+      /** Under a finger the bar stands at the foot of the window: what is written stands on it. */
+      under: Math.round((bar.top > foot.top ? bar.top : innerHeight) - foot.bottom),
     };
   });
 }

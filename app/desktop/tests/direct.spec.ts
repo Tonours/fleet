@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { beside, day, morning, name, now, put } from './beside';
-import { caretAt, climb, drag, faint, filled, lift, poll, raw, roll, shapes, tinted, unmarked } from './rig';
+import { caretAt, climb, drag, faint, filled, lift, poll, raw, roll, shapes, tinted, unmarked, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -272,7 +272,7 @@ test('A message that cannot leave stays in the field, under the reason, until it
   await page.keyboard.type(' Merci.');
   await says(page, calm);
   await field(page).fill('é'.repeat(4097));
-  await expect(beside(page).getByText('1 caractère de trop.')).toBeVisible();
+  await expect(beside(page).getByText('1 caractère de trop, 8 Ko au plus')).toBeVisible();
   await page.keyboard.press('Enter');
   await expect(states(page)).toHaveCount(0);
   await field(page).fill('é'.repeat(4096));
@@ -337,7 +337,7 @@ for (const did of ['wrote', 'sent'])
     await page.evaluate((changes) => {
       for (const [key, value] of Object.entries(localStorage)) if (changes[value]) localStorage.setItem(key, changes[value]);
     }, changes);
-    for (const space of [/^Mes PR/, /^Fleet/]) await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: space }).click();
+    for (const space of ['Mes PR', 'Fleet'] as const) await visit(page, space);
     await expect(states(page)).toHaveText(['À vérifier']);
     await way(page, 'Vérifier le reçu');
     await way(page, 'Réessayer le même envoi');

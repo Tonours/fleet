@@ -297,6 +297,7 @@ fn judge(
 fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, now: i64) -> String {
     let pr = thread.pr.as_ref();
     let number = pr.map(|pr| pr.number);
+    let activity = pane.map_or(thread.pane.as_deref(), |pane| Some(pane.state.as_str()));
     if thread.state == "resolved" {
         if let Some(kept) = &thread.kept {
             return saved(kept);
@@ -334,7 +335,7 @@ fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, no
             _ => numbered(number, "Status unavailable"),
         },
         None => match thread.state.as_str() {
-            _ if thread.blocked.is_some() || pane.is_some_and(|pane| pane.state == "blocked") => {
+            _ if thread.blocked.is_some() || activity == Some("blocked") => {
                 "Pane blocked".to_string()
             }
             "starting" => "Starting".to_string(),
@@ -342,7 +343,7 @@ fn thread_fact(thread: &BoardThread, pane: Option<&BoardPane>, clock: &Clock, no
                 Some(until) => limited(until, clock, now),
                 None => "Sleeping".to_string(),
             },
-            _ => match pane.map(|pane| pane.state.as_str()) {
+            _ => match activity {
                 None if thread.open == Some(true) => "Working".to_string(),
                 None | Some("gone" | "unreadable") => "No agent running".to_string(),
                 Some("idle" | "done") => match &thread.limited_until {

@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order } from './factory';
-import { find, open, request } from './rig';
+import { find, open, request, visit } from './rig';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -23,7 +23,7 @@ async function factory(page: Page, orders: FullOrder[] = [stopped()], study?: St
     now,
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, orders, study }),
   });
-  await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  await visit(page, 'Usine');
   return rig;
 }
 /** From here on, a test moves the clock of the window by hand. */
@@ -323,14 +323,17 @@ test('An act that is done takes no second press before the list is read again', 
   chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, movedAt: now + 1000 }));
   await page.clock.runFor(21_000);
   await expect(view(page).locator('[data-order]')).not.toContainText('20 min');
-  const reads = holdRequest('orders');
-  held.pass();
-  await expect.poll(reads.waiting).toBe(true);
-  reads.release('timeout');
+  const done = chat.factory.act({ act: 'retry', id: 'export' });
+  /** The list, the order and what else is read again once it is done: none of them comes. */
+  chat.factory.failure = 'timeout';
+  const read = chat.factory.calls.length;
+  held.release(done);
+  await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
   await page.clock.runFor(5000);
   await button(page, 'Relance…').press('Enter');
   await expect(button(page, 'Abandonner…')).toBeDisabled();
   await expect(line(page)).toBeHidden();
+  chat.factory.failure = undefined;
   await page.clock.runFor(16_000);
   await expect(button(page, 'Abandonner…')).toBeEnabled();
   await expect(button(page, 'Relance…')).toHaveCount(0);
@@ -451,6 +454,37 @@ test('A question that is open has not moved, and takes its press', { tag: '@flow
   await ask.getByRole('button', { name: 'Abandonner' }).click();
   await expect.poll(() => chat.factory.acted).toEqual([{ act: 'abandon', id: 'export', reason: 'Plus utile' }]);
 });
+
+/** The browser has an image to show first: from here on, nothing that the window leaves to a task of its own is drawn. */
+const behind = (page: Page) => page.evaluate(() => void (MessagePort.prototype.postMessage = () => {}));
+for (const [how, says, lost] of [
+  ['is refused', 'Cet ordre est déjà terminé.', false],
+  ['did not leave', 'Pas parti : hors connexion. Ta raison est gardée.', true],
+] as const)
+  test(`An act that ${how} frees its button in the update that says so: the next press counts`, { tag: '@flow' }, async ({ page }) => {
+    const { chat, holdRequest } = await factory(page);
+    const again = button(page, 'Suspendre…');
+    const ask = page.getByRole('alertdialog');
+    await again.click();
+    await ask.getByLabel('Pourquoi').fill('Après la livraison.');
+    await stop(page);
+    const held = holdRequest('order');
+    await ask.getByRole('button', { name: 'Suspendre' }).click();
+    await expect.poll(held.waiting).toBe(true);
+    if (lost) {
+      chat.factory.failure = 'offline';
+      await lose(page, held, () => chat.factory.calls.length);
+      await expect(line(page)).toHaveText(`Hors connexion. ${unsure}`);
+      chat.factory.failure = undefined;
+    }
+    await behind(page);
+    if (lost) await button(page, check).press('Enter');
+    else held.release({ version: 1, order: null, refused: 'order suspend refused: order export is closed' });
+    await expect(line(page)).toHaveText(says);
+    await again.press('Enter');
+    await expect(ask).toHaveAttribute('data-open');
+    await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
+  });
 
 test('A check ends with what it was about', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await factory(page);

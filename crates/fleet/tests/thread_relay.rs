@@ -1744,6 +1744,27 @@ fn hands_over_on_approve_when_the_project_goes_auto() {
 }
 
 #[test]
+fn a_thread_placed_here_follows_the_go_it_came_with_whatever_the_project_says() {
+    run(async {
+        for (project, came, phase) in [
+            (None, "auto", RelayPhase::Implementing),
+            (Some(RelayGo::Auto), "owner", RelayPhase::Asking),
+        ] {
+            let t = project.map_or_else(setup, setup_relay);
+            let id = t.relay_thread().await;
+            rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir))
+                .unwrap()
+                .execute("UPDATE relays SET go = ?1", [came])
+                .unwrap();
+            t.write_plan(&id, "READY", "Login works.");
+            t.sweep().await;
+            t.sweep().await;
+            assert_eq!(t.relay(&id).phase, phase, "{came}");
+        }
+    });
+}
+
+#[test]
 fn auto_passes_a_plan_contested_twice_with_the_findings_in_the_step() {
     run(async {
         let t = setup_relay(RelayGo::Auto);

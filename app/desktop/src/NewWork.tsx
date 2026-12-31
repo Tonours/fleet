@@ -7,13 +7,13 @@ import { Field, Textarea } from '#components/ui/textarea';
 import type { Scope } from './desktop';
 import { cachePrefix, composing, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { expectationNames, type OrderRow } from './factory';
+import { expectationNames, titleOf, type OrderRow } from './factory';
 import { Caution, Named, useAct, useLine } from './FactoryLine';
 import { opens, slugOf, type Act } from './line';
 import { actOf, onToField } from './phone';
 import { alikeOf, projectsIn } from './sentence';
 import { WaitingLine } from './waiting-line';
-import { excess, inOne } from './writing';
+import { inOne, limited } from './writing';
 
 /** `chosen` is the project that the owner took in the list. The one that the sentence names is read there each time. */
 type Typed = { task: string; expected?: string; mustNotChange?: string; slug?: string; chosen?: string };
@@ -106,14 +106,14 @@ interface Known {
  * The launch of a work. It is held over its page, which can be left: who comes back finds it on its way, then what came
  * of it.
  */
-export function useLaunch(scope: Scope, started: (order: string) => void) {
+export function useLaunch(scope: Scope, started: (order: string, name: string) => void) {
   const written = writtenAt(scope);
   const typed = useRef<Typed>(null);
   const [sent, setSent] = useState<{ project?: string } & Known>({ projects: [], orders: [] });
   const { send, ...answer } = useAct(scope, (order) => {
     const writtenSince = written.get() !== typed.current;
     if (!writtenSince) written.set(null);
-    started(order);
+    started(order, titleOf(typed.current!.task) || nameOf(typed.current!.slug));
   });
   return {
     ...answer,
@@ -180,15 +180,15 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
   const said = (text = '') => (expects ? inOne(text) : '');
   const expected = said(form.expected);
   const mustNotChange = said(form.mustNotChange);
-  const extra = {
-    task: excess(form.task.trim(), { bytes: 64 * 1024 }),
-    expected: excess(expected, { characters: 300 }),
-    mustNotChange: excess(mustNotChange, { characters: 300 }),
+  const limits = {
+    task: limited(form.task.trim(), { bytes: 64 * 1024 }),
+    expected: limited(expected, { characters: 300 }),
+    mustNotChange: limited(mustNotChange, { characters: 300 }),
   };
   const refusedElsewhere = refused && project !== sent.project;
   const alike = alikeOf(form.task, { project, slug }, orders);
   const twin = alike?.same ? alike.order : undefined;
-  const off = !twin && (offline || empty || (!!project && !slug) || Object.values(extra).some(Boolean));
+  const off = !twin && (offline || empty || (!!project && !slug) || Object.values(limits).some(({ past }) => past));
 
   function go() {
     if (off) return;
@@ -233,7 +233,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
           rows={2}
           required
           readOnly={busy}
-          excess={extra.task}
+          limit={limits.task}
           value={form.task}
           placeholder={several ? 'Que faut-il faire, et dans quel projet ?' : 'Que faut-il faire ?'}
           aria-describedby={project && id}
@@ -249,7 +249,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
               <span>
                 {expectationNames[kind]} <span className={`ml-1 ${quiet}`}>facultatif</span>
               </span>
-              <Textarea className="[--rows:8]" rows={1} readOnly={busy} excess={extra[kind]} value={form[kind] ?? ''} placeholder={hint} onChange={(e) => change({ [kind]: e.currentTarget.value })} />
+              <Textarea className="[--rows:8]" rows={1} readOnly={busy} limit={limits[kind]} value={form[kind] ?? ''} placeholder={hint} onChange={(e) => change({ [kind]: e.currentTarget.value })} />
             </label>
           ))}
           <p className="col-span-full -mt-1 mb-0">La relecture dira si ces deux phrases tiennent. Elles sont fixées au lancement.</p>

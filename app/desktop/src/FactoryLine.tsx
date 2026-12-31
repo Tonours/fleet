@@ -33,7 +33,7 @@ import {
   type Workflow,
 } from './line';
 import { until, WaitingLine, whyNot } from './waiting-line';
-import { excess, inOne } from './writing';
+import { inOne, limited } from './writing';
 
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
 const label = 'grid gap-1 text-sm/5';
@@ -62,7 +62,7 @@ export const Caution = ({ tone, children }: { tone: 'warning' | 'destructive'; c
 
 /** What goes on after an act, and whether one can leave. */
 const goesOn: Partial<Record<Act['act'], string>> = {
-  start: 'Fleet écrit ton travail. Tu peux aller ailleurs, il apparaîtra tout seul dans Usine.',
+  start: 'Fleet écrit ton travail. Tu peux aller ailleurs, il apparaîtra tout seul dans son onglet.',
   retry: 'Fleet relance cet ordre. Tu peux aller ailleurs.',
   resume: 'Fleet reprend cet ordre. Tu peux aller ailleurs.',
   study: 'Fleet lance l’analyse. Tu peux aller ailleurs.',
@@ -154,7 +154,7 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
 function Ends({ name, during, sent, at, variant, off, confirm, children }: { name: string; during: string; sent: Sent; at: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const draft = draftAt<string>(at);
   const reason = draft.use() ?? '';
-  const extra = excess(reason.trim(), { bytes: 1000 });
+  const limit = limited(reason.trim(), { bytes: 1000 });
   return (
     <AlertDialog
       trigger={
@@ -165,14 +165,14 @@ function Ends({ name, during, sent, at, variant, off, confirm, children }: { nam
       title={`${name} cet ordre ?`}
       action={name}
       variant={variant}
-      disabled={!reason.trim() || !!extra || off}
+      disabled={!reason.trim() || !!limit.past || off}
       during={during}
       confirm={() => confirm(reason.trim()).then((done) => done && draft.get() === reason && draft.set(null))}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
       <label className={`${label} mt-3`}>
         Pourquoi
-        <Textarea className="[--rows:6]" rows={2} excess={extra} value={reason} onChange={(e) => draft.set(e.currentTarget.value)} />
+        <Textarea className="[--rows:6]" rows={2} limit={limit} value={reason} onChange={(e) => draft.set(e.currentTarget.value)} />
       </label>
       {draft.refused() && <Unkept className="mt-3" />}
     </AlertDialog>
@@ -402,7 +402,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
                     aria-label={`Ce que demande l’étape ${i + 1}`}
                     placeholder="ajoute une ligne à CHANGELOG.md"
                     value={one.ask}
-                    excess={excess(inOne(one.ask), { characters: 300 })}
+                    limit={limited(inOne(one.ask), { characters: 300 })}
                     onChange={(e) => set({ ask: e.currentTarget.value })}
                   />
                 </div>

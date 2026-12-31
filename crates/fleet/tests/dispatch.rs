@@ -14,10 +14,13 @@ mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
+use common::gh::{FakeGh, fake_gh};
 use common::support::run;
 #[cfg(target_os = "linux")]
 use common::temp_dir;
-use fleet::config::schema::{Balancer, Machine as Declared, ProjectSpec};
+use fleet::config::schema::{
+    Balancer, HarnessKind, HarnessProfile, Machine as Declared, ProjectRelay, ProjectSpec, RelayGo,
+};
 use fleet::daemon::asks::thread_of_ref;
 use fleet::daemon::dispatch::{Dispatcher, DispatcherDeps, Pace};
 use fleet::daemon::machine::{CALL, Machine, READ, SETTLE, START, VIEW};
@@ -40,9 +43,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-#[cfg(target_os = "linux")]
-use support::git;
-use support::{Env, as_session, owner, params, project_with, setup};
+use support::{Env, as_session, git, owner, params, project_with, setup, setup_with};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::sleep;
@@ -88,6 +89,7 @@ const FIRST_FIELDS: [&str; 10] = [
 /// The machine `mini`, served on a socket.
 struct Mini {
     env: Env,
+    gh: FakeGh,
     link: Cell<Link>,
     here: Machine,
     /// The starts that wait on their way.
@@ -103,8 +105,36 @@ struct Mini {
     ssh: PathBuf,
 }
 
-fn mini(project: ProjectSpec) -> Rc<Mini> {
-    let env = setup(vec![project.clone()]);
+/// Threads that read GitHub from `gh`, and know the profiles of a relay or none.
+fn with_gh(project: &ProjectSpec, gh: &FakeGh, relays: bool) -> Env {
+    let binary = gh.binary.to_string_lossy().into_owned();
+    setup_with(vec![project.clone()], |deps| {
+        deps.gh = Some(binary);
+        if relays {
+            let profile = |(name, kind, model): (&str, _, &str)| {
+                let profile = HarnessProfile {
+                    kind,
+                    model: Some(model.into()),
+                    args: None,
+                    context_limit: None,
+                };
+                (name.to_string(), profile)
+            };
+            deps.profiles = [
+                ("planner", HarnessKind::Claude, "claude-fable-5-2"),
+                ("builder", HarnessKind::Claude, "claude-sonnet-5-5"),
+                ("judge", HarnessKind::Codex, "gpt-6.1-sol"),
+            ]
+            .map(profile)
+            .into();
+            deps.adversaries = vec!["judge".into()];
+        }
+    })
+}
+
+fn mini(project: ProjectSpec, relays: bool) -> Rc<Mini> {
+    let gh = fake_gh();
+    let env = with_gh(&project, &gh, relays);
     let dir = PathBuf::from(&env.dir);
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
@@ -119,6 +149,7 @@ fn mini(project: ProjectSpec) -> Rc<Mini> {
     let listener = UnixListener::bind(socket).unwrap();
     let mini = Rc::new(Mini {
         env,
+        gh,
         link: Cell::new(Link::Up),
         here,
         lost: RefCell::default(),
@@ -289,6 +320,11 @@ fn hub_with(
 
 struct World {
     hub: Env,
+    gh: FakeGh,
+    /// The clone of the repo on the hub.
+    clone: String,
+    /// The bare repository that the hub fetches from.
+    origin: String,
     project: ProjectSpec,
     mini: Rc<Mini>,
     /// The clone of the repo on `mini`.
@@ -297,12 +333,24 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let ((project, _), (there, _)) = (web(), web());
+        Self::with(None, false)
+    }
+
+    /// A hub whose project starts its threads on `relay`, unlike the one of
+    /// `mini`, which knows the profiles of that relay or not.
+    fn with(relay: Option<ProjectRelay>, known: bool) -> Self {
+        let ((mut project, ssh), (there, _)) = (web(), web());
+        let gh = fake_gh();
+        let relays = relay.is_some();
+        project.relay = relay;
         Self {
-            hub: setup(vec![project.clone()]),
+            hub: with_gh(&project, &gh, relays),
+            gh,
+            clone: project.repos[0].clone(),
+            origin: ssh.display().to_string().replace(".ssh", ""),
             project,
             checkout: there.repos[0].clone(),
-            mini: mini(there),
+            mini: mini(there, known),
         }
     }
 
@@ -415,6 +463,250 @@ fn starts_here_with_what_ends_the_thread_when_an_older_machine_does_not_take_it(
         assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
         let here = world.hub.thread(started["thread"].as_str().unwrap());
         assert_eq!(here.done_when.as_deref(), Some("the login works"));
+    });
+}
+
+const BRANCH: &str = "feat/eng-5-scope";
+
+fn on_branch(slug: &str) -> [(&'static str, Value); 2] {
+    [("slug", json!(slug)), ("branch", json!(BRANCH))]
+}
+
+// it: sends a start on a new branch, once, even when the reply is lost, and keeps that branch from every other start until the thread is over
+#[test]
+fn sends_a_start_on_a_new_branch_once_and_keeps_that_branch_from_any_other_start_meanwhile() {
+    run(async {
+        for link in [Link::Up, Link::LoseReply] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            world.mini.link.set(link);
+            let started = start(&balancer, &on_branch("one")).await.unwrap();
+            world.mini.link.set(Link::Up);
+            assert_eq!(started["branch"], BRANCH);
+            let id = started["thread"].as_str().unwrap();
+            let there = world.mini.env.thread(id);
+            assert_eq!(there.branch.as_deref(), Some(BRANCH));
+            assert_eq!(world.threads(), (0, 1));
+
+            let held = format!(
+                "thread start refused: branch {BRANCH} is held by thread p1/one on another machine: steer that thread or resolve it first"
+            );
+            assert_eq!(why(start(&balancer, &on_branch("two")).await), held);
+            let pr = json!({
+                "number": 7,
+                "url": "https://github.com/acme/web/pull/7",
+                "headRefName": BRANCH,
+                "state": "OPEN",
+                "isCrossRepository": false,
+            });
+            world.gh.set(&json!({ "prs": [pr] }));
+            git(&world.origin, &["branch", BRANCH, "main"]);
+            let pr = [("slug", json!("two")), ("pr", json!(7))];
+            assert_eq!(why(start(&balancer, &pr).await), held);
+            world.gh.set(&json!({ "prs": [] }));
+            assert_eq!(world.threads(), (0, 1));
+
+            let over = ThreadFields::default();
+            let storage = &world.mini.env.storage;
+            storage
+                .set_thread_state(id, ThreadState::Resolved, &over)
+                .unwrap();
+            balancer.settle().await.unwrap();
+            start(&balancer, &on_branch("two")).await.unwrap();
+            assert_eq!(world.threads(), (1, 0), "its work goes on here");
+        }
+    });
+}
+
+// it: goes on here from what a thread on another machine pushed on the branch
+#[test]
+fn goes_on_here_from_what_a_thread_on_another_machine_pushed_on_the_branch() {
+    run(async {
+        for pushed in [true, false] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            let first = start(&balancer, &on_branch("one")).await.unwrap();
+            let tip = if pushed {
+                let work = format!("{}.work", world.origin);
+                git("/", &["clone", "--quiet", &world.origin, &work]);
+                git(
+                    &work,
+                    &["commit", "--quiet", "--allow-empty", "-m", "there"],
+                );
+                git(
+                    &work,
+                    &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                );
+                git(&work, &["rev-parse", "HEAD"])
+            } else {
+                git(&world.clone, &["rev-parse", "origin/main"])
+            };
+            let over = ThreadFields::default();
+            let storage = &world.mini.env.storage;
+            storage
+                .set_thread_state(
+                    first["thread"].as_str().unwrap(),
+                    ThreadState::Resolved,
+                    &over,
+                )
+                .unwrap();
+            balancer.settle().await.unwrap();
+            let next = start(&balancer, &on_branch("two")).await.unwrap();
+            let here = world.hub.thread(next["thread"].as_str().unwrap());
+            assert_eq!(git(&here.dir, &["rev-parse", "HEAD"]), tip, "{pushed}");
+            assert_eq!(here.branch.as_deref(), Some(BRANCH));
+        }
+    });
+}
+
+// it: keeps here a start on a branch that is here, or that a thread here is about to take
+#[test]
+fn keeps_here_a_start_on_a_branch_that_is_here_or_that_a_thread_here_is_about_to_take() {
+    run(async {
+        let world = World::new();
+        git(&world.clone, &["branch", BRANCH, "main"]);
+        start(&world.balancer(full()), &on_branch("one"))
+            .await
+            .unwrap();
+        assert_eq!(world.threads(), (1, 0));
+        assert_eq!(*world.mini.asked.borrow(), [""; 0]);
+
+        let world = World::new();
+        let storage = &world.hub.storage;
+        storage
+            .record_thread(&NewThread {
+                id: "t0".to_string(),
+                project: "p2".to_string(),
+                slug: "other-clone".to_string(),
+                repo: Some("/another/clone".to_string()),
+                dir: "/d/t0".to_string(),
+                task: "do it".to_string(),
+                created_by: "owner".to_string(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        storage.set_thread_branch("t0", BRANCH).unwrap();
+        start(&world.balancer(full()), &on_branch("one"))
+            .await
+            .unwrap();
+        assert_eq!(
+            *world.mini.asked.borrow(),
+            [""; 0],
+            "on it in another clone"
+        );
+
+        let world = Rc::new(World::new());
+        let taking = Rc::downgrade(&world);
+        let took = Cell::new(false);
+        let take: Box<dyn Fn()> = Box::new(move || {
+            if took.replace(true) {
+                return;
+            }
+            let threads = Rc::clone(&taking.upgrade().unwrap().hub.threads);
+            tokio::task::spawn_local(async move {
+                let asked = params(&on_branch("first"));
+                threads.start(&owner(), Some(&asked)).await.unwrap();
+            });
+        });
+        world.mini.on_read.replace(Some(take));
+        let balancer = world.balancer(full());
+        let _ = start(&balancer, &on_branch("second")).await;
+        let holders = |env: &Env| {
+            let on_it = env.storage.threads_on_branch(BRANCH).unwrap();
+            on_it.len()
+        };
+        while holders(&world.hub) + holders(&world.mini.env) == 0 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(holders(&world.hub) + holders(&world.mini.env), 1);
+        world.mini.on_read.replace(None);
+    });
+}
+
+// it: starts here, on its branch, what another machine cannot start on it
+#[test]
+fn starts_here_on_its_branch_what_another_machine_cannot_start_on_it() {
+    run(async {
+        for case in ["known", "blind", "older", "lost"] {
+            let world = World::new();
+            match case {
+                "known" => {
+                    git(&world.checkout, &["branch", BRANCH, "main"]);
+                }
+                "blind" => {
+                    let failure = json!({ "prs": [], "exit": 4, "stderr": "not logged in" });
+                    world.mini.gh.set(&failure);
+                }
+                "older" => world.mini.link.set(Link::Old),
+                _ => world.mini.link.set(Link::LoseStart),
+            }
+            let started = start(&world.balancer(full()), &on_branch("one"))
+                .await
+                .unwrap();
+            assert!(world.mini.asked.borrow().contains(&START.to_string()));
+            assert_eq!((world.threads(), world.open()), ((1, 0), vec![]), "{case}");
+            assert_eq!(started["branch"], BRANCH, "{case}");
+            assert_eq!(world.failed(), [""; 0], "{case}");
+        }
+    });
+}
+
+fn relay(go: RelayGo) -> Option<ProjectRelay> {
+    Some(ProjectRelay {
+        plan_profile: "planner".into(),
+        implement_profile: "builder".into(),
+        go,
+    })
+}
+
+// it: sends the relay of the project with the start, once, even when the reply is lost
+#[test]
+fn sends_the_relay_of_the_project_with_the_start_once_even_when_the_reply_is_lost() {
+    run(async {
+        for (link, go) in [(Link::Up, RelayGo::Auto), (Link::LoseReply, RelayGo::Owner)] {
+            let world = World::with(relay(go), true);
+            world.mini.link.set(link);
+            let started = start(&world.balancer(full()), &[]).await.unwrap();
+            assert_eq!(world.threads(), (0, 1));
+            assert_eq!(started["profile"], "planner");
+            let there = &world.mini.env.storage;
+            let relay = there.relay(started["thread"].as_str().unwrap()).unwrap();
+            let relay = relay.expect("a relay there");
+            assert_eq!(relay.plan_profile, "planner");
+            assert_eq!(relay.implement_profile, "builder");
+            assert_eq!(relay.go, Some(go), "its project there has no relay");
+        }
+    });
+}
+
+// it: starts here, on the relay of the project, what another machine cannot relay
+#[test]
+fn starts_here_on_the_relay_of_the_project_what_another_machine_cannot_relay() {
+    run(async {
+        for case in ["unknown", "older", "untrusted", "lost"] {
+            let world = World::with(relay(RelayGo::Auto), case != "unknown");
+            match case {
+                "older" => world.mini.link.set(Link::Old),
+                "lost" => world.mini.link.set(Link::LoseStart),
+                "untrusted" => {
+                    let known = format!("{}/.claude.json", world.mini.env.dir);
+                    fs::write(known, r#"{"projects":{}}"#).unwrap();
+                }
+                _ => {}
+            }
+            let started = start(&world.balancer(full()), &[]).await.unwrap();
+            assert!(world.mini.asked.borrow().contains(&START.to_string()));
+            assert_eq!((world.threads(), world.open()), ((1, 0), vec![]), "{case}");
+            let id = started["thread"].as_str().unwrap();
+            let relay = world.hub.storage.relay(id).unwrap().expect(case);
+            assert_eq!(relay.go, None, "{case}: the project here says it");
+        }
     });
 }
 
@@ -728,7 +1020,7 @@ fn starts_here_what_was_lost_on_its_way_only_once_the_machine_refuses_it_for_goo
             "{taken}"
         );
 
-        let stranger = self::mini(web().0);
+        let stranger = self::mini(web().0, false);
         rusqlite::Connection::open(format!("{}/fleet.sqlite", stranger.env.dir))
             .unwrap()
             .execute("UPDATE journal_meta SET epoch = 'other'", [])
@@ -931,6 +1223,8 @@ fn sends_an_answer_to_the_one_machine_whose_thread_asked_and_nowhere_when_two_di
             machine: "other".into(),
             ssh: "other".into(),
             fleet: there.journal_epoch().unwrap(),
+            repo: "acme/web".into(),
+            branch: None,
         };
         hub.record_dispatch(&twin).unwrap();
         hub.dispatch_started("d2", id, ThreadState::Working, None)
@@ -1225,6 +1519,8 @@ fn lists_the_proposals_that_wait_elsewhere_once_their_thread_is_over_too() {
             machine: "mini-by-vpn".into(),
             ssh: "mini-by-vpn".into(),
             fleet: there.journal_epoch().unwrap(),
+            repo: "acme/web".into(),
+            branch: None,
         };
         let hub = &world.hub.storage;
         hub.record_dispatch(&twin).unwrap();

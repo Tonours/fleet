@@ -44,6 +44,7 @@ Who may call it: you, the interlocutor's exchange or its one-shot that answers y
 - Before it creates the worktree, the daemon checks with `gh` that no PR, open or closed, already uses that branch, since it would resolve the new thread. The thread is already recorded then, so a hit fails it: `branch <name> already has PR #<n>`.
 - A local branch of that name is resumed: the worktree checks it out (`thread <id>: resuming the existing branch <name>`) instead of creating it from the base. A resolved thread's worktree on it is removed first, as for `--pr` (when the start runs, not when it is queued).
 - Checked out anywhere else, the start is refused and nothing is recorded: `branch <name> is checked out by thread <project>/<slug> (<id>) at <path>: resolve that thread first`, `… at <path> (the repo's own checkout): switch it to another branch first` or `… at <path> (not a fleet thread): finish or remove that worktree first`, each ending `, or start with another --branch`.
+- Held by a thread on [another machine](configuration.md#several-machines), the start is refused too, with `--pr` as well: `thread start refused: branch <name> is held by thread <project>/<slug> on another machine: steer that thread or resolve it first`. Once that thread is over, the next start on the branch takes what it pushed on origin, when the branch is not here.
 
 #### On an open PR
 
@@ -319,6 +320,8 @@ With `go: auto`, the relay hands over without asking you, with the same print an
 Findings past 8 KiB, or past the room the wake leaves under its 256 KiB limit, are cut to the start that fits, followed by the path of `<dir>.relay-findings.md`. That file sits beside the handoff note and holds them whole, also past the 32 KiB fleet stores, under a first line naming the adversary run. A reply an older daemon cut at 32 KiB is labeled as such. When even that path does not fit, the handover is refused and the relay waits: `the wake leaves <n> bytes for the adversary findings, too few for the path of their file`.
 
 The key is read when the verdict is applied, so it also covers a relay started by hand in that project.
+
+On [another machine](configuration.md#several-machines), the thread keeps the `go` it left with. The whole relay runs there, the adversary included, and its questions show among yours.
 
 ## PRs
 

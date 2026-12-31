@@ -8,7 +8,9 @@ import {
   filled,
   focusMark,
   headline,
+  here,
   journal,
+  offered,
   open,
   openCheck,
   request,
@@ -16,8 +18,9 @@ import {
   seeChecks,
   seedMessages,
   stopped,
-  tab,
   tinted,
+  today,
+  visit,
 } from './rig';
 import { personal } from './personal';
 import {
@@ -28,7 +31,6 @@ import {
   unverifiedMessageCapability,
 } from './scenario';
 
-const nav = (page: Page) => page.getByRole('navigation', { name: 'Espaces' });
 const askCard = (page: Page) => page.locator('[data-part=ask-decision]');
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 /** Reads `gap` px above the end. With columns the question stays in view over what is read. */
@@ -63,7 +65,8 @@ for (const [dialogue, decisions, messageAvailable] of [
         decisions,
         { eligible: messageAvailable },
       );
-      await expect(nav(page).getByRole('button')).toHaveText([/^Aujourd’hui/, /^Fleet/, /^Mes PR/, /^Reviews/]);
+      await expect(today(page)).toBeVisible();
+      await offered(page, ['Fleet', 'Mes PR', 'Reviews']);
       if (dialogue) {
         await expect(composer(page)).toBeVisible();
         // Only what is wrong is said. A field with nothing above it sends.
@@ -157,13 +160,13 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   // Typing digits `1`, `2`, `p` inside Chief composer MUST NOT trigger option hotkeys or tab navigation.
   await composer(page).fill('12p');
   await expect(composer(page)).toHaveValue('12p');
-  await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(askCard(page).getByRole('radio', { checked: true })).toHaveCount(0);
   expect(await filled(page)).toEqual(['Envoyer']);
 
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('2');
-  await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(askCard(page).getByRole('radio').nth(1)).toBeChecked();
   expect(await filled(page)).toEqual(['Envoyer la réponse']);
 
@@ -172,7 +175,7 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   await expect(detail).toBeFocused();
   await detail.pressSequentially('12p custom');
   await expect(detail).toHaveValue('12p custom');
-  await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName('Fleet');
 
   await askCard(page).getByRole('radio').first().focus();
   await page.keyboard.press('ArrowDown');
@@ -220,7 +223,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
   // From Mes PR → En parler à Fleet.
   await page.keyboard.press('p');
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
-  await expect(nav(page).locator('[aria-current=page]')).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(about(page)).toHaveText('À propos de la PR #42 · atelier/portail');
 
   await about(page).getByRole('button', { name: 'Retirer, et reprendre ton brouillon' }).click();
@@ -251,7 +254,7 @@ for (const kept of [true, false])
     await composer(page).pressSequentially('Puis préviens-moi.');
     await expect.poll(() => !!answer).toBe(true);
 
-    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await visit(page, 'Mes PR');
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(composer(page)).toHaveValue('Puis préviens-moi.');
     answer!();
@@ -920,12 +923,12 @@ test(
     await composer(page).fill('Ne pas basculer silencieusement vers Codex');
 
     // Implicit default changes underneath the draft even across tab switch (same ID "@default", different provider/model/fingerprint).
-    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await visit(page, 'Mes PR');
     current = secondDefault;
     rig.chat.state.messageCapability = secondDefault.messageCapability!;
     rig.chat.state.profiles = [secondDefault];
     await rig.refresh();
-    await nav(page).getByRole('button', { name: /^Fleet/ }).click();
+    await visit(page, 'Fleet');
 
     await expect(stopped(page)).toContainText(/profil par défaut a changé/i);
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
@@ -1054,7 +1057,7 @@ test(
     };
     await page.reload();
 
-    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await visit(page, 'Mes PR');
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 
@@ -1312,7 +1315,7 @@ test(
     await page.reload();
 
     // Attach a PR reference from Mes PR.
-    await nav(page).getByRole('button', { name: /^Mes PR/ }).click();
+    await visit(page, 'Mes PR');
     await page.getByRole('button', { name: 'En parler à Fleet' }).click();
     await expect(about(page)).toContainText('À propos de la PR #42');
 
@@ -1455,14 +1458,14 @@ test(
     );
 
     /** With the five others of the board, an agent and four pull requests. */
-    const waiting = () => expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 9 pour toi');
+    const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui 9 pour toi');
 
     await waiting();
     await expect(headline(page)).toHaveText(/Quatre vérifications t’attendent\.$/);
     await expect(request(page)).toHaveCount(0);
     await expect(seeChecks(page)).toHaveText('Voir lesquelles');
     await openCheck(page, 'api');
-    expect(await attention(page)).toEqual(['pastille', 'pastille']);
+    expect(await attention(page)).toEqual(['pastille']);
     expect(await tinted(page)).toEqual([]);
 
     const check = request(page);
@@ -1483,18 +1486,18 @@ test(
     await expect(headline(page)).toBeFocused();
     await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'api', 'web', 'billing']);
 
-    // From Mes PR and Reviews, the day still counts them.
+    // From Mes PR and Reviews, the day still counts them, in ink.
     for (const key of ['p', '3'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(key);
       await waiting();
-      expect(await attention(page)).toEqual(['pastille']);
+      expect(await attention(page)).toEqual([]);
     }
 
     // Returning to Fleet dispatches zero model turns.
     await page.getByRole('main').focus();
     await page.keyboard.press('1');
-    await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
+    await expect(here(page)).toHaveText(/^Fleet/);
     expect(rig.chat.state.dispatches).toBe(0);
   },
 );
@@ -1564,8 +1567,8 @@ for (const [name, setup, heading, words, waiting] of [
 
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleDescription(heading ? '' : words);
+    await expect(today(page)).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
+    await expect(today(page)).toHaveAccessibleDescription(heading ? 'Touche 0' : `Touche 0 ${words}`);
   });
 }
 
@@ -1599,7 +1602,7 @@ test(
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
     /** An agent and four pull requests. */
-    const waiting = () => expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 5 pour toi');
+    const waiting = () => expect(today(page)).toHaveAccessibleName('Aujourd’hui 5 pour toi');
     await waiting();
 
     for (const doubt of ['stale', 'partial-pr', 'watches'] as const) {
@@ -1657,7 +1660,7 @@ test(
     // The day counts both decisions and verifications.
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 12 pour toi');
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui 12 pour toi');
   },
 );
 
@@ -1766,7 +1769,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(beforeScroll).toBeGreaterThan(50);
 
       await page.keyboard.press('p');
-      await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 19 pour toi');
+      await expect(today(page)).toHaveAccessibleName('Aujourd’hui 19 pour toi');
       await page.keyboard.press('1');
       await expect(rest).toBeVisible();
       const afterScroll = await rows.evaluate((el) => el.scrollTop);
@@ -1776,7 +1779,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');
-      await tab(page, 'Fleet').click();
+      await visit(page, 'Fleet');
       await openCheck(page);
       await expect(check).toContainText('Le détail est dans fleet control, sur macbook-work.');
     },

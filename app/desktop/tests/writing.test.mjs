@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, excess, housed, inField, inOne, joins, letter, over, propose, putAway, received, remaining, restored,
-  sending, surplus, toSend, typed, uncovered,
+  answers, delivered, housed, inField, inOne, joins, letter, limited, over, propose, putAway, received, remaining, restored,
+  sending, startOf, surplus, toSend, typed, uncovered,
 } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
@@ -320,29 +320,63 @@ test('a take-back updates a touched question draft metadata while preserving the
 });
 
 test('a text that is too long says by how many characters, as the daemon counts them', () => {
+  const excess = (...text) => Array.from(limited(...text).past).length;
   assert.equal(excess('😀'.repeat(300), { characters: 300 }), 0);
   assert.equal(excess('😀'.repeat(302), { characters: 300 }), 2);
   assert.equal(excess('é'.repeat(500), { bytes: 1000 }), 0);
   assert.equal(excess('a' + 'é'.repeat(500), { bytes: 1000 }), 1, 'one that fits by half does not fit');
+  assert.equal(excess('a'.repeat(900), { bytes: 1000 }, 102), 2, 'with what goes beside it');
+  assert.deepEqual([limited('😀a😀b', { characters: 2 }).past, limited('éaéb', { bytes: 4 }).past], ['😀b', 'éb'], 'its end, whole');
   const barely = 'question:q1 « ' + 'a'.repeat(185) + ' »';
   const split = 'question:q1 ' + 'a'.repeat(187) + '😀' + 'é'.repeat(50);
   assert.deepEqual([barely.length, split.slice(199, 201)], [201, '😀'], 'one subject past the cut, one cut in a character');
   const full = 'a'.repeat(7978);
-  assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full)], [null, 1], 'that one keeps 200 characters too');
-  assert.equal(surplus({ canonical: `question:${'a'.repeat(9000)} Trop` }, 'un mot'), 6, 'its subject leaves no room');
+  assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full).past], [null, 'a'], 'that one keeps 200 characters too');
+  const endless = { canonical: `question:${'a'.repeat(9000)} Trop` };
+  assert.deepEqual([surplus(endless, 'un mot').past, surplus(endless, '').says], ['un mot', 'Encore 0 caractère'], 'its subject leaves no room');
   for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split])
     for (const files of ['', '[Pièce jointe : notes.txt]\n[Pièce jointe : été.png]']) {
       const about = canonical && { canonical };
       const words = 'a'.repeat(9000);
-      const left = words.length - surplus(about, words, files);
+      const left = words.length - surplus(about, words, files).past.length;
       assert.notEqual(letter(about, words.slice(0, left), files), null);
       assert.equal(letter(about, words.slice(0, left + 1), files), null);
-      assert.equal(surplus(about, words.slice(0, left), files), 0);
+      assert.deepEqual(surplus(about, words.slice(0, left), files), { past: '', says: 'Encore 0 caractère' });
     }
+});
+
+test('a text says what is left near its limit, then what is too long and how much is taken', () => {
+  const says = (length, most, taken) => limited('a'.repeat(length), most, taken).says?.replace(/\s/gu, ' ');
+  const cases = [
+    [225, { characters: 240 }, undefined],
+    [226, { characters: 240 }, 'Encore 14 caractères'],
+    [239, { characters: 240 }, 'Encore 1 caractère'],
+    [240, { characters: 240 }, 'Encore 0 caractère'],
+    [241, { characters: 240 }, '1 caractère de trop, 240 au plus'],
+    [5330, { characters: 4096 }, '1 234 caractères de trop, 4 096 au plus'],
+    [1212, { bytes: 1200 }, '12 caractères de trop, 1 200 octets au plus'],
+    [8404, { bytes: 8192 }, '212 caractères de trop, 8 Ko au plus'],
+    [65537, { bytes: 65536 }, '1 caractère de trop, 64 Ko au plus'],
+  ];
+  for (const [length, most, said] of cases) assert.equal(says(length, most), said, `${length}`);
+  assert.equal(says(7900, { bytes: 8192 }, 100), 'Encore 192 caractères', 'with what goes beside it');
 });
 
 test('what the daemon takes on one line keeps its words', () => {
   assert.equal(inOne(' La liste montre  l’export\n\n  et son total\tà droite \n'), 'La liste montre  l’export et son total à droite');
   assert.equal(inOne('Un retour dans une note\u2028reste\u00a0: une ligne'), 'Un retour dans une note reste\u00a0: une ligne');
   assert.equal(inOne('Un titre de diapositive\vsur deux lignes\x07'), 'Un titre de diapositive sur deux lignes', 'no control is left');
+});
+
+test('what is too long starts at its first letter, in a text that is counted without some of its blanks', () => {
+  const letters = (text) => text.replace(/[\s\p{Cc}]/gu, '');
+  for (const text of [' a\n\nb\tc  d \n\n e\n', 'aX\n\nY et X Y\n \nX\n\nY', 'un mot, un mot\n\n', 'a\u00a0\n b\u2028 c'])
+    for (const counted of [text, text.trim(), inOne(text)])
+      for (let most = 0; most < counted.length; most++) {
+        const past = counted.slice(most);
+        const rest = text.slice(startOf(text, past));
+        assert.equal(letters(rest), letters(past), JSON.stringify([text, past]));
+        if (letters(past[0])) assert.equal(rest[0], past[0], JSON.stringify([text, past]));
+      }
+  assert.equal(startOf('un mot', 'plus que tout ce mot'), 0, 'all of it is too long');
 });

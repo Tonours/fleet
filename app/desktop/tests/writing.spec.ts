@@ -3,7 +3,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, result, seedMessages } from './rig';
+import { caretAt, deaf, find, ink, lines, open, poll, result, seedMessages, today, visit } from './rig';
 
 /** Somewhere the owner writes. */
 interface Place {
@@ -22,7 +22,6 @@ interface Place {
 type Rig = Awaited<ReturnType<typeof open>>;
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const usine = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
 
 const factory = (page: Page) =>
@@ -38,7 +37,7 @@ const factory = (page: Page) =>
   });
 
 async function newOrder(page: Page) {
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await usine(page).getByRole('button', { name: 'Nouveau travail' }).click();
   return page.getByRole('form', { name: 'Nouveau travail' });
 }
@@ -50,7 +49,7 @@ async function rename(form: Locator) {
 }
 
 async function ends(page: Page, how: string) {
-  await space(page, /^Usine/).click();
+  await visit(page, 'Usine');
   await usine(page).getByRole('button', { name: how }).click();
   return page.getByRole('alertdialog');
 }
@@ -62,7 +61,7 @@ async function unfold(text: Locator, by: Locator) {
 }
 
 async function pull(page: Page) {
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   const result = page.getByRole('button', { name: 'Voir le résultat' });
   await unfold(result, page.getByText('Affiner les droits'));
   await result.click();
@@ -114,7 +113,7 @@ const places: Record<string, Place> = {
   },
   'an answer from the day': {
     async reach(page) {
-      await space(page, /^Aujourd’hui/).click();
+      await today(page).click();
       const card = page.locator('[data-part=day] [data-part=ask-decision]');
       await unfold(card.getByRole('textbox'), card.locator('[data-option-other]'));
       return card;
@@ -133,7 +132,7 @@ const places: Record<string, Place> = {
   'the line of a project': {
     start: factory,
     async reach(page) {
-      await space(page, /^Usine/).click();
+      await visit(page, 'Usine');
       await usine(page).getByRole('button', { name: /^Lignes/ }).click();
       const line = page.getByRole('article', { name: 'Ligne de web' });
       await unfold(line.getByLabel('Nom de l’étape 1'), line.getByRole('button', { name: 'Ajouter une étape' }));
@@ -163,7 +162,7 @@ const places: Record<string, Place> = {
         },
       }),
     async reach(page) {
-      await space(page, /^Fleet/).click();
+      await visit(page, 'Fleet');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
       await page.getByRole('button', { name: 'Refuser…' }).click();
@@ -216,6 +215,42 @@ const shown = (field: Locator) =>
     };
   });
 
+/** Whether what a field says of its limit shows whole: neither scrolled away nor under what stays at the foot. */
+const told = (place: Locator) =>
+  place.locator('small', { hasText: /^Encore|de trop/ }).evaluate((el) => {
+    const { left, top, height } = el.getBoundingClientRect();
+    return [1, height / 2, height - 1].every((y) => document.elementFromPoint(left + 4, top + y) === el);
+  });
+
+/** Where one presses the first letter that a text shows in red, then the last one, or nowhere. The letters are left out: smoothed, some have a red edge. */
+async function tinted(page: Page, field: Locator) {
+  const paper = await page.context().newPage();
+  const ends = await paper.evaluate(
+    async (image) => {
+      const picture = new Image();
+      picture.src = 'data:image/png;base64,' + image;
+      await picture.decode();
+      const { width, height } = picture;
+      const canvas = Object.assign(document.createElement('canvas'), { width, height }).getContext('2d')!;
+      canvas.drawImage(picture, 0, 0);
+      const { data } = canvas.getImageData(0, 0, width, height);
+      const red = Array.from({ length: width * height }, (_, i) => i).filter((i) => data[4 * i] - data[4 * i + 2] > 12);
+      return [red.at(0), red.at(-1)].flatMap((i) => (i === undefined ? [] : [[i % width, Math.floor(i / width)]]));
+    },
+    (await field.screenshot({ caret: 'hide', style: 'textarea { color: transparent !important }' })).toString('base64'),
+  );
+  await paper.close();
+  const { x, y } = (await field.boundingBox())!;
+  /** A little inside, both ways. */
+  return ends.map(([left, top], i) => [x + left + 1 - 2 * i, y + top + 4 - 8 * i] as const);
+}
+/** Where a press on the first letter in red puts the caret, or on the last one. */
+async function onRed(page: Page, field: Locator, last = false) {
+  const spot = (await tinted(page, field)).at(last ? 1 : 0);
+  if (spot) await page.mouse.click(...spot);
+  return spot && field.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
+}
+
 for (const [name, one] of Object.entries(places)) {
   const { act, texts, message, rows = [] } = one;
   test(`${name} grows with its text, keeps one that is too long, and leaves with Ctrl Enter`, { tag: '@flow' }, async ({ page }) => {
@@ -251,17 +286,29 @@ for (const [name, one] of Object.entries(places)) {
       expect(heights[1], text).toBeGreaterThan(heights[0]);
 
       if (most) {
-        await field.fill('a'.repeat(most + 12));
-        await expect(place, text).toContainText('12 caractères de trop.');
+        const long = 'Un mot ' + 'a'.repeat(most);
+        await field.fill(long.slice(0, most - 1));
+        await expect(field).toHaveAccessibleDescription(/Encore 1 caractère$/);
+        await expect(place.getByText('Bientôt trop long.')).toHaveCount(1);
+        await expect.poll(() => told(place), text).toBe(true);
+        await expect(field).not.toHaveAttribute('aria-invalid');
+        await expect(send).toBeEnabled();
+        await field.fill(long.slice(0, most) + 'a🙂'.repeat(6));
+        await expect(field).toHaveAccessibleDescription(/12 caractères de trop, .+ au plus$/);
+        await expect(place.getByText('Texte trop long.')).toHaveCount(1);
+        await expect.poll(() => told(place), text).toBe(true);
         await expect(field).toHaveAttribute('aria-invalid', 'true');
         await expect(send).toBeDisabled();
         await field.press('Control+Enter');
-        expect((await field.inputValue()).length, text).toBe(most + 12);
+        expect((await field.inputValue()).length, text).toBe(most + 18);
+        await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await expect.poll(() => onRed(page, field), `${text}, where the red starts`).toBe(most);
+        await expect.poll(() => onRed(page, field, true), `${text}, where it ends`).toBe(most + 18);
       }
 
       await field.fill('Un mot');
       await expect.poll(async () => (await field.boundingBox())!.height, text).toBeLessThan(heights[1]);
-      await expect(place, text).not.toContainText('de trop.');
+      await expect(place, text).not.toContainText('de trop');
       await expect(send).toBeEnabled();
       await page.keyboard.down('Control');
       for (let held = 0; held < 3; held++) await page.keyboard.down('Enter');
@@ -274,6 +321,189 @@ for (const [name, one] of Object.entries(places)) {
     }
   });
 }
+
+test('What is too long is red on its own words in a narrower box, once it scrolls, and with a file beside it', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await open(page, undefined, true, true);
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const says = page.locator('.composer-box > small');
+  /** `up` from the end of the text. */
+  const first = async (up = 0) => {
+    await field.evaluate((el, up) => (el.scrollTop = el.scrollHeight - el.clientHeight - up), up);
+    return onRed(page, field);
+  };
+  const text = Array.from({ length: 400 }, (_, i) => `\tLigne ${i} : le tri reste, et le filtre avec lui, quand on revient`).join('\n');
+  await field.fill(text.slice(0, 8192 + 150));
+  await expect(says).toHaveText('150 caractères de trop, 8 Ko au plus');
+  await expect.poll(() => first()).toBe(8192);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await expect.poll(() => first()).toBe(8192);
+  await expect.poll(() => first(48)).toBe(8192);
+
+  await field.fill('Le tri reste, et le filtre avec lui. '.repeat(700));
+  await expect(says).toHaveText(/ de trop, 8 Ko au plus$/);
+  /** Two hundred lines are not drawn one by one, and none of their words is left out. */
+  await field.evaluate((el) => (el.scrollTop = 0.8 * el.scrollHeight));
+  await expect.poll(async () => {
+    const [[left, top] = [0, 0], [right, bottom] = [0, 0]] = await tinted(page, field);
+    return bottom - top > 6 * 24 && right - left > 400;
+  }).toBe(true);
+  expect(await field.evaluate((el) => getComputedStyle(el).backgroundImage.split('linear-gradient').length)).toBeLessThan(65);
+  const { x } = (await field.boundingBox())!;
+  for (const start of ['', 'La suite']) {
+    /** At once, as they are pasted: `fill` takes seconds to type so many lines. */
+    await field.evaluate((el, text) => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(el, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, 'a'.repeat(8192) + start + '\n'.repeat(4100) + 'x');
+    await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect.poll(async () => (await tinted(page, field)).map(([left]) => left - x < 10), `after « ${start} »`).toEqual([true, false]);
+  }
+
+  const alone = text.slice(0, 8192 - 20);
+  await field.fill(alone);
+  await expect(says).toHaveText('Encore 20 caractères');
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await expect(says).toHaveText(/ de trop, 8 Ko au plus$/);
+  await expect.poll(() => first()).toBe(alone.length - parseInt((await says.textContent())!));
+  await page.getByRole('button', { name: 'Retirer notes.txt' }).click();
+  await expect(says).toHaveText('Encore 20 caractères');
+  await expect.poll(() => tinted(page, field)).toEqual([]);
+});
+
+test('What is too long takes its red when the hand rests, and loses it with the letters that a held key takes away', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.clock.install();
+  await open(page, undefined, true, true);
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('a'.repeat(8181) + '\n' + 'a'.repeat(10 + 5));
+  await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect.poll(async () => (await tinted(page, field)).length).toBe(2);
+  await page.clock.pauseAt(new Date(Date.now() + 3_600_000));
+  const end = async () => (await tinted(page, field))[1][0];
+  const first = await end();
+  const press = async (key: string) => {
+    for (let i = 0; i < 12; i++) {
+      await field.press(key);
+      await page.clock.runFor(30);
+    }
+  };
+  await press('m');
+  expect(await end()).toBe(first);
+  await page.clock.runFor(100);
+  const far = await end();
+  expect(far).toBeGreaterThan(first + 100);
+  await press('Backspace');
+  expect(await end()).toBeLessThan(first + 50);
+  for (let i = 0; i < 5; i++) await field.press('Backspace');
+  expect(await tinted(page, field)).toEqual([]);
+});
+
+test('What is too long waits for the hand to rest in a field that gets taller too', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.clock.install();
+  await start(page, places['a check']);
+  const field = (await places['a check'].reach(page)).getByLabel('Scénario');
+  await field.fill('a'.repeat(175) + '\n' + 'a'.repeat(10));
+  await expect.poll(async () => (await tinted(page, field)).length).toBe(2);
+  await page.clock.pauseAt(new Date(Date.now() + 3_600_000));
+  const before = await tinted(page, field);
+  const { height } = (await field.boundingBox())!;
+  await field.press('Enter');
+  await field.press('m');
+  expect((await field.boundingBox())!.height).toBeGreaterThan(height);
+  expect(await tinted(page, field)).toEqual(before);
+  await page.clock.runFor(100);
+  expect((await tinted(page, field))[1][1]).toBeGreaterThan(before[1][1] + 10);
+});
+
+test('What is too long loses its red with the lines that a held key takes away in a field that gets lower', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.clock.install();
+  await start(page, places['a check']);
+  const field = (await places['a check'].reach(page)).getByLabel('Scénario');
+  await field.fill('a'.repeat(175) + '\n'.repeat(8) + 'a'.repeat(9));
+  await expect.poll(async () => (await tinted(page, field)).length).toBe(2);
+  await page.clock.pauseAt(new Date(Date.now() + 3_600_000));
+  const [, [, before]] = await tinted(page, field);
+  for (let i = 0; i < 9; i++) await field.press('ArrowLeft');
+  for (let i = 0; i < 3; i++) {
+    await field.press('Backspace');
+    /** Its picture lets a frame pass. */
+    await tinted(page, field);
+    await page.clock.runFor(35);
+  }
+  expect((await tinted(page, field)).map(([, y]) => y < before - 40)).toEqual([true, true]);
+});
+
+test('The line under a request is red as long as the request is too long, under who writes it too', { tag: '@flow' }, async ({ page }) => {
+  await start(page, places['an order']);
+  const field = (await places['an order'].reach(page)).getByLabel('Demande');
+  const line = () => field.evaluate((el) => {
+    const request = el.closest('.request')!;
+    return [getComputedStyle(request).getPropertyValue('--line'), getComputedStyle(request, '::after').outlineColor];
+  });
+  await field.fill('a'.repeat(64 * 1024));
+  const [calm, ring] = await line();
+  await field.fill('a'.repeat(64 * 1024 + 1));
+  await expect.poll(line).toEqual(['#b53b31', 'rgb(181, 59, 49)']);
+  await field.fill('a');
+  await expect.poll(line).toEqual([calm, ring]);
+});
+
+test('What a field says of its limit comes into view, wherever one writes in the text', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await start(page, places['a check']);
+  const dialog = await places['a check'].reach(page);
+  const field = dialog.getByLabel('Étapes suivies');
+  /** The page stands with the end of the field at its foot, and the owner in the middle of the text. */
+  const low = () =>
+    field.evaluate((el: HTMLTextAreaElement) => {
+      let page = el.parentElement!;
+      while (getComputedStyle(page).overflowY !== 'auto') page = page.parentElement!;
+      page.scrollTop += el.getBoundingClientRect().bottom - page.getBoundingClientRect().bottom;
+      el.setSelectionRange(9, 9);
+    });
+  await field.fill('a'.repeat(1940));
+  await page.reload();
+  await places['a check'].reach(page);
+  await low();
+  await field.press('a');
+  await expect(field).toHaveAccessibleDescription(/Encore 107 caractères$/);
+  await expect.poll(() => told(dialog)).toBe(true);
+  await low();
+  await page.keyboard.insertText('a'.repeat(110));
+  await expect(field).toHaveAccessibleDescription(/3 caractères de trop/);
+  await expect.poll(() => told(dialog)).toBe(true);
+});
+
+/** The daemon counts the blanks that end a message, not those that end a reason, and several in a sentence as one. */
+for (const [name, text, end] of [
+  ['why an order waits', 'Pourquoi', 'aaa\n\n'],
+  ['a message to Fleet', 'Message à Fleet', 'aaa\n\n'],
+  ['an answer', 'Autre réponse', 'aaa'],
+  ['an order', 'Résultat attendu', 'a\n\n\na'],
+] as const)
+  test(`${name} is red from its first letter too many, whatever its blanks, and so is its box once one leaves it`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const field = (await places[name].reach(page)).getByLabel(text);
+    const most = places[name].texts[text]!;
+    const line = () => field.evaluate((el) => getComputedStyle(el.closest('.field-box, .composer-box, .choice-row')!).borderColor);
+    await field.blur();
+    await expect(field).not.toBeFocused();
+    const calm = await line();
+    await field.fill('a'.repeat(most) + end);
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect.poll(() => onRed(page, field)).toBe(most);
+    expect(await line(), 'its ring says enough while one writes there').toBe(calm);
+    await field.blur();
+    await expect.poll(line).toBe('rgb(181, 59, 49)');
+    await field.fill('a'.repeat(most));
+    await field.blur();
+    await expect.poll(line).toBe(calm);
+  });
 
 /** Whether a text goes on over what shows of it and under that, as it fades there, and how far down its thread stands. */
 const goesOn = (field: Locator) =>
@@ -373,7 +603,7 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of [/^Reviews/, /^Fleet/]) await space(page, name).click();
+    for (const name of ['Reviews', 'Fleet'] as const) await visit(page, name);
     await is(4);
     await page.reload();
     await is();
@@ -536,7 +766,7 @@ const lists: Parameters<typeof open>[1] = ({ prs }) => {
 test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
   await field.fill('a');
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
@@ -553,7 +783,7 @@ test('A filter stays where the owner writes it, on a page that already keeps its
 test('What is beside a filter that its page cannot move does not go under its head', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Reviews/).click();
+  await visit(page, 'Reviews');
   await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true }).fill('a');
   await late(page, rig, true);
   await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
@@ -654,7 +884,7 @@ test('the works stay under the finger while less than half of an answer shows ov
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await space(page, /^Mes PR/).click();
+  await visit(page, 'Mes PR');
   await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
   await late(page, rig, true);
   await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
@@ -864,7 +1094,7 @@ for (const name of ['a message to Fleet', 'a message to an agent']) {
     await field.press('Enter');
     await expect(field).toHaveValue('');
     await field.fill('a'.repeat(8192 + 12));
-    await expect(page.getByText('12 caractères de trop.')).toBeVisible();
+    await expect(page.getByText('12 caractères de trop, 8 Ko au plus')).toBeVisible();
     const next = 'Puis préviens-moi. '.repeat(60);
     await field.fill(next);
     await expect(unkept(page)).toHaveCount(0);

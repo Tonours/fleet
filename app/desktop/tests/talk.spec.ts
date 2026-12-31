@@ -70,7 +70,7 @@ for (const [width, height] of [
           message: 'Un tour venu d’ailleurs',
         },
       });
-      await rig.refresh();
+      await poll(page);
       await expect(turns.last()).toContainText('Un tour venu d’ailleurs');
       await expect(page.getByText('Messages précédents')).toBeAttached();
       await expect(turns).toHaveCount(20);
@@ -80,8 +80,9 @@ for (const [width, height] of [
       const bottom = await page.locator('[data-part=composer]').evaluate((el) => el.getBoundingClientRect().bottom);
       const mainBottom = await page.getByRole('main').evaluate((el) => el.getBoundingClientRect().bottom);
       expect(Math.abs(bottom - mainBottom)).toBeLessThan(1.5);
-      // Nothing is under the field, at any width.
-      expect(Math.abs(bottom - height)).toBeLessThan(1.5);
+      // Nothing is under the field, at any width, but the bar of a phone.
+      const bar = await page.getByRole('banner').evaluate((el) => el.getBoundingClientRect().top);
+      expect(Math.abs(bottom - (width === 360 ? bar : height))).toBeLessThan(1.5);
 
       // Enter sends directly; Shift+Enter adds a newline.
       await composer(page).fill('Première ligne');
@@ -606,7 +607,7 @@ test('a message refused while the page scrolls does not hold it back', { tag: '@
   /** It fitted, but for a path this long. */
   saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/' + 'x'.repeat(400) }]);
   await rolled;
-  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
+  await expect(page.getByText('Message trop long, 8 Ko au plus.')).toBeVisible();
   expect(await fromEnd(page)).toBeGreaterThan(150);
 });
 
@@ -619,7 +620,7 @@ test('a message too long for its file waits with it, and leaves the reader where
   await composer(page).fill(long);
   await expect(send, 'it fits alone').toBeEnabled();
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-  await expect(page.getByText(/^\d+ caractères de trop\.$/)).toBeVisible();
+  await expect(page.getByText(/^\d+ caractères de trop, 8 Ko au plus$/)).toBeVisible();
   await expect(send).toBeDisabled();
   await view(page, 0);
   await composer(page).press('Enter');
@@ -639,7 +640,7 @@ test('what is typed while a message leaves with its file is counted without it',
   await expect.poll(sending.waiting).toBe(true);
   await expect(composer(page)).toHaveValue('');
   await composer(page).fill('a'.repeat(8 * 1024 + 1));
-  await expect(page.getByText(/de trop\.$/)).toHaveText('1 caractère de trop.');
+  await expect(page.getByText(/de trop/)).toHaveText('1 caractère de trop, 8 Ko au plus');
 });
 
 test('an owner who goes up while their file is kept stays there', { tag: '@flow' }, async ({ page }) => {

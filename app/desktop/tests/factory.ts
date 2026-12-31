@@ -377,7 +377,7 @@ export function factoryPeer(now: number) {
       const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
       if (kept) return { version: 1, order: kept.id, refused: null };
       const starts = { phase: 'admitted' as const, thread: 'starting', who: 'fleet' as const, action: 'starts its agent' };
-      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, createdAt: now, ...starts }), ...peer.orders];
+      peer.orders = [order(q.slug, 'planning', now, { title: q.task.trim().split('\n')[0].replace(/^[# ]+/, ''), project: q.project, createdAt: now, ...starts }), ...peer.orders];
       return { version: 1, order: q.slug, refused: null };
     }
     if (q.act === 'study') {

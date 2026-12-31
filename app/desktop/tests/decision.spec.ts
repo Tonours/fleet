@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { appWindow, draftChoices, journal, open, reviewChoices, secondClick } from './rig';
+import { appWindow, draftChoices, journal, open, reviewChoices, secondClick, visit } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 /** The questions answered since the app opened. They stay in the conversation. */
@@ -274,11 +274,11 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await next.click();
   const second = card(page).getByRole('textbox', { name: 'Ta réponse' });
   await second.fill('b'.repeat(4000));
-  await expect(card(page).getByText('299 caractères de trop.')).toBeVisible();
+  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses')).toBeVisible();
   await expect(next).toBeDisabled();
   await card(page).getByRole('button', { name: 'Retour' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('299 caractères de trop.'), 'either can give way').toBeVisible();
+  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses'), 'either can give way').toBeVisible();
   await next.click();
   await second.fill('b'.repeat(4000 - 299));
   await next.click();
@@ -286,7 +286,7 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await next.click();
   await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('19 caractères de trop.')).toBeVisible();
+  await expect(card(page).getByText('19 caractères de trop avec tes autres réponses')).toBeVisible();
   expect(rig.chat.decisions.calls).toEqual([]);
   const review = card(page).getByRole('button', { name: 'Revenir à la relecture' });
   await expect(review).toBeHidden();
@@ -346,8 +346,8 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
   await expect.poll(held.waiting).toBe(true);
 
   // Switch away to Mes PR and immediately back to Fleet while `answer` is still in flight.
-  await page.getByRole('navigation').getByRole('button', { name: 'Mes PR' }).click();
-  await page.getByRole('navigation').getByRole('button', { name: 'Fleet' }).click();
+  await visit(page, 'Mes PR');
+  await visit(page, 'Fleet');
   await page.waitForTimeout(150);
   // No concurrent `decision` operation lookup may run while `send()` owns the lock.
   expect(calls.filter((c) => c.decision && 'operation' in c.decision)).toEqual([]);
@@ -372,15 +372,14 @@ test('A decision that is left and read again keeps no button waiting for the fir
       chat.handle = (request) => (request.decision ? 'timeout' : handle(request));
     },
   });
-  const space = (name: string) => page.getByRole('navigation').getByRole('button', { name });
   const again = card(page).getByRole('button', { name: 'Recharger' });
   await expect(again).toBeVisible();
   const lost = rig.holdRequest('decision');
   await again.click();
   await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
-  await space('Mes PR').click();
+  await visit(page, 'Mes PR');
   const next = rig.holdRequest('decision');
-  await space('Fleet').click();
+  await visit(page, 'Fleet');
   await expect.poll(next.waiting).toBe(true);
   next.release('timeout');
   await expect(again).toBeEnabled();

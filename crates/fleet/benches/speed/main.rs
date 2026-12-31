@@ -27,7 +27,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const TRIALS: usize = 30;
-const TIMINGS: [&str; 8] = ["p1", "p2", "p3", "p4", "p7", "p8", "p13", "p14"];
+const TIMINGS: [&str; 11] = [
+    "p1", "p2", "p3", "p4", "p7", "p8", "p9", QUEUE, "p13", "p14", "p16",
+];
 const INSIDE: &str = "FLEET_BENCH_ROOT";
 /// Runs only by name.
 const QUEUE: &str = "p12";
@@ -42,11 +44,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flags, chosen): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg.starts_with("--"));
-    let timings = [&TIMINGS[..], &["p9", QUEUE, "p16"]].concat();
-    if let Some(unknown) = chosen.iter().find(|arg| !timings.contains(&arg.as_str())) {
+    if let Some(unknown) = chosen.iter().find(|arg| !TIMINGS.contains(&arg.as_str())) {
         eprintln!(
             "speed: no timing named {unknown}. Choose among: {}",
-            timings.join(" ")
+            TIMINGS.join(" ")
         );
         std::process::exit(2);
     }

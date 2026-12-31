@@ -18,13 +18,31 @@ let viewports: [(String, CGFloat, CGFloat)] = [
     ("wide-2560", 2560, 1382),
 ]
 
+// A tool of the bar, and its words, which a narrow window hides.
+let tool = "inline-flex items-center border border-transparent text-sm h-8 shrink-0 gap-2 rounded-sm px-2.5 py-0 font-normal whitespace-nowrap"
+let words = "max-[77.5rem]:hidden"
+
 // The frame that App and Workspace draw, with their classes.
 let html = """
 <!doctype html><style>\(styles)</style>
 <div id="app" class="flex h-screen flex-col">
-  <header class="relative flex min-h-12 shrink-0 border-b">
-    <div class="flex min-w-0 flex-1 flex-wrap justify-end gap-x-2 px-(--inset)">
-      <nav class="mr-auto flex min-w-0 flex-wrap"><button class="min-h-11">Fleet</button></nav><b>Ce poste</b>
+  <header class="relative flex min-h-14 shrink-0 border-b border-border bg-surface-subtle">
+    <div id="bar" class="flex min-w-0 flex-1 items-center gap-1 pr-3.5">
+      <div id="spaces" class="contents">
+        <nav data-part="in-hand">
+          <div class="tab" data-line="true"><button data-tab="day"><span data-part="tab-name">Aujourd’hui</span><span data-part="tab-word" class="fact">1 pour toi</span></button></div>
+          <div data-part="hands" style="--n: 2; --beside: 1">
+            <div data-part="tabs">
+              <div class="tab" data-marked="true"><button data-tab="work"><svg class="size-4.5 shrink-0"></svg><span data-part="tab-name">Thème sombre</span><span data-part="tab-word" class="fact">Écrit le code</span></button><button data-part="close-tab"></button></div>
+            </div>
+            <div class="tab" data-lit="true"><button data-tab="apart"><span data-part="tab-name">Fleet</span></button><button data-part="close-tab"></button></div>
+            <button data-part="new-work" class="\(tool) mr-2 ml-2.5 max-w-[calc(2.1875rem+var(--words))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span>Nouveau travail</span></button>
+            <button data-part="views" class="\(tool) ml-auto max-w-[calc(2.1875rem+var(--views))] justify-start overflow-hidden"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Autres vues</span></button>
+          </div>
+        </nav>
+        <button id="find" data-part="find" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Chercher</span></button>
+      </div>
+      <button id="source" data-part="source" class="\(tool)"><svg class="size-3.75 shrink-0"></svg><span class="\(words)">Ce poste</span></button>
     </div>
     <span class="scroller invisible"></span>
   </header>
@@ -120,11 +138,13 @@ class LayoutCheck: NSObject, WKNavigationDelegate {
             near(name + ' column', column, two ? 5 * part : wide);
             near(name + ' second column', shown(side), two ? 6 * part : 0);
             near(name + ' third column', shown(list), three ? 4 * part - 1 : 0);
-            // The bar ends where the text under it ends, its scroll bar left out. Its tabs stand on its line.
+            // The day starts where its page does, and the tools end at the padding of the bar, the scroll bar under it left
+            // out. The place that shows goes down to the line of the bar.
             const header = document.querySelector('header');
-            near('bar right', box(header.querySelector('b')).right, wide - bar - inset);
-            near('bar height', box(header).height, 3 * root);
-            near('tab bottom', box(header.querySelector('button')).bottom, 3 * root - 1);
+            near('day left', box(header.querySelector('[data-part=tab-name]')).left, Math.min(3 * root, Math.max(1.5 * root, wide * 0.032)));
+            near('tools right', box(header.querySelector('[data-part=source]')).right, wide - bar - 0.875 * root);
+            near('bar height', box(header).height, 3.5 * root);
+            near('tab bottom', box(header.querySelector('[data-lit]')).bottom, 3.5 * root);
             fits(name, main);
             if (active) {
               const desk = box(sections[active].firstElementChild);

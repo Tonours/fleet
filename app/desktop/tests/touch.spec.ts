@@ -2,14 +2,13 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, deaf, draftChoices, find, ink, invitation, journal, lines, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { confirm, deaf, draftChoices, find, here, ink, invitation, journal, lines, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const space = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const fits = async (page: Page, where: string) => {
   expect.soft(await unfit(page), where).toEqual([]);
   expect.soft(await unmarked(page), where).toEqual([]);
@@ -37,6 +36,9 @@ const proposal = (id: string) => ({
   createdAt: new Date(now - 60_000).toISOString(),
   expiresAt: new Date(now + 3_600_000).toISOString(),
 });
+
+/** The one of Usine: the bar has another of the same name. */
+const writes = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).getByRole('button', { name: 'Nouveau travail' });
 
 type Adjust = Parameters<typeof open>[1];
 type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
@@ -133,14 +135,14 @@ for (const [held, viewport] of [
 
     test('fits its pages and a finger: the factory', { tag: '@flow' }, async ({ page }) => {
       await factory(page);
-      await space(page, /^Usine/).tap();
+      await visit(page, 'Usine');
       await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
       await fits(page, 'orders');
       for (const name of ['Terminés', /^Lignes/]) {
         await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
         await fits(page, String(name));
       }
-      await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+      await writes(page).tap();
       await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
     });
@@ -189,7 +191,7 @@ test('nothing stands under the bars of Android', { tag: '@flow' }, async ({ page
       .poll(() => part.evaluate((el) => [el.getBoundingClientRect().top >= 32, el.getBoundingClientRect().bottom <= innerHeight - 24]))
       .toEqual([true, true]);
   await day(page, afternoon());
-  await between(space(page, /^Fleet/));
+  await between(here(page));
   await between(page.locator('[data-part=composer] .composer-box'));
   await rests(await menu(page));
   await page.keyboard.press('Escape');
@@ -242,7 +244,7 @@ const restOf = (part: Locator) =>
 async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
-  await space(page, /^Mes PR/).tap();
+  await visit(page, 'Mes PR');
   await page.getByText('Affiner les droits').tap();
   await page.getByRole('button', { name: 'Voir le résultat' }).tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
@@ -262,7 +264,7 @@ async function type(page: Page, [, left]: Phone) {
 async function line(page: Page, text = 1, adjust?: Adjust) {
   await factory(page, adjust);
   if (text > 1) await enlarge(page, text);
-  await space(page, /^Usine/).tap();
+  await visit(page, 'Usine');
   await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
   return page.getByRole('article', { name: 'Ligne de web' });
 }
@@ -299,7 +301,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   },
   async 'a free answer from the day'(page, _, adjust) {
     await open(page, adjust, true, true);
-    await space(page, /^Aujourd’hui/).tap();
+    await today(page).tap();
     const card = page.locator('[data-part=day] [data-part=ask-decision]');
     await card.locator('[data-option-other]').tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
@@ -308,7 +310,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await open(page, undefined, true, true);
     if (text > 1) await enlarge(page, text);
     await draftChoices(page);
-    await space(page, /^Aujourd’hui/).tap();
+    await today(page).tap();
     const card = page.locator('[data-part=day] [data-part=ask-decision]');
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
@@ -317,7 +319,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   },
   async 'a message from the day'(page, _, adjust, prepare) {
     await talk(page, prepare, adjust);
-    await space(page, /^Aujourd’hui/).tap();
+    await today(page).tap();
     const foot = page.locator('#main-pane [data-part=composer]');
     return [foot.getByRole('textbox'), foot.locator('[type=submit]')];
   },
@@ -330,16 +332,16 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   },
   async 'a new order'(page, _, adjust) {
     await factory(page, adjust);
-    await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await visit(page, 'Usine');
+    await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
   },
   /** What is said of the other one takes a line of its own, over the button. */
   async 'a work close to another'(page, _, adjust) {
     await factory(page, adjust);
-    await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await visit(page, 'Usine');
+    await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Exporter les factures en PDF. ');
     await expect(form).toContainText('Un travail proche avance déjà');
@@ -348,8 +350,8 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   /** What it says of that stands with its button. */
   async 'a new order that did not leave'(page) {
     const { holdRequest } = await factory(page);
-    await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await visit(page, 'Usine');
+    await writes(page).tap();
     const form = page.getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Réparer la redirection');
     const held = holdRequest('order');
@@ -415,7 +417,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
       adjust?.(board);
       board.prs!.requests = Array.from({ length: 9 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: 'Avis ' + i }));
     }, true, true);
-    await space(page, /^Reviews/).tap();
+    await visit(page, 'Reviews');
     const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
     return [filter, filter];
   },
@@ -485,6 +487,31 @@ test('a text of a dialog shows whole again once the keyboard of a phone held sid
 
 const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
 const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];
+
+/** It stands under its text, over the act that stays at the foot. */
+for (const [held, phone] of Object.entries({ 'upright, a larger one,': larger, sideways }))
+  for (const [what, most] of Object.entries({ 'a message to Fleet': 8192, 'a free answer': 4096, 'the reason of a refusal': 1000, 'a new order': 65536, 'a correction': 4096, 'a check': 180, 'the request of a review': 1200 }))
+    test(`over the keyboard of a phone held ${held} ${what} says how much is too long, and shows it whole`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(phone[0]);
+      await pocket(page);
+      await bars(page);
+      const [field] = await fields[what](page);
+      await field.tap();
+      await type(page, phone);
+      const calm = Math.floor(0.94 * most) - 1;
+      await field.fill('a'.repeat(calm));
+      const says = page.locator('small', { hasText: /^Encore|de trop/ });
+      await expect(says).toHaveCount(0);
+      /** It comes with a letter that starts no line. */
+      await page.keyboard.insertText('aa');
+      await expect.poll(() => clear(says)).toBe(true);
+      await page.keyboard.insertText('a'.repeat(most - calm - 1));
+      await expect(says).toHaveText(/^1 caractère de trop, .+ au plus$/);
+      await expect.poll(() => clear(says)).toBe(true);
+      expect(await topOf(says)).toBeGreaterThanOrEqual(await field.evaluate((el) => Math.floor(el.getBoundingClientRect().bottom)));
+      expect(await clear(field)).toBe(true);
+    });
+
 for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
   for (const what of Object.keys(fields))
     test(`the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone));
@@ -595,8 +622,8 @@ test('what comes over a form, and what leaves, moves neither the field nor what 
   await pocket(page);
   await bars(page);
   const { state } = await factory(page);
-  await space(page, /^Usine/).tap();
-  await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+  await visit(page, 'Usine');
+  await writes(page).tap();
   const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Résultat attendu');
   await field.tap();
   await type(page, upright);
@@ -721,7 +748,7 @@ for (const [what, says, reach] of [
 
 for (const [what, acts] of Object.entries({
   'a free answer': (page: Page) => [
-    page.getByRole('button', { name: 'Rechercher' }),
+    today(page),
     page.locator('[data-part=request-acts]').getByRole('button', { name: 'Navigation' }),
   ],
   'a message to an agent': (page: Page) => [beside(page).getByRole('button', { name: 'Retour' })],
@@ -795,8 +822,8 @@ for (const high of [456, 590]) {
     await pocket(page);
     await bars(page);
     const { chat } = await factory(page);
-    await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    await visit(page, 'Usine');
+    await writes(page).tap();
     const send = page.getByRole('form').getByRole('button', { name: /^Lancer/ });
     for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom du travail']) {
       const field = page.getByRole('form').getByRole('textbox', { name });
@@ -860,13 +887,13 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   const keys = page.locator('kbd:visible');
   await page.getByRole('radio').first().tap();
   await expect(keys).toHaveCount(0);
-  await space(page, /^Mes PR/).tap();
+  await visit(page, 'Mes PR');
   await expect(page.getByRole('checkbox', { name: 'Dernière heure' })).toBeVisible();
   await expect(keys).toHaveCount(0);
   await expect((await menu(page)).getByRole('menuitem', { name: 'Raccourcis' })).toHaveCount(0);
   await expect(keys).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Rechercher' }).tap();
+  await page.getByRole('button', { name: 'Chercher' }).tap();
   await expect(page.getByRole('option').first()).toBeVisible();
   await expect(keys).toHaveCount(0);
 });

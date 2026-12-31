@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
-import { journal, open } from './rig';
+import { journal, open, visit } from './rig';
 
 const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
@@ -53,7 +53,7 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await page.keyboard.press('1');
   await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Mes PR', exact: true }).click();
+  await visit(page, 'Mes PR');
   await expect(box).toBeChecked();
   await page.keyboard.press('h');
   await expect(box).not.toBeChecked();
@@ -89,7 +89,7 @@ async function openReviews(
     b.prs!.requests = [...requests];
   }, desktop);
   const calls = journal(rig.chat);
-  if (desktop) await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+  if (desktop) await visit(page, 'Reviews');
   else await page.keyboard.press('3');
   return { ...rig, calls };
 }
@@ -469,7 +469,7 @@ test('I1 · choosing another review shows it from its title, a poll does not mov
   await expect(title).toBeInViewport({ ratio: 1 });
 });
 
-for (const from of ['Reviews', 'Fleet'])
+for (const from of ['Reviews', 'Fleet'] as const)
   test(`I1 · a review searched from ${from} opens on its title`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 650 });
     await openReviews(
@@ -485,7 +485,7 @@ for (const from of ['Reviews', 'Fleet'])
     const title = panel.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 2 });
     await expect(title).toBeVisible();
     expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
-    if (from !== 'Reviews') await page.getByRole('button', { name: from, exact: true }).click();
+    if (from !== 'Reviews') await visit(page, from);
     for (const number of [12, 2]) {
       await page.keyboard.press('Control+k');
       await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(`atelier/docs #${number}`);
@@ -526,7 +526,7 @@ test('I1 · filtering to another review shows it from its title', { tag: '@flow'
   await expect(filter).toBeFocused();
 });
 
-for (const from of ['Reviews', 'Fleet'])
+for (const from of ['Reviews', 'Fleet'] as const)
   test(`I1 · the review being read, searched from ${from}, keeps its place`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 650 });
     await openReviews(
@@ -541,7 +541,7 @@ for (const from of ['Reviews', 'Fleet'])
     await row.click();
     await expect(title).toHaveText('atelier/docs #2');
     expect(await main.evaluate((el) => (el.scrollTop = 850))).toBe(850);
-    if (from !== 'Reviews') await page.getByRole('button', { name: from, exact: true }).click();
+    if (from !== 'Reviews') await visit(page, from);
     await page.keyboard.press('Control+k');
     await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('atelier/docs #2');
     await page.keyboard.press('Enter');
@@ -573,7 +573,6 @@ for (const away of [false, true])
         note: 'Note.',
       }));
       await openReviews(page, rows, [], true, requests);
-      const space = (name: string) => page.getByRole('button', { name, exact: true });
       const detail = page.locator('[data-part=reviews-desk] [aria-label="Détail de la review"]');
       const title = detail.locator('h2');
       const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
@@ -586,7 +585,7 @@ for (const away of [false, true])
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top));
       expect(await place()).toBe(above);
-      if (away) await space('Fleet').click();
+      if (away) await visit(page, 'Fleet');
       if (change.endsWith('rebuilt page')) {
         await page.setViewportSize({ width: 900, height: 480 });
         await expect(page.locator('[data-part=reviews-desk]')).toHaveCount(0);
@@ -601,7 +600,7 @@ for (const away of [false, true])
       await page.clock.fastForward(5100);
       if (change.includes('title')) await expect(title).toHaveText(longer);
       else await expect(passage).toContainText(rows[read].note!);
-      if (away) await space('Reviews').click();
+      if (away) await visit(page, 'Reviews');
       await expect(passage).toBeInViewport();
       // What leaves the list above it still moves the passage, but not out of sight.
       if (change.includes('one attempt')) return;
@@ -662,7 +661,6 @@ test('I1 · leaving after another review was opened gives its row the focus back
   await page.setViewportSize({ width: 1280, height: 650 });
   await openReviews(page, Array.from({ length: 12 }, (_, n) => ({ number: n + 1 })), [], true);
   const rows = reviews(page).locator('button[data-item]');
-  const space = (name: string) => page.getByRole('button', { name, exact: true });
   await rows.nth(9).click();
   await page.keyboard.press('j');
   await expect(rows.nth(10)).toBeFocused();
@@ -671,8 +669,8 @@ test('I1 · leaving after another review was opened gives its row the focus back
   await expect(rows.nth(10)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(rows.nth(10)).toHaveAttribute('aria-current', 'true');
-  await space('Fleet').click();
-  await space('Reviews').click();
+  await visit(page, 'Fleet');
+  await visit(page, 'Reviews');
   await expect(rows.nth(10)).toBeFocused();
 });
 
@@ -686,7 +684,7 @@ for (const width of [900, 1280])
       },
       true,
     );
-    await page.getByRole('button', { name: 'Reviews', exact: true }).click();
+    await visit(page, 'Reviews');
     const named =
       width === 900
         ? reviews(page).locator('summary[data-item] strong').filter({ hasText: 'atelier/app #7' })

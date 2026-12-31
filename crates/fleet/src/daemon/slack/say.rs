@@ -5,7 +5,7 @@ use super::Slack;
 use super::api::SlackError;
 use super::redact::redact;
 use super::review_request::timestamp;
-use super::writer::{Built, CHECK_WAIT_MS, Delivery, HISTORY_PAGES_MAX, ambiguous};
+use super::writer::{Built, CHECK_WAIT_MS, Delivery, HISTORY_PAGES_MAX};
 use crate::config::schema::is_slack_conversation;
 use crate::daemon::asks::MAX_ASK_BYTES;
 use crate::json::sha256_hex;
@@ -40,12 +40,8 @@ static SUBTEAM_TAG: LazyLock<Regex> = LazyLock::new(|| {
 static RAW_BROADCAST_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)<(!\s*(?:channel|here|everyone|group|subteam)\b)").expect("valid pattern")
 });
-static BARE_BROADCAST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?i)(^|[^A-Za-z0-9])@(channel|here|everyone)($|[^A-Za-z0-9.]|\.(?:$|[^A-Za-z0-9]))",
-    )
-    .expect("valid pattern")
-});
+static BARE_BROADCAST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)@(channel|here|everyone)").expect("valid pattern"));
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SayTarget {
@@ -151,10 +147,38 @@ pub fn validate_key(key: &str) -> Result<(), String> {
     }
 }
 
+fn neutralize_bare_broadcasts(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0;
+    for m in BARE_BROADCAST.find_iter(input) {
+        let start = m.start();
+        let end = m.end();
+        let after_alnum = bytes.get(end).is_some_and(u8::is_ascii_alphanumeric);
+        let before = start.checked_sub(1).map(|i| bytes[i]);
+        let before_is_alnum = before.is_some_and(|b| b.is_ascii_alphanumeric());
+        let before_is_email_underscore = before == Some(b'_')
+            && start >= 2
+            && bytes[start - 2].is_ascii_alphanumeric()
+            && bytes.get(end) == Some(&b'.')
+            && bytes.get(end + 1).is_some_and(u8::is_ascii_alphabetic);
+        if after_alnum || before_is_alnum || before_is_email_underscore {
+            continue;
+        }
+        out.push_str(&input[last..start]);
+        out.push_str("@\u{200B}");
+        out.push_str(&input[start + 1..end]);
+        last = end;
+    }
+    out.push_str(&input[last..]);
+    out
+}
+
 /// Neutralizes `@channel`, `@here`, `@everyone`, and Slack broadcast/user-group
-/// tags (`<!channel>`, `<!here>`, `<!everyone>`, `<!subteam^...>`) with a
-/// zero-width space so Slack never triggers broadcast or group notifications.
-/// Runs to a fixed point so nested sequences cannot re-form a live token.
+/// tags (`<!channel>`, `<!here>`, `<!everyone>`, `<!group>`, `<!subteam^...>`)
+/// with a zero-width space so Slack never triggers broadcast or group
+/// notifications. Runs to a fixed point so nested sequences cannot re-form a
+/// live token.
 pub fn neutralize_mentions(text: &str) -> String {
     let mut out = text.to_string();
     for _ in 0..4 {
@@ -171,13 +195,42 @@ pub fn neutralize_mentions(text: &str) -> String {
             }
         });
         let step3 = RAW_BROADCAST_TAG.replace_all(&step2, "<\u{200B}$1");
-        let step4 = BARE_BROADCAST.replace_all(&step3, "${1}@\u{200B}${2}${3}");
+        let step4 = neutralize_bare_broadcasts(&step3);
         if step4 == out {
             break;
         }
-        out = step4.into_owned();
+        out = step4;
     }
     out
+}
+
+/// Only errors that guarantee Slack rejected the request before publishing may
+/// clear the `sending` row immediately. Unclassified errors (such as
+/// `unknown_error` or `internal_error`) stay `sending` so retry reconciles.
+fn definite_rejection(error: &SlackError) -> bool {
+    match error {
+        SlackError::Auth(_) | SlackError::Gone(_) | SlackError::RateLimited { .. } => true,
+        SlackError::Transient(_) => false,
+        SlackError::Other(code) => matches!(
+            code.as_str(),
+            "not_in_channel"
+                | "is_archived"
+                | "msg_too_long"
+                | "no_text"
+                | "thread_not_found"
+                | "restricted_action"
+                | "restricted_action_read_only_channel"
+                | "restricted_action_thread_only_channel"
+                | "restricted_action_non_threadable_channel"
+                | "cannot_reply_to_message"
+                | "cant_post_in_channel"
+                | "invalid_arguments"
+                | "invalid_metadata_schema"
+                | "metadata_too_large"
+                | "no_permission"
+                | "ekm_access_denied"
+        ),
+    }
 }
 
 fn time_floor_ts(now_ms: i64) -> String {
@@ -217,15 +270,15 @@ impl Slack {
         if let Some(key) = key {
             validate_key(key)?;
         }
-        let clean_text = neutralize_mentions(text);
-        if clean_text.chars().count() > MAX_SAY_CHARS {
+        if text.chars().count() > MAX_SAY_CHARS {
             return Err(format!(
                 "say refused: text exceeds {MAX_SAY_CHARS} characters"
             ));
         }
-        if clean_text.len() > MAX_ASK_BYTES {
+        if text.len() > MAX_ASK_BYTES {
             return Err(format!("say refused: text exceeds {MAX_ASK_BYTES} bytes"));
         }
+        let clean_text = neutralize_mentions(text);
         if self.stopped.get() {
             return Err("say: slack is stopping".to_string());
         }
@@ -434,15 +487,15 @@ impl Slack {
                 })
             }
             Delivery::Failed(error) => {
-                if ambiguous(&error) {
-                    self.say_checks
-                        .borrow_mut()
-                        .insert(dedup_key.clone(), (self.mono)());
-                } else {
+                if definite_rejection(&error) {
                     self.storage
                         .delete_slack_say(&dedup_key)
                         .map_err(|e| e.to_string())?;
                     self.say_checks.borrow_mut().remove(&dedup_key);
+                } else {
+                    self.say_checks
+                        .borrow_mut()
+                        .insert(dedup_key.clone(), (self.mono)());
                 }
                 Err(format!("say: {error}"))
             }
@@ -719,8 +772,10 @@ mod tests {
             "_@\u{200B}channel_ @\u{200B}channel @\u{200B}here @\u{200B}everyone @\u{200B}channel @\u{200B}here"
         );
         assert_eq!(
-            neutralize_mentions("Deploy done @channel. @here... now\n@everyone.\n"),
-            "Deploy done @\u{200B}channel. @\u{200B}here... now\n@\u{200B}everyone.\n"
+            neutralize_mentions(
+                "Deploy done @channel. @here... now\n@everyone.\nhello @channel.com"
+            ),
+            "Deploy done @\u{200B}channel. @\u{200B}here... now\n@\u{200B}everyone.\nhello @\u{200B}channel.com"
         );
         assert_eq!(
             neutralize_mentions(

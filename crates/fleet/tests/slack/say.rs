@@ -117,8 +117,15 @@ fn posted_bodies(fake: &Fake) -> Vec<Value> {
         .collect()
 }
 
-fn queue_reply(fake: &Fake, method: &str, lines: &[&str]) {
-    let mut text = lines.join("\n");
+fn queue_reply(fake: &Fake, method: &str, replies: &[(&str, Option<&str>)]) {
+    let mut text = replies
+        .iter()
+        .map(|(body, status)| match status {
+            Some(status) => format!("{body}\t{status}"),
+            None => (*body).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     text.push('\n');
     fs::write(fake.path(&format!("reply.{method}")), text).expect("queue reply");
 }
@@ -244,12 +251,12 @@ fn say_deduplicates_lost_cli_reply_permalink_failure_restart_and_explicit_keys()
         queue_reply(
             &fake,
             "chat.getPermalink",
-            &[r#"{"ok":false,"error":"internal_error"}	200 "#],
+            &[(r#"{"ok":false,"error":"internal_error"}"#, Some("200 "))],
         );
         queue_reply(
             &fake,
             "auth.test",
-            &[r#"{"ok":false,"error":"internal_error"}	200 "#],
+            &[(r#"{"ok":false,"error":"internal_error"}"#, Some("200 "))],
         );
         let first_err = slack
             .post_verbatim(&target, "same recap", None, &allow)
@@ -334,7 +341,7 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
         let allow = || Ok(());
 
         // Case A: chat.postMessage fails ambiguously (lost HTTP response) after Slack accepted it.
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         let lost = slack
             .post_verbatim(&target, "lost reply text", None, &allow)
             .await
@@ -363,7 +370,7 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
         queue_reply(
             &fake,
             "conversations.replies",
-            &[&format!("{found_reply}\t200 ")],
+            &[(&found_reply.to_string(), Some("200 "))],
         );
         let adopted = slack
             .post_verbatim(&target, "lost reply text", None, &allow)
@@ -375,7 +382,7 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
         // Case B: ambiguous failure when Slack actually dropped it -> immediate empty history holds
         // until CHECK_WAIT_MS (120 s), then confirmed absence allows clean resend.
         let ch_target = parse_target("C0123ABCD").unwrap();
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         assert!(
             slack
                 .post_verbatim(&ch_target, "dropped text", None, &allow)
@@ -396,7 +403,7 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
         queue_reply(
             &fake,
             "conversations.history",
-            &[r#"{"ok":false,"error":"missing_scope"}	200 "#],
+            &[(r#"{"ok":false,"error":"missing_scope"}"#, Some("200 "))],
         );
         let no_scope = slack
             .post_verbatim(&ch_target, "dropped text", None, &allow)
@@ -420,7 +427,7 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
         queue_reply(
             &fake,
             "chat.postMessage",
-            &[r#"{"ok":false,"error":"not_in_channel"}	200 "#],
+            &[(r#"{"ok":false,"error":"not_in_channel"}"#, Some("200 "))],
         );
         let refused = slack
             .post_verbatim(&ch_target, "definite fail", None, &allow)
@@ -432,6 +439,25 @@ fn say_reconciles_ambiguous_lost_response_without_duplicating() {
             .await
             .expect("retry after definite failure");
         assert!(ok.permalink.starts_with("https://acme.slack.com/archives/"));
+
+        // Case D: unclassified Slack error (`unknown_error`) preserves sending row for reconciliation.
+        queue_reply(
+            &fake,
+            "chat.postMessage",
+            &[(r#"{"ok":false,"error":"unknown_error"}"#, Some("200 "))],
+        );
+        let before_unknown = posted_bodies(&fake).len();
+        let unknown_err = slack
+            .post_verbatim(&ch_target, "unknown err text", Some("unk-1"), &allow)
+            .await
+            .expect_err("unknown error fails");
+        assert!(unknown_err.contains("unknown_error"), "{unknown_err}");
+        let retry_unknown = slack
+            .post_verbatim(&ch_target, "unknown err text", Some("unk-1"), &allow)
+            .await
+            .expect_err("unclassified failure stays sending until reconciled");
+        assert!(retry_unknown.contains("uncertain"), "{retry_unknown}");
+        assert_eq!(posted_bodies(&fake).len(), before_unknown + 1);
     });
 }
 
@@ -507,7 +533,7 @@ fn say_refuses_when_fleet_is_paused_upfront_or_mid_wait() {
         queue_reply(
             &fake,
             "chat.postMessage",
-            &[r#"{"ok":false,"error":"ratelimited"}	429 1"#],
+            &[(r#"{"ok":false,"error":"ratelimited"}"#, Some("429 1"))],
         );
         let before = posted_bodies(&fake).len();
         let rl_err = slack_429
@@ -541,7 +567,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
         // 1. Even with empty `slack_posts`, `conversations.history` receives `oldest`
         // derived from `started_at` minus the clock-skew margin (never NULL).
         let ch_target = parse_target("C0123ABCD").unwrap();
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         let _ = slack
             .post_verbatim(&ch_target, "bounded history", None, &allow)
             .await
@@ -565,7 +591,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
 
         // 2. `thread_not_found` waits CHECK_WAIT_MS before clearing `sending`.
         let thread_target = parse_target("C0123ABCD:1792000000.000001").unwrap();
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         let _ = slack
             .post_verbatim(&thread_target, "thread missing wait", None, &allow)
             .await
@@ -573,7 +599,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
         queue_reply(
             &fake,
             "conversations.replies",
-            &[r#"{"ok":false,"error":"thread_not_found"}	200 "#],
+            &[(r#"{"ok":false,"error":"thread_not_found"}"#, Some("200 "))],
         );
         let early = slack
             .post_verbatim(&thread_target, "thread missing wait", None, &allow)
@@ -584,7 +610,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
         queue_reply(
             &fake,
             "conversations.replies",
-            &[r#"{"ok":false,"error":"thread_not_found"}	200 "#],
+            &[(r#"{"ok":false,"error":"thread_not_found"}"#, Some("200 "))],
         );
         slack
             .post_verbatim(&thread_target, "thread missing wait", None, &allow)
@@ -592,7 +618,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
             .expect("after CHECK_WAIT_MS thread_not_found clears and posts");
 
         // 3. Expired auto-key adopted row sends a new intentional message instead of swallowing it.
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         let _ = slack
             .post_verbatim(&ch_target, "old auto repeat", None, &allow)
             .await
@@ -605,9 +631,13 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
         // Advance wall clock past SAY_DEDUP_MS (10 min).
         now.set(T0 + 15 * 60_000);
         let history_reply = format!(
-            r#"{{"ok":true,"messages":[{{"ts":"1792000099.000100","bot_id":"B0BOT","metadata":{{"event_type":"fleet_say","event_payload":{{"attempt":"{attempt}"}}}}}}],"has_more":false}}	200 "#
+            r#"{{"ok":true,"messages":[{{"ts":"1792000099.000100","bot_id":"B0BOT","metadata":{{"event_type":"fleet_say","event_payload":{{"attempt":"{attempt}"}}}}}}],"has_more":false}}"#
         );
-        queue_reply(&fake, "conversations.history", &[&history_reply]);
+        queue_reply(
+            &fake,
+            "conversations.history",
+            &[(&history_reply, Some("200 "))],
+        );
         let fresh = slack
             .post_verbatim(&ch_target, "old auto repeat", None, &allow)
             .await
@@ -617,7 +647,7 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
 
         // 4. Root mismatch on thread reconciliation stays Pending even past CHECK_WAIT_MS.
         let child_target = parse_target("C0123ABCD:1792000005.000001").unwrap();
-        queue_reply(&fake, "chat.postMessage", &["EXIT1"]);
+        queue_reply(&fake, "chat.postMessage", &[("EXIT1", None)]);
         let _ = slack
             .post_verbatim(&child_target, "child ts post", Some("child-key"), &allow)
             .await
@@ -627,9 +657,10 @@ fn say_reconciliation_bounds_history_by_time_waits_on_thread_not_found_and_block
         queue_reply(
             &fake,
             "conversations.replies",
-            &[
-                r#"{"ok":true,"messages":[{"ts":"1792000005.000001","thread_ts":"1792000000.000001"}],"has_more":false}	200 "#,
-            ],
+            &[(
+                r#"{"ok":true,"messages":[{"ts":"1792000005.000001","thread_ts":"1792000000.000001"}],"has_more":false}"#,
+                Some("200 "),
+            )],
         );
         let mismatch_err = slack
             .post_verbatim(&child_target, "child ts post", Some("child-key"), &allow)

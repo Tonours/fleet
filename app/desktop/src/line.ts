@@ -137,7 +137,7 @@ export function cameOf({ before, after }: Effect): string {
 }
 
 /** When its agent has brought nothing for so many times, its owner is told. */
-const calls = (n: number) => `après ${inWords(n)} ${n > 1 ? 'essais qui n’apportent' : 'essai qui n’apporte'} rien`;
+export const calls = (n: number) => `après ${inWords(n)} ${n > 1 ? 'essais qui n’apportent' : 'essai qui n’apporte'} rien`;
 
 /** What a proposal adds, in the words of the line. */
 export function adds({ add }: Lesson): string {
@@ -226,7 +226,11 @@ const parts = ['guidance', 'steps', 'keep', 'wakes', 'threatAlways', 'reviewers'
 
 /** The parts that a new line changes of the one that was read. A line without a number of wakes has the daemon's one. */
 export const changes = (was: Workflow, now: Workflow, most: number) =>
-  parts.filter((part) => JSON.stringify(was[part] ?? most) !== JSON.stringify(now[part] ?? most));
+  parts.filter((part) => {
+    if (part === 'steps') return was.steps.length !== now.steps.length ||
+      was.steps.some(({ name, ask }, i) => name !== now.steps[i].name || ask !== now.steps[i].ask);
+    return JSON.stringify(was[part] ?? most) !== JSON.stringify(now[part] ?? most);
+  });
 
 /** Whether the daemon has this very line, with what was put aside. */
 export const sameLine = (one: Workflow, other: Workflow, most: number) =>

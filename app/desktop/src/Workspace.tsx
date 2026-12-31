@@ -404,6 +404,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The ones that its owner launched: no reading has the last ones yet. */
   const [launched, launch] = useState<ReadonlySet<string>>(new Set());
   /** The page of a new order shows. */
+  const [project, setProject] = useState<string>();
   const [creates, setCreates] = useState(false);
   /** The conversation is beside the factory: the window has room for both. */
   const roomy = useMedia('(min-width: 75rem)');
@@ -1235,7 +1236,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const work = tab && !sheet && space !== 'chief' ? pageOf(space) : undefined;
       if (space === 'factory') {
         if (flanked) place.back();
-        const first = factorySlot?.querySelector<HTMLElement>('[data-item]') ?? factorySlot?.querySelector('h1');
+        const first = [...(factorySlot?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].find((item) => item.getClientRects().length) ?? factorySlot?.querySelector<HTMLElement>('[data-part=project] h1, [data-part=factory]:not([hidden]) h1');
         if (work) toOrder(work);
         else if (!factorySlot?.contains(focus)) first?.focus({ preventScroll: true });
       } else if (space !== 'chief' && !sheet) {
@@ -1687,7 +1688,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const bar = {
     day: { ...counted, calls: inHand.calls },
     hands: inHand.hands,
-    apart: lit !== 'apart' ? undefined : writes ? { name: 'Nouveau travail', word: 'pas encore lancé' } : { name: space === 'machine' ? machines[props.target] : spaces[space], ...(space === 'factory' && inFactory) },
+    apart: lit !== 'apart' ? undefined : space === 'factory' && project ? { name: project } : writes ? { name: 'Nouveau travail', word: 'pas encore lancé' } : { name: space === 'machine' ? machines[props.target] : spaces[space], ...(space === 'factory' && inFactory) },
     lit,
     open(id: string, pointer: boolean) {
       pointed(pointer);
@@ -1962,6 +1963,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               if (!move.current && !elsewhere()) toOrder(page);
             }}
             creates={setCreates}
+            names={setProject}
             loses={lose}
             missing={inHand.on && {
               name: inHand.on.name,

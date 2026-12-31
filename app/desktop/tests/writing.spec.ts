@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, precision, result, seedMessages, today, visit } from './rig';
+import { caretAt, deaf, find, ink, lines, open, poll, precision, result, seedMessages, today, visit, projectPage, toProject } from './rig';
 import { act, look, other } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -135,14 +135,16 @@ const places: Record<string, Place> = {
     start: factory,
     async reach(page) {
       await visit(page, 'Usine');
-      await usine(page).getByRole('button', { name: /^Lignes/ }).click();
-      const line = page.getByRole('article', { name: 'Ligne de web' });
+      const line = projectPage(page);
+      if (!await line.isVisible()) await toProject(page);
+      for (const [part, label] of [['Code', 'Consignes pour l’agent'], ['Réservé', 'Fichiers et dossiers réservés']])
+        await unfold(line.getByLabel(label), line.getByRole('button', { name: 'Changer · ' + part }));
       await unfold(line.getByLabel('Nom de l’étape 1'), line.getByRole('button', { name: 'Ajouter une étape' }));
       await line.getByLabel('Nom de l’étape 1').fill('changelog');
       return line;
     },
     act: /^Revoir/,
-    texts: { 'Consignes pour l’agent': undefined, 'Ce que demande l’étape 1': 300, 'Fichiers et dossiers réservés': undefined },
+    texts: { 'Consignes pour l’agent': 300, 'Ce que demande l’étape 1': 300, 'Fichiers et dossiers réservés': undefined },
   },
   'why an order waits': { start: factory, reach: (page) => ends(page, 'Suspendre…'), act: 'Suspendre', texts: { Pourquoi: 1000 }, rows: [6] },
   'why an order ends': { start: factory, reach: (page) => ends(page, 'Abandonner…'), act: 'Abandonner', texts: { Pourquoi: 1000 }, rows: [6] },

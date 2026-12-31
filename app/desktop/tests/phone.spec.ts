@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, sends, source, today, tool, visit } from './rig';
+import { awake, confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, sends, source, today, tool, visit, projectPage, toProject } from './rig';
 import { act, look, other, title } from './sheet';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
@@ -217,8 +217,9 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
     };
   },
   async 'the line of a project'(page) {
-    const { rig, view } = await factory(page);
-    await view.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
+    const { rig } = await factory(page);
+    const view = await toProject(page);
+    await view.getByRole('button', { name: 'Changer · Code' }).tap();
     const text = view.getByLabel('Consignes pour l’agent');
     await text.fill('Utilise npm.');
     await view.getByRole('button', { name: 'Revoir le changement' }).tap();
@@ -226,7 +227,7 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
       ...{ rig, request: 'line' },
       send: () => view.getByRole('button', { name: 'Enregistrer' }).click(),
       kept: () => expect(view.getByLabel('Changements')).toContainText('Utilise npm.'),
-      done: () => expect(view.getByText(/Les prochains ordres suivront cette ligne/)).toBeVisible(),
+      done: () => expect(view.getByText(/Les prochains travaux suivront ces étapes/)).toBeVisible(),
     };
   },
   async 'a correction'(page) {
@@ -287,8 +288,8 @@ const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
     });
     rig.chat.factory.study = { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] };
     await page.clock.runFor(21_000);
-    await view.getByRole('button', { name: /^Améliorer/ }).tap();
-    const row = view.getByRole('listitem').filter({ hasText: 'Raccourcir' });
+    await toProject(page);
+    const row = projectPage(page).getByRole('listitem').filter({ hasText: 'Raccourcir' });
     return { rig, asks: 'order', row, act: row.getByRole('button', { name: /^(Lanc|Vérifier l’envoi)/ }) };
   },
   async 'an order that the Chief wrote'(page) {
@@ -430,7 +431,7 @@ test.describe('a phone', () => {
     const { improvements } = rig.chat.factory.study!;
     /** With what follows it, its page can go on until it is at the top. */
     for (const id of ['i1-3', 'i1-4', 'i1-5']) improvements.push({ ...improvements[0], id, title: `Autre amélioration, ${id}` });
-    const view = page.getByRole('region', { name: 'Usine', exact: true });
+    const view = projectPage(page);
     await page.clock.runFor(21_000);
     await expect(view.getByText('Autre amélioration')).toHaveCount(3);
     const under = async (part: Locator) => (await part.boundingBox())!.y - (await view.boundingBox())!.y;

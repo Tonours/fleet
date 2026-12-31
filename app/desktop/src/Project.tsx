@@ -1,0 +1,124 @@
+import { ChevronLeft } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, useFalls } from '#components/ui/button';
+import { useHand, useMoves, useRows, useStill } from './Day';
+import { composing } from './dialogue';
+import type { OrderRow } from './factory';
+import { flowOf, stateOf } from './flow';
+import { arrive } from './motion';
+import { ProjectLearnt, type StudyProps } from './ProjectLearnt';
+import { ProjectSteps } from './ProjectSteps';
+import { Ring } from './Ring';
+
+interface Props extends Omit<StudyProps, 'study'> {
+  study?: StudyProps['study'];
+  open: OrderRow[];
+  closed: OrderRow[];
+  back: () => void;
+  more?: () => void;
+  by: (row: OrderRow) => string;
+  children: ReactNode;
+}
+
+function Works({ rows, by, offline, opens }: Pick<Props, 'by' | 'offline' | 'opens'> & { rows: OrderRow[] }) {
+  const falls = useFalls(rows.map(({ id }) => id).join());
+  return (
+    <ul className="project-works" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
+      {rows.map((row) => {
+        const { word, mark } = stateOf(row, by(row));
+        return (
+          <li key={row.id} data-work={row.id}>
+            <Button data-item variant="ghost" size="row" className="items-start" onClick={opens(row.id)}>
+              <Ring at={flowOf(row).at} tone={offline && mark === 'running' ? 'resting' : mark} className="h-lh" />
+              <span className="min-w-0">
+                <span className="block truncate font-medium" title={row.title ?? undefined}>
+                  {row.title || row.slug}
+                </span>
+                <span className="fact block">{word}</span>
+              </span>
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export function Project({ open, closed, back, more, by, children, study, ...props }: Props) {
+  const { project, scope, offline, opens } = props;
+  const page = useRef<HTMLElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const over = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const ghosts = useRef<HTMLDivElement>(null);
+  const under = useRef<HTMLDivElement>(null);
+  const walk = useRows(page);
+  const hand = useHand(project);
+  const writing = useHand(project);
+  const ids = open.map(({ id }) => id);
+  const [last, keep] = useState(ids);
+  if (!hand.on && last.join() !== ids.join()) keep(ids);
+  const rows = hand.on ? [...last.flatMap((id) => open.find((row) => row.id === id) ?? []), ...open.filter(({ id }) => !last.includes(id))] : open;
+  useStill(hand.on, page, over, list);
+  useStill(writing.on, page, list, under);
+  useMoves(list, ghosts, new Set(ids));
+  useLayoutEffect(() => {
+    title.current?.focus({ preventScroll: true });
+    arrive(page.current, true);
+  }, []);
+  return (
+    <article
+      data-part="project"
+      aria-label={`Projet ${project}`}
+      ref={page}
+      className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
+      onFocus={walk.onFocus}
+      onKeyDown={(e) => {
+        walk.onKeyDown(e);
+        if (e.key === 'Escape' && !e.defaultPrevented && !composing(e.nativeEvent) && e.currentTarget.contains(e.target as Node)) {
+          e.preventDefault();
+          back();
+        }
+      }}
+    >
+      <div ref={over}>
+        <header className="flex items-start justify-between gap-4 pb-4">
+          <div>
+            <p className="fact">Projet</p>
+            <h1 ref={title} tabIndex={-1} className="mt-1 mb-0 text-2xl font-semibold tracking-tight outline-none phone:text-[1.375rem]">
+              {project}
+            </h1>
+          </div>
+          <Button variant="ghost" onClick={back}>
+            <ChevronLeft className="size-4" />
+            Usine
+          </Button>
+        </header>
+        {children}
+      </div>
+      <section ref={list} className="project-section relative" {...hand.list}>
+        <h2>En cours</h2>
+        {rows.length ? <Works {...{ rows, by, offline, opens }} /> : <p className="m-0 text-muted-foreground">Aucun travail en cours</p>}
+        <div inert ref={ghosts} className="pointer-events-none absolute inset-0" />
+      </section>
+      <div ref={under} {...writing.list}>
+        <ProjectSteps {...{ project, scope, offline }}>{study && <ProjectLearnt {...props} study={study} />}</ProjectSteps>
+        <section className="project-section">
+          <h2>Finis</h2>
+          <div>
+            {closed.length ? (
+              <Works rows={closed} {...{ by, offline, opens }} />
+            ) : (
+              <p className="m-0 text-muted-foreground">Aucun travail fini dans cette liste</p>
+            )}
+            {more && (
+              <Button variant="ghost" onClick={more}>
+                Tous les travaux finis
+              </Button>
+            )}
+          </div>
+        </section>
+      </div>
+    </article>
+  );
+}

@@ -1010,12 +1010,17 @@ test.describe('place', () => {
     await start(page, several());
     await row(page, 'Thème sombre').click();
     const button = (name: string) => inUsine(page).getByRole('button', { name, exact: true });
-    for (const [what, press] of [['a view', button('Lignes')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
+    for (const [what, press] of [['a view', button('Projets')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
       await expect(title(page), what).toHaveText('Thème sombre');
       await step(page, 'Contrôles').focus();
       await visit(page, 'Usine');
       if (what === 'another order') await button('En cours').click();
       await press.click();
+      if (what === 'a view') {
+        await page.getByRole('menuitem', { name: 'portail' }).click();
+        await expect(lit(page)).toHaveText('portail');
+        await page.locator('[data-part=project]').getByRole('button', { name: 'Usine' }).click();
+      }
       await expect(lit(page), what).not.toContainText('Thème sombre');
       await place(page, 'Thème sombre').click();
       await expect(article(page, 'Thème sombre'), what).toBeVisible();

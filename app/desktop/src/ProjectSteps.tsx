@@ -1,0 +1,579 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { Disclosure } from '#components/disclosure';
+import { Notice } from '#components/undo';
+import { MenuChoice, ToolMenu } from '#components/tool-menu';
+import { Button, firstClick, type Wait } from '#components/ui/button';
+import { Input, verbatim } from '#components/ui/input';
+import { Textarea } from '#components/ui/textarea';
+import { unsent } from './board';
+import type { Scope } from './desktop';
+import { cachePrefix, composing, exchange, launches } from './dialogue';
+import { draftAt, Unkept } from './draft';
+import { pieceName } from './factory';
+import { certain } from './FactoryLine';
+import {
+  adds,
+  calls,
+  cameOf,
+  changes,
+  compared,
+  drafted,
+  mistakes,
+  opens,
+  refusal,
+  rows,
+  ruled,
+  sameLine,
+  seenIn,
+  taught,
+  troubleOf,
+  written,
+  type Draft,
+  type Lesson,
+  type ProjectLine,
+} from './line';
+import { moving } from './motion';
+import { until, WaitingLine, whyNot } from './waiting-line';
+import { inOne, limited } from './writing';
+
+type Typed = { revision: string | null; draft: Draft };
+type Step = Draft['steps'][number];
+type Part = keyof typeof rows;
+interface Editor {
+  kept: ReturnType<typeof draftAt<Typed>>;
+  current: () => Draft;
+  change: (part: Partial<Draft>) => void;
+}
+
+const keys = new WeakMap<Step, number>();
+let next = 0;
+function keyOf(step: Step) {
+  if (!keys.has(step)) keys.set(step, ++next);
+  return keys.get(step)!;
+}
+
+function Instructions({ kept, current, change }: Editor) {
+  const text = kept.useOf(() => current().guidance);
+  return (
+    <label className="grid gap-1">
+      Consignes pour l’agent
+      <Textarea rows={3} value={text} limit={ruled(text)} onChange={(e) => change({ guidance: e.currentTarget.value })} />
+      <span className="fact">Une par ligne. Il les lit avec la demande.</span>
+    </label>
+  );
+}
+
+function Extra({ kept, current, change, removed }: Editor & { removed: (restore: () => void) => void }) {
+  const steps = kept.useOf(() => current().steps);
+  const box = useRef<HTMLFieldSetElement>(null);
+  const remove = (at: number) => {
+    const group = box.current!;
+    const items = [...group.querySelectorAll<HTMLElement>('[data-step]')];
+    const timed = moving();
+    const before = items.map((el) => el.offsetTop);
+    if (timed) {
+      const ghost = items[at].cloneNode(true) as HTMLElement;
+      ghost.inert = true;
+      ghost.removeAttribute('data-step');
+      Object.assign(ghost.style, { position: 'absolute', top: before[at] + 'px', width: '100%' });
+      group.append(ghost);
+      const fade = ghost.animate([{}, { opacity: 0 }], timed('leave', 'in'));
+      fade.onfinish = fade.oncancel = () => ghost.remove();
+    }
+    flushSync(() => {
+      change({ steps: steps.filter((_, i) => i !== at) });
+      removed(() => change({ steps: [...current().steps.slice(0, at), steps[at], ...current().steps.slice(at)] }));
+    });
+    if (timed)
+      items.slice(at + 1).forEach((el, i) => el.animate([{ translate: '0 ' + (before[at + i + 1] - el.offsetTop) + 'px' }, {}], timed('settle', 'out')));
+    group.querySelector<HTMLButtonElement>(':scope > button')?.focus({ preventScroll: true });
+  };
+  return (
+    <fieldset ref={box} className="relative m-0 grid min-w-0 gap-3 border-0 p-0">
+      <legend className="mb-1 p-0">Étapes en plus</legend>
+      {steps.map((one, i) => {
+        const set = (part: Partial<Step>) => {
+          const updated = { ...one, ...part };
+          keys.set(updated, keyOf(one));
+          change({ steps: steps.map((step, index) => (i === index ? updated : step)) });
+        };
+        return (
+          <div data-step key={keyOf(one)} className="grid gap-2 @xl:grid-cols-[10rem_minmax(0,1fr)_auto]">
+            <Input
+              {...verbatim}
+              aria-label={`Nom de l’étape ${i + 1}`}
+              placeholder="journal"
+              value={one.name}
+              onChange={(e) => set({ name: e.currentTarget.value })}
+            />
+            <div>
+              <Textarea
+                rows={1}
+                aria-label={`Ce que demande l’étape ${i + 1}`}
+                placeholder="Ajoute une ligne à CHANGELOG.md"
+                value={one.ask}
+                limit={limited(inOne(one.ask), { characters: 300 })}
+                onChange={(e) => set({ ask: e.currentTarget.value })}
+              />
+            </div>
+            <Button variant="ghost" className="justify-self-start" aria-label={`Retirer l’étape ${i + 1}`} onClick={() => remove(i)}>
+              Retirer
+            </Button>
+          </div>
+        );
+      })}
+      {steps.length < 5 && (
+        <Button variant="outline" className="justify-self-start" onClick={() => change({ steps: [...steps, { name: '', ask: '' }] })}>
+          Ajouter une étape
+        </Button>
+      )}
+      <p className="fact">L’agent dit ce qu’il en a fait à chaque version qu’il remet. Fleet ne le vérifie pas.</p>
+    </fieldset>
+  );
+}
+
+function Reserved({ kept, current, change }: Editor) {
+  const keep = kept.useOf(() => current().keep);
+  return (
+    <label className="grid gap-1">
+      Fichiers et dossiers réservés
+      <Textarea {...verbatim} rows={2} value={keep} onChange={(e) => change({ keep: e.currentTarget.value })} />
+      <span className="fact">Un nom par ligne, en plus de ceux d’Etabli.</span>
+    </label>
+  );
+}
+
+function Row({ title, was, now = was, act, children }: { title: string; was: string[]; now?: string[]; act?: ReactNode; children?: ReactNode }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="font-medium">{title}</div>
+          {!children &&
+            compared(was, now).map(({ text, is }, i) =>
+              is === 'gone' ? (
+                <del key={i} className="block text-muted-foreground">
+                  {text}
+                </del>
+              ) : (
+                <span key={i} className={is === 'new' ? 'block' : 'block text-muted-foreground'}>
+                  {text}
+                </span>
+              ),
+            )}
+        </div>
+        {act}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+interface Props {
+  project: string;
+  scope: Scope;
+  offline: boolean;
+  children: ReactNode;
+}
+
+export function ProjectSteps({ project, scope, offline, children }: Props) {
+  const kept = draftAt<Typed>(`${cachePrefix(scope)}line:${project}:draft`);
+  const [read, setRead] = useState<ProjectLine>();
+  const [error, fail] = useState<string>();
+  const [sent, tell] = useState<string>();
+  const [pending, wait] = useState<{ id?: string; wait: Wait }>();
+  const [review, compare] = useState(false);
+  const [opened, open] = useState<Part[]>([]);
+  const [undo, offer] = useState<() => void>();
+  const removed = (restore: () => void) =>
+    offer(() => () => {
+      offer(undefined);
+      restore();
+    });
+  const form = useRef<HTMLFormElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  const saved = read && drafted(read.workflow);
+  const current = () => kept.get()?.draft ?? saved!;
+  const workflow = () => written(current(), read!.workflow.dismissed);
+  const settle = (line: ProjectLine) => {
+    const left = kept.get();
+    if (left && sameLine(line.workflow, written(left.draft, line.workflow.dismissed), line.recipe.wakes)) kept.set(null);
+  };
+  useEffect(() => {
+    if (offline || read) return;
+    let live = true;
+    exchange(scope, 'line', { project }).then(
+      (line) => {
+        if (!live) return;
+        settle(line);
+        fail(undefined);
+        setRead(line);
+      },
+      (error) => live && fail(whyNot(error)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [offline, read]);
+  const count = kept.useOf(() => (read ? changes(read.workflow, workflow(), read.recipe.wakes).length : 0));
+  const invalid = kept.useOf(() => !!read && !!mistakes(workflow()).length);
+  const moved = kept.useOf((typed) => !!typed && typed.revision !== read?.revision);
+  const refused = kept.useOf(() => kept.refused());
+  const enough = kept.useOf(() => !!read && current().steps.length >= 5);
+  kept.useOf(() =>
+    read?.lessons
+      .map((one) => {
+        const now = workflow();
+        return changes(now, taught(now, one), read.recipe.wakes).length;
+      })
+      .join(),
+  );
+  const reviewing = review && !!(count || read?.problem);
+  if (review && !reviewing) compare(false);
+  useLayoutEffect(() => {
+    if (reviewing) form.current!.focus();
+  }, [reviewing]);
+  useLayoutEffect(() => {
+    if (error) alert.current?.scrollIntoView({ block: 'center' });
+  }, [error]);
+  const change = (part: Partial<Draft>) => {
+    const draft = { ...current(), ...part };
+    const left = kept.get();
+    kept.set(JSON.stringify(draft) === JSON.stringify(saved) ? null : { revision: left ? left.revision : read!.revision, draft });
+    compare(false);
+    tell(undefined);
+    fail(undefined);
+  };
+  const editor = { kept, current, change };
+  const add = ({ add }: Lesson) => {
+    const draft = current();
+    if (add.guidance) change({ guidance: [draft.guidance, add.guidance].filter(Boolean).join('\n') });
+    else if (add.step) change({ steps: [...draft.steps, add.step] });
+    else if (add.wakes) change({ wakes: add.wakes });
+    else change({ threatAlways: true });
+  };
+
+  async function save(line: ProjectLine, lesson?: Lesson) {
+    if (pending) return;
+    fail(undefined);
+    tell(undefined);
+    const before = kept.get();
+    const whole = lesson ? { ...line.workflow, dismissed: [...line.workflow.dismissed, lesson.id] } : workflow();
+    try {
+      const reply = await until(exchange(scope, 'line', { project, revision: line.revision ?? undefined, workflow: whole }), {
+        says: lesson ? 'Fleet écarte cette proposition.' : 'Fleet écrit ces étapes.',
+        certain: (error) => certain.includes(String(error)),
+        told: (value) => value && wait({ id: lesson?.id, wait: value }),
+        async receipt() {
+          const found = await exchange(scope, 'line', { project });
+          if (!found.problem && !found.refused && sameLine(found.workflow, whole, found.recipe.wakes)) return found;
+        },
+      });
+      setRead(reply);
+      compare(false);
+      if (reply.refused) {
+        settle(reply);
+        fail(refusal(reply.refused) + '.');
+        tell(undefined);
+      } else {
+        const later = kept.get();
+        if (!lesson && before === later) kept.set(null);
+        else if (later && (!lesson || later.revision === line.revision)) kept.set({ ...later, revision: reply.revision });
+        fail(undefined);
+        tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
+      }
+    } catch (error) {
+      fail(unsent(error) ?? whyNot(error) + '. Ton brouillon reste ici.');
+    } finally {
+      wait(undefined);
+    }
+  }
+
+  if (!read)
+    return (
+      <>
+        <p role={error ? 'alert' : 'status'}>{error ?? (offline ? 'Hors connexion' : 'Lecture des étapes…')}</p>
+        {error || offline ? children : null}
+      </>
+    );
+  const { recipe, workflow: was } = read;
+  const now = workflow();
+  const draft = current();
+  const openNames = opens({ ...read, workflow: now });
+  const toggle = (part: Part) => open(opened.includes(part) ? opened.filter((p) => p !== part) : [...opened, part]);
+  const button = (part: Part, name: string) => {
+    const verb = opened.includes(part) ? 'Fermer' : 'Changer';
+    return (
+      <Button
+        variant="ghost"
+        className="shrink-0 px-0 text-foreground"
+        aria-label={verb + ' · ' + name}
+        aria-expanded={opened.includes(part)}
+        onClick={() => toggle(part)}
+      >
+        {verb}
+      </Button>
+    );
+  };
+  const families = [...new Set([...read.families, draft.reviewers.join(',')].filter(Boolean))];
+  const menu = (name: string, choices: ReactNode) => (
+    <ToolMenu
+      side="bottom"
+      align="end"
+      trigger={
+        <Button variant="ghost" className="shrink-0 px-0 text-foreground" aria-label={'Changer · ' + name}>
+          Changer
+        </Button>
+      }
+    >
+      {choices}
+    </ToolMenu>
+  );
+  const only = (step: Part) => ({ was: rows[step](was, recipe), now: rows[step](now, recipe) });
+  const warning =
+    moved && count && !reviewing ? 'Rien n’est enregistré. Ces étapes ont changé depuis ton brouillon. Relis la comparaison avec la version actuelle.' : error;
+  const evidence = recipe.evidence.some(({ name }) => name === 'base.current') ? recipe.evidence : [...recipe.evidence, { name: 'base.current', when: null }];
+  const n = Math.max(1, count);
+  const drop = () => {
+    kept.set(null);
+    compare(false);
+    offer(undefined);
+    fail(undefined);
+    tell(undefined);
+  };
+  const added = (lesson: Lesson) => !changes(now, taught(now, lesson), recipe.wakes).length;
+  const lessons = read.lessons.filter((one) => changes(was, taught(was, one), recipe.wakes).length);
+  return (
+    <>
+      <form
+        ref={form}
+        tabIndex={-1}
+        aria-label={reviewing ? 'Changements' : 'Étapes du projet'}
+        className="outline-none"
+        onSubmit={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          if (e.defaultPrevented || composing(e.nativeEvent)) return;
+          if (e.key === 'Escape' && (opened.length || reviewing)) {
+            e.preventDefault();
+            compare(false);
+            open([]);
+            form.current?.focus({ preventScroll: true });
+          } else if (launches(e.nativeEvent)) {
+            e.preventDefault();
+            if (!e.repeat) form.current?.querySelector<HTMLButtonElement>('[data-variant=default]')?.click();
+          }
+        }}
+      >
+        <section className="project-section">
+          <h2>Étapes</h2>
+          <div>
+            {read.problem && (
+              <p role="alert">
+                Aucun travail ne part. {read.file} est illisible. Enregistre ces étapes pour le remplacer. {read.problem}
+              </p>
+            )}
+            <ol aria-label="Étapes" className="m-0 list-none p-0">
+              <li>
+                <Row title="Plan" was={['Écrit par l’agent']} />
+              </li>
+              <li>
+                <Row title="Code" {...only('code')} act={!reviewing && button('code', 'Code')}>
+                  {opened.includes('code') && (
+                    <div className="@container grid gap-4 pt-2">
+                      <Instructions {...editor} />
+                      <Extra {...editor} removed={removed} />
+                    </div>
+                  )}
+                </Row>
+              </li>
+              <li>
+                <Row title="Contrôles" was={['Demandés par GitHub, selon la règle de la branche']} />
+              </li>
+              <li>
+                <Row
+                  title="Relecture"
+                  {...only('review')}
+                  act={
+                    !reviewing &&
+                    menu(
+                      'Relecture',
+                      <>
+                        <MenuChoice
+                          name="Relecteur"
+                          value={draft.reviewers.join(',')}
+                          all={[['', 'L’ordre d’Etabli'], ...families.map((one) => [one, one.replaceAll(',', ', puis ') + ' d’abord'] as const)]}
+                          choose={(value) => change({ reviewers: value.split(',').filter(Boolean) })}
+                        />
+                        <MenuChoice
+                          name="Relecture de sécurité"
+                          value={String(draft.threatAlways)}
+                          all={[
+                            ['false', 'Selon le changement'],
+                            ['true', 'À chaque changement'],
+                          ]}
+                          choose={(value) => change({ threatAlways: value === 'true' })}
+                        />
+                      </>,
+                    )
+                  }
+                />
+              </li>
+              <li>
+                <Row title="Fusion" was={['Toujours toi, sur GitHub.']} />
+              </li>
+              <li>
+                <Row
+                  title="Arrêt"
+                  {...only('stop')}
+                  act={
+                    !reviewing &&
+                    menu(
+                      'Arrêt',
+                      <MenuChoice
+                        name="T’appeler"
+                        value={String(draft.wakes ?? recipe.wakes)}
+                        all={Array.from({ length: recipe.wakes }, (_, i) => [String(i + 1), calls(i + 1)])}
+                        choose={(value) => change({ wakes: +value === recipe.wakes ? null : +value })}
+                      />,
+                    )
+                  }
+                />
+              </li>
+            </ol>
+            <Disclosure summary="Un projet peut en demander plus que Fleet, jamais moins.">
+              <p>Les travaux en cours gardent leurs étapes. La relecture revient toujours à une autre famille de modèles.</p>
+              <ul>
+                {evidence.map(({ name, when }) => (
+                  <li key={name}>
+                    {pieceName(name)}
+                    {when &&
+                      !(name === 'review.threat' && draft.threatAlways) &&
+                      (name === 'review.attack_tests' ? ' · quand la relecture en demande' : ' · selon le changement')}
+                  </li>
+                ))}
+              </ul>
+            </Disclosure>
+          </div>
+        </section>
+        <section className="project-section">
+          <h2>Réservé</h2>
+          <div>
+            <Row title="Fichiers et dossiers" {...only('keep')} act={!reviewing && button('keep', 'Réservé')}>
+              {opened.includes('keep') && <Reserved {...editor} />}
+            </Row>
+            <p className="m-0 text-muted-foreground">
+              Aucun travail n’y touche, même si la demande l’autorise.
+              {!!openNames.length &&
+                ` Exception pour ${new Intl.ListFormat('fr').format(openNames)}, avec une relecture de sécurité à chaque version. Ajoute ce nom pour le réserver.`}
+            </p>
+          </div>
+        </section>
+        <Problems {...editor} shown={opened.includes('code')} read={read} />
+        {warning && (
+          <p ref={alert} role="alert" className="my-2 text-destructive">
+            {warning}
+          </p>
+        )}
+        {sent && <p role="status">{sent}</p>}
+        <div data-part="sends" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-background empty:hidden">
+          {undo && !enough && (
+            <Notice undo={undo} forget={() => offer(undefined)}>
+              Étape retirée
+            </Notice>
+          )}
+          {!!(count || read.problem) && (
+            <>
+              <Button
+                variant="default"
+                disabled={invalid || !!pending || (reviewing && offline)}
+                wait={!pending?.id ? pending?.wait : undefined}
+                waiting={!!pending && !pending.id && 'Enregistrement…'}
+                onClick={firstClick(() => {
+                  if (reviewing) return save(read);
+                  open([]);
+                  offer(undefined);
+                  compare(true);
+                })}
+              >
+                {reviewing ? `Enregistrer ${n} changement${n > 1 ? 's' : ''}` : n > 1 ? `Revoir les ${n} changements` : 'Revoir le changement'}
+              </Button>
+              {reviewing && (
+                <Button variant="outline" disabled={!!pending} onClick={() => compare(false)}>
+                  Continuer à modifier
+                </Button>
+              )}
+              <Button variant="ghost" className="half:px-1" disabled={!!pending} onClick={drop}>
+                {moved ? 'Repartir de la version actuelle' : 'Annuler tout'}
+              </Button>
+
+              {refused && <Unkept className="half:sr-only" />}
+              {pending && !pending.id && <WaitingLine wait={pending.wait} />}
+            </>
+          )}
+        </div>
+      </form>
+      <section className="project-section">
+        <h2>Appris</h2>
+        <div className="grid gap-5">
+          {!reviewing && !!lessons.length && (
+            <section aria-label="Propositions du projet">
+              <ul className="m-0 grid list-none gap-4 p-0">
+                {lessons.map((one) => (
+                  <li key={one.id} className="flex flex-wrap items-start gap-2">
+                    <div className="min-w-[min(100%,16rem)] flex-1">
+                      <div className="font-medium">{adds(one)}</div>
+                      <div className="text-muted-foreground">{troubleOf(one)}</div>
+                      <div>{seenIn(one)}</div>
+                    </div>
+                    {added(one) ? (
+                      <Button variant="outline" onClick={() => form.current?.focus()}>
+                        Revoir
+                      </Button>
+                    ) : (
+                      <>
+                        <Button variant="outline" onClick={() => add(one)}>
+                          Ajouter
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          disabled={offline || !!pending}
+                          wait={pending?.id === one.id ? pending.wait : undefined}
+                          onClick={() => save(read, one)}
+                        >
+                          Écarter
+                        </Button>
+                      </>
+                    )}
+                    {pending?.id === one.id && <WaitingLine wait={pending.wait} />}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {!!read.effects.length && (
+            <Disclosure summary="Ce que tes ajouts ont changé">
+              {read.effects.map((one) => (
+                <p key={one.id}>
+                  {troubleOf(one)} · {cameOf(one)}
+                </p>
+              ))}
+            </Disclosure>
+          )}
+          {children}
+        </div>
+      </section>
+    </>
+  );
+}
+
+function Problems({ kept, current, shown, read }: Editor & { shown: boolean; read: ProjectLine }) {
+  const wrong = kept.useOf(() => mistakes(written(current(), read.workflow.dismissed), shown).join('. '));
+  return (
+    wrong && (
+      <p role="alert" className="my-2 text-destructive">
+        {wrong}.
+      </p>
+    )
+  );
+}

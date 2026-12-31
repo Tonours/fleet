@@ -8,7 +8,8 @@ import { isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, tit
 import { useAct } from './FactoryLine';
 import { WaitingLine } from './waiting-line';
 
-interface Props {
+export interface StudyProps {
+  project: string;
   scope: Scope;
   study: Study;
   now: string;
@@ -68,7 +69,7 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study: read, now, offline, acted, started, opens, going, agent }: Props) {
+export function ProjectLearnt({ project, scope, study: read, now, offline, acted, started, opens, going, agent }: StudyProps) {
   const { wait, send, of } = useAct(scope, (work, act) => {
     acted();
     const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
@@ -80,8 +81,8 @@ export function Studied({ scope, study: read, now, offline, acted, started, open
   if (!wait && study !== read) show(read);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
-  const waiting = study.improvements.filter(({ state }) => state === 'open');
-  const decided = study.improvements.filter(({ state }) => state !== 'open');
+  const waiting = study.improvements.filter(({ state, target }) => target === project && state === 'open');
+  const decided = study.improvements.filter(({ state, target }) => target === project && state !== 'open');
   const falls = useFalls(`${running} ${waiting.map(({ id }) => id)}`);
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
@@ -89,7 +90,7 @@ export function Studied({ scope, study: read, now, offline, acted, started, open
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
-          Tous les {every} ordres terminés, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne part sans toi.
+          Tous les {every} ordres terminés, tous projets confondus, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne part sans toi.
         </p>
       </header>
       <div className="grid justify-items-start gap-2 text-sm/5">
@@ -129,7 +130,7 @@ export function Studied({ scope, study: read, now, offline, acted, started, open
                       <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Reason one={one} study={study} />
-                      <div className="mt-1 flex flex-wrap gap-2">
+                      <div className="mt-1 flex flex-wrap items-start gap-2">
                         <Button variant="default" disabled={off} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
                           Lancer sur {one.target}
                         </Button>

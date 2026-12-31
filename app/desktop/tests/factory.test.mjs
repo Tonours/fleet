@@ -80,6 +80,7 @@ const plain = { threatAlways: false, keep: [], reviewers: [], wakes: null, steps
 test('a line is compared part by part, and its mistakes are said before it is sent', () => {
   assert.deepEqual(changes(plain, plain, 3), []);
   assert.deepEqual(changes(plain, { ...plain, wakes: 1, keep: ['db'] }, 3), ['keep', 'wakes']);
+  assert.ok(sameLine({ ...plain, steps: [{ ask: 'Run lint', name: 'lint' }] }, { ...plain, steps: [{ name: 'lint', ask: 'Run lint' }] }, 3));
   assert.ok(sameLine(plain, { ...plain, wakes: 3 }, 3));
   assert.ok(!sameLine(plain, { ...plain, dismissed: ['lint'] }, 3));
   assert.deepEqual(rows.keep({ ...plain, keep: ['db'] }, { keep: ['scripts'] }), ['scripts, db']);

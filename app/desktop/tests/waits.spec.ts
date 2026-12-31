@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { beside, cause, day, morning, name, now as today, place } from './beside';
 import { order } from './factory';
-import { find, open, places, request, sends, visit } from './rig';
+import { find, open, places, request, sends, visit, projectPage, toProject } from './rig';
 import { act, agent, look, other, sheet, title, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -11,7 +11,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
 const stopped = () => order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, acts: ['suspend'] });
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).or(projectPage(page));
 const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau travail' });
 /** The page of the factory, or the order that stands in its place. */
 const here = (page: Page) => view(page).or(sheet(page));
@@ -614,7 +614,7 @@ const found = (id: string, title: string): Improvement => ({
 });
 test('In a study each act says beside itself what it waits for and why it did not leave', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-  await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+  await toProject(page);
   const [first, second] = ['Dire comment', 'Raccourcir'].map((title) => view(page).getByRole('listitem').filter({ hasText: title }));
   await expect(second).toBeVisible();
   await stop(page);
@@ -640,12 +640,13 @@ for (const [what, name, act, over] of [
 ] as const)
   test(`In a study what was asked keeps its place until it is over: ${what}`, { tag: '@flow' }, async ({ page }) => {
     const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
-    await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+    await toProject(page);
     const next = view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Lancer sur web' });
     await expect(next).toBeVisible();
     await stop(page);
     const held = holdRequest('order');
     const place = async (name: string) => (({ x, y }) => ({ x, y }))((await button(page, name).first().boundingBox())!);
+    await button(page, name).first().scrollIntoViewIfNeeded();
     const before = await place(name);
     await button(page, name).first().press('Enter');
     await expect.poll(held.calls).toBe(1);
@@ -653,7 +654,7 @@ for (const [what, name, act, over] of [
     const read = chat.factory.calls.length;
     await page.clock.runFor(21_000);
     await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
-    if (act.act === 'improve') await expect(view(page).getByRole('button', { name: /^Améliorer/ })).not.toContainText('2');
+    if (act.act === 'improve') await expect(page.locator('[data-projects]')).toContainText('1');
     chat.factory.failure = 'offline';
     await lose(page, held, () => chat.factory.calls.length);
     await expect(line(page).filter({ visible: true })).toHaveText(`Hors connexion. ${unsure}`);

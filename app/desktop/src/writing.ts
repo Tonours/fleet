@@ -253,9 +253,10 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   return told(canonical.slice(0, read) + '…');
 }
 
-/** How many characters the owner wrote too many for a letter, once its subject has given all the way it can. */
-export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string) {
-  return excess(words, { bytes: bytes - weight(about ? `Réf : ${least(about.canonical)}\n\n` : '') });
+/** How many characters the owner wrote too many for a letter with its `files`, once its subject has given all it can. */
+export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string, files = '') {
+  const rest = [about && `Réf : ${least(about.canonical)}`, files].filter(Boolean).join('\n\n');
+  return excess(words, { bytes: bytes - weight(rest && rest + '\n\n') });
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

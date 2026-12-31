@@ -69,6 +69,7 @@ import {
   type Message,
   type Page,
   type ProfileOption,
+  type SavedAttachment,
   type Subject,
   type Turn,
   type Watch,
@@ -213,6 +214,8 @@ function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string
   });
 }
 
+const attachmentLine = ({ name, mime, size, path }: SavedAttachment) =>
+  `[Pièce jointe : ${name} (${mime}, ${formatFileSize(size)}) -> ${path}]`;
 const ATTACHMENT_LINE = /^\[Pièce jointe : (.+?) \(([^,]+), ([^)]+)\) -> (.+)\]$/;
 
 function parseUserMessage(raw: string): {
@@ -1647,9 +1650,7 @@ export function Conversation({
           const preview = pendingFiles[idx]?.previewUrl;
           if (preview) attachmentPreviewCache.set(item.path, preview);
         });
-        attachmentLines = saved
-          .map((item) => `[Pièce jointe : ${item.name} (${item.mime}, ${formatFileSize(item.size)}) -> ${item.path}]`)
-          .join('\n');
+        attachmentLines = saved.map(attachmentLine).join('\n');
       } catch (reason) {
         if (alive.current) {
           setBusy(false);
@@ -1896,7 +1897,10 @@ export function Conversation({
     disabled: busy || uncertain,
   });
   const words = toSend(writing);
-  const extra = surplus(topics.at(-1), written);
+  /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
+  const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
+  /** What is typed ahead goes without the files of what leaves. */
+  const extra = surplus(topics.at(-1), written, leaves ? '' : room);
   const sendable = (!!words.trim() || files.length > 0) && !extra;
   const halted =
     stopped ||

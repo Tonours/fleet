@@ -4,7 +4,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { about, afterWorkspaceResize, faint, headline, here, offered, poll, raw, request, scrolls, seedMessages, shapes, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
+import { about, afterWorkspaceResize, faint, headline, here, offered, poll, raw, request, seedMessages, shapes, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -1455,15 +1455,18 @@ test.describe('on a phone', () => {
     // A press beside it, on the row itself, only closes it. The list stays there as long as after a finger.
     await page.clock.pauseAt(now + 2 * minute);
     await page.touchscreen.tap(from.x + from.width - 10, from.y + 12);
+    let left = 1_200;
     const gone = async () => {
       await page.clock.runFor(20);
+      left -= 20;
       return menu(page).count();
     };
     await expect.poll(gone, { intervals: [20] }).toBe(0);
     await expect(row).toBeFocused();
-    await page.clock.runFor(800);
+    await page.clock.runFor(left - 1);
+    await expect(pane(page)).toHaveAttribute('data-hand');
     expect(await heights(pane(page))).toEqual(places);
-    await page.clock.runFor(400);
+    await page.clock.runFor(1);
     await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
     await expect(pane(page)).toBeVisible();
   });
@@ -1531,7 +1534,7 @@ test.describe('on a phone', () => {
     await expect(pane(page)).not.toHaveAttribute('data-hand');
   });
 
-  test('A finger that moves, lifts sooner, or stops a page that scrolls opens no menu', { tag: '@flow' }, async ({ page }) => {
+  test('A finger that moves or lifts sooner opens no menu', { tag: '@flow' }, async ({ page }) => {
     const { hand } = await touched(page);
     await page.clock.pauseAt(now + minute);
     const row = work(page, 'Importer les contacts');
@@ -1541,19 +1544,56 @@ test.describe('on a phone', () => {
     await page.clock.runFor(2_000);
     await expect(menu(page)).toHaveCount(0);
     await hand.lost();
-    const { x, y } = await within(row);
-    const from = await pane(page).evaluate((el) => el.scrollTop);
-    for (const step of [2, 4]) await scrolls(pane(page), from - step);
-    await hand.down({ x, y: y + 4 });
-    await page.clock.runFor(2_000);
-    await expect(menu(page)).toHaveCount(0);
-    await hand.lost();
     await hand.down(await within(row));
     await page.clock.runFor(440);
     await hand.up();
     await page.clock.resume();
     await expect(chosen(page)).toHaveText(/Importer les contacts/);
     await expect(menu(page)).toHaveCount(0);
+  });
+
+  test('A finger that stops a list thrown by another one opens no menu, however late the page hears of it', { tag: '@flow' }, async ({ page }) => {
+    const { hand } = await touched(page);
+    await page.clock.pauseAt(now + minute);
+    const row = work(page, 'Importer les contacts');
+    const top = () => pane(page).evaluate((el) => el.scrollTop);
+    /** The page hears of a scroll so long after the first finger, then of the second one so long after that, or before, and that one had landed so long before. */
+    const told = {
+      'the list moved 99 ms before': { hears: 2_900, comes: 99, menus: 0 },
+      'the list moved 100 ms before': { hears: 2_900, comes: 100, menus: 1 },
+      'the page is late to hear of the finger': { hears: 1_000, comes: 150, landed: 60, menus: 0 },
+      'the page is late to hear of the scroll': { hears: 1_000, comes: -200, menus: 0 },
+      'the list moves by itself, 3 s after': { hears: 3_000, comes: 0, menus: 1 },
+      'something else scrolls': { hears: 1_000, comes: 0, menus: 1, part: '#main-pane textarea' },
+    };
+    for (const [what, { hears, comes, menus, ...own }] of Object.entries(told)) {
+      const { landed = 0, part = '[data-part=day]' } = own as { landed?: number; part?: string };
+      await hand.down(await within(row));
+      const from = await top();
+      await hand.by(-40, 4);
+      hand.rest(200);
+      await hand.up();
+      await expect.poll(top).toBeGreaterThan(from);
+      const { x, y } = (await row.boundingBox())!;
+      const scroll = () => page.locator(part).dispatchEvent('scroll');
+      const land = async () => {
+        await page.evaluate((landed) => {
+          const old = (e: Event) => Object.defineProperty(e, 'timeStamp', { value: performance.now() - landed });
+          addEventListener('touchstart', old, { capture: true, once: true });
+        }, landed);
+        await hand.down({ x: x + 60, y: y + 12 });
+      };
+      const [first, then] = comes < 0 ? [land, scroll] : [scroll, land];
+      await page.clock.runFor(hears);
+      await first();
+      await page.clock.runFor(Math.abs(comes));
+      await then();
+      await page.clock.runFor(450 + Math.min(0, comes));
+      await expect(menu(page), what).toHaveCount(menus);
+      await hand.lost();
+      if (menus) await page.keyboard.press('Escape');
+      await expect.poll(() => page.clock.runFor(20).then(() => menu(page).count()), { intervals: [20] }).toBe(0);
+    }
   });
 
   test('The list is held until the last finger has left it', { tag: '@flow' }, async ({ page }) => {

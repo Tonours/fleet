@@ -507,13 +507,16 @@ test('An outage stays where it stands, with the hour of its list, when that list
 });
 
 test('Orders that Fleet no longer gives are not counted, nor told', { tag: '@flow' }, async ({ page }) => {
-  const { options } = await start(page, all());
+  const { chat, options } = await start(page, all(), told());
   await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
+  Object.assign(chat.factory, { failure: 'timeout', orders: [theme()] });
+  await expect(pane(page)).toContainText('Les ordres de cette page datent');
   options.refuse = true;
   await poll(page);
   await expect(space(page, /^Usine/)).toHaveCount(0);
   await expect(title(page)).toHaveText('Six travaux t’attendent, dont trois questions');
   await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
+  await expect(pane(page)).not.toContainText('Les ordres de cette page');
 });
 
 test('The hour of the day is the one of its last reading, even when nothing has changed', { tag: '@flow' }, async ({ page }) => {
@@ -955,8 +958,11 @@ test('The rows that a hand unfolds keep their height under it', { tag: '@flow' }
   await drawn(page);
   const places = await heights(pane(page));
   chat.factory.orders = many({ remarks: 12, pr: pr('portail', 306, { weakened: ['tests/connexion.test.ts'] }) });
-  await expect(work(page, 'Travail 6')).toContainText('12 remarques à lire.');
+  const says = work(page, 'Travail 6').locator('[data-part=says]');
+  await expect(says).toContainText('12 remarques à lire.');
   expect(await heights(pane(page))).toEqual(places);
+  expect(await says.evaluate((el) => el.scrollHeight > el.clientHeight), 'it has more lines than its place').toBe(true);
+  await expect(says, 'none of them runs over the next row').toHaveCSS('overflow', 'hidden');
 });
 
 test('What was unfolded stays so while another page shows', { tag: '@flow' }, async ({ page }) => {
@@ -1457,14 +1463,24 @@ test.describe('on a phone', () => {
     await expect(name(page)).toBeVisible();
   });
 
-  test('A message that arrives late leaves its owner on a page where nothing has the focus any more', { tag: '@flow' }, async ({ page }) => {
+  const blur = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement).blur());
+
+  test('A message that arrives late opens Fleet for an owner who has turned to nothing else', { tag: '@flow' }, async ({ page }) => {
     const arrives = await sends(page, /^Aujourd’hui/);
-    await space(page, /^Mes PR/).tap();
-    await expect(space(page, /^Mes PR/)).toHaveAttribute('aria-current', 'page');
-    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await blur(page);
     await arrives();
-    await expect(space(page, /^Mes PR/)).toHaveAttribute('aria-current', 'page');
+    await expect(space(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
   });
+
+  for (const [from, to] of [[/^Aujourd’hui/, /^Mes PR/], [/^Fleet/, /^Aujourd’hui/]])
+    test(`A message sent from ${from.source.slice(1)} that arrives late leaves its owner on a page where nothing has the focus`, { tag: '@flow' }, async ({ page }) => {
+      const arrives = await sends(page, from);
+      await space(page, to).tap();
+      await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+      await blur(page);
+      await arrives();
+      await expect(space(page, to)).toHaveAttribute('aria-current', 'page');
+    });
 
   test('A message that arrives late leaves its owner on the question that they have opened since', { tag: '@flow' }, async ({ page }) => {
     const arrives = await sends(page, /^Aujourd’hui/);

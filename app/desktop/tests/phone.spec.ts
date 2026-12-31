@@ -566,6 +566,8 @@ test.describe('a phone', () => {
     await page.clock.runFor(400);
     await today(page).click();
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
+    /** The page goes back in the history a moment after the day is chosen: that would end a reload. */
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
 
     const first = rig.holdRequest('snapshot');
     await page.reload();

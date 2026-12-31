@@ -778,21 +778,31 @@ fn a_pull_request_takes_a_mac_only_for_what_it_touches() {
     let systems = |job: &str| desktop["jobs"][job]["strategy"]["matrix"]["os"].clone();
     let both = json!(["ubuntu-24.04", "macos-15"]);
     assert_eq!(json!(systems("native")), both);
+    // A job reads the answer of another one only when it needs it.
+    for (workflow, job) in [
+        (&ci, "macos-build"),
+        (&desktop, "interface"),
+        (&desktop, "native"),
+    ] {
+        let needs = workflow["jobs"][job]["needs"].as_str();
+        assert_eq!(needs, Some("scope"), "{job}");
+    }
     // Without an answer, the Macs run it all.
     for (answer, used) in [("true", true), ("", true), ("false", false)] {
-        let given = |system: &str| {
-            json!({
-                "needs": { "scope": { "outputs": { "daemon": answer, "window": answer } } },
+        let evaluate_with = |output: &str, expression: &Value, system: &str| {
+            let given = json!({
+                "needs": { "scope": { "outputs": { output: answer } } },
                 "runner": { "os": system },
-            })
-        };
-        let evaluate = |expression: &Value, system: &str| {
-            evaluate_in(expression.as_str().expect("expression"), &given(system))
+            });
+            evaluate_in(expression.as_str().expect("expression"), &given)
         };
         for job in ["macos-build", "macos-tests"] {
             let condition = &ci["jobs"][job]["if"];
-            assert_eq!(evaluate(condition, "Linux"), json!(used), "{job}");
+            let runs = evaluate_with("daemon", condition, "Linux");
+            assert_eq!(runs, json!(used), "{job}");
         }
+        let evaluate =
+            |expression: &Value, system: &str| evaluate_with("window", expression, system);
         let interface = if used {
             both.clone()
         } else {

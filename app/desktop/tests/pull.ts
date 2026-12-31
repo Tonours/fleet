@@ -1,6 +1,7 @@
+import { expect, type Page } from '@playwright/test';
 import type { Member } from '../src/desktop';
 import type { ChangedFile, Check } from '../src/pull';
-import { now, portal, search, type day } from './beside.ts';
+import { name, now, portal, search, type day } from './beside.ts';
 
 type Day = Parameters<typeof day>[1];
 type Request = { number: number; head: string; base?: string; files?: number };
@@ -131,4 +132,13 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
       prepare?.(chat);
     },
   };
+}
+
+/** The page of this agent, by its name. */
+export async function opens(page: Page, agent: string) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill(agent);
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText(agent);
 }

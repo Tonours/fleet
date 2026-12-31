@@ -1,5 +1,8 @@
 import type { Wait } from '#components/ui/button';
-import { foundAt, nearOf, nextNumber, readCorrections, withdrawn, written, type Correction, type Corrections } from './correction';
+import {
+  followed, foundAt, nearOf, nextNumber, placed, readCorrections, shows, withdrawn, written,
+  type Correction, type Corrections,
+} from './correction';
 import type { Scope } from './desktop';
 import { cachePrefix, operationId } from './dialogue';
 import { saved, shared } from './kept';
@@ -12,6 +15,8 @@ function desk(key: string) {
   const kept = saved<Corrections>(key, readCorrections, (state) => (state.items.length || state.leaving ? JSON.stringify(state) : null));
   /** The one whose box they are in. This device keeps it from its first letter. */
   const open = shared<Correction | undefined>(undefined);
+  /** Another commit is there, and waits for them to leave that box. */
+  const behind = shared(false);
   /** What their act says while this window waits for the reply to their message, or for its receipt. */
   const flight = shared<{ says: string; wait?: Wait } | undefined>(undefined);
   /** Why a message did not leave, for as long as the same one (`still`) would. With the same `body` it is the same operation. */
@@ -28,9 +33,9 @@ function desk(key: string) {
     lists.set(name, now);
     return now;
   }
-  /** Those that wait, and those that left on this commit: of a file, or all of them. */
+  /** Those that show on this version: of a file, or all of them. */
   const of = (head: string, file?: string) =>
-    listed(file === undefined ? 'all' : 'file:' + file, (own) => (!own.sent || own.sent === head) && (file === undefined || own.file === file));
+    listed(`${head} ${file ?? ''}`, (own) => shows(own, head) && (file === undefined || own.file === file));
   const use = (list: () => readonly Correction[]) => {
     kept.useOf(list);
     return open.useOf(list);
@@ -38,6 +43,7 @@ function desk(key: string) {
   return {
     kept,
     open,
+    behind,
     flight,
     failed,
     useAll: (head: string) => use(() => of(head)),
@@ -51,6 +57,10 @@ function desk(key: string) {
       const known = of(head, file).find((one) => !one.sent && foundAt(lines, one) === index);
       const { items } = kept.get();
       return known ?? { id: operationId(), n: nextNumber(items, head), file, line: lines[index] as Line, near: nearOf(lines, index), head };
+    },
+    /** They are read on this version from now on. */
+    follow(found: ReturnType<typeof placed>, head: string) {
+      if (followed(kept.get(), found, head) !== kept.get()) kept.change((state) => followed(state, found, head));
     },
     write: (one: Correction, words: string) => kept.change((state) => written(state, one, words)),
     withdraw(one: Correction) {

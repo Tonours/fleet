@@ -12,7 +12,7 @@ import { inSentence, unsent } from './board';
 import { useCompletion } from './Completion';
 import { agentFinished, handed, letterBack, told, unsentOf, type Corrections } from './correction';
 import { correctionsOf } from './corrections';
-import { hears, type Scope } from './desktop';
+import { hears, memberPull, type Scope } from './desktop';
 import {
   cachePrefix, exchange, launches, memory, operationId, submitsMessage,
   type AgentMessage, type AgentLine, type AgentTarget,
@@ -56,6 +56,15 @@ function waiting(key: string): Writing {
 
 /** The words that would show in it, or that wait under a proposal without a word. */
 export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
+
+/** Whether the owner left something for it: words, or corrections on the lines of its pull request. */
+export function waitsFor(scope: Scope, target: AgentTarget) {
+  if (agentDraft(scope, target)) return true;
+  const { missions } = scope.board.desktop;
+  const member = missions.flatMap(({ members }) => members).find(({ id, generation }) => id === target.thread && generation === target.generation);
+  const pull = member && memberPull(member);
+  return !!pull && unsentOf(correctionsOf(scope, pull).kept.get()).length > 0;
+}
 
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {

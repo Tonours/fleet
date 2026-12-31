@@ -9,12 +9,13 @@ const offset = (box: HTMLElement, row: Element) =>
 /**
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
- * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
- * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. All
- * that scrolls is in one element. Where rows stand side by side, `reads` names the one to hold before the others.
+ * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. A field where one
+ * writes holds it before them all, and at the top too. Once asked for its end, it follows it until the owner goes up or
+ * presses something in it, and again once they are back there. All that scrolls is in one element. Where rows stand side
+ * by side, `reads` names the one to hold before the others.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
-  const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
+  const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }>; writes?: boolean }>({ top: 0, end: 0, rows: [] });
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
@@ -37,13 +38,16 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     const edge = start + (over ? over + 1 : 0);
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
+      const at = document.activeElement;
+      const field = at instanceof HTMLTextAreaElement && el.contains(at) ? at.closest<HTMLElement>('[data-target]') : null;
       const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
       const wanted = reads?.();
-      const first = (wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0];
+      const first = field ?? ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0]);
       place.current = {
         top: el.scrollTop,
         end: end(),
         rows: first?.dataset.target !== undefined ? [{ row: first.dataset.target, at: offset(el, first) }] : [],
+        writes: !!field,
       };
       return;
     }
@@ -61,7 +65,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       away.current = true;
       return;
     }
-    const { top, end: ended, rows } = place.current;
+    const { top, end: ended, rows, writes } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
     if (follows.current && owner.starts) {
@@ -78,7 +82,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
     if (follows.current) el.scrollTop = el.scrollHeight;
-    else if (top > 0 && rows.length) {
+    else if ((top > 0 || writes) && rows.length) {
       const deltas = rows.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
         return node ? [offset(el, node) - at] : [];

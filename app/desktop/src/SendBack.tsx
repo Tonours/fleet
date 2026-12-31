@@ -3,6 +3,7 @@ import { useEffectEvent, useLayoutEffect, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { mac } from '#components/spaces';
 import { Button, firstClick } from '#components/ui/button';
+import { cn } from '#lib/utils';
 import type { Dialogue } from './AgentDialogue';
 import { mostCharacters, unsentOf, type Correction } from './correction';
 import { launches } from './dialogue';
@@ -23,7 +24,7 @@ const seen = (parts: NodeListOf<HTMLElement>) => [...parts].find((part) => part.
  * where it was left. On a phone it is only read again: the keyboard comes once a finger touches its words.
  */
 function leadTo({ id, file }: Correction, pull: Pull) {
-  const card = () => seen(document.querySelectorAll(`[data-remark="${id}"]`));
+  const card = () => seen(document.querySelectorAll(`[data-target="remark:${id}"]`));
   const change = seen(document.querySelectorAll(`[data-part=agent-pull][data-pull="${CSS.escape(identity(pull))}"]`));
   for (const row of rowsOf(file).reverse()) {
     if (card()) break;
@@ -52,6 +53,7 @@ export function SendBack({ dialogue, name, act, word, off, leave }: {
   const { desk, pull, waits, letterBack, sendBack, limit, said, later, shown } = dialogue;
   const flight = desk.flight.use();
   const failed = desk.failed.use();
+  const behind = desk.behind.use();
   const count = desk.kept.useOf((state) => state.leaving?.ids.length ?? unsentOf(state).length);
   const long = desk.kept.useOf(({ items, words }) =>
     items.find(({ id, sent }) => !sent && limited(words[id] ?? '', { characters: mostCharacters }).past),
@@ -126,8 +128,10 @@ export function SendBack({ dialogue, name, act, word, off, leave }: {
           )}
         </Button>
         <WaitingLine wait={flight?.wait} problem={problem || undefined} className="my-0 min-h-10 @lg:min-h-0 phone:min-h-0">
-          <p className="m-0 min-h-10 min-w-0 flex-[1_1_15rem] text-sm/5 text-pretty text-muted-foreground @lg:min-h-0 phone:hidden">
-            {name} {many ? 'les' : 'la'} lit {later ? 'à la fin de son tour' : 'tout de suite'}, puis les contrôles repartent à son prochain commit.
+          <p className={cn('m-0 min-h-10 min-w-0 flex-[1_1_15rem] text-sm/5 text-pretty text-muted-foreground @lg:min-h-0', !behind && 'phone:hidden')}>
+            {behind
+              ? 'Un nouveau commit est là. Il s’affiche quand tu quittes ta correction.'
+              : `${name} ${many ? 'les' : 'la'} lit ${later ? 'à la fin de son tour' : 'tout de suite'}, puis les contrôles repartent à son prochain commit.`}
           </p>
         </WaitingLine>
       </div>

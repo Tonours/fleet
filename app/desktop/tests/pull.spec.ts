@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
 import { beside, cause, day, every, morning, name, now, portal, rule, search, type Ask } from './beside';
-import { changed, checks, many, pulls } from './pull';
+import { changed, checks, many, opens, pulls } from './pull';
 import { faint, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -14,13 +14,6 @@ const sizes = { one: { width: 390, height: 844 }, two: { width: 1512, height: 94
 async function start(page: Page, size: keyof typeof sizes = 'two', pull = pulls(), asks: Ask[] = []) {
   await page.setViewportSize(sizes[size]);
   return { ...(await day(page, { ...pull, asks })), pull };
-}
-async function opens(page: Page, agent: string) {
-  await page.keyboard.press('Control+k');
-  await page.getByRole('searchbox').fill(agent);
-  await expect(page.getByRole('option')).toHaveCount(1);
-  await page.keyboard.press('Enter');
-  await expect(name(page)).toHaveText(agent);
 }
 
 const section = (page: Page) => beside(page).locator('[data-part=agent-pull]');

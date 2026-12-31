@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import {
-  became, foundAt, handed, inShort, letterBack, nearOf, nextNumber, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
+  became, followed, foundAt, handed, inShort, letterBack, nearOf, nextNumber, placed, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
 } from '../src/correction.ts';
 import { patchLines } from '../src/pull.ts';
 import { letter, propose, toSend } from '../src/writing.ts';
@@ -263,12 +263,25 @@ test('a line that changed is not found, and no other one takes its place', () =>
   assert.equal(goes(at(11), '@@ -80,2 +80,3 @@\n   a();\n+    return null;\n   b();'), 81, 'the only one left');
 });
 
+test('those that wait follow their lines to another commit, and what has no line there stays as it was', () => {
+  const [a, b, c] = [on(at(8)), on(at(9), { n: 2 }), on(at(9), { id: 'sent', n: 3, sent: first })];
+  const state = { items: [a, b, c], words: { [a.id]: 'Un', [b.id]: 'Deux', sent: 'Trois' } };
+  const next = { path: 'src/rates.ts', status: 'modified', partial: false, patch: patch.replace('sum(rates)', 'sum(rates, day)').replace('@@ -6,6 +6,7 @@', '@@ -6,6 +16,7 @@') };
+  const found = placed(state.items, [{ ...next, path: 'src/other.ts' }, next]);
+  assert.deepEqual([...found].map(([id, { line }]) => [id, line.now]), [[b.id, 19], ['sent', 19]]);
+  const now = followed(state, found, second);
+  assert.deepEqual(now, { ...state, items: [a, { ...b, line: { ...b.line, now: 19 }, near: ['  const total = sum(rates, day);', '  if (!total) {'], head: second }, c] });
+  assert.equal(followed(now, found, second), now, 'they are there already');
+  assert.equal(placed(state.items, []).size, 0);
+});
+
 test('a correction keeps its number, and the next one follows the greatest of the version', () => {
   assert.equal(nextNumber([], first), 1);
   assert.equal(nextNumber([on(1, { n: 1 }), on(2, { n: 2 })], first), 3);
   assert.equal(nextNumber([on(2, { n: 2 })], first), 3, 'the first one was withdrawn');
   assert.equal(nextNumber([on(1, { n: 1, sent: first }), on(2, { n: 2, sent: first })], first), 3, 'those that left show on this version');
   assert.equal(nextNumber([on(1, { n: 1, sent: first })], second), 1, 'each version counts its own');
+  assert.equal(nextNumber([on(1, { n: 1, sent: second })], first), 2, 'it left once another commit was there, and shows on the one that is still read');
 });
 
 test('what is written is kept with its line, even when another window has let it go', () => {

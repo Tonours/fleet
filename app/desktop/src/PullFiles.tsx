@@ -20,7 +20,7 @@ import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { codeParts } from './code';
-import { foundAt, isLine, type Correction } from './correction';
+import { became, foundAt, isLine, numberOf, type Correction } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
@@ -625,6 +625,67 @@ export function FileChanges({
                 {group.files.map(row(group))}
               </ul>
             </Fold>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * The corrections whose line does not show, over the files. Each one has the code that it is about, and is written and sent
+ * as under its line.
+ */
+export function Adrift({ items, files, all, desk }: {
+  items: readonly Correction[];
+  files: readonly ChangedFile[];
+  /** Every file is there. */
+  all: boolean;
+  desk: Desk;
+}) {
+  const heading = useId();
+  if (!items.length) return null;
+  const many = items.length > 1;
+  return (
+    <section aria-labelledby={heading} className="@container pb-6">
+      <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
+        <h4 id={heading} className="m-0 text-base font-semibold">
+          {many ? `${items.length} corrections sans leur ligne` : 'Une correction sans sa ligne'}
+        </h4>
+        {items.some(({ sent }) => !sent) && <p className="m-0">{many ? 'Elles partent quand même, avec leur code.' : 'Elle part quand même, avec son code.'}</p>}
+      </div>
+      <ul className="m-0 list-none border-b p-0">
+        {items.map((one) => {
+          const { id, file, line } = one;
+          const base = file.lastIndexOf('/') + 1;
+          const { state } = became(one, files.find(({ path }) => path === file), all);
+          return (
+            <li key={id} className="border-t">
+              <p className="m-0 flex flex-wrap items-baseline gap-x-2.5 bg-(--band) px-(--inset) py-1.5 text-sm wrap-anywhere text-muted-foreground">
+                <Name folder={file.slice(0, base)}>{file.slice(base)}</Name>
+                <span>
+                  ligne {numberOf(line)}
+                  {line.now === undefined && ' retirée'}, {state === 'changed' ? 'disparue depuis' : 'pas affichée ici'}
+                </span>
+              </p>
+              <div className="lines">
+                <pre
+                  ref={goesOn}
+                  role="group"
+                  tabIndex={0}
+                  aria-label={'Ligne corrigée de ' + file}
+                  onClick={({ target, currentTarget }) => {
+                    const card = (target as Element).closest('[data-line]') && currentTarget.querySelector<HTMLElement>('[data-part=remark]:not([data-sent])');
+                    if (card) writeIn(card);
+                  }}
+                >
+                  <code>
+                    {drawn(file, true, line, 0, [one])}
+                    <Remark desk={desk} one={one} />
+                  </code>
+                </pre>
+              </div>
+            </li>
           );
         })}
       </ul>

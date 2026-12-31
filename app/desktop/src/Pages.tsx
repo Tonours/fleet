@@ -8,7 +8,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Absent, type Gone } from './Absent';
 import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
-import { agentDraft, targetOf } from './AgentDialogue';
+import { targetOf, waitsFor } from './AgentDialogue';
 import { follow, turn, type Asking, type AtRest, type Known } from './beside';
 import { DecidedPage } from './Decided';
 import type { AnswerKeys } from './Decision';
@@ -446,8 +446,8 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
-    /** The owner left words for the agent that shows. Its field can be at rest. */
-    drafted: () => !!to && !!agentDraft(scope, to),
+    /** The owner left words for the agent that shows, or corrections. Its field can be at rest. */
+    drafted: () => !!to && waitsFor(scope, to),
     writes,
     clear,
     bring,

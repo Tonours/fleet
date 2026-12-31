@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { beside, day, now, portal, search, type Ask } from './beside';
-import { changed, many, pulls, table } from './pull';
+import type { ChangedFile } from '../src/pull';
+import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
+import { changed, many, opens, pulls, table } from './pull';
 import { poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -577,4 +578,251 @@ test('One field is live, and the corrections can leave while it is the one for t
   await act(page, 'Renvoyer 2 corrections').click();
   await expect(gone(page)).toHaveCount(2);
   expect(has(rig)).toEqual([both]);
+});
+
+/** Its agent has pushed another commit, with these files. */
+async function commits(page: Page, { pull }: Rig, ...files: ChangedFile[]) {
+  Object.assign(pull.first, { head: '3'.repeat(40), files });
+  await poll(page);
+}
+const soon = 'Un nouveau commit est là. Il s’affiche quand tu quittes ta correction.';
+/** The corrections whose line does not show, over the files. */
+const adrift = (page: Page) => section(page).getByRole('region', { name: /sans (sa|leur) ligne$/ });
+
+test('Another commit waits for the end of a sentence, then each correction is back under its line', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 43), 'Compte');
+  const read = rig.pull.parts();
+  const places = () => Promise.all([line(page, 43), box(page, 1), foot(page)].map(place));
+  const before = await places();
+  await commits(page, rig, table({ start: 10 }), changed('ci.yml'));
+  await expect(foot(page)).toContainText(soon);
+  await page.keyboard.type('-les tous.');
+  await expect(field(page, 1)).toHaveValue('Compte-les tous.');
+  expect(await places()).toEqual(before);
+  /** From one line to another one goes on with the same version. */
+  await corrects(page, line(page, 9), 'Garde le jour.', 2);
+  await expect(foot(page)).toContainText(soon);
+  expect(rig.pull.parts(), 'nothing was read for it').toEqual(read);
+
+  await page.keyboard.press('Escape');
+  await expect(foot(page)).not.toContainText(soon);
+  await expect(field(page, 1)).toHaveAccessibleName('Correction 1, src/rates.ts, ligne 47');
+  await under(line(page, 47), box(page, 1));
+  await under(line(page, 13), box(page, 2));
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect(gone(page)).toHaveCount(2);
+  expect(has(rig)).toEqual([
+    [
+      'Corrections sur la PR 241, au commit 3333333 :',
+      '1. src/rates.ts:47 `day1: rate(1),`\n   Compte-les tous.',
+      '2. src/rates.ts:13 `const next = { ...all, total };`\n   Garde le jour.',
+    ].join('\n\n'),
+  ]);
+});
+
+test('Once the other commit shows, the page is back at the correction that was left, and the keyboard goes on from its line', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 65), 'Compte-les.');
+  const before = await top(line(page, 65));
+  await commits(page, rig, table({ start: 10 }), changed('ci.yml'));
+  await expect(foot(page)).toContainText(soon);
+  await page.keyboard.press('Escape');
+  await expect(line(page, 69)).toBeFocused();
+  expect(await top(line(page, 69))).toBeCloseTo(before, 0);
+  await page.keyboard.press('k');
+  await expect(line(page, 68)).toBeFocused();
+});
+
+test('The page stays where one has gone while the other commit was read', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 65), 'Compte-les.');
+  let go!: () => void;
+  const wait = new Promise<void>((done) => (go = done));
+  rig.pull.state.answer = () => wait;
+  await commits(page, rig, table({ start: 10 }), changed('ci.yml'));
+  await expect(foot(page)).toContainText(soon);
+  await section(page).getByRole('heading', { level: 3 }).evaluate((title) => title.scrollIntoView());
+  await section(page).getByRole('heading', { level: 3 }).click();
+  await expect(section(page)).toContainText('Lecture en cours…');
+  await page.mouse.wheel(0, -200);
+  await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
+  go();
+  await expect(line(page, 69)).toBeAttached();
+  await expect(section(page).getByRole('heading', { level: 3 })).toBeInViewport();
+});
+
+test('What leaves while another commit waits leaves with it, and stays under its line until the end of the sentence', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await commits(page, rig, table({ start: 10 }));
+  await expect(foot(page)).toContainText(soon);
+  const held = rig.holdRequest('agent-message');
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(held.calls).toBe(1);
+  await corrects(page, line(page, 11), 'Rends', 3);
+  held.pass();
+  await expect(gone(page)).toHaveCount(2);
+  await under(line(page, 9), gone(page).first());
+  await page.keyboard.type(' zéro.');
+  await expect(field(page, 3)).toHaveValue('Rends zéro.');
+  await corrects(page, line(page, 45), 'Et là ?', 4);
+  await page.keyboard.press('Escape');
+  await expect(field(page, 3)).toHaveAccessibleName(/ligne 15$/);
+  await expect(gone(page)).toHaveCount(2);
+  await under(line(page, 13), gone(page).first());
+});
+
+test('What is read of the change stays as it is while one writes there, whatever GitHub answers', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  const { first, state, parts } = rig.pull;
+  await corrects(page, line(page, 43), 'Compte');
+  const before = await place(line(page, 43));
+  const reads = async (minutes: number, last: string) => {
+    first.updatedAt = new Date(now + minutes * 60_000).toISOString();
+    const { length } = parts();
+    await poll(page);
+    await expect.poll(() => parts().slice(length).at(-1)).toBe(last);
+  };
+  /** Its base has moved, its files and its checks with it. */
+  Object.assign(first, { base: 'd'.repeat(40), files: [table({ start: 10 })], checks: [] });
+  await reads(1, 'files 1');
+  await page.keyboard.type('-les');
+  await expect(field(page, 1)).toHaveValue('Compte-les');
+  expect(await place(line(page, 43))).toEqual(before);
+  /** Then another commit came, that the snapshot does not know yet. */
+  state.answer = () => ({ version: 1, state: 'changed' });
+  await reads(2, 'detail');
+  await page.keyboard.type(' tous.');
+  await expect(field(page, 1)).toHaveValue('Compte-les tous.');
+  expect(await place(line(page, 43))).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(section(page)).toContainText('Un nouveau commit vient d’arriver.');
+  await expect(leads(page, 1)).toBeVisible();
+});
+
+test('What comes over a box does not move it, even at the top of the page', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 9), 'Garde le jour.');
+  await beside(page).getByRole('heading', { level: 3 }).click();
+  await expect(field(page, 1)).not.toBeFocused();
+  await field(page, 1).click();
+  expect(await box(page, 1).evaluate((card) => card.closest('.scroller')!.scrollTop)).toBe(0);
+  const before = await place(box(page, 1));
+  speaks(rig, 't0', 'Je relis les prix de chaque jour avant de continuer.\n\nPuis je range la table.\n\nEt je te le montre.');
+  await poll(page);
+  await expect(beside(page)).toContainText('Et je te le montre.');
+  expect(await place(box(page, 1))).toEqual(before);
+  await expect(field(page, 1)).toBeFocused();
+});
+
+test('A correction whose line is gone is read over the files with its code, goes on, and leaves all the same', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 8), 'Compte');
+  await corrects(page, line(page, 43), 'Compte-les.', 2);
+  await commits(page, rig, table({ start: 10, total: 'sum(all, day)' }));
+  await page.keyboard.press('Escape');
+  await expect(adrift(page)).toHaveAccessibleName('Une correction sans sa ligne');
+  await expect(adrift(page)).toContainText('src/rates.ts');
+  await expect(adrift(page)).toContainText('ligne 8, disparue depuis');
+  await expect(adrift(page)).toContainText('Elle part quand même, avec son code.');
+  const old = adrift(page).locator('[data-line]');
+  await expect(old).toContainText('const total = sum(all);');
+  await under(old, box(page, 1));
+  await expect(adrift(page).locator('[data-part=remark]')).toHaveCount(1);
+  expect(await bottom(adrift(page))).toBeLessThanOrEqual(await top(section(page).getByRole('list', { name: 'Fichiers changés' })));
+
+  await puts(line(page, 47), 60);
+  await expect(field(page, 1)).not.toBeInViewport();
+  await leads(page, 1).click();
+  await expect(field(page, 1)).toBeFocused();
+  for (const part of [number(old), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
+  await page.keyboard.type(' le jour.');
+  await expect(field(page, 1)).toHaveValue('Compte le jour.');
+  await page.keyboard.press('Escape');
+  await expect(old).toBeFocused();
+  await old.click();
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.press('Control+Enter');
+  await expect(gone(page)).toHaveCount(2);
+  expect(has(rig)).toEqual([
+    'Corrections sur la PR 241, au commit 3333333 :\n\n1. src/rates.ts:8 (au commit 1111111) `const total = sum(all);`\n   Compte le jour.\n\n2. src/rates.ts:47 `day1: rate(1),`\n   Compte-les.',
+  ]);
+  await expect(adrift(page)).toContainText('Envoyée à l’agent');
+  await expect(adrift(page)).not.toContainText('quand même');
+});
+
+test('Withdrawn from there, the last one leaves nothing over the files', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 8), 'Compte le jour.');
+  await commits(page, rig, changed('ci.yml'));
+  await page.keyboard.press('Escape');
+  await expect(adrift(page)).toContainText('ligne 8, disparue depuis');
+  await adrift(page).getByRole('button', { name: 'Retirer la correction 1' }).click();
+  await expect(adrift(page)).toHaveCount(0);
+  await expect(act(page, 'Envoyer à Iris')).toBeVisible();
+});
+
+test('A correction in a file that is not read yet is said, and goes under its line once it is', { tag: '@flow' }, async ({ page }) => {
+  const pull = written();
+  pull.first.files = [...many(22, 'rien'), table()];
+  const next = () => section(page).getByRole('button', { name: 'Fichiers suivants' });
+  await start(page, pull);
+  await next().click();
+  await unfolds(page, 'src/', 'src/rates.ts');
+  await corrects(page, line(page, 43), 'Compte-les.');
+  await page.reload();
+  await expect(adrift(page)).toContainText('ligne 43, pas affichée ici');
+  await expect(field(page, 1)).toHaveValue('Compte-les.');
+  await next().click();
+  await expect(adrift(page)).toHaveCount(0);
+  await unfolds(page, 'src/', 'src/rates.ts');
+  await under(line(page, 43), box(page, 1));
+});
+
+test('A correction is still there when its change is not: once its PR is merged, or when it cannot be read', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 43), 'Compte-les.');
+  rig.pull.state.answer = () => ({ version: 1, state: 'failed' });
+  await page.reload();
+  await expect(section(page)).toContainText('La lecture de cette PR a échoué.');
+  await expect(adrift(page)).toContainText('ligne 43, pas affichée ici');
+  await expect(field(page, 1)).toHaveValue('Compte-les.');
+  rig.pull.subjects[0].pr!.state = 'MERGED';
+  await rig.refresh();
+  await expect(section(page)).toContainText('Fusionnée');
+  await expect(adrift(page)).toContainText('src/rates.ts');
+  await act(page, 'Renvoyer 1 correction').click();
+  await expect(adrift(page)).toHaveCount(0);
+  expect(has(rig)).toEqual(['Correction sur la PR 241, au commit 1111111 :\n\n1. src/rates.ts:43 `day1: rate(1),`\n   Compte-les.']);
+});
+
+test('A sentence is there again, with its caret, after another agent and after a restart', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await corrects(page, line(page, 43), 'Compte tous.');
+  for (const _ of ' tous.') await page.keyboard.press('ArrowLeft');
+  await opens(page, 'Nora');
+  await expect(section(page)).toContainText('PR 240');
+  await expect(boxes(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(name(page)).toHaveText('Iris');
+  await leads(page, 1).click();
+  await page.keyboard.type('-les');
+  await expect(field(page, 1)).toHaveValue('Compte-les tous.');
+  await page.reload();
+  await expect(field(page, 1)).toHaveValue('Compte-les tous.');
+  await under(line(page, 43), box(page, 1));
+  expect(has(rig)).toEqual([]);
+});
+
+test('No key takes away the page of an agent whose corrections wait', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, line(page, 9), 'Garde le jour.');
+  const title = name(page);
+  await title.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(title).toHaveText('Iris');
+  await box(page, 1).getByRole('button', { name: 'Retirer la correction 1' }).click();
+  await title.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(title).not.toHaveText('Iris');
 });

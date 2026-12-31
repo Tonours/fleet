@@ -82,7 +82,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
   }, [sent]);
   if (sent)
     return (
-      <span ref={card} data-part="remark" data-remark={id} data-sent>
+      <span ref={card} data-part="remark" data-target={'remark:' + id} data-sent>
         <Figure n={n} />
         <span data-part="words">
           <span className="sr-only">
@@ -102,7 +102,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
     <span
       ref={card}
       data-part="remark"
-      data-remark={id}
+      data-target={'remark:' + id}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('textarea, button')) return;
         e.preventDefault();

@@ -160,6 +160,23 @@ export function foundAt(lines: readonly (Line | Same)[], one: Correction) {
   return first.near || first.still || (says && !second) ? first.index : undefined;
 }
 
+/** Those whose line is in these files, with that line as it is there. */
+export function placed(items: readonly Correction[], files: readonly ChangedFile[]) {
+  const found = new Map<string, Pick<Correction, 'line' | 'near'>>();
+  for (const one of items) {
+    const lines = patchLines(files.find(({ path }) => path === one.file)?.patch ?? '');
+    const at = foundAt(lines, one);
+    if (at !== undefined) found.set(one.id, { line: lines[at] as Line, near: nearOf(lines, at) });
+  }
+  return found;
+}
+
+/** Those that wait follow their lines to this commit. One that has left stays as its agent has it. */
+export function followed(state: Corrections, found: ReturnType<typeof placed>, head: string): Corrections {
+  const goes = ({ id, sent, head: seen }: Correction) => !sent && seen !== head && found.has(id);
+  return state.items.some(goes) ? { ...state, items: state.items.map((one) => (goes(one) ? { ...one, ...found.get(one.id), head } : one)) } : state;
+}
+
 /** What a commit made of a line that was corrected. What nothing proves is not known. */
 export function became(one: Correction, file: ChangedFile | undefined, whole: boolean): { state: 'same'; number: number } | { state: 'changed' | 'unknown' } {
   const lines = patchLines(file?.patch ?? '');
@@ -171,9 +188,15 @@ export function became(one: Correction, file: ChangedFile | undefined, whole: bo
   return { state: read && !alone && !likely(lines, one).length ? 'changed' : 'unknown' };
 }
 
-/** The number of the next one: over all those that wait, and those that left on the version that is read. */
+/**
+ * Whether a correction shows on this version: it waits, or it has left since. One can leave from a version that is still
+ * read once another commit is there.
+ */
+export const shows = ({ sent, head: seen }: Correction, head: string) => !sent || sent === head || seen === head;
+
+/** The number of the next one: over all those that show on the version that is read. */
 export const nextNumber = (items: readonly Correction[], head: string) =>
-  Math.max(0, ...items.filter(({ sent }) => !sent || sent === head).map(({ n }) => n)) + 1;
+  Math.max(0, ...items.filter((one) => shows(one, head)).map(({ n }) => n)) + 1;
 
 /**
  * The words of a correction, and its line with them when this device had let it go: it takes its number again, unless
@@ -181,7 +204,7 @@ export const nextNumber = (items: readonly Correction[], head: string) =>
  */
 export function written(state: Corrections, one: Correction, words: string): Corrections {
   const { items } = state;
-  const others = items.filter(({ sent }) => !sent || sent === one.head);
+  const others = items.filter((other) => shows(other, one.head));
   const back = others.some(({ n }) => n === one.n) ? { ...one, n: nextNumber(items, one.head) } : one;
   return {
     ...state,

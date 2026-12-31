@@ -237,6 +237,9 @@ pub struct BoardThread {
     /// here; none for a thread of this one.
     #[serde(default)]
     pub open: Option<bool>,
+    /// What that agent does, as a pane of this machine says it.
+    #[serde(default)]
+    pub pane: Option<String>,
     /// Since when the terminal of such a thread waits for a key.
     #[serde(default)]
     pub blocked: Option<String>,

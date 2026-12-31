@@ -61,7 +61,9 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn suspend(', '    /// What the agent of an order may know')),
     ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
-    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    async fn carry(')).filter((text) => /refused/.test(text)),
+    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    pub(super) fn set_aside(')).filter((text) => /refused|the target changed/.test(text)),
+    ...sentences(part('orders/learning.rs', '    fn observe(', '    pub(super) fn assessment(')),
+    ...sentences(part('orders/follow.rs', '    pub(super) fn assess_work(', '\n    }\n')),
   ].filter((text) => !/^the order closed while/.test(text));
   assert.ok(written.length >= 6, String(written.length));
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
@@ -471,4 +473,36 @@ test('a block holds an order only when it is whole', () => {
 test('the Chief is told to write an order as the window reads it', () => {
   const told = daemon('conversation.rs').match(/```ordre[^]*?```/)[0].replace(/\\n/g, '\n');
   assert.match(told, /^```ordre\nprojet: <[^>]+>\ndépôt: <[^>]+>\nnom: <[^>]+>\n\n</);
+});
+
+test('an absent denominator or partial cost never looks like a measured zero', async () => {
+  const { measure, interval, stageOf, awaitsReview } = await import('../src/learning.ts');
+  const none = { metrics: { check: { eligible: 0, affected: 0, unknown: 2 } }, cost: { whole: 0, tokens: 0, missing: 1, partial: 1 } };
+  assert.equal(measure('check', none), 'Non mesuré');
+  assert.equal(measure('cost', none), 'Non mesuré');
+  assert.equal(measure('plan', none), 'Non mesuré');
+  const some = { metrics: { check: { eligible: 4, affected: 0, interval: [0, 0.4899] } }, cost: { whole: 2, tokens: 32 } };
+  assert.equal(measure('check', some), '0 sur 4');
+  assert.equal(measure('cost', some), '16 par ordre');
+  assert.equal(interval('check', some), '0–49 %');
+  assert.equal(interval('plan', some), undefined);
+  const merged = { stage: 'merged', bound: true };
+  assert.equal(stageOf(merged), 'à activer');
+  assert.equal(awaitsReview(merged), true);
+  assert.equal(awaitsReview({ ...merged, bound: false }), false);
+  assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 9 } } }), false);
+  assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 10 } } }), true);
+  assert.equal(stageOf({ stage: 'evaluated', verdict: { value: 'harmed' } }), 'effet négatif');
+  assert.equal(awaitsReview(undefined), false);
+});
+
+test('owner feedback has a comprehensible refusal and never reuses a different thread with the same id', async () => {
+  const { improvingOf } = await import('../src/factory.ts');
+  const board = { desktop: { missions: [{ members: [{ id: 'old' }] }] } };
+  for (const stage of ['merged', 'unknown', 'abandoned', 'observing', 'evaluated']) {
+    const one = { state: 'started', work: 'old', learning: { stage, workKind: 'thread' } };
+    assert.deepEqual(improvingOf({ study: { improvements: [one] } }, board), []);
+  }
+  assert.match(refusal('the assessment changed, read it again before deciding'), /changé/);
+  assert.match(refusal('the observations changed, repeat the experiment'), /essai/);
 });

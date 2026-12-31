@@ -6,10 +6,14 @@ import { dated } from './board';
 import type { Scope } from './desktop';
 import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
 import { Problem, useAct } from './FactoryLine';
+import { Comparison, Experiment, Observations } from './FactoryMeasures';
+import { Decide, Follow } from './FactoryDecision';
+import { awaitsReview, stageOf } from './learning';
 
 interface Props {
   scope: Scope;
   study: Study;
+  learning: boolean;
   now: string;
   offline: boolean;
   acted: () => void;
@@ -33,9 +37,17 @@ function Read({ run }: { run: StudyRun }) {
           </div>
         ))}
       </dl>
+      {run.requestedModel && (
+        <p className="m-0 text-muted-foreground">
+          Modèle demandé · {run.requestedModel}{run.effort && ` · effort ${run.effort}`}.
+          {' '}{run.effectiveModel ? `Exécuté par ${run.effectiveModel}.` : 'Modèle exécuté non confirmé.'}
+          {run.reader && ` Lecteur ${run.reader.slice(0, 10)}.`}
+        </p>
+      )}
+      {!!run.refused && <p className="m-0 text-muted-foreground">{run.refused} pistes écartées à la validation.</p>}
       {!!run.partial && (
         <p className="m-0 text-muted-foreground">
-          Traces incomplètes pour {ordersOf(run.partial)} : agent autre que Claude Code, trace absente ou trop longue.
+          Traces incomplètes pour {ordersOf(run.partial)}. Certaines sessions sont absentes, trop longues ou impossibles à attribuer.
         </p>
       )}
     </>
@@ -56,7 +68,7 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
           ))}
         </ul>
       </Disclosure>
-      <Disclosure summary="Ce que recevra l’agent">
+      <Disclosure summary={one.learning ? 'Demande initiale et preuve attendue' : 'Ce que recevra l’agent'}>
         <p className="text-sm/5 break-words whitespace-pre-line">{one.request}</p>
         <p className="text-sm/5 break-words whitespace-pre-line text-muted-foreground">Comment voir que ça aide : {one.proof}</p>
       </Disclosure>
@@ -65,12 +77,14 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study, now, offline, acted, opens, going, agent }: Props) {
+export function Studied({ scope, study, learning, now, offline, acted, opens, going, agent }: Props) {
   const { busy, problem, send } = useAct(scope, acted);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
-  const decided = study.improvements.filter(({ state }) => state !== 'open');
+  const decided = study.improvements.filter(({ state }) => state !== 'open')
+    .sort((a, b) => Number(awaitsReview(b.learning)) - Number(awaitsReview(a.learning)));
+  const due = decided.filter((one) => awaitsReview(one.learning)).length;
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
     <article aria-label="Analyse des traces" className="grid content-start gap-6">
@@ -90,13 +104,18 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={offline || busy} onClick={() => void send({ act: 'study' })}>
+            <Button variant="outline" disabled={offline || busy || scope.board.paused} onClick={() => void send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
         )}
       </div>
       <Problem>{problem}</Problem>
+      {offline && learning && <StatusLabel tone="muted">Hors ligne. Les décisions sont indisponibles.</StatusLabel>}
+      {study.diagnostics && <Observations sample={study.diagnostics} />}
+      {due > 0 && (
+        <StatusLabel tone="attention">{due === 1 ? 'Une amélioration attend' : `${due} améliorations attendent`} ta confirmation ou ton bilan dans « Déjà décidées ».</StatusLabel>
+      )}
       {waiting.length > 0 && (
         <section aria-label="Propositions" className="grid gap-3">
           <h4 className="m-0 text-sm/5 font-medium">À décider</h4>
@@ -113,18 +132,24 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
                 )}
                 <ul className="m-0 grid list-none gap-7 p-0">
                   {own.map((one) => (
-                    <li key={one.id} className="grid gap-2 text-sm/5">
+                    <li key={one.id} className="grid min-w-0 gap-2 text-sm/5">
                       <h5 className="m-0 text-base font-medium text-balance">{one.title}</h5>
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
+                      <Comparison one={one} />
                       <Reason one={one} study={study} />
-                      <div className="mt-1 flex flex-wrap gap-2">
-                        <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'improve', id: one.id })}>
-                          Lancer sur {one.target}
-                        </Button>
-                        <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
-                          Écarter
-                        </Button>
-                      </div>
+                      <Experiment one={one} now={now} />
+                      {one.learning ? (
+                        learning && <Decide scope={scope} one={one} progress={one.learning} offline={offline} acted={acted} />
+                      ) : (
+                        <div className="mt-1 flex flex-wrap gap-2">
+                          <Button variant="default" disabled={offline || busy || scope.board.paused} onClick={() => void send({ act: 'improve', id: one.id })}>
+                            Lancer sur {one.target}
+                          </Button>
+                          <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
+                            Écarter
+                          </Button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -138,9 +163,12 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
           <h4 className="m-0 text-sm/5 font-medium">Déjà décidées</h4>
           <div>
             {decided.map((one) => {
-              const go = one.work ? opens(one.work) : undefined;
-              const see = one.work && !go ? agent(one.work) : undefined;
-              const became = one.state !== 'started' ? 'écartée' : `${going.includes(one.id) ? 'en cours' : 'lancée'} sur ${one.target}`;
+              const progress = one.learning;
+              const work = progress?.pruned || progress?.stage === 'unknown' ? null : one.work;
+              const go = work && progress?.workKind !== 'thread' ? opens(work) : undefined;
+              const see = work && !go && progress?.workKind !== 'order' ? agent(work) : undefined;
+              const became = progress ? `${stageOf(progress)} · ${one.target}`
+                : one.state !== 'started' ? 'écartée' : `${going.includes(one.id) ? 'en cours' : 'lancée'} sur ${one.target}`;
               return (
                 <Disclosure key={one.id} summary={`${one.title} · ${became}`}>
                   <p className="text-sm/5 whitespace-pre-line">{one.cause}</p>
@@ -149,7 +177,10 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
                       {go ? 'Voir l’ordre' : 'Voir son agent'}
                     </Button>
                   )}
-                  {one.work && !go && !see && <p className="text-sm/5 text-muted-foreground">Agent {one.work}.</p>}
+                  {work && !go && !see && <p className="text-sm/5 text-muted-foreground">{progress?.workKind === 'order' ? 'Ordre' : 'Agent'} {work}.</p>}
+                  <Comparison one={one} />
+                  {progress && <Follow scope={scope} one={one} progress={progress} offline={offline || !learning} acted={acted} now={now} />}
+                  <Experiment one={one} now={now} />
                   <Reason one={one} study={study} />
                 </Disclosure>
               );

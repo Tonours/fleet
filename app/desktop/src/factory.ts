@@ -1,5 +1,6 @@
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { memberState } from './facts.ts';
+import type { Diagnostics, Metric, OutcomeRecord, Progress, remedies } from './learning.ts';
 
 /**
  * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
@@ -115,6 +116,7 @@ export interface OrderFact {
 }
 
 export interface FullOrder extends OrderRow {
+  learning?: OutcomeRecord;
   steps: { phase: OrderPhase; at: number }[];
   reviews: {
     axis: string;
@@ -136,6 +138,9 @@ export interface FullOrder extends OrderRow {
 
 /** Something that a model would change, after the traces of the last orders. */
 export interface Improvement {
+  metric?: Metric;
+  remedy?: keyof typeof remedies;
+  learning?: Progress;
   id: string;
   /** The project that would change. */
   target: string;
@@ -152,6 +157,12 @@ export interface Improvement {
 }
 
 export interface StudyRun {
+  requestedModel?: string;
+  effectiveModel?: string;
+  runner?: string;
+  effort?: string;
+  reader?: string;
+  refused?: number;
   id?: string;
   status: 'running' | 'complete' | 'failed';
   orders: number;
@@ -168,6 +179,7 @@ export interface StudyRun {
 }
 
 export interface Study {
+  diagnostics?: Diagnostics;
   /** Closed orders that start a study by themselves, and how many no study read. */
   every: number;
   unread: number;
@@ -178,6 +190,8 @@ export interface Study {
 }
 
 export interface OrderPage {
+  /** Knows the revision-checked owner decisions. */
+  learning?: boolean;
   version: 1;
   at: string;
   /** Names this page. Sent back as `after`, it makes the daemon answer once the page changes. */
@@ -530,6 +544,7 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
+    if (one.learning && (one.learning.workKind !== 'thread' || !['working', 'blocked'].includes(one.learning.stage))) return [];
     const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];

@@ -1,0 +1,183 @@
+import { Disclosure } from '#components/disclosure';
+import { StatusLabel } from '#components/status-label';
+import { dated } from './board';
+import { ordersOf, span, type Improvement } from './factory';
+import { causes, interval, measure, metrics, number, outcomes, reasons, remedies, type Diagnostics, type Metric, type Replay, type Sample } from './learning';
+
+function Reading({ sample, metric }: { sample: Sample; metric: Metric }) {
+  const range = interval(metric, sample);
+  return (
+    <span className="grid content-start tabular-nums">
+      {measure(metric, sample)}
+      {range && <span className="text-xs/5 text-muted-foreground">{range}</span>}
+    </span>
+  );
+}
+
+function Totals({ sample }: { sample: Sample }) {
+  const { elapsed, cost } = sample;
+  return (
+    <p className="m-0 text-sm/5 text-muted-foreground">
+      {sample.submissions} versions remises · {sample.reviews} relectures · {sample.retries} relances · {sample.contested} contestations.
+      {' '}{sample.questions} questions consignées. {sample.unruled} ordres sans contrôle obligatoire établi.
+      {' '}{elapsed.known > 0 && `Durée cumulée de ${span(elapsed.ms)} pour ${ordersOf(elapsed.known)}. `}
+      {cost.whole > 0 && `${number(cost.tokens)} jetons hors cache pour ${ordersOf(cost.whole)}. `}
+      {!!(cost.partial + cost.missing) && `Coût incomplet pour ${ordersOf(cost.partial)}, absent pour ${ordersOf(cost.missing)}.`}
+    </p>
+  );
+}
+
+const pilotText = {
+  reopen: 'Au moins deux échecs viennent du plan. Réexamine le pilote.',
+  undecided: 'Les causes encore inconnues peuvent changer la décision.',
+  monitor: 'Le seuil de deux échecs liés au plan n’est pas atteint.',
+};
+
+function labels(counts: Record<string, number>, names: Record<string, string>) {
+  return Object.entries(counts).filter(([, n]) => n > 0).map(([key, n]) => `${names[key] ?? key} (${n})`).join(' · ');
+}
+
+export function Observations({ sample }: { sample: Diagnostics }) {
+  const { pilot } = sample;
+  if (!sample.orders) return null;
+  const why = labels(sample.causes, causes);
+  return (
+    <Disclosure summary={`Mesures sur ${ordersOf(sample.orders)} terminés${sample.truncated ? ' · historique limité' : ''}`}>
+      <div className="grid min-w-0 gap-4 text-sm/5">
+        <p className="m-0">{labels(sample.outcomes, { ...outcomes, abandoned: 'Abandon' })}. {sample.restarted} reprises après abandon.</p>
+        {why && <p className="m-0">Causes attribuées · {why}</p>}
+        {sample.recurring.length > 0 && (
+          <section aria-label="Récurrences">
+            <h4 className="m-0 text-sm font-medium">Ce qui revient</h4>
+            {sample.recurring.map(({ metric, affected, projects }) => (
+              <p key={metric} className="m-0">{metrics[metric]} · {ordersOf(affected)} · {projects.join(', ')}</p>
+            ))}
+          </section>
+        )}
+        <table className="w-full table-fixed text-left">
+          <caption className="mb-1 text-left text-muted-foreground">Cas observés sur les ordres évaluables. La plage à 95 % indique l’incertitude.</caption>
+          <thead><tr><th className="w-5/12 font-medium">Indicateur</th><th className="font-medium">Mesure</th><th className="w-1/4 text-right font-medium">Inconnus</th></tr></thead>
+          <tbody>
+            {(Object.keys(metrics) as Metric[]).map((metric) => (
+              <tr key={metric} className="border-t border-border align-top">
+                <th scope="row" className="py-1 pr-1 font-normal">{metrics[metric]}</th>
+                <td className="py-1"><Reading sample={sample} metric={metric} /></td>
+                <td className="py-1 text-right tabular-nums">{sample.metrics[metric]?.unknown ?? sample.orders}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <Totals sample={sample} />
+        {pilot.orders > 0 && (
+          <section aria-label="Pilote des plans">
+            <h4 className="m-0 text-sm font-medium">Pilote des plans</h4>
+            <p className="m-0">{pilot.planned} plans sur {ordersOf(pilot.orders)} · {pilot.failures} échecs attribués au plan · {pilot.unknown} causes à déterminer.</p>
+            <p className="m-0 text-muted-foreground">{pilotText[pilot.decision]}</p>
+          </section>
+        )}
+      </div>
+    </Disclosure>
+  );
+}
+
+export function Comparison({ one }: { one: Improvement }) {
+  const { learning, metric, remedy } = one;
+  if (!learning) return null;
+  const { comparison, horizon, guardrails } = learning;
+  if (!comparison || !metric) return <p className="m-0 text-muted-foreground">Aucun indicateur défini dans cette analyse.</p>;
+  const { before, after, trigger } = comparison;
+  const rows = [...new Set([metric, ...guardrails, 'attention' as const, 'cost' as const])];
+  return (
+    <div className="min-w-0 text-sm/5">
+      <p className="m-0 font-medium">{remedy && `${remedies[remedy]} · `}{metrics[metric]}</p>
+      <Disclosure summary={after ? `Après activation · ${after.orders}/${horizon} ordres évaluables` : `Référence · ${ordersOf(before.orders)} avant l’analyse`}>
+        <p className="text-muted-foreground">
+          {ordersOf(trigger)} à l’origine du constat et le travail de correction sont exclus.
+          {' '}Même projet et même dépôt, jusqu’à {horizon} ordres évaluables de chaque côté.
+        </p>
+        <table className="w-full table-fixed text-left">
+          <thead>
+            <tr>
+              <th className="w-5/12 font-medium">Indicateur</th>
+              <th className="font-medium">Avant</th>
+              {after && <th className="font-medium">Après</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((key) => (
+              <tr key={key} className="border-t border-border align-top">
+                <th scope="row" className="py-1 pr-1 font-normal">{metrics[key]}</th>
+                <td className="py-1"><Reading metric={key} sample={before} /></td>
+                {after && <td className="py-1"><Reading metric={key} sample={after} /></td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {[before, after].map((set, i) => set && (
+          <div key={i}>
+            <p className="m-0">{i ? 'Après' : 'Avant'} · {set.scanned} examinés, {set.unknown} sans mesure{set.truncated && ', fenêtre limitée'}.</p>
+            <Totals sample={set} />
+          </div>
+        ))}
+        <p className="text-muted-foreground">Les plages à 95 % décrivent l’incertitude. Les écarts ne prouvent pas que la modification en est la cause.</p>
+      </Disclosure>
+    </div>
+  );
+}
+
+const results = { promising: 'Piste à vérifier', regressed: 'Régression', no_gain: 'Gain insuffisant', inconclusive: 'Résultat incertain' };
+const dollars = (micros: number) => (micros / 1e6).toLocaleString('fr-FR', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
+
+function Results({ report, now }: { report: Replay; now: string }) {
+  const { suggestion, reason, scores, trials } = report;
+  return (
+    <>
+      <p>
+        {report.at && `Essai ${dated('de', report.at, now)}. `}
+        {reason && reasons[reason]}
+        {suggestion && `Variante à vérifier dans le dépôt · ${suggestion}.`}
+        {' '}Le choix du modèle reste inchangé.
+      </p>
+      <ul className="m-0 grid list-none gap-3 p-0">
+        {scores.map((score, i) => (
+          <li key={score.id} className="grid gap-0.5">
+            <StatusLabel tone={score.id === suggestion ? 'attention' : undefined}>
+              {i === 0 ? 'Référence' : score.id} · {score.passed}/{trials} réussis · {score.controls}/{trials} contrôles
+            </StatusLabel>
+            {i > 0 && <span>{score.wins} échecs corrigés · {score.losses} réussites perdues</span>}
+            <span className="text-muted-foreground">
+              {score.model} demandé · {score.effective ? `${score.effective} observé` : 'modèle non confirmé'} · effort {score.effort}
+              {' '}· consigne {score.prompt} · règles {score.rules.slice(0, 10)}
+            </span>
+            <span className="tabular-nums">
+              {span(score.elapsedMs)} · {score.fresh == null ? 'jetons inconnus' : `${number(score.fresh)} jetons hors cache`}
+              {' '}· {score.costMicros == null ? 'coût inconnu' : dollars(score.costMicros)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs/5 text-muted-foreground">
+        Contrôles compris · suite {report.suite.slice(0, 12)} · {report.runner}
+        {report.budgetCents != null && ` · budget ${dollars(report.budgetCents * 10000)}`}
+      </p>
+    </>
+  );
+}
+
+export function Experiment({ one, now }: { one: Improvement; now: string }) {
+  const report = one.learning?.report;
+  const canRun = one.learning?.bound && one.metric && one.state !== 'dismissed';
+  if (!report && !canRun) return null;
+  return (
+    <Disclosure summary={report ? `Essai synthétique · ${results[report.status]}` : 'Préparer un essai synthétique'}>
+      {report && <Results report={report} now={now} />}
+      {canRun && (
+        <>
+          <p>Dans le terminal propriétaire, exporte le cas puis suis le guide des essais d’Établi. Seul un lancement avec configuration appelle les modèles.</p>
+          <code className="block select-all wrap-anywhere">fleet order study --experiment {one.id} &gt; {one.id}.json</code>
+          <p className="text-muted-foreground">L’essai reproduit le type d’incident avec des données fictives. Ni la demande ni les traces ne sortent du projet.</p>
+        </>
+      )}
+    </Disclosure>
+  );
+}

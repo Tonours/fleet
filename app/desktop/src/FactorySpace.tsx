@@ -319,6 +319,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
       <Studied
         scope={scope}
         study={studied}
+        learning={page.learning === true}
         now={now}
         offline={offline}
         acted={orders.act}

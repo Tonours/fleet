@@ -1,4 +1,5 @@
 import { expectationNames } from './factory.ts';
+import type { LearningChange } from './learning.ts';
 
 /**
  * The line of a project, as `desktop-line` of `docs/protocol.md` gives it: Etabli's recipe, which
@@ -63,6 +64,7 @@ export const opens = ({ recipe, workflow }: ProjectLine) => {
 };
 
 export type Act =
+  | { act: 'learn'; id: string; revision: number; change: LearningChange }
   | { act: 'start'; project: string; slug: string; task: string; repo?: string; expected?: string; mustNotChange?: string }
   | { act: 'retry'; id: string }
   | { act: 'abandon' | 'suspend'; id: string; reason: string }
@@ -220,7 +222,22 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order resume refused: order \S+ is not suspended$/, () => 'Cet ordre n’est plus suspendu'],
   [/^order \S+ refused: order \S+ is (?:already )?\w+$/, () => 'Cet ordre est déjà terminé'],
   [/^order start refused: (.+) cannot be used: (.+)$/s, (file, why) => `Aucun ordre ne part tant que ${file} n’est pas corrigé : ${why}`],
-  [/^order study refused: Fleet is paused$/, () => 'Fleet est en pause'],
+  [/^(?:order study|improvement) refused: Fleet is paused$/, () => 'Fleet est en pause'],
+  [/^(?:the assessment changed|the improvement changed)/, () => 'Le suivi a changé. Relis les dernières observations avant de décider'],
+  [/^the observations changed/, () => 'Les observations ont changé. Relance l’essai avant de le joindre'],
+  [/^(?:the target changed|the target is not bound)/, () => 'Le dépôt a changé. Une nouvelle analyse est nécessaire'],
+  [/^only a merged change/, () => 'Seule une modification fusionnée dans le dépôt initial peut être activée une fois'],
+  [/^activate the change before/, () => 'Confirme la mise en service avant de dresser le bilan'],
+  [/^evidence must be closed work/, () => 'Cite des ordres terminés dans le même dépôt et commencés après la mise en service'],
+  [/^give a finding and cite/, () => 'Décris ton constat et cite au plus dix ordres distincts'],
+  [/^give a different, positive follow-up/, () => 'Indique le numéro de la PR de suivi, distincte de la PR initiale'],
+  [/^a restart must follow/, () => 'La reprise doit suivre l’abandon dans le même projet et le même dépôt'],
+  [/^only a closed order/, () => 'Seul un ordre terminé peut recevoir un bilan'],
+  [/^record the incident before/, () => 'Indique l’incident avant sa cause ou la PR de suivi'],
+  [/^an abandoned order cannot/, () => 'Un ordre abandonné n’a pas été livré'],
+  [/^import a replay first/, () => 'Importe d’abord un résultat d’essai'],
+  [/^an improvement must start its own work$/, () => 'Une amélioration doit lancer son propre ordre'],
+  [/^no such improvement/, () => 'Cette amélioration est introuvable'],
   [/^order study refused: one runs already$/, () => 'Une analyse est déjà en cours'],
   [/^order study refused: every closed order was read$/, () => 'Tous les ordres terminés ont été lus'],
   [/^order study refused: Etabli has no /, () => 'La version d’Etabli installée ne sait pas analyser. Mets-la à jour'],

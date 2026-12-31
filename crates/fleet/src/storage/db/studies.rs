@@ -153,6 +153,33 @@ impl Storage {
         })
     }
 
+    /// Apply the limit after matching the repositories that supplied
+    /// evidence. A late verdict can bring an old proposal back into view.
+    pub fn previous_improvements(
+        &self,
+        orders: &[String],
+        limit: usize,
+    ) -> Result<Vec<Improvement>, StorageError> {
+        self.with("read related improvements", |conn| {
+            query_all(
+                conn,
+                "WITH scope AS (
+                    SELECT DISTINCT project, repo FROM factory_orders
+                    WHERE id IN (SELECT value FROM json_each(?1)))
+                 SELECT i.* FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq
+                 WHERE EXISTS (
+                    SELECT 1 FROM json_each(i.body, '$.evidence') e
+                    JOIN factory_orders o ON o.id = json_extract(e.value, '$.order')
+                    JOIN scope ON scope.project = o.project AND scope.repo = o.repo)
+                 ORDER BY COALESCE(
+                    (SELECT recorded_at FROM factory_learning WHERE improvement = i.id ORDER BY seq DESC LIMIT 1),
+                    i.decided_at, s.ended_at) DESC, i.study DESC, i.id LIMIT ?2",
+                params![json_text(orders)?, i64::try_from(limit).unwrap_or(i64::MAX)],
+                improvement_row,
+            )
+        })
+    }
+
     pub fn improvement(&self, id: &str) -> Result<Option<Improvement>, StorageError> {
         self.with("read improvement", |conn| {
             query_one(

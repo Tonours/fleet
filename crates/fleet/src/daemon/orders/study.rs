@@ -285,7 +285,7 @@ impl Orders {
         let fleet = Rc::clone(self);
         let orders = orders.to_vec();
         tokio::task::spawn_local(async move {
-            let reader = super::traces::digest(&script);
+            let reader = super::traces::reader_digest(&script);
             let ran = fleet.run_study(seq, &script, input).await;
             fleet.forget_input(seq);
             let ran = ran.and_then(|report| found(report, &orders, &tools, &bindings));
@@ -356,10 +356,7 @@ impl Orders {
             })
             .collect();
         let mut settled = Vec::new();
-        for one in self.storage.improvements(SHOWN)? {
-            if self.scope(&one)?.is_disjoint(&from) {
-                continue;
-            }
+        for one in self.storage.previous_improvements(orders, SHOWN)? {
             let state = match one.state {
                 ImprovementState::Open => "waiting",
                 other => other.as_str(),
@@ -372,9 +369,6 @@ impl Orders {
                 "reason":progress["reason"],"verdict":progress["verdict"],
                 "comparison":progress["comparison"],"report":progress["report"],
             }));
-            if settled.len() == SHOWN {
-                break;
-            }
         }
         Ok((
             json!({ "targets": targets, "settled": settled, "orders": told, "diagnostics":self.diagnostics()? }),

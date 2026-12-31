@@ -3,6 +3,8 @@
 
 use super::*;
 use serde_json::json;
+use std::collections::BTreeMap;
+
 /// The work and the decision to launch it share one admission transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FactoryWork {
@@ -70,8 +72,6 @@ impl FactoryWork {
         Ok(())
     }
 }
-
-use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub enum Subject<'a> {

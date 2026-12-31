@@ -658,6 +658,15 @@ fn a_new_study_gets_scoped_decisions_and_outcomes_without_copying_unrelated_brie
         };
         closed(&made.env, "elsewhere", "other", None, &[]);
         assert_eq!(read().await["settled"], json!([]));
+        // A busy unrelated repository cannot fill the whole feedback window.
+        db(&made.env)
+            .execute(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
+                 INSERT INTO factory_improvements (id,study,body,state,decided_at)
+                 SELECT 'other-'||i,2,?,'dismissed','2099-01-01' FROM n",
+                [json!({"title":"Unrelated","evidence":[{"order":"o-other"}]}).to_string()],
+            )
+            .unwrap();
         closed(&made.env, &made.repo, "again", None, &failed("test"));
         made.call(record(
             "o-again",
@@ -667,6 +676,7 @@ fn a_new_study_gets_scoped_decisions_and_outcomes_without_copying_unrelated_brie
         .await
         .unwrap();
         let asked = read().await;
+        assert_eq!(asked["settled"].as_array().unwrap().len(), 1);
         assert_eq!(asked["settled"][0]["reason"], "costly");
         assert_eq!(asked["settled"][0]["metric"], "rework");
         assert_eq!(asked["orders"][0]["outcome"]["cause"], "execution");
@@ -835,6 +845,10 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
 fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
     run(async {
         let made = Studied::new(0, true, None);
+        let lib = made.scripts.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        let parser = lib.join("factory-events.mjs");
+        std::fs::write(&parser, "first reader").unwrap();
         let order = start(&made.orders).await.unwrap();
         let id = id_of(&order);
         let read = || made.env.storage.order_facts(&id).unwrap()[1].body["provenance"].clone();
@@ -845,6 +859,17 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
             made.env.storage.order(&id).unwrap().unwrap().recipe_digest
         );
         assert_eq!(known["study"].as_str().unwrap().len(), 64);
+        std::fs::write(&parser, "second reader").unwrap();
+        let other = made
+            .orders
+            .start(Some(&params(&[
+                ("slug", json!("another-order")),
+                ("task", json!("Check the other workflow.")),
+            ])))
+            .await
+            .unwrap();
+        let next = made.env.storage.order_facts(&id_of(&other)).unwrap();
+        assert_ne!(next[1].body["provenance"]["study"], known["study"]);
         std::fs::write(made.scripts.join("factory-study"), "changed").unwrap();
         assert_eq!(read(), known);
     });

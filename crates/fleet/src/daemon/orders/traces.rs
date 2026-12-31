@@ -10,8 +10,11 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::path::Path;
 
-pub(super) fn digest(file: &Path) -> Option<String> {
+fn digest(file: &Path) -> Option<String> {
     const MAX: u64 = 2 * 1024 * 1024;
+    if !file.is_file() {
+        return None;
+    }
     let input = std::fs::File::open(file).ok()?;
     if !input.metadata().ok()?.is_file() {
         return None;
@@ -23,15 +26,34 @@ pub(super) fn digest(file: &Path) -> Option<String> {
     Some(crate::json::sha256_hex_of(&bytes))
 }
 
+/// Changes in the installed parser or measurement vocabulary affect the
+/// evidence even when the entry point itself has not changed.
+pub(super) fn reader_digest(script: &Path) -> Option<String> {
+    let entry = digest(script)?;
+    let lib = script.parent()?.join("lib");
+    let modules = [
+        "factory-events.mjs",
+        "factory-traces.mjs",
+        "factory-metrics.mjs",
+    ]
+    .map(|name| digest(&lib.join(name)));
+    if modules.iter().all(Option::is_none) {
+        return Some(entry);
+    }
+    Some(crate::json::sha256_hex(
+        &json!([entry, modules]).to_string(),
+    ))
+}
+
 impl Orders {
     pub(super) fn provenance(&self, recipe: &str) -> Value {
-        let root = self.etabli().ok();
-        let script = |name: &str| digest(&root.as_ref()?.join("scripts").join(name));
+        let scripts = self.etabli().ok().map(|root| root.join("scripts"));
         json!({
             "fleet":env!("CARGO_PKG_VERSION"),"recipe":recipe,
             "rules":digest(&self.workflow.join("runtime/factory-recipe.json")),
             "routing":digest(&self.workflow.join("runtime/model-routing.json")),
-            "study":script("factory-study"),"reviewer":script("run-reviewer")
+            "study":scripts.as_ref().and_then(|dir| reader_digest(&dir.join("factory-study"))),
+            "reviewer":scripts.as_ref().and_then(|dir| digest(&dir.join("run-reviewer")))
         })
     }
 

@@ -14,7 +14,8 @@ use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::peer::caller::Caller;
 use crate::storage::db::{
-    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
+    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, QuestionRecord, Storage, ThreadRecord,
+    ThreadState,
 };
 use crate::time::now_ms;
 use judge::{Judgement, judge};
@@ -562,6 +563,13 @@ impl Orders {
             .is_some_and(|pull| self.tried_base(&order.id, pull));
         let mut judgement = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), tried);
         judgement.hold = judgement.hold.map(|why| why.replace("<id>", &order.id));
+        if judgement.waits_long {
+            let thread = self.storage.thread(&order.thread)?;
+            let state = thread.map(|thread| thread.state);
+            if question(&self.storage, order, state)?.is_some() {
+                judgement.hold = None;
+            }
+        }
         if self.stale(order) {
             judgement.doubt();
         }
@@ -1358,8 +1366,22 @@ impl From<crate::storage::db::StorageError> for Look {
     }
 }
 
+/// The question that stops the agent of an order until its owner answers it.
+fn question(
+    storage: &Storage,
+    order: &Order,
+    thread: Option<ThreadState>,
+) -> CallResult<Option<QuestionRecord>> {
+    if thread != Some(ThreadState::Blocked) {
+        return Ok(None);
+    }
+    let asked = storage.board_thread_question(&order.thread)?;
+    Ok(asked.filter(|asked| asked.escalated_at.is_some()))
+}
+
 /// Who acts next on an order, and on what. The evidence says it first; a thread
-/// matters only while the next piece is its agent's to give.
+/// matters only while the next piece is its agent's to give, or once its owner has a
+/// question of it to answer.
 fn next(
     storage: &Storage,
     order: &Order,
@@ -1409,6 +1431,13 @@ fn next(
             format!("merge {} on GitHub{look}{waivers}{others}", pull.url),
         ));
     }
+    if let Some(asked) = question(storage, order, thread)? {
+        let answer = format!(
+            "answer its question: `fleet context --question {}`",
+            asked.id
+        );
+        return Ok(("owner", answer));
+    }
     let work = match judgement.first_missing() {
         Some(piece) if piece.state == judge::Standing::Waiting => {
             let who = if piece.from == "reviewer" {
@@ -1449,10 +1478,6 @@ fn next(
         ),
         Some(ThreadState::Blocked) => match storage.board_thread_question(&order.thread)? {
             None => format!("its agent is blocked: look at the pane of {}", order.thread),
-            Some(asked) if asked.escalated_at.is_some() => format!(
-                "answer its question: `fleet context --question {}`",
-                asked.id
-            ),
             Some(_) if storage.paused()? => {
                 "Fleet is paused: `fleet resume` has its question answered".into()
             }

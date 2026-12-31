@@ -8108,6 +8108,151 @@ fn a_wake_for_a_missing_check_is_dropped_once_the_ci_can_give_it() {
     });
 }
 
+/// Its agent is about to be woken for a version that it has not handed over.
+#[test]
+fn a_wake_stays_while_the_same_work_is_owed_and_goes_once_it_changes() {
+    run(async {
+        let required = ["macos", "test (1)"];
+        let ran = |one: &'static str, macos: &'static str| {
+            vec![
+                ("lint", 15, ""),
+                ("test (1)", 15, one),
+                ("macos", 15, macos),
+            ]
+        };
+        for (then, kept) in [
+            ("a check passes", true),
+            ("the base conflicts with another tip", true),
+            ("the conflict is gone", false),
+            ("a check fails", false),
+            ("another commit", false),
+            ("every check passed", false),
+            ("the PR is closed", false),
+        ] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let on = |all: &[(&str, i64, &str)], mergeable: &str| {
+                let mut pull = needs(&made.line, &required, all);
+                pull["mergeable"] = json!(mergeable);
+                pull
+            };
+            made.line.commit("later.txt");
+            made.line.made.commit("other");
+            made.line.answer(&[on(&ran("", ""), "CONFLICTING")]);
+            made.orders.sweep().await.expect("sweep");
+            let thread = made.line.thread().id;
+            let facts = || storage.order_facts(&made.line.id).expect("facts").len();
+            let at = facts();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "review.spec: this version was not handed over".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            let next = match then {
+                "a check passes" => on(&ran("SUCCESS", ""), "CONFLICTING"),
+                "the base conflicts with another tip" => {
+                    made.line.made.commit("more");
+                    on(&ran("", ""), "CONFLICTING")
+                }
+                "the conflict is gone" => on(&ran("", ""), "MERGEABLE"),
+                "a check fails" => on(&ran("FAILURE", ""), "CONFLICTING"),
+                "another commit" => {
+                    made.line.commit("again.txt");
+                    on(&ran("", ""), "CONFLICTING")
+                }
+                "every check passed" => {
+                    let all = [("test (1)", 15, "SUCCESS"), ("macos", 15, "SUCCESS")];
+                    on(&all, "CONFLICTING")
+                }
+                _ => {
+                    let mut pull = on(&ran("", ""), "CONFLICTING");
+                    pull["state"] = json!("CLOSED");
+                    pull
+                }
+            };
+            made.line.answer(&[next]);
+            made.orders.sweep().await.expect("sweep");
+            assert!(facts() > at, "{then}: the record says so");
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if storage.pending_wakes(&thread).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if kept {
+                ThreadState::Working
+            } else {
+                ThreadState::Sleeping
+            };
+            assert_eq!(made.line.thread().state, state, "{then}");
+        }
+    });
+}
+
+#[test]
+fn a_question_for_the_owner_goes_before_a_wait_for_github() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let thread = made.line.thread().id;
+        let shown = || {
+            let status = made.orders.status(&made.line.thread()).expect("status");
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(status["next"], shown["next"]);
+            assert_eq!(state_of(&shown, "checks.required"), "waiting");
+            shown
+        };
+        env.storage
+            .set_thread_state(&thread, ThreadState::Blocked, &ThreadFields::default())
+            .expect("blocked");
+        db(env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                [format!("thread:{thread}").as_str(), thread.as_str()],
+            )
+            .expect("question");
+        made.orders.sweep().await.expect("sweep");
+        assert_eq!(shown()["next"]["who"], "github", "the Chief looks first");
+
+        let handed = "2026-01-01T00:05:00.000Z";
+        let escalated = env.storage.escalate_question("q7", "Go?", None, handed);
+        assert!(escalated.expect("handed over"));
+        let answer =
+            json!({"who": "owner", "action": "answer its question: `fleet context --question q7`"});
+        for ago in [0, 3 * HOUR] {
+            waited(&made.line, ago);
+            made.orders.sweep().await.expect("sweep");
+            let shown = shown();
+            assert_eq!(shown["pull"]["awaited"]["late"], ago > 0);
+            assert_eq!(shown["next"], answer);
+            assert!(shown["hold"].is_null(), "{shown}");
+            assert_eq!(waits_since(&made.orders), json!(parse_ms(handed)));
+            assert!(told(env).is_empty(), "its question is told by itself");
+        }
+
+        // Once it is answered, the wait is what is left.
+        db(env)
+            .execute(
+                "UPDATE questions SET status = 'answered' WHERE id = 'q7'",
+                [],
+            )
+            .expect("answered");
+        made.orders.sweep().await.expect("sweep");
+        let shown = shown();
+        let hold = shown["hold"].as_str().expect("hold");
+        assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+        assert_eq!(shown["next"], json!({"who": "owner", "action": hold}));
+        assert_eq!(told(env), [hold]);
+    });
+}
+
 #[test]
 fn a_missing_required_check_waits_while_an_upstream_optional_check_still_runs() {
     run(async {

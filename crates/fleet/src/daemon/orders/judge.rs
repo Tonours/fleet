@@ -65,6 +65,8 @@ pub struct Judgement {
     pub phase: OrderPhase,
     /// What stops the order until the owner acts.
     pub hold: Option<String>,
+    /// Whether that is the wait for GitHub alone, which a question of its agent goes before.
+    pub waits_long: bool,
     /// The axes whose objections they arbitrate, while that is what stops it.
     pub contested: Vec<&'static str>,
     /// The axes currently in `Turn::Stuck`, whose review cap or failure count
@@ -477,8 +479,11 @@ pub fn judge(
     let hold = other
         .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
         .or_else(|| lost(&evidence, facts, pull, tried))
-        .or_else(|| stalled(&evidence, facts, pull))
-        .or_else(|| pull.filter(|_| owes.is_empty()).and_then(long_wait));
+        .or_else(|| stalled(&evidence, facts, pull));
+    let long = pull.filter(|_| hold.is_none() && owes.is_empty());
+    let long = long.and_then(long_wait);
+    let waits_long = long.is_some();
+    let hold = hold.or(long);
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,
@@ -492,6 +497,7 @@ pub fn judge(
     Judgement {
         phase,
         hold: hold.filter(|_| suspended.is_none()),
+        waits_long,
         contested,
         stuck,
         suspended,

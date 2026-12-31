@@ -1,13 +1,14 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing};
+use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, judge};
 use super::look::{CheckState, Pull};
 use super::review::{Axis, cut, unended};
-use super::{Orders, WAKES, asked};
+use super::{Order, Orders, WAKES, asked, asked_with};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
 use crate::storage::db::{OrderFact, Storage, StorageError};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::rc::Rc;
 
@@ -102,40 +103,44 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
     })
 }
 
-/// Whether a wake asked for when the record held `at` facts still says what is
-/// left. A PR that moved since is judged again first. The time aside changes nothing,
-/// nor does a run that ended among those that GitHub still has to end, or a base that
-/// moved and conflicts as before.
-pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
-    let read = |fact: &OrderFact| {
-        let mut pull = fact.body["pull"].clone();
-        for part in ["awaited", "conflicts"] {
-            if !pull[part].is_null() {
-                pull[part] = json!(true);
-            }
-        }
-        pull
+/// Whether a wake asked for when the record held `at` facts still says what is left: its
+/// agent owes the same of the same version, for the same reasons. What else GitHub tells
+/// meanwhile changes nothing, such as a check that passed or a base that moved and
+/// conflicts as before, nor does the time aside.
+pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
+    let left = |facts: &[OrderFact]| {
+        let read = facts.iter().rfind(|fact| fact.kind == "pull");
+        let pull = read
+            .map(|fact| &fact.body["pull"])
+            .filter(|pull| !pull.is_null());
+        let pull: Option<Pull> = pull.map(Pull::deserialize).transpose().ok()?;
+        let asked = asked_with(&order.recipe, facts).ok()?;
+        let judged = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), false);
+        let owed = owed(&judged.evidence, pull.as_ref());
+        let version = pull.map(|pull| (pull.number, pull.head, pull.change));
+        (judged.hold.is_none() && !owed.is_empty()).then_some((owed, version))
     };
-    let is_read = |fact: &&OrderFact| fact.kind == "pull";
-    let known = facts.iter().take(at).rfind(is_read).map(read);
-    let mut since = facts.iter().skip(at);
-    since.all(|fact| {
-        fact.kind == WAKE
-            || ASIDE.contains(&fact.kind.as_str())
-            || (is_read(&fact) && known.as_ref() == Some(&read(fact)))
-    })
+    let (known, since) = facts.split_at(at.min(facts.len()));
+    let mut kinds = since.iter().map(|fact| fact.kind.as_str());
+    kinds.all(|kind| ["pull", WAKE].contains(&kind) || ASIDE.contains(&kind))
+        && left(known).is_some_and(|known| left(facts) == Some(known))
 }
 
 /// Whether the agent never got the wake of this fact, nor will: it was dropped before it
 /// started, or is about to be. An earlier Fleet kept no key of a wake: it then counts.
-fn canceled(storage: &Storage, facts: &[OrderFact], fact: &OrderFact) -> CallResult<bool> {
+fn canceled(
+    storage: &Storage,
+    order: &Order,
+    facts: &[OrderFact],
+    fact: &OrderFact,
+) -> CallResult<bool> {
     let key = fact.body["key"].as_str().filter(|_| fact.kind == WAKE);
     let Some((key, at)) = key.and_then(|key| Some((key, key.rsplit_once(':')?.1))) else {
         return Ok(false);
     };
-    Ok(storage
-        .wake(key)?
-        .is_none_or(|wake| wake.started_at.is_none() && !still_due(facts, at.parse().unwrap_or(0))))
+    Ok(storage.wake(key)?.is_none_or(|wake| {
+        wake.started_at.is_none() && !still_due(order, facts, at.parse().unwrap_or(0))
+    }))
 }
 
 /// What the agent has to give now, none while a review runs or something is unknown.
@@ -223,7 +228,7 @@ impl Orders {
         }
         let mut got = Vec::new();
         for fact in &facts {
-            if !canceled(&self.storage, &facts, fact)? {
+            if !canceled(&self.storage, &order, &facts, fact)? {
                 got.push(fact.clone());
             }
         }
@@ -327,43 +332,8 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::judge::{BASE, CHECKS, Piece, Standing, contested};
-    use super::{owed, still_due};
-    use crate::storage::db::OrderFact;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn a_run_that_ends_drops_no_wake_on_its_way() {
-        let fact = |kind: &str, pull: Value| OrderFact {
-            kind: kind.into(),
-            producer: "daemon".into(),
-            body: json!({ "pull": pull }),
-            observed_at: String::new(),
-        };
-        let wait = |runs: &[&str]| json!({"head": "h", "awaited": {"runs": runs, "since": 1, "late": false}});
-        let told = |next: Value| {
-            let facts = [
-                fact("pull", wait(&["a", "b"])),
-                fact("wake", Value::Null),
-                fact("pull", next),
-            ];
-            still_due(&facts, 1)
-        };
-        assert!(told(wait(&["b"])));
-        // The wait began or ended, or another commit came: it is judged again first.
-        assert!(!told(json!({"head": "h"})));
-        let mut other = wait(&["b"]);
-        other["head"] = json!("g");
-        assert!(!told(other));
-        // The base moved, and conflicts as it did.
-        let against = |tip: &str| {
-            let mut pull = wait(&["a"]);
-            pull["conflicts"] = json!(tip);
-            fact("pull", pull)
-        };
-        let moved = [against("t"), against("u")];
-        assert!(still_due(&moved, 1));
-        assert!(!still_due(&[against("t"), fact("pull", wait(&["a"]))], 1));
-    }
+    use super::owed;
+    use serde_json::json;
 
     /// Each piece in each state that it has: given, missing, waiting, or its owner's.
     #[test]

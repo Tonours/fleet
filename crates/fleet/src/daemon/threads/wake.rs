@@ -1,5 +1,6 @@
 use super::*;
 use crate::daemon::orders::drive;
+use crate::storage::db::Order;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
 impl Threads {
@@ -132,9 +133,9 @@ impl Threads {
             {
                 let open = self.storage.open_order_of(id)?;
                 let facts = self.storage.order_facts(order)?;
-                if open.is_none_or(|open| open.id != order)
-                    || !drive::still_due(&facts, at.parse().unwrap_or(0))
-                {
+                let at = at.parse().unwrap_or(0);
+                let due = |open: Order| open.id == order && drive::still_due(&open, &facts, at);
+                if !open.is_some_and(due) {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
                 }

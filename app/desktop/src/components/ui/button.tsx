@@ -1,5 +1,5 @@
 import { cva, type VariantProps } from 'class-variance-authority';
-import { useEffect, useState, type ComponentProps, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent } from 'react';
 import { Turning } from '#components/turning';
 import { cn } from '#lib/utils';
 
@@ -35,7 +35,7 @@ export type Variant = NonNullable<Variants['variant']>;
  * For an action that cannot be taken back, when its button takes the place of the one just pressed:
  * the second click of a double click is not the answer. The keyboard reports no count.
  */
-export const firstClick = (act: () => unknown) => (e: MouseEvent) => (e.detail < 2 ? act() : undefined);
+export const firstClick = (act: (e: MouseEvent) => unknown) => (e: MouseEvent) => (e.detail < 2 ? act(e) : undefined);
 
 /** True while what an act gave is on its way. One that gives no promise is over at once. */
 export function useFollowed(): [boolean, (given: unknown) => void] {
@@ -64,10 +64,48 @@ export function useLate(waits: boolean) {
   return waits && late;
 }
 
+/** What an act waits for, once that can last. The button and the line beside it (`waiting-line.tsx`) read the same one. */
+export interface Wait {
+  /** When it left. Nothing once its call is over and nobody knows what became of it. */
+  since?: number;
+  /** What goes on, and whether one can leave. */
+  says: string;
+  /** What is said instead, once Fleet was asked again or went silent. */
+  doubt?: string;
+  /** Whether its receipt is being read. */
+  reading?: boolean;
+  /** Reads the receipt. It never sends again. */
+  check: () => void;
+}
+
+/** Whether something has gone on for `ms`. It is right from the first look at a page that one comes back to. */
+function usePast(since: number | undefined, ms: number) {
+  const [past, set] = useState<number>();
+  useEffect(() => {
+    if (since === undefined) return;
+    const timer = setTimeout(() => set(since), since + ms - Date.now());
+    return () => clearTimeout(timer);
+  }, [since, ms]);
+  return since !== undefined && (past === since || Date.now() - since >= ms);
+}
+
+/**
+ * Whether a press falls: it was meant for what stood here a moment ago, and other acts have just taken its place by
+ * themselves. The keyboard, which reports no count, is not concerned, nor is a dialog of these acts, which has not moved.
+ */
+export function useFalls(acts: unknown) {
+  const last = useRef({ acts, since: 0 });
+  useLayoutEffect(() => {
+    if (last.current.acts !== acts) last.current = { acts, since: Date.now() };
+  }, [acts]);
+  return (e: MouseEvent) => e.detail > 0 && Date.now() - last.current.since < 300 && e.currentTarget.contains(e.target as Node);
+}
+
 /** The variant is required: a surface names its one `default` action, nothing becomes it by position.
  *  A press that gives a promise makes the button wait for it. A surface that sends otherwise, as a form does, says so
- *  with `waiting`. It then stays pressed, as wide, and takes no other click, and it keeps the focus. Past a moment it is
- *  full again and a mark turns on it, beside the word (`waiting`, or `during`) when there is room for both. */
+ *  with `waiting`. It then stays pressed, as wide, and takes no other click, and it keeps the focus. Past a moment, or
+ *  `atOnce` when it leads to a page, it is full again and a mark turns on it, beside the word (`waiting`, or `during`)
+ *  when there is room for both. With a `wait`, it reads the receipt instead once that lasts. */
 export function Button({
   variant,
   size,
@@ -75,46 +113,66 @@ export function Button({
   type = 'button',
   waiting,
   during = 'Un instant…',
+  atOnce,
+  wait,
   onClick,
   children,
   ...props
-}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false; during?: string }) {
+}: ComponentProps<'button'> & { variant: Variant; size?: Variants['size']; waiting?: string | false; during?: string; atOnce?: boolean; wait?: Wait }) {
   const [going, follow] = useFollowed();
-  const word = waiting || (going && during);
-  const late = useLate(!!word);
+  const long = usePast(wait?.since, 15_000);
+  const checks = !!wait && (long || wait.doubt !== undefined);
+  const falls = useFalls(checks);
+  const word = checks ? wait.reading && 'Lecture du reçu…' : waiting || (going && during);
+  const said = useLate(!!word);
+  const late = said || (!!word && !!atOnce && !checks);
   const row = size === 'row';
+  const act = checks ? (
+    <span className="grid w-full justify-items-center">
+      <span aria-hidden className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-2">
+        {children}
+      </span>
+      {/* Nothing moves under a finger: where the act is too narrow for these words, they take two lines, and it stays as high. */}
+      <span className="col-start-1 row-start-1 self-center pointer-coarse:w-0 pointer-coarse:min-w-full pointer-coarse:leading-4">Vérifier l’envoi</span>
+    </span>
+  ) : (
+    children
+  );
   return (
     <button
       data-variant={variant}
       type={type}
       className={cn(styles({ variant, size }), className)}
       {...props}
-      {...(word
-        ? {
-            // Pressed until its mark comes.
-            'data-waiting': late ? 'late' : '',
-            disabled: undefined,
-            'aria-disabled': true,
-            'aria-label': late && !row ? undefined : props['aria-label'],
-            onClick: (e: MouseEvent) => e.preventDefault(),
-            // What opens a menu does it before the click, or with an arrow.
-            onMouseDown: undefined,
-            onKeyDown: undefined,
-          }
-        : { onClick: (e: MouseEvent<HTMLButtonElement>) => follow(onClick?.(e)) })}
+      {...(!!word && {
+        // Pressed until its mark comes.
+        'data-waiting': late ? 'late' : '',
+        'aria-disabled': true,
+        'aria-label': late && !row ? undefined : props['aria-label'],
+      })}
+      {...(checks && { 'aria-label': undefined, 'aria-haspopup': undefined })}
+      // What opens a menu does it before the click, or with an arrow.
+      {...((!!word || checks) && { disabled: undefined, onMouseDown: undefined, onKeyDown: undefined })}
+      onClick={(e) => {
+        const fell = falls(e);
+        if (word || checks || fell) e.preventDefault();
+        if (word || fell) return;
+        if (checks) wait.check();
+        else follow(onClick?.(e));
+      }}
     >
       {!late ? (
-        children
+        act
       ) : row ? (
         <>
-          {children}
+          {act}
           {/* In the tint past its words, so that none of them moves. */}
           <Turning className="absolute top-1/2 -right-2.75 size-2.5 -translate-y-1/2" />
         </>
       ) : (
         <>
           <span aria-hidden className="invisible inline-flex items-center justify-center gap-2">
-            {children}
+            {act}
           </span>
           {/* One line. A word that has no room beside the mark goes to a second one, which nobody sees. */}
           <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-2 overflow-hidden whitespace-nowrap">

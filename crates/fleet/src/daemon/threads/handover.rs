@@ -173,7 +173,7 @@ impl Threads {
         }
         self.held(
             &id,
-            self.hand_over_with(&id, next, &project, |next| commit(&id, next)),
+            self.hand_over_with(&id, next, &project, Start::Now, |next| commit(&id, next)),
         )
         .await
     }
@@ -302,7 +302,7 @@ impl Threads {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if self.inflight.borrow().contains(&row.thread) {
+            if self.engaged(&row.thread) {
                 self.storage.set_deferred_waits_on(&row.id, "in-flight")?;
                 continue;
             }
@@ -410,7 +410,7 @@ impl Threads {
             primary: None,
         };
         let done = self
-            .try_hand_over_with(id, next, &project, |next| {
+            .try_hand_over_with(id, next, &project, Start::IfFree, |next| {
                 if let Some(late) = self.storage.thread(id)?
                     && let Some(why) = self.author_gone(row, &late)?
                 {
@@ -475,7 +475,7 @@ impl Threads {
         next: Handover,
         project: &ProjectSpec,
     ) -> CallResult<ThreadHandoverResult> {
-        self.hand_over_with(id, next, project, |next| {
+        self.hand_over_with(id, next, project, Start::IfFree, |next| {
             self.storage.hand_over(id, next)?;
             Ok(())
         })
@@ -489,7 +489,7 @@ impl Threads {
         next: Handover,
         project: &ProjectSpec,
     ) -> CallResult<Result<ThreadHandoverResult, HandoverWait>> {
-        self.try_hand_over_with(id, next, project, |next| {
+        self.try_hand_over_with(id, next, project, Start::Now, |next| {
             self.storage.hand_over(id, next)?;
             Ok(())
         })
@@ -503,9 +503,10 @@ impl Threads {
         id: &str,
         next: Handover,
         project: &ProjectSpec,
+        start: Start,
         commit: impl FnOnce(&Handover) -> CallResult<()>,
     ) -> CallResult<ThreadHandoverResult> {
-        self.try_hand_over_with(id, next, project, commit)
+        self.try_hand_over_with(id, next, project, start, commit)
             .await?
             .map_err(|wait| wait.refusal(id))
     }
@@ -547,6 +548,7 @@ impl Threads {
         id: &str,
         mut next: Handover,
         project: &ProjectSpec,
+        start: Start,
         commit: impl FnOnce(&Handover) -> CallResult<()>,
     ) -> CallResult<Result<ThreadHandoverResult, HandoverWait>> {
         let refused = |why: String| CallError::Refused(format!("thread handover refused: {why}"));
@@ -634,7 +636,7 @@ impl Threads {
             self.start_noticed_setup(&thread, setup);
         }
         self.finish_handover(id).await?;
-        self.wake(id).await?;
+        self.wake(id, start).await?;
         let session = match self.storage.thread(id)? {
             Some(thread) => self.open_session(&thread)?.map(|session| session.id),
             None => None,

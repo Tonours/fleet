@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
+            "DROP TABLE slack_says; ",
             "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
             "DROP TABLE factory_improvements; DROP TABLE factory_studies; ",
@@ -5007,7 +5008,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v105.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v106.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5033,7 +5034,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     assert_eq!(tables(&schema_dump(&old)), tables(&released));
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v105.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v106.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 

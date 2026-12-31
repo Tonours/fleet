@@ -401,10 +401,10 @@ code = true
 
 Once on, `fleet thread start` picks the machine and you never name one:
 
-- Only your own plain starts can leave: a project, a slug, a task, and at most a repo, a model, an effort or a harness. A start on a branch or a PR, with a ticket in its slug, in a queue or on the project's relay stays here, like every start by an agent and every discussion.
+- Only your own plain starts can leave: a project, a slug, a task, and at most a repo, a model, an effort, a harness or a [`--done` condition](threads.md#done-claim). A start on a branch or a PR, with a ticket in its slug, in a queue or on the project's relay stays here, like every start by an agent and every discussion.
 - The other machine needs the same project slug and a checkout of the same GitHub repository. In a project whose `threadHarness` is Claude Code, it also needs to trust that checkout: run `claude` once in it there.
 - The least busy machine takes the start. At equal rank it stays here.
-- A thread placed on another machine starts no thread there: it does its work itself. Update Fleet on the other machines before this one, since an older version does not know this rule.
+- A thread placed on another machine starts no thread there: it does its work itself. Update Fleet on the other machines before this one, since an older version does not know this rule. An older version also refuses a start with an option it does not know, such as `--done`, and the thread starts here.
 - A machine that is down, paused, full or short of memory or disk takes nothing, and the thread starts here.
 - When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#threads-on-another-machine).
 

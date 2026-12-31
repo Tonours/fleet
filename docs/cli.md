@@ -23,7 +23,7 @@ An error says the cause first, then the next step when one holds for the caller:
 
 When the daemon answers `unavailable` (its process scan was late, so it could not identify the caller and decided nothing), the CLI asks once more after one second. If the second answer is also `unavailable`, it prints the refusal and exits 1. The board feed (`topo --json`) does not retry. A call that meets a late scan twice can therefore take about 18 s (7 s, the pause, then a second full wait); a script around `fleet` should allow for it.
 
-The CLI waits 10 s for an answer. `topo --json` waits 2 s. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for `thread start`, `thread sleep`, `thread cost`, `thread resolve`, `thread handover`, `review`, `react`, `merge`, `order start`, `proof`, `job stop` and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
+The CLI waits 10 s for an answer. `topo --json` waits 2 s. Some commands wait longer: 75 s for `--wait`, `thread prune`, `schedule show` and `schedule edit`, 120 s for `fresh`, and 300 s for `thread start`, `thread sleep`, `thread cost`, `thread resolve`, `thread handover`, `review`, `react`, `say`, `merge`, `order start`, `proof`, `job stop` and `ahead`. Past that it prints `daemon is busy: no answer within <n> ms; the command may still run: if it changes something, check that before you repeat it` and exits 1. A daemon that is down gives `cannot reach the fleet daemon at <socket>: <reason>`.
 
 ## Who may call what
 
@@ -42,6 +42,7 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
 | Owner or the interlocutor's exchange pane | `review`, `thread prune` |
+| Owner, the interlocutor's exchange pane, or its direct Slack one-shot on your own message | `say` |
 | Owner, the interlocutor's exchange pane or Desktop turn, or a live order thread for its own open order | `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
@@ -560,6 +561,22 @@ Changes Fleet's own reactions on one Slack message, with the bot token Fleet rea
 Fleet removes first, then adds, whatever the order on the command line, so `fleet react <url> --remove table_tennis_paddle_and_ball --add white_check_mark` swaps one for the other. It prints `{"channel": ..., "ts": ..., "results": [{"name": ..., "result": ...}]}`, where `result` is `removed`, `absent` (Fleet had not reacted with it), `added` or `present` (already there). Other people's reactions are never touched. The first other Slack error stops the command and names the emoji and the Slack code, such as `missing_scope` without `reactions:write`; the changes made before it stay, and running the same command again is safe. Fleet paces Slack calls one second apart, so the command waits up to five minutes. The token never appears in the output or the log.
 
 It requires `[slack]`. You and any open fleet session may run it: the chief (pane or one-shot), a specialist, a coordinator or worker thread. A caller Fleet cannot verify, or an ended session, is refused.
+
+### fleet say \<slack-target\> (--text \<text\> | --text-file \<path\>) [--key \<id\>]
+
+Posts a free-form message to Slack with Fleet's bot account (`[slack] bot_keychain`, `xoxb-…`), never with your user token. Without a valid bot token, or without `[slack]`, the command fails with no fallback. It is also refused while Fleet is paused (both upfront and if Fleet pauses before the HTTP request leaves).
+
+`<slack-target>` is one of:
+
+- a Slack message permalink (`https://<workspace>.slack.com/archives/<channel>/p<ts>`, enterprise URLs and `?thread_ts=<root>&cid=<channel>` supported): posts a reply in that thread (using `thread_ts` when present in the permalink);
+- `<channel>:<ts>` (or `slack:<channel>:<ts>`, e.g. `C0123ABCD:1796749589.800259`): posts a reply in that thread (pass the thread root `ts`);
+- a bare channel ID `<channel>` (`C…`, `G…`, `D…`, or `slack:<channel>`): posts a top-level message in that channel.
+
+Pass `--text <text>` inline or `--text-file <path>` to read strict UTF-8 text from a file (1 to 40,000 characters and at most 128 KiB UTF-8, non-whitespace; mutually exclusive). Fleet posts the text verbatim (`mrkdwn: false`, `link_names: false`, no rephrasing), refuses text containing secrets or tokens rather than silently redacting it, and neutralizes `@channel`, `@here`, `@everyone` and Slack broadcast/user-group tags (`<!channel>`, `<!here>`, `<!everyone>`, `<!group>`, `<!subteam^…>`) so no broadcast or group notification fires.
+
+It prints `{"channel": ..., "ts": ..., "threadTs": ..., "permalink": ...}`. Retrying the same command after a lost response does not post a duplicate within the 10-minute automatic deduplication window: Fleet records the send before calling Slack, reconciles ambiguous HTTP failures against Slack history (`conversations.history` / `conversations.replies` with `fleet_say` metadata) after the two-minute safety window, and returns the original permalink once confirmed. Pass `--key <id>` (1 to 128 ASCII letters, digits or `. _ - :`) for a durable idempotency key that never expires or to send an intentionally identical message a second time with a new key.
+
+Only your terminal, the chief's open exchange pane, and a direct top-level Slack one-shot on your own message may call `fleet say`. Ticks, asks, threads, discussions, specialist agents, Desktop chief turns, channel-context/mention inspection runs, ended sessions and unverified callers are refused. Waits up to five minutes (Slack calls paced one second apart).
 
 ## Phones
 

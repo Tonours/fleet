@@ -1,5 +1,6 @@
 use super::*;
 use crate::daemon::orders::drive;
+use futures_util::stream::{FuturesUnordered, StreamExt};
 
 impl Threads {
     pub(super) fn wake_log(&self, id: &str, line: &str) {
@@ -532,8 +533,102 @@ impl Threads {
             .then(|| name.clone())
     }
 
-    pub(super) async fn wake(self: &Rc<Self>, id: &str) -> CallResult<()> {
-        match self.wake_step(id).await {
+    /// Wakes the threads that wait for it beside the sweep, so an agent that is
+    /// slow to start holds neither the sweep nor the other threads. A daemon
+    /// stop waits for the wakes that began.
+    pub(super) fn wake_waiting(self: &Rc<Self>) -> Done {
+        let this = Rc::clone(self);
+        let done = spawn_eager(async move {
+            let (mut wakes, mut tried) = (FuturesUnordered::new(), HashSet::new());
+            loop {
+                match this.next_wakes(&mut tried) {
+                    Ok(next) => wakes.extend(next),
+                    Err(error) => this.report(&error),
+                }
+                if wakes.next().await.is_none() {
+                    return;
+                }
+            }
+        });
+        self.track(&done);
+        done
+    }
+
+    /// The wakes that fit in the free slots, in the order of the sweep, except
+    /// that a thread whose last start failed goes after the others. A thread
+    /// is held from here on, and one that finds no slot is not.
+    fn next_wakes<'a>(
+        self: &'a Rc<Self>,
+        tried: &mut HashSet<String>,
+    ) -> CallResult<Vec<impl Future<Output = ()> + use<'a>>> {
+        let mut next = Vec::new();
+        if self.halted() || self.storage.paused()? {
+            return Ok(next);
+        }
+        let mut waiting = self.storage.waking_threads()?;
+        self.untried
+            .borrow_mut()
+            .retain(|id| waiting.iter().any(|thread| thread.id == *id));
+        waiting.sort_by_key(|thread| self.start_failures.borrow().contains_key(&thread.id));
+        for thread in waiting {
+            if tried.contains(&thread.id) || self.inflight.borrow().contains(&thread.id) {
+                continue;
+            }
+            let Ok(slot) = self.wake_slots.try_acquire() else {
+                self.untried.borrow_mut().insert(thread.id);
+                continue;
+            };
+            let hold = self.hold(&thread.id);
+            tried.insert(thread.id);
+            next.push(async move {
+                let mut woken = self.wake_in_slot(&hold.id).await;
+                if woken.is_ok() {
+                    woken = self.finish_unwoken(&hold.id).await;
+                }
+                drop(hold);
+                drop(slot);
+                if let Err(error) = woken {
+                    self.report(&error);
+                }
+            });
+        }
+        Ok(next)
+    }
+
+    /// Ends a held thread that is done and whose agent did not start. The sweep
+    /// cannot: it finds the thread held by its next try each time.
+    async fn finish_unwoken(self: &Rc<Self>, id: &str) -> CallResult<()> {
+        if self.halted() || self.storage.paused()? || self.storage.pending_wakes(id)?.is_empty() {
+            return Ok(());
+        }
+        let done = self.storage.done_threads()?;
+        match done.iter().find(|thread| thread.id == id) {
+            Some(thread) => self.finish(thread).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Runs the recorded wakes of a held thread, or leaves them to the sweep
+    /// when `start` finds no free slot.
+    pub(super) async fn wake(self: &Rc<Self>, id: &str, start: Start) -> CallResult<()> {
+        let slot = self.wake_slots.try_acquire();
+        if slot.is_err() && start == Start::IfFree {
+            self.untried.borrow_mut().insert(id.to_string());
+            return Ok(());
+        }
+        self.wake_in_slot(id).await
+    }
+
+    /// A wake that a pause of Fleet stopped, before its start or during it, was
+    /// not tried. One held for its own thread only, by its mission or its order,
+    /// was: such a hold can last, and nothing else waits for it.
+    async fn wake_in_slot(self: &Rc<Self>, id: &str) -> CallResult<()> {
+        self.untried.borrow_mut().remove(id);
+        let woken = self.wake_step(id).await;
+        if self.storage.paused()? && !self.storage.pending_wakes(id)?.is_empty() {
+            self.untried.borrow_mut().insert(id.to_string());
+        }
+        match woken {
             Ok(()) => Ok(()),
             Err(error) if is_storage(&error) => Err(error),
             Err(error) => {

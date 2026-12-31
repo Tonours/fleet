@@ -18,10 +18,10 @@ import {
 import { Disclosure } from '#components/disclosure';
 import { Acts, Asked, Beside, Go, Lead, prose } from '#components/request';
 import { StatusLabel } from '#components/status-label';
-import { Button, firstClick } from '#components/ui/button';
+import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
-import { Textarea } from '#components/ui/textarea';
+import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { composing, exchange, operationId } from './dialogue';
 import { bringBack, broughtBack, holds, questionsOf } from './inView';
@@ -30,6 +30,7 @@ import { presses } from './presses';
 import { takeFirstDecision } from './firstDecision';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { agentOf, type Waiting } from './waiting';
+import { until } from './waiting-line';
 import {
   compare,
   compatibleImages,
@@ -230,14 +231,14 @@ function Question({
       {ordered.length > 0 && sign}
       <label className="min-w-0 cursor-text scroll-my-3 pointer-coarse:-my-2.75 pointer-coarse:py-2.75">
         {added && <span className="block text-sm/6">Précision (facultative)</span>}
-        <Textarea
+        <Field
           ref={field}
           aria-label={added ? 'Précision (facultative)' : kind}
           placeholder={added ? undefined : 'Ta réponse…'}
           excess={excess}
           rows={1}
           readOnly={frozen}
-          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base thin:max-h-14"
+          className="block w-[calc(100%+0.5rem)] pr-2 text-base text-foreground disabled:opacity-50 [--over:0px] [--under:0px] [--rows:6]"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
@@ -655,6 +656,7 @@ export function Decision({
   // Both inline AskDecisionCard and modal dialog own pending recovery for their decision id.
   const [operation, setOperation] = useState(() => localStorage.getItem(pending));
   const [inFlight, setInFlight] = useState(false);
+  const [wait, tell] = useState<Wait>();
   const [refused, setRefused] = useState('');
   const view = draft?.detail;
   const context = conflict ?? view;
@@ -929,12 +931,20 @@ export function Decision({
     setInFlight(true);
     setBusy(true);
     try {
-      const response = await exchange(scope, 'answer', {
+      const answer = exchange(scope, 'answer', {
         epoch,
         id,
         revision: draft.detail.revision,
         operation: op,
         answers: draft.answers.map((a) => ({ ...a, text: a.text?.trim() ? a.text : null })),
+      });
+      const response = await until(answer, {
+        says: `Fleet n’a pas encore répondu. Tu peux aller ailleurs, ${count > 1 ? 'elles sont' : 'elle est'} en route.`,
+        told: tell,
+        receipt: async () => {
+          const found = await exchange(scope, 'decision', { epoch, operation: op });
+          return found.state === 'committed' ? found : undefined;
+        },
       });
       if (!live.current) return;
       if (response.state === 'committed') {
@@ -1152,8 +1162,8 @@ export function Decision({
                 </section>
               ))}
             </div>
-            <Acts step={`Relecture · ${count} questions`} next={coming} reach={reach} openAll={openAll}>
-              <Go able={sendable} waiting={inFlight && 'Envoi…'} onClick={firstClick(() => void send())}>
+            <Acts step={`Relecture · ${count} questions`} next={coming} reach={reach} openAll={openAll} wait={wait}>
+              <Go able={sendable} waiting={inFlight && 'Envoi…'} wait={wait} onClick={firstClick(() => void send())}>
                 {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
               </Go>
               {retryButton}
@@ -1180,12 +1190,14 @@ export function Decision({
               next={coming}
               reach={reach}
               openAll={openAll}
+              wait={wait}
             >
               {count === 1 ? (
                 <Go
                   able={answered && sendable}
                   disabled={!answered}
                   waiting={inFlight && 'Envoi…'}
+                  wait={wait}
                   aria-label="Envoyer la réponse"
                   onClick={firstClick(() => void send())}
                 >
@@ -1212,7 +1224,7 @@ export function Decision({
         ) : (
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <p role="status" className={limit}>
-              {operation
+              {operation && (busy || !problem)
                 ? 'Vérification de l’envoi…'
                 : problem
                   ? ''

@@ -71,9 +71,7 @@ impl Threads {
     }
 
     fn due(&self, thread: &ThreadRecord) -> CallResult<bool> {
-        Ok(thread.branch.is_some()
-            && !self.inflight.borrow().contains(&thread.id)
-            && !self.quiet(thread)?)
+        Ok(thread.branch.is_some() && !self.engaged(&thread.id) && !self.quiet(thread)?)
     }
 
     /// The threads one call can read, starting with the first one. Empty when
@@ -213,7 +211,7 @@ impl Threads {
         if read_since
             || self.halted()
             || self.storage.paused()?
-            || self.inflight.borrow().contains(&thread.id)
+            || self.engaged(&thread.id)
             || !self.still_asks(thread, &known, &reading)?
         {
             return Ok(false);
@@ -296,7 +294,7 @@ impl Threads {
             || self.storage.paused()?
             || self.mission_held(&thread.id)?
             || super::super::gh::paused()
-            || self.inflight.borrow().contains(&thread.id)
+            || self.engaged(&thread.id)
         {
             return Ok(false);
         }
@@ -419,12 +417,24 @@ impl Threads {
         }
     }
 
+    /// One sweep, and the wakes it started to their end.
     pub async fn sweep(self: &Rc<Self>) -> CallResult<()> {
+        let mut wakes = Done::finished();
+        let swept = self.sweep_beside(&mut wakes).await;
+        wakes.wait().await;
+        swept
+    }
+
+    /// One sweep. It leaves the wakes it started to `wakes`.
+    async fn sweep_beside(self: &Rc<Self>, wakes: &mut Done) -> CallResult<()> {
         let _sweep_states = self.panes.begin_sweep();
         self.expire_handovers()?;
         let paused = self.storage.paused()?;
         if !self.cache_trash_recovered.get() {
             self.recover_cache_trash()?;
+            let waiting = self.storage.waking_threads()?;
+            let ids = waiting.into_iter().map(|thread| thread.id);
+            self.untried.borrow_mut().extend(ids);
             self.cache_trash_recovered.set(true);
         }
         if paused {
@@ -471,7 +481,7 @@ impl Threads {
             let finished = self
                 .held(&thread.id, async {
                     self.finish_handover(&thread.id).await?;
-                    self.wake(&thread.id).await
+                    self.wake(&thread.id, Start::IfFree).await
                 })
                 .await;
             match finished {
@@ -495,7 +505,7 @@ impl Threads {
             if self.inflight.borrow().contains(&thread) {
                 continue;
             }
-            self.held(&thread, self.type_answer(&question, &thread))
+            self.held(&thread, self.type_answer(&question, &thread, Start::IfFree))
                 .await?;
         }
         let asks = self.storage.thread_asks(&iso_string(now_ms()))?;
@@ -511,28 +521,21 @@ impl Threads {
             if self.inflight.borrow().contains(&id) {
                 continue;
             }
-            self.held(&id, self.type_ask(&ask, &id)).await?;
+            self.held(&id, self.type_ask(&ask, &id, Start::IfFree))
+                .await?;
         }
         self.wake_limited_sleepers()?;
         self.apply_handovers().await?;
         self.return_primaries().await?;
         self.relay_pass().await?;
-        for thread in self.storage.waking_threads()? {
-            if self.halted() || self.storage.paused()? {
-                return Ok(());
-            }
-            if self.inflight.borrow().contains(&thread.id) {
-                continue;
-            }
-            self.held(&thread.id, self.wake(&thread.id)).await?;
-        }
         self.lose_sessions().await?;
+        *wakes = self.wake_waiting();
         if self.context_size.is_some() || self.turn.is_some() {
             for thread in self.storage.rotating_threads()? {
                 if self.halted() || self.storage.paused()? {
                     return Ok(());
                 }
-                if self.inflight.borrow().contains(&thread.id) {
+                if self.engaged(&thread.id) {
                     continue;
                 }
                 if let Some(turn) = self.turn.clone() {
@@ -549,7 +552,7 @@ impl Threads {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if self.inflight.borrow().contains(&thread.id) {
+            if self.engaged(&thread.id) {
                 continue;
             }
             self.held(&thread.id, self.finish(&thread)).await?;
@@ -599,31 +602,25 @@ impl Threads {
                 continue;
             }
             self.lost.borrow_mut().remove(&thread.id);
-            let relaunch: CallResult<bool> = self
-                .held(&thread.id, async {
-                    match self.storage.thread(&thread.id)? {
-                        Some(now) if now.state == ThreadState::Working => {
-                            if self.open_session(&now)?.is_some() {
-                                return Ok(false);
-                            }
-                            // No pane starts outside a configured project.
-                            if self.projects.get(&now.project).is_some()
+            self.held(&thread.id, async {
+                match self.storage.thread(&thread.id)? {
+                    Some(now) if now.state == ThreadState::Working => {
+                        // No pane starts outside a configured project.
+                        if self.open_session(&now)?.is_some()
+                            || self.projects.get(&now.project).is_some()
                                 && self.relaunch_lost(&thread.id)?
-                            {
-                                return Ok(true);
-                            }
-                            match self.fail(&thread.id, "session lost") {
-                                ThreadError::Failed(_) => Ok(false),
-                                other => Err(other.into()),
-                            }
+                        {
+                            return Ok(());
                         }
-                        _ => Ok(false),
+                        match self.fail(&thread.id, "session lost") {
+                            ThreadError::Failed(_) => Ok(()),
+                            other => Err(other.into()),
+                        }
                     }
-                })
-                .await;
-            if relaunch? {
-                self.held(&thread.id, self.wake(&thread.id)).await?;
-            }
+                    _ => CallResult::Ok(()),
+                }
+            })
+            .await?;
         }
         self.lost.borrow_mut().retain(|id, _| seen.contains(id));
         Ok(())
@@ -697,7 +694,7 @@ impl Threads {
         }
         let this = Rc::clone(self);
         let done = spawn_eager(async move {
-            if let Err(error) = this.sweep().await {
+            if let Err(error) = this.sweep_beside(&mut Done::finished()).await {
                 this.report(&error);
             }
             *this.sweeping.borrow_mut() = None;
@@ -842,7 +839,7 @@ impl Threads {
         let this = Rc::clone(self);
         let id = id.to_string();
         let done = spawn_eager(async move {
-            if let Err(error) = this.held(&id, this.wake(&id)).await {
+            if let Err(error) = this.held(&id, this.wake(&id, Start::Now)).await {
                 this.report(&error);
             }
         });
@@ -933,7 +930,7 @@ impl Threads {
         // thread held.
         let typed = self.held(id, async {
             while let Some(ask) = next()? {
-                if !self.type_ask(&ask, id).await? {
+                if !self.type_ask(&ask, id, Start::Now).await? {
                     break;
                 }
             }
@@ -971,7 +968,9 @@ impl Threads {
         let id = id.to_string();
         let question = question.clone();
         let done = spawn_eager(async move {
-            let typed = this.held(&id, this.type_answer(&question, &id)).await;
+            let typed = this
+                .held(&id, this.type_answer(&question, &id, Start::Now))
+                .await;
             if let Err(error) = typed {
                 this.report(&error);
             }

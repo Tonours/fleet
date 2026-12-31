@@ -1,9 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import { Button } from '#components/ui/button';
 import type { Scope } from './desktop';
-import { Named, Problem, useAct } from './FactoryLine';
+import { Named, useAct } from './FactoryLine';
 import { draftOf, sameAs, type OrderDraft } from './factory';
 import type { Orders } from './useOrders';
+import { WaitingLine } from './waiting-line';
 
 interface Desk {
   scope: Scope;
@@ -20,7 +21,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
   const { page, past } = orders;
   /** What this window started has its place at once, before the next reading. */
   const [made, setMade] = useState<string>();
-  const { busy, problem, send } = useAct(scope, (id) => {
+  const { busy, wait, problem, send } = useAct(scope, (id) => {
     setMade(id);
     orders.act();
   });
@@ -38,22 +39,25 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
       <p className="m-0 whitespace-pre-wrap">{task}</p>
       {!order && page && !takes && <p className="m-0 text-sm/5 text-muted-foreground">Le projet {project} ne prend pas d’ordre.</p>}
       {!order && takes && <Named scope={scope} offline={offline} project={project} task={task} />}
-      <Problem>{problem}</Problem>
       {order ? (
         <Button variant="outline" className="justify-self-start" onClick={() => open(order)}>
           Voir l’ordre
         </Button>
       ) : (
         takes && (
-          <Button
-            variant="outline"
-            className="justify-self-start"
-            waiting={busy && 'Lancement…'}
-            disabled={offline}
-            onClick={() => void send({ act: 'start', ...draft })}
-          >
-            Lancer sur {project}
-          </Button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button
+              variant="outline"
+              atOnce
+              waiting={busy && 'Lancement…'}
+              wait={wait}
+              disabled={offline}
+              onClick={() => void send({ act: 'start', ...draft })}
+            >
+              Lancer sur {project}
+            </Button>
+            <WaitingLine wait={wait} problem={problem} />
+          </div>
         )
       )}
     </section>

@@ -758,10 +758,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     setTrail(behind);
     return from;
   }
+  /** Going there first draws what is still being drawn: the order is told after, so that it comes with its page on screen. */
   function openOrder(to: Aim) {
-    setLed(to);
     go('factory');
+    setLed(to);
   }
+  const create = d.lines && factory.page?.projects.length ? () => openOrder({ create: true }) : undefined;
   /** One that could be answered here is told lost in its own place, with its draft. */
   const answerable = (question: Waiting['question']) =>
     !!question?.id && question.actionable && d.decisions && !committed.includes(question.id);
@@ -1154,7 +1156,8 @@ export const Workspace = memo(function Workspace(props: Props) {
         // With its button, and why nothing can be sent.
         box.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
       } else if (d.dialogue) setRevealComposer(true);
-    } else return;
+    } else if (key === 'n' && create) create();
+    else return;
     e.preventDefault();
   });
   useLayoutEffect(() => {
@@ -1177,7 +1180,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       e.preventDefault();
       e.stopPropagation();
     };
-    const scrollers = [main.current, daySlot];
+    const scrollers = [main.current, daySlot, document.getElementById('side-pane')];
     for (const scroller of scrollers) scroller?.addEventListener('keydown', show, true);
     return () => {
       for (const scroller of scrollers) scroller?.removeEventListener('keydown', show, true);
@@ -1387,7 +1390,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       }
       open={openWork}
       repair={() => openOrder({})}
-      create={d.lines && factory.page?.projects.length ? () => openOrder({ create: true }) : undefined}
+      create={create}
       write={d.dialogue ? writeToChief : undefined}
     />,
     daySlot,

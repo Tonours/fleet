@@ -35,6 +35,7 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
   const pull = (number: number, title: string, fact: string, head: string) => ({
     ...{ number, title, fact, head: head.repeat(40) },
     base: 'c'.repeat(40),
+    baseBranch: 'main',
     updatedAt: new Date(now).toISOString(),
     checks: checks(),
     files: [changed('src/rates.ts'), changed(`src/${number}.ts`), changed('ci.yml')],
@@ -70,7 +71,7 @@ export function pulls({ subjects, adjust, prepare, ...today }: Day = { subjects:
     return {
       ...page,
       detail: {
-        ...{ author: 'Alice', branch: 'fix', baseBranch: 'main', body: '', changed: pull.files.length },
+        ...{ author: 'Alice', branch: 'fix', baseBranch: pull.baseBranch, body: '', changed: pull.files.length },
         checks: { partial: false, summary: null, items: pull.checks },
         comments: { partial: false, items: [] },
         ...{ threads: [], partial: false },

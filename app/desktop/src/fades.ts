@@ -1,4 +1,6 @@
 import { memo, type ReactNode } from 'react';
+import { sink } from './drag';
+import { upright } from './media';
 import { moving } from './motion';
 
 /** The lines of a menu. What closes keeps the ones that it had: the choice that closes it can change them all. */
@@ -10,7 +12,8 @@ let leaves: { replaced: boolean } | undefined;
 /**
  * A ref for the veil of a dialog, or for what holds a menu: what closes fades where it stood. It has already left React,
  * the page behind answers and has the focus back. What stays is a picture of it, which takes no press and holds nothing
- * up. A dialog that takes the place of another one finds its veil there.
+ * up. A dialog that takes the place of another one finds its veil there. On a phone held upright it goes back down to
+ * the edge that it came from.
  */
 export function fades(el: HTMLElement | null) {
   const portal = el?.closest('[data-base-ui-portal]');
@@ -24,13 +27,15 @@ export function fades(el: HTMLElement | null) {
   const { zIndex } = getComputedStyle(el);
   const since = performance.now();
   const read = new Map<Element, number>();
+  const held = [...portal.children];
   portal.addEventListener('scroll', ({ target }) => target instanceof Element && read.set(target, target.scrollTop), true);
   return () => {
     const mine = { replaced: false };
     if (veil) leaves = mine;
     const timed = moving();
     const at = since - performance.now();
-    const parts = [...portal.children];
+    // The veil of a menu stands before it, and has left the page already.
+    const parts = [...new Set([...held, ...portal.children])];
     queueMicrotask(() => {
       if (leaves === mine) leaves = undefined;
       if (!timed || el.isConnected) return;
@@ -44,7 +49,9 @@ export function fades(el: HTMLElement | null) {
         for (const one of left.querySelectorAll(`[${name}]`)) one.removeAttribute(name);
       document.body.prepend(left);
       for (const [box, top] of read) box.scrollTop = top;
-      void left.animate({ opacity: [1, 0] }, timed('leave', 'in')).finished.finally(() => left.remove());
+      const sheets = matchMedia(upright).matches ? [...left.querySelectorAll<HTMLElement>('.rises')] : [];
+      const ways = sheets.length ? sheets.map((sheet) => sink(sheet, timed)) : [left.animate({ opacity: [1, 0] }, timed('leave', 'in'))];
+      void Promise.all(ways.map(({ finished }) => finished)).finally(() => left.remove());
     });
   };
 }

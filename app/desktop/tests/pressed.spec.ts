@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { order } from './factory';
+import { small } from './phone';
 import { entries } from './queue';
 import { find, open, poll, stopped } from './rig';
-import type { FullOrder } from '../src/factory';
+import type { FullOrder, Improvement, Study } from '../src/factory';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -14,14 +15,25 @@ const waits = (page: Page) => page.locator('button[data-waiting]');
 /** The mark on a button. What goes on has its own, beside its words. */
 const turning = (page: Page) => page.locator('button [data-part=turning]');
 
-async function factory(page: Page, orders: FullOrder[] = [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]) {
+async function factory(page: Page, orders: FullOrder[] = [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })], study?: Study) {
   const rig = await open(page, undefined, true, true, {
     now,
     prepare: (chat) => {
-      Object.assign(chat.factory, { enabled: true, acts: true, orders });
+      Object.assign(chat.factory, { enabled: true, acts: true, orders, study });
     },
   });
   await page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: /^Usine/ }).click();
+  return rig;
+}
+
+const found: Improvement = {
+  id: 'i1-1', target: 'web', title: 'Dire comment lancer les tests', cause: 'Chaque agent cherche la commande.', request: 'Écris la commande dans le README.',
+  proof: 'Le prochain ordre la lance du premier coup.', evidence: [], state: 'open', work: null,
+};
+/** The page of the study, whose acts lead nowhere: one starts it, one puts aside what it proposes. */
+async function studied(page: Page) {
+  const rig = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found] });
+  await view(page).getByRole('button', { name: /^Améliorer/ }).click();
   return rig;
 }
 
@@ -70,18 +82,18 @@ const pressed = (page: Page, name: string, other: string) =>
   );
 
 test('A press shows on its own button once its answer is late, and moves nothing', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest, chat } = await factory(page);
-  const other = view(page).getByRole('button', { name: 'Abandonner…' });
-  const places = async () => [await view(page).getByRole('button', { name: 'Relancer' }).or(waits(page)).boundingBox(), await other.boundingBox()];
+  const { holdRequest, chat } = await studied(page);
+  const other = view(page).getByRole('button', { name: 'Lancer sur web' });
+  const places = async () => [await view(page).getByRole('button', { name: 'Analyser maintenant' }).or(waits(page)).boundingBox(), await other.boundingBox()];
   const before = await places();
   const ink = await other.evaluate((el) => getComputedStyle(el).color);
-  const ground = await view(page).getByRole('button', { name: 'Relancer' }).evaluate((el) => getComputedStyle(el).backgroundColor);
+  const ground = await view(page).getByRole('button', { name: 'Analyser maintenant' }).evaluate((el) => getComputedStyle(el).backgroundColor);
   const held = holdRequest('order');
   // At once it takes no other press, and nothing blinks. It stays pressed until its mark says more.
-  expect(await pressed(page, 'Relancer', 'Abandonner…')).toEqual({ says: 'Relancer', waits: true, same: [true, true], held: [true, false], off: true, turns: false });
+  expect(await pressed(page, 'Analyser maintenant', 'Lancer sur web')).toEqual({ says: 'Analyser maintenant', waits: true, same: [true, true], held: [true, false], off: true, turns: false });
   await expect(turning(page)).toBeVisible();
   await expect(waits(page)).toHaveCSS('background-image', 'none');
-  await expect(waits(page)).toHaveAccessibleName('Relance…');
+  await expect(waits(page)).toHaveAccessibleName('Lancement…');
   await expect(waits(page)).toBeFocused();
   await expect(waits(page)).toHaveCSS('opacity', '1');
   await expect(other).not.toHaveCSS('color', ink);
@@ -113,42 +125,62 @@ test('A press shows on its own button once its answer is late, and moves nothing
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(turning(page)).toHaveCSS('animation-name', 'turn');
 
-  held.release(chat.factory.act({ act: 'retry', id: 'export' }));
-  await expect(view(page).getByRole('heading', { level: 2, name: 'Un autre agent relit le changement.' })).toBeVisible();
+  held.release(chat.factory.act({ act: 'study' }));
+  await expect(view(page).getByText('Analyse de 3 ordres en cours')).toBeVisible();
   await expect(turning(page)).toHaveCount(0);
   await expect(other).toHaveCSS('color', ink);
 });
 
+/** How the word of the wait stands in its button: whether it shows, whole and in the middle with its mark. */
+const seen = (page: Page) =>
+  waits(page).evaluate((el) => {
+    const line = el.querySelector('[data-part=waits]')!;
+    const mark = line.querySelector('[data-part=turning]')!.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNode(line.lastChild!);
+    const [box, word, own] = [line, range, el].map((one) => one.getBoundingClientRect());
+    const shows = word.top < box.bottom - 1;
+    const [left, right] = [mark.left - own.left, own.right - (shows ? word.right : mark.right)];
+    return { shows, inside: left > 0 && right > 0, centred: Math.abs(left - right) <= 2 };
+  });
+
 test('The word of a wait shows where it has room beside its mark, and nowhere else', { tag: '@flow' }, async ({ page }) => {
-  const { holdRequest } = await factory(page);
-  const seen = () =>
-    waits(page).evaluate((el) => {
-      const line = el.querySelector('[data-part=waits]')!;
-      const mark = line.querySelector('[data-part=turning]')!.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNode(line.lastChild!);
-      const [box, word, own] = [line, range, el].map((one) => one.getBoundingClientRect());
-      const shows = word.top < box.bottom - 1;
-      const [left, right] = [mark.left - own.left, own.right - (shows ? word.right : mark.right)];
-      return { shows, inside: left > 0 && right > 0, centred: Math.abs(left - right) <= 2 };
-    });
+  const { holdRequest } = await studied(page);
   const held = holdRequest('order');
-  await view(page).getByRole('button', { name: 'Relancer' }).click();
+  await view(page).getByRole('button', { name: 'Écarter' }).click();
   await expect(turning(page)).toBeVisible();
-  expect(await seen()).toEqual({ shows: false, inside: true, centred: true });
+  expect(await seen(page)).toEqual({ shows: false, inside: true, centred: true });
   held.release('timeout');
-  await expect(view(page).getByRole('alert')).toContainText('La demande est peut-être passée quand même');
+  await expect(view(page).getByRole('alert')).toHaveText('Pas parti : Fleet ne répond pas. Rien n’a changé.');
   await expect(waits(page)).toHaveCount(0);
 
-  await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
-  const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
+  await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
+  const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');
   holdRequest('order');
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(turning(page)).toBeVisible();
   await expect(waits(page)).toHaveAccessibleName('Lancement…');
-  expect(await seen()).toEqual({ shows: true, inside: true, centred: true });
+  expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
 });
+
+const contested = '1 blocking objection that only its agent answered: `fleet order retry export` has the change checked again, or merge its PR on GitHub as it is';
+for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
+  test.describe(where, () => {
+    test.use(screen);
+    for (const [name, word, own] of [
+      ['Relancer', 'Relance…', { who: 'owner', hold: why, action: why }],
+      ['Faire vérifier', 'Demande…', { who: 'owner', hold: contested, action: contested }],
+      ['Reprendre', 'Reprise…', { acts: ['resume'] }],
+    ] as [string, string, Partial<FullOrder>][])
+      test(`An act that leads to a page says at once what goes on: ${name}`, { tag: '@flow' }, async ({ page }) => {
+        const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
+        holdRequest('order');
+        await view(page).getByRole('button', { name, exact: true }).click();
+        await expect(waits(page)).toHaveAccessibleName(word);
+        expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
+      });
+  });
 
 test('A button that asked first waits for what was confirmed, and has the focus back', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest, chat } = await factory(page);

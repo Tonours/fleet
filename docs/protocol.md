@@ -89,6 +89,7 @@ These handlers accept fewer callers than their gate, whatever the target. A Desk
 | `board`, `series`, `metrics`, `timeline`, `day`, `schedule-list`, `react`, `desktop-feed`, `desktop-reviews`, `desktop-snapshot` | The owner or any open Fleet session |
 | `item`, `config-show` | The owner or an open session of the chief |
 | `review`, `thread-prune` | The owner or the chief's exchange pane |
+| `say` | The owner, the chief's exchange pane, or a direct top-level Slack one-shot on the owner's own message (never Desktop, channel-context inspections, ticks, asks, threads, discussions or specialists) |
 | `order-show` | The owner, the chief's exchange pane or its Desktop turn, or a live order thread reading its own open order |
 | `schedule-edit`, `watchdog-snapshot`, `watchdog-report` | The owner only |
 
@@ -560,6 +561,7 @@ version. Parameters below are required unless marked optional. Use the
 | `review` | `owner` | GitHub pull request `url` | Review `thread`, `label` | `internal` |
 | `react` | `any` | Slack message `url` (permalink or `<channel>:<ts>`), emoji `add`, `remove` | `channel`, `ts`, per-emoji `results`; the handler further limits it to the owner and open sessions | `internal` |
 | `run` | `owner-terminal` | `thread` (id, `project/slug` or slug), argument array `command`, `cwd`, string map `env`, optional `resource` | `job`, `log` path, and optional `queued` count | `internal` |
+| `say` | `any` | Slack `target` (permalink, `<channel>`, or `<channel>:<ts>`), verbatim UTF-8 `text`, optional `key` | `channel`, `ts`, `threadTs`, `permalink`; the handler limits callers to the owner, the chief's exchange pane, or a direct Slack one-shot on the owner's own message, and refuses while paused | `internal` |
 | `schedule-edit` | `owner` | `id`, `revision`, `changes` | Edit outcome and revision or a routine producer reply | `internal` |
 | `schedule-list` | `any` | Cursor `after` | `tasks`, next `after` cursor, `more` | `internal` |
 | `schedule-show` | `owner` | `id` | `task`, `instructions`, `history`, `editor` | `internal` |

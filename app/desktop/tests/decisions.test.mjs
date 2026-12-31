@@ -31,6 +31,7 @@ test('an answer says by how many characters it is too long, with all that its ag
     emoji: answers([q1, '😀'.repeat(4000)]),
     'after another': answers([q1, long], [q2, long]),
     'before a choice': answers([q1, long], [q2, 'é'.repeat(3700)], [choice, null, 'k0']),
+    'after another, with its choice': answers([q1, long], [choice, 'é'.repeat(3800), 'k1']),
     'after emoji': answers([q1, '😀'.repeat(3000)], [q2, 'a😀'.repeat(1000)]),
   };
   for (const [name, draft] of Object.entries(cases)) {
@@ -60,9 +61,34 @@ test('an answer near a limit names the one that it meets first', () => {
     return draft.answers.map((_, i) => limitOf(draft, i).says?.replace(/\s/gu, ' '));
   };
   assert.deepEqual(says(3000, 3000), [undefined, undefined]);
+  assert.deepEqual([says(3622, 3622), says(3622, 3623)], [Array(2).fill(undefined), Array(2).fill('Bientôt trop long avec tes autres réponses')], 'in its last 6 %');
   assert.deepEqual(says(100, 4000), [undefined, 'Encore 96 caractères']);
-  assert.deepEqual(says(3600, 4000), ['Encore 113 caractères avec tes autres réponses', 'Encore 96 caractères']);
+  assert.deepEqual(says(3500, 4000), ['Bientôt trop long avec tes autres réponses', 'Encore 96 caractères']);
+  assert.deepEqual(says(3600, 4000), Array(2).fill('Bientôt trop long avec tes autres réponses'), 'an emoji takes two of what is counted there');
   assert.deepEqual(says(3600, 4150), ['37 caractères de trop avec tes autres réponses', '54 caractères de trop, 4 096 au plus']);
   const both = limitOf(answers([q1, 'a'.repeat(3617)], [q2, 'b'.repeat(4096) + '😀']), 1);
   assert.deepEqual([both.past, both.says.replace(/\s/gu, ' ')], ['😀', '1 caractère de trop, 4 096 au plus'], 'past the two at once');
+});
+
+test('an answer that cannot leave with the others, even without its words, says all that is too long', () => {
+  const ask = (id, labels) => asked(id, 't1', labels);
+  const draft = answers([ask('q1', ['Oui']), null, 'k0'], [ask('q2'), 'é'.repeat(4000)], [ask('q3'), 'é'.repeat(3800)]);
+  const all = draft.answers.map((_, i) => limitOf(draft, i));
+  assert.deepEqual(all.map(({ past }) => past.length), [8, 100, 100]);
+  assert.deepEqual(all.map(({ says }) => says), Array(3).fill('100 caractères de trop avec tes autres réponses'));
+  const signs = answers([ask('q1'), '😀'.repeat(100)], [ask('q2'), '😀'.repeat(3900)]);
+  assert.deepEqual(signs.answers.map((_, i) => limitOf(signs, i).says), Array(2).fill('144 caractères de trop avec tes autres réponses'), 'an emoji is one of them there too');
+});
+
+test('choices that do not fit keep their answers from leaving, as a text does', () => {
+  const says = (draft, i) => limitOf(draft, i).says?.replace(/\s/gu, ' ');
+  const lines = Array.from({ length: 10 }, (_, i) => `${i}`.repeat(200));
+  const several = (id) => ({ ...asked(id, 't1', lines), mode: 'multiple', min: 0, max: 10 });
+  const all = several('q1').options.map(({ key }) => key);
+  const draft = (last) => answers([several('q1'), null, ...all], [several('q2'), null, ...all], [several('q3'), null, ...all], [several('q4'), null, ...last]);
+  assert.deepEqual([takes(draft(all)), unready(draft(all)), ready(draft(all), 2), ready(draft(all), 3)], [false, 0, true, false]);
+  assert.equal(says(draft(all), 3), '533 caractères de trop avec tes autres réponses');
+  assert.deepEqual([takes(draft(all.slice(3))), unready(draft(all.slice(3))), says(draft(all.slice(3)), 3)], [true, -1, 'Bientôt trop long avec tes autres réponses']);
+  const labels = answers([asked('q1', 't1', ['é'.repeat(4100)]), null, 'k0']);
+  assert.deepEqual([takes(labels), unready(labels), says(labels, 0)], [false, 0, '9 caractères de trop, 4 096 au plus']);
 });

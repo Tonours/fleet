@@ -468,13 +468,39 @@ fn copy_tree(source: &Path, target: &Path, skip: &Path) -> Outcome<()> {
         .map_err(|error| fs_fail(&error, "copyfile", source))
 }
 
+/// Copies from `source` what `target` no longer has: a cleaner or a security tool can take a file away from a copy
+/// whose commit stays the same. What is still there is left as it is.
+fn mend(options: &ServiceOptions, source: &Path, target: &Path, scratch: &Path) -> Outcome<()> {
+    match fs::symlink_metadata(target) {
+        Ok(meta) if !meta.is_dir() || !source.is_dir() => return Ok(()),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            copy_tree(source, scratch, &options.root.join(".git"))?;
+            fs::rename(scratch, target).map_err(|error| fs_fail(&error, "rename", target))?;
+            options.say(&format!("put back {}", target.display()));
+            return Ok(());
+        }
+        Err(error) => return Err(fs_fail(&error, "lstat", target)),
+    }
+    for entry in fs::read_dir(source).map_err(|error| fs_fail(&error, "scandir", source))? {
+        let entry = entry.map_err(|error| fs_fail(&error, "scandir", source))?;
+        let path = entry.path();
+        if path != options.root.join(".git") {
+            mend(options, &path, &target.join(entry.file_name()), scratch)?;
+        }
+    }
+    Ok(())
+}
+
 async fn snapshot(options: &ServiceOptions, apps: &Path) -> Outcome<String> {
     let sha = commit_of(options).await?;
     let real = apps.join(&sha);
-    if !real.exists() {
-        let temp = apps.join(format!(".tmp-{}", std::process::id()));
+    let temp = apps.join(format!(".tmp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    if real.exists() {
+        mend(options, &options.root, &real, &temp)?;
+    } else {
         let git = options.root.join(".git");
-        let _ = fs::remove_dir_all(&temp);
         copy_tree(&options.root, &temp, &git)?;
         match fs::rename(&temp, &real) {
             Ok(()) => options.say(&format!(

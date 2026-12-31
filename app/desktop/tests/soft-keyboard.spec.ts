@@ -191,6 +191,9 @@ for (const kind of ['answer', 'work', 'dialog']) {
     await text.tap();
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await draw(page, 0);
+    /** Asking for motion can start the entrance of a sheet that was already open. */
+    await page.waitForFunction(() => document.getAnimations().every((move) =>
+      move.playState !== 'running' || move.effect?.getComputedTiming().endTime === Infinity));
     const before = await top(act);
     await tell(page, 780, 456);
     await draw(page, 0.5);

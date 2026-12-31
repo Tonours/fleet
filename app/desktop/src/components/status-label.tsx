@@ -21,6 +21,12 @@ const tones = {
 export type Tone = keyof typeof tones;
 export type BadgeTone = Exclude<Tone, 'attention'>;
 
+/** The icon of a state alone, on a line that says its words further. */
+export function StatusMark({ tone, className }: { tone: Tone; className?: string }) {
+  const [color, Icon, sign] = tones[tone];
+  return <Icon aria-hidden data-tone={tone} className={cn('size-4 shrink-0', sign ?? color, className)} />;
+}
+
 type Props = HTMLAttributes<HTMLElement> & { as?: 'span' | 'p' } & (
     | { tone?: Tone; badge?: false }
     // Orange belongs to the choice that waits, so a badge never takes it.

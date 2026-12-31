@@ -144,6 +144,7 @@ export function Split({ columns, children }: { columns: boolean; children: React
       {wide && following && edge(1, 'Largeur de la troisième colonne')}
       <div id="list-pane" />
       <div id="factory-pane" />
+      <div id="day-pane" />
     </div>
   );
 }

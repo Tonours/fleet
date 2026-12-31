@@ -376,7 +376,9 @@ test('The line under a space slides for the pointer alone, and nothing arrives t
   });
   await open(page);
   const tab = (name: string) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name, exact: true });
-  const slid = () => page.evaluate(() => Number(document.body.dataset.slid ?? 0));
+  /** The window opens on the day, and `open` goes to Fleet by a click. */
+  const opened = await page.evaluate(() => Number(document.body.dataset.slid ?? 0));
+  const slid = () => page.evaluate((opened) => Number(document.body.dataset.slid ?? 0) - opened, opened);
   await tab('Mes PR').click();
   expect(await slid()).toBe(1);
   await tab('Reviews').press('Enter');

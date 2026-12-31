@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const APP = 'com.tonours.fleet.desktop';
+export const APP = 'com.tonours.fleet.desktop';
 const PIN = '1234';
 
 const run = (args, encoding) => execFileSync('adb', args, { encoding, timeout: 90_000, maxBuffer: 1 << 27, stdio: ['ignore', 'pipe', 'pipe'] });

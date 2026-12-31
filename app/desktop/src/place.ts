@@ -54,6 +54,8 @@ export function createPlace() {
   let typed = 0;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
+  /** Something shorter shows in its place, and the browser takes the page up to that end. */
+  let covered = false;
   /** Where it ended when its sizes were last told. What has grown since is not the owner's doing. */
   let ended = 0;
   /** Where it ended when it was last drawn. */
@@ -127,8 +129,9 @@ export function createPlace() {
     frame = requestAnimationFrame(look);
   }
 
-  /** Gives the opening and the field the room they take, and the heads of the other columns the height of the headline. */
+  /** Gives the opening and the field the room they take, and the heads of the other columns the height of the headline. Hidden, they have none. */
   function make() {
+    if (hidden()) return false;
     const { style } = main.closest<HTMLElement>('[data-part=split]')!;
     const rooms = {
       '--composer': `${foot.offsetHeight}px`,
@@ -227,7 +230,12 @@ export function createPlace() {
   }
 
   function hold() {
-    if (hidden()) return;
+    if (hidden()) {
+      covered = true;
+      return;
+    }
+    if (covered) main.scrollTop = put;
+    covered = false;
     if (follows !== 'lines' && owner.starts) {
       cancelAnimationFrame(waits);
       waits = requestAnimationFrame(hold);
@@ -309,6 +317,7 @@ export function createPlace() {
   /** A new opening: the first line of the request, and with columns the end of the conversation under it. */
   function start() {
     if (hidden()) return;
+    make();
     pinned = isPinned(opening());
     if (pinned) {
       follows = 'end';
@@ -385,7 +394,6 @@ export function createPlace() {
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
       support = strut(main, list);
-      make();
       start();
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);

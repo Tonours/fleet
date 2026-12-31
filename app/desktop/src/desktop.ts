@@ -190,6 +190,7 @@ export type Scope = {
 export type Discuss = (id: string, label: string, thread?: string, root?: string) => void;
 
 export const spaces = {
+  day: 'Aujourd’hui',
   chief: 'Fleet',
   factory: 'Usine',
   personal: 'Mes PR',
@@ -199,14 +200,14 @@ export type Space = keyof typeof spaces;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */
 export const spacesOf = ({ orders }: Pick<Desktop, 'orders'>) =>
   (Object.keys(spaces) as Space[]).filter((space) => space !== 'factory' || orders);
-const letters: Record<string, Space> = { f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
-/** The space that a key opens: its letter, or its place in the bar. */
+const letters: Record<string, Space> = { a: 'day', f: 'chief', u: 'factory', p: 'personal', r: 'reviews' };
+/** The space that a key opens: its letter, or its place in the bar, from 0. */
 export function spaceAt(key: string, all: Space[]): Space | undefined {
-  const space = Object.hasOwn(letters, key) ? letters[key] : all[Number(key) - 1];
+  const space = Object.hasOwn(letters, key) ? letters[key] : /^\d$/.test(key) ? all[Number(key)] : undefined;
   return space && all.includes(space) ? space : undefined;
 }
 /** The key that opens a space, as printed on the keyboard. */
-export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space) + 1);
+export const keyOf = (space: Space, all: Space[]) => String(all.indexOf(space));
 
 /** Nothing more will come from it. */
 export const isFinished = ({ state, stage }: Member) => ['resolved', 'failed'].includes(state) || stage === 'done';

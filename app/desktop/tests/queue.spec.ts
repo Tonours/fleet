@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { appWindow, choose, faint, filled, find, headline, journal, open, reviewChoices } from './rig';
+import { appWindow, choose, faint, filled, find, headline, journal, open, reviewChoices, tab } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -409,6 +409,7 @@ test('G5a · another source starts without the previous list', { tag: '@flow' },
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('Escape');
   await choose(page, 'macbook-work');
+  await tab(page, 'Fleet').click();
   await expect(others(page)).toBeVisible();
   held.release(old);
   await page.waitForTimeout(150);

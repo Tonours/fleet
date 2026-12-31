@@ -24,6 +24,24 @@ function defineManifest({ id, description, fontSelectors, spaces, tasks }) {
   });
 }
 
+const chiefSpaces = [
+  { key: 'chief', label: 'Fleet', main: 'Fleet · Fleet', expectReturn: true, expectComposer: true },
+  { key: 'personal', label: 'Mes PR', main: 'Fleet · Mes PR' },
+  { key: 'reviews', label: 'Reviews', main: 'Fleet · Reviews' },
+];
+const chiefTasks = [
+  'help',
+  'search',
+  'compare',
+  'zoom',
+  'conversation',
+  'personal-pr',
+  'personal-comments',
+  'personal-ci',
+  'personal-files',
+  'personal-demo',
+];
+
 export const MANIFESTS = Object.freeze({
   'five-space': defineManifest({
     id: 'five-space',
@@ -57,23 +75,15 @@ export const MANIFESTS = Object.freeze({
     id: 'three-space',
     description: 'Three-space Chief-of-Staff Fleet desktop',
     fontSelectors: ['[data-part=priority] h2', '[data-part=priority] p'],
-    spaces: [
-      { key: 'chief', label: 'Fleet', main: 'Fleet · Fleet', expectReturn: true, expectComposer: true },
-      { key: 'personal', label: 'Mes PR', main: 'Fleet · Mes PR' },
-      { key: 'reviews', label: 'Reviews', main: 'Fleet · Reviews' },
-    ],
-    tasks: [
-      'help',
-      'search',
-      'compare',
-      'zoom',
-      'conversation',
-      'personal-pr',
-      'personal-comments',
-      'personal-ci',
-      'personal-files',
-      'personal-demo',
-    ],
+    spaces: chiefSpaces,
+    tasks: chiefTasks,
+  }),
+  'four-space': defineManifest({
+    id: 'four-space',
+    description: 'Four-space Fleet desktop that opens on the day',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: [{ key: 'day', label: 'Aujourd’hui', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=day]' }, ...chiefSpaces],
+    tasks: chiefTasks,
   }),
 });
 
@@ -121,6 +131,18 @@ export const ADDED_SCENES = Object.freeze({
     replaces: Object.freeze(['feed', 'conversation-space', 'fleet', 'focus', 'dependency', 'work', 'advice']),
     reason: 'Unified Fleet Chief of Staff home combining decisions, return summary and conversation.',
   }),
+});
+
+export const DAY_SCENES = Object.freeze({
+  day: Object.freeze({
+    replaces: Object.freeze([]),
+    reason: 'The window opens on what waits for its owner, sorted by what they do of it. The three spaces stay.',
+  }),
+});
+
+const TRANSITIONS = Object.freeze({
+  'five-space -> three-space': Object.freeze({ retired: RETIRED_SCENES, added: ADDED_SCENES }),
+  'three-space -> four-space': Object.freeze({ retired: Object.freeze({}), added: DAY_SCENES }),
 });
 
 // Self-check the static transition maps at module load so drift fails immediately.
@@ -197,8 +219,8 @@ export function planComparison({
   headScenes,
   sameCommit = false,
   legacyAllowDiff = () => false,
-  retiredMap = RETIRED_SCENES,
-  addedMap = ADDED_SCENES,
+  retiredMap,
+  addedMap,
 }) {
   if (sameCommit) throw new Error('Cannot compare the same commit against itself');
   if (!baseManifest || !MANIFESTS[baseManifest.id]) throw new Error('Unknown base manifest');
@@ -223,9 +245,10 @@ export function planComparison({
     };
   }
 
-  if (baseManifest.id !== 'five-space' || headManifest.id !== 'three-space') {
-    throw new Error('Unsupported manifest transition: ' + baseManifest.id + ' -> ' + headManifest.id);
-  }
+  const move = baseManifest.id + ' -> ' + headManifest.id;
+  if (!Object.hasOwn(TRANSITIONS, move)) throw new Error('Unsupported manifest transition: ' + move);
+  retiredMap ??= TRANSITIONS[move].retired;
+  addedMap ??= TRANSITIONS[move].added;
   const shared = new Set();
   const retired = {};
   for (const key of baseList) {
@@ -250,7 +273,7 @@ export function planComparison({
       continue;
     }
     const entry = Object.hasOwn(addedMap, role) ? addedMap[role] : null;
-    if (!entry || !entry.replaces?.length) throw new Error('Unmapped added scene role: ' + role);
+    if (!entry) throw new Error('Unmapped added scene role: ' + role);
     if (!entry.replaces.every((target) => Object.hasOwn(retiredMap, target)))
       throw new Error('Added role ' + role + ' references non-retired role');
     if (!added[role]) added[role] = { replaces: [...entry.replaces], reason: entry.reason, scenes: [] };

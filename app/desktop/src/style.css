@@ -14,6 +14,20 @@
 }
 /* Two columns, in a window high enough to pin the request at the top of the first one (`columns` in media.ts). */
 @custom-variant columns (@media (min-width: 75rem) and (min-height: 30rem));
+/* The day has room for the conversation at its side (`beside` in media.ts), or for its field alone, under it. */
+@custom-variant beside {
+  @media (min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem) { @slot }
+}
+@custom-variant under {
+  @media (width < 40rem), (width < 56.25rem) and (height > 35rem) { @slot }
+}
+/* Where what waits stays over the conversation: with two columns, and beside the day. */
+@custom-variant pinned {
+  @media (min-width: 75rem) and (min-height: 30rem) { @slot }
+  @media (min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem) {
+    &[data-day] { @slot }
+  }
+}
 
 @source not "../tests";
 @source not "../src-tauri";
@@ -37,6 +51,7 @@
   --surface-strong: #e6e6ea; /* what is pressed, the line of a menu that Enter would choose */
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
+  --lead: #f7f7f8; /* under the work that stands open on the day */
   --muted: var(--secondary);
   --muted-foreground: #64646d;
   --accent: var(--secondary);
@@ -64,10 +79,11 @@
   --radius-inside: 0.375rem;
   --radius-key: 0.3125rem;
   /* What answers a gesture takes `quick`. What arrives over the page or in it takes `settle` and slows down, what
-     leaves takes `leave` and speeds up. Nothing else moves. */
+     leaves takes `leave` and speeds up. A page takes `pass`. Nothing else moves. */
   --quick: 100ms;
   --leave: 120ms;
   --settle: 180ms;
+  --pass: 240ms;
   --out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --in: cubic-bezier(0.4, 0, 1, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
@@ -79,7 +95,7 @@
   /* The bars that Android draws over the page. A computer has none. */
   --above: env(safe-area-inset-top, 0px);
   --below: env(safe-area-inset-bottom, 0px);
-  /* On both sides of what is read, of the bar and of the lines under it. One page stands in the middle. */
+  /* On both sides of what is read, and of the lines under the bar. One page stands in the middle. */
   --inset: max(1.5rem, calc((100vw - var(--measure)) / 2));
 }
 @media (min-width: 75rem) {
@@ -87,6 +103,11 @@
 }
 @media (width <= 32.5rem) {
   :root { --inset: 1.25rem }
+}
+/* The bar goes from one side of the window to the other, whatever stands under it. The lines over the day do too. */
+#bar, :is([data-part=late], #notices):has(~ [data-part=split] [data-day]) {
+  --inset: var(--column);
+  @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
 }
 /* A large screen is read from further away: everything is one eighth larger. The rules that wait for
    a width of the window do not move with it, the ones that wait for a width of their container do. */
@@ -109,6 +130,7 @@
     --surface-subtle: #0b0b0d;
     --surface-strong: #303035;
     --secondary: #222226;
+    --lead: #1c1c20;
     --muted-foreground: #9d9da7;
     --border: #2e2e34;
     --edge: #44444c;
@@ -204,6 +226,14 @@
   scrollbar-gutter: stable;
   @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
 }
+/* A scroller under an opening that is pinned leaves it its room. */
+@utility under-opening {
+  --over: var(--opening, 3.5rem);
+  position: static;
+  margin-top: var(--over);
+  scroll-padding-top: 1.5rem;
+  background: none;
+}
 /* What stands over a scroller ends where its lines end. */
 @utility gutter {
   overflow: hidden;
@@ -221,8 +251,9 @@
     background: var(--background);
     -webkit-font-smoothing: antialiased;
   }
-  /* The app stands between them, and the ground of its bar goes on under the first one. */
-  #app { padding-block: var(--above) var(--below); background: linear-gradient(var(--surface-subtle) var(--above), transparent 0) }
+  /* The app stands between them, and the ground of its bar goes on under the first one. A page that comes from its side
+     does not widen it. */
+  #app { overflow-x: clip; padding-block: var(--above) var(--below); background: linear-gradient(var(--surface-subtle) var(--above), transparent 0) }
   /* Plain text in its place: a title, a sentence, a detail. Components say the rest. */
   h1 { margin-block: 0.25rem 0.5rem; font-size: 1.5rem; line-height: 2rem; font-weight: var(--font-weight-semibold); letter-spacing: -0.02em }
   h2 { margin: 2rem 0 0.5rem; font-size: 0.875rem; line-height: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--muted-foreground) }
@@ -381,10 +412,13 @@
   [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
+  /* The day has a title already: a question that stands open in it is smaller. */
+  [data-part=lead] h2[tabindex] { font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
   [data-part=split]:is(
-      :not(:has([data-factory])):has([data-part=priority] [data-variant=default]),
-      :has([data-factory]):has(#factory-pane [data-variant=default])
+      :not(:has(:is([data-factory], [data-day]))):has([data-part=priority] [data-variant=default]),
+      :has([data-factory]):has(#factory-pane [data-variant=default]),
+      :has([data-day]):has(#day-pane [data-variant=default])
     ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
     border-color: var(--control-edge);
     background: var(--control) padding-box;
@@ -444,15 +478,18 @@
     @media (min-width: 75rem) {
       main [data-part=head] { position: sticky; top: 0; z-index: 20 }
       main:has([data-part=head]) { background: var(--head-line) }
-      /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls
-         under it. The last message and the field keep their room: a longer request scrolls in its own. */
-      main:has(section:not([hidden]) [data-part=opening]) {
-        --over: var(--opening, 3.5rem);
-        position: static;
-        margin-top: var(--over);
-        scroll-padding-top: 1.5rem;
-        background: none;
-      }
+    }
+  }
+  /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
+     The last message and the field keep their room: a longer request scrolls in its own. */
+  main:has(section:not([hidden]) [data-part=opening]) {
+    @variant columns { @apply under-opening }
+  }
+  main:has([data-day] section:not([hidden]) [data-part=opening]) {
+    @variant beside { @apply under-opening }
+  }
+  [data-part=workspace] {
+    @variant pinned {
       [data-part=follow-latest] { scroll-margin-top: -1.5rem }
       [data-part=opening] {
         position: absolute;
@@ -566,6 +603,40 @@
       > :first-child { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
     }
   }
+  /* The day: what waits on the left, the conversation on the right. In one column only its field is left, under the day. */
+  [data-part=split] > #day-pane { display: none; min-width: 0; min-height: 0 }
+  [data-part=split]:has([data-part=workspace][data-day]) > #day-pane { display: block; grid-area: 1 / 1 }
+  [data-part=split]:has([data-part=workspace][data-day]) > #main-pane {
+    /* The ground of the bar. */
+    --secondary: var(--rail);
+    --accent: var(--rail);
+    --background: var(--surface-subtle);
+    background: var(--background);
+  }
+  [data-part=split]:has([data-part=workspace][data-day]) {
+    @variant under {
+      grid-template-rows: minmax(0, 1fr) auto;
+      > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border) }
+      @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
+    }
+    @variant beside {
+      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      > #main-pane { --inset: 1.25rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
+      @media (min-width: 75rem) {
+        grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
+        > #main-pane { --inset: 1.5rem }
+      }
+    }
+  }
+  [data-part=workspace][data-day] {
+    @variant under {
+      > section { min-height: 0 }
+      /* Without what holds its length, or the view would stay far under the field. */
+      :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
+    }
+    /* The list keeps its own room there: the field stays in a low window too. */
+    @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
+  }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
   .decision-desk {
     /* Its insets do not take room from the words of its list. */
@@ -580,6 +651,90 @@
   @media (min-width: 64rem) {
     .decision-desk { min-height: 100cqh }
     :where(.decision-desk > *) { --inset: var(--column) }
+  }
+}
+
+/* The day. The first work stands open on a ground of its own, from one edge to the other. The others are lines, by what
+   the owner does of them, then what goes on alone. */
+@layer components {
+  .fact { margin: 0; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
+  [data-part=day] {
+    container: day / inline-size;
+    --inset: var(--column);
+    padding-block: 1.625rem 2.5rem;
+    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 0.75rem 2rem }
+    header > .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem }
+    h1 { margin: 0.25rem 0 0; line-height: 1.9375rem; letter-spacing: -0.022em; text-wrap: balance }
+    @variant phone { h1 { font-size: 1.375rem; line-height: 1.75rem } }
+    /* A key gave it the focus: a line of ink over its page, as for every title of a page. */
+    &:not([data-pointer-focus] *):has(h1:focus-visible) { box-shadow: inset 0 1px var(--foreground) }
+  }
+  /* Its sign stands alone at the left. A button is higher than a line, and does not make it higher. */
+  [data-part=strip] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5rem;
+    margin-bottom: 1.125rem;
+    padding: 0.5625rem 0.75rem 0.5625rem 2.25rem;
+    border-radius: var(--radius-card);
+    background: var(--secondary);
+    [role=status] > svg { margin-left: -1.5rem }
+    [data-part=copy] { margin-block: -0.375rem; vertical-align: middle }
+    @variant phone { margin-bottom: 0.875rem; [data-part=stopped] > button { margin-block: -0.75rem } }
+  }
+  [data-part=lead] {
+    margin: 1rem calc(-1 * var(--inset)) 0;
+    padding: 1.125rem var(--inset) 1.375rem;
+    border-block: 1px solid var(--border);
+    background: var(--lead);
+    /* What is under the pointer shows on that ground as well as on the page. */
+    --secondary: color-mix(in srgb, var(--popover), var(--foreground) 8%);
+    --accent: var(--secondary);
+    > h2 { display: flex; gap: 0.75rem; margin: 0; color: var(--foreground) }
+    .fact { font-weight: 400 }
+    > p { margin: 0.375rem 0 0.875rem; font-size: 1.125rem; line-height: 1.5625rem; font-weight: var(--font-weight-medium); letter-spacing: -0.014em; color: var(--foreground); text-wrap: balance }
+  }
+  [data-part=works] {
+    position: relative;
+    section { display: grid; grid-template-columns: 6.75rem minmax(0, 1fr); padding-block: 0.4375rem }
+    section + section, > div:has(> section) + div > section:first-child { border-top: 1px solid var(--border) }
+    h2 { margin: 0; padding-top: 0.5rem; font-weight: 400 }
+    ul { margin: 0; padding: 0; list-style: none }
+    section > div > p { margin: 0; padding-block: 0.5rem; color: var(--muted-foreground) }
+  }
+  .work {
+    display: grid;
+    grid-template-columns: 1.125rem minmax(0, 1fr);
+    column-gap: 0.75rem;
+    width: calc(100% + 1.25rem);
+    margin-inline: -0.625rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: var(--radius-control);
+    text-align: left;
+    cursor: pointer;
+    &:hover { background: var(--secondary) }
+    > [data-part=says] { grid-column: 2 }
+  }
+  /* Under a hand each text keeps the lines that it had. */
+  [data-part=day][data-held] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  /* It waited when the hand came, and keeps its place under it. */
+  [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
+  :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
+  [data-part=ghost] {
+    display: grid;
+    gap: 0.875rem;
+    margin-top: 1.5rem;
+    > i { height: 0.875rem; border-radius: var(--radius-inside); background: var(--secondary) }
+    > i:nth-child(3n + 1) { width: 55% }
+    > i:nth-child(3n + 2) { width: 80% }
+    > i:nth-child(3n) { width: 35%; margin-bottom: 0.75rem }
+  }
+  /* The gesture stands over its rows. */
+  @container day (width < 34rem) {
+    [data-part=lead] > div > button { width: 100% }
+    [data-part=works] section { display: block; padding-block: 0.875rem 0.375rem }
+    [data-part=works] h2 { padding: 0 0 0.125rem }
   }
 }
 
@@ -898,9 +1053,9 @@
    inside them. What is only read has a line at its top, and the ring once the system asks for more contrast. */
 @layer utilities {
   :is(input:not([type=checkbox], [type=radio]), textarea, select):focus-visible { outline-offset: -1px }
-  :is([role=option], [role^=menuitem], .desk-row):focus-visible { outline-offset: -2px }
-  /* What is off and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
-  :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])) { outline-color: var(--foreground) }
+  :is([role=option], [role^=menuitem], .desk-row, .work):focus-visible { outline-offset: -2px }
+  /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
+  :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
   /* A choice and a message show it on their box. */
   .choice-row :is(input, textarea):focus-visible, .composer-box textarea:focus-visible { outline: none }
   .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }

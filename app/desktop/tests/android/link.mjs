@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Host, Pairing } from './host.mjs';
-import { Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
+import { APP, Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -72,6 +72,13 @@ await step('it pairs with the code that the terminal draws', async () => {
 
 await step('it reads the Fleet of that computer', async () => {
   assert.equal(await read(), host.daemon.pid);
+});
+
+/** Google sends no message here: this is the tap that `Alerts.kt` makes of one. */
+await step('a tap on an alert leads the open app to the day', async () => {
+  await page.evaluate('addEventListener("fleet:day", () => (window.told = true))');
+  shell(`am start -W -n ${APP}/.MainActivity -a ${APP}.TAPPED`);
+  await until('the day', () => page.evaluate('window.told'));
 });
 
 await step('a finger approves a proposal', async () => {

@@ -976,7 +976,7 @@ test('The keyboard goes from the orders to the steps, to what they show, and bac
   }
   await page.keyboard.press('Escape');
   await expect(view(page)).toBeHidden();
-  await expect(tab(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(tab(page, /^Aujourd’hui/)).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Reviews').click();
   await page.keyboard.press('2');
   await expect(view(page)).toBeVisible();

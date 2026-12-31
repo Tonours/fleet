@@ -108,13 +108,14 @@ On a Mac, `⌘` stands for `Ctrl` and `⌥` for `Alt`. Single keys can be turned
 
 | What | How long | Why |
 | --- | --- | --- |
-| A page comes from its side: right for a work further along, left for the day, below for the next question | 180 ms, 16 to 20 px | It says where one went |
+| A page comes from its side: right for a work further along, left for the day, below for the next question | 240 ms, 16 px | It says where one went |
+| On the day, a work that changes state goes to its new place, what leaves fades and what comes rises. Never under the pointer, a finger or the focus | 180 ms, 120 ms to leave | One sees who took whose place |
 | Hover, press | 100 ms | It answers the hand |
 | The focus | At once | The keyboard never waits |
 | The mark of what runs turns | 1.8 s a turn | It is the only thing that turns |
 | A check that has just been given draws itself | 180 ms, once | It says what changed |
 
-A refresh and live output start no other movement than that check. It draws itself in its place, so no row, no text and no scroll moves with it. Nothing moves at all when the system asks for less motion.
+Elsewhere, a refresh and live output start no other movement than that check. It draws itself in its place, so no row, no text and no scroll moves with it. Nothing moves at all when the system asks for less motion.
 
 ## On a phone
 

@@ -34,7 +34,7 @@ export const isPinned = (opening: Element) => getComputedStyle(opening).position
 
 /** What scrolls a request, and what shows of it there. */
 function around(request: Element) {
-  const main = request.closest('main')!;
+  const main = request.closest<HTMLElement>('main, [data-part=day]')!;
   const opening = request.closest('[data-part=opening]');
   const own = opening && isPinned(opening) && request.closest('[data-part=priority]');
   if (!own) return { scroller: main, ...clearing(main) };

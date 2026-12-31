@@ -4,16 +4,17 @@ Fleet Desktop is an optional window on a running Fleet daemon. It shows what wai
 
 ![Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack.](../assets/docs/desktop-tour.gif)
 
-The window has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)), and a fourth one when the daemon has [orders](factory.md) ([ADR 0059](adr/0059-the-factory-is-a-space-of-the-desktop.md)):
+The window opens on **Aujourd’hui**, which sorts what waits for you by what you do of it ([ADR 0069](adr/0069-fleet-desktop-shows-one-sheet-for-each-work.md)). Then it has three spaces ([ADR 0047](adr/0047-fleet-desktop-centers-on-an-actionable-chief-of-staff-and-three-spaces.md)), and a fourth one when the daemon has [orders](factory.md) ([ADR 0059](adr/0059-the-factory-is-a-space-of-the-desktop.md)):
 
 | Space | Key | What it answers |
 | --- | --- | --- |
+| **Aujourd’hui** | `0` | What waits for me, what do I do of it, and what goes on without me? |
 | **Fleet** | `1` | What needs a decision from me, what changed since I left, and what does the Chief say? |
 | **Usine** | `2` | Where is each order, which ones wait for me, and what do they need? |
 | **Mes PR** | `3` | Which of my pull requests can move, and what blocks the others? |
 | **Reviews** | `4` | Which pull requests of colleagues wait for me, and what did Fleet do about them? |
 
-On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [on a phone](#on-a-phone), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
+On this page: [run it](#run), [the window](#the-window), [keyboard](#keyboard-shortcuts), [on a phone](#on-a-phone), [Aujourd’hui](#aujourdhui), [Fleet](#fleet), [decisions](#decisions), [Usine](#usine), [agents](#observed-agents), [Mes PR](#mes-pr), [Reviews](#reviews), [PR results](#pr-results), [review requests](#first-review-request), [security](#security-and-privacy), [recovery](#recovery), [internals](#internals), [checks for contributors](#verify-r01-through-r16).
 
 ## Run
 
@@ -34,8 +35,8 @@ npm ci
 npm run demo
 ```
 
-1. Leave **Ce poste** selected. Answer a decision in **Fleet**, then open **Mes PR** and **Reviews**.
-2. Press Enter in the terminal that launched it. The line above the message field says **Hors connexion** and since when, and the window keeps its last reading.
+1. Leave **Ce poste** selected. Answer the question that stands open on **Aujourd’hui**, then open **Fleet**, **Mes PR** and **Reviews**.
+2. Press Enter in the terminal that launched it. A line over the page, or above the message field in **Fleet**, says **Hors connexion** and since when. The window keeps its last reading.
 3. Press Enter again. The daemon comes back and the next refresh replaces the reading.
 4. Close the window to end the demo.
 
@@ -127,14 +128,14 @@ The project is in `app/desktop/src-tauri/gen/android`, and its Kotlin code holds
 
 ## The window
 
-One bar holds the spaces, the search and the source. Under it, **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Usine** has the orders on the left and the same conversation on the right. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
+One bar holds the spaces, the search and the source. Under it, **Aujourd’hui** has the day on the left and the conversation with the Chief on the right, from 900 px, or from 640 px in a window at most 560 px high. A narrower one keeps only the field for the Chief, under the day. **Fleet** has two columns from 1,200 px: you answer in the first one and read in the second one. From 2,200 px a third one tells what moved, or holds the list that you open. **Usine** has the orders on the left and the same conversation on the right. **Mes PR** and **Reviews** keep their own list and detail. A narrower window shows one page, and what you open covers it. The columns of **Fleet** move only when you hide the second one or move the line between two of them. Each column scrolls alone.
 
 The button at the end of the bar names the source. Its menu holds **Tous les sujets**, the sources, then **Actualiser** with the state of the last reading, **Diagnostic**, which dates each reading and says what it covers, **Agents bloqués** and **Accès par dépôt** when the daemon offers them, and **Raccourcis**.
 
-- **What you must know is said once.** A source that stopped answering shows on a line under the bar, in every space: **GitHub ne répond plus depuis 08:10. L’état des PR peut dater.** The state of a PR then carries that hour. Any other partial reading is written in the menu only. In both cases a dot marks the name of the source, even while Fleet is paused or out of reach. When Fleet's own command no longer runs, a line says so outside of [Usine](#usine), and **Voir ce qui bloque** leads there.
-- **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
+- **What you must know is said once.** A source that stopped answering shows on a line under the bar, in every space: **GitHub ne répond plus depuis 08:10. L’état des PR peut dater.** The state of a PR then carries that hour. Any other partial reading is written in the menu only. In both cases a dot marks the name of the source, even while Fleet is paused or out of reach. When Fleet's own command no longer runs, the day [starts with it](#aujourdhui), a line says so in the spaces after it but [Usine](#usine), and **Voir ce qui bloque** leads there.
+- **What stops you from sending** shows on one line above the message field, with its cause: no connection and since when, a paused Fleet, or a daemon that only lets you read. The line says so when it keeps a draft, then counts the messages that wait. On **Aujourd’hui** the line stands over the title, with the command that helps and the machine where you run it: `fleet resume` after a pause, `fleet topo` when the reading is too large. **Mes PR** and **Reviews** have no field: a failure or a pause of Fleet shows there on a line under the bar. **Aperçu limité** means an older daemon that offers only its board.
 - **Refresh.** While the window is visible, it reads again five seconds after the previous reading ends. Hiding it pauses the readings and returning reads at once. **Actualiser** reads now and resets the retry delay. After a refusal or an incompatible reply, the readings stop until you use it.
-- **Dots.** An orange dot on **Fleet** says that a decision or a check waits for you there. On **Usine** it comes with the number of orders that wait for you. A grey one on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
+- **Dots.** An orange dot on **Aujourd’hui** comes with the number of works that wait for you, and stands alone when the reading leaves requests out and nothing else waits. On **Usine** its number is the one of the orders that wait for you. A grey dot on **Mes PR** or **Reviews** says that something came for you since your last visit on this device.
 - **Pages.** A name opens the page of its agent, a number the list of what it counts, a row of a list its agent. The conversation never leaves, except in a window of one page, where the page covers it and has its title in the bar after **‹**. Escape, **×** or **‹** closes the one opened last. Nothing opens by itself.
 - **Places are kept.** Changing space and coming back restores your scroll position, focus and draft, with the cursor where it was in it. So does closing a page, also one that you opened from another space. After a restart the draft is there, and the cursor at its end. An agent that you read again has the files that you had unfolded, on the same line. A window that changes size keeps them too, with what you had opened.
 - **Names.** A list, a sentence and the title of a page give the words of a name, without its ticket, within 32 characters. A name that Fleet wrote for a pull request gives the title of this pull request, also once it is merged, or **PR 12** when no title is known. A number at the end of a name proves nothing alone: when neither its thread nor a list has this pull request, it stays a word, as in **Web 12 ci**. The tooltip and **Détails** give the whole name, with its ticket. Every screen gives it when another agent would read the same. When two projects use one whole name, it has its project too: **Export csv · web** for an agent, **web/export-csv** for who asked, and for who asks when both wait.
@@ -147,13 +148,15 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 
 | Keys | Where | Action |
 | --- | --- | --- |
+| `0` or `A` | Anywhere | Go to **Aujourd’hui**, where you left it. On **Aujourd’hui**, go to its first line |
 | `1` or `F` | Anywhere | Go to **Fleet**, where you left it. On **Fleet**, go to the request that waits |
 | `2` or `U` | Anywhere | Go to **Usine**. Without orders this space is not there, and the two next ones answer to `2` and `3` |
 | `3` or `P` | Anywhere | Go to **Mes PR** |
 | `4` or `R` | Anywhere | Go to **Reviews** |
+| `J`, `K` | **Aujourd’hui** | Next, previous work |
 | Up, Down, `J`, `K` | **Usine** | Next, previous order. From the steps, Up returns to the orders and Down goes to what the step shows |
 | Left, Right | **Usine** | From an order, Right goes to its steps. On the steps, previous, next one |
-| Escape | **Usine** | From a step to its order, then to **Fleet** |
+| Escape | **Usine** | From a step to its order, then to **Aujourd’hui** |
 | `J`, `K` | **Fleet** | Next, previous name, then the rows of the third column. The agent of that name shows beside, unless the second column is hidden. The conversation and the field where you write do not move |
 | `J`, `K` | **Mes PR**, **Reviews** | Next, previous item |
 | Left, Right | **Fleet** | Previous, next column. From a name, Right goes in its agent |
@@ -164,9 +167,10 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `H` | **Mes PR** | Show the last hour only |
 | `?` | Anywhere | Open help |
 | Ctrl or Command K | Anywhere | Search |
-| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. From another space, return to **Fleet** |
+| Escape | Anywhere | Leave one thing at a time: what floats, the text being written, the page opened last, then the answers. What you picked and wrote stays. Then return to **Aujourd’hui** |
+| Enter | The title of the day | Press the button of the first work. While a request stands open, or until the day is read, write to the Chief |
 | Enter | The title of a column | Write in the field of that column. On an agent that waits for you, go to its question |
-| `1` to `9` | The headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |
+| `1` to `9` | The title of the day while a request stands open, the headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |
 | Up, Down | An answer | Move between answers |
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
@@ -178,9 +182,9 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | Up, Down, then Enter or Tab | The list of commands and skills | Choose, then write the skill or run the command. Escape closes the list |
 | Ctrl or Command with `+`, `-`, `0` | Anywhere | Zoom in, zoom out, reset |
 
-Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the headline, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
+Single-key shortcuts stay off in text fields, inside the answers and while a dialog is open. The title of the day, the headline and the question are the exception, and so is the page that shows its text beside the answers: a digit picks an answer from there and a letter keeps its meaning. The answer it picks comes back into view, and it leaves with Enter or the button only. From any other control, and from the name of anything else, a digit never answers. The arrows go on from an empty field, never from one that has words. What scrolls and has the focus keeps the arrows that scroll it: the text of an agent takes Up and Down, the changes of a file take all four. No letter and no arrow closes a page. The window opens on the title of the day, and **Continuer** leads to the question. Enter or Space on a control scrolled out of view only shows that control again.
 
-If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off `1`, `F`, `2`, `P`, `3`, `R`, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from the headline, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
+If you dictate or press keys by accident, clear **Raccourcis à une touche** at the bottom of help. It turns off the digits and the letters of the spaces, `J`, `K`, `/`, `H` and `?` on this machine. A digit then picks nothing from a title, the question or the page that shows its text. The keys of the answers, the arrows, Escape and Ctrl or Command K stay active, and **Raccourcis** in the menu of the source still opens help.
 
 ## On a phone
 
@@ -194,7 +198,7 @@ Until it is paired, the app shows this alone:
 2. Choose **Scanner le code**. Without the camera, **Coller le texte du code** takes the text that the terminal shows under it.
 3. Both screens show six digits. Compare them, then answer in the terminal. If they differ, answer no.
 
-The phone then opens **Fleet**. The end of its bar has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
+The phone then opens **Aujourd’hui**. The end of its bar has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
 
 | What you see | What to do |
 | --- | --- |
@@ -209,15 +213,39 @@ The phone then opens **Fleet**. The end of its bar has the name of that computer
 
 - **Your fingerprint.** The phone asks for it when you approve a proposal, and when you start or abandon an order, one of **Améliorer** included. Everything else leaves as soon as the phone is unlocked.
 - **When the phone does not sign, nothing leaves.** You get back what you were deciding, with your words, and the buttons work again. **Empreinte annulée** means that you left the prompt, or let two minutes go by. After **Téléphone verrouillé**, unlock it. **Les empreintes de ce téléphone ont changé** means that a finger was added there, which ends the key of these decisions: choose **Oublier cet ordinateur**, then pair again. A message that waited its turn starts again with **Reprendre**.
-- **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. From **Fleet**, it leaves the app.
+- **The back button** closes what opened last: a list, a menu, a dialog, a page. Then it goes back through the spaces that you came from. What you opened from **Aujourd’hui**, a work or the form of a new one, leads back there at once. From **Aujourd’hui**, it leaves the app.
 - **Return.** When you put the phone away, Fleet stops reading, unless a message waits its turn. It reads again as soon as you come back, or as the phone finds its network. When what shows is more than a minute old, a line under the bar gives its hour until the reading ends: **Relevé de 08:20. Nouvelle lecture en cours…**
 - **Writing.** The keyboard opens when you touch a field, never by itself. The field stays above it, with its button when there is room for both. **Lancer** stays at the bottom of the page while you write a new order. In a message, Enter starts a line and only the button sends.
 - **Shortcuts.** No key is shown, and the menu has no **Raccourcis**.
-- **Alerts.** Once you have [turned them on](#turn-on-the-alerts), the phone rings for a new request, with Fleet closed and the screen off. The notification counts all those that wait, **3 demandes t’attendent**, and opens Fleet. The number then goes down in silence, and the notification leaves when nothing waits any more or when you open Fleet. Only the computer that the phone is paired with rings it, and the [coordinated silence](#watches-and-silence) holds it back too.
+- **Alerts.** Once you have [turned them on](#turn-on-the-alerts), the phone rings for a new request, with Fleet closed and the screen off. The notification counts all those that wait, **3 demandes t’attendent**, and opens Fleet on **Aujourd’hui**, even when you had left it on another page or in a dialog. The number then goes down in silence, and the notification leaves when nothing waits any more or when you open Fleet. Only the computer that the phone is paired with rings it, and the [coordinated silence](#watches-and-silence) holds it back too.
+
+## Aujourd’hui
+
+The window opens on the day. Its title counts what waits for you, **Neuf travaux t’attendent, dont trois questions**, and there is one row for each. A work is an [order](#usine) with its agent and its pull request, an agent without an order, or a pull request that no agent follows. It is there once, however much its agent asks. An agent that reads a colleague's pull request shares the row of that review.
+
+The first work stands open. A question shows with its answers, as in [Fleet](#decisions), and the next one takes its place once the daemon has your answer. Any other work shows why it waits and one button, like **Lire et fusionner**. The rows follow, the longest wait first in each group. Among the questions, one whose deadline falls within the hour goes before, then one that blocks an agent:
+
+| Group | What is there |
+| --- | --- |
+| **Répondre** | An agent asks you something, or proposes an act |
+| **Fusionner** | A change to read, then to merge or to arbitrate, and what an agent finished without a merge |
+| **Débloquer** | What stays where it is without you: a check that fails, an agent that gives no sign, a step on your machine |
+| **Relectures** | A colleague asks for your review or answers on your pull request, or a pull request is to announce |
+| **Sans toi** | What goes on alone, with its state in two or three words. A question that the Chief looks at first is there too, as **Attend une décision** |
+| **À l’arrêt** | The orders that wait for Fleet, paused or without its command. Each one starts again by itself |
+
+- **A row opens the page of its work**: its order in **Usine**, its agent in **Fleet**, its pull request in **Mes PR** or **Reviews**. A request opens at the top of the day. Escape and the back button return to the day, on the row that you pressed.
+- **Nothing moves under your hand.** While the pointer, a finger or the focus is on the list, each row keeps its place and only its words follow. One that no longer waits turns pale and says so. **1 travail de plus**, or **1 panne de plus**, over the title, counts what came meanwhile: press it, or leave the list, to have the new order.
+- **An outage goes first.** When Fleet's own command no longer runs, it stands open in the place of the first work and counts for one, however many orders it holds. A request that already stands open keeps its place, and a line under the bar tells the outage, until you come back to the day.
+- **What the reading leaves out** is said under the title, with what leads to it. The title then speaks of this reading only: **Rien ne t’attend dans ce relevé**.
+- **From seven rows** in a group, or ten that go on alone, five or eight of them show and the others are behind their number.
+- **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes.
+- **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
+- **An order that you suspended** is not there. **Usine** keeps it.
 
 ## Fleet
 
-**Fleet** is the home space. It opens on what waits for you: a headline that counts it, then one decision at a time. Checks stay on the line of the headline. The conversation with the Chief of Staff goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
+**Fleet** is the conversation with the Chief of Staff. What waits for you comes first: a headline that counts it, then one decision at a time. Checks stay on the line of the headline. The conversation goes on under them, and tells [what moved](#what-moved). See [Decisions](#decisions) for what a request holds.
 
 - **Checks**, such as an access or a blocked agent, never take the place by themselves. While nothing else waits, **Voir lesquelles** beside the headline lists them, and **Voir laquelle** opens the only one. The one that you choose shows as a request, until **Fermer**.
 - **With columns**, the headline and the request stay at the top of the first one, and the conversation scrolls under them. A request longer than its room scrolls in its own.
@@ -326,7 +354,7 @@ Limits: 4,096 characters per answer, and 7,800 UTF-16 units per recipient, for a
 
 ### Lists that go further
 
-The home shows a summary. Three lists read more, only when you open, continue or reload them. Each needs a daemon that offers it to the owner.
+The window shows a summary. Three lists read more, only when you open, continue or reload them. Each needs a daemon that offers it to the owner.
 
 | List | Shows | What you can do |
 | --- | --- | --- |
@@ -561,7 +589,7 @@ One rule covers every case: after a lost reply, check the original operation bef
 | The daemon answers without a snapshot | Wait: retries start at one second and double up to 30 |
 | Access refused or incompatible daemon | Retries stop. Fix the cause, then **Actualiser**. After a private refusal, switch source or restart the window |
 | **Relevé trop volumineux depuis** an hour | The reply is over 16 MiB. Use `fleet topo` |
-| **Fleet est en pause, rien ne part.** | You can read and check receipts. New sends wait |
+| **Fleet est en pause, rien ne part.** | You can read and check receipts. New sends wait until you run `fleet resume` |
 | **Envoi à vérifier** on a Chief message | **Vérifier l’envoi**. If the receipt cannot settle it, read the conversation, since the message may have arrived. **Oublier le suivi local** then removes the local record only, after a confirmation. It keeps the draft and leaves the queue paused |
 | The queue is paused | A changed conversation, profile or interrupted turn stopped it. Read the queue, then **Reprendre**. **Reprendre après ce tour** is off while older messages show |
 | **Envoi à vérifier** on a message to an agent | **Vérifier le reçu**. **Réessayer le même envoi** appears only once no receipt was found, and reuses the same operation |
@@ -658,13 +686,13 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Buttons | At most one filled button per space or dialog step. While a decision is pinned, **Envoyer** is outlined. A red word confirms something destructive. A plain button is a ground and a hairline: its word names it, so that line needs no 3:1, a field does. An act that cannot be done yet is a line and a quiet word |
 | Colour | Greys lean to blue by a few levels, which nobody reads as a colour. An orange sign marks a choice that waits, with its words in the text colour. Warnings, failures and successes also carry an icon and words. A colour is never a ground |
 | Shapes | Lines of 1 px divide the window. Corners are 9 px for a card, 8 for a control, 6 for what sits inside one, 5 for a key: the inner one is always the smaller. A mark is round, always beside its word. A shadow only under what floats over the page, and at most 2 px of it under a control |
-| Text | Geist, and Geist Mono for code. Both come with the app. Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps |
+| Text | Geist, and Geist Mono for code. Both come with the app. Three sizes: 24 px on 32 for the title of a page and the question that waits, 16 on 24 for what is read, 14 on 20 for what helps. The day has two more, 18 on 25 for what its first work asks and 12.5 on 18 for the facts of a row, and a title of 22 on 28 on a phone |
 | Distances | 4, 8, 12, 16 or 24 px between two things and around them, in the components, the dialogs, **Mes PR** and **Reviews** |
 | Disabled controls | Say why beside the control and keep the draft editable |
 | Waiting buttons | What a press asked for is on its way: its button stays full, as wide and focused, and takes no other click. After 300 ms a mark turns on it, beside a word when there is room for both, and what the press holds back greys. An answer that comes sooner changes nothing on the screen. `Button` waits by itself for the promise that its `onClick` returns, and `AlertDialog` for the one of `confirm` |
 | Request | The question stays above its answers. Picking one does not move the button under them |
 | Focus | A ring of 2 px in `--ring`: 2 px outside a control, on the line of a field, inside what goes to the edges of its list. An answer or a message shows it on its box. What is only read has a line in the text colour at its top. **Increase contrast** in macOS turns all of them to a ring in the text colour. Closing a dialog returns the focus to the opener |
-| Motion | What answers a gesture takes 100 ms, what arrives on the page takes 180 ms, what leaves 120 ms. A script reads these times from the styles (`src/motion.ts`). A keyboard focus shows at once. The line under a space slides to the one that is clicked. What has arrived does not arrive again when its space is shown once more. After an answer, the card keeps its height until the next question is read. Refreshes and live output never move, and nothing moves when the system asks for less motion |
+| Motion | What answers a gesture takes 100 ms, what arrives on the page takes 180 ms, what leaves 120 ms. A script reads these times from the styles (`src/motion.ts`). A keyboard focus shows at once. The line under a space slides to the one that is clicked. What has arrived does not arrive again when its space is shown once more. After an answer, the card keeps its height until the next question is read. A space comes from its side in 240 ms. On the day, a row glides to its new place, one that leaves fades, and none of them moves under a hand. No other refresh moves anything, nor does live output, and nothing moves when the system asks for less motion |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared. A dialog comes from 8 px under its place and can be read after 45 ms, a menu comes from 4 px on the side it hangs from. What closes is gone at once and the page answers: what fades then is a picture of it, which takes no press (`src/fades.ts`) |
 | Reading place | Refreshes, new replies and older pages never move the reader |
 | Text fields | One field is under every text, in `src/components/ui/textarea.tsx`. It is as high as its text, then it scrolls. A text longer than what the daemon takes stays whole: the field says how many characters are too many, and its button waits. Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
@@ -693,7 +721,7 @@ The runner builds both commits apart and renders them with the same data, clock,
 - One pixel that differs by one level fails the check. So does a missing frame or another size. There is no tolerance.
 - CI uploads `desktop-visual-<head SHA>`, even on failure. Read `manifest.json`, the `base` and `head` folders and the marked pixels in `base-vs-head`. File names give width, theme and scene, for example `1280-light-personal-pr.png`.
 - `manifest.geometry` gives the bounds of dialogs, to tell a moved dialog from a changed window.
-- Comparing an old five-space build with the current one exits 2 and asks for a human review, even when shared scenes match.
+- Two builds that have not the same spaces exit 2 and ask for a human review, even when their shared scenes match. A change of the spaces is declared in `tests/visual/manifests.mjs`.
 
 The approved prototype is `tests/visual/Fleet-Desktop.html.gz`. To capture the component states in both themes:
 
@@ -733,6 +761,7 @@ node tests/restart.mjs
 | [Journal and history](../crates/fleet/tests/desktop.rs) | Paging, late links, retained attempts, and agreement with the board over the local socket |
 | [Native contract](../app/desktop/src-tauri/tests/connection.rs) | Socket selection, method order, refusals, old or malformed peers, deadline and mismatched daemon |
 | [Window](../app/desktop/tests/window.spec.ts), [shell](../app/desktop/tests/shell.spec.ts), [spaces](../app/desktop/tests/spaces.spec.ts), [search](../app/desktop/tests/palette.spec.ts) | Navigation, keyboard, dated outage, late response after a source switch |
+| [Day](../app/desktop/tests/day.spec.ts), [its works](../app/desktop/tests/works.test.mjs) | Each work once and under its gesture, the numbers of the title and of the bar, rows that stay under a hand, what stops Fleet, the four forms of the page |
 | [Decisions](../app/desktop/tests/decision.spec.ts), [conversation](../app/desktop/tests/talk.spec.ts), [queue](../app/desktop/tests/queue.spec.ts), [stop](../app/desktop/tests/stop.spec.ts), [what waits](../app/desktop/tests/waiting.spec.ts), [what moved](../app/desktop/tests/moved.spec.ts), [return](../app/desktop/tests/return.spec.ts), [watches](../app/desktop/tests/tracking.spec.ts) | Answers and conflicts, lost acknowledgements, reading place, alerts |
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
 | [Beside](../app/desktop/tests/beside.spec.ts), [its pull request](../app/desktop/tests/pull.spec.ts), [its page and the lists](../app/desktop/tests/pages.spec.ts), [columns](../app/desktop/tests/columns.spec.ts), [their widths](../app/desktop/tests/split.spec.ts) | The thread beside its question, the PR under its words, one live field, each draft to its own thread, the keys from one thread to the next, what a window that changes size keeps |

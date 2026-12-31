@@ -23,7 +23,7 @@ import { presses } from './presses';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
-const wireSpace = (space: Space): WireSpace => (space === 'chief' || space === 'factory' ? 'feed' : space);
+const wireSpace = (space: Space): WireSpace => (space === 'personal' || space === 'reviews' ? space : 'feed');
 
 const categories: Record<ReturnCategory, string> = {
   relaunch: 'Relance acceptée, résultat non vérifié',
@@ -83,7 +83,7 @@ export function useReturn(
   asked: Asked,
   openDecided: (decided: Decided) => void,
 ) {
-  const poll = usePoll(space === 'chief');
+  const poll = usePoll(space === 'chief' || space === 'day');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
   const [pressed] = useState(presses);
@@ -284,7 +284,7 @@ export function useReturn(
       className="mb-3 rounded-xl px-2.5 py-1 hover:bg-surface-subtle short:mb-1 short:py-0.5"
     >
       <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-56">
           {detailed ? (
             <Disclosure
               ref={details}
@@ -372,7 +372,7 @@ export function useReturn(
                 Ouvre le détail pour valider ces {partial.shown} faits.
               </span>
             )}
-            <div className="grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
+            <div className="ml-auto grid shrink-0 items-center justify-items-end *:[grid-area:1/1]">
               <Button
                 ref={readButton}
                 data-action="read"

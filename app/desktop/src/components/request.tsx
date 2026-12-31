@@ -91,7 +91,7 @@ export function Lead({ name, whole, open, subject, says, asked, heading, heading
             open={open}
             subject={subject}
             title={whole}
-            className={cn('max-w-[calc(100%-1rem)] align-top whitespace-normal', !asked && 'font-semibold underline-offset-[5px]')}
+            className={cn('max-w-[calc(100%-1rem)] align-top wrap-break-word whitespace-normal', !asked && 'font-semibold underline-offset-[5px]')}
           >
             {name}
           </Door>
@@ -102,16 +102,17 @@ export function Lead({ name, whole, open, subject, says, asked, heading, heading
   );
   return (
     <>
-      <div className="flex min-h-6 items-start justify-between gap-4">
+      {/* On a phone with a large text the end goes under the sentence, rather than cut its words. */}
+      <div className="flex min-h-6 flex-wrap items-start gap-x-4">
         {asked ? (
-          <p id={from} data-part="request-from" className="m-0 min-w-0 text-base wrap-anywhere">
+          <p id={from} data-part="request-from" className="m-0 w-min min-w-0 grow text-base wrap-break-word">
             {sentence}
           </p>
         ) : (
-          <h2 {...title}>{sentence}</h2>
+          <h2 {...title} className={cn(title.className, 'w-min grow wrap-break-word')}>{sentence}</h2>
         )}
         {aside && (
-          <div className="-my-1 -mr-3 flex shrink-0 phone:-my-2.5 phone:*:min-h-11">{aside}</div>
+          <div className="-my-1 -mr-3 ml-auto flex shrink-0 phone:-my-2.5 phone:*:min-h-11">{aside}</div>
         )}
       </div>
       {asked && (

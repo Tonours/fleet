@@ -10,8 +10,11 @@ test.use({ ...small, timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const tab = (page: Page, name: RegExp) => page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name });
 const here = (page: Page) => page.locator('nav [aria-current=page]');
-/** From its home, nothing of Fleet is left in the history: the phone leaves the app. */
+/** Fleet goes back to the day, its home. Nothing of the app is left in the history there: the phone leaves it. */
 async function leaves(page: Page) {
+  await expect(here(page)).toHaveText(/^Fleet/);
+  await goBack(page);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
   await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
   await page.goBack();
   expect(page.url()).toBe('about:blank');

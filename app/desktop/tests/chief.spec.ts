@@ -4,7 +4,6 @@ import {
   afterWorkspaceResize,
   attention,
   choose,
-  dot,
   faint,
   filled,
   focusMark,
@@ -17,6 +16,7 @@ import {
   seeChecks,
   seedMessages,
   stopped,
+  tab,
   tinted,
 } from './rig';
 import { personal } from './personal';
@@ -63,7 +63,7 @@ for (const [dialogue, decisions, messageAvailable] of [
         decisions,
         { eligible: messageAvailable },
       );
-      await expect(nav(page).getByRole('button')).toHaveText([/^Fleet/, /^Mes PR/, /^Reviews/]);
+      await expect(nav(page).getByRole('button')).toHaveText([/^Aujourd’hui/, /^Fleet/, /^Mes PR/, /^Reviews/]);
       if (dialogue) {
         await expect(composer(page)).toBeVisible();
         // Only what is wrong is said. A field with nothing above it sends.
@@ -1429,7 +1429,7 @@ test('keyboard navigation keeps long v2 profile lists inside a short 900x420 win
 });
 
 test(
-  'S2.1 · four trust checks alone mark Fleet outside home, and stay on one line without false all-clear',
+  'S2.1 · four trust checks alone are counted on the day from every space, and stay on one line without false all-clear',
   { tag: '@flow' },
   async ({ page }) => {
     const rig = await open(
@@ -1447,15 +1447,15 @@ test(
       { eligible: false },
     );
 
-    const fleetTab = nav(page).getByRole('button', { name: 'Fleet', exact: true });
-    const waiting = dot(page, 'Fleet');
+    /** With the five others of the board, an agent and four pull requests. */
+    const waiting = () => expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 9 pour toi');
 
-    await expect(waiting).toHaveCount(0);
+    await waiting();
     await expect(headline(page)).toHaveText(/Quatre vérifications t’attendent\.$/);
     await expect(request(page)).toHaveCount(0);
     await expect(seeChecks(page)).toHaveText('Voir lesquelles');
     await openCheck(page, 'api');
-    expect(await attention(page)).toEqual(['pastille']);
+    expect(await attention(page)).toEqual(['pastille', 'pastille']);
     expect(await tinted(page)).toEqual([]);
 
     const check = request(page);
@@ -1476,24 +1476,23 @@ test(
     await expect(headline(page)).toBeFocused();
     await expect(check.getByRole('button')).toHaveText(['Fermer', 'M’en parler', 'api', 'web', 'billing']);
 
-    // From Mes PR and Reviews, Fleet tab shows the orange dot and accessible description.
+    // From Mes PR and Reviews, the day still counts them.
     for (const key of ['p', '3'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(key);
-      await expect(waiting).toBeVisible();
-      await expect(fleetTab).toHaveAccessibleDescription('Vérifications en attente');
+      await waiting();
       expect(await attention(page)).toEqual(['pastille']);
     }
 
-    // Returning to Fleet clears the dot and dispatches zero model turns.
+    // Returning to Fleet dispatches zero model turns.
     await page.getByRole('main').focus();
     await page.keyboard.press('1');
-    await expect(waiting).toHaveCount(0);
+    await expect(tab(page, 'Fleet')).toHaveAttribute('aria-current', 'page');
     expect(rig.chat.state.dispatches).toBe(0);
   },
 );
 
-for (const [name, setup, heading, words] of [
+for (const [name, setup, heading, words, waiting] of [
   [
     'unknown alone',
     (b: Parameters<NonNullable<Parameters<typeof open>[1]>>[0]) => {
@@ -1501,6 +1500,7 @@ for (const [name, setup, heading, words] of [
     },
     'Envoi Slack incertain',
     'Slack, à vérifier :',
+    6,
   ],
   [
     'proposal alone',
@@ -1509,6 +1509,7 @@ for (const [name, setup, heading, words] of [
     },
     'Publier la release',
     'Deploy, à vérifier :',
+    6,
   ],
   [
     'blocked alone',
@@ -1517,6 +1518,7 @@ for (const [name, setup, heading, words] of [
     },
     'Cet agent est bloqué.',
     'Worker paiement, à vérifier :',
+    6,
   ],
   [
     'omitted need alone',
@@ -1526,9 +1528,10 @@ for (const [name, setup, heading, words] of [
     },
     null,
     'Cinq demandes ne sont pas dans ce relevé.',
+    5,
   ],
 ] as const) {
-  test(`S2.1 · ${name} signals Fleet outside home and blocks false all-clear in read-only mode`, { tag: '@flow' }, async ({ page }) => {
+  test(`S2.1 · ${name} is told on the day from every space and blocks false all-clear in read-only mode`, { tag: '@flow' }, async ({ page }) => {
     await open(
       page,
       (b) => {
@@ -1554,15 +1557,13 @@ for (const [name, setup, heading, words] of [
 
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(dot(page, 'Fleet')).toBeVisible();
-    await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
-      'Vérifications en attente',
-    );
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName(`Aujourd’hui ${waiting} pour toi`);
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleDescription(heading ? '' : words);
   });
 }
 
 test(
-  'S2.1 · excludes kept/desktop.hidden/PRs/watches from tab dot and avoids false all-clear on stale or partial reads',
+  'S2.1 · hidden subjects and watches wait for nobody, and a stale or partial read is no false all-clear',
   { tag: '@flow' },
   async ({ page }) => {
     let mode: 'clean' | 'watches' | 'stale' | 'partial-pr' = 'clean';
@@ -1590,12 +1591,14 @@ test(
     await expect(headline(page)).toHaveText(/Rien ne t’attend\.$/);
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(dot(page, 'Fleet')).toHaveCount(0);
+    /** An agent and four pull requests. */
+    const waiting = () => expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 5 pour toi');
+    await waiting();
 
     for (const doubt of ['stale', 'partial-pr', 'watches'] as const) {
       mode = doubt;
       await refresh();
-      await expect(dot(page, 'Fleet')).toHaveCount(0);
+      await waiting();
       await page.getByRole('main').focus();
       await page.keyboard.press('1');
       await expect(headline(page), doubt).toHaveText(/Rien ne t’attend dans ce relevé\.$/);
@@ -1644,13 +1647,10 @@ test(
     await expect(rest.filter({ hasText: 'worker' })).toHaveCount(2);
     await expect(rest.filter({ hasText: 'api' })).toHaveCount(2);
 
-    // Outside Fleet, tab mark reflects both decisions and verifications.
+    // The day counts both decisions and verifications.
     await page.getByRole('main').focus();
     await page.keyboard.press('p');
-    await expect(dot(page, 'Fleet')).toBeVisible();
-    await expect(nav(page).getByRole('button', { name: 'Fleet', exact: true })).toHaveAccessibleDescription(
-      'Décisions et vérifications en attente',
-    );
+    await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 12 pour toi');
   },
 );
 
@@ -1759,9 +1759,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
       expect(beforeScroll).toBeGreaterThan(50);
 
       await page.keyboard.press('p');
-      await expect(dot(page, 'Fleet')).toBeVisible();
+      await expect(tab(page, 'Aujourd’hui')).toHaveAccessibleName('Aujourd’hui 19 pour toi');
       await page.keyboard.press('1');
-      await expect(dot(page, 'Fleet')).toHaveCount(0);
       await expect(rest).toBeVisible();
       const afterScroll = await rows.evaluate((el) => el.scrollTop);
       expect(Math.abs(afterScroll - beforeScroll)).toBeLessThanOrEqual(2);
@@ -1770,6 +1769,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
       // Switching source to macbook-work names the remote host in the verified CLI recourse.
       await choose(page, 'macbook-work');
+      await tab(page, 'Fleet').click();
       await openCheck(page);
       await expect(check).toContainText('Le détail est dans fleet control, sur macbook-work.');
     },

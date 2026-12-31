@@ -1,13 +1,13 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { Rail } from '#components/rail';
 import { StatusLabel, StatusMark } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, useFalls, type Wait } from '#components/ui/button';
 import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
-import { failureOf, failures, unsent } from './board';
+import { failureOf, failures, inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
@@ -19,6 +19,7 @@ import {
   changes,
   drafted,
   mistakes,
+  receiptOf,
   refusal,
   seenIn,
   taught,
@@ -31,6 +32,7 @@ import {
   type ProjectLine,
   type Workflow,
 } from './line';
+import { until, WaitingLine, whyNot } from './waiting-line';
 import { excess, inOne } from './writing';
 
 const why = (error: unknown) => failures[failureOf(error)] ?? 'Demande impossible';
@@ -38,7 +40,7 @@ const label = 'grid gap-1 text-sm/5';
 const hint = 'text-xs/5 text-muted-foreground';
 const list = new Intl.ListFormat('fr');
 
-export function Problem({ children }: { children?: ReactNode }) {
+function Problem({ children }: { children?: ReactNode }) {
   return (
     <div role="alert" className="text-sm/5 empty:hidden">
       {children && (
@@ -58,45 +60,105 @@ export const Caution = ({ tone, children }: { tone: 'warning' | 'destructive'; c
   </p>
 );
 
-/** Sends one act, and says what came of it. Without an answer, nobody knows: the list tells. */
-export function useAct(scope: Scope, done: (order: string) => void) {
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string>();
+/** What goes on after an act, and whether one can leave. */
+const goesOn: Partial<Record<Act['act'], string>> = {
+  start: 'Fleet écrit ton travail. Tu peux aller ailleurs, il apparaîtra tout seul dans son onglet.',
+  retry: 'Fleet relance cet ordre. Tu peux aller ailleurs.',
+  resume: 'Fleet reprend cet ordre. Tu peux aller ailleurs.',
+  study: 'Fleet lance l’analyse. Tu peux aller ailleurs.',
+  improve: 'Fleet lance cette amélioration. Tu peux aller ailleurs.',
+};
+/** What is still there when it did not leave. */
+const stays: Partial<Record<Act['act'], string>> = { start: 'Ta demande reste ici.', suspend: 'Ta raison est gardée.', abandon: 'Ta raison est gardée.' };
+/** The failures that tell that Fleet did nothing. After any other, only its receipt says. */
+const certain = ['locked', 'canceled', 'invalidated', 'refused', 'incompatible', 'rejected'];
+
+/** The act that was sent, what it waits for, and why it did not leave. */
+interface Sent {
+  act?: Act;
+  wait?: Wait;
+  problem?: string;
   /** Fleet answered that it did not do it. */
-  const [refused, setRefused] = useState(false);
+  refused?: boolean;
+  /** The line of the order that it is done to, as it was pressed. */
+  row?: OrderRow;
+  /** Fleet has done it, and this is still the line that the list had then. */
+  done?: OrderRow;
+  /** Whether it goes on, for sure. */
+  busy?: boolean;
+}
+const nothing: Sent = {};
+/** They outlive the page that sent them, until one has seen how they ended. The window that closes ends its calls. */
+const sends = new Map<string, Sent>();
+const watchers = new Set<() => void>();
+const watch = (watcher: () => void) => {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+};
+
+/** What is still to be said of what was sent: once it is done, nothing as soon as the list is read again. */
+const left = (key: string, listed?: OrderRow) => {
+  const sent = sends.get(key) ?? nothing;
+  return sent.done && sent.done !== listed ? nothing : sent;
+};
+
+/**
+ * Sends one act, and says what came of it. Without a reply, the receipt tells. With the `row` of the order that it is
+ * done to, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is its line in the list,
+ * another object at each reading.
+ */
+export function useAct(scope: Scope, done: (order: string) => void, row?: OrderRow, listed = row) {
+  const own = useId();
+  const key = row ? cachePrefix(scope) + row.id : own;
+  const last = useSyncExternalStore(watch, () => left(key, listed));
+  const busy = !!last.done || last.wait?.since !== undefined;
+  const sent: Sent = { ...last, busy };
+  const now = useRef(listed);
+  useEffect(() => void (now.current = listed));
+  useEffect(() => () => void (sends.get(key)?.problem && sends.delete(key)), [key]);
+  const set = (next: Sent) => {
+    if (next.act) sends.set(key, next);
+    else sends.delete(key);
+    for (const watcher of watchers) watcher();
+  };
   /** Whether it is done, for sure. */
-  async function send(act: Act) {
-    if (busy) return false;
-    setBusy(true);
-    setProblem(undefined);
-    setRefused(false);
-    let order: string | null | undefined;
+  async function send(act: Act, says = goesOn[act.act]) {
+    const { wait, done: did } = left(key, listed);
+    if (wait || did) return false;
     try {
-      const reply = await exchange(scope, 'order', act);
-      order = reply.order;
+      const { order, refused } = await until(exchange(scope, 'order', act), {
+        says,
+        told: (wait) => wait && set({ act, row, wait }),
+        certain: (error) => certain.includes(String(error)),
+        async receipt(since) {
+          const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
+          const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));
+          return order ? { version: 1 as const, order, refused: null } : undefined;
+        },
+      });
+      set(order ? (row ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
       if (order) done(order);
-      else {
-        setProblem(`${refusal(reply.refused ?? 'Fleet a refusé')}.`);
-        setRefused(true);
-      }
+      return !!order;
     } catch (error) {
-      setProblem(unsent(error) ?? `${why(error)}. La demande est peut-être passée quand même : regarde la liste avant de recommencer.`);
+      set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
+      return false;
     }
-    setBusy(false);
-    return !!order;
   }
-  return { busy, problem, refused, send, forget: () => setProblem(undefined) };
+  const names = sent.act && [sent.act.act, 'id' in sent.act && sent.act.id];
+  /** What is said of one act, or of all that was asked of one thing. */
+  const of = (...about: string[]) => (about.every((name) => names?.includes(name)) ? sent : nothing);
+  return { ...sent, busy, send, of, forget: () => void (sends.get(key)?.problem && set(nothing)) };
 }
 
 /** What ends or stops an order asks why first. The reason, kept at `at`, stays until it is done. */
-function Ends({ name, during, at, variant, off, confirm, children }: { name: string; during: string; at: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
+function Ends({ name, during, sent, at, variant, off, confirm, children }: { name: string; during: string; sent: Sent; at: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const draft = draftAt<string>(at);
   const reason = draft.use() ?? '';
   const extra = excess(reason.trim(), { bytes: 1000 });
   return (
     <AlertDialog
       trigger={
-        <Button variant="outline" disabled={off}>
+        <Button variant="outline" disabled={off} waiting={sent.busy && during} wait={sent.wait}>
           {name}…
         </Button>
       }
@@ -117,36 +179,40 @@ function Ends({ name, during, at, variant, off, confirm, children }: { name: str
   );
 }
 
-/** What the owner can do of an order that goes on. `children` is what they can do elsewhere. */
-export function Acts({ scope, order, offline, acted, children }: { scope: Scope; order: OrderRow; offline: boolean; acted: () => void; children?: ReactNode }) {
-  const { busy, problem, send } = useAct(scope, acted);
-  const can = (act: string) => !!order.acts?.includes(act);
-  const stopped = !!order.hold?.includes('`fleet order retry ');
-  const contested = objections(order) > 0;
+/** What the owner can do of an order that goes on. `children` is what they can do elsewhere, and any press tells `chosen`. */
+export function Acts({ scope, order, listed, offline, acted, chosen, children }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; acted: () => void; chosen: () => void; children?: ReactNode }) {
   const at = `${cachePrefix(scope)}order:${order.id}:`;
+  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, order, listed);
+  const off = offline || busy || !!wait;
+  /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
+  const can = (act: string) => !!row.acts?.includes(act);
+  const stopped = !!row.hold?.includes('`fleet order retry ');
+  const contested = objections(row) > 0;
+  const falls = useFalls(`${row.acts} ${stopped} ${contested}`);
   const id = useId();
+  const again = of('retry');
   const retry = stopped && (
-    <Button variant="default" disabled={offline || busy} aria-describedby={contested ? id : undefined} during={contested ? 'Demande…' : 'Relance…'} onClick={() => send({ act: 'retry', id: order.id })}>
+    <Button variant="default" className="px-5" disabled={off} aria-describedby={contested ? id : undefined} atOnce waiting={again.busy && (contested ? 'Demande…' : 'Relance…')} wait={again.wait} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined)}>
       {contested ? 'Faire vérifier' : 'Relancer'}
     </Button>
   );
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-2" onClickCapture={(e) => (falls(e) ? e.stopPropagation() : chosen())}>
       <div className="flex flex-wrap gap-2">
         {contested && retry}
         {children}
         {!contested && retry}
         {can('resume') && (
-          <Button variant="default" disabled={offline || busy} during="Reprise…" onClick={() => send({ act: 'resume', id: order.id })}>
+          <Button variant="default" className="px-4" disabled={off} atOnce waiting={of('resume').busy && 'Reprise…'} wait={of('resume').wait} onClick={() => send({ act: 'resume', id: order.id })}>
             Reprendre
           </Button>
         )}
         {can('suspend') && (
-          <Ends name="Suspendre" during="Suspension…" at={at + 'suspend:draft'} variant="default" off={offline || busy} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
+          <Ends name="Suspendre" during="Suspension…" sent={of('suspend')} at={at + 'suspend:draft'} variant="default" off={off} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
             Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
           </Ends>
         )}
-        <Ends name="Abandonner" during="Abandon…" at={at + 'abandon:draft'} off={offline || busy} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
+        <Ends name="Abandonner" during="Abandon…" sent={of('abandon')} at={at + 'abandon:draft'} off={off} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
       </div>
@@ -155,7 +221,7 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
           Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.
         </p>
       )}
-      <Problem>{problem}</Problem>
+      <WaitingLine className="my-0 w-0 min-w-full" wait={wait} problem={problem} />
     </div>
   );
 }

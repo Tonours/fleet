@@ -1057,7 +1057,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     };
   }, [board, props.disabled, props.target, daemonKey, openOrders, closedOrders]);
 
-  const drafting = orders && d.lines ? { scope: props, orders: factory, offline: !connection, open: (id: string) => openOrder({ id }) } : null;
+  /** One that starts takes its place, and moves nobody. */
+  function begin(id: string, name: string) {
+    launch(id);
+    take({ order: id }, { to: 'order' }, name);
+  }
+  const drafting = orders && d.lines ? { scope: props, orders: factory, offline: !connection, open: (id: string) => openOrder({ id }), started: begin } : null;
 
   /** What a name or a number of the Chief's words opens. Null when its agent can no longer open. */
   function reachTold(opens: Opens, origin?: Reading) {
@@ -1851,14 +1856,11 @@ export const Workspace = memo(function Workspace(props: Props) {
             aim={led}
             open={(id) => openOrder({ id })}
             started={(id, name, left) => {
-              launch(id);
-              if (!left && shown.current === 'factory') {
-                acts.current.openOrder({ id }, name);
-                if (elsewhere()) move.current = false;
-                return;
-              }
-              take({ order: id }, { to: 'order' }, name);
-              if (!left) setLed({ id });
+              begin(id, name);
+              if (left) return;
+              if (shown.current !== 'factory') return setLed({ id });
+              acts.current.openOrder({ id }, name);
+              if (elsewhere()) move.current = false;
             }}
             chose={chose}
             looked={readStep}

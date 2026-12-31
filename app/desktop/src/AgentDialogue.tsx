@@ -4,7 +4,7 @@ import { ArrowUp } from 'lucide-react';
 import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
-import { Button, firstClick } from '#components/ui/button';
+import { Button, firstClick, type Wait } from '#components/ui/button';
 import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { unsent } from './board';
@@ -18,6 +18,7 @@ import {
 import { draftAt } from './draft';
 import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
+import { until } from './waiting-line';
 import {
   delivered, goingOn, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, surplus, toSend, typed, uncovered,
   type ChatReference, type Writing,
@@ -126,6 +127,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const receipt = key + ':pending';
   const sending = useRef(false);
   const [call, wait] = useState<'send' | 'check'>();
+  const [waited, tell] = useState<Wait>();
   const busy = !!call;
   const [error, warn] = useState('');
   const [messages, show] = useState<AgentMessage[]>([]);
@@ -338,12 +340,16 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     markMissing(false);
     warn('');
     try {
-      const { message } = await exchange(scope, 'agent-message', {
-        target,
-        epoch,
-        operation,
-        ...(check ? {} : { message: body }),
-      });
+      const receipt = () => exchange(scope, 'agent-message', { target, epoch, operation });
+      const { message } = await (check
+        ? receipt()
+        : until(exchange(scope, 'agent-message', { target, epoch, operation, message: body }), {
+            told: tell,
+            receipt: async () => {
+              const found = await receipt();
+              return found.message ? found : undefined;
+            },
+          }));
       if (!message) {
         markMissing(true);
         return;
@@ -389,7 +395,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
       : []),
   ]);
   if (leaves)
-    entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: call === 'send' ? 'Envoi…' : 'À vérifier' });
+    entries.push({ key: 'request' + pending, time: Infinity, kind: 'mine', body: sendingText, status: call === 'send' ? 'Envoi…' : 'À vérifier', wait: waited });
   const kinds = { task: 'brief', terminal: 'step', agent: 'said', outgoing: 'peer', incoming: 'peer' } as const;
   for (const { id, at, source, peer, text } of extended ? stream : []) {
     const other = peer || 'Autre agent';

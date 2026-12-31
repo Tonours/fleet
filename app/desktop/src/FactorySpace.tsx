@@ -397,7 +397,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
             talk={talk}
             acts={
               acts && row.closedAt === null && !(older && lost) ? (
-                <Acts scope={scope} order={row} offline={offline} acted={orders.act}>
+                <Acts scope={scope} order={row} listed={listing ?? row} offline={offline} acted={orders.act} chosen={() => choose(row.id)}>
                   {reply}
                   {halted}
                   {pull}

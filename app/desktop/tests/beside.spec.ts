@@ -704,6 +704,7 @@ test('After linked answers the first agent is beside, and the next visit keeps a
   });
   await answersBoth(page);
   await expect(request(page)).toContainText('Réception à vérifier.');
+  await expect(request(page), 'nothing is read until it is pressed').not.toContainText('Vérification de l’envoi…');
   await poll(page);
   await expect(request(page)).toHaveCount(0);
   await expect(texts(page)).toHaveText([cause.text]);

@@ -1,9 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import { Button } from '#components/ui/button';
 import type { Scope } from './desktop';
-import { Named, Problem, useAct } from './FactoryLine';
-import { draftOf, sameAs, type OrderDraft } from './factory';
+import { Named, useAct } from './FactoryLine';
+import { draftOf, sameAs, titleOf, type OrderDraft } from './factory';
 import type { Orders } from './useOrders';
+import { WaitingLine } from './waiting-line';
 
 interface Desk {
   scope: Scope;
@@ -11,18 +12,21 @@ interface Desk {
   offline: boolean;
   /** Leads to the order that a draft became. */
   open: (id: string) => void;
+  /** Takes in hand the one that has just started, while its owner reads on. */
+  started: (id: string, name: string) => void;
 }
 
 /** Where the owner can start an order that a reply holds: the conversation of the Chief, when the daemon lets them act. */
 export const Drafts = createContext<Desk | null>(null);
 
-function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: OrderDraft; desk: Desk }) {
+function Draft({ draft, desk: { scope, orders, offline, open, started } }: { draft: OrderDraft; desk: Desk }) {
   const { page, past } = orders;
   /** What this window started has its place at once, before the next reading. */
   const [made, setMade] = useState<string>();
-  const { busy, problem, send } = useAct(scope, (id) => {
+  const { busy, wait, problem, send } = useAct(scope, (id) => {
     setMade(id);
     orders.act();
+    started(id, titleOf(task));
   });
   const { project, repo, slug, task } = draft;
   const known = [...(page?.open ?? []), ...past.rows];
@@ -38,22 +42,25 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
       <p className="m-0 whitespace-pre-wrap">{task}</p>
       {!order && page && !takes && <p className="m-0 text-sm/5 text-muted-foreground">Le projet {project} ne prend pas d’ordre.</p>}
       {!order && takes && <Named scope={scope} offline={offline} project={project} task={task} />}
-      <Problem>{problem}</Problem>
       {order ? (
         <Button variant="outline" className="justify-self-start" onClick={() => open(order)}>
           Voir l’ordre
         </Button>
       ) : (
         takes && (
-          <Button
-            variant="outline"
-            className="justify-self-start"
-            waiting={busy && 'Lancement…'}
-            disabled={offline}
-            onClick={() => void send({ act: 'start', ...draft })}
-          >
-            Lancer sur {project}
-          </Button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button
+              variant="outline"
+              atOnce
+              waiting={busy && 'Lancement…'}
+              wait={wait}
+              disabled={offline}
+              onClick={() => void send({ act: 'start', ...draft })}
+            >
+              Lancer sur {project}
+            </Button>
+            <WaitingLine wait={wait} problem={problem} />
+          </div>
         )
       )}
     </section>

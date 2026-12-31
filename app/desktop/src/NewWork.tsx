@@ -12,6 +12,7 @@ import { Caution, Named, useAct, useLine } from './FactoryLine';
 import { opens, slugOf, type Act } from './line';
 import { actOf, onToField } from './phone';
 import { alikeOf, projectsIn } from './sentence';
+import { WaitingLine } from './waiting-line';
 import { excess, inOne } from './writing';
 
 /** `chosen` is the project that the owner took in the list. The one that the sentence names is read there each time. */
@@ -145,7 +146,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
   const draft = writtenAt(scope);
   const form: Typed = { task: '', ...draft.use() };
   const change = (part: Partial<Typed>) => draft.set({ ...form, ...part });
-  const { busy, problem, refused, sent, start, forget } = launch;
+  const { busy, wait, problem, refused, sent, start, forget } = launch;
   /** While it starts, the page stays as it was sent: the list can have the order before its answer comes. */
   const { projects, orders } = busy ? sent : known;
   /** What came of it was read here. */
@@ -297,30 +298,32 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
         </div>
       </div>
       <div ref={answer} role="alert" className="text-sm/5 empty:hidden">
-        {problem && !refusedElsewhere && <Caution tone={refused ? 'destructive' : 'warning'}>{refused ? `Fleet ne l’a pas lancé. ${problem} Ta demande reste ici.` : problem}</Caution>}
+        {refused && !refusedElsewhere && <Caution tone="destructive">Fleet ne l’a pas lancé. {problem} Ta demande reste ici.</Caution>}
       </div>
       <div data-part="sends">
-        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={off}>
+        <Button type="submit" variant="default" atOnce waiting={busy && 'Lancement…'} wait={wait} disabled={off}>
           {twin ? 'Voir ce travail' : project ? `Lancer sur ${project}` : empty ? 'Lancer' : 'Choisir le projet'}
           <kbd aria-hidden className="inline-flex items-center gap-1 font-sans font-normal opacity-70 phone:hidden">
             {command}
             <CornerDownLeft className="size-3" />
           </kbd>
         </Button>
-        <p aria-live="polite" className="m-0 empty:hidden">
-          {twin && twin.closedAt !== null && 'Déjà fusionné sous ce nom. Change le nom pour le refaire.'}
-          {twin?.closedAt === null && (
-            <>
-              Déjà lancé avec ces mots{there} : {link}
-            </>
-          )}
-          {!twin && offline && !empty && 'Fleet ne répond plus : ta demande reste ici.'}
-          {!twin && !offline && alike && (
-            <>
-              Un travail proche avance déjà{there} : {link}
-            </>
-          )}
-        </p>
+        <WaitingLine wait={wait} problem={refused || twin ? undefined : problem}>
+          <p aria-live="polite" className="m-0 empty:hidden">
+            {twin && twin.closedAt !== null && 'Déjà fusionné sous ce nom. Change le nom pour le refaire.'}
+            {twin?.closedAt === null && (
+              <>
+                Déjà lancé avec ces mots{there} : {link}
+              </>
+            )}
+            {!twin && offline && !empty && 'Fleet ne répond plus : ta demande reste ici.'}
+            {!twin && !offline && alike && (
+              <>
+                Un travail proche avance déjà{there} : {link}
+              </>
+            )}
+          </p>
+        </WaitingLine>
       </div>
       {project && <Reserved id={id} scope={scope} offline={offline} project={project} />}
     </form>

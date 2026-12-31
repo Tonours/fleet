@@ -1,4 +1,4 @@
-import { expectationNames } from './factory.ts';
+import { expectationNames, sameAs, type OrderAPI } from './factory.ts';
 import { inOne } from './writing.ts';
 
 /**
@@ -75,6 +75,24 @@ export type LineAPI = {
   line: [{ project: string; revision?: string; workflow?: Workflow; task?: string }, ProjectLine];
   order: [Act, { version: 1; order: string | null; refused: string | null }];
 };
+
+/**
+ * What an act left behind it, as its reply would have named it: nothing when Fleet has not done it. What is older is not
+ * its receipt: `from` is the last move of its order that the window had read, or the hour of the press for the daemon.
+ */
+export function receiptOf(act: Act, read: OrderAPI['orders'][1], from: number): string | undefined {
+  if ('order' in read) {
+    const { id, phase, facts } = read.order;
+    const did = act.act === 'abandon' ? phase === 'abandoned' : facts.some(({ kind, by, at }) => kind === act.act && by === 'owner' && at !== null && at > from);
+    return did ? id : undefined;
+  }
+  const { open, closed, study } = read;
+  if (act.act === 'start') return [...open, ...closed].find((row) => sameAs(row, act) && row.createdAt >= from)?.id;
+  if (act.act === 'study') return study?.last && (study.last.startedAt ?? 0) >= from ? (study.last.id ?? act.act) : undefined;
+  const one = study?.improvements.find(({ id }) => id === act.id);
+  if (one?.state !== (act.act === 'improve' ? 'started' : 'dismissed')) return undefined;
+  return one.work ?? one.id;
+}
 
 /** A line as it is typed: a list is a text, one line for each. */
 export interface Draft extends Omit<Workflow, 'keep' | 'guidance' | 'dismissed'> {

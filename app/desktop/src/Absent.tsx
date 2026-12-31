@@ -47,7 +47,7 @@ export function Missing({ thread, scope, read, drop, search }: Ways & { thread?:
           ))}
         </section>
       )}
-      <div className="flex flex-wrap gap-2 phone:grid phone:*:min-h-11">
+      <div className="flex flex-wrap gap-2 phone:grid phone:*:min-h-11 beside:flex">
         <Button variant="default" during="Lecture…" onClick={read}>
           Lire à nouveau
         </Button>

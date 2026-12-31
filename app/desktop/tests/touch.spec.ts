@@ -4,6 +4,7 @@ import { order } from './factory';
 import { entries } from './queue';
 import { confirm, deaf, draftChoices, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
+import { act, agent, checking, contested, other, read, ready } from './sheet';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -147,6 +148,28 @@ for (const [held, viewport] of [
       await fits(page, 'new order');
     });
 
+    for (const text of [1, 2])
+      test(`fits its pages and a finger: the sheet of an order${text > 1 ? ', with larger text' : ''}`, { tag: '@flow' }, async ({ page }) => {
+        const { chat } = await read(page, ready());
+        if (text > 1) await enlarge(page, text);
+        await fits(page, 'sheet');
+        const merge = act(page).getByRole('link', { name: 'Fusionner #241' });
+        await expect.poll(() => merge.evaluate((el) => innerHeight - 24 - el.getBoundingClientRect().bottom), 'over the bar of gestures').toBeGreaterThanOrEqual(0);
+        await expect(merge).toBeInViewport({ ratio: 1 });
+        await act(page).getByRole('button', { name: 'Prêt à fusionner' }).tap();
+        await fits(page, 'what its act stands on');
+        await expect(merge).toBeInViewport({ ratio: 1 });
+        await act(page).getByRole('button', { name: /^Écrire à son agent/ }).tap();
+        await fits(page, 'its talk');
+        await agent(page).getByRole('button', { name: 'Fermer l’échange' }).tap();
+        await (await other(page, 'Temps et jetons')).tap();
+        await fits(page, 'its time');
+        await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
+        chat.factory.orders = [contested({ movedAt: Date.now() })];
+        await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeInViewport({ ratio: 1 });
+        await fits(page, 'an objection');
+      });
+
     test('fits its pages and a finger: an image that waits to be sent', { tag: '@flow' }, async ({ page }) => {
       await talk(page);
       await page.locator('input[type=file]').setInputFiles({
@@ -283,6 +306,16 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await every(page);
     await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
     return [beside(page).getByRole('textbox'), beside(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  async 'a message to the agent of an order'(page) {
+    await read(page, checking());
+    return [agent(page).getByRole('textbox'), agent(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  /** Its act has the foot until its owner writes. */
+  async 'a message to the agent of an order to merge'(page) {
+    await read(page, ready());
+    await act(page).getByRole('button', { name: /^Écrire à son agent/ }).tap();
+    return [agent(page).getByRole('textbox'), agent(page).getByRole('button', { name: 'Envoyer' })];
   },
   async 'a free answer'(page, _, adjust) {
     await open(page, adjust, true, true);

@@ -1,0 +1,484 @@
+import { ChevronLeft, Ellipsis } from 'lucide-react';
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
+import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
+import { Button } from '#components/ui/button';
+import { Dialog } from '#components/ui/dialog';
+import { useBack } from './back';
+import { dated } from './board';
+import type { DiscussionAction } from './Conversation';
+import type { Member, Scope } from './desktop';
+import { composing } from './dialogue';
+import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
+import { useActs } from './FactoryLine';
+import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
+import { Act, actOf, adrift, Margin } from './Margin';
+import { beside, folded, useMedia } from './media';
+import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
+import { rise } from './motion';
+import { onToField } from './phone';
+import { figure } from './pull';
+import { PullSection, seenPull } from './PullSection';
+import { useStill } from './still';
+import { useWebLink } from './WebLink';
+import type { ChatReference } from './writing';
+
+/** What Fleet reads once more is no longer sure. */
+const again = { look: 'muted', says: 'à relire par Fleet' } as const;
+const looks: Record<Mark, Look> = { done: 'success', now: 'running', mine: 'attention', bad: 'destructive', again: 'muted', next: 'next', stopped: 'resting' };
+/** A step as it shows and as it is said. */
+const stateIn = (step: Step): { look: Look; says: string } => (rereads(step) ? again : { look: looks[step.mark], says: markSays[step.mark] });
+
+/** What the row of the steps has past its right edge fades there. */
+const fade = (row: HTMLElement) => row.toggleAttribute('data-more', row.scrollWidth - row.scrollLeft - row.clientWidth > 1);
+
+/** Writes the height of what stays in place over the page where its styles read it: what `Tab` reaches always shows whole. */
+function usePinned(box: RefObject<HTMLElement | null>, name: string) {
+  const [measured] = useState(() => (part: HTMLElement | null) => {
+    if (!part) return;
+    const measure = () => {
+      box.current?.style.setProperty(name, `${part.offsetHeight}px`);
+      if (part.matches('.order-steps')) fade(part);
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(part);
+    return () => sizes.disconnect();
+  });
+  return measured;
+}
+
+function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) {
+  const { activate, failure } = useWebLink(url);
+  return (
+    <>
+      <Button variant="ghost" role="link" className="px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={activate}>
+        PR #{number}
+        <span className="sr-only"> sur GitHub</span>
+      </Button>
+      {failure}
+    </>
+  );
+}
+
+interface Entry {
+  id: Place;
+  name: string;
+  count?: string;
+  look: Look;
+  says: string;
+}
+interface Contents {
+  /** The part that is read. At its top, the whole page is. */
+  readonly at?: Place;
+  /** The one that the owner asked for, until they go elsewhere on the page. */
+  readonly asked?: Place;
+  ask: (step: Place) => void;
+  /** After a scroll, or once the page was `drawn` again. */
+  track: (drawn?: boolean) => void;
+}
+
+/** The steps of an order: its state, and the contents of its page. A scroll draws nothing else again. */
+function Steps({ ref, row, box, all, go }: { ref: Ref<Contents>; row: Ref<HTMLElement>; box: RefObject<HTMLElement | null>; all: Entry[]; go: (step: Place) => void }) {
+  const [at, read] = useState<Place>(all[0].id);
+  const asked = useRef<{ step: Place; top: number; end: number }>(undefined);
+  /** Where a step leads, on screen, and how far the page goes. The act stays there: the page moves under it. */
+  const placeOf = (step: Place) => {
+    const el = box.current!;
+    const part = el.querySelector(`[data-part=order-part][data-step=${step}]`);
+    return { step, top: part ? part.getBoundingClientRect().top - el.getBoundingClientRect().top : -el.scrollTop, end: el.scrollHeight - el.clientHeight };
+  };
+  const track = (drawn = false) => {
+    const el = box.current;
+    if (!el?.getClientRects().length) return;
+    if (asked.current) {
+      const { step, top, end } = asked.current;
+      const now = placeOf(step);
+      /** What comes or leaves on a page moves it too. */
+      if (drawn || now.end !== end) asked.current = now;
+      else if (Math.abs(now.top - top) > 1) asked.current = undefined;
+    }
+    const edge = el.getBoundingClientRect().top + 130;
+    const parts = [...el.querySelectorAll<HTMLElement>('[data-part=order-part][data-step]')].map((part) => ({ step: part.dataset.step, place: part.getBoundingClientRect() }));
+    /** What stands beside the first ones is not under them. */
+    const passed = parts.filter(({ place }) => place.top < edge && place.left < parts[0].place.left + 8);
+    const step = asked.current?.step ?? passed.at(-1)?.step ?? parts[0]?.step;
+    if (all.some(({ id }) => id === step)) read(step as Place);
+  };
+  useImperativeHandle(ref, () => ({
+    get at() {
+      return asked.current || box.current!.scrollTop > 0 ? at : undefined;
+    },
+    get asked() {
+      return asked.current?.step;
+    },
+    track,
+    ask(step) {
+      asked.current = placeOf(step);
+      read(step);
+    },
+  }));
+  const line = () => box.current?.querySelector<HTMLElement>('.order-steps');
+  useLayoutEffect(() => {
+    const own = line();
+    if (own) fade(own);
+  });
+  /** The one that is read stays in sight in its row, which goes on past its edge on a phone. */
+  useLayoutEffect(() => {
+    const own = line();
+    const one = own?.querySelector<HTMLElement>('[aria-current]');
+    if (!own || !one) return;
+    const room = 64;
+    const last = one.offsetLeft + one.offsetWidth + room - own.clientWidth;
+    own.scrollLeft = Math.max(0, last, Math.min(own.scrollLeft, one.offsetLeft - room));
+  }, [at]);
+  return (
+    <nav ref={row} aria-label="Dans ce travail" className="order-steps" onScroll={(e) => fade(e.currentTarget)}>
+      {all.map(({ id, name, count, look, says }) => (
+        <button
+          key={id}
+          type="button"
+          data-to={id}
+          aria-current={id === at || undefined}
+          aria-label={[name, count, says].filter(Boolean).join(', ')}
+          onClick={() => go(id)}
+        >
+          <Sigil tone={look} />
+          <span>
+            {name}
+            {count && `, ${count}`}
+          </span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** What each step took, and what all of them did. */
+function Spent({ order, title, close }: { order: OrderRow; title: string; close: () => void }) {
+  const { tally, cost } = order;
+  const rows = line.filter(({ phase }) => tally.ms[phase] !== undefined || cost?.steps[phase] !== undefined);
+  return (
+    <Dialog
+      label="Temps et jetons"
+      header={
+        <>
+          <h1 className="m-0 text-base font-semibold">Temps et jetons</h1>
+          <p className="m-0">{title}</p>
+        </>
+      }
+      close={close}
+      dismissible
+    >
+      <table className="order-spent">
+        <thead>
+          <tr>
+            <th scope="col">Étape</th>
+            <th scope="col">Temps</th>
+            <th scope="col">Jetons</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ phase, name }) => (
+            <tr key={name}>
+              <th scope="row">{name}</th>
+              <td>{tally.ms[phase] !== undefined && span(tally.ms[phase])}</td>
+              <td>{costIn(order, phase)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">En tout</th>
+            <td>{span(rows.reduce((sum, { phase }) => sum + (tally.ms[phase] ?? 0), 0))}</td>
+            <td>{costOf(order)}</td>
+          </tr>
+        </tfoot>
+      </table>
+      {!!cost?.total && (
+        <p className="mb-0 mt-3">
+          {!cost.whole && '« Au moins » : une partie n’a pas pu être comptée. '}Ce sont des jetons, pas un prix.
+        </p>
+      )}
+    </Dialog>
+  );
+}
+
+interface Props {
+  scope: Scope;
+  order: OrderRow;
+  /** What only its own reading has. */
+  full?: FullOrder;
+  /** Its line in the list, another object at each reading. */
+  listing: OrderRow;
+  /** The same as on its line. */
+  state: State;
+  /** Its agent, when Fleet sees it. */
+  member?: Member;
+  by: string;
+  now: string;
+  skew: number;
+  /** While nothing is read, nothing is told as going on. */
+  offline: boolean;
+  /** The space is on screen. */
+  shown: boolean;
+  /** Nothing gives it any more: it stays as it was read, and nothing can be done of it. */
+  lost: boolean;
+  /** Leads to the question that its agent asks. */
+  answer?: () => void;
+  /** Leads to what holds every order. */
+  blocked?: () => void;
+  /** Opens the page of its agent. */
+  work?: () => void;
+  /** Back to the page of its space that led to it, when one did. */
+  up?: () => void;
+  /** The link that led to it, to one of its steps when it names one. */
+  aim?: { step?: StepPhase; starts?: boolean };
+  /** It shows, and takes the focus of what led to it. */
+  arrived: (page: HTMLElement) => void;
+  talk?: DiscussionAction;
+  acted: () => void;
+  onSent: () => void;
+  /** What could not be read of it. */
+  children?: ReactNode;
+}
+
+/** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, lost, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
+  const box = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const contents = useRef<Contents>(null);
+  const still = useStill(box, false, () => contents.current?.asked);
+  useLayoutEffect(() => contents.current!.track(true));
+  const steps = usePinned(box, '--steps');
+  const who = usePinned(box, '--who');
+  const foot = usePinned(box, '--foot');
+  const sided = useMedia(beside);
+  const folds = useMedia(folded);
+  const [whole, open] = useState(false);
+  const [told, tell] = useState(false);
+  const [spent, show] = useState(false);
+  const [slot, hold] = useState<HTMLElement | null>(null);
+  /** How many files of the change its owner has not read, once some are there. */
+  const [unread, count] = useState<number>();
+  const acts = useActs({ scope, order, listed: listing, offline, lost, acted });
+
+  const flow = flowOf(order);
+  const [plan, code, checks, review, merge] = flow.steps;
+  const { pr, tally, expectations: expected } = order;
+  const closed = order.closedAt !== null;
+  const started = !!pr || tally.versions > 0;
+  const objected = objections(order);
+  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
+  /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
+  const wide = started && (order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
+  const seen = member && seenPull(member, scope.board);
+  /** Its agent can have the PR of another work. */
+  const pull = seen?.url.toLowerCase() === pr?.url.toLowerCase() ? seen : undefined;
+  const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
+  const title = order.title || order.slug;
+  const heard = heardOf(order);
+  const stand = expected && standOf(expected, heard);
+  const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : order.remarks ? remarksOf(order.remarks) : undefined;
+  const parts: Entry[] = [
+    ...(!started ? [{ id: plan.phase, name: plan.name, ...stateIn(plan) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
+    {
+      ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code) },
+      ...(unread !== undefined && { count: unread ? `${figure(unread)} à lire` : 'tout lu' }),
+      ...(unread && code.mark === 'done' && !rereads(code) && { look: 'read' }),
+    },
+    { id: checks.phase, name: checks.name, ...stateIn(checks) },
+    { id: review.phase, name: review.name, count: counted, ...stateIn(review), ...(review.mark === 'mine' && objected > 0 && { look: 'warning' }) },
+    { id: merge.phase, name: merge.name, ...stateIn(merge) },
+  ];
+
+  function go(step: Place) {
+    /** The talk covers the page in one column, and the act wherever the foot has one line. */
+    if (whole && (step === 'ready' ? folds : !sided)) flushSync(() => open(false));
+    if (step === 'ready') {
+      flushSync(() => tell(true));
+      contents.current!.ask(step);
+      const act = box.current!.querySelector<HTMLElement>('[data-part=act]');
+      /** Without a connection nobody knows what is left: the last words of its agent say of when they are. */
+      (act ?? box.current!.querySelector<HTMLElement>('.order-notes')!).focus({ preventScroll: !!act });
+      return;
+    }
+    const part = box.current!.querySelector<HTMLElement>(`[data-part=order-part][data-step=${step}]`);
+    if (!part) return;
+    part.scrollIntoView({ block: 'start' });
+    contents.current!.ask(step);
+    still.hold();
+    part.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true });
+  }
+  const page = useRef<HTMLElement>(null);
+  const arrive = useEffectEvent(() => {
+    if (!aim) return;
+    if (aim.starts) rise(box.current!);
+    arrived(page.current!);
+    /** Its page has its place by then, and the talk that covers a step can leave: both wait for the end of this drawing. */
+    if (aim.step) queueMicrotask(() => go(aim.step!));
+  });
+  useLayoutEffect(() => arrive(), [aim]);
+
+  /** Where the page was read when its talk took its place. */
+  const left = useRef(0);
+  const talking = (to: boolean) => {
+    if (to && !whole) left.current = box.current!.scrollTop;
+    open(to);
+    tell(false);
+  };
+  const covered = useRef(whole);
+  useLayoutEffect(() => {
+    if (covered.current === whole) return;
+    covered.current = whole;
+    if (!whole) still.toTop(sided ? box.current!.scrollTop : left.current);
+  }, [whole]);
+  /** The field can leave with the talk: who wrote in it goes on from the title. */
+  const close = () => {
+    flushSync(() => talking(false));
+    if (adrift()) heading.current!.focus({ preventScroll: true });
+  };
+  useBack(shown && whole, close);
+  const chief = talk && ((words?: Partial<ChatReference>) => {
+    const one = parts.find(({ id }) => id === contents.current!.at);
+    const step = one ? `, ${one.name}` : '';
+    talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
+  });
+  const button = actOf({ order, state, acts, answer, blocked });
+
+  function key(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
+    const writes = e.target instanceof HTMLTextAreaElement;
+    /** In one column the title is under the talk. */
+    if (whole && !(writes && sided)) close();
+    else if (!writes && !up) return;
+    else if (!writes) up!();
+    if (writes) heading.current!.focus({ preventScroll: true });
+    e.preventDefault();
+  }
+
+  const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
+  return (
+    <section
+      ref={box}
+      aria-label="Ordre"
+      data-part="sheet"
+      data-talk={whole || undefined}
+      data-offline={offline || undefined}
+      className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
+      onScroll={() => contents.current!.track()}
+      onKeyDown={key}
+    >
+      <article ref={page} aria-label={title} className="order-one">
+        <div className="order-sheet">
+          <header className="order-head">
+            <div data-part="meta">
+              {up && (
+                <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
+                  <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
+                  Usine
+                </Button>
+              )}
+              <span>{order.project}</span>
+              {pr && <PullLink pr={pr} />}
+              <span className={closed ? undefined : 'under:hidden'}>
+                {closed ? `${order.phase === 'delivered' ? 'fusionné' : 'abandonné'} ${dated('à', order.closedAt!, now)}` : `demandé ${dated('à', order.createdAt, now)}`}
+              </span>
+              <ToolMenu
+                side="bottom"
+                align="end"
+                trigger={
+                  <Button variant="ghost" size="icon" className="ml-auto" aria-label="Autres actions">
+                    <Ellipsis aria-hidden className="size-4" />
+                  </Button>
+                }
+              >
+                <ToolLine tool={{ label: 'Temps et jetons', open: () => show(true) }} />
+                {work && <ToolLine tool={{ label: 'Voir son travail', open: work }} />}
+                {chief && <ToolLine tool={{ label: talk!.label, open: chief }} />}
+                {acts.tools.length > 0 && <MenuRule />}
+                {acts.tools.map((tool) => <ToolLine key={tool.label} tool={tool} />)}
+              </ToolMenu>
+            </div>
+            <div data-part="name">
+              <h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1>
+              <p>
+                {tally.versions > 0 && <b>Version {tally.versions}</b>}
+                {tally.versions > 0 ? arrivedAt && <span>arrivée {dated('à', arrivedAt, now)}</span> : !pr && !closed && <span>pas encore de version</span>}
+              </p>
+            </div>
+            {children}
+          </header>
+          <Steps ref={contents} row={steps} box={box} all={parts} go={go} />
+          <div className="order-body" data-wide={wide || undefined}>
+            <div>
+              {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
+              <Change step={code} order={order} head={known?.head} slot={hold}>
+                {known && (
+                  <PullSection
+                    scope={scope}
+                    pull={pull!}
+                    opens={sided ? Infinity : 0}
+                    active={shown && (sided || !whole)}
+                    title={heading}
+                    holder={{ said: slot, left: count }}
+                  />
+                )}
+              </Change>
+            </div>
+            <div>
+              <Checks step={checks} order={order} caution={decides ? undefined : cautionOf(order)} />
+              <Reviews step={review} order={order} full={full} />
+            </div>
+            <Course flow={flow} order={order} full={full} now={now} started={started} />
+          </div>
+        </div>
+        <Margin
+          scope={scope}
+          title={title}
+          order={order}
+          state={state}
+          member={member}
+          by={by}
+          skew={skew}
+          offline={offline}
+          shown={shown}
+          whole={whole}
+          talk={talking}
+          chief={chief}
+          onSent={onSent}
+          folds={folds}
+          acts={!!button}
+          told={acts.waits || !!acts.problem}
+          field={field}
+          head={who}
+          foot={foot}
+          toEnd={() => !sided && still.toEnd()}
+        >
+          <Act
+            order={order}
+            state={state}
+            acts={acts}
+            missing={order.phase === 'delivered' ? full?.missingAtMerge : undefined}
+            button={button}
+            offline={offline}
+            folds={folds}
+            open={told}
+            unfold={tell}
+            read={() => go('reviewing')}
+            write={member && (() => {
+              flushSync(() => talking(true));
+              onToField(field.current);
+            })}
+          />
+        </Margin>
+      </article>
+      <p role="status" className="sr-only">
+        {title} : {state.now}
+      </p>
+      {acts.asks}
+      {spent && <Spent order={order} title={title} close={() => show(false)} />}
+    </section>
+  );
+}

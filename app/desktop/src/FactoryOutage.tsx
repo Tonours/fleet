@@ -15,10 +15,10 @@ const ways = [
 ] as const;
 
 /** Fleet's own command does not run: one line for all the orders that wait for it. */
-export function OutageRow({ ref, outage: { held, since }, on, choose, skew, offline }: { ref: Ref<HTMLLIElement>; outage: Outage; on: boolean; choose: () => void; skew: number; offline: boolean }) {
+export function OutageRow({ ref, outage: { held, since }, open, skew, offline }: { ref: Ref<HTMLLIElement>; outage: Outage; open: () => void; skew: number; offline: boolean }) {
   return (
-    <li ref={ref} data-outage data-chosen={on || undefined} className="order-row">
-      <button type="button" data-item aria-current={on || undefined} className="order-pick" onFocus={choose} onClick={choose}>
+    <li ref={ref} data-outage className="order-row">
+      <button type="button" data-item className="order-pick" onClick={open}>
         <span className="text-base">La commande de Fleet</span>
         <span className="sr-only">, en panne</span>
       </button>
@@ -40,7 +40,7 @@ export function OutageRow({ ref, outage: { held, since }, on, choose, skew, offl
   );
 }
 
-/** What is missing, then what puts it back. The orders that wait for it are in the list, where `up` leads. */
+/** What is missing, then what puts it back. The orders that wait for it are over it, where `up` leads. */
 export function OutagePage({ ref, outage: { file, failure, since }, target, now, up }: { ref: Ref<HTMLElement>; outage: Outage; target: Scope['target']; now: string; up: () => void }) {
   /** The computer runs the command: a phone only shows it. */
   const copies = !host;
@@ -49,7 +49,7 @@ export function OutagePage({ ref, outage: { file, failure, since }, target, now,
       ref={ref}
       data-part="outage"
       aria-label="La commande de Fleet"
-      className="order-one grid gap-6 *:max-w-[44rem]"
+      className="mt-4 grid gap-6 border-t pt-6 *:max-w-[44rem]"
       onKeyDown={(e) => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !['ArrowLeft', 'Escape'].includes(e.key)) return;
         e.preventDefault();

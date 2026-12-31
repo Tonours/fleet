@@ -7,7 +7,7 @@ use super::socket::{CallError, CallResult};
 use super::threads::{Threads, github_origin};
 use crate::config::schema::ProjectCatalog;
 use crate::host::load::{self, Load};
-use crate::storage::db::{Receipt, Storage};
+use crate::storage::db::{QuestionFrom, Receipt, Storage};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,18 @@ use std::rc::Rc;
 pub const READ: &str = "machine-read";
 pub const START: &str = "machine-start";
 pub const SETTLE: &str = "machine-settle";
+pub const CALL: &str = "machine-call";
+/// The methods of the owner that `machine-call` runs on a thread placed here,
+/// or on a question it asked the owner.
+pub const RELAYED: [&str; 7] = [
+    "thread-steer",
+    "thread-resolve",
+    "thread-sleep",
+    "thread-cost",
+    "context",
+    "item",
+    "answer-question",
+];
 /// Dispatches one `machine-settle` may ask about.
 pub const SETTLE_MAX: usize = 64;
 /// The fields of a thread start that another machine may run.
@@ -142,6 +154,50 @@ impl Machine {
             .map(|id| (id, settled.get(id).map_or(Value::Null, receipt_view)))
             .collect();
         Ok(json!({ "threads": threads }))
+    }
+
+    /// `machine-call`: the method to run and its parameters, once they are known
+    /// to be about the thread of `dispatch` and nothing else.
+    pub fn relayed(&self, params: Option<&Value>) -> CallResult<(String, Value)> {
+        let mut fields = record(params)?;
+        only(&fields, &["fleet", "dispatch", "method", "params"], CALL)?;
+        self.same_fleet(&fields)?;
+        let method = text(&fields, "method")?;
+        let asked = record(fields.get("params"))?;
+        let (question, id) = match method.as_str() {
+            "context" if asked.len() == 1 && asked.contains_key("thread") => {
+                (false, text(&asked, "thread")?)
+            }
+            "context" if asked.len() == 1 && asked.contains_key("question") => {
+                (true, text(&asked, "question")?)
+            }
+            "context" => {
+                return Err(CallError::other(format!(
+                    "{CALL} reads the context of one thread or one question"
+                )));
+            }
+            "item" | "answer-question" => (true, text(&asked, "id")?),
+            other if RELAYED.contains(&other) => (false, text(&asked, "id")?),
+            other => return Err(CallError::other(format!("{CALL} does not run {other}"))),
+        };
+        let receipt = self.storage.dispatch_receipt(&text(&fields, "dispatch")?)?;
+        let Some(thread) = receipt.and_then(|receipt| receipt.record) else {
+            return Err(CallError::refused("this start has no thread here"));
+        };
+        let meant = if question {
+            self.storage.question(&id)?.is_some_and(|question| {
+                question.from == QuestionFrom::Thread(thread.id) && question.escalated_at.is_some()
+            })
+        } else {
+            thread.id == id
+        };
+        if !meant {
+            return Err(CallError::refused(format!(
+                "{id} is not of the thread of this start"
+            )));
+        }
+        let asked = fields.remove("params").unwrap_or_default();
+        Ok((method, asked))
     }
 
     /// Refuses a call meant for another database: this one cannot say what

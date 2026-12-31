@@ -4,6 +4,8 @@
 use crate::control::run::on_local_runtime;
 use crate::exec::spawn;
 use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
+use std::fmt;
 use std::io;
 use std::path::Path;
 use std::process::Stdio;
@@ -27,31 +29,79 @@ pub const SSH_OPTIONS: [&str; 7] = [
 /// The daemon writes `fleet` in its data folder, which is seldom on the `PATH`
 /// of a session without a terminal, and comes before an older one that is.
 pub const REMOTE: &str = r#"exec /bin/sh -c 'export PATH="$HOME/.local/share/fleet/bin:$HOME/Library/Application Support/fleet/bin:$PATH" && exec fleet machine serve'"#;
-const MAX_REPLY: u64 = 4 * 1024 * 1024;
-const MAX_REASON: u64 = 2048;
+pub const MAX_REPLY: u64 = 4 * 1024 * 1024;
+const MAX_REASON: usize = 2048;
 
-/// Sends one request to the Fleet of `host`, once. An error never proves that
-/// the request did not run there.
+/// What `fleet machine serve` says once it has reached its daemon. The request
+/// leaves only after it, so a machine that is off is known to have run nothing.
+const READY: &str = "ready\n";
+
+/// Why a request has no result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    /// The request never left: it did not run there.
+    NotSent(String),
+    /// The Fleet there answered with this error.
+    Answered { code: String, message: String },
+    /// The request left, and nothing says what became of it.
+    Unknown(String),
+}
+
+impl fmt::Display for LinkError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::NotSent(why) | Self::Answered { message: why, .. } | Self::Unknown(why)) = self;
+        f.write_str(why)
+    }
+}
+
+/// Sends one request to the Fleet of `host`, once.
 pub async fn call(
     ssh: &Path,
     host: &str,
     method: &str,
     params: Value,
     limit: Duration,
-) -> Result<Value, String> {
+) -> Result<Value, LinkError> {
     let request = format!("{}\n", json!({ "method": method, "params": params }));
-    let reply = timeout(limit, ask(ssh, host, &request))
+    let sent = Cell::new(false);
+    let said = RefCell::default();
+    let reply = timeout(limit, ask(ssh, host, &request, &sent, &said))
         .await
-        .map_err(|_| format!("{host}: no reply to {method} in {} s", limit.as_secs()))?
-        .map_err(|why| format!("{host}: {why}"))?;
-    match (reply["ok"].as_bool(), reply["error"].as_str()) {
-        (Some(true), _) => Ok(reply["result"].clone()),
-        (Some(false), Some(error)) => Err(format!("{host}: {error}")),
-        _ => Err(format!("{host}: unexpected reply")),
+        .unwrap_or_else(|_| {
+            let late = format!("no reply to {method} in {} s", limit.as_secs());
+            Err(match reason(&said) {
+                Some(reason) => format!("{late}: {reason}"),
+                None => late,
+            })
+        })
+        .and_then(|line| serde_json::from_slice(&line).map_err(|error| error.to_string()));
+    let reply: Value = reply.map_err(|why| {
+        if sent.get() {
+            LinkError::Unknown(why)
+        } else {
+            LinkError::NotSent(why)
+        }
+    })?;
+    let error = reply["error"].as_str();
+    match (reply["ok"].as_bool(), reply.get("result"), error) {
+        (Some(true), Some(result), _) => Ok(result.clone()),
+        (Some(false), _, Some(error)) => Err(LinkError::Answered {
+            code: reply["code"].as_str().unwrap_or("error").to_string(),
+            message: error.to_string(),
+        }),
+        _ => Err(LinkError::Unknown("unexpected reply".to_string())),
     }
 }
 
-async fn ask(ssh: &Path, host: &str, request: &str) -> Result<Value, String> {
+/// The reply line. `sent` turns true before the first byte of the request, and
+/// `said` takes what ssh says of a failure.
+async fn ask(
+    ssh: &Path,
+    host: &str,
+    request: &str,
+    sent: &Cell<bool>,
+    said: &RefCell<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
     let mut command = Command::new(ssh);
     command
         .args(SSH_OPTIONS)
@@ -63,33 +113,52 @@ async fn ask(ssh: &Path, host: &str, request: &str) -> Result<Value, String> {
     let mut child = spawn(&mut command)
         .await
         .map_err(|error| error.to_string())?;
-    let (Some(mut requests), Some(replies), Some(reasons)) =
+    let (Some(mut requests), Some(replies), Some(mut reasons)) =
         (child.stdin.take(), child.stdout.take(), child.stderr.take())
     else {
         return Err("ssh has no pipes".to_string());
     };
-    let mut reply = Vec::new();
-    let sent = async {
-        requests.write_all(request.as_bytes()).await?;
-        requests.flush().await?;
-        BufReader::new(replies.take(MAX_REPLY))
-            .read_until(b'\n', &mut reply)
-            .await
-    }
-    .await;
-    if sent.is_ok() && reply.ends_with(b"\n") {
-        return serde_json::from_slice(&reply).map_err(|error| error.to_string());
-    }
-    drop(requests);
-    let mut reason = String::new();
-    let _ = reasons.take(MAX_REASON).read_to_string(&mut reason).await;
-    match reason.trim() {
-        "" => Err("the link closed before the reply".to_string()),
-        reason => Err(reason.to_string()),
+    let mut replies = BufReader::new(replies.take(READY.len() as u64 + MAX_REPLY));
+    let talk = async move {
+        let mut line = Vec::new();
+        replies.read_until(b'\n', &mut line).await?;
+        if line == READY.as_bytes() {
+            line.clear();
+            sent.set(true);
+            requests.write_all(request.as_bytes()).await?;
+            requests.flush().await?;
+            replies.read_until(b'\n', &mut line).await?;
+            if line.ends_with(b"\n") {
+                return Ok(Some(line));
+            }
+        }
+        io::Result::Ok(None)
+    };
+    // A reply ends both at once; without one, ssh says why until it leaves.
+    let answered = async { talk.await.ok().flatten().map_or(Ok(()), Err) };
+    let listened = async {
+        let mut chunk = [0; 1024];
+        while let Ok(read @ 1..) = reasons.read(&mut chunk).await {
+            let mut said = said.borrow_mut();
+            let room = MAX_REASON.saturating_sub(said.len());
+            said.extend(&chunk[..read.min(room)]);
+        }
+        Ok(())
+    };
+    match tokio::try_join!(answered, listened) {
+        Err(line) => Ok(line),
+        Ok(_) => Err(reason(said).unwrap_or("the link closed before the reply".to_string())),
     }
 }
 
-/// `fleet machine serve`: relays its input to the daemon and the replies back.
+fn reason(said: &RefCell<Vec<u8>>) -> Option<String> {
+    let said = said.borrow();
+    let said = String::from_utf8_lossy(&said);
+    Some(said.trim().to_string()).filter(|said| !said.is_empty())
+}
+
+/// `fleet machine serve`: says that it is ready, then relays its input to the
+/// daemon and the replies back.
 pub fn serve(socket: &Path) -> Result<(), String> {
     on_local_runtime(relay(socket, tokio::io::stdin(), tokio::io::stdout()))
         .and_then(|ended| ended)
@@ -102,6 +171,8 @@ async fn relay(
     mut output: impl AsyncWrite + Unpin,
 ) -> io::Result<()> {
     let (mut replies, mut requests) = UnixStream::connect(socket).await?.into_split();
+    output.write_all(READY.as_bytes()).await?;
+    output.flush().await?;
     let there = async {
         tokio::io::copy(&mut input, &mut requests).await?;
         requests.shutdown().await

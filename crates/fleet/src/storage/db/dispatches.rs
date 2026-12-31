@@ -279,20 +279,29 @@ impl Storage {
         })
     }
 
-    /// The open dispatch that `reference` names: a thread id, a slug or
-    /// `project/slug`, as for a thread of this machine.
-    pub fn dispatch_by_ref(&self, reference: &str) -> Result<Option<DispatchRecord>, StorageError> {
+    /// The dispatches that `reference` names, as `thread_by_ref` does for the
+    /// threads of this machine: by the id of a thread that ran elsewhere, over
+    /// or not, else by the slug of an open one.
+    pub fn dispatches_by_ref(&self, reference: &str) -> Result<Vec<DispatchRecord>, StorageError> {
         let (project, slug) = match reference.split_once('/') {
             Some((project, slug)) => (Some(project), slug),
             None => (None, reference),
         };
-        self.with("read dispatch by reference", |conn| {
-            query_one(
+        self.with("read dispatches by reference", |conn| {
+            let exact = query_all(
                 conn,
-                "SELECT * FROM dispatches WHERE state IN ('sent','started')
-                 AND (thread = ?1 OR (slug = ?2 AND (?3 IS NULL OR project = ?3)))
-                 ORDER BY created_at, rowid LIMIT 1",
-                params![reference, slug, project],
+                "SELECT * FROM dispatches WHERE thread = ? AND read_at IS NOT NULL ORDER BY created_at, rowid",
+                params![reference],
+                dispatch_row,
+            )?;
+            if !exact.is_empty() {
+                return Ok(exact);
+            }
+            query_all(
+                conn,
+                "SELECT * FROM dispatches WHERE state IN ('sent','started') AND slug = ?1 AND (?2 IS NULL OR project = ?2)
+                 ORDER BY created_at, rowid",
+                params![slug, project],
                 dispatch_row,
             )
         })

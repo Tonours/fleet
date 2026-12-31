@@ -1,13 +1,21 @@
-//! What another Fleet asks of this one: `machine-read`, `machine-start` and
-//! `machine-settle`.
+//! What another Fleet asks of this one: `machine-read`, `machine-start`,
+//! `machine-settle` and `machine-call`.
 
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "common/fixtures.rs"]
+mod fixtures;
 #[path = "common/machines.rs"]
 mod machines;
+#[cfg(target_os = "linux")]
+#[path = "common/platform.rs"]
+mod platform;
 #[path = "common/threads.rs"]
 mod support;
 
 use common::support::run;
+#[cfg(target_os = "linux")]
+use common::temp_dir;
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
 use fleet::daemon::socket::CallError;
@@ -260,5 +268,158 @@ fn lets_a_thread_placed_here_start_no_other_one_now_or_in_a_queue() {
         env.threads.start(&pane, Some(&child("b"))).await.unwrap();
         assert_eq!(threads(&env), 3);
         env.threads.enqueue(&pane, Some(&queued)).await.unwrap();
+    });
+}
+
+// it: runs the owner's commands on the thread placed here and on its questions, and on nothing else
+#[cfg(target_os = "linux")]
+#[test]
+fn runs_the_owners_commands_on_the_thread_placed_here_and_on_its_questions_and_on_nothing_else() {
+    use fleet::daemon::daemon::start_daemon;
+    use fleet::storage::db::{NewQuestion, QuestionFrom};
+    use machines::{installed, request};
+    run(async {
+        let (root, herdr) = (temp_dir(), platform::fake_herdr());
+        let setup = installed(root.path(), &herdr, "", &web().0.repos[0]);
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = setup.data_dir().join("fleet.sqlite");
+        let db = common::database::open_storage(db).unwrap();
+        let fleet = db.journal_epoch().unwrap();
+        let start = async |dispatch: &str, slug: &str| {
+            let asked = params(&[
+                ("fleet", json!(fleet)),
+                ("dispatch", json!(dispatch)),
+                ("repo", json!("acme/web")),
+                ("slug", json!(slug)),
+            ]);
+            let started = request(&socket, "machine-start", asked).await;
+            let thread = started["result"]["started"]["thread"].as_str();
+            thread.unwrap_or_else(|| panic!("{started}")).to_string()
+        };
+        let (mine, other) = (start("d1", "mine").await, start("d2", "other").await);
+        for (id, from, escalated) in [
+            ("q-mine", &mine, true),
+            ("q-early", &mine, false),
+            ("q-other", &other, true),
+        ] {
+            let at = "2026-12-31T00:00:00.000Z";
+            db.record_question(&NewQuestion {
+                id: id.into(),
+                from: QuestionFrom::Thread(from.clone()),
+                project: Some("p1".into()),
+                chain: from.clone(),
+                digest: id.into(),
+                session_id: None,
+                text: "Which one?".into(),
+                options: Vec::new(),
+                created_at: at.into(),
+            })
+            .unwrap();
+            if escalated {
+                assert!(db.escalate_question(id, "Which one?", None, at).unwrap());
+            }
+        }
+        let whole = |method: &str, asked: Value| json!({ "fleet": fleet, "dispatch": "d1", "method": method, "params": asked });
+        let call = async |asked: Value| request(&socket, "machine-call", asked).await;
+        let steers = || db.recent_source_events(20).unwrap().len();
+
+        let steer = |id: &str| json!({ "id": id, "request": "Go on." });
+        let mut stranger = whole("thread-steer", steer(&mine));
+        stranger["fleet"] = json!("another");
+        let mut unknown = whole("thread-steer", steer(&mine));
+        unknown["dispatch"] = json!("d9");
+        let mut more = whole("thread-steer", steer(&mine));
+        more["machine"] = json!("mini");
+        let mut reused = whole("thread-steer", steer("other"));
+        reused["dispatch"] = json!("d3");
+        rusqlite::Connection::open(setup.data_dir().join("fleet.sqlite"))
+            .unwrap()
+            .execute(
+                "INSERT INTO dispatch_receipts VALUES ('d3', 'other', '2026-12-31')",
+                [],
+            )
+            .unwrap();
+        let context = |asked: Value| whole("context", asked);
+        let (elsewhere, shape) = (
+            "is not of the thread of this start",
+            "machine-call reads the context of one thread or one question",
+        );
+        let refused = [
+            (stranger, "this is not the Fleet that was read"),
+            (unknown, "this start has no thread here"),
+            (reused, "this start has no thread here"),
+            (more, "machine-call does not take machine"),
+            (whole("thread-steer", steer(&other)), elsewhere),
+            (whole("thread-steer", steer("mine")), elsewhere),
+            (whole("thread-steer", steer("p1/mine")), elsewhere),
+            (whole("thread-start", json!({ "id": mine })), "does not run"),
+            (whole("machine-call", json!({ "id": mine })), "does not run"),
+            (whole("thread-resolve", json!({ "id": other })), elsewhere),
+            (whole("thread-cost", json!({})), "id must be a string"),
+            (context(json!({})), shape),
+            (context(json!({ "project": "p1" })), shape),
+            (context(json!({ "thread": mine, "memory": true })), shape),
+            (
+                context(json!({ "thread": null })),
+                "thread must be a string",
+            ),
+            (
+                context(json!({ "thread": [mine] })),
+                "thread must be a string",
+            ),
+            (context(json!({ "thread": other })), elsewhere),
+            (context(json!({ "question": "q-other" })), elsewhere),
+            (whole("item", json!({ "id": "q-other" })), elsewhere),
+            (
+                whole("answer-question", json!({ "id": "q-other", "text": "b" })),
+                elsewhere,
+            ),
+            (
+                whole("answer-question", json!({ "id": "q-early", "text": "b" })),
+                elsewhere,
+            ),
+        ];
+        for (asked, why) in refused {
+            let reply = call(asked.clone()).await;
+            let said = reply["error"].as_str().unwrap_or_default();
+            assert!(
+                reply["ok"] == false && said.contains(why),
+                "{asked} {reply}"
+            );
+        }
+        assert_eq!(steers(), 0);
+        assert_eq!(db.live_threads(None, 9).unwrap().total, 2);
+        assert_eq!(db.question("q-other").unwrap().unwrap().answer, None);
+
+        let done = async |method: &str, asked: Value| {
+            let reply = call(whole(method, asked)).await;
+            assert_eq!(reply["ok"], true, "{method} {reply}");
+            reply["result"].clone()
+        };
+        assert_eq!(done("thread-steer", steer(&mine)).await["queued"], true);
+        assert_eq!(steers(), 1);
+        done("thread-cost", json!({ "id": mine })).await;
+        let seen = done("context", json!({ "thread": mine })).await.to_string();
+        assert!(seen.contains(&mine) && !seen.contains(&other), "{seen}");
+        done("context", json!({ "question": "q-mine" })).await;
+        let item = done("item", json!({ "id": "q-mine" })).await;
+        assert_eq!(item["question"]["id"], "q-mine");
+        let answer = json!({ "id": "q-mine", "text": "the first" });
+        done("answer-question", answer).await;
+        let answered = db.question("q-mine").unwrap().unwrap();
+        assert_eq!(answered.answer.unwrap().text.as_deref(), Some("the first"));
+        done("thread-resolve", json!({ "id": mine, "noReport": true })).await;
+        let state = |id: &str| db.thread(id).unwrap().unwrap().state;
+        assert_eq!(state(&mine), ThreadState::Resolved);
+        assert_eq!(state(&other), ThreadState::Working);
+        let gone = call(whole("thread-sleep", json!({ "id": mine }))).await;
+        assert!(
+            gone["error"]
+                .as_str()
+                .unwrap()
+                .contains("only a working thread sleeps")
+        );
+        daemon.stop().await.unwrap();
     });
 }

@@ -79,7 +79,7 @@ Sessions run one plain `fleet` command per shell call, never chained, piped or w
 
 ### fleet machine serve
 
-Never run it by hand. Another Fleet of yours runs it over SSH to reach the daemon of this machine ([Several machines](configuration.md#several-machines)). It relays requests from its input to the daemon and the replies back.
+Never run it by hand. Another Fleet of yours runs it over SSH to reach the daemon of this machine ([Several machines](configuration.md#several-machines)). It prints `ready` once it has reached the daemon, then relays requests from its input to the daemon and the replies back.
 
 ### fleet hook
 

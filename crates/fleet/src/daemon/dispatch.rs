@@ -6,7 +6,7 @@
 use super::asks::{Params, record, text};
 use super::call_guard::named_loop;
 use super::machine::{Machine, READ, SETTLE, SETTLE_MAX, START, START_FIELDS};
-use super::machine_link::{SSH, call};
+use super::machine_link::{LinkError, SSH, call};
 use super::placement::{Ask, Place, Reading, place};
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, dispatch_id, github_origin};
@@ -253,17 +253,19 @@ impl Dispatcher {
         request.insert("dispatch".into(), json!(sent.id));
         request.insert("repo".into(), json!(wanted.repo));
         let limit = self.deps.pace.start;
-        let answer = self
+        let answer = match self
             .ask(&sent.ssh, START, Value::Object(request), limit)
             .await
-            .and_then(|answer| match answer.as_object() {
-                Some(one) if one.len() == 1 => Ok(answer),
-                _ => Err("unexpected answer".into()),
-            })
-            .unwrap_or_else(|error| {
-                self.log(&format!("{}: {error}", sent.id));
+        {
+            Ok(answer) if answer.as_object().is_some_and(|one| one.len() == 1) => answer,
+            Err(LinkError::NotSent(why)) => return self.start_here(sent, wanted, &why).await,
+            unclear => {
+                let why = unclear.err().map(|error| error.to_string());
+                let why = why.unwrap_or("unexpected answer".into());
+                self.log(&format!("{}: {why}", sent.id));
                 Value::Null
-            });
+            }
+        };
         if let Some(refused) = answer["refused"].as_str() {
             return self.start_here(sent, wanted, refused).await;
         }
@@ -364,12 +366,24 @@ impl Dispatcher {
                 }
                 Err(error) => {
                     if self.silent.borrow_mut().insert(ssh.clone()) {
-                        self.log(&format!("cannot settle: {error}"));
+                        self.log(&format!("cannot settle: {ssh}: {error}"));
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Reads what one thread became, so that its slug is free at once. The next
+    /// sweep does it when this read fails.
+    pub(super) async fn settle_now(&self, dispatch: &DispatchRecord) {
+        let ids = std::slice::from_ref(&dispatch.id);
+        let read = self.threads_of(&dispatch.ssh, &dispatch.fleet, ids).await;
+        if let Ok(threads) = read
+            && let Err(error) = self.settle_one(dispatch, &threads[&dispatch.id])
+        {
+            self.log(&format!("{}: {error}", dispatch.id));
+        }
     }
 
     fn settle_one(&self, dispatch: &DispatchRecord, receipt: &Value) -> CallResult<()> {
@@ -407,7 +421,7 @@ impl Dispatcher {
             .await;
         let read = match answer {
             Ok(answer) => reading_of(&machine.name, &answer).ok_or("no usable reading".to_string()),
-            Err(error) => Err(error),
+            Err(error) => Err(error.to_string()),
         };
         read.inspect_err(|why| self.log(&format!("{} takes nothing: {why}", machine.name)))
             .ok()
@@ -417,30 +431,31 @@ impl Dispatcher {
     /// more. An answer that leaves one out proves nothing.
     async fn threads_of(&self, ssh: &str, fleet: &str, ids: &[String]) -> Result<Value, String> {
         let params = json!({ "fleet": fleet, "dispatches": ids });
-        let mut answer = self.ask(ssh, SETTLE, params, self.deps.pace.read).await?;
+        let read = self.ask(ssh, SETTLE, params, self.deps.pace.read).await;
+        let mut answer = read.map_err(|error| error.to_string())?;
         let threads = answer["threads"].take();
         let clear = |id: &String| {
             let said = threads.get(id);
             said.is_some_and(|one| one.is_null() || one["thread"].is_string())
         };
         if !ids.iter().all(clear) {
-            return Err(format!("{ssh}: unexpected answer"));
+            return Err("unexpected answer".to_string());
         }
         Ok(threads)
     }
 
-    async fn ask(
+    pub(super) async fn ask(
         &self,
         host: &str,
         method: &str,
         params: Value,
         limit: Duration,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, LinkError> {
         let ssh = self.deps.ssh.as_deref().unwrap_or(Path::new(SSH));
         call(ssh, host, method, params, limit).await
     }
 
-    fn log(&self, line: &str) {
+    pub(super) fn log(&self, line: &str) {
         (self.deps.log)(&format!("balancer: {line}"));
     }
 

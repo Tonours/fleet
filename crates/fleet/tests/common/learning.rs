@@ -963,3 +963,6 @@ fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
         assert_eq!(count(&made.env, "threads"), 0);
     });
 }
+
+#[path = "experiments.rs"]
+mod experiments;

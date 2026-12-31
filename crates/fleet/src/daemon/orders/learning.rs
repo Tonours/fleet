@@ -21,8 +21,21 @@ enum Change {
     Outcome(Assessment),
     Activate {},
     Verdict(super::follow::Finding),
-    Dismiss { reason: Dismissal },
-    Launch { request: Option<String> },
+    Dismiss {
+        reason: Dismissal,
+    },
+    Launch {
+        request: Option<String>,
+        #[serde(
+            rename = "includeReport",
+            default,
+            skip_serializing_if = "std::ops::Not::not"
+        )]
+        include_report: bool,
+    },
+    Report {
+        report: Box<super::replay::Report>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -108,6 +121,7 @@ impl Record {
         match &self.change {
             Change::Launch {
                 request: Some(brief),
+                ..
             } if brief.trim().is_empty()
                 || brief.chars().count() > 4000
                 || brief.contains('\0') =>
@@ -121,6 +135,7 @@ impl Record {
                 Err("give a positive PR number and a valid restart id".into())
             }
             Change::Verdict(finding) => finding.validate(),
+            Change::Report { report } => report.validate(),
             _ => Ok(()),
         }
     }
@@ -142,7 +157,7 @@ pub(super) fn changed() -> CallError {
 }
 
 impl Orders {
-    pub(super) async fn learn(&self, fields: Value) -> CallResult<Value> {
+    pub(super) async fn learn(&self, fields: Value, method: &str) -> CallResult<Value> {
         let record: Record = serde_json::from_value(fields)
             .map_err(|e| CallError::Range(format!("invalid factory record: {e}")))?;
         record.validate().map_err(CallError::Range)?;
@@ -154,7 +169,18 @@ impl Orders {
         match change {
             Change::Activate {} => self.assess_work(&id, revision, None)?,
             Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding))?,
-            Change::Launch { request } => return self.launch(&id, revision, request).await,
+            Change::Launch {
+                request,
+                include_report,
+            } => return self.launch(&id, revision, request, include_report).await,
+            Change::Report { report } => {
+                if method != super::study::METHOD {
+                    return Err(CallError::refused(
+                        "import the report with fleet order study",
+                    ));
+                }
+                self.import_replay(&id, revision, &report)?;
+            }
             Change::Dismiss { reason } => self.dismiss(&id, revision, json!(reason))?,
             Change::Outcome(assessment) => self.observe(&self.known(&id)?, revision, assessment)?,
         }

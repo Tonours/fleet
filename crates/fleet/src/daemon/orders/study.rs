@@ -370,7 +370,7 @@ impl Orders {
                 "id":one.id, "title":one.body["title"],"target":one.body["target"],"state":state,
                 "stage":progress["stage"],"metric":one.body["metric"],"remedy":one.body["remedy"],
                 "reason":progress["reason"],"verdict":progress["verdict"],
-                "comparison":progress["comparison"],
+                "comparison":progress["comparison"],"report":progress["report"],
             }));
             if settled.len() == SHOWN {
                 break;
@@ -585,7 +585,7 @@ impl Orders {
     /// The work must still point to the checkout offered to this particular study.
     pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
         let revision = self.storage.learning(Subject::Improvement(id))?.revision;
-        self.launch(id, revision, None).await
+        self.launch(id, revision, None, false).await
     }
 
     pub(super) async fn launch(
@@ -593,14 +593,19 @@ impl Orders {
         id: &str,
         revision: i64,
         request: Option<String>,
+        include_report: bool,
     ) -> CallResult<Value> {
         let one = self.waiting(id)?;
         if self.storage.paused()? {
             return Err(CallError::refused("improvement refused: Fleet is paused"));
         }
-        if self.storage.learning(Subject::Improvement(id))?.revision != revision {
+        let history = self.storage.learning(Subject::Improvement(id))?;
+        if history.revision != revision {
             return Err(super::learning::changed());
         }
+        let replay = include_report
+            .then(|| self.replay_for_brief(id, &history))
+            .transpose()?;
         let place = self.target(&one)?.ok_or_else(|| {
             CallError::refused(format!(
                 "order study refused: no project holds {} any more",
@@ -622,10 +627,14 @@ impl Orders {
             route: place.route().into(),
             binding,
             edited: request != found.request,
+            report: replay.as_ref().map(|(binding, _)| binding.clone()),
         };
         self.deciding.borrow_mut().insert(id.to_string());
         let _hold = Deciding(self, id);
         let mut task = format!("{request}\n\nHow to see that it helps: {}", found.proof);
+        if let Some((_, summary)) = replay {
+            task.push_str(&summary);
+        }
         let order = place.route() == "order";
         if !order {
             task.push_str("\n\nOpen a pull request and stop there: the owner merges it.");
@@ -673,7 +682,7 @@ impl Orders {
         let mut fields = record(params)?;
         if fields.get("act").and_then(Value::as_str) == Some("learn") {
             fields.remove("act");
-            return self.learn(Value::Object(fields)).await;
+            return self.learn(Value::Object(fields), METHOD).await;
         }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {

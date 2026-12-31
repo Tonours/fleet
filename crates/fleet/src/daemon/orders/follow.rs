@@ -143,6 +143,7 @@ impl Orders {
             "judgedAt":record.at("verdict").and_then(parse_ms),"rollback":verdict["value"]=="harmed",
             "horizon":super::comparison::HORIZON,"guardrails":["rework","tests"],
             "comparison":self.comparison(one,record)?,
+            "report":super::experiment::latest(record),"reportIncluded":launch["report"].is_string(),
         }))
     }
 

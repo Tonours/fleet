@@ -1,0 +1,240 @@
+//! Shared fixtures and the optional process-boundary check with Etabli.
+use super::*;
+
+const CASE: &str = include_str!("../fixtures/factory/case.json");
+const REPORT: &str = include_str!("../fixtures/factory/report.json");
+
+async fn study(takes: bool) -> (Studied, Value) {
+    let made = Studied::new(1, takes, Some(&[measured("tests")]));
+    made.call(json!({"act":"run"})).await.unwrap();
+    made.settled().await;
+    let case = made
+        .call(json!({"act":"experiment","id":"i1-1"}))
+        .await
+        .unwrap();
+    (made, case)
+}
+
+fn reported(case: &Value) -> Value {
+    let mut expected: Value = serde_json::from_str(CASE).unwrap();
+    let mut data: Value = serde_json::from_str(REPORT).unwrap();
+    assert_eq!(expected["binding"], data["change"]["report"]["binding"]);
+    expected["binding"] = case["binding"].clone();
+    assert_eq!(&expected, case);
+    data["change"]["report"]["binding"] = case["binding"].clone();
+    data["act"] = json!("learn");
+    data
+}
+
+#[test]
+fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_report() {
+    run(async {
+        let (made, case) = study(true).await;
+        let good = reported(&case);
+        let before = made.orders.page(None).unwrap()["mark"].clone();
+        for (path, bad) in [
+            ("/binding", json!("1".repeat(64))),
+            ("/metric", json!("tool")),
+            ("/baseline", json!("HEAD")),
+            ("/schema_version", json!(0)),
+            ("/suite", json!("0".repeat(64))),
+            ("/trials", json!(11)),
+            ("/maxTrialCents", json!(0)),
+            ("/budgetCents", json!(299)),
+            ("/timeoutSeconds", json!(901)),
+            ("/variants/1/pairs/1/control/status", json!("failed")),
+            ("/variants/1/pairs/0/task/status", json!("not_finished")),
+            ("/variants/1/pairs/0/task/costMicros", json!(null)),
+            ("/variants/1/pairs/0/task/fresh", json!(-1)),
+            ("/variants/1/pairs/0/task/effective", json!("claude-other")),
+            ("/variants/1/pairs/0/task/elapsedMs", json!(1_000_000_000)),
+            ("/variants/0/pairs", json!([])),
+            ("/variants/0/rules", json!("0".repeat(40))),
+            ("/variants/1/rules", json!("2".repeat(40))),
+            ("/variants/1/id", json!("base")),
+            ("/variants/1/model", json!("--flag")),
+            ("/variants/1/prompt", json!("standard")),
+            ("/variants/1/effort", json!("more")),
+            ("/summary/scores/1/wins", json!(3)),
+            ("/summary/suggestion", json!("other")),
+            ("/summary/status", json!("regressed")),
+            ("/runner", json!("offline")),
+        ] {
+            let mut input = good.clone();
+            *input["change"]["report"].pointer_mut(path).unwrap() = bad;
+            assert!(made.call(input).await.is_err(), "{path}");
+        }
+        let mut extra = good.clone();
+        extra["change"]["report"]["variants"][0]["pairs"][0]["control"]["text"] = json!("foreign");
+        assert!(made.call(extra).await.is_err());
+        let reply = made.orders.act(Some(&good)).await.unwrap();
+        assert!(reply["refused"].is_string());
+        assert_eq!(made.orders.page(None).unwrap()["mark"], before);
+        made.call(good.clone()).await.unwrap();
+        assert_ne!(made.orders.page(None).unwrap()["mark"], before);
+        assert!(made.call(good.clone()).await.is_err());
+        let view = proposal(&made).await;
+        let mut stale = good;
+        stale["revision"] = json!(revision(&view));
+        assert!(made.call(stale).await.is_err());
+        let report = &view["learning"]["report"];
+        assert_eq!(report["status"], "promising");
+        assert_eq!(report["suggestion"], "proof");
+        assert_eq!(report["scores"][1]["prompt"], "evidence");
+        assert_eq!(report["scores"][1]["wins"], 2);
+        assert_eq!(report["scores"][1]["fresh"], 30);
+        assert!(report["at"].is_i64());
+        assert!(report["scores"][1].get("pairs").is_none());
+        assert_eq!(count(&made.env, "threads"), 0);
+    });
+}
+
+#[test]
+fn factory_experiment_the_owner_decides_whether_to_put_a_replay_in_the_brief() {
+    run(async {
+        for include in [false, true] {
+            let (made, case) = study(false).await;
+            let act = |rev| {
+                record(
+                    "i1-1",
+                    rev,
+                    json!({"kind":"launch","includeReport":include}),
+                )
+            };
+            if include {
+                assert!(made.call(act(0)).await.is_err());
+            }
+            made.call(reported(&case)).await.unwrap();
+            let done = made
+                .call(act(revision(&proposal(&made).await)))
+                .await
+                .unwrap();
+            let thread = made
+                .env
+                .storage
+                .thread(done["id"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
+            assert!(thread.task.contains("The test fails before."));
+            assert_eq!(thread.task.contains("Synthetic replay"), include);
+            assert_eq!(thread.task.contains("2 wins"), include);
+            assert_eq!(thread.task.contains("claude-sonnet-5-5"), include);
+            assert!(thread.task.ends_with("the owner merges it."));
+            let one = proposal(&made).await;
+            assert_eq!(one["learning"]["reportIncluded"], include);
+        }
+    });
+}
+
+#[test]
+fn factory_experiment_round_trip_through_the_isolated_etabli_runner() {
+    use std::{fs, process::Command};
+    let Some(lab) = lab() else { return };
+    for (name, data) in [("case", CASE), ("report", REPORT)] {
+        assert_eq!(
+            fs::read_to_string(lab.join(format!("tests/fixtures/factory/{name}.json"))).unwrap(),
+            data
+        );
+    }
+    run(async {
+        let (made, case) = study(true).await;
+        let rules = Command::new("git")
+            .arg("-C")
+            .arg(&lab)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        assert!(rules.status.success());
+        let rev = String::from_utf8(rules.stdout).unwrap();
+        let rev = rev.trim();
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let stub = dir.path().join("--client");
+        let input = dir.path().join("case.json");
+        fs::write(&input, case.to_string()).unwrap();
+        fs::write(&config,json!({
+            "schema_version":1,"baseline":rev,"trials":1,"maxTrialCents":25,"budgetCents":100,"timeoutSeconds":15,
+            "variants":[
+                {"id":"base","model":"claude-sonnet-5-5","effort":"medium","prompt":"standard","rules":rev},
+                {"id":"proof","model":"claude-sonnet-5-5","effort":"medium","prompt":"evidence","rules":rev}
+            ]
+        }).to_string()).unwrap();
+        fs::write(&stub,r#"#!/usr/bin/env node
+const fs=require("node:fs");
+const task=fs.readFileSync(0,"utf8");
+fs.writeFileSync("result.json",task.includes("labels.json")?'["iris","elm"]':'[[3,3],[null,8],[0,0]]');
+console.log(JSON.stringify({type:"assistant",message:{model:"claude-sonnet-5-5",content:[]}}));
+console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,modelUsage:{x:{inputTokens:3,cacheCreationInputTokens:0}}}));
+"#).unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        let run = |cmd: &mut Command| {
+            let out = cmd.stdin(fs::File::open(&input).unwrap()).output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()
+        };
+        let mut cmd = Command::new("node");
+        cmd.arg(lab.join("agent-evals/factory.mjs"));
+        assert_eq!(run(&mut cmd)["prepared"], true);
+        let mut reply = run(cmd.arg("--config").arg(config).arg("--claude").arg(stub));
+        assert_eq!(
+            reply["change"]["report"]["summary"]["scores"][0]["passed"], 1,
+            "{reply}"
+        );
+        reply["act"] = json!("learn");
+        made.call(reply).await.unwrap();
+        let view = proposal(&made).await;
+        assert_eq!(view["learning"]["report"]["reason"], "offline");
+        assert!(view["learning"]["report"]["suggestion"].is_null());
+        assert_eq!(count(&made.env, "threads"), 0);
+    });
+}
+
+#[test]
+fn factory_experiment_observations_can_change_before_import_and_again_before_launch() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("rework")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let export = || made.call(json!({"act":"experiment","id":"i1-1"}));
+        let report = |case: &Value| {
+            let mut input: Value = serde_json::from_str(REPORT).unwrap();
+            input["act"] = json!("learn");
+            input["change"]["report"]["metric"] = json!("rework");
+            input["change"]["report"]["binding"] = case["binding"].clone();
+            input
+        };
+        let was = export().await.unwrap();
+        made.call(record(
+            "o-n0",
+            0,
+            json!({"kind":"outcome","outcome":"clear","cause":"unknown"}),
+        ))
+        .await
+        .unwrap();
+        let now = export().await.unwrap();
+        assert_ne!(was["binding"], now["binding"]);
+        assert!(made.call(report(&was)).await.is_err());
+        made.call(report(&now)).await.unwrap();
+        let current = assessment(&made.orders, "o-n0")["revision"]
+            .as_i64()
+            .unwrap();
+        made.call(record(
+            "o-n0",
+            current,
+            json!({"kind":"outcome","outcome":"reverted","cause":"plan"}),
+        ))
+        .await
+        .unwrap();
+        let launch = record(
+            "i1-1",
+            revision(&proposal(&made).await),
+            json!({"kind":"launch","includeReport":true}),
+        );
+        assert!(why(made.call(launch).await).contains("observations changed"));
+        assert_eq!(count(&made.env, "threads"), 0);
+    });
+}

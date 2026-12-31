@@ -3158,6 +3158,20 @@ fn factory_experiment_binary_validates_inputs_before_connecting() {
         assert!(out.stdout.is_empty() && !out.stderr.is_empty());
     }
     assert!(socket.requests.lock().unwrap().is_empty());
+    let replay = include_str!("fixtures/factory/report.json");
+    for bad in [
+        replay.replace("\"wins\": 2", "\"wins\": 3"),
+        replay.replace(
+            "\"costMicros\": 31250",
+            "\"costMicros\": 31250, \"costMicros\": 31250",
+        ),
+    ] {
+        assert_ne!(bad, replay);
+        fs::write(&file, bad).unwrap();
+        let out = run(&["--record-file", &file]);
+        assert_eq!(out.status, Some(1), "{}", out.stderr);
+    }
+    assert!(socket.requests.lock().unwrap().is_empty());
     let change = json!({"kind":"launch","request":"--dry 'quoted' $(example)\nsecond line"});
     let record = json!({"id":"i2-1","revision":2,"change":change});
     fs::write(&file, record.to_string()).unwrap();
@@ -3177,4 +3191,10 @@ fn factory_experiment_binary_validates_inputs_before_connecting() {
             json!({"method":"order-study","params":{"act":"learn","id":"i2-1","revision":2,"change":change}}),
         ]
     );
+    fs::write(&file, replay).unwrap();
+    let out = run(&["--record-file", &file]);
+    assert_eq!(out.status, Some(0), "{}", out.stderr);
+    let mut expected: Value = serde_json::from_str(replay).unwrap();
+    expected["act"] = json!("learn");
+    assert_eq!(socket.requests.lock().unwrap()[2]["params"], expected);
 }

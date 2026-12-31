@@ -39,6 +39,7 @@ mod finish;
 mod follow;
 mod judge;
 mod learning;
+mod replay;
 pub(crate) use learning::file_record;
 mod lessons;
 mod look;

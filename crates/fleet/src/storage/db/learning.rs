@@ -18,6 +18,7 @@ pub(crate) struct Launch {
     pub route: String,
     pub binding: String,
     pub edited: bool,
+    pub report: Option<String>,
 }
 
 impl Launch {
@@ -59,7 +60,7 @@ impl FactoryWork {
         let body = json!({
             "kind":kind,"id":id,"createdAt":at,"route":launch.route,
             "edited":launch.edited,"brief":crate::json::sha256_hex(&thread.task),
-            "project":thread.project,"binding":launch.binding,
+            "project":thread.project,"binding":launch.binding,"report":launch.report,
         });
         if !decide_on(conn, &launch.id, launch.revision, Some(id), &body, at)? {
             return Err(Failure::Refused(

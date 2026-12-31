@@ -251,15 +251,24 @@ impl Storage {
         })
     }
 
-    /// The branch that the thread of an open dispatch works on now.
+    /// The branch that the thread of an open dispatch works on now. The one it
+    /// leaves is kept apart.
     pub fn follow_dispatch_branch(&self, id: &str, branch: &str) -> Result<(), StorageError> {
         self.with("record dispatched branch", |conn| {
-            execute(
-                conn,
-                "UPDATE dispatches SET branch = ?1 WHERE id = ?2 AND state = 'started' AND branch IS NOT ?1",
-                params![branch, id],
-            )?;
-            Ok(())
+            transaction(conn, true, || {
+                execute(
+                    conn,
+                    "INSERT OR IGNORE INTO dispatch_past_branches (branch, dispatch)
+                     SELECT branch, id FROM dispatches WHERE id = ?2 AND state = 'started' AND branch <> ?1",
+                    params![branch, id],
+                )?;
+                execute(
+                    conn,
+                    "UPDATE dispatches SET branch = ?1 WHERE id = ?2 AND state = 'started' AND branch IS NOT ?1",
+                    params![branch, id],
+                )?;
+                Ok(())
+            })
         })
     }
 
@@ -281,7 +290,9 @@ impl Storage {
         self.with("read sent branch", |conn| {
             exists(
                 conn,
-                "SELECT 1 FROM dispatches WHERE read_at IS NOT NULL AND branch = ?1 AND (?2 IS NULL OR repo IS NULL OR repo = ?2)",
+                "SELECT 1 FROM dispatches WHERE read_at IS NOT NULL
+                 AND (branch = ?1 OR id IN (SELECT dispatch FROM dispatch_past_branches WHERE branch = ?1))
+                 AND (?2 IS NULL OR repo IS NULL OR repo = ?2)",
                 params![branch, repo],
             )
         })

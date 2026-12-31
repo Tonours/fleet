@@ -4,7 +4,7 @@ mod support;
 
 use common::gh::{FakeGh, fake_gh};
 use common::support::run;
-use fleet::storage::db::{PrState, ThreadPr, ThreadState};
+use fleet::storage::db::{NewWake, PrState, ThreadPr, ThreadState, WakeRuleName};
 use serde_json::{Value, json};
 use std::process::Command;
 use support::{Env, project, setup_with};
@@ -1447,5 +1447,34 @@ fn a_known_pr_and_a_branch_without_one_share_a_call() {
         assert_eq!(t.kinds(), ["api graphql", "pr list"]);
         assert_eq!(t.asked_for(), [3]);
         assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn a_merged_pr_does_not_end_a_thread_whose_wake_waits_for_a_slot() {
+    run(async {
+        let t = setup().await;
+        let gate = t.env.take_slots();
+        let wake = NewWake {
+            head: None,
+            key: "t2:resumed".into(),
+            rule: WakeRuleName::Resumed,
+            event: "go on".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        t.env.storage.record_wakes("t2", &[wake]).expect("record");
+        t.env.threads.sweep().await.expect("sweep");
+        let mut merged = pull(2, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        t.github(&[pull(1, "SUCCESS"), merged, pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.env.thread("t2").state, ThreadState::Sleeping);
+        t.env.free_slots(gate).await;
+        t.env.threads.sweep().await.expect("sweep");
+        assert_eq!(t.env.thread("t2").state, ThreadState::Working);
+        t.sweep().await;
+        assert_eq!(t.env.thread("t2").state, ThreadState::Resolved);
     });
 }

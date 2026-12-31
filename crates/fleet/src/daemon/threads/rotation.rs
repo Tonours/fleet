@@ -414,7 +414,8 @@ impl Threads {
     }
 
     /// Threads on a fallback whose primary's usage limit has reset: back on
-    /// the primary.
+    /// the primary. A sleeping one does not wait for its recorded wake, which
+    /// then starts it on the primary.
     pub(super) async fn return_primaries(self: &Rc<Self>) -> CallResult<()> {
         for thread in self.storage.limited_threads()? {
             let Some(until) = thread.primary_until.as_deref() else {
@@ -426,7 +427,11 @@ impl Threads {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if self.inflight.borrow().contains(&thread.id) {
+            let held = match thread.state {
+                ThreadState::Sleeping => self.inflight.borrow().contains(&thread.id),
+                _ => self.engaged(&thread.id),
+            };
+            if held {
                 continue;
             }
             self.held(&thread.id, self.return_primary(&thread.id))
@@ -1018,6 +1023,11 @@ impl Threads {
                 }
             }
         };
+        let start = if failure.is_none() {
+            Start::Now
+        } else {
+            Start::IfFree
+        };
         match failure {
             None => {
                 if let Some(failure) =
@@ -1047,7 +1057,7 @@ impl Threads {
             }
         }
         self.rotate_logs.borrow_mut().remove(id);
-        self.wake(id).await
+        self.wake(id, start).await
     }
 
     pub(super) async fn failed_turn(self: &Rc<Self>, id: &str, turn: &TurnFn) -> CallResult<()> {

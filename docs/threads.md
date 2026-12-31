@@ -388,6 +388,8 @@ A sleeping thread wakes on these rules:
 
 A wake starts a fresh pane named `<id>` and types the wake handoff: the thread's handoff, `You are woken for:` with one line per event, its handoff note, and for a branch the output of `git log`, `git diff --stat` and `git status` against its base. The thread is then `working`, logged `thread <id> woken: <rules>`.
 
+The 10 s sweep starts up to 4 waiting wakes side by side, oldest thread first, and starts the next one as soon as one ends. It does not wait for them, so an agent that does not come up holds no other thread. A thread whose last start failed goes after the others. With 4 starts in flight, the asks, answers and handovers that the sweep finds wait for one to end. Meanwhile the sweep neither ends such a thread, nor hands it over, nor moves its relay on, as if its agent were starting; after a pause or a restart too, until the first try. A steer, an answer, a handover or a job result that just came in starts its thread at once, above the 4 if needed.
+
 Keep the note concise: objective, decisions, progress, checks, blockers and next
 action, with paths to detailed evidence instead of copied logs or transcripts.
 The complete wake prompt is capped at 256 KiB. Notes up to 64 KiB are included

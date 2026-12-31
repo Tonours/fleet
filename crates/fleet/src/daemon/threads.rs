@@ -201,6 +201,9 @@ const ROTATE_WINDOW_MS: i64 = 30 * 60_000;
 pub const KEPT_ATTEMPTS: i64 = 3;
 const KEPT_RETRY_MS: i64 = 10 * 60_000;
 const START_ATTEMPTS: i64 = 3;
+/// How many wakes run side by side. They share the streams of hc, so with more
+/// of them a slow hc makes some starts fail. Only a [`Start::Now`] goes above it.
+const WAKES_AT_ONCE: usize = 4;
 const START_GRACE_MS: i64 = 10 * 60_000;
 const BREAKER: &str = "breaker:";
 
@@ -676,6 +679,17 @@ pub struct Placed {
     pub line: Vec<String>,
     /// Another machine placed it here: it starts no thread.
     pub alone: bool,
+}
+
+/// When a wake that is recorded runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// In a free slot. With none, `wake_waiting` takes it once one is free, so
+    /// a sweep never waits behind the agents that start.
+    IfFree,
+    /// At once, even with no free slot: somebody just asked for it, or its
+    /// session is open and nothing starts.
+    Now,
 }
 
 impl From<&ThreadRecord> for Placed {
@@ -2511,6 +2525,11 @@ pub struct Threads {
     lost: RefCell<HashMap<String, u8>>,
     restful: RefCell<HashMap<String, (String, i64)>>,
     wake_logs: Seen,
+    /// One per wake that runs now.
+    wake_slots: tokio::sync::Semaphore,
+    /// The threads whose recorded wake was never tried, for want of a slot or
+    /// because Fleet paused or restarted. No step may act as if it had started.
+    untried: RefCell<HashSet<String>>,
     pausing: RefCell<HashSet<String>>,
     sized: RefCell<HashMap<String, i64>>,
     turned: RefCell<HashMap<String, i64>>,
@@ -2734,6 +2753,8 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         lost: RefCell::new(HashMap::new()),
         restful: RefCell::new(HashMap::new()),
         wake_logs: RefCell::new(HashMap::new()),
+        wake_slots: tokio::sync::Semaphore::new(WAKES_AT_ONCE),
+        untried: RefCell::new(HashSet::new()),
         pausing: RefCell::new(HashSet::new()),
         sized: RefCell::new(HashMap::new()),
         turned: RefCell::new(HashMap::new()),
@@ -3207,6 +3228,19 @@ impl Threads {
         let mut pending = self.pending.borrow_mut();
         pending.retain(|done| !done.is_done());
         pending.push(done.clone());
+    }
+
+    /// Whether a step of this thread runs, or its wake still waits for its turn.
+    /// Every step Fleet takes by itself asks this first. These ask `inflight`
+    /// only:
+    /// - what wakes the thread or adds to its wakes;
+    /// - what an owner, an agent or a recovery asks for by name;
+    /// - a step that already looks at the pending wakes, or records no more
+    ///   than how long an agent rests;
+    /// - the profile of a sleeping thread, which its next start uses;
+    /// - the cleanup of a resolved thread, which has no wake to wait for.
+    fn engaged(&self, id: &str) -> bool {
+        self.inflight.borrow().contains(id) || self.untried.borrow().contains(id)
     }
 
     fn hold(self: &Rc<Self>, id: &str) -> Hold {

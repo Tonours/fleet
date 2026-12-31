@@ -108,6 +108,17 @@ Limits:
 
 `fleet topo`, Slack `topo` and Home (there right after *Needs you*, so a long reply cuts later sections first) show the same groups. A topic view (`fleet topo <topic>`) does not.
 
+## Starts on another machine
+
+With a [balancer](configuration.md#several-machines), `fleet topo` without a topic lists the starts it sent that have no confirmed thread, and `--json` adds them as `lostStarts` with their machine:
+
+```
+<project>/<slug> never started, start it again: <why>
+<project>/<slug>: its start is not confirmed yet
+```
+
+The first kind shows for 24 hours, or until the slug is used again. The second shows once a start has waited 45 seconds: do not start it again, Fleet settles it when the machine answers.
+
 ## Decide
 
 `fleet topo` without a topic ends with *Needs you* as commands: a blank line, then one line per escalated question, pending proposal, unknown effect and blocked pane. Each line names the item and the commands that read and decide it. An id is always printed whole, never cut to the terminal width.

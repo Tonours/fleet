@@ -107,6 +107,7 @@ Some outcomes:
 
 - `outcome: "blocked"`: the harness shows a dialog, such as Claude Code's folder trust prompt. Answer it in the pane.
 - `outcome: "paused"`: a pause came before the pane or the handoff.
+- `outcome: "pending"`: another machine of the [balancer](configuration.md#several-machines) has the thread and is still starting it.
 - A failure sets the thread `failed` with its error and returns it. A failure before the folder is ready removes the worktree that start made, and the branch it created while that branch still points at its base; an older branch stays. After the folder is ready, what git made stays, for a [handover](#hand-a-worker-over) that restarts it. For example, `cannot find the default branch of <repo>: …; run git remote set-head origin --auto`.
 
 A sweep every 10 s finishes the starts a crash or a pause interrupted.

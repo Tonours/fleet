@@ -1071,8 +1071,9 @@ export function raw(page: Page, whole = '') {
 
 /**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
- * what stands behind them: only a mark without a word, 12 px at most, is painted with one. The
- * greys lean to blue by 8 levels of 255 at most, and to nothing else.
+ * what stands behind them: only a mark without a word, 12 px at most, is painted with one, and a
+ * line that a change adds or removes. The greys lean to blue by 8 levels of 255 at most, and to
+ * nothing else.
  */
 export function tinted(page: Page) {
   return page.evaluate(() => {
@@ -1088,7 +1089,7 @@ export function tinted(page: Page) {
       return b < Math.max(r, g) || b - Math.min(r, g) > 8;
     }
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
-      .filter((el) => el.checkVisibility() && !el.closest('svg'))
+      .filter((el) => el.checkVisibility() && !el.closest('svg') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number]'))
       .filter((el) => {
         const { width, height } = el.getBoundingClientRect();
         if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;

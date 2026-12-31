@@ -5,6 +5,7 @@ mod support;
 use common::support::run;
 use fleet::config::schema::{HarnessKind, HarnessProfile, ProjectRelay, ProjectSpec, RelayGo};
 use fleet::daemon::daemon::{DaemonOneShotResult, OneShotRequest};
+use fleet::daemon::panes::PaneStartResult;
 use fleet::daemon::socket::{CallError, CallResult, LocalFuture};
 use fleet::harness::run::{OneShotOutcome, OneShotResult};
 use fleet::harness::transcripts::ContextSize;
@@ -1148,6 +1149,192 @@ fn hands_a_challenged_plan_back_to_the_plan_profile() {
         assert_eq!(t.requests.borrow().len(), 2);
         assert_eq!(t.relay(&id).phase, RelayPhase::Asking);
         assert_eq!(t.env.thread(&id).profile.as_deref(), Some("fable"));
+    });
+}
+
+#[test]
+fn judges_no_plan_before_the_planner_it_was_handed_to_started() {
+    run(async {
+        let t = setup();
+        let id = t.implementing().await;
+        let gate = t.env.take_slots();
+        t.write_plan(&id, "CHALLENGED", "Login works.");
+        t.env.sleep(&id);
+        t.sweep().await;
+        assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+        assert_eq!(t.env.thread(&id).state, ThreadState::Sleeping);
+        t.write_plan(&id, "READY", "Login works, amended.");
+        t.sweep().await;
+        assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+        assert_eq!(t.requests.borrow().len(), 1);
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 2);
+    });
+}
+
+fn waiting_handover(t: &T, item: &str, id: &str, step: &str, profile: Option<&str>) {
+    t.env
+        .storage
+        .defer_handover(&NewDeferredHandover {
+            id: item.into(),
+            thread: id.into(),
+            step: step.into(),
+            harness: None,
+            profile: profile.map(str::to_string),
+            model: None,
+            effort: None,
+            author_kind: "owner".into(),
+            author_name: None,
+            waits_on: "pane-busy".into(),
+        })
+        .expect("defer");
+}
+
+#[test]
+fn hands_nothing_back_over_a_handover_whose_agent_waits_for_a_slot() {
+    run(async {
+        let t = setup();
+        let id = t.implementing().await;
+        let gate = t.env.take_slots();
+        t.write_plan(&id, "CHALLENGED", "Login works.");
+        t.env.sleep(&id);
+        waiting_handover(&t, "h1", &id, "The step of the owner.", Some("glm"));
+        for _ in 0..3 {
+            t.sweep().await;
+            let thread = t.env.thread(&id);
+            assert_eq!(thread.step.as_deref(), Some("The step of the owner."));
+            assert_eq!(thread.profile.as_deref(), Some("glm"));
+            assert_eq!(t.relay(&id).phase, RelayPhase::Implementing);
+        }
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        let typed = t.typed();
+        assert!(typed.contains("The step of the owner."), "{typed}");
+    });
+}
+
+#[test]
+fn applies_no_handover_over_one_whose_agent_waits_for_a_slot() {
+    run(async {
+        let t = setup();
+        let id = t.start("login", &[]).await.expect("start");
+        let gate = t.env.take_slots();
+        t.env.sleep(&id);
+        waiting_handover(&t, "h1", &id, "First step.", None);
+        t.sweep().await;
+        waiting_handover(&t, "h2", &id, "Second step.", None);
+        t.sweep().await;
+        assert_eq!(t.env.thread(&id).step.as_deref(), Some("First step."));
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        t.sweep().await;
+        let typed = t.typed();
+        assert!(typed.contains("First step."), "{typed}");
+        assert_eq!(t.env.thread(&id).step.as_deref(), Some("Second step."));
+    });
+}
+
+#[test]
+fn a_wake_that_was_tried_and_did_not_start_does_not_hold_the_relay() {
+    run(async {
+        let t = setup();
+        let id = t.implementing().await;
+        let gate = t.env.take_slots();
+        t.write_plan(&id, "READY", "Login works.");
+        t.env.sleep(&id);
+        waiting_handover(&t, "h1", &id, "The step of the owner.", None);
+        t.sweep().await;
+        let fails = id.clone();
+        *t.env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
+            (request.name == fails).then(|| PaneStartResult::Failed {
+                error: "the agent never came up".into(),
+            })
+        }));
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        t.sweep().await;
+        assert!(!t.env.storage.pending_wakes(&id).expect("wakes").is_empty());
+        t.write_plan(&id, "CHALLENGED", "Login works.");
+        t.sweep().await;
+        assert_eq!(t.relay(&id).phase, RelayPhase::Planning);
+    });
+}
+
+/// A relay whose planner was handed its plan back and could not start.
+async fn planner_not_started(t: &T, id: &str) {
+    t.write_plan(id, "CHALLENGED", "Login works.");
+    t.env.sleep(id);
+    t.sweep().await;
+    assert_eq!(t.relay(id).phase, RelayPhase::Planning);
+    assert_eq!(t.env.thread(id).state, ThreadState::Sleeping);
+    assert_eq!(t.requests.borrow().len(), 1);
+    t.write_plan(id, "READY", "Login works, amended.");
+}
+
+#[test]
+fn judges_no_plan_after_a_pause_that_kept_its_planner_from_starting() {
+    run(async {
+        let t = setup();
+        let id = t.implementing().await;
+        let gate = t.env.take_slots();
+        planner_not_started(&t, &id).await;
+        t.env.storage.set_paused(true).expect("pause");
+        t.env.threads.woken(&id);
+        t.env.storage.set_paused(false).expect("resume");
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 1);
+        t.env.free_slots(gate).await;
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 2);
+    });
+}
+
+#[test]
+fn judges_no_plan_after_a_pause_that_came_while_its_planner_started() {
+    run(async {
+        let t = setup();
+        let storage = Rc::clone(&t.env.storage);
+        *t.env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
+            let planner = storage
+                .relay(request.thread.as_deref()?)
+                .expect("read")
+                .is_some_and(|relay| relay.returns > 0);
+            planner.then(|| {
+                storage.set_paused(true).expect("pause");
+                PaneStartResult::Paused
+            })
+        }));
+        let id = t.implementing().await;
+        planner_not_started(&t, &id).await;
+        *t.env.panes.start_hook.borrow_mut() = None;
+        t.env.storage.set_paused(false).expect("resume");
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 1);
+        assert_eq!(t.env.thread(&id).state, ThreadState::Working);
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 2);
+    });
+}
+
+#[test]
+fn a_wake_held_for_its_own_thread_only_does_not_hold_the_relay() {
+    run(async {
+        let t = setup();
+        let storage = Rc::clone(&t.env.storage);
+        *t.env.panes.start_hook.borrow_mut() = Some(Rc::new(move |request| {
+            storage
+                .relay(request.thread.as_deref()?)
+                .expect("read")
+                .is_some_and(|relay| relay.returns > 0)
+                .then_some(PaneStartResult::Paused)
+        }));
+        let id = t.implementing().await;
+        planner_not_started(&t, &id).await;
+        t.sweep().await;
+        assert_eq!(t.requests.borrow().len(), 2);
     });
 }
 

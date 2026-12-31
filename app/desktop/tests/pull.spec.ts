@@ -28,7 +28,7 @@ const rows = (page: Page) => section(page).getByRole('list', { name: 'Fichiers c
 const code = (page: Page, path: string) => section(page).getByRole('group', { name: 'Changements de ' + path });
 const unfolded = (page: Page) =>
   section(page).locator('details').evaluateAll((all) => all.flatMap((el, i) => ((el as HTMLDetailsElement).open ? [i] : [])));
-const more = (page: Page) => section(page).getByRole('button', { name: 'Fichiers suivants' });
+const more = (page: Page) => section(page).getByRole('button', { name: /^(Fichiers suivants|Lecture…)$/ });
 const github = (page: Page) => section(page).getByRole('link', { name: 'Ouvrir la PR 241 sur GitHub' });
 
 /** A digit answers the question and goes to this answer. Where the focus is lost, it opens a space instead. */

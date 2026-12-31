@@ -222,9 +222,11 @@ export function withdrawn(state: Corrections, id: string): Corrections {
   return { ...state, items, words: wordsOf(items, state.words) };
 }
 
+const waiting = ({ items, words }: Corrections) => items.filter(({ id, sent }) => !sent && words[id]?.trim());
 /** Those that wait for the owner to send them. */
-export const unsentOf = ({ items, words, leaving }: Corrections) =>
-  items.filter(({ id, sent }) => !sent && words[id]?.trim() && !leaving?.ids.includes(id));
+export const unsentOf = (state: Corrections) => waiting(state).filter(({ id }) => !state.leaving?.ids.includes(id));
+/** How many their agent has not got yet: the ones on their way are among them. */
+export const leftToSend = (state: Corrections) => waiting(state).length;
 
 /** They have left. Those of a version before go: what became of them was told. */
 export function handed(state: Corrections): Corrections {

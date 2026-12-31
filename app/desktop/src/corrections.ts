@@ -1,9 +1,9 @@
 import type { Wait } from '#components/ui/button';
 import {
-  followed, foundAt, nearOf, nextNumber, placed, readCorrections, shows, withdrawn, written,
+  followed, foundAt, leftToSend, nearOf, nextNumber, placed, readCorrections, shows, withdrawn, written,
   type Correction, type Corrections,
 } from './correction';
-import type { Scope } from './desktop';
+import { pullAt, type Scope } from './desktop';
 import { cachePrefix, operationId } from './dialogue';
 import { saved, shared } from './kept';
 import type { Pull } from './proofs';
@@ -87,3 +87,6 @@ export function correctionsOf(scope: Scope, pull?: Pull | null) {
   desks.set(key, own);
   return own;
 }
+
+/** How many corrections of the pull request at this address its agent has not got yet. */
+export const useLeftToSend = (scope: Scope, url?: string) => correctionsOf(scope, pullAt(url)).kept.useOf(leftToSend);

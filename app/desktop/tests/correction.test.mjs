@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import {
-  became, followed, foundAt, handed, inShort, letterBack, nearOf, nextNumber, placed, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
+  became, followed, foundAt, handed, inShort, leftToSend, letterBack, nearOf, nextNumber, placed, readCorrections, sentSubject, takeBack, told, unsentOf, withdrawn, written,
 } from '../src/correction.ts';
 import { patchLines } from '../src/pull.ts';
 import { letter, propose, toSend } from '../src/writing.ts';
@@ -292,6 +292,7 @@ test('what is written is kept with its line, even when another window has let it
   assert.equal(same.items, state.items, 'a letter changes no line');
   assert.deepEqual(unsentOf(same).map(({ id }) => id), [one.id]);
   assert.deepEqual(unsentOf(written(state, one, ' \n ')), []);
+  assert.deepEqual([same, written(state, one, ' \n '), { items: [], words: {} }].map(leftToSend), [1, 0, 0]);
 });
 
 test('one that is withdrawn comes back where it was, with its words', () => {
@@ -348,6 +349,8 @@ test('those that left are handed over with the version that was read then, and t
   const state = { items: [old, a, b], words: { old: 'Avant', [a.id]: 'Un', [b.id]: 'Deux' }, leaving: leaves };
   assert.deepEqual(handed(state), { items: [{ ...a, sent: second }, b], words: { [a.id]: 'Un', [b.id]: 'Deux' } });
   assert.deepEqual(unsentOf(state).map(({ id }) => id), [b.id], 'the ones on their way wait no more');
+  assert.equal(leftToSend(state), 2, 'but nobody has them yet');
+  assert.equal(leftToSend(handed(state)), 1);
   const again = handed({ ...handed(state), leaving: { ...leaves, operation: 'op2', ids: [b.id] } });
   assert.deepEqual(again.items.map(({ sent }) => sent), [second, second], 'both of this version');
   assert.equal(handed(again), again, 'another window can have said so already');

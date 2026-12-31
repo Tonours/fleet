@@ -206,9 +206,9 @@ impl Orders {
             return Err(CallError::refused("only a closed order can be assessed"));
         };
         let abandoned = order.phase == OrderPhase::Abandoned;
-        if abandoned && assessment.outcome != Outcome::Unknown {
+        if abandoned && (assessment.outcome != Outcome::Unknown || assessment.pr.is_some()) {
             return Err(CallError::refused(
-                "an abandoned order cannot have a delivery outcome",
+                "an abandoned order cannot have a delivery outcome or follow-up PR",
             ));
         }
         if !abandoned

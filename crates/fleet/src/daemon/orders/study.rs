@@ -704,7 +704,7 @@ impl Orders {
             route: place.route().into(),
             binding,
             device,
-            edited: request != found.request,
+            edited: request != found.request.trim(),
             report: replay.as_ref().map(|(binding, _)| binding.clone()),
         };
         self.deciding.borrow_mut().insert(id.to_string());
@@ -852,7 +852,7 @@ fn found(
         let Some(target) = bindings.get(&one.target) else {
             continue;
         };
-        if !one.valid(orders) || !slugs.insert(one.slug.clone()) {
+        if !one.valid(orders) || !slugs.insert((one.target.clone(), one.slug.clone())) {
             continue;
         }
         let mut stored = json!(one);
@@ -874,4 +874,41 @@ fn found(
         "traces":counted(traces),"coverage":coverage,
     });
     Ok((body, kept))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slug_is_unique_within_its_target() {
+        let item = |target: &str| {
+            json!({
+                "target": target, "slug": "fix-tests", "title": "Fix tests", "cause": "A missing fixture",
+                "request": "Restore the fixture.", "proof": "Run the suite.",
+                "evidence": [{"order": "o1", "quote": "The fixture is missing."}]
+            })
+        };
+        let report = serde_json::from_value(json!({
+            "schema_version": 1, "status": "complete",
+            "improvements": [item("p1"), item("p1"), item("p2")]
+        }))
+        .unwrap();
+        let targets = ["p1", "p2"]
+            .map(|name| {
+                (
+                    name.into(),
+                    Target {
+                        binding: name.into(),
+                        route: "order",
+                    },
+                )
+            })
+            .into();
+        let (body, kept) = found(report, &["o1".into()], &BTreeMap::new(), &targets).unwrap();
+        assert_eq!(body["refused"], 1);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0]["target"], "p1");
+        assert_eq!(kept[1]["target"], "p2");
+    }
 }

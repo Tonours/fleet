@@ -187,10 +187,16 @@ impl Storage {
         self.with("find a repeated order", |conn| {
             query_one(
                 conn,
-                "SELECT id FROM factory_orders WHERE project = ? AND repo = ?
-                 AND request = (SELECT request FROM factory_orders WHERE id = ?)
-                 AND created_at > ? ORDER BY created_at, rowid LIMIT 1",
-                params![order.project, order.repo, order.id, order.closed_at],
+                "SELECT later.id FROM factory_orders original
+                 JOIN factory_orders later ON later.project = original.project
+                   AND later.repo = original.repo AND later.request = original.request
+                 WHERE original.id = ? AND later.created_at > original.closed_at
+                   AND (SELECT json_extract(body, '$.expected', '$.mustNotChange')
+                        FROM factory_facts WHERE order_id = original.id ORDER BY seq LIMIT 1)
+                    IS (SELECT json_extract(body, '$.expected', '$.mustNotChange')
+                        FROM factory_facts WHERE order_id = later.id ORDER BY seq LIMIT 1)
+                 ORDER BY later.created_at, later.rowid LIMIT 1",
+                [&order.id],
                 |row| row.get(0),
             )
         })

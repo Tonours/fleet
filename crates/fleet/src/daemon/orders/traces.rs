@@ -35,6 +35,7 @@ pub(super) fn reader_digest(script: &Path) -> Option<String> {
         "factory-events.mjs",
         "factory-traces.mjs",
         "factory-metrics.mjs",
+        "verified-usage.mjs",
     ]
     .map(|name| digest(&lib.join(name)));
     if modules.iter().all(Option::is_none) {

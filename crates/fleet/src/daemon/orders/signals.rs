@@ -165,8 +165,8 @@ impl Orders {
         let count = |kind: &str| facts.iter().filter(|f| f.kind == kind).count();
         let source = facts
             .iter()
-            .find(|f| f.kind == "phase")
-            .map(|f| &f.body["provenance"])
+            .filter(|f| f.kind == "phase")
+            .find_map(|f| f.body.get("provenance").filter(|p| p.is_object()))
             .unwrap_or(&Value::Null);
         let mut read = Reading {
             provenance: json!({

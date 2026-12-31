@@ -413,8 +413,8 @@ impl Storage {
                     || '-' || (SELECT COALESCE(SUM(CASE status WHEN 'running' THEN 1 ELSE 2 END), 0) FROM factory_studies)
                     || '-' || (SELECT COALESCE(SUM(CASE state WHEN 'open' THEN 1 WHEN 'started' THEN 2 ELSE 3 END), 0) FROM factory_improvements)
                     || '-' || COALESCE((SELECT group_concat(mark,'.') FROM (
-                        SELECT t.id || t.created_at || t.state || IFNULL(t.pr_state,'') ||
-                               IFNULL(t.pr_number,'') || IFNULL(t.resolution,'') AS mark
+                        SELECT json_array(t.id, t.created_at, t.state, t.pr_state,
+                                          t.pr_number, t.pr_url, t.resolution) AS mark
                         FROM factory_improvements i JOIN threads t ON t.id=i.work
                         WHERE i.state='started' ORDER BY t.id)), '')
                     || '-' || COALESCE((SELECT group_concat(id || state, '.') FROM (

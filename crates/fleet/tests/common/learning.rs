@@ -75,6 +75,7 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
         for invalid in [
             json!({"outcome":"clear"}),
             json!({"pr":0}),
+            json!({"pr":24,"cause":"unknown"}),
             json!({"reason":"go"}),
             json!({"cause":"owner"}),
             json!({"outcome":"merged"}),
@@ -117,6 +118,63 @@ fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo()
         let matched = assessment(&made.orders, "o-n1");
         assert_eq!(matched["restart"], "o-n2");
         assert_eq!(matched["restartSource"], "request");
+    });
+}
+
+#[test]
+fn automatic_restarts_require_both_original_expectations() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let conn = db(&made.env);
+        let admitted =
+            json!({"phase":"admitted","expected":"shows all orders","mustNotChange":"filters"});
+        closed(
+            &made.env,
+            &made.repo,
+            "first",
+            None,
+            &[("phase", admitted.clone())],
+        );
+        conn.execute(
+            "UPDATE factory_orders SET phase='abandoned' WHERE id='o-first'",
+            [],
+        )
+        .unwrap();
+        for (slug, facts) in [
+            (
+                "other",
+                json!({"phase":"admitted","expected":"shows open orders","mustNotChange":"filters"}),
+            ),
+            (
+                "scope",
+                json!({"phase":"admitted","expected":"shows all orders","mustNotChange":"sorting"}),
+            ),
+            (
+                "removed",
+                json!({"phase":"admitted","expected":"shows all orders"}),
+            ),
+            ("same", admitted),
+        ] {
+            dated(
+                &made,
+                &made.repo,
+                slug,
+                "2026-12-02T00:00:00.000Z",
+                &[("phase", facts)],
+            );
+            conn.execute(
+                "UPDATE factory_orders SET request='o-first' WHERE slug=?",
+                [slug],
+            )
+            .unwrap();
+            let outcome = assessment(&made.orders, "o-first");
+            if slug == "same" {
+                assert_eq!(outcome["restart"], "o-same");
+                assert_eq!(outcome["restartSource"], "request");
+            } else {
+                assert!(outcome["restart"].is_null(), "{slug}: {outcome}");
+            }
+        }
     });
 }
 
@@ -192,6 +250,17 @@ fn a_new_checkout_with_the_same_name_needs_a_new_study() {
         let decided = made.call(json!({})).await.unwrap();
         assert_eq!(decided["improvements"][0]["learning"]["reason"], "scope");
         assert_eq!(decided["improvements"][0]["state"], "dismissed");
+    });
+}
+
+#[test]
+fn surrounding_spaces_in_a_proposal_do_not_count_as_an_owner_edit() {
+    run(async {
+        let mut item = measured("tests");
+        item["request"] = json!("  Add the missing fixture.\n");
+        let made = Studied::new(1, true, Some(&[item]));
+        work(&made).await;
+        assert_eq!(proposal(&made).await["learning"]["edited"], false);
     });
 }
 
@@ -897,6 +966,7 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
         let lib = made.scripts.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
         let parser = lib.join("factory-events.mjs");
+        let usage = lib.join("verified-usage.mjs");
         let rules = made
             .scripts
             .parent()
@@ -904,6 +974,7 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
             .join("workflow/agent-rules.md");
         std::fs::write(&rules, "first rules").unwrap();
         std::fs::write(&parser, "first reader").unwrap();
+        std::fs::write(&usage, "first cache counter").unwrap();
         let order = start(&made.orders).await.unwrap();
         let id = id_of(&order);
         let read = || made.env.storage.order_facts(&id).unwrap()[1].body["provenance"].clone();
@@ -933,8 +1004,37 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
             known["recipeFile"]
         );
         assert_eq!(known["recipeFile"].as_str().unwrap().len(), 64);
+        std::fs::write(&usage, "updated cache counter").unwrap();
+        let changed = made
+            .orders
+            .start(Some(&params(&[
+                ("slug", json!("recount")),
+                ("task", json!("Count cache writes.")),
+            ])))
+            .await
+            .unwrap();
+        let last = made.env.storage.order_facts(&id_of(&changed)).unwrap();
+        assert_ne!(
+            last[1].body["provenance"]["study"],
+            next[1].body["provenance"]["study"]
+        );
         std::fs::write(made.scripts.join("factory-study"), "changed").unwrap();
         assert_eq!(read(), known);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='abandoned',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let study = made.call(json!({})).await.unwrap();
+        let settings = &study["diagnostics"]["provenance"];
+        assert_eq!(settings["rules"], json!({"distinct":1, "unknown":0}));
+        for key in ["model", "effort"] {
+            let supplied = known["requested"][key]
+                .as_str()
+                .is_some_and(|s| !s.is_empty());
+            assert_eq!(settings[key]["distinct"], u8::from(supplied));
+        }
     });
 }
 
@@ -1332,6 +1432,32 @@ fn shared_decisions_and_pending_suggestions_remain_visible_to_the_next_project()
 }
 
 #[test]
+fn a_change_of_pull_url_alone_invalidates_the_orders_mark() {
+    run(async {
+        let made = Studied::new(1, false, Some(&[measured("tests")]));
+        let thread = work(&made).await;
+        let storage = &made.env.storage;
+        let mark = |org| {
+            storage
+                .set_thread_pr(
+                    &thread,
+                    Some(&ThreadPr {
+                        number: 17,
+                        url: format!("https://github.com/{org}/a/pull/17"),
+                        state: PrState::Open,
+                        waiting: None,
+                    }),
+                )
+                .unwrap();
+            storage.orders_mark().unwrap()
+        };
+        let first = mark("acme");
+        assert_eq!(first, mark("acme"));
+        assert_ne!(first, mark("new-owner"));
+    });
+}
+
+#[test]
 fn the_owner_can_verify_an_open_pr_after_resolution_and_after_pruning() {
     run(async {
         for prune in [false, true] {
@@ -1489,6 +1615,7 @@ fn comparisons_distinguish_mixed_settings_from_missing_evidence() {
                 "phase": "planning",
                 "provenance":{"rules": rules, "requested":{"model":model, "effort":"high"}}
             })));
+                rows.insert(0, ("phase", json!({"phase":"admitted"})));
                 dated(&made, &made.repo, slug, at, &rows);
             };
         let early = "2026-10-01T00:00:00.000Z";

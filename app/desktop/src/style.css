@@ -778,6 +778,8 @@
   .reading-copy li > p + p { margin-top: 0.5rem }
   .reading-copy strong { font-weight: var(--font-weight-semibold) }
 
+  /* What another press holds for a moment does not blink. It greys if that lasts, and comes back at once. */
+  [data-variant]:is(:disabled, [aria-disabled=true]) { transition: opacity 0s 300ms }
   /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
   @media (prefers-reduced-motion: no-preference) {
     [data-variant],

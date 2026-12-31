@@ -26,7 +26,8 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
   const [busy, setBusy] = useState(false);
   const [seen, setSeen] = useState(connection);
   const body = useRef<HTMLDivElement>(null);
-  const request = useRef(0);
+  /** The gesture whose answer is awaited. Aborted, nothing waits for it any more. */
+  const request = useRef(new AbortController());
   const focus = useRef<string>(undefined);
 
   function erase(reason?: string) {
@@ -42,23 +43,20 @@ export function useTraversal<List extends { rows: Row[] }, Selection extends { r
     erase(ended.lost);
   }
   // A read belongs to the run and the window that asked for it.
-  useLayoutEffect(
-    () => () => {
-      request.current++;
-    },
-    [connection],
-  );
+  useLayoutEffect(() => () => request.current.abort(), [connection]);
 
   /** The answer to the latest gesture, or nothing once another one or an erasure took over. */
   async function ask<T>(read: () => Promise<T>): Promise<T | undefined> {
-    const mine = ++request.current;
+    request.current.abort();
+    const { signal } = (request.current = new AbortController());
+    const dropped = new Promise<undefined>((done) => signal.addEventListener('abort', () => done(undefined)));
     setBusy(true);
     setNote(undefined);
     try {
-      const reply = await read();
-      if (mine === request.current) return reply;
+      const reply = await Promise.race([read(), dropped]);
+      if (!signal.aborted) return reply;
     } catch (error) {
-      if (mine !== request.current) return undefined;
+      if (signal.aborted) return undefined;
       const kept = unsent(error);
       if (kept) hold(kept);
       else erase(`${error === 'rejected' ? 'Lecture refusée par Fleet' : failures[failureOf(error)]}. La liste est effacée.`);

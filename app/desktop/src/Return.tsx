@@ -19,6 +19,7 @@ import {
 } from './dialogue';
 import { point, shortName, wholeName } from './names';
 import type { Asked, Listed } from './opening';
+import { presses } from './presses';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
@@ -85,6 +86,7 @@ export function useReturn(
   const poll = usePoll(space === 'chief');
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
+  const [pressed] = useState(presses);
   const [returning, setReturning] = useState<Desktop>();
   const [preview, setPreview] = useState<Saved>();
   const [problem, setProblem] = useState(false);
@@ -136,13 +138,13 @@ export function useReturn(
         positions.current.clear();
         setPreview(undefined);
       }
-      return;
+      return pressed.end();
     }
     if (waiting) return;
     const { board } = current.current;
     const { cursor } = board.desktop.feed;
     const saved = positions.current.get(mapped);
-    if (mapped === 'feed' && saved?.summary && !saved.lists) return;
+    if (mapped === 'feed' && saved?.summary && !saved.lists) return pressed.end();
     let active = true;
     reading.current = true;
     exchange(current.current, 'read', { cursor, space: mapped, mark: false })
@@ -166,7 +168,9 @@ export function useReturn(
         if (active && error !== 'refused' && mapped === 'feed') setProblem(true);
       })
       .finally(() => {
-        if (active) reading.current = false;
+        if (!active) return;
+        reading.current = false;
+        pressed.end();
       });
     return () => {
       active = false;
@@ -209,7 +213,7 @@ export function useReturn(
     if (page?.hasMore && opened !== page.through.seq) return;
     pending.current.add(mapped);
     const through = page ? { through: page.through } : {};
-    exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from, ...through })
+    return exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from, ...through })
       .then((result) => {
         if (!alive.current) return;
         if (page && (
@@ -350,7 +354,15 @@ export function useReturn(
           )}
         </div>
         {problem ? (
-          <Button variant="ghost" className="h-7 px-2.5 text-xs" onClick={reread}>
+          <Button
+            variant="ghost"
+            className="h-7 px-2.5 text-xs"
+            during="Lecture…"
+            onClick={() => {
+              reread();
+              return pressed.wait();
+            }}
+          >
             Recharger
           </Button>
         ) : headline ? (

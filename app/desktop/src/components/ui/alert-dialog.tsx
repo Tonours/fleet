@@ -1,10 +1,11 @@
 import { AlertDialog as Base } from '@base-ui/react/alert-dialog';
-import { useRef, type ReactElement, type ReactNode } from 'react';
+import { cloneElement, useRef, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../../back';
-import { Button } from './button';
+import { Button, useFollowed } from './button';
 
 /**
- * Ask before something that cannot be taken back. Focus starts on `Annuler`.
+ * Ask before something that cannot be taken back. Focus starts on `Annuler`. When `confirm` gives a promise, the button
+ * that asked waits for it, and says `during`.
  */
 export function AlertDialog({
   trigger,
@@ -12,18 +13,20 @@ export function AlertDialog({
   title,
   action,
   confirm,
+  during = 'Un instant…',
   variant = 'destructive',
   disabled,
   toggled,
   children,
 }: {
   /** The button that asks. A question asked from a menu, whose lines leave with it, takes `open` instead. */
-  trigger?: ReactElement;
+  trigger?: ReactElement<{ waiting?: string }>;
   open?: boolean;
   title: string;
   /** The label of the confirming button. */
   action: string;
-  confirm: () => void;
+  confirm: () => unknown;
+  during?: string;
   /** `default` when the action sends something instead of stopping or erasing it. */
   variant?: 'default' | 'destructive';
   /** The action became impossible while the question was open. */
@@ -33,9 +36,10 @@ export function AlertDialog({
   children: ReactNode;
 }) {
   const root = useRef<Base.Root.Actions>(null);
+  const [going, follow] = useFollowed();
   return (
     <Base.Root open={open} onOpenChange={toggled} actionsRef={root}>
-      {trigger && <Base.Trigger render={trigger} />}
+      {trigger && <Base.Trigger render={going ? cloneElement(trigger, { waiting: during }) : trigger} />}
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop forceRender className="appear fixed inset-0 z-50 bg-(--scrim)" />
@@ -54,7 +58,7 @@ export function AlertDialog({
               onClick={(e) => {
                 // The second click of a double click on the trigger is not the answer.
                 if (e.detail > 1) e.preventBaseUIHandler();
-                else confirm();
+                else follow(confirm());
               }}
             >
               {action}

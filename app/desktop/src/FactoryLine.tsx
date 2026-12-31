@@ -75,7 +75,7 @@ export function useAct(scope: Scope, done: (order: string) => void) {
 }
 
 /** What ends or stops an order asks why first. */
-function Ends({ name, variant, off, confirm, children }: { name: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
+function Ends({ name, during, variant, off, confirm, children }: { name: string; during: string; variant?: 'default'; off: boolean; confirm: (reason: string) => Promise<boolean>; children: ReactNode }) {
   const [reason, setReason] = useState('');
   const extra = excess(reason.trim(), { bytes: 1000 });
   return (
@@ -89,9 +89,10 @@ function Ends({ name, variant, off, confirm, children }: { name: string; variant
       action={name}
       variant={variant}
       disabled={!reason.trim() || !!extra || off}
+      during={during}
       confirm={() => {
         setReason('');
-        void confirm(reason.trim()).then((kept) => kept && setReason(reason));
+        return confirm(reason.trim()).then((kept) => kept && setReason(reason));
       }}
     >
       <p className="m-0 text-muted-foreground">{children}</p>
@@ -111,7 +112,7 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
   const contested = objections(order) > 0;
   const id = useId();
   const retry = stopped && (
-    <Button variant="default" disabled={offline || busy} aria-describedby={contested ? id : undefined} onClick={() => void send({ act: 'retry', id: order.id })}>
+    <Button variant="default" disabled={offline || busy} aria-describedby={contested ? id : undefined} during={contested ? 'Demande…' : 'Relance…'} onClick={() => send({ act: 'retry', id: order.id })}>
       {contested ? 'Faire vérifier' : 'Relancer'}
     </Button>
   );
@@ -122,16 +123,16 @@ export function Acts({ scope, order, offline, acted, children }: { scope: Scope;
         {children}
         {!contested && retry}
         {can('resume') && (
-          <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'resume', id: order.id })}>
+          <Button variant="default" disabled={offline || busy} during="Reprise…" onClick={() => send({ act: 'resume', id: order.id })}>
             Reprendre
           </Button>
         )}
         {can('suspend') && (
-          <Ends name="Suspendre" variant="default" off={offline || busy} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
+          <Ends name="Suspendre" during="Suspension…" variant="default" off={offline || busy} confirm={(reason) => send({ act: 'suspend', id: order.id, reason })}>
             Fleet ne réveille plus son agent et ne lance plus de relecture. Ce qui tourne déjà va à son terme. Tu le reprends quand tu veux.
           </Ends>
         )}
-        <Ends name="Abandonner" off={offline || busy} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
+        <Ends name="Abandonner" during="Abandon…" off={offline || busy} confirm={(reason) => send({ act: 'abandon', id: order.id, reason })}>
           Fleet cesse de le suivre. Son agent, sa branche et sa PR restent comme ils sont.
         </Ends>
       </div>
@@ -298,7 +299,7 @@ export function NewOrder({ scope, projects, expects, offline, started }: { scope
       </fieldset>
       <Problem ref={refused}>{problem}</Problem>
       <div data-part="sends">
-        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={!busy && (offline || !form.task.trim() || Object.values(extra).some(Boolean))}>
+        <Button type="submit" variant="default" waiting={busy && 'Lancement…'} disabled={offline || !form.task.trim() || Object.values(extra).some(Boolean)}>
           Lancer sur {project}
         </Button>
       </div>
@@ -401,7 +402,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
   const lessons = read.lessons.filter((one) => changes(now, taught(now, one), read.recipe.wakes).length > 0);
   const refuse = (lesson: Lesson) =>
     // Alone, on the line as it is saved: a draft beside it is neither sent nor lost.
-    void save(
+    save(
       read.revision,
       { ...read.workflow, dismissed: [...read.workflow.dismissed, lesson.id] },
       'Proposition écartée. Elle ne reviendra pas.',
@@ -619,12 +620,7 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
             </Button>
           ) : (
             <>
-              <Button
-                variant="default"
-                waiting={busy && 'Un instant…'}
-                disabled={!busy && (offline || wrong.length > 0)}
-                onClick={() => void save(read.revision)}
-              >
+              <Button variant="default" disabled={offline || busy || wrong.length > 0} onClick={() => save(read.revision)}>
                 Enregistrer
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => setStep('edit')}>

@@ -8,6 +8,7 @@ import { label, memberPull, type AgentPull, type Member, type Reading, type Scop
 import { statusText } from './facts';
 import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
+import { presses } from './presses';
 import { checksLine, unfolded } from './pull';
 import { FileChanges, NextFiles } from './PullFiles';
 import { identity } from './requests';
@@ -138,6 +139,11 @@ function KnownPull({
 
   const reading = busy || unread || due;
   const blocked = reading || stale || !!problem;
+  /** The press on the next files: the ones that are read again by themselves are nobody's press. */
+  const [more] = useState(presses);
+  useLayoutEffect(() => {
+    if (!short || !reading) more.end();
+  });
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
@@ -156,10 +162,11 @@ function KnownPull({
                   variant="link"
                   className="border-0 p-0 text-base text-foreground"
                   aria-disabled={busy || stale}
+                  during="Lecture…"
                   onClick={() => {
                     if (busy || stale) return;
                     setTries(0);
-                    void load('detail', true);
+                    return load('detail', true);
                   }}
                 >
                   Réessayer
@@ -196,7 +203,7 @@ function KnownPull({
       )}
       {detail && shown.length < detail.changed && (
         <div className={cn('flex items-center gap-3 px-(--inset) pt-4', !shown.length && 'border-t')}>
-          {!shown.length && reading ? (
+          {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">
               Lecture des fichiers…
             </p>
@@ -206,11 +213,13 @@ function KnownPull({
                 read={shown.length}
                 className="phone:min-h-11"
                 aria-disabled={blocked}
+                during="Lecture…"
                 onClick={({ currentTarget }) => {
                   if (blocked) return;
                   pressed.current = currentTarget;
                   want(shown.length + 20);
                   setTries(0);
+                  return more.wait();
                 }}
               />
               {shown.length > 0 && (

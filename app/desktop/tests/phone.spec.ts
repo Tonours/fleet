@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source } from './rig';
+import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source, tool } from './rig';
 import { pocket, small } from './phone';
 import type { Reading } from '../src/desktop';
 
@@ -324,6 +324,25 @@ test.describe('a phone', () => {
       if (failure !== 'locked') await main.getByRole('button', { name: 'Réessayer' }).tap();
       await expect(tab(page, /^Fleet/)).toBeVisible();
     });
+
+  test('a reading asked for by hand ends with the one that takes its place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    let last: Reading | undefined;
+    const rig = await open(page, (board) => void (last = board), true, true, { now });
+    await tool(page, 'Diagnostic');
+    const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
+    const lost = rig.holdRequest('snapshot');
+    await dialog.getByRole('button', { name: 'Actualiser' }).click();
+    await expect(dialog.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+    await expect.poll(lost.waiting).toBe(true);
+    /** The phone has its link back: what was being read never comes, and nothing has changed since. */
+    const next = rig.holdRequest('snapshot');
+    await page.evaluate(() => void dispatchEvent(new Event('online')));
+    await expect.poll(next.waiting).toBe(true);
+    next.release(last);
+    await expect(dialog.locator('button[data-waiting]')).toHaveCount(0);
+    lost.release('offline');
+  });
 
   test('back from sleep, Fleet reads again at once and says how old the rest is', { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });

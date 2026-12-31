@@ -643,7 +643,8 @@ export function Reviews({
                 variant="soft"
                 className="mt-2"
                 aria-disabled={disabled || busy}
-                onClick={() => void load(archive.length)}
+                during="Lecture…"
+                onClick={() => load(archive.length)}
               >
                 Charger les anciens essais
               </Button>
@@ -845,7 +846,8 @@ export function Reviews({
           variant="outline"
           className="my-2"
           aria-disabled={disabled || busy}
-          onClick={() => void load(archive.length)}
+          during="Lecture…"
+          onClick={() => load(archive.length)}
         >
           Charger les anciens essais
         </Button>

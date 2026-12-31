@@ -49,7 +49,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
             variant="outline"
             className="justify-self-start"
             waiting={busy && 'Lancement…'}
-            disabled={!busy && offline}
+            disabled={offline}
             onClick={() => void send({ act: 'start', ...draft })}
           >
             Lancer sur {project}

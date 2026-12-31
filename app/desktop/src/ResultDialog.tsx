@@ -280,7 +280,8 @@ export function ResultDialog({
     const mutation = ['record', 'correct', 'publish', 'share'].includes(q.action);
     if (scope.disabled || running.current || (mutation && disabled)) return;
     running.current = true;
-    offer(undefined);
+    /** The button of a release waits in its place. */
+    if (q.action !== 'release') offer(undefined);
     wait(true);
     notify('');
     let stored: ReturnType<typeof reserve> | undefined;
@@ -289,6 +290,7 @@ export function ResultDialog({
     acknowledged.current = '';
     const session = connection.current;
     let candidate: typeof releasable;
+    let offered: typeof releasable;
     let reading = false;
     const started = era.current;
     due.current = false;
@@ -390,7 +392,7 @@ export function ResultDialog({
         result.publication?.state === 'unknown' &&
         result.publication.operation === candidate.operation
       )
-        offer(candidate);
+        offered = candidate;
       notify(note);
     } catch (error) {
       if (!alive.current) return;
@@ -412,7 +414,10 @@ export function ResultDialog({
       // Carry a write receipt across the scheduled reread, never a stale read error.
       if (started !== era.current && note) acknowledged.current = note;
       running.current = false;
-      if (alive.current) wait(false);
+      if (alive.current) {
+        offer(offered);
+        wait(false);
+      }
     }
   }
   async function loadPair(p: Proof) {
@@ -481,7 +486,7 @@ export function ResultDialog({
         <Observation proof={p} pair={pairs[p.id]} at={scope.board.at} past={past} peers={heads} />
         <div className={actions}>
           {p.images && !pairs[p.id] && (
-            <Button variant="outline" disabled={busy || scope.disabled} onClick={() => loadPair(p)}>
+            <Button variant="outline" disabled={busy || scope.disabled} during="Lecture…" onClick={() => loadPair(p)}>
               Voir les captures
             </Button>
           )}
@@ -489,6 +494,7 @@ export function ResultDialog({
             <Button
               variant="outline"
               disabled={disabled}
+              during="Préparation…"
               onClick={() => run({ action: 'prepare', proof: p.id })}
             >
               Préparer le partage des captures
@@ -500,6 +506,7 @@ export function ResultDialog({
             <Button
               variant="outline"
               disabled={busy || scope.disabled}
+              during="Vérification…"
               onClick={() => run({ action: 'operation', operation: p.upload })}
             >
               Vérifier le partage
@@ -560,12 +567,13 @@ export function ResultDialog({
     </section>
   );
   const reload = proofs && (home || requesting || !live) && (
-    <Button variant="outline" className="mr-auto" disabled={busy || scope.disabled} onClick={() => run()}>
+    <Button variant="outline" className="mr-auto" disabled={busy || scope.disabled} during="Lecture…" onClick={() => run()}>
       Recharger le résultat
     </Button>
   );
+  /** Each has its key: a button that waits would hand its wait over to the one that takes its place. */
   const step = preview ? (
-    <>
+    <Fragment key="preview">
       <Button variant="ghost" disabled={busy} onClick={() => review(undefined)}>
         Retour
       </Button>
@@ -580,7 +588,8 @@ export function ResultDialog({
           title={`Partager les captures dans ${pr.repo} ?`}
           action="Partager les captures"
           disabled={disabled}
-          confirm={() => void run({ action: 'share', proof: preview.proof!.id, preview: preview.preview })}
+          during="Partage…"
+          confirm={() => run({ action: 'share', proof: preview.proof!.id, preview: preview.preview })}
         >
           <p>
             {visibility(preview.visibility)}. Les images entrent dans l’historique Git du dépôt et pourront y
@@ -591,48 +600,47 @@ export function ResultDialog({
         <Button
           variant="default"
           disabled={disabled}
-          onClick={firstClick(
-            () => void run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly }),
-          )}
+          during="Publication…"
+          onClick={firstClick(() => run({ action: 'publish', preview: preview.preview, textOnly: preview.textOnly }))}
         >
           Publier sur la PR
         </Button>
       )}
-    </>
+    </Fragment>
   ) : editor && c ? (
-    <>
+    <Fragment key="editor">
       <Button variant="ghost" disabled={busy} onClick={() => edit(undefined)}>
         Plus tard
       </Button>
       <Button
         variant={live ? 'default' : 'outline'}
         disabled={disabled || !complete}
-        onClick={firstClick(
-          () =>
-            void run(
-              correcting
-                ? { action: 'correct', request: editor.request }
-                : {
-                    action: 'record',
-                    check:
-                      c.kind === 'ui'
-                        ? c
-                        : {
-                            scenario: c.scenario,
-                            title: c.title,
-                            steps: c.steps,
-                            after: c.after,
-                            kind: 'manual',
-                            result: c.result,
-                          },
-                    images: c.kind === 'ui' ? (files as Pair) : undefined,
-                  },
-            ),
+        during={correcting ? 'Envoi…' : 'Enregistrement…'}
+        onClick={firstClick(() =>
+          run(
+            correcting
+              ? { action: 'correct', request: editor.request }
+              : {
+                  action: 'record',
+                  check:
+                    c.kind === 'ui'
+                      ? c
+                      : {
+                          scenario: c.scenario,
+                          title: c.title,
+                          steps: c.steps,
+                          after: c.after,
+                          kind: 'manual',
+                          result: c.result,
+                        },
+                  images: c.kind === 'ui' ? (files as Pair) : undefined,
+                },
+          ),
         )}
       >
         {correcting ? 'Envoyer à l’agent' : 'Enregistrer mon observation'}
       </Button>
-    </>
+    </Fragment>
   ) : requesting ? (
     proofs && (
       <Button variant="ghost" onClick={() => ask(false)}>
@@ -641,7 +649,7 @@ export function ResultDialog({
     )
   ) : (
     shown && (
-      <>
+      <Fragment key="home">
         <Button
           variant={next === 'record' ? 'default' : 'outline'}
           disabled={disabled}
@@ -652,11 +660,12 @@ export function ResultDialog({
         <Button
           variant={next === 'publish' ? 'default' : 'outline'}
           disabled={disabled || !shown.current.length || shown.publication?.state === 'unknown'}
+          during="Préparation…"
           onClick={() => run({ action: 'preview' })}
         >
           Préparer la section Vérifications
         </Button>
-      </>
+      </Fragment>
     )
   );
   /** What covers the result, one over the other. Closing it is all that is left while something is on its way. */
@@ -783,6 +792,7 @@ export function ResultDialog({
             <Button
               variant="outline"
               disabled={busy || scope.disabled}
+              during="Vérification…"
               onClick={() => run({ action: 'operation', operation: entry.operation })}
             >
               {entry.absent ? 'Revérifier cette demande' : 'Consulter l’opération'}
@@ -818,6 +828,7 @@ export function ResultDialog({
             <Button
               variant="default"
               disabled={disabled}
+              during="Lecture…"
               onClick={() => run({ action: 'release', ...release })}
             >
               Relire la PR et lever le blocage
@@ -1004,6 +1015,7 @@ export function ResultDialog({
                   <Button
                     variant="outline"
                     disabled={busy || scope.disabled}
+                    during="Vérification…"
                     onClick={() => run({ action: 'operation', operation: v.publication!.operation })}
                   >
                     Vérifier la publication
@@ -1013,6 +1025,7 @@ export function ResultDialog({
                   <Button
                     variant="outline"
                     disabled={disabled || v.publication?.state === 'unknown'}
+                    during="Préparation…"
                     onClick={() => run({ action: 'preview', textOnly: true })}
                   >
                     Texte seul
@@ -1032,6 +1045,7 @@ export function ResultDialog({
                   <Button
                     variant="outline"
                     disabled={busy || scope.disabled}
+                    during="Lecture…"
                     onClick={() => run({ action: 'detail', before: v.history.at(-1)!.id })}
                   >
                     Plus anciennes

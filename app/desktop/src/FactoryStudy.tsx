@@ -90,7 +90,7 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={offline || busy} onClick={() => void send({ act: 'study' })}>
+            <Button variant="outline" disabled={offline || busy} during="Lancement…" onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
@@ -118,10 +118,10 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Reason one={one} study={study} />
                       <div className="mt-1 flex flex-wrap gap-2">
-                        <Button variant="default" disabled={offline || busy} onClick={() => void send({ act: 'improve', id: one.id })}>
+                        <Button variant="default" disabled={offline || busy} during="Lancement…" onClick={() => send({ act: 'improve', id: one.id })}>
                           Lancer sur {one.target}
                         </Button>
-                        <Button variant="ghost" disabled={offline || busy} onClick={() => void send({ act: 'dismiss', id: one.id })}>
+                        <Button variant="ghost" disabled={offline || busy} onClick={() => send({ act: 'dismiss', id: one.id })}>
                           Écarter
                         </Button>
                       </div>

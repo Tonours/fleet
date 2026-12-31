@@ -384,7 +384,8 @@ test.describe('bar', () => {
     const before = await there();
     const snapshot = holdRequest('snapshot');
     await choose(page, 'macbook-work');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+    // Both the day and the Chief can still be present while the source changes.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Connexion à macbook-work…']);
     expect(await there()).toBe(before);
     snapshot.pass();
     await expect.poll(() => names(page)).toEqual(['Filtres de recherche']);

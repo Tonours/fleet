@@ -55,7 +55,7 @@ test('The factory opens on what waits for the owner and shows the way of an orde
   await rows(page).first().click();
   await expect(title(page)).toHaveText('Corriger la redirection après la connexion');
   await expect(act(page).getByRole('heading')).toHaveText('Prêt, à regarder');
-  await expect(act(page).getByRole('button').first(), 'the gravest first').toHaveText('La PR supprime un fichier de tests : tests/login.test.ts, dans Changement');
+  await expect(act(page).getByRole('button').first(), 'the gravest first').toHaveText('La PR supprime un fichier de tests : tests/login.test.ts');
   await stepsAre(page).toEqual(['Changement, fait', 'Contrôles, fait', 'Relecture, fait', 'Fusion, à toi']);
 
   await look(page, 'Exporter');
@@ -281,7 +281,7 @@ for (const [when, phases, where] of lives) {
       const offers = act(page).locator('[data-part=does] [data-variant]');
       await expect.poll(() => offers.count(), `${word}: one act at most`).toBeLessThanOrEqual(1);
       const { pr, hold } = every[i];
-      if (acts === 'Débloquer' && pr && !hold?.includes('fleet order retry')) await expect(offers).toHaveText(`Ouvrir #${pr.number}`);
+      if (acts === 'Débloquer' && pr && !hold?.includes('fleet order retry')) await expect(offers).toHaveText(`Ouvrir #${pr.number} sur GitHub`);
       await expect(sheet(page).getByRole('status').filter({ hasText: `Ordre cas-${i} : ` })).toContainText(`Ordre cas-${i} : ${says}`);
       if (then) await expect(act(page)).toContainText(then.replace('Seul Claude', 'Seul son agent').replace('Claude', 'son agent'));
       if (own.who === 'owner') {
@@ -760,7 +760,7 @@ test('An order to arbitrate shows what its owner needs, then has its version che
 
   const check = act(page).getByRole('button', { name: 'Faire vérifier' });
   await expect(check).toHaveAccessibleDescription(/une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent/);
-  await expect(act(page).getByRole('button'), 'the one act').toHaveCount(1);
+  await expect(act(page).locator('[data-part=does]').getByRole('button'), 'the one act').toHaveCount(1);
   await expect(sheet(page).getByRole('link', { name: 'PR #12 sur GitHub' })).toBeVisible();
   await check.click();
   await expect(act(page)).toContainText('Un autre agent relit le changement.');
@@ -808,8 +808,11 @@ test('An order to arbitrate names the tests that its change weakens before what 
   const told = act(page).getByRole('button', { name: `La PR ajoute de quoi empêcher des tests de tourner : ${long} (test.skip), dans Changement` });
   await expect(act(page).locator('[data-part=points] > *')).toHaveText([
     'Seul son agent a répondu à 1 objection grave. Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle.',
-    'La PR supprime un fichier de tests : tests/login.test.ts, dans Changement',
+    'La PR supprime un fichier de tests : tests/login.test.ts',
     /^La PR ajoute de quoi empêcher des tests de tourner/,
+    'Fichiers pas tous lus ici',
+    'Tests d’attaque gardés : seul son agent le dit',
+    /^Faire vérifier lance une relecture de plus/,
   ]);
   const check = act(page).getByRole('button', { name: 'Faire vérifier' });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -835,7 +838,7 @@ test('An order to arbitrate names the optional checks that failed before what it
   const action = `${settle(1)}; look first at its optional checks that failed: compare`;
   await factory(page, [{ ...contested, action, pr: { ...contested.pr!, optional } }]);
   await enter(page);
-  const short = list(page).getByText('Compare en échec', { exact: true });
+  const short = list(page).getByText('Compare en échec, tests d’attaque non vérifiés', { exact: true });
   await expect(short).toHaveAttribute('data-tone', 'attention');
   const [marks, state] = [list(page).locator('[data-order=tva] .order-marks'), list(page).getByText('Une objection', { exact: true })];
   for (const width of [350, 390, 1280, 1512]) {
@@ -915,7 +918,7 @@ test('A review that only its agent answered asks for nothing while the other one
     evidence: evidence({ 'review.logic': only('logic'), 'review.threat': { state: 'waiting', why: 'round 2 runs' } }),
   }]);
   await enter(page);
-  await expect(list(page)).toContainText('En relecture');
+  await expect(list(page)).toContainText('Relecture, tour 2');
   await look(page, 'Arrondir la TVA');
   await expect(part(page, 'Relecture')).toContainText('Un agent qui n’a rien écrit du changement le relit.');
   await expect(part(page, 'Relecture')).not.toContainText('La relecture s’est arrêtée');
@@ -942,7 +945,7 @@ test('A change merged on the word of its agent alone goes on saying so', { tag: 
   await expect(part(page, 'Relecture')).not.toContainText(/n’a plus rien de bloquant contre cette version|par un autre modèle/);
   await expect(disputed(page)).toHaveCount(1);
   await expect(disputed(page).locator('.text-success, .text-warning'), 'neither given nor waited for').toHaveCount(0);
-  await expect(act(page).getByRole('button')).toHaveCount(0);
+  await expect(act(page).getByRole('button'), 'nothing is left to settle').toHaveText(['Fermer l’onglet']);
 });
 
 test('A change merged before its review was given never says that it was reviewed', { tag: '@flow' }, async ({ page }) => {

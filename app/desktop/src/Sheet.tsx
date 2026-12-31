@@ -485,7 +485,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
         </Margin>
       </article>
       <p role="status" className="sr-only">
-        {title} : {state.now} {briefly(leftOf(order))}
+        {title} : {state.now} {[briefly(leftOf(order)), late && `État ${dated('de', late, now)}`].filter(Boolean).join('. ')}
       </p>
       {acts.asks}
       {spent && <Spent order={order} title={title} close={() => show(false)} />}

@@ -38,7 +38,7 @@ test('A sheet says what its order is worth, who works on it, and the one act tha
   await expect(agent(page).getByRole('region', { name: 'Ce que dit Claude' })).toContainText('Les trois corrections sont faites.');
   const act = agent(page).getByRole('region', { name: 'Prêt à fusionner' });
   await expect(act.locator('[data-part=points] > *'), 'what is proved, then what is not').toHaveText([
-    'Contrôles exigés, 3 sur 3', 'Relecture : rien de bloquant', '2 remarques à lire, dans Relecture', '3 fichiers à lire, dans Changement',
+    'Contrôles exigés, 3 sur 3', 'Relecture : rien de bloquant', '2 remarques à lire', '3 fichiers à lire',
   ]);
   await expect(act.getByRole('link')).toHaveAccessibleName('Fusionner #241 sur GitHub');
 });
@@ -288,13 +288,13 @@ test('What a merge goes without is named in its foot, the gravest first, and eac
     ['Le Chief a levé 2 objections graves', 'Relecture'], ['main n’exige aucun contrôle', 'Contrôles'], ['Non vérifié : Les mots de passe', 'Résultat'],
     ['Contrôle facultatif en échec : visuel', 'Contrôles'], ['2 remarques à lire', 'Relecture'], ['3 fichiers à lire', 'Changement'],
   ];
-  await expect(act(page).getByRole('button')).toHaveText(names.map(([says, to]) => `${says}, dans ${to}`));
+  await expect(act(page).getByRole('button')).toHaveText(names.map(([says]) => says));
   await expect(act(page).locator('[data-part=points] > p'), 'what is proved says no more than it is').toHaveText(['1 contrôle a tourné et passe', 'Relecture : rien d’autre de bloquant']);
   await expect(act(page).getByRole('heading')).toHaveText('Prêt, à regarder');
   await expect(here(page)).toContainText('Prêt, à regarder');
   await expect(part(page, 'Relecture')).toContainText('Le Chief a levé 2 objections graves à ta place, en répondant à son agent.');
   for (const [says, to] of names) {
-    await act(page).getByRole('button', { name: says }).click();
+    await act(page).getByRole('button', { name: `${says}, dans ${to}`, exact: true }).click();
     await expect(part(page, to).getByRole('heading', { level: 2 }), says).toBeFocused();
   }
 });
@@ -303,13 +303,13 @@ test('Once each file is read, the foot says so, and nothing of the files of anot
   const { chat } = await read(page, ready({ remarks: 0 }));
   const files = act(page).locator('[data-part=points] > *').last();
   for (const left of ['3 fichiers à lire', '2 fichiers à lire', '1 fichier à lire']) {
-    await expect(files).toHaveText(`${left}, dans Changement`);
+    await expect(files).toHaveText(left);
     await page.keyboard.press('l');
   }
   await expect(files).toHaveText('Plus aucun fichier à lire');
   chat.factory.orders = [ready({ remarks: 0, movedAt: Date.now(), pr: { ...pr, checks: passed('build', 'types', 'tests'), head: '2'.repeat(40) } })];
   await expect(files).toHaveText('Relecture : rien de bloquant');
-  await expect(act(page).getByRole('button')).toHaveText(['Les fichiers affichés sont ceux d’une autre version, dans Changement']);
+  await expect(act(page).getByRole('button')).toHaveText(['Les fichiers affichés sont ceux d’une autre version']);
 });
 
 test('What is known of a merge says the hour that it is of, once nothing newer is read', { tag: '@flow' }, async ({ page }) => {
@@ -320,6 +320,7 @@ test('What is known of a merge says the hour that it is of, once nothing newer i
     await expect(says, when).toHaveText(old ? 'Prêt, d’après l’état de 08:45' : 'Prêt à fusionner');
     await expect(act(page).locator('[data-part=ring]'), when).toHaveAttribute('data-tone', old ? 'muted' : 'attention');
     await expect(merge, `${when}, its act opens GitHub alone`).toBeEnabled();
+    await expect(sheet(page).getByText('Il ne manque que ta fusion.'), `${when}, for who hears it`).toHaveText(old ? / à lire\. État de 08:45$/ : / à lire$/);
   };
   await stands(false, 'at first');
   state.offline = true;
@@ -329,16 +330,26 @@ test('What is known of a merge says the hour that it is of, once nothing newer i
   await poll(page);
   await stands(false, 'back');
   chat.factory.failure = 'timeout';
-  await expect(sheet(page)).toContainText('Fleet ne répond pas', { timeout: 30_000 });
+  chat.factory.orders = [ready({ movedAt: now + 1 })];
+  await expect(sheet(page)).toContainText('Fleet ne répond pas');
   await stands(true, 'while Fleet gives no order');
 });
 
 test('An order that nothing gives any more is opened, and no longer merged', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await read(page, ready());
-  chat.factory.lost = 'redirection';
+  const opens = async (when: string) => {
+    await expect(act(page).getByRole('heading'), when).toHaveText(/^Prêt, d’après l’état de \d\d:\d\d$/);
+    await expect(act(page).getByRole('link'), when).toHaveAccessibleName('Ouvrir #241 sur GitHub');
+  };
+  const failed = sheet(page).getByText('L’ordre redirection n’a pas pu être lu');
+  chat.factory.slow = 'redirection';
   chat.factory.orders = [];
-  await expect(act(page).getByRole('link')).toHaveAccessibleName('Ouvrir #241 sur GitHub');
-  await expect(act(page).getByRole('heading')).toHaveText(/^Prêt, d’après l’état de \d\d:\d\d$/);
+  await opens('while it is read by itself');
+  await expect(failed).toHaveCount(0);
+  chat.factory.lost = 'redirection';
+  chat.factory.slow = undefined;
+  await expect(failed).toBeVisible();
+  await opens('once it cannot be');
 });
 
 test('The act that opens a PR says then that it waits for GitHub, and opens it again', { tag: '@flow' }, async ({ page }) => {
@@ -393,7 +404,6 @@ test('A press that was meant for the merge does nothing of what takes its place,
   const { chat } = await followed(page);
   await page.clock.pauseAt(now + 60_000);
   chat.factory.orders = [merged(), tri];
-  await page.clock.runFor(21_000);
   await expect(onward(page)).toBeVisible();
   for (const [when, falls] of [['at once', true], ['a moment later', false]] as const) {
     await onward(page).click();
@@ -403,7 +413,7 @@ test('A press that was meant for the merge does nothing of what takes its place,
 });
 
 test('The tab of a merged order closes from its foot, and where nothing waits it leads nowhere else', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await read(page, ready());
+  const { chat } = await read(page, ready(), { adjust: ({ prs }) => void (prs!.groups = []) });
   await act(page).getByRole('link').focus();
   chat.factory.orders = [merged({ missingAtMerge: [], evidence: evidence() })];
   await expect(act(page).getByRole('heading')).toHaveText('Fusionné');
@@ -477,7 +487,7 @@ test('An order that was merged behind another page is found so', { tag: '@flow' 
 test('A daemon that takes no act is asked for none', { tag: '@flow' }, async ({ page }) => {
   await read(page, contested(), { prepare: ({ factory }) => void (factory.acts = false) });
   await expect(act(page)).toContainText('Une objection');
-  await expect(act(page).getByRole('button')).toHaveCount(0);
+  await expect(act(page).locator('[data-part=does]')).toHaveCount(0);
   await (await other(page, 'Temps et jetons')).waitFor();
   await expect(page.getByRole('menuitem')).toHaveText(['Temps et jetons', 'Voir son travail', 'En parler à Fleet']);
 });
@@ -751,7 +761,7 @@ test('A line that changes place slides there, and the ones that stay do not, in 
   await visit(page, 'Usine');
   const lines = page.getByRole('list', { name: 'Ordres' }).locator('[data-order]');
   await expect(lines).toHaveCount(3);
-  chat.factory.orders = [first, { ...second, ...contested(), id: 'deux', title: 'Travail deux' }, last];
+  chat.factory.orders = [first, { ...second, ...contested({ expectations: undefined }), id: 'deux', title: 'Travail deux' }, last];
   await poll(page);
   await expect(lines.first()).toContainText('Travail deux');
   expect(await slid()).toEqual(['deux', 'un']);
@@ -1172,7 +1182,7 @@ test.describe('on a phone', () => {
     await read(page, ready());
     const merge = act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' });
     await expect(merge).toBeInViewport({ ratio: 1 });
-    const { lines, where } = await merge.evaluate((el) => ({ lines: el.innerText.split('\n').length, where: el.querySelector('[data-part=where]')!.getBoundingClientRect().width }));
+    const { lines, where } = await merge.evaluate((el) => ({ lines: (el as HTMLElement).innerText.split('\n').length, where: el.querySelector('[data-part=where]')!.getBoundingClientRect().width }));
     expect(lines).toBe(1);
     expect(where, 'it is heard, for want of room').toBeLessThanOrEqual(1);
   });

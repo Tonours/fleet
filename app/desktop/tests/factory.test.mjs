@@ -387,6 +387,24 @@ const left = (one, files) => leftOf(one, files).map((it) => ({ ...it, says: it.s
 const lines = (one, files) => left(one, files).map(({ says }) => says);
 const settles = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again, or merge the PR as it is';
 
+test('a merge is offered on the word of the daemon, and never on the phase alone', () => {
+  assert.equal(stateOf(merging(), 'Claude').act, 'Fusionner');
+  // The phase can be the one of a moment before: what holds an order is judged as it is read.
+  for (const [action, act, own] of [
+    ['PR #7 is closed: reopen it or abandon the order', 'Débloquer'],
+    ['its thread is gone: `fleet order abandon x --reason <text>`, then start it again', 'Débloquer'],
+    ['answer its question: `fleet answer x`', 'Répondre'],
+    ['Fleet is paused: `fleet resume` has its question answered', undefined],
+    [settles, 'Trancher', { hold: settles }],
+  ]) {
+    const one = merging({ action, remarks: 2, ...own });
+    const { word, act: offered } = stateOf(one, 'Claude');
+    assert.equal(offered, act, action);
+    assert.doesNotMatch(word, /^Prêt/, action);
+    if (!own) assert.deepEqual([leftOf(one), provedOf(one)], [[], []], action);
+  }
+});
+
 test('who merges or settles an objection reads what the change does to its tests and to its CI, and where', () => {
   const five = ['a', 'b', 'c', 'd', 'e'].map((name) => `${name}.test.ts`);
   for (const [weakened, says, brief] of [

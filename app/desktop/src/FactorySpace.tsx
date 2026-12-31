@@ -168,7 +168,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
   const listing = its ?? (older ? read?.order : undefined);
   const row = listing && detailed(listing, read?.order);
   /** The hour of its line, once the reading that gives it is not the last one. */
-  const late = older ? (offline || lost ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
+  const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
   /** Until the one that has just started is read, the page around its sentence stays. */
   const whole = !!(row || gone || (awaited && !came?.starts));
   useLayoutEffect(() => alone(whole), [whole]);

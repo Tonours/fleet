@@ -74,7 +74,7 @@ export const contested = (own: Partial<FullOrder> = {}) =>
 
 /** The app with these orders and the agent of the first one, whose PR changes three files. Each of them shows once the daemon tells of it. */
 export async function works(page: Page, orders: FullOrder[], more: Omit<Parameters<typeof pulls>[0] & {}, 'subjects'> & { subjects?: Subject[] } = {}) {
-  const { prepare, ...own } = more;
+  const { prepare, adjust, ...own } = more;
   const given = pulls({
     subjects: [{ ...(['ready', 'delivered'].includes(orders[0]?.phase) ? rested : worker) }], ...own,
     prepare(chat) {
@@ -82,6 +82,11 @@ export async function works(page: Page, orders: FullOrder[], more: Omit<Paramete
       prepare?.(chat);
     },
   }, worker.id);
+  const read = given.adjust;
+  given.adjust = (board) => {
+    read(board);
+    adjust?.(board);
+  };
   given.first.files = [changed('src/auth/afterLogin.ts', {}, 'login'), changed('tests/login.spec.ts', {}, 'test'), changed('src/routes.ts')];
   return { ...(await day(page, given)), pull: given.first, github: given.state };
 }

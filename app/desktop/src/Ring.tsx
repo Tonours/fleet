@@ -53,7 +53,7 @@ export function Ring({ at, tone, says, seen, className }: { at: number; tone: To
   /** What closed while its owner was elsewhere is found closed. */
   useLayoutEffect(() => () => void (was.current = line.length), []);
   useLayoutEffect(() => {
-    if (seen && was.current < line.length && at === line.length) close(own.current!);
+    if (seen && was.current < line.length && at === line.length && own.current!.getClientRects().length) close(own.current!);
     was.current = at;
   }, [at]);
   return (

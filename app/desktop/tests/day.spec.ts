@@ -209,7 +209,7 @@ test('Without a question, the longest wait stands at the top with what its owner
   await expect(chosen(page)).toHaveText(/Corriger la redirection/);
   await page.keyboard.press('0');
   await lead(page).getByRole('button', { name: 'Lire et fusionner' }).click();
-  await expect(act(page)).toContainText('Il ne manque que ta fusion.');
+  await expect(act(page).getByRole('heading')).toHaveText('Prêt à fusionner');
 });
 
 test('An outage comes before all, and holds the works that start again by themselves', { tag: '@flow' }, async ({ page }) => {

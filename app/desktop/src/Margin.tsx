@@ -326,7 +326,8 @@ function useLands(merged: boolean) {
     const timed = merged && !was.current && moving();
     was.current = merged;
     places.current = new Map();
-    const foot = own.current?.parentElement;
+    /** On a page that is not drawn there is no place to come from. */
+    const foot = own.current?.getClientRects().length && own.current.parentElement;
     if (!foot) return;
     const end = foot.getBoundingClientRect().bottom;
     for (const one of [...foot.children]) {
@@ -349,13 +350,11 @@ const Names = ({ all, go }: { all: Left[]; go: (to: Place) => void }) =>
       key={says}
       variant="link"
       data-tone={tone}
+      aria-label={`${says}, dans ${parts[to]}`}
       className={cn('justify-self-start border-0 p-0 text-left text-[0.78125rem]/4.5 text-pretty decoration-(--under) phone:min-h-11', tone ? 'text-foreground' : 'font-normal text-(--say)')}
       onClick={() => go(to)}
     >
-      <span>
-        {says}
-        <span className="sr-only">, dans {parts[to]}</span>
-      </span>
+      <span>{says}</span>
     </Button>
   ));
 

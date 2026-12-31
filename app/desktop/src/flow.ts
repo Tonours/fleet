@@ -44,9 +44,10 @@ const lacking = ({ name, state }: Piece) => /^(?:checks\.required|review\.(?:log
 /** No reviewer reads what answers the last round of a review: its owner does. */
 const ofOwner = (piece: Piece) => isContested(piece) || /, which gives for each a test /.test(piece.why ?? '');
 
+/** The daemon says that only the merge is left. The phase is not enough: it can be the one of a moment before. */
+const merges = (order: OrderRow) => order.phase === 'ready' && order.who === 'owner' && !aside(order) && /^merge /.test(order.action);
 /** Its owner decides of the change now: to merge it, or of an objection to it. */
-const decides = (order: OrderRow) => order.who === 'owner' && !aside(order) && !asks(order) && (order.phase === 'ready' || objections(order) > 0);
-const merges = (order: OrderRow) => order.phase === 'ready' && decides(order);
+const decides = (order: OrderRow) => merges(order) || (order.who === 'owner' && !aside(order) && !asks(order) && objections(order) > 0);
 
 /** How the daemon marks what a change does to the tests and to the CI that vouch for it, five of each at most, then a count: in a sentence, and in a few words. */
 const weaker: [RegExp, string, (files: string, n: number) => string, (n: number, first: string) => string][] = [

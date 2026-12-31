@@ -2283,6 +2283,25 @@ test('Factory learning rejects a missing, early or out-of-scope witness without 
   expect(progress.revision).toBe(2);
 });
 
+test('Factory learning can cite a checkout alias but refuses a different checkout at the old name', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  item.evidence[0].id = 'source';
+  Object.assign(item.learning!, { activatedAt: now - 86400000, stage: 'observing' });
+  peer.orders = [
+    order('new', 'delivered', now, { repo: '/work/web' }),
+    order('alias', 'delivered', now, { repo: '/link/web' }),
+    order('source', 'delivered', now - 86400000, { repo: '/work/web' }),
+  ];
+  peer.checkouts.set('source', 'original').set('alias', 'original').set('new', 'replacement');
+  const cite = (id: string) => peer.act({
+    act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'helped', finding: 'Fewer failures.', orders: [id] },
+  });
+  expect(cite('new')).toMatchObject({ refused: expect.any(String) });
+  expect(cite('alias')).toMatchObject({ refused: null });
+});
+
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const repo = '/work/web';
@@ -2507,10 +2526,43 @@ test('Factory learning rejects restarts that do not follow the abandoned order i
   const linked = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'later' } });
   expect(linked).toMatchObject({ refused: null });
   expect(old.learning).toMatchObject({ restart: 'later', restartSource: 'owner' });
+  peer.atAbandonment.set(old.id, new Set([old.id, 'early', 'before-clock-change']));
   peer.orders.unshift(order('after-clock-change', 'planning', now, { repo, createdAt: old.closedAt! - 1 }));
   const corrected = peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'after-clock-change' } });
   expect(corrected).toMatchObject({ refused: null });
   expect(old.learning).toMatchObject({ restart: 'after-clock-change', restartSource: 'owner' });
+});
+
+test('Factory learning excludes work already in flight at abandonment, even in the same millisecond', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const repo = '/work/web';
+  const first = order('o1', 'building', now, { repo });
+  const inflight = order('o2', 'building', now, { repo, createdAt: now });
+  peer.orders = [inflight, first];
+  for (const id of ['o1', 'o2', 'o3']) peer.requestKeys.set(id, 'same request');
+  const read = () => peer.handle({ order: first.id });
+  const link = (restart: string) => peer.act({
+    act: 'learn', id: first.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart },
+  });
+  expect(peer.act({ act: 'abandon', id: first.id, reason: 'Retry' })).toMatchObject({ refused: null });
+  expect(await read()).toMatchObject({ order: { learning: { restart: null, restartSource: null } } });
+  expect(link('o2')).toMatchObject({ refused: expect.any(String) });
+  peer.orders.unshift(order('o3', 'building', now, { repo, createdAt: now }));
+  expect(await read()).toMatchObject({ order: { learning: { restart: 'o3', restartSource: 'request' } } });
+  expect(link('o3')).toMatchObject({ refused: null });
+});
+
+test('Factory learning uses closure time for a legacy abandonment without an event boundary', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const first = order('o1', 'abandoned', now);
+  peer.orders = [order('o2', 'planning', now, { createdAt: first.closedAt! - 1 }), first];
+  peer.requestKeys.set('o1', 'same request').set('o2', 'same request');
+  expect(await peer.handle({ order: 'o1' })).toMatchObject({ order: { learning: { restart: null } } });
+  expect(peer.act({ act: 'learn', id: 'o1', revision: 0, change: {
+    kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'o2',
+  } })).toMatchObject({ refused: expect.any(String) });
 });
 
 test('Factory learning compares the full request and expectations when an order starts again', { tag: '@component' }, async () => {
@@ -2546,6 +2598,7 @@ test('Factory learning recovers the first exact restart after reloading and clea
     order('earlier', 'building', now, { repo }),
   ];
   peer.requestKeys = new Map(peer.orders.map(row => [row.id, ['different', 'o3'].includes(row.id) ? 'changed expectations' : 'same request']));
+  peer.atAbandonment.set(old.id, new Set([old.id, 'earlier']));
   const read = () => peer.handle({ order: old.id });
   expect(await read()).toMatchObject({ order: { learning: { restart: 'o3', restartSource: 'owner' } } });
   expect(peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown' } }))

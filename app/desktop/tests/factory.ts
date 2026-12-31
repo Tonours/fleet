@@ -299,7 +299,17 @@ function threadStage({ pr, state, resolution }: Thread): Progress['stage'] {
   return state === 'failed' || state === 'blocked' ? 'blocked' : 'working';
 }
 
-function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>, orders: FullOrder[], discovery: Set<string>, admitted?: Set<string>) {
+function sameCheckout(a: FullOrder, b: FullOrder, keys: ReadonlyMap<string, string>) {
+  if (a.project !== b.project) return false;
+  const first = keys.get(a.id);
+  const second = keys.get(b.id);
+  return first == null && second == null ? a.repo === b.repo : first === second;
+}
+
+function checkVerdict(
+  item: Improvement, change: Extract<LearningChange, { kind: 'verdict' }>,
+  orders: FullOrder[], checkouts: ReadonlyMap<string, string>, discovery: Set<string>, admitted?: Set<string>,
+) {
   const active = item.learning?.activatedAt;
   if (active == null) return 'activate the change before assessing its effect';
   const ids = change.orders;
@@ -313,7 +323,7 @@ function checkVerdict(item: Improvement, change: Extract<LearningChange, { kind:
     if (!row) return `unknown order ${id}`;
     const later = admitted ? !admitted.has(id) : row.createdAt > active;
     if (row.closedAt == null || !later || item.work === id || discovery.has(id) ||
-        !sources.some(source => source.project === row.project && source.repo === row.repo)) {
+        !sources.some(source => sameCheckout(source, row, checkouts))) {
       return 'evidence must be closed work started after activation on a contributing project and repository';
     }
   }
@@ -332,6 +342,10 @@ export function factoryPeer(now: number) {
     threads: [] as Thread[],
     /** Private admission identity, including the full task and expectations. */
     requestKeys: new Map<string, string>(),
+    /** Checkout observed at admission, even after the path is reused. */
+    checkouts: new Map<string, string>(),
+    /** Orders already admitted when the owner abandoned the indicated order. */
+    atAbandonment: new Map<string, Set<string>>(),
     /** All orders read by each study, including ones no proposal quoted. */
     studyOrders: new Map<string, Set<string>>(),
     /** Pull request confirmed by a fresh lookup for the original thread. */
@@ -368,9 +382,12 @@ export function factoryPeer(now: number) {
   };
   // Fixtures list admissions newest first, even if the clock moved back.
   function restarts(row: FullOrder) {
-    if (row.phase !== 'abandoned') return [];
+    const closed = row.closedAt;
+    if (row.phase !== 'abandoned' || closed == null) return [];
+    const admitted = peer.atAbandonment.get(row.id);
     return peer.orders.slice(0, peer.orders.indexOf(row)).reverse()
-      .filter(next => next.project === row.project && next.repo === row.repo);
+      .filter(next => sameCheckout(row, next, peer.checkouts) &&
+        (admitted ? !admitted.has(next.id) : next.createdAt >= closed));
   }
   function assessment(row: FullOrder): OutcomeRecord {
     const saved: OutcomeRecord = row.learning ?? {
@@ -516,7 +533,7 @@ export function factoryPeer(now: number) {
               for (const quote of proposal.evidence) if (quote.id) discovery.add(quote.id);
             }
           }
-          const issue = checkVerdict(item, change, peer.orders, discovery, atActivation.get(item));
+          const issue = checkVerdict(item, change, peer.orders, peer.checkouts, discovery, atActivation.get(item));
           if (issue) return refused(issue);
         }
         progress.revision++;
@@ -594,9 +611,14 @@ export function factoryPeer(now: number) {
       peer.orders = peer.orders.map((one) => (one.id === q.id ? { ...moved(one), ...put, suspended } : one));
       return { version: 1, order: q.id, refused: null };
     }
+    if (q.act === 'abandon') {
+      const current = peer.orders.find(one => one.id === q.id);
+      if (!current || current.closedAt != null) return refused('only an open order can be abandoned');
+      peer.atAbandonment.set(q.id, new Set(peer.orders.map(one => one.id)));
+    }
     peer.orders = peer.orders.map((one) =>
       one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, {
-        title: one.title, slug: one.slug, repo: one.repo, project: one.project, createdAt: one.createdAt,
+        title: one.title, slug: one.slug, repo: one.repo, project: one.project, createdAt: one.createdAt, closedAt: now, movedAt: now,
       }) : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
     );
     return { version: 1, order: q.id, refused: null };

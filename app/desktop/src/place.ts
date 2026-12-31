@@ -1,6 +1,7 @@
 import { hand } from './hand';
 import { along, clearing, inView, isPinned, rowOf, says } from './inView';
 import { offscreen } from './offscreen';
+import { rises, spare } from './softKeyboard';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -193,6 +194,18 @@ export function createPlace() {
       const { top: first, bottom } = last.getBoundingClientRect();
       go(main.scrollTop + Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom)));
     }
+  }
+
+  /** How far up `reach` will take what is read once `by` less of the page shows. Under its last line it can have some room. */
+  function lifts(by: number) {
+    if (hidden() || writes() || follows === 'lines' || (follows === 'request' && !pinned)) return 0;
+    const last = news();
+    const { top: first, bottom } = clearing(main);
+    if (last && follows === 'last' && !pinned) {
+      const box = last.getBoundingClientRect();
+      return Math.max(0, Math.min(box.top - first, box.bottom + 24 - bottom + by));
+    }
+    return Math.max(0, by - spare(foot));
   }
 
   /** The page got shorter than where it was: nobody scrolled it. */
@@ -415,6 +428,7 @@ export function createPlace() {
       /** Before the observers of this place: they read the heights that it corrects. */
       messages = offscreen(main, list);
       start();
+      rises.set(main, lifts);
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
       /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */

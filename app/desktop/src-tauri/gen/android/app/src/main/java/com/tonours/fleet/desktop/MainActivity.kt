@@ -27,12 +27,10 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    val covers = covers(version)
-    ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { content, insets ->
-      val room = insets.getInsets(covers)
-      content.setPadding(room.left, room.top, room.right, room.bottom)
-      insets.inset(room)
-    }
+    val content = findViewById<View>(android.R.id.content)
+    val keyboard = Keyboard(content, covers(version)) { said -> if (::page.isInitialized) page.evaluateJavascript(said, null) }
+    ViewCompat.setOnApplyWindowInsetsListener(content, keyboard)
+    ViewCompat.setWindowInsetsAnimationCallback(content, keyboard)
   }
 
   override fun onResume() {

@@ -234,7 +234,7 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 | **Sans toi** | What goes on alone, with its state in two or three words. A question that the Chief looks at first is there too, as **Attend une décision** |
 | **À l’arrêt** | The orders that wait for Fleet, paused or without its command. Each one starts again by itself |
 
-- **A row opens the page of its work**: its order in **Usine**, its agent in **Fleet**, its pull request in **Mes PR** or **Reviews**. A request opens at the top of the day. Escape and the back button return to the day, on the row that you pressed.
+- **A row opens the page of its work**: its order in **Usine**, its agent in **Fleet**, its pull request in **Mes PR** or **Reviews**. A request opens at the top of the day. Escape and the back button return to the day, on the row that you pressed, or on its title once that row has left.
 - **Nothing moves under your hand.** While the pointer, a finger or the focus is on the list, each row keeps its place and only its words follow. One that no longer waits turns pale and says so. **1 travail de plus**, or **1 panne de plus**, over the title, counts what came meanwhile: press it, or leave the list, to have the new order.
 - **An outage goes first.** When Fleet's own command no longer runs, it stands open in the place of the first work and counts for one, however many orders it holds. A request that already stands open keeps its place, and a line under the bar tells the outage, until you come back to the day.
 - **What the reading leaves out** is said under the title, with what leads to it. The title then speaks of this reading only: **Rien ne t’attend dans ce relevé**.

@@ -373,11 +373,16 @@ test('A row deep in the day is where it was once its page is left', { tag: '@flo
   await page.setViewportSize({ width: 900, height: 560 });
   await start(page, all());
   await expect(title(page)).toBeFocused();
-  await work(page, 'Factures en double').click();
+  // The question takes its height once it is read.
+  await expect(lead(page).getByRole('radio').first()).toBeVisible();
+  const deep = work(page, 'Factures en double');
+  await deep.scrollIntoViewIfNeeded();
+  const at = (await deep.boundingBox())!.y;
+  await deep.click();
   await expect(chosen(page)).toHaveText(/Factures en double/);
   await page.keyboard.press('Escape');
-  await expect(work(page, 'Factures en double')).toBeFocused();
-  await expect(work(page, 'Factures en double')).toBeInViewport({ ratio: 1 });
+  await expect(deep).toBeFocused();
+  await expect.poll(async () => (await deep.boundingBox())?.y).toBe(at);
   await page.keyboard.press('0');
   await expect(title(page)).toBeFocused();
   await expect(title(page)).toBeInViewport({ ratio: 1 });
@@ -411,6 +416,26 @@ function late({ prepare, ...setup }: Setup = morning()) {
 }
 /** One order was merged, and another one can be. */
 const later = () => [session(), contacts(), invoices(), { ...theme(), ...ready('theme', theme().title!, 0, 260), project: 'vitrine' }, starting()];
+
+test('A row that moved while its page was read comes into view, and without it the day is back at its title', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 560 });
+  const { chat } = await start(page, all(), told());
+  const comesBack = async (words: string, orders: FullOrder[], waits: number) => {
+    await work(page, words).click();
+    await expect(chosen(page)).toHaveText(new RegExp(words));
+    chat.factory.orders = orders;
+    await expect(space(page, `Aujourd’hui ${waits} pour toi`)).toBeVisible();
+    await page.keyboard.press('0');
+    await expect(pane(page)).toBeVisible();
+  };
+  const mergeable = ready('double', 'Factures en double', 90, 94);
+  await comesBack('Factures en double', [...all().slice(0, -1), mergeable], 10);
+  await expect(work(page, 'Factures en double')).toBeFocused();
+  await expect(work(page, 'Factures en double')).toBeInViewport({ ratio: 1 });
+  await comesBack('Thème sombre', [session(), contacts(), invoices(), mergeable], 9);
+  await expect(title(page)).toBeFocused();
+  await expect(title(page)).toBeInViewport({ ratio: 1 });
+});
 
 test('Nothing is counted until the orders are read, and a day that lacks them says so', { tag: '@flow' }, async ({ page }) => {
   const { answers, setup } = late();
@@ -464,6 +489,15 @@ test('A day whose orders could not be read again does not promise that nothing w
   Object.assign(chat.factory, { failure: 'timeout', orders: [theme()] });
   await expect(title(page)).toHaveText('Rien ne t’attend dans ce relevé');
   expect(await names(pane(page))).toEqual(['Exporter les factures en CSV']);
+});
+
+test('An outage stays where it stands, with the hour of its list, when that list could not be read again', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page, [{ ...theme(), ...halts(), waitsSince: now - 8 * minute }], told(nothing));
+  await expect(title(page)).toHaveText('Une panne t’attend');
+  Object.assign(chat.factory, { failure: 'timeout', orders: [theme()] });
+  await expect(pane(page)).toContainText('Les ordres de cette page datent de 08:45.');
+  await expect(title(page)).toHaveText('Une panne t’attend');
+  await expect(lead(page)).toHaveAccessibleName('À réparer');
 });
 
 test('Orders that Fleet no longer gives are not counted, nor told', { tag: '@flow' }, async ({ page }) => {

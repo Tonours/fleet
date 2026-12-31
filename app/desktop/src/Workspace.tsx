@@ -962,13 +962,15 @@ export const Workspace = memo(function Workspace(props: Props) {
         if (anew) place.start();
         else place.back();
         const left = anew ? undefined : positions.current[space];
-        if (day) page.scrollTo(0, left?.top ?? 0);
         // The day is drawn again each time: its row is another element.
         const row = day && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
         const last = row ? page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] button`) : left?.focus;
+        const shows = last?.isConnected && last.getClientRects().length ? last : undefined;
+        // Meanwhile the row can have moved, or left: the title then takes the focus.
+        if (day) page.scrollTo(0, row && !shows ? 0 : (left?.top ?? 0));
+        if (row) shows?.scrollIntoView({ block: 'nearest' });
         // Who sends a message from the day goes on writing in Fleet.
-        if (!focus?.closest('main [data-part=composer]'))
-          (last?.isConnected && last.getClientRects().length ? last : title.current)?.focus({ preventScroll: true });
+        if (!focus?.closest('main [data-part=composer]')) (shows ?? title.current)?.focus({ preventScroll: true });
       }
     }
     landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop };

@@ -8,6 +8,7 @@ import { mostCharacters, numberOf, type Correction } from './correction';
 import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { clearing, lineOf, showRemark } from './inView';
+import { after, takeAway } from './motion';
 import { limited } from './writing';
 
 /** Whether a finger or a button of the mouse is down. */
@@ -33,6 +34,20 @@ function taken(card: HTMLElement, act: () => void) {
   const { scrollHeight } = page;
   flushSync(act);
   if (over) page.scrollTop -= scrollHeight - page.scrollHeight;
+}
+
+/**
+ * A box that its owner withdraws fades where it stood, then what is around it closes the space: in the margin the others are
+ * level with their lines again. Over the files it goes with the line that is told with it.
+ */
+function withdrawn(card: HTMLElement, act: () => void) {
+  const page = card.closest<HTMLElement>('.scroller')!;
+  const levels = card.closest<HTMLElement>('[data-part=levels]');
+  const goes = () => taken(card, act);
+  if (levels) return takeAway(card, levels.parentElement!, [...levels.querySelectorAll<HTMLElement>('[data-part=remark]')].filter((one) => one !== card), goes);
+  const row = card.closest('li')!;
+  const thing = row.dataset.row ? card : row.parentElement!.childElementCount > 1 ? row : row.closest('section')!;
+  takeAway(thing, thing === card ? card.closest<HTMLElement>('.lines')! : thing.parentElement!, after(thing, page), goes, card.closest('pre')!);
 }
 
 /** Boxes change height over what one reads, once they have left: the first line that shows does not move for it. */
@@ -146,7 +161,7 @@ export const Remark = memo(function Remark({ desk, one, level }: {
         aria-label={`Retirer la correction ${n}`}
         onClick={() => {
           const over = lineOf(card.current!);
-          taken(card.current!, () => desk.withdraw(one));
+          withdrawn(card.current!, () => desk.withdraw(one));
           over?.focus({ preventScroll: true });
         }}
       >

@@ -76,7 +76,11 @@ test('A line at the foot of the page has its box over what sends it, then level 
   await start(page);
   await puts(line(page, 60), (await place(sheet(page))).height - 40);
   const before = await top(line(page, 60));
-  await corrects(page, 60, 'Compte la nuit.');
+  /** Pressed as a hand does: a click of the test would first bring the line over the foot. */
+  const { x, y } = await place(number(line(page, 60)));
+  await page.mouse.click(x + 8, y + 8);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.type('Compte la nuit.');
   expect(await top(line(page, 60))).toBeCloseTo(before, 0);
   await expect.poll(async () => (await top(foot(page))) - (await bottom(box(page, 1)))).toBeCloseTo(12, 0);
   await expect(box(page, 1)).toBeInViewport({ ratio: 1 });
@@ -105,7 +109,7 @@ test('A box stands under the words of the agent, and comes with its line where t
   await start(page, ready(), undefined, { subjects: [{ ...worker, said: Array.from({ length: 24 }, (_, i) => `Ligne ${i} de ce que je t’explique.`).join('\n\n') }] });
   await number(line(page, 9)).click();
   await expect(field(page, 1)).toBeFocused();
-  const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' }).locator('> div');
+  const words = agent(page).getByRole('region', { name: 'Ce que dit Claude' }).locator('> div:not([data-part=strut])');
   expect((await top(box(page, 1))) - (await bottom(words))).toBeGreaterThanOrEqual(12);
   for (const part of [box(page, 1), number(line(page, 9))]) await expect(part).toBeInViewport({ ratio: 1 });
 });

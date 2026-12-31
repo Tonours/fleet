@@ -43,6 +43,7 @@ import { kindOf } from './subjects';
 import { named } from './useWalk';
 import type { Waiting } from './waiting';
 import { Leaving } from './waiting-line';
+import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
 
 const gone = 'Cette activité a changé ou ne figure plus dans le dernier relevé. Aucune autre session n’a été substituée.';
@@ -465,6 +466,7 @@ function Exchange({
         </div>
       </div>
       {children}
+      {pull && <Withdrawn scope={scope} pull={pull} shown={shown} />}
       {hasFoot && (
         <div ref={foot} className="foot">
           {live ? (

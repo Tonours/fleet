@@ -846,6 +846,95 @@ test('A sentence is there again, with its caret, after another agent and after a
   expect(has(rig)).toEqual([]);
 });
 
+/** What was just withdrawn, and the way back. */
+const undo = (page: Page) => beside(page).locator('.undo > div');
+const withdraws = (page: Page, n: number) => box(page, n).getByRole('button', { name: `Retirer la correction ${n}` }).click();
+
+test('A correction that was withdrawn comes back with its words and its number, by its act or by the key', { tag: '@flow' }, async ({ page }) => {
+  await two(page);
+  await withdraws(page, 1);
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(line(page, 43)).toBeFocused();
+  await expect(undo(page)).toContainText('Correction 1 retirée');
+  expect(await bottom(undo(page)), 'it covers no act of the foot').toBeLessThanOrEqual(await top(foot(page)));
+  await undo(page).getByRole('button', { name: 'Annuler' }).click();
+  await expect(undo(page)).toHaveCount(0);
+  await expect(field(page, 1)).toBeFocused();
+  await expect(field(page, 1)).toHaveValue('Compte-les.');
+  await under(line(page, 43), box(page, 1));
+
+  await withdraws(page, 1);
+  await withdraws(page, 2);
+  await expect(undo(page)).toHaveText(/^Correction 2 retirée/);
+  await expect(boxes(page)).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(field(page, 2)).toBeFocused();
+  await expect(field(page, 2)).toHaveValue('Garde le jour.\n\nEt la nuit.');
+  await expect(undo(page)).toHaveCount(0);
+
+  /** In a field the key takes back what one has typed there. */
+  await corrects(page, line(page, 43), 'Compte.');
+  await withdraws(page, 2);
+  await field(page, 1).click();
+  await page.keyboard.press('Control+z');
+  await expect(field(page, 1)).not.toHaveValue('Compte.');
+  await expect(boxes(page)).toHaveCount(1);
+});
+
+test('The way back lasts as long as its line, which stops while one is on it', { tag: '@flow' }, async ({ page }) => {
+  await two(page);
+  const line = undo(page).locator('i');
+  const is = () => line.evaluate((one) => one.getAnimations()[0].playState);
+  await withdraws(page, 1);
+  await expect.poll(is).toBe('running');
+  await undo(page).hover();
+  await expect.poll(is).toBe('paused');
+  await page.mouse.move(0, 0);
+  await expect.poll(is).toBe('running');
+  await undo(page).getByRole('button').focus();
+  await expect.poll(is).toBe('paused');
+  await name(page).focus();
+  await expect.poll(is).toBe('running');
+  expect(await line.evaluate((one) => one.getAnimations()[0].effect!.getComputedTiming().endTime)).toBe(6000);
+  await line.evaluate((one) => one.getAnimations()[0].finish());
+  await expect(undo(page)).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+
+  /** A box where nothing was written leaves nothing to take back. */
+  await page.keyboard.press('Escape');
+  await section(page).locator('[data-line]').first().click();
+  await page.keyboard.press('Escape');
+  await expect(boxes(page)).toHaveCount(1);
+  await expect(undo(page)).toHaveCount(0);
+});
+
+test('What is withdrawn fades where it stood, then what is under it closes the space', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, line(page, 43), 'Compte-les.');
+  const [card, was] = [await place(box(page, 1)), await top(line(page, 44))];
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  /** Each move waits at its first frame. */
+  await page.evaluate(() => {
+    const { animate } = Element.prototype;
+    Element.prototype.animate = function (...given) {
+      const move = animate.apply(this, given);
+      move.pause();
+      return move;
+    };
+  });
+  await withdraws(page, 1);
+  const picture = section(page).locator('[data-part=remark][inert]');
+  expect(await place(picture)).toEqual(card);
+  await expect(picture.locator('textarea')).toHaveValue('Compte-les.');
+  expect(await top(line(page, 44))).toBeCloseTo(was, 0);
+  await expect(line(page, 43)).toBeFocused();
+  await page.evaluate(() => document.getAnimations().forEach((move) => move.effect?.getComputedTiming().endTime !== Infinity && move.finish()));
+  await expect(picture).toHaveCount(0);
+  await expect.poll(() => top(line(page, 44))).toBeCloseTo(await bottom(line(page, 43)), 0);
+});
+
 test('No key takes away the page of an agent whose corrections wait', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   await corrects(page, line(page, 9), 'Garde le jour.');

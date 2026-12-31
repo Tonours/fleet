@@ -534,6 +534,55 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
+  /* What was just done, and the way back for as long as its line lasts, over what stays at the foot of its page. It takes no
+     room there. The page of an order has its foot beside it, or under it. */
+  .undo {
+    position: sticky;
+    z-index: 11;
+    bottom: calc(var(--foot, 0px) + 0.625rem);
+    display: grid;
+    align-content: end;
+    justify-content: center;
+    height: 0;
+    margin-top: auto;
+    & + .foot { margin-top: 0 }
+    .order-sheet > & { @variant beside { bottom: 1.5rem } @variant under { order: 4 } }
+    > div {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      overflow: hidden;
+      padding: 0.3125rem 0.3125rem 0.3125rem 0.875rem;
+      border-radius: calc(var(--radius-control) + 0.3125rem);
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      @media (prefers-reduced-motion: no-preference) { animation: open var(--settle) var(--out) }
+    }
+    [data-variant] {
+      min-height: 1.75rem;
+      padding-block: 0;
+      background: color-mix(in srgb, currentColor 14%, transparent);
+      color: inherit;
+      @variant hover { background-color: color-mix(in srgb, currentColor 24%, transparent) }
+      &:focus-visible { outline-color: currentColor; outline-offset: -2px }
+      @variant phone { position: relative; min-height: 2.25rem; &::after { content: ""; position: absolute; inset: -0.3125rem } }
+    }
+    i {
+      position: absolute;
+      inset: auto 0 0;
+      height: 2px;
+      background: currentColor;
+      opacity: 0.4;
+      transform-origin: 0 0;
+      animation: spend 6s linear forwards;
+      @media (prefers-reduced-motion: reduce) { opacity: 0 }
+    }
+    > div:focus-within > i { animation-play-state: paused }
+    > div { @variant hover { > i { animation-play-state: paused } } }
+  }
   /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
      coming as one goes down, it would push the field. */
   @media (height < 30rem) {
@@ -1894,6 +1943,7 @@
       --secondary: var(--rail);
       --accent: var(--rail);
       order: 5;
+      .order-one:has(> .order-sheet > .undo) & { margin-top: 0 }
       padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
       border-top: 1px solid var(--border);
       &::before { display: none }
@@ -2199,6 +2249,10 @@
 }
 @keyframes half {
   50% { opacity: 0.5 }
+}
+/* The time that is left to take something back (`undo.tsx`). */
+@keyframes spend {
+  to { scale: 0 1 }
 }
 /* A press on what has just taken the place of another act was meant for that one. */
 @keyframes fall {

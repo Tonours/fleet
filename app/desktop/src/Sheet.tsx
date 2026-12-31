@@ -22,6 +22,7 @@ import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
 import { useStill } from './still';
 import { useWebLink } from './WebLink';
+import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
 
 /** What Fleet reads once more is no longer sure. */
@@ -446,6 +447,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <Course flow={flow} order={order} full={full} now={now} started={started} />
           </div>
+          {pull && <Withdrawn scope={scope} pull={pull} shown={shown} />}
         </div>
         <Margin
           scope={scope}

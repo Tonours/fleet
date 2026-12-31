@@ -166,11 +166,15 @@ const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }:
   });
 });
 
+/** What stands in a margin over the boxes, the words of the agent, and under them, the foot of the page. */
+const around = (margin: HTMLElement) =>
+  ['.order-notes > div:not([data-part=strut])', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)!);
+
 /** Puts each box of a margin level with its line, over the foot of the page and under the words that stand at its top. */
 function setLevels(margin: HTMLElement) {
   if (!margin.getClientRects().length) return;
   const { top, height } = margin.getBoundingClientRect();
-  const [words, foot] = ['.order-notes > div', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)!);
+  const [words, foot] = around(margin);
   const all = [...margin.children].map((room) => {
     const card = room.firstElementChild as HTMLElement;
     const figure = card.firstElementChild as HTMLElement;
@@ -199,8 +203,7 @@ function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: H
     const place = () => setLevels(margin);
     place();
     const sizes = new ResizeObserver(place);
-    const beside = margin.parentElement!.querySelectorAll('.order-notes > div, .foot');
-    for (const part of [margin, ...beside, ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
+    for (const part of [margin, ...around(margin), ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
     return () => sizes.disconnect();
   });
   return createPortal(

@@ -15,6 +15,8 @@ function desk(key: string) {
   const kept = saved<Corrections>(key, readCorrections, (state) => (state.items.length || state.leaving ? JSON.stringify(state) : null));
   /** The one whose box they are in. This device keeps it from its first letter. */
   const open = shared<Correction | undefined>(undefined);
+  /** The last one that they withdrew with its words, for as long as they can take it back. */
+  const gone = shared<{ one: Correction; words: string } | undefined>(undefined);
   /** Another commit is there, and waits for them to leave that box. */
   const behind = shared(false);
   /** What their act says while this window waits for the reply to their message, or for its receipt. */
@@ -43,6 +45,7 @@ function desk(key: string) {
   return {
     kept,
     open,
+    gone,
     behind,
     flight,
     failed,
@@ -66,8 +69,10 @@ function desk(key: string) {
     },
     write: (one: Correction, words: string) => kept.change((state) => written(state, one, words)),
     withdraw(one: Correction) {
+      const words = kept.get().words[one.id];
       if (open.get()?.id === one.id) open.set(undefined);
       if (kept.get().items.some(({ id }) => id === one.id)) kept.change((state) => withdrawn(state, one.id));
+      if (words?.trim()) gone.set({ one, words });
     },
     /** They are in its box no more: without a word, it goes. */
     leave(one: Correction) {

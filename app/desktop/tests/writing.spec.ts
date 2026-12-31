@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import type { Reading } from '../src/desktop';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
@@ -290,7 +291,7 @@ for (const [name, one] of Object.entries(places)) {
       if (most) {
         const long = 'Un mot ' + 'a'.repeat(most);
         await field.fill(long.slice(0, most - 1));
-        await expect(field).toHaveAccessibleDescription(/Encore 1 caractère$/);
+        await expect(field).toHaveAccessibleDescription(/Encore 1 (caractère|octet)$/);
         await expect(place.getByText('Bientôt trop long.')).toHaveCount(1);
         await expect.poll(() => told(place), text).toBe(true);
         await expect(field).not.toHaveAttribute('aria-invalid');
@@ -360,17 +361,17 @@ test('What is too long is red on its own words in a narrower box, once it scroll
       el.dispatchEvent(new Event('input', { bubbles: true }));
     }, 'a'.repeat(8192) + start + '\n'.repeat(4100) + 'x');
     await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
-    await expect.poll(async () => (await tinted(page, field)).map(([left]) => left - x < 10), `after « ${start} »`).toEqual([true, false]);
+    await expect.poll(async () => (await tinted(page, field)).map(([left]) => left - x < 14), `after « ${start} »`).toEqual([true, false]);
   }
 
   const alone = text.slice(0, 8192 - 20);
   await field.fill(alone);
-  await expect(says).toHaveText('Encore 20 caractères');
+  await expect(says).toHaveText('Encore 20 octets');
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await expect(says).toHaveText(/ de trop, 8 Ko au plus$/);
   await expect.poll(() => first()).toBe(alone.length - parseInt((await says.textContent())!));
   await page.getByRole('button', { name: 'Retirer notes.txt' }).click();
-  await expect(says).toHaveText('Encore 20 caractères');
+  await expect(says).toHaveText('Encore 20 octets');
   await expect.poll(() => tinted(page, field)).toEqual([]);
 });
 
@@ -472,7 +473,7 @@ test('What a field says of its limit comes into view, wherever one writes in the
   await places['a check'].reach(page);
   await low();
   await field.press('a');
-  await expect(field).toHaveAccessibleDescription(/Encore 107 caractères$/);
+  await expect(field).toHaveAccessibleDescription(/Encore 107 octets$/);
   await expect.poll(() => told(dialog)).toBe(true);
   await low();
   await page.keyboard.insertText('a'.repeat(110));
@@ -1231,26 +1232,174 @@ for (const name of ['a message to Fleet', 'a message to an agent'])
     expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
   });
 
-for (const name of ['a message to Fleet', 'a message to an agent'])
-  test(`a press beside the text of ${name} writes in it, where the owner was`, { tag: '@flow' }, async ({ page }) => {
+/** The box of a message, as one finds it: that of an agent waits for a press. */
+const found: Record<string, (page: Page) => Promise<Locator>> = {
+  'a message to Fleet': async (page) => page.locator('[data-part=composer] .composer-box'),
+  async 'a message to an agent'(page) {
+    const list = await every(page);
+    await list.getByRole('listitem').getByRole('button').filter({ hasText: 'Iris' }).first().click();
+    return beside(page).locator('.composer-box');
+  },
+};
+/** Its edges, where its words start, then its act and the sign of its key, from its right end and its foot. */
+const shape = (box: Locator) =>
+  box.evaluate((el) => {
+    const { left, top, right, bottom } = el.getBoundingClientRect();
+    const words = el.querySelector('textarea, .at-rest')!;
+    const from = words.getBoundingClientRect();
+    const { paddingLeft, paddingTop, fontSize, lineHeight } = getComputedStyle(words);
+    const row = el.lastElementChild!;
+    const off = (one: Element) => {
+      const at = one.getBoundingClientRect();
+      return [right - at.right, bottom - at.bottom, at.width, at.height].map(Math.round);
+    };
+    return {
+      box: [left, top, right, bottom].map(Math.round),
+      words: [from.left + parseFloat(paddingLeft) - left, from.top + parseFloat(paddingTop) - top].map(Math.round),
+      text: `${fontSize}/${lineHeight}`,
+      act: off(row.lastElementChild!),
+      key: off([...row.querySelectorAll('.lucide-corner-down-left')].at(-1)!),
+    };
+  });
+
+for (const [name, find] of Object.entries(found)) {
+  test(`the box of ${name} has one shape, empty, opened and written in, and grows upwards by whole lines`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const box = await find(page);
+    await expect(box).toBeVisible();
+    const rest = await shape(box);
+    const [left, top, right, bottom] = rest.box;
+    expect(rest, 'its words, one line and its act').toMatchObject({ words: [12, 12], text: '16px/24px', act: [8, 8, 32, 32], key: [46, 17, 14, 14] });
+    expect(bottom - top).toBe(80);
+    if (name === 'a message to an agent') {
+      const fleet = await shape(await found['a message to Fleet'](page));
+      expect({ ...fleet, box: fleet.box.map((edge, i) => (i % 2 ? edge : rest.box[i])) }, 'one for all').toEqual(rest);
+    }
+    await box.click({ position: { x: 40, y: 20 } });
+    const field = box.getByRole('textbox');
+    await expect(field).toBeFocused();
+    expect(await shape(box)).toEqual(rest);
+    await page.keyboard.type('Garde le tri');
+    expect(await shape(box)).toEqual(rest);
+    for (const more of [1, 2, 7]) {
+      await field.fill('Une ligne\n'.repeat(more) + 'La derniere');
+      await expect.poll(() => shape(box), `${more + 1} lines`).toEqual({ ...rest, box: [left, top - more * 24, right, bottom] });
+    }
+    await field.fill('Une ligne\n'.repeat(20) + 'La derniere');
+    await expect.poll(() => shape(box), 'eight at most').toEqual({ ...rest, box: [left, top - 7 * 24, right, bottom] });
+  });
+
+  test(`${name} shows the key that sends it, how to start a line once it is no longer short, and moves nothing for that`, { tag: '@flow' }, async ({ page }) => {
+    const skills = ({ desktop }: Reading) => {
+      desktop.skills = true;
+      for (const { pane } of desktop.missions.flatMap(({ members }) => members)) if (pane) pane.harness = 'codex';
+    };
+    const fleet = name === 'a message to Fleet';
+    const rig = fleet ? await open(page, skills, true, true) : await day(page, { ...morning(), adjust: skills });
+    const box = (await places[name].reach(page)).locator('.composer-box');
+    const field = box.getByRole('textbox');
+    const key = box.locator('[data-part=key] > svg');
+    const line = box.getByText('à la ligne');
+    const row = async () => (({ act, key }) => ({ act, key }))(await shape(box));
+    const rest = await row();
+    /** What the owner reads there: the key, and the other one. */
+    const says = async (text: string, sends: boolean, starts: boolean) => {
+      await field.fill(text);
+      await expect(key, `${Array.from(text).length} characters`).toBeVisible({ visible: sends });
+      await expect(line, `${Array.from(text).length} characters`).toBeVisible({ visible: starts });
+      expect(await row()).toEqual(rest);
+    };
+    await says('', true, false);
+    await says('a'.repeat(40), true, false);
+    await says('a'.repeat(41), true, true);
+    await expect(line).toHaveText(/^(Maj|⇧)\s*à la ligne$/);
+    await says('a'.repeat(150), true, true);
+    await says('a'.repeat(151), true, false);
+    await says('😀'.repeat(40), true, false);
+    await says('😀'.repeat(150), true, true);
+    await says('a'.repeat(60) + '\n', true, false);
+    await says('a'.repeat(8193), false, false);
+    await says('a'.repeat(60), true, true);
+
+    await field.fill('');
+    await field.press('/');
+    const list = page.getByRole('listbox', { name: 'Commandes et skills' });
+    await expect(list).toBeVisible();
+    await expect(key, 'Enter takes the one that is chosen').toBeHidden();
+    await page.keyboard.type(fleet ? 'pr' : 'plan-implement');
+    await expect(list).toBeVisible();
+    await expect(key, 'the name is whole: it leaves as it is').toBeVisible();
+    await field.press('ArrowDown');
+    await expect(key).toBeHidden();
+    await field.press('Escape');
+    await expect(list).toHaveCount(0);
+    await expect(key).toBeVisible();
+    await field.fill('a'.repeat(60) + ' /p');
+    await expect(list).toBeVisible();
+    for (const one of [key, line]) await expect(one).toBeHidden();
+
+    await field.fill('a'.repeat(60));
+    for (const one of [key, line]) await expect(one).toBeVisible();
+    if (fleet) await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+    await connected(page, rig, false);
+    for (const one of [key, line]) await expect(one, 'it would send nothing').toBeHidden();
+    expect(await row()).toEqual(rest);
+    await field.fill('');
+    await expect(key, 'a file alone is a message too').toBeVisible({ visible: !fleet });
+    await connected(page, rig, true);
+    await expect(key).toBeVisible();
+  });
+
+  test(`a press beside the text of ${name} writes in it, at the letter that is nearest`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);
     const box = (await places[name].reach(page)).locator('.composer-box');
     const field = box.getByRole('textbox');
+    await field.fill('Une ligne\nDeux mots');
     const { width, height } = (await box.boundingBox())!;
-    await field.fill('Deux mots');
-    await caretAt(field, 0);
-    const beside = [{ x: 3, y: 20 }, { x: width / 2, y: 3 }, { x: width / 2, y: height - 4 }];
-    for (const position of beside) {
+    /** On each side of a line, and in the row under them, which leaves the owner where they were. */
+    const beside = [{ x: 3, y: 48 }, { x: width - 4, y: 48 }, { x: width / 2, y: height - 4 }];
+    for (const [i, position] of beside.entries()) {
       await field.blur();
       await box.click({ position });
       await expect(field).toBeFocused();
-      await page.keyboard.type('a');
+      await page.keyboard.type(`${i}`);
     }
-    await expect(field).toHaveValue('aaaDeux mots');
+    await expect(field).toHaveValue('Une ligne\n0Deux mots12');
     await field.evaluate((el) => void el.addEventListener('blur', () => el.setAttribute('data-left', '')));
     for (const position of beside) await box.click({ position });
     await expect(field, 'pressed while they write, it takes nothing from them').not.toHaveAttribute('data-left');
   });
+}
+
+test('In a narrower column a message to Fleet gives up how to start a line, then its key, whole each time, before the name of who reads', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 900 });
+  await open(page, undefined, true, true);
+  const box = await found['a message to Fleet'](page);
+  await box.getByRole('textbox').fill('a'.repeat(60));
+  const states = await box.evaluate((el: HTMLElement) => {
+    /** How much of it is in what clips it. */
+    const seen = (one: Element) => {
+      const [part, clip] = [one, one.parentElement!].map((each) => each.getBoundingClientRect());
+      const wide = Math.min(part.right, clip.right + 1) - Math.max(part.left, clip.left - 1);
+      const high = Math.min(part.bottom, clip.bottom + 1) - Math.max(part.top, clip.top - 1);
+      return wide <= 1 || high <= 1 ? 'none' : wide >= part.width && high >= part.height ? 'whole' : 'part';
+    };
+    const [line, key, name] = [':scope > :last-child > span > span', '[data-part=key] > svg', '[data-part=profile-picker] .truncate'].map((one) => el.querySelector(one)!);
+    const all = Array.from({ length: 300 }, (_, i) => {
+      el.style.width = 480 - i + 'px';
+      return [seen(line), seen(key), name.scrollWidth > name.clientWidth ? 'part' : 'whole'].join(' ');
+    });
+    el.style.width = '';
+    return all;
+  });
+  expect(states.filter((state, i) => state !== states[i - 1])).toEqual(['whole whole whole', 'none whole whole', 'none none whole', 'none none part']);
+  await page.getByRole('separator', { name: 'Largeur de la première colonne' }).hover();
+  await page.mouse.down();
+  await page.mouse.move(0, 450);
+  await page.mouse.up();
+  const { width } = (await box.boundingBox())!;
+  expect(states[480 - Math.floor(width)], `the narrowest that the owner makes it, ${width} px`).toBe('none whole whole');
+});
 
 for (const [name, mimeType] of [['notes.txt', 'text/plain'], ['plan.png', 'image/png']])
   test(`what is typed once ${name} is taken away goes on in the message`, { tag: '@flow' }, async ({ page }) => {

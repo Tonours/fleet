@@ -677,8 +677,8 @@ test.describe('a computer', () => {
   });
 
   for (const [width, send, search, writes] of [
-    [1280, [32, 32], [[120, 160], 32], ['16px', 40]],
-    [360, [44, 44], [[44, 44], 44], ['16px', 48]],
+    [1280, [32, 32], [[120, 160], 32], ['16px', 39]],
+    [360, [44, 44], [[44, 44], 44], ['16px', 35]],
   ] as const)
     test(`keeps the size of its controls and texts, ${width} px`, { tag: '@component' }, async ({ page }) => {
       await page.setViewportSize({ width, height: 820 });

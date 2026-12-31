@@ -397,31 +397,38 @@
   }
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   .choice-row:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
-  /* One shape for every field: its text, then its tools on a line of their own. */
+  /*
+   * One shape for every message, written or not: its words, then one row with what goes with them and the act that sends
+   * them. The words hold the margins of the box, so that a press beside them finds the nearest letter.
+   */
   .composer-box {
     --rows: 8;
     cursor: text;
-    padding: 0.4375rem;
     border: 1px solid var(--input);
     border-radius: var(--radius-card);
     background: var(--popover);
     /* By night its ground is the one of a dialog: what is under the pointer is lighter there too. */
     @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
     &:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
-  }
-  .composer-box textarea {
-    display: block;
-    width: calc(100% + 0.25rem);
-    min-height: 2.5rem;
+    > :last-child {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0 0.4375rem 0.4375rem 0.1875rem;
+      @variant phone { padding: 0 0.25rem 0.125rem }
+    }
+    > :is(textarea, .at-rest) {
+      --over: 0.6875rem;
+      --under: 0.25rem;
+      display: block;
+      width: 100%;
+      padding: var(--over) 0.6875rem var(--under);
+      font-size: 1rem;
+      line-height: 1.5rem;
+      @variant phone { --under: 0px; padding-left: 0.875rem }
+    }
     /* In a low window what is read keeps its room above a long text. */
-    --room: 40cqh;
-    --over: 0.25rem;
-    --under: 0.75rem;
-    margin-right: -0.25rem;
-    padding: var(--over) 0.5rem var(--under) 0.25rem;
-    font-size: 1rem;
-    line-height: 1.5rem;
-    @variant phone { min-height: 3rem; --over: 0.625rem }
+    > textarea { --room: 40cqh }
   }
   /*
    * A long text ends on a whole line: its field shows `--rows` of them, which its box can say, as far as the window
@@ -463,7 +470,7 @@
         linear-gradient(#0000 var(--from), #000 calc(var(--from) + var(--fade)) calc(100% - var(--to) - var(--fade)), #0000 calc(100% - var(--to)));
     }
   }
-  .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.25rem }
+  .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.6875rem; @variant phone { padding-left: 0.875rem } }
   textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
 }
 
@@ -572,6 +579,7 @@
     color: var(--foreground);
     box-shadow: var(--control-depth);
     @variant hover { background-color: var(--control-hover) }
+    .composer-box & { @variant phone { border-color: transparent; box-shadow: inset 0 0 0 1px var(--control-edge) } }
   }
   /* An act that cannot be done yet is a line and a quiet word. One that waits for its reply keeps its look. */
   [data-variant]:not([data-variant=ghost], [data-variant=link], [data-waiting]):is(:disabled, [aria-disabled=true]) {
@@ -580,7 +588,7 @@
     color: var(--muted-foreground);
     box-shadow: none;
     opacity: 1;
-    .composer-box & { border-color: transparent; background: var(--chip) }
+    .composer-box & { border-color: transparent; background: var(--chip); @variant phone { background-clip: padding-box } }
   }
   /* What is new in a column appears in its place. */
   @media (prefers-reduced-motion: no-preference) {
@@ -1964,7 +1972,7 @@
       /* Three lines in a page and two in a dialog, as long as they stand over the act, and one in a message. */
       textarea { --room: min(5.5rem, 100dvh - var(--above) - 4rem) }
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
-      .composer-box textarea { --room: 2.75rem; --under: 0.625rem }
+      .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
@@ -1973,15 +1981,15 @@
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
       .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
-      form.composer-box {
+      :is(form, div).composer-box {
         display: flex;
         flex-wrap: wrap;
         align-items: end;
-        column-gap: 0.25rem;
-        > div:not(:last-child) { flex-basis: 100% }
-        > div:last-child { max-width: 100%; margin-left: auto }
+        > :is(div, p):not(:last-child) { flex-basis: 100%; min-width: 0 }
+        > div:last-child { max-width: 100%; margin-left: auto; padding: 0.25rem }
         /* With less than that for its words, they take a row of their own. */
-        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem }
+        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 3.25rem }
+        > small { padding-bottom: 0.25rem }
       }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }

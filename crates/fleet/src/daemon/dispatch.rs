@@ -186,9 +186,13 @@ impl Dispatcher {
             .machines
             .iter()
             .filter(|_| deps.settings.enabled && keep)
-            .map(|machine| machine.ssh.clone());
+            .map(|machine| (machine.ssh.clone(), machine.hours));
         Rc::new(Self {
-            links: Links::new(deps.ssh.clone().unwrap_or_else(|| SSH.into()), aliases),
+            links: Links::scheduled(
+                deps.ssh.clone().unwrap_or_else(|| SSH.into()),
+                aliases,
+                Rc::clone(&deps.minute),
+            ),
             deps,
             views: Views::default(),
             placing: Mutex::new(()),
@@ -633,6 +637,7 @@ impl Dispatcher {
     /// Settles at once, then every `pace.sweep`. Looks every `pace.poll` at
     /// what is due and probes the machines that missed a placement read.
     pub fn follow(self: &Rc<Self>) -> JoinHandle<()> {
+        self.links.refresh();
         let this = Rc::clone(self);
         tokio::task::spawn_local(named_loop("balancer", async move {
             let settling = async {
@@ -668,7 +673,13 @@ impl Dispatcher {
                 )
                 .await;
             };
-            tokio::join!(settling, looking, probing);
+            let opening = async {
+                loop {
+                    sleep(this.deps.pace.poll).await;
+                    this.links.refresh();
+                }
+            };
+            tokio::join!(settling, looking, probing, opening);
         }))
     }
 }

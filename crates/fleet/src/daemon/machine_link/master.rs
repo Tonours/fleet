@@ -1,5 +1,5 @@
 use super::{LinkError, MAX_REASON, SSH_OPTIONS, Ssh, call_using};
-use crate::daemon::machine::{READ, SETTLE, VIEW};
+use crate::daemon::slack::quiet::in_quiet;
 use crate::exec::spawn;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -13,26 +13,70 @@ use std::rc::Rc;
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::io::AsyncReadExt;
-use tokio::sync::{oneshot, watch};
+use tokio::process::Command;
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, interval, sleep, timeout, timeout_at};
 
 const LOGIN: Duration = Duration::from_secs(5);
+/// Leaves room below OpenSSH's default of ten channels per connection.
+const SESSIONS: usize = 8;
+const STOP: Duration = Duration::from_secs(1);
+
+/// The foreground SSH group has its own lifeline to the daemon. EOF also stops
+/// the group after SIGKILL. Only this master's private directory is removed.
+const KEEP_MASTER: &str = r#"
+folder=$1
+shift
+exec 3<&0
+"$@" </dev/null 3<&- &
+master=$!
+trap '' TERM
+(
+    IFS= read -r line <&3
+    kill -s TERM "-$$"
+) &
+watcher=$!
+exec 3<&-
+trap '' HUP
+wait "$master"
+result=$?
+kill -s HUP "-$$"
+wait "$watcher" 2>/dev/null
+/bin/rm -rf -- "$folder"
+exit "$result"
+"#;
 
 /// A master is confined to each configured alias. An old dispatch can still
 /// speak to its original address after that alias is removed from settings.
-/// The first login has its own deadline. A replacement keeps dialing within
-/// that deadline while callers wait within their ordinary read budget.
+/// A login has its own deadline while callers wait within their read budget.
 pub struct Links {
     ssh: Rc<Ssh>,
     hosts: RefCell<BTreeMap<String, Host>>,
     tasks: RefCell<JoinSet<()>>,
+    minute: Rc<dyn Fn() -> u16>,
 }
 
-#[derive(Default)]
 struct Host {
-    tried: bool,
+    hours: Vec<Option<(u16, u16)>>,
+    warmed: bool,
+    sessions: Rc<Semaphore>,
     slot: Option<Slot>,
+}
+
+impl Host {
+    fn eligible(&self, minute: u16) -> bool {
+        self.hours
+            .iter()
+            .any(|hours| hours.is_none_or(|hours| in_quiet(hours, minute)))
+    }
+
+    fn suspend(&mut self) {
+        self.warmed = false;
+        if let Some(Slot::Active(master)) = &self.slot {
+            self.slot = Some(Slot::Retiring(master.state.clone()));
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -55,7 +99,6 @@ struct Master {
     socket: PathBuf,
     state: watch::Receiver<State>,
     _cancel: oneshot::Sender<()>,
-    first: bool,
 }
 
 #[derive(Clone)]
@@ -67,15 +110,56 @@ enum State {
 
 impl Links {
     pub fn new(ssh: PathBuf, hosts: impl IntoIterator<Item = String>) -> Self {
+        Self::scheduled(
+            ssh,
+            hosts.into_iter().map(|name| (name, None)),
+            Rc::new(|| 0),
+        )
+    }
+
+    pub(in crate::daemon) fn scheduled(
+        ssh: PathBuf,
+        aliases: impl IntoIterator<Item = (String, Option<(u16, u16)>)>,
+        minute: Rc<dyn Fn() -> u16>,
+    ) -> Self {
+        let mut hosts: BTreeMap<String, Host> = BTreeMap::new();
+        for (alias, hours) in aliases {
+            hosts
+                .entry(alias)
+                .or_insert_with(|| Host {
+                    hours: Vec::new(),
+                    warmed: false,
+                    sessions: Rc::new(Semaphore::new(SESSIONS)),
+                    slot: None,
+                })
+                .hours
+                .push(hours);
+        }
         Self {
             ssh: Rc::new(Ssh::new(ssh)),
-            hosts: RefCell::new(
-                hosts
-                    .into_iter()
-                    .map(|name| (name, Host::default()))
-                    .collect(),
-            ),
+            hosts: RefCell::new(hosts),
             tasks: RefCell::default(),
+            minute,
+        }
+    }
+
+    /// Open a link on first entering its hours. Subsequent requests redial on demand.
+    pub(in crate::daemon) fn refresh(&self) {
+        let minute = (self.minute)();
+        let open: Vec<_> = self
+            .hosts
+            .borrow_mut()
+            .iter_mut()
+            .filter_map(|(alias, host)| {
+                if !host.eligible(minute) {
+                    host.suspend();
+                    return None;
+                }
+                (!host.warmed).then(|| alias.clone())
+            })
+            .collect();
+        for alias in open {
+            self.slot(&alias);
         }
     }
 
@@ -88,42 +172,44 @@ impl Links {
         read: Duration,
     ) -> Result<Value, LinkError> {
         let began = Instant::now();
-        let Some(master) = self.master(host, limit.min(read)).await? else {
+        let sessions = self.hosts.borrow_mut().get_mut(host).and_then(|host| {
+            if host.eligible((self.minute)()) {
+                Some(Rc::clone(&host.sessions))
+            } else {
+                host.suspend();
+                None
+            }
+        });
+        let Some(sessions) = sessions else {
             return call_using(&self.ssh, host, method, &params, limit, None)
                 .await
                 .0;
         };
+        let _permit = timeout(limit, sessions.acquire())
+            .await
+            .map_err(|_| LinkError::NotSent("the machine's SSH sessions are busy".into()))?
+            .map_err(|_| LinkError::NotSent("the machine's SSH sessions are closed".into()))?;
+        let left = || limit.saturating_sub(began.elapsed());
+        let ready_by = Instant::now() + left().min(read);
+        let before_ready = || ready_by.saturating_duration_since(Instant::now());
+        let Some(master) = self.master(host, before_ready()).await? else {
+            return call_using(&self.ssh, host, method, &params, left(), None)
+                .await
+                .0;
+        };
         let warm = matches!(*master.state.borrow(), State::Ready);
-        let cold = master.first && !warm;
-        let separate_login = cold && matches!(method, READ | SETTLE | VIEW);
-        let before_ready = limit.min(read);
-        let open = if separate_login {
-            LOGIN
-        } else if cold {
-            LOGIN.min(limit)
-        } else {
-            before_ready.saturating_sub(began.elapsed())
-        };
-        master.opened(open).await?;
-        let began = if separate_login {
-            Instant::now()
-        } else {
-            began
-        };
-        let left = |budget: Duration| budget.saturating_sub(began.elapsed());
+        master.opened(before_ready()).await?;
         let ready = if warm {
-            before_ready / 2
-        } else if cold && !separate_login {
-            read.min(left(limit))
+            before_ready() / 2
         } else {
-            left(before_ready)
+            before_ready()
         };
         let (reply, stalled) = call_using(
             &self.ssh,
             host,
             method,
             &params,
-            left(limit),
+            left(),
             Some((&master.socket, ready)),
         )
         .await;
@@ -131,20 +217,20 @@ impl Links {
             return reply;
         }
         self.retire(host, master);
-        if !warm || left(before_ready).is_zero() {
+        if !warm || before_ready().is_zero() {
             return reply;
         }
-        let Some(master) = self.master(host, left(before_ready)).await? else {
+        let Some(master) = self.master(host, before_ready()).await? else {
             return reply;
         };
-        master.opened(left(before_ready)).await?;
+        master.opened(before_ready()).await?;
         let (retry, stalled) = call_using(
             &self.ssh,
             host,
             method,
             &params,
-            left(limit),
-            Some((&master.socket, left(before_ready))),
+            left(),
+            Some((&master.socket, before_ready())),
         )
         .await;
         if master.should_replace(&retry, stalled) {
@@ -176,6 +262,10 @@ impl Links {
     fn slot(&self, alias: &str) -> Option<Slot> {
         let mut hosts = self.hosts.borrow_mut();
         let host = hosts.get_mut(alias)?;
+        if !host.eligible((self.minute)()) {
+            host.suspend();
+            return None;
+        }
         let mut tasks = self.tasks.borrow_mut();
         while tasks.try_join_next().is_some() {}
         if host.slot.as_ref().is_none_or(Slot::closed) {
@@ -199,9 +289,8 @@ impl Links {
                 socket,
                 state,
                 _cancel: cancel,
-                first: !host.tried,
             })));
-            host.tried = true;
+            host.warmed = true;
         }
         host.slot.clone()
     }
@@ -253,7 +342,7 @@ async fn keep(
     state: watch::Sender<State>,
     stop: oneshot::Receiver<()>,
 ) {
-    let result = supervise(&ssh, &alias, &socket, &state, stop).await;
+    let result = supervise(&ssh, &alias, dir.path(), &socket, &state, stop).await;
     drop(dir);
     state.send_replace(State::Closed(
         result.unwrap_or_else(|error| error.to_string()),
@@ -263,23 +352,30 @@ async fn keep(
 async fn supervise(
     ssh: &Ssh,
     alias: &str,
+    folder: &Path,
     socket: &Path,
     state: &watch::Sender<State>,
     mut stop: oneshot::Receiver<()>,
 ) -> io::Result<String> {
     let mut command = ssh.foreground().await?;
     command
-        .args(["-oServerAliveInterval=1", "-oServerAliveCountMax=1"])
         .args(SSH_OPTIONS)
         .args(["-M", "-N", "-S"])
         .arg(socket)
-        .arg(alias)
-        .stdin(Stdio::null())
+        .arg(alias);
+    let mut guardian = Command::new("/bin/sh");
+    guardian
+        .args(["-c", KEEP_MASTER, "fleet-ssh-guard"])
+        .arg(folder)
+        .arg(command.as_std().get_program())
+        .args(command.as_std().get_args())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .process_group(0)
         .kill_on_drop(true);
-    let mut child = spawn(&mut command).await?;
+    let mut child = spawn(&mut guardian).await?;
+    let lifeline = child.stdin.take();
     let Some(mut stderr) = child.stderr.take() else {
         return Err(io::Error::other("SSH master has no stderr"));
     };
@@ -312,10 +408,15 @@ async fn supervise(
             },
         }
     };
-    if let Some(pid) = child.id() {
-        let _ = crate::peer::native::kill(-(pid as i32), libc::SIGKILL);
+    drop(lifeline);
+    if let Ok(exit) = timeout(STOP, child.wait()).await {
+        exit?;
+    } else {
+        if let Some(pid) = child.id() {
+            let _ = crate::peer::native::kill(-(pid as i32), libc::SIGKILL);
+        }
+        child.kill().await?;
     }
-    child.kill().await?;
     Ok(explain(&said, reason))
 }
 
@@ -325,5 +426,49 @@ fn explain(stderr: &[u8], fallback: &str) -> String {
         fallback.to_owned()
     } else {
         said.trim().to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn keeps_an_alias_in_either_of_its_windows_then_releases_it() {
+        let minute = Rc::new(Cell::new(25));
+        let links = Links::scheduled(
+            "/usr/bin/ssh".into(),
+            [
+                ("mini".into(), Some((10, 20))),
+                ("mini".into(), Some((20, 30))),
+            ],
+            {
+                let minute = Rc::clone(&minute);
+                Rc::new(move || minute.get())
+            },
+        );
+        let (_changed, state) = watch::channel(State::Ready);
+        let (cancel, mut stopped) = oneshot::channel();
+        {
+            let mut hosts = links.hosts.borrow_mut();
+            let host = hosts.get_mut("mini").unwrap();
+            host.warmed = true;
+            host.slot = Some(Slot::Active(Rc::new(Master {
+                socket: "/unused".into(),
+                state,
+                _cancel: cancel,
+            })));
+        }
+
+        links.refresh();
+        assert_eq!(stopped.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        minute.set(30);
+        links.refresh();
+        assert_eq!(
+            stopped.try_recv(),
+            Err(oneshot::error::TryRecvError::Closed)
+        );
+        assert!(links.slot("mini").is_none());
     }
 }

@@ -47,7 +47,7 @@ else
 fi
 read -r request || exit 0
 printf '%s\n' "$request" >> requests
-if [ -f hold ] && [ "$request" = '{{"method":"machine-start","params":{{}}}}' ]; then
+if [ -f hold-all ] || {{ [ -f hold ] && [ "$request" = '{{"method":"machine-start","params":{{}}}}' ]; }}; then
     while [ ! -f release ]; do sleep 0.02; done
 fi
 [ -f lost ] && exit 255
@@ -96,7 +96,7 @@ fn an_unfinished_login_exits_and_removes_its_socket_folder() {
         let (reply, (pid, socket)) = tokio::join!(read_link(&links), master_started(dir.path(), 0));
         assert!(matches!(reply, Err(LinkError::NotSent(_))), "{reply:?}");
         let folder = socket.parent().unwrap();
-        timeout(READ * 5, async {
+        timeout(Duration::from_secs(6), async {
             while folder.exists() {
                 sleep(Duration::from_millis(10)).await;
             }
@@ -159,19 +159,19 @@ fn shares_a_login_with_its_own_deadline_and_removes_the_master_on_stop() {
     run(async {
         let dir = temp_dir();
         let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
-        let mut reading = std::pin::pin!(read_link(&links));
-        tokio::select! {
-            reply = &mut reading => panic!("read finished before login: {reply:?}"),
-            _ = sleep(READ * 2) => {}
-        }
-        let (pid, socket, _listener) = next_master(dir.path(), 0).await;
+        let began = Instant::now();
+        let (reading, (pid, socket)) =
+            tokio::join!(read_link(&links), master_started(dir.path(), 0));
+        assert!(matches!(reading, Err(LinkError::NotSent(_))), "{reading:?}");
+        assert!(began.elapsed() < READ * 3);
+        let _listener = UnixListener::bind(&socket).unwrap();
         assert!(socket.as_os_str().len() + 17 < 104, "{socket:?}");
         let folder = socket.parent().unwrap();
         assert_eq!(
             fs::metadata(folder).unwrap().permissions().mode() & 0o777,
             0o700
         );
-        assert_eq!(reading.await, Ok(json!(7)));
+        assert_eq!(read_link(&links).await, Ok(json!(7)));
         assert_eq!(
             tokio::join!(read_link(&links), read_link(&links)),
             (Ok(json!(7)), Ok(json!(7)))
@@ -189,6 +189,117 @@ fn shares_a_login_with_its_own_deadline_and_removes_the_master_on_stop() {
         assert_eq!(read_link(&without_mini).await, Ok(json!(7)));
         assert_eq!(fs::read_to_string(masters).unwrap().lines().count(), 1);
         without_mini.stop().await;
+    });
+}
+
+#[test]
+fn caps_concurrent_sessions_and_charges_the_wait_to_the_request() {
+    run(async {
+        let dir = temp_dir();
+        let links = Rc::new(Links::new(kept(dir.path()), ["mini".to_owned()]));
+        let (warm, _) = tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        let requests = dir.path().join("requests");
+        fs::remove_file(&requests).unwrap();
+        fs::write(dir.path().join("hold-all"), "").unwrap();
+        let running: Vec<_> = (0..16)
+            .map(|_| {
+                let links = Rc::clone(&links);
+                tokio::task::spawn_local(async move {
+                    links
+                        .call("mini", "machine-start", json!({}), LIMIT, READ)
+                        .await
+                })
+            })
+            .collect();
+        timeout(LIMIT, async {
+            loop {
+                if fs::read_to_string(&requests)
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+                    >= 8
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            matches!(read_link(&links).await, Err(LinkError::NotSent(why)) if why.contains("sessions are busy"))
+        );
+        assert_eq!(fs::read_to_string(&requests).unwrap().lines().count(), 8);
+        fs::write(dir.path().join("release"), "").unwrap();
+        for reply in running {
+            assert_eq!(reply.await.unwrap(), Ok(json!(7)));
+        }
+        assert_eq!(fs::read_to_string(requests).unwrap().lines().count(), 16);
+        links.stop().await;
+    });
+}
+
+#[test]
+#[ignore = "subprocess fixture for testing daemon death"]
+fn owns_a_machine_link() {
+    run(async {
+        let dir = PathBuf::from(std::env::var_os("FLEET_TEST_LINK_DIR").unwrap());
+        let links = Links::new(kept(&dir), ["mini".to_owned()]);
+        let (reply, (_, _, _listener)) = tokio::join!(read_link(&links), next_master(&dir, 0));
+        assert_eq!(reply, Ok(json!(7)));
+        fs::write(dir.join("linked"), "").unwrap();
+        std::future::pending::<()>().await;
+    });
+}
+
+#[test]
+fn death_cleans_only_the_links_of_the_process_that_died() {
+    run(async {
+        async fn daemon(dir: &Path) -> (tokio::process::Child, i32, PathBuf) {
+            let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "owns_a_machine_link"])
+                .env("FLEET_TEST_LINK_DIR", dir)
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            timeout(LIMIT, async {
+                while !dir.join("linked").exists() {
+                    assert!(child.try_wait().unwrap().is_none());
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let (pid, socket) = master_started(dir, 0).await;
+            (child, pid, socket)
+        }
+        async fn cleaned(pid: i32, socket: &Path) {
+            let finished = timeout(Duration::from_secs(2), async {
+                while socket.parent().unwrap().exists() || fleet::peer::native::kill(pid, 0).is_ok()
+                {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await;
+            assert!(
+                finished.is_ok(),
+                "folder exists: {}, master {pid} exists: {}",
+                socket.parent().unwrap().exists(),
+                fleet::peer::native::kill(pid, 0).is_ok(),
+            );
+        }
+        let first = temp_dir();
+        let second = temp_dir();
+        let ((mut one, one_pid, one_socket), (mut two, two_pid, two_socket)) =
+            tokio::join!(daemon(first.path()), daemon(second.path()));
+        one.kill().await.unwrap();
+        cleaned(one_pid, &one_socket).await;
+        assert!(two_socket.exists());
+        assert!(fleet::peer::native::kill(two_pid, 0).is_ok());
+        two.kill().await.unwrap();
+        cleaned(two_pid, &two_socket).await;
     });
 }
 

@@ -17,6 +17,10 @@ The owner has several machines, and one of them does all the work. Two earlier t
 
 **It is off by default**, and a daemon without `[balancer]` starts threads as it did.
 
+**The hub opens one SSH connection per alias in its placement hours.** It starts the login in the background when the daemon starts or the hours open. A placement read still has two seconds, including any wait for a login or a free channel. At most eight calls share the connection at once, each with its own `fleet machine serve` channel and `ready`. The hub holds the channel slot until that call ends.
+
+When the hours close, the hub lets open calls finish and closes the shared connection. An existing dispatch can still reach its machine with a one-shot connection. The hub gives each master a private socket directory and its own process group. A guard sees the hub's pipe close on shutdown or crash, ends that group and removes the directory.
+
 ## Considered options
 
 - **One Fleet that drives sessions on every machine.** Rejected: panes, worktrees, transcripts and hooks are all read locally. Each would need a remote form.

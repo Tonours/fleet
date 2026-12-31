@@ -1,7 +1,8 @@
-//! P13: the first read of the PRs after the daemon starts again.
+//! P13: the first read of the PRs after the daemon starts again, and P14: the
+//! read of threads without a PR, which every sweep makes.
 //!
 //! `SPEED_P13="<threads> <gh ms> <repositories> <calm|still|cut|offline|limited> <lanes>"`
-//! measures one other case.
+//! measures one other case, of P14 too.
 
 use crate::common::support::run;
 use crate::doubles::{Fault, GitHub, install};
@@ -22,6 +23,7 @@ const PER_PR_MS: u64 = 75;
 const APPROVED: &str = "approved, waiting for a merge";
 
 struct Case {
+    with_pr: bool,
     threads: usize,
     delay_ms: u64,
     repositories: usize,
@@ -30,11 +32,12 @@ struct Case {
 }
 
 impl Case {
-    fn chosen() -> Self {
+    fn chosen(with_pr: bool) -> Self {
         let words = std::env::var(CASE).unwrap_or_else(|_| USUAL.into());
         let words: Vec<&str> = words.split_whitespace().collect();
         let number = |at: usize| words[at].parse().expect("a number in the case");
         Self {
+            with_pr,
             threads: number(0),
             delay_ms: number(1) as u64,
             repositories: number(2),
@@ -68,8 +71,8 @@ struct Counts {
     changes: Vec<f64>,
 }
 
-pub fn measure(bench: &Bench) {
-    let case = Case::chosen();
+pub fn measure(bench: &Bench, with_pr: bool) {
+    let case = Case::chosen(with_pr);
     let next = AtomicUsize::new(0);
     let lane = || {
         let mut counts = Counts::default();
@@ -78,7 +81,7 @@ pub fn measure(bench: &Bench) {
             if trial >= TRIALS {
                 return counts;
             }
-            let bin = bench.root.join(format!("restart-{trial}"));
+            let bin = bench.root.join(format!("restart-{with_pr}-{trial}"));
             std::fs::create_dir(&bin).expect("make a bin");
             install(&bin);
             std::thread::scope(|scope| {
@@ -98,18 +101,22 @@ pub fn measure(bench: &Bench) {
         }
     });
     let label = format!(
-        "P13 {} threads, {} repositories, gh {} ms, {}",
-        case.threads, case.repositories, case.delay_ms, case.condition
+        "{} {} threads, {} repositories, gh {} ms, {}",
+        if with_pr { "P13" } else { "P14" },
+        case.threads,
+        case.repositories,
+        case.delay_ms,
+        case.condition
     );
-    report(&format!("{label}: first sweep"), "ms", all.sweeps);
+    report(&format!("{label}: sweep"), "ms", all.sweeps);
     report(&format!("{label}: gh commands"), "calls", all.calls);
     if !all.changes.is_empty() {
         report(&format!("{label}: change stored"), "ms", all.changes);
     }
 }
 
-/// One PR in ten is approved between the last read of a daemon and the first
-/// read of the next one, except in a `still` case.
+/// One PR in ten is approved, or opened, between the last read of a daemon and
+/// the first read of the next one, except in a `still` case.
 async fn one_trial(bin: &Path, case: &Case, counts: &mut Counts) {
     let mut github = GitHub::new(bin);
     github.prs = (0..case.threads)
@@ -121,6 +128,10 @@ async fn one_trial(bin: &Path, case: &Case, counts: &mut Counts) {
             pr
         })
         .collect();
+    let opened = std::mem::take(&mut github.prs);
+    if case.with_pr {
+        github.prs = opened.clone();
+    }
     github.save();
     let gh = text(&bin.join("gh"));
     let env = setup_with(vec![project()], |deps| deps.gh = Some(gh.clone()));
@@ -130,9 +141,10 @@ async fn one_trial(bin: &Path, case: &Case, counts: &mut Counts) {
     }
     env.threads.pr_sweep().await.expect("the last read");
 
-    let changed = github.prs.iter_mut().rev().step_by(10);
-    for pr in changed.take(case.changed()) {
+    for mut pr in opened.into_iter().rev().step_by(10).take(case.changed()) {
         pr["reviewDecision"] = json!("APPROVED");
+        github.prs.retain(|known| known["number"] != pr["number"]);
+        github.prs.push(pr);
     }
     github.delay_ms = case.delay_ms;
     github.per_pr_ms = PER_PR_MS;
@@ -186,7 +198,10 @@ fn place(env: &Env, raw: &rusqlite::Connection, case: &Case, index: usize) {
     let dir = format!("{}/w{index}", env.dir);
     std::fs::create_dir(&dir).expect("make a checkout");
     let origin = format!("{}.git", repository(case, index));
-    for args in [&["init", "-q"][..], &["remote", "add", "origin", &origin]] {
+    for args in [
+        &["init", "-q", "-b", &branch][..],
+        &["remote", "add", "origin", &origin],
+    ] {
         let status = Command::new("git").arg("-C").arg(&dir).args(args).status();
         assert!(status.expect("run git").success(), "{args:?}");
     }
@@ -200,7 +215,8 @@ fn place(env: &Env, raw: &rusqlite::Connection, case: &Case, index: usize) {
         state: PrState::Open,
         waiting: None,
     };
-    env.storage.set_thread_pr(&id, Some(&pr)).expect("a PR");
+    let pr = case.with_pr.then_some(pr);
+    env.storage.set_thread_pr(&id, pr.as_ref()).expect("the PR");
     env.storage
         .set_thread_state(&id, ThreadState::Sleeping, &Default::default())
         .expect("sleep");

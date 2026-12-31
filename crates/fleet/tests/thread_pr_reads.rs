@@ -801,6 +801,15 @@ impl T {
             .collect()
     }
 
+    /// How many threads each shared call asked for.
+    fn asked_for(&self) -> Vec<usize> {
+        let calls = self.gh.calls();
+        let calls = calls.iter().filter(|call| call["argv"][1] == "graphql");
+        calls
+            .map(|call| call.to_string().matches(": repository(owner:").count())
+            .collect()
+    }
+
     /// Runs a sweep, and `change` while its first call is still going.
     async fn sweep_while(&self, change: impl std::future::Future<Output = ()>) {
         let change = async {
@@ -1212,5 +1221,231 @@ fn a_review_read_with_others_wakes_its_thread_once() {
             t.kinds(),
             [&first[..], &["api graphql", "pr list"]].concat()
         );
+    });
+}
+
+/// Three working threads without a PR, each in its checkout on its branch.
+async fn setup_without_pr() -> T {
+    let t = setup_quiet(0);
+    let raw = rusqlite::Connection::open(format!("{}/fleet.sqlite", t.env.dir)).expect("open");
+    raw.execute("DELETE FROM thread_pr_targets", [])
+        .expect("targets");
+    for number in 1..=3 {
+        let id = format!("t{number}");
+        let dir = t.checkout(number);
+        std::fs::create_dir(&dir).expect("checkout");
+        git(&dir, &["init", "-q", "-b", &format!("feat/{number}")]);
+        let origin = "https://github.com/acme/app.git";
+        git(&dir, &["remote", "add", "origin", origin]);
+        raw.execute(
+            "UPDATE threads SET dir = ?1, repo = ?1 WHERE id = ?2",
+            [&dir, &id],
+        )
+        .expect("dir");
+        t.env.storage.set_thread_pr(&id, None).expect("no pr");
+        t.state(&id, ThreadState::Working);
+    }
+    t.github(&[]);
+    t
+}
+
+impl T {
+    fn checkout(&self, number: usize) -> String {
+        format!("{}/w{number}", self.env.dir)
+    }
+
+    fn pr(&self, id: &str) -> Option<i64> {
+        self.env.thread(id).pr.map(|pr| pr.number)
+    }
+
+    /// The branches read alone, in order.
+    fn alone(&self) -> Vec<String> {
+        let calls = self.gh.calls();
+        let alone = calls.iter().filter(|call| call["argv"][1] == "list");
+        alone
+            .map(|call| call["argv"][3].as_str().expect("a branch").to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn one_call_tells_that_no_branch_has_a_pr_yet() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "api graphql"]);
+        assert!(["t1", "t2", "t3"].iter().all(|id| t.pr(id).is_none()));
+    });
+}
+
+#[test]
+fn a_pr_that_appears_is_followed_the_same_sweep() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.sweep().await;
+        t.gh.forget_calls();
+        t.github(&[pull(2, "FAILURE")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.alone(), ["feat/2"]);
+        assert_eq!(t.pr("t2"), Some(2));
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
+/// It would be counted out if only open PRs were asked for.
+#[test]
+fn a_branch_merged_before_it_was_seen_is_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        let mut merged = pull(2, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        t.github(&[merged]);
+        t.sweep().await;
+        assert_eq!(t.alone(), ["feat/2"]);
+        assert_eq!(t.pr("t2"), Some(2));
+    });
+}
+
+#[test]
+fn a_pr_of_a_fork_is_left_to_the_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        let mut fork = pull(2, "SUCCESS");
+        fork["isCrossRepository"] = json!(true);
+        t.github(&[fork]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.pr("t2"), None);
+    });
+}
+
+#[test]
+fn a_checkout_on_another_branch_is_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        git(
+            &t.checkout(2),
+            &["symbolic-ref", "HEAD", "refs/heads/feat/9"],
+        );
+        t.github(&[pull(9, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.asked_for(), [2]);
+        assert_eq!(t.pr("t2"), Some(9));
+        assert_eq!(t.env.thread("t2").branch.as_deref(), Some("feat/9"));
+    });
+}
+
+#[test]
+fn a_branch_renamed_during_the_call_is_followed_the_same_sweep() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({ "prs": [pull(9, "SUCCESS")], "graphql": { "delayMs": 400 } }));
+        let renamed = ["symbolic-ref", "HEAD", "refs/heads/feat/9"];
+        t.sweep_while(async { git(&t.checkout(2), &renamed) }).await;
+        assert_eq!(t.asked_for(), [3]);
+        assert_eq!(t.pr("t2"), Some(9));
+    });
+}
+
+/// The repository the checkout has just left still has no PR of the branch.
+#[test]
+fn a_branch_moved_to_another_repository_during_the_call_is_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({
+            "prs": [],
+            "graphql": { "delayMs": 400 },
+            "routes": [on_branch(2, "FAILURE")],
+        }));
+        let moved = "https://github.com/acme/other.git";
+        let checkout = t.checkout(2);
+        t.sweep_while(async { git(&checkout, &["remote", "set-url", "origin", moved]) })
+            .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.asked_for(), [3]);
+        assert_eq!(t.alone(), ["feat/2"]);
+        assert_eq!(t.pr("t2"), Some(2));
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
+/// `gh` alone knows which of two repositories it would ask.
+#[test]
+fn a_branch_with_two_repositories_is_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        let other = "https://github.com/other/app.git";
+        git(&t.checkout(2), &["remote", "add", "upstream", other]);
+        t.github(&[pull(2, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.asked_for(), [2]);
+        assert_eq!(t.alone(), ["feat/2"]);
+        assert_eq!(t.pr("t2"), Some(2));
+    });
+}
+
+#[test]
+fn a_repository_github_refuses_is_the_only_one_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        let moved = "https://github.com/acme/secret.git";
+        git(&t.checkout(2), &["remote", "set-url", "origin", moved]);
+        t.gh.set(&json!({ "prs": [], "gone": "secret" }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.alone(), ["feat/2"]);
+    });
+}
+
+#[test]
+fn branches_are_read_alone_when_their_group_fails() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({ "prs": [pull(3, "SUCCESS")], "graphql": { "stderr": "gh: HTTP 504" } }));
+        t.sweep().await;
+        assert_eq!(t.kinds()[0], "api graphql");
+        assert_eq!(t.alone(), ["feat/1", "feat/2", "feat/3"]);
+        assert_eq!(t.pr("t3"), Some(3));
+    });
+}
+
+#[test]
+fn a_rate_limit_met_for_branches_stops_every_read() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({ "prs": [pull(3, "SUCCESS")], "graphql": { "stderr": "API rate limit exceeded" } }));
+        t.sweep().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+    });
+}
+
+#[test]
+fn branches_asked_offline_cost_one_call_and_are_asked_again() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({ "prs": [], "graphql": { "stderr": OFFLINE } }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        t.github(&[pull(1, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.pr("t1"), Some(1));
+    });
+}
+
+#[test]
+fn a_known_pr_and_a_branch_without_one_share_a_call() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.github(&[pull(1, "SUCCESS")]);
+        t.sweep().await;
+        t.gh.forget_calls();
+        t.github(&[pull(1, "FAILURE")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.asked_for(), [3]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
     });
 }

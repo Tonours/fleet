@@ -324,14 +324,15 @@ The key is read when the verdict is applied, so it also covers a relay started b
 
 With `[binaries] gh`, the daemon reads the threads' PRs every 60 s (every 5 minutes for a quiet sleeping thread, never while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
 
-To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. After a start, the last read is the one the database holds. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
+To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. After a start, the last read is the one the database holds. For a thread without a PR, it only confirms that its branch still has none. A branch that has one, open or not, and a PR with a new commit, wait, failed check, decision or review get their own read in the same pass, and only that read wakes, sleeps or ends a thread.
 
 These get their own read every time (`gh pr list --head <branch>`, or `gh pr view` for an assigned PR):
 
-- a thread whose PR was never read, or with no known open PR;
+- a thread whose PR was never read, or whose known PR is closed or merged;
+- a thread without a PR whose worktree is on another branch than the recorded one;
 - a thread idle long enough to sleep, or with a wake or a review to follow;
 - a PR the shared call cannot answer;
-- a branch followed in a checkout that no longer points at the PR's repository;
+- a branch followed in a checkout that no longer points at the PR's repository, or that has remotes on several repositories;
 - a PR followed by its branch when the daemon's environment sets `GH_REPO` or `GH_HOST`, or when a remote of the checkout is on another host (`ssh.github.com` included).
 
 A group that fails halves the size of the next ones, which doubles again after ten passes without a failure. When GitHub is out of reach, the group's one call counts as the read of each of its PRs, and the next pass reads them again.

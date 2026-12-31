@@ -5131,13 +5131,20 @@ fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
     }
 }
 
+// A migration builds the tables and triggers. Opening the database also
+// installs read indexes, which are present in the released schema dumps.
+fn tables_and_triggers(dump: &str) -> &str {
+    dump.split_once("\ntable|").expect("tables").1
+}
+
 #[test]
 fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);
     let old = seed_at(&path, 106);
     let previous = fs::read_to_string(fixture("schema-v106.txt")).expect("previous schema");
-    assert_eq!(schema_dump(&old), previous);
+    let before = schema_dump(&old);
+    assert_eq!(tables_and_triggers(&before), tables_and_triggers(&previous));
     old.execute_batch(
         "INSERT INTO slack_says(dedup_key,channel,text_hash,attempt,state,started_at)
          VALUES ('key','channel','hash','attempt','sending','a');
@@ -5175,6 +5182,7 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
     fs::copy(&pre_migration_backups(&dir)[0], &restore).unwrap();
     let restored = raw(&restore);
     assert_eq!(user_version(&restored), 106);
+    assert_eq!(schema_dump(&restored), before);
     assert_eq!(count(&restored, "slack_says"), 1);
     assert_eq!(count(&restored, "dispatch_receipts"), 1);
     assert_eq!(count(&restored, "factory_improvements"), 1);
@@ -5208,9 +5216,10 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     old.execute_batch("PRAGMA user_version = 99")
         .expect("version");
     let released = fs::read_to_string(fixture("schema-v99.txt")).expect("released schema");
-    // An open adds the read indexes, so the tables and triggers alone are compared.
-    let tables = |dump: &str| dump.split_once("\ntable|").expect("tables").1.to_string();
-    assert_eq!(tables(&schema_dump(&old)), tables(&released));
+    assert_eq!(
+        tables_and_triggers(&schema_dump(&old)),
+        tables_and_triggers(&released)
+    );
     drop(old);
     open(&path).close().expect("upgrade");
     let current = fs::read_to_string(fixture("schema-v107.txt")).expect("current schema");

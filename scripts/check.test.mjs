@@ -124,8 +124,8 @@ test('a Mac takes the daemon that Linux compiles, or compiles it', () => {
   const [daemon, native] = ['daemon', 'native'].map(name => jobs.find(job => job.startsWith(`${name}:\n`)));
   const steps = native.split(/^ {6}- /m);
   const at = text => steps.findIndex(step => step.includes(text));
-  // Whatever becomes of the job on Linux, the Mac neither waits for a machine nor fails.
-  assert.doesNotMatch(native, /^ {4}needs:/m);
+  // Whatever becomes of the job daemon, the Mac neither waits for its machine nor fails.
+  assert.match(native, /^ {4}needs: scope$/m);
   assert.match(daemon, /^ {4}continue-on-error: true$/m);
   assert.match(steps[at('gh run download')], /id: daemon\n +if: runner\.os == 'macOS'\n +background: true\n +continue-on-error: true\n +timeout-minutes: \d\n/);
   // Restoring the cache of another Cargo.lock deletes the programs of target/debug.

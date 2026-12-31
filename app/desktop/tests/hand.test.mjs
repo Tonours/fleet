@@ -12,9 +12,9 @@ class Element extends EventTarget {
   }
 }
 class KeyboardEvent extends Event {
-  constructor(key) {
+  constructor(key, repeat = false) {
     super('keydown');
-    this.key = key;
+    Object.assign(this, { key, repeat });
   }
 }
 
@@ -23,10 +23,23 @@ function owner(t) {
   let now = 1000;
   const page = new EventTarget();
   const box = new Element();
+  const frames = new Map();
+  let next = 0;
+  /** The window draws so many frames. */
+  const draw = (count = 1) => {
+    for (; count > 0; count--) {
+      const now = [...frames.values()];
+      frames.clear();
+      for (const then of now) then();
+    }
+  };
+  const wait = (ms) => (draw(Math.ceil(ms / 16)), void (now += ms));
   t.mock.method(performance, 'now', () => now);
   Object.assign(globalThis, {
     Element,
     KeyboardEvent,
+    requestAnimationFrame: (then) => (frames.set(++next, then), next),
+    cancelAnimationFrame: (id) => void frames.delete(id),
     addEventListener: page.addEventListener.bind(page),
     removeEventListener: page.removeEventListener.bind(page),
   });
@@ -37,7 +50,7 @@ function owner(t) {
     page.dispatchEvent(event);
   };
   const step = (deltaY, late = 0) => {
-    now += 16;
+    wait(16);
     const event = Object.assign(new Event('wheel'), { deltaY });
     Object.defineProperty(event, 'timeStamp', { value: now - late });
     box.dispatchEvent(event);
@@ -45,11 +58,14 @@ function owner(t) {
   return {
     one,
     free,
-    wait: (ms) => void (now += ms),
+    wait,
+    draw,
+    /** The window does something else meanwhile, and draws nothing. */
+    busy: (ms) => void (now += ms),
     step,
     /** A step up, and the page goes there a moment later. */
     turn: (up, late) => (step(-up, late), (now += 2), one.went(up)),
-    key: (key, tag) => act(new KeyboardEvent(key), new Element(tag)),
+    key: (key, tag, repeat) => act(new KeyboardEvent(key, repeat), new Element(tag)),
     press: (tag) => act(new Event('pointerdown'), new Element(tag)),
   };
 }
@@ -144,6 +160,9 @@ for (const [what, goes, does] of [
   ['a key', true, ({ key, one }) => (key('ArrowUp', 'main'), one.went(40))],
   ['a key, at the first step of the page', true, ({ key, one }) => (key('PageUp', 'main'), one.went(1))],
   ['a key from a field', true, ({ key, one }) => (key('PageUp', 'textarea'), one.went(9))],
+  ['a key, at a first step that a busy window makes late', true, ({ key, busy, draw, one }) => (key('PageUp', 'main'), busy(600), draw(4), one.went(1))],
+  ['a key, long before the page moves', false, ({ key, busy, draw, one }) => (key('PageUp', 'main'), busy(600), draw(5), one.went(1))],
+  ['a wheel that turns back by one notch, once a busy window had a key for another box', false, ({ key, busy, turn }) => (key('PageUp', 'main'), busy(600), turn(4))],
   ['a wheel that turns back by one notch, after a key that led up another box', false, ({ key, wait, turn }) => (key('ArrowUp', 'main'), wait(150), turn(4))],
   ['a key that stays in it', false, ({ key }) => key('Home', 'textarea')],
   ['a key that leads down', false, ({ turn, key }) => (turn(60), key('End', 'textarea'))],
@@ -159,6 +178,10 @@ for (const [what, starts, does] of [
   ['once it is pressed', true, () => {}],
   ['until the page goes', false, ({ one }) => one.went(1)],
   ['for a moment only', false, ({ wait }) => wait(150)],
+  ['in a busy window too', true, ({ busy, draw }) => (busy(600), draw(4))],
+  ['for a few frames there', false, ({ busy, draw }) => (busy(600), draw(5))],
+  ['once, though it is held down for another box', false, ({ key, wait }) => { for (let i = 0; i < 5; i++) (wait(40), key('PageUp', 'main', true)); }],
+  ['again, held down once the page goes', true, ({ key, wait, one }) => (one.went(40), wait(500), key('PageUp', 'main', true))],
   ['though a wheel turns, that the page moved before the key', true, ({ step }) => step(-4)],
   ['until another one leads down', false, ({ key }) => key('End', 'main')],
 ])

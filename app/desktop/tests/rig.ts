@@ -186,29 +186,32 @@ export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, 
 
 /**
  * A key that leads up, pressed while a reply is written. A Mac takes the page up by these `steps`, from a moment later,
- * and leaves it there as soon as something says where it is. A line comes before each step. What `climb` tells.
+ * and leaves it there as soon as something says where it is. A line comes before each step. What `climb` tells. When
+ * `busy`, the window does something else for as long once it has the key, and draws nothing.
  */
-export const lift = (box: Locator, reply: string, steps: number[], line = 28) =>
-  box.evaluate(async (el, [reply, steps, line]) => {
+export const lift = (box: Locator, reply: string, steps: number[], { busy = 0, line = 28 } = {}) =>
+  box.evaluate(async (el, [reply, steps, busy, line]) => {
     const { get, set } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
     const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
     const { top } = last.getBoundingClientRect();
     let ends = false;
     Object.defineProperty(el, 'scrollTop', { configurable: true, get, set: (to) => ((ends = true), set!.call(el, to)) });
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
+    for (const until = performance.now() + busy; performance.now() < until; );
     for (const step of steps) {
       last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
       await new Promise(requestAnimationFrame);
       if (!ends) set!.call(el, get!.call(el) - step);
     }
-    /** What they do next is another act. */
+    /** What they do next is another act, whatever the time that a frame takes. */
     await new Promise((done) => setTimeout(done, 500));
+    for (let n = 0; n < 5; n++) await new Promise(requestAnimationFrame);
     Reflect.deleteProperty(el, 'scrollTop');
     return {
       by: Math.round(last.getBoundingClientRect().top - top),
       left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
     };
-  }, [reply, steps, line] as const);
+  }, [reply, steps, busy, line] as const);
 
 /** The scroll bar: a press on it, then the page moves. */
 export const drag = (box: Locator, by: number, steps: number) =>
@@ -230,6 +233,24 @@ export const laidOut = (page: Page) =>
       return child;
     };
   });
+
+/** The files that the owner adds are read when the test says so. */
+export const holdFiles = (page: Page) =>
+  page.addInitScript(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    const held: (() => Promise<unknown>)[] = [];
+    FileReader.prototype.readAsDataURL = function (file) {
+      held.push(() => {
+        const ended = new Promise((done) => this.addEventListener('loadend', () => requestAnimationFrame(() => requestAnimationFrame(done))));
+        read.call(this, file);
+        return ended;
+      });
+    };
+    Object.assign(window, { readFiles: () => Promise.all(held.splice(0).map((go) => go())) });
+  });
+export const readFiles = (page: Page) => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
+export const addFile = (page: Page, name: string) =>
+  page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
 
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)

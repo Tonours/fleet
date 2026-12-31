@@ -5,7 +5,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-visual-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}
+  group: desktop-visual-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

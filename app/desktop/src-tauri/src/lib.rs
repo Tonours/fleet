@@ -301,6 +301,8 @@ struct Session {
     _ssh: Option<tokio::process::Child>,
     negotiated: Option<Negotiated>,
     used: std::time::Instant,
+    #[cfg(feature = "phone")]
+    link: Option<phone::Shared>,
 }
 
 struct Negotiated {
@@ -325,6 +327,8 @@ impl Session {
                 _ssh: None,
                 negotiated: None,
                 used,
+                #[cfg(feature = "phone")]
+                link: None,
             });
         }
         let args = ssh_args(ssh_control_dir().as_deref());
@@ -342,6 +346,8 @@ impl Session {
             _ssh: Some(ssh),
             negotiated: None,
             used,
+            #[cfg(feature = "phone")]
+            link: None,
         })
     }
     async fn send(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
@@ -354,17 +360,54 @@ impl Session {
         )
         .await
     }
+
+    /// Sends, and fails once the connection under this session is dead.
+    async fn watched(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
+        let lost = self.lost();
+        tokio::select! {
+            reply = self.send(method, params) => reply,
+            () = lost => Err(Failure::Offline),
+        }
+    }
+
+    #[cfg(feature = "phone")]
+    fn dead(&self) -> bool {
+        self.link.as_ref().is_some_and(phone::Shared::dead)
+    }
+
+    #[cfg(not(feature = "phone"))]
+    fn dead(&self) -> bool {
+        false
+    }
+
+    /// Ends once the connection under this session is known to be dead. `ssh` and a
+    /// socket say it by themselves, and the exchange fails then.
+    fn lost(&self) -> impl Future<Output = ()> + Send + use<> {
+        #[cfg(feature = "phone")]
+        let link = self.link.clone();
+        async move {
+            #[cfg(feature = "phone")]
+            if let Some(link) = link {
+                return link.lost().await;
+            }
+            std::future::pending().await
+        }
+    }
 }
 
-static LOCAL: Mutex<Option<Session>> = Mutex::new(None);
-static REMOTE: Mutex<Option<Session>> = Mutex::new(None);
+type Pool = Mutex<Vec<Session>>;
+
+static LOCAL: Pool = Mutex::new(Vec::new());
+static REMOTE: Pool = Mutex::new(Vec::new());
+/// The most sessions that wait for a read, on each source. The window sends about as many at once.
+const KEPT: usize = 4;
 
 /// Static slots have no destructor. Drop idle transports explicitly at exit
 /// so kill_on_drop also covers the last SSH child.
 pub fn close_idle_sessions() {
     for slot in [&LOCAL, &REMOTE] {
-        let session = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        drop(session);
+        let sessions = std::mem::take(&mut *slot.lock().unwrap_or_else(|e| e.into_inner()));
+        drop(sessions);
     }
 }
 
@@ -395,45 +438,75 @@ async fn connect(target: Target, method: &str, params: Value) -> Result<Value, F
     pooled(pool, endpoint, method, params).await
 }
 
+/// What changes nothing on the host, so that it can be sent again after its connection is lost.
+///
+/// An access check scans the owner's files and a look at the blocked agents asks their host: one gesture, one
+/// attempt. Orders that wait for a change hold their connection for up to 15 s, so they take one of their own.
+fn repeats(method: &str, params: &Value) -> bool {
+    match method {
+        "desktop-snapshot"
+        | "desktop-feed"
+        | "desktop-reviews"
+        | "desktop-proof-file"
+        | "desktop-operation"
+        | "desktop-agent-history"
+        | "desktop-decision"
+        | conversation::STREAM
+        | attention::METHOD => true,
+        // With `open` it creates the conversation.
+        "desktop-conversation" => params["open"].is_null(),
+        orders::METHOD => params["after"].is_null(),
+        _ => false,
+    }
+}
+
 async fn pooled(
-    pool: &Mutex<Option<Session>>,
+    pool: &Pool,
     endpoint: Endpoint,
     method: &str,
     params: Value,
 ) -> Result<Value, Failure> {
     // Only replay idempotent reads after transport loss. A refusal, malformed
     // frame, timeout or cancellation discards the connection and its manifest.
-    // An access check scans the owner's files and a look at the blocked agents
-    // asks their host: one gesture, one attempt.
-    if !matches!(
-        method,
-        "desktop-snapshot"
-            | "desktop-feed"
-            | "desktop-reviews"
-            | "desktop-proof-file"
-            | attention::METHOD
-    ) {
+    if !repeats(method, &params) {
         return Session::open(endpoint).await?.send(method, params).await;
     }
     let slot = || pool.lock().unwrap_or_else(|e| e.into_inner());
-    let saved = slot()
-        .take()
-        .filter(|s| s.endpoint == endpoint && s.used.elapsed() < Duration::from_secs(20));
+    let saved = {
+        let mut kept = slot();
+        kept.retain(|s| {
+            s.endpoint == endpoint && s.used.elapsed() < Duration::from_secs(20) && !s.dead()
+        });
+        kept.pop()
+    };
+    let keep = |mut session: Session| {
+        session.used = std::time::Instant::now();
+        let mut kept = slot();
+        if kept.len() < KEPT {
+            kept.push(session);
+        }
+    };
     if let Some(mut session) = saved {
-        match session.send(method, params.clone()).await {
+        match session.watched(method, params.clone()).await {
             Ok(value) => {
-                session.used = std::time::Instant::now();
-                *slot() = Some(session);
+                keep(session);
                 return Ok(value);
             }
-            Err(Failure::Offline) => {}
-            Err(error) => return Err(error),
+            Err(failure) => {
+                // The others that have not answered since are of the same link and the same manifest,
+                // which a refusal of this one request does not question.
+                if failure != Failure::Rejected {
+                    slot().retain(|other| other.used > session.used);
+                }
+                if failure != Failure::Offline {
+                    return Err(failure);
+                }
+            }
         }
     }
     let mut session = Session::open(endpoint).await?;
-    let value = session.send(method, params).await?;
-    session.used = std::time::Instant::now();
-    *slot() = Some(session);
+    let value = session.watched(method, params).await?;
+    keep(session);
     Ok(value)
 }
 
@@ -1466,7 +1539,7 @@ mod session_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        let pool = Mutex::new(None);
+        let pool = Pool::default();
         let client = async {
             let fetch = || {
                 pooled(
@@ -1480,7 +1553,7 @@ mod session_tests {
                 assert_eq!(fetch().await.unwrap()["daemon"]["pid"], pid);
             }
             assert_eq!(fetch().await, Err(Failure::Refused));
-            assert!(pool.lock().unwrap().is_none());
+            assert!(pool.lock().unwrap().is_empty());
         };
         let server = async {
             for pid in [17, 19] {
@@ -1524,7 +1597,7 @@ mod session_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        let pool = Mutex::new(None);
+        let pool = Pool::default();
         let next = json!({"epoch":"e1","instance":"i1","cursor":"c1"});
         let client = async {
             let fetch = |params: Value| {
@@ -1539,7 +1612,7 @@ mod session_tests {
             assert_eq!(page["state"], "page");
             assert_eq!(fetch(next.clone()).await.unwrap()["state"], "stale");
             assert_eq!(fetch(next.clone()).await, Err(Failure::Incompatible));
-            assert!(pool.lock().unwrap().is_none());
+            assert!(pool.lock().unwrap().is_empty());
         };
         let server = async {
             let mut received = Vec::new();
@@ -1586,6 +1659,252 @@ mod session_tests {
         assert_eq!(received, [json!({"epoch":"e1"}), next]);
     }
 
+    /// A daemon that answers any exchange, and keeps what came with the number of its connection.
+    struct Peer {
+        path: PathBuf,
+        asked: std::sync::Arc<Mutex<Vec<(usize, Value)>>>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Peer {
+        /// `answer` says how long an exchange takes, or nothing to cut its connection.
+        fn new(answer: impl Fn(usize, &Value) -> Option<Duration> + Send + Sync + 'static) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("socket");
+            let listener = tokio::net::UnixListener::bind(&path).unwrap();
+            let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
+            let (heard, answer) = (asked.clone(), std::sync::Arc::new(answer));
+            tokio::spawn(async move {
+                let mut next = 0;
+                while let Ok((stream, _)) = listener.accept().await {
+                    let connection = next;
+                    next += 1;
+                    let (heard, answer) = (heard.clone(), answer.clone());
+                    tokio::spawn(async move {
+                        let (read, mut write) = stream.into_split();
+                        let mut lines = BufReader::new(read).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            let req: Value = serde_json::from_str(&line).unwrap();
+                            let result = match req["method"].as_str().unwrap() {
+                                "hello" => everything(),
+                                "status" => json!({"pid":7,"paused":false}),
+                                _ => {
+                                    let asked = json!([req["method"], req["params"]]);
+                                    heard.lock().unwrap().push((connection, asked));
+                                    let Some(takes) = answer(connection, &req) else {
+                                        return;
+                                    };
+                                    tokio::time::sleep(takes).await;
+                                    json!({"version":1,"daemon":{"pid":7},"desktop":{"version":1}})
+                                }
+                            };
+                            let code = &req["params"]["refused"];
+                            let reply = if code.is_null() {
+                                json!({"ok":true,"id":req["id"],"result":result})
+                            } else {
+                                json!({"ok":false,"id":req["id"],"code":code})
+                            };
+                            let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
+                        }
+                    });
+                }
+            });
+            Self {
+                path,
+                asked,
+                _dir: dir,
+            }
+        }
+
+        async fn ask(&self, pool: &Pool, method: &str, params: Value) -> Result<Value, Failure> {
+            let endpoint = Endpoint::Local(self.path.clone(), 1, 1);
+            timeout(
+                Duration::from_secs(3),
+                pooled(pool, endpoint, method, params),
+            )
+            .await
+            .unwrap()
+        }
+
+        /// The connection of each exchange since the last call.
+        fn connections(&self) -> Vec<usize> {
+            let asked = std::mem::take(&mut *self.asked.lock().unwrap());
+            asked
+                .into_iter()
+                .map(|(connection, _)| connection)
+                .collect()
+        }
+    }
+
+    /// The manifest of a daemon that has every method for the owner.
+    fn everything() -> Value {
+        let mut methods = json!({"status":"public","board":"any"});
+        for method in ["desktop-snapshot", "desktop-feed", "desktop-reviews"] {
+            methods[method] = json!("any");
+        }
+        let groups = [
+            &conversation::METHODS[..],
+            &conversation::AGENT,
+            &conversation::ADVICE,
+            &decisions::METHODS,
+            &missions::METHODS,
+            &proofs::METHODS,
+        ];
+        let alone = [
+            conversation::STREAM,
+            conversation::FRESH,
+            conversation::STOP,
+            conversation::SKILLS,
+            attention::METHOD,
+            access::METHOD,
+            blockages::METHOD,
+            orders::METHOD,
+            personal::METHOD,
+            review_request::METHOD,
+            line::METHOD,
+            line::ACT,
+        ];
+        for method in groups.into_iter().flatten().chain(&alone) {
+            methods[*method] = json!("owner-terminal");
+        }
+        json!({"protocol":1,"methods":methods})
+    }
+
+    const AT_ONCE: Option<Duration> = Some(Duration::ZERO);
+
+    #[tokio::test]
+    async fn a_read_keeps_its_connection_and_is_sent_again_once_after_a_loss() {
+        for (method, params) in [
+            ("desktop-snapshot", json!({"cursor":null,"threads":[]})),
+            (
+                "desktop-conversation",
+                json!({"epoch":"e","conversation":"global","open":null}),
+            ),
+            ("desktop-operation", json!({"epoch":"e","operation":"o"})),
+            ("desktop-agent-history", json!({"epoch":"e"})),
+            (conversation::STREAM, json!({"epoch":"e"})),
+            ("desktop-decision", json!({"epoch":"e","id":"q"})),
+            (orders::METHOD, json!({})),
+        ] {
+            let times = AtomicU64::new(0);
+            // The third exchange is the last one of the first connection, and gets no answer.
+            let peer = Peer::new(move |_, _| {
+                (times.fetch_add(1, Ordering::Relaxed) != 2).then_some(Duration::ZERO)
+            });
+            let pool = Pool::default();
+            for _ in 0..4 {
+                peer.ask(&pool, method, params.clone()).await.unwrap();
+            }
+            let asked = std::mem::take(&mut *peer.asked.lock().unwrap());
+            let same = json!([method, params]);
+            assert!(asked.iter().all(|(_, one)| *one == same), "{method}");
+            let connections: Vec<_> = asked.iter().map(|(at, _)| *at).collect();
+            assert_eq!(connections, [0, 0, 0, 1, 1], "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_acts_has_its_own_connection_and_is_sent_once() {
+        for (method, params) in [
+            (
+                "desktop-conversation",
+                json!({"epoch":"e","open":{"key":"thread:t0"}}),
+            ),
+            ("desktop-message", json!({"epoch":"e","operation":"o"})),
+            (conversation::STOP, json!({"epoch":"e","operation":"o"})),
+            (conversation::FRESH, json!({"epoch":"e"})),
+            (conversation::AGENT[1], json!({"epoch":"e","message":"x"})),
+            ("desktop-read", json!({"mark":true})),
+            ("desktop-watch", json!({"epoch":"e"})),
+            ("desktop-answer", json!({"epoch":"e"})),
+            (conversation::ADVICE[1], json!({"epoch":"e"})),
+            (review_request::METHOD, json!({"action":"send"})),
+            (orders::METHOD, json!({"after":"mark"})),
+        ] {
+            let peer = Peer::new(|connection, _| (connection != 2).then_some(Duration::ZERO));
+            let pool = Pool::default();
+            let read = || peer.ask(&pool, "desktop-snapshot", json!({}));
+            read().await.unwrap();
+            peer.ask(&pool, method, params.clone()).await.unwrap();
+            let lost = peer.ask(&pool, method, params.clone()).await;
+            assert_eq!(lost, Err(Failure::Offline), "{method}");
+            read().await.unwrap();
+            assert_eq!(peer.connections(), [0, 1, 2, 0], "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_read_holds_back_no_other_and_only_a_few_stay_open() {
+        let peer = Peer::new(|_, req| {
+            let slow = req["method"] == conversation::STREAM;
+            Some(Duration::from_millis(if slow { 500 } else { 0 }))
+        });
+        let pool = Pool::default();
+        let turn = || peer.ask(&pool, "desktop-operation", json!({}));
+        let mut slow = std::pin::pin!(peer.ask(&pool, conversation::STREAM, json!({})));
+        let others = async {
+            for _ in 0..5 {
+                turn().await.unwrap();
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = &mut slow => panic!("the slow read came first"),
+            () = others => {}
+        }
+        slow.await.unwrap();
+        let mut used = peer.connections();
+        used.sort_unstable();
+        used.dedup();
+        assert_eq!(used, [0, 1]);
+        assert_eq!(pool.lock().unwrap().len(), 2);
+
+        let stream = || peer.ask(&pool, conversation::STREAM, json!({}));
+        let all = tokio::join!(stream(), stream(), stream(), stream(), stream(), stream());
+        assert!(all.0.is_ok() && all.5.is_ok());
+        assert_eq!(pool.lock().unwrap().len(), KEPT);
+    }
+
+    #[tokio::test]
+    async fn a_loss_ends_the_other_connections_that_waited_as_long() {
+        let cut = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gone = cut.clone();
+        let peer = Peer::new(move |connection, _| {
+            if connection < 2 && gone.load(Ordering::Relaxed) {
+                None
+            } else if connection < 2 {
+                Some(Duration::from_millis(50))
+            } else {
+                AT_ONCE
+            }
+        });
+        let pool = Pool::default();
+        let read = || peer.ask(&pool, "desktop-operation", json!({}));
+        let (one, two) = tokio::join!(read(), read());
+        assert!(one.is_ok() && two.is_ok());
+        assert_eq!(pool.lock().unwrap().len(), 2);
+        peer.connections();
+        cut.store(true, Ordering::Relaxed);
+        read().await.unwrap();
+        // One of the two found the loss. The other one left with it.
+        assert_eq!(pool.lock().unwrap().len(), 1);
+        read().await.unwrap();
+        assert_eq!(peer.connections()[1..], [2, 2]);
+
+        // A refusal of the request alone leaves the other one.
+        for (code, failure, left) in [
+            ("invalid", Failure::Rejected, 1),
+            ("forbidden", Failure::Refused, 0),
+        ] {
+            let (one, two) = tokio::join!(read(), read());
+            assert!(one.is_ok() && two.is_ok());
+            assert_eq!(pool.lock().unwrap().len(), 2);
+            let asked = peer.ask(&pool, "desktop-operation", json!({"refused":code}));
+            assert_eq!(asked.await, Err(failure));
+            assert_eq!(pool.lock().unwrap().len(), left, "{code}");
+        }
+    }
+
     // it: a check takes a session of its own and one attempt. The daemon
     // refuses it once the sending side closes, so that side stays open.
     #[tokio::test]
@@ -1604,7 +1923,7 @@ mod session_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket");
         let listener = tokio::net::UnixListener::bind(&path).unwrap();
-        let pool = Mutex::new(None);
+        let pool = Pool::default();
         let client = async {
             let fetch = || {
                 pooled(
@@ -1615,10 +1934,10 @@ mod session_tests {
                 )
             };
             assert_eq!(fetch().await.unwrap()["state"], "busy");
-            assert!(pool.lock().unwrap().is_none());
+            assert!(pool.lock().unwrap().is_empty());
             // The second peer hangs up before its reply.
             assert_eq!(fetch().await, Err(Failure::Offline));
-            assert!(pool.lock().unwrap().is_none());
+            assert!(pool.lock().unwrap().is_empty());
         };
         let server = async {
             for answered in [true, false] {

@@ -1,7 +1,7 @@
 //! P1: GitHub commands per simulated hour, over the threads of a real week.
 
 use crate::common::support::run;
-use crate::doubles::{GitHub, install};
+use crate::doubles::{Fault, GitHub, install};
 use crate::threads::{Env, project, setup_with};
 use crate::{Bench, TRIALS, report, text};
 use fleet::daemon::threads::PR_SWEEP_MS;
@@ -75,13 +75,13 @@ async fn one_trial(bin: &Path, counts: &mut Counts) {
     fleet.github.save();
     let calls = fleet.hour(counts).await;
     counts.online.push(calls as f64);
-    fleet.github.offline = true;
+    fleet.github.fault = Some(Fault::Offline);
     fleet.github.save();
     for _ in 0..HOUR_MS / PR_SWEEP_MS {
         fleet.sweep().await;
     }
     counts.offline.push(fleet.github.calls() as f64);
-    fleet.github.offline = false;
+    fleet.github.fault = None;
     fleet.github.prs[IDLE]["statusCheckRollup"] = check(false);
     fleet.github.save();
     fleet

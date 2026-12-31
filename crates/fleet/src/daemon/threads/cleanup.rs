@@ -76,7 +76,13 @@ impl Threads {
 
     async fn index_hides(&self, dir: &str) -> Result<bool, String> {
         let entries = self
-            .git_at(dir, &["ls-files", "-v", "-z"], true, GIT_TIMEOUT_MS)
+            .git_at_up_to(
+                dir,
+                &["ls-files", "-v", "-z"],
+                true,
+                GIT_TIMEOUT_MS,
+                INDEX_LIST_BYTES,
+            )
             .await?;
         Ok(entries.split('\0').any(|entry| {
             entry.split_once(' ').is_some_and(|(flag, _)| {

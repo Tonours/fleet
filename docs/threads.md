@@ -107,6 +107,7 @@ Some outcomes:
 
 - `outcome: "blocked"`: the harness shows a dialog, such as Claude Code's folder trust prompt. Answer it in the pane.
 - `outcome: "paused"`: a pause came before the pane or the handoff.
+- `outcome: "pending"`: another machine of the [balancer](configuration.md#several-machines) has the thread and is still starting it.
 - A failure sets the thread `failed` with its error and returns it. A failure before the folder is ready removes the worktree that start made, and the branch it created while that branch still points at its base; an older branch stays. After the folder is ready, what git made stays, for a [handover](#hand-a-worker-over) that restarts it. For example, `cannot find the default branch of <repo>: …; run git remote set-head origin --auto`.
 
 A sweep every 10 s finishes the starts a crash or a pause interrupted.
@@ -322,11 +323,11 @@ The key is read when the verdict is applied, so it also covers a relay started b
 
 With `[binaries] gh`, the daemon reads the threads' PRs every 60 s (every 5 minutes for a quiet sleeping thread, never while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
 
-To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
+To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. After a start, the last read is the one the database holds. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
 
 These get their own read every time (`gh pr list --head <branch>`, or `gh pr view` for an assigned PR):
 
-- a thread the daemon has not read since it started, or with no known open PR;
+- a thread whose PR was never read, or with no known open PR;
 - a thread idle long enough to sleep, or with a wake or a review to follow;
 - a PR the shared call cannot answer;
 - a branch followed in a checkout that no longer points at the PR's repository;

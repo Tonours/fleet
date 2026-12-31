@@ -18,6 +18,7 @@ use fleet::daemon::panes::PaneStatus;
 use fleet::daemon::socket::CallError;
 use fleet::daemon::tasks::Done;
 use fleet::daemon::threads::ThreadResolveResult;
+use fleet::harness::run::READ_COMMAND_BYTES;
 use fleet::storage::db::{
     NewQuestion, NewThread, PaneFields, QuestionFrom, Resolved, SlackReview, SlackReviewExecutor,
     Storage, ThreadFields, ThreadResolution, ThreadState,
@@ -2848,6 +2849,129 @@ fn keeps_tracked_edits_and_deletions_hidden_by_git_index_flags() {
                 }
             }
         }
+    });
+}
+
+/// Commits and publishes files whose index list passes the limit of a command
+/// Fleet reads, with `two` listed after them.
+fn track_a_long_list(t: &mut R) {
+    let folder = format!("{}/{}", "a".repeat(240), "b".repeat(240));
+    fs::create_dir_all(format!("{}/{folder}", t.dir)).unwrap();
+    for n in 0..1600 {
+        let name = format!("{folder}/{n:04}{}", "c".repeat(200));
+        fs::write(format!("{}/{name}", t.dir), "").unwrap();
+    }
+    git(&t.dir, &["add", "."]);
+    git(&t.dir, &["commit", "--quiet", "-m", "many"]);
+    git(
+        &t.dir,
+        &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+    );
+    t.head = git(&t.dir, &["rev-parse", "HEAD"]);
+    let list = git(&t.dir, &["ls-files", "-v", "-z"]);
+    assert!(list.find("H two").unwrap() > READ_COMMAND_BYTES);
+}
+
+/// A git whose index list ends with the shell lines `end`.
+fn git_listing(end: &str) -> String {
+    let path = format!("{}/git", support::keep_dir());
+    fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\ncase \" $* \" in *\" ls-files -v \"*)\n{end}\n;; esac\nexec {git} \"$@\"\n",
+            git = common::git_path()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[test]
+fn removes_a_worktree_whose_index_list_is_over_the_command_limit() {
+    run(async {
+        let mut t = setup(None, true);
+        track_a_long_list(&mut t);
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            Value::Null
+        );
+        assert!(!Path::new(&t.dir).exists());
+    });
+}
+
+#[test]
+fn keeps_an_edit_hidden_after_the_command_limit_of_the_index_list() {
+    run(async {
+        for flag in ["--assume-unchanged", "--skip-worktree"] {
+            let mut t = setup(None, true);
+            track_a_long_list(&mut t);
+            git(&t.dir, &["update-index", flag, "two"]);
+            let file = Path::new(&t.dir).join("two");
+            fs::write(&file, "local change").unwrap();
+            assert_eq!(
+                t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+                "worktree kept: Git index hides local files"
+            );
+            assert_eq!(fs::read_to_string(file).unwrap(), "local change");
+        }
+    });
+}
+
+#[test]
+fn keeps_a_worktree_whose_index_list_fails_or_is_cut() {
+    run(async {
+        let list = format!("{} \"$@\"", common::git_path());
+        let over = 64 * READ_COMMAND_BYTES + 1;
+        for (end, why) in [
+            (format!("{list}; exit 1"), "Command failed"),
+            (format!("{list}; kill -9 $$"), "Command failed"),
+            (
+                format!("exec head -c {over} /dev/zero"),
+                "printed over 67108864 bytes",
+            ),
+        ] {
+            let t = setup(Some(git_listing(&end)), true);
+            let kept = t.resolve(json!({"id":"t1"})).await.unwrap()["kept"].clone();
+            let kept = kept.as_str().unwrap();
+            assert!(
+                kept.starts_with("cleanup failed: ") && kept.contains(why),
+                "{end}: {kept}"
+            );
+            assert!(Path::new(&t.dir).join("two").is_file());
+        }
+    });
+}
+
+#[test]
+fn keeps_a_worktree_whose_index_list_times_out() {
+    run(async {
+        let marker = format!("{}/listing", support::keep_dir());
+        let list = format!("{} \"$@\"", common::git_path());
+        let t = setup(
+            Some(git_listing(&format!(
+                "{list}; touch '{marker}'; exec sleep 30"
+            ))),
+            true,
+        );
+        let threads = Rc::clone(&t.t.threads);
+        let pending = tokio::task::spawn_local(async move {
+            threads
+                .resolve(Some(&json!({"id":"t1"})))
+                .await
+                .map(|result| result.to_value())
+        });
+        wait_for(|| Path::new(&marker).exists(), 10_000).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        let kept = pending.await.unwrap().unwrap()["kept"].clone();
+        let kept = kept.as_str().unwrap();
+        assert!(
+            kept.starts_with("cleanup failed: ") && kept.contains("timed out after 60000 ms"),
+            "{kept}"
+        );
+        assert!(Path::new(&t.dir).join("two").is_file());
     });
 }
 

@@ -1,4 +1,4 @@
-//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4 p7 p8`.
+//! Replayable timings of the owner's slowest paths: `cargo bench --bench speed -- p1 p2 p3 p4 p7 p8 p13`.
 //! docs/performance.md holds the method and the frozen reference.
 
 mod board;
@@ -6,6 +6,7 @@ mod board;
 mod common;
 mod dialogue;
 mod doubles;
+mod first_sweep;
 mod gh_reads;
 mod hc;
 mod scans;
@@ -22,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const TRIALS: usize = 30;
-const TIMINGS: [&str; 6] = ["p1", "p2", "p3", "p4", "p7", "p8"];
+const TIMINGS: [&str; 7] = ["p1", "p2", "p3", "p4", "p7", "p8", "p13"];
 const INSIDE: &str = "FLEET_BENCH_ROOT";
 /// The process that started this one and must outlive it.
 const PARENT: &str = "FLEET_BENCH_PARENT";
@@ -69,6 +70,9 @@ fn main() {
     if wanted("p8") {
         dialogue::measure(&bench);
     }
+    if wanted("p13") {
+        first_sweep::measure(&bench);
+    }
 }
 
 /// The folder of this run, when the bench already runs inside it. The variable
@@ -99,6 +103,7 @@ fn isolated(chosen: &[String]) -> i32 {
         .arg("--bench")
         .args(chosen)
         .env_clear()
+        .envs(std::env::var(first_sweep::CASE).map(|case| (first_sweep::CASE, case)))
         .env(INSIDE, root.path())
         .env(PARENT, std::process::id().to_string())
         .env("HOME", &home)

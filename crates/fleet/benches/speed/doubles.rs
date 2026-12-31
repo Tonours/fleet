@@ -84,12 +84,35 @@ fn hear(text: &str) {
         .expect("record the message");
 }
 
+/// How the `gh` double fails.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Fault {
+    Offline,
+    /// The connection drops during a call about several PRs.
+    Cut,
+    Limited,
+}
+
+impl Fault {
+    fn said(self) -> &'static str {
+        match self {
+            Self::Offline => {
+                "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"
+            }
+            Self::Cut => "Post \"https://api.github.com/graphql\": unexpected EOF",
+            Self::Limited => "GraphQL: API rate limit exceeded",
+        }
+    }
+}
+
 /// The GitHub the `gh` double answers from.
 pub struct GitHub {
     bin: PathBuf,
     pub prs: Vec<Value>,
     pub delay_ms: u64,
-    pub offline: bool,
+    /// What each more PR adds to a call about several.
+    pub per_pr_ms: u64,
+    pub fault: Option<Fault>,
 }
 
 impl GitHub {
@@ -98,12 +121,13 @@ impl GitHub {
             bin: bin.to_path_buf(),
             prs: Vec::new(),
             delay_ms: 0,
-            offline: false,
+            per_pr_ms: 0,
+            fault: None,
         }
     }
 
     pub fn save(&self) {
-        let state = json!({"prs": self.prs, "delayMs": self.delay_ms, "offline": self.offline});
+        let state = json!({"prs": self.prs, "delayMs": self.delay_ms, "perPrMs": self.per_pr_ms, "fault": self.fault});
         fs::write(self.bin.join("gh.json"), state.to_string()).expect("write the GitHub state");
         fs::write(self.bin.join("gh.calls"), "").expect("reset the calls");
     }
@@ -145,20 +169,25 @@ fn gh(bin: &Path, args: &[String]) -> i32 {
     let state: Value =
         serde_json::from_slice(&fs::read(bin.join("gh.json")).expect("read the GitHub state"))
             .expect("a GitHub state");
-    std::thread::sleep(Duration::from_millis(
-        state["delayMs"].as_u64().unwrap_or(0),
-    ));
+    let fault: Option<Fault> = serde_json::from_value(state["fault"].clone()).expect("a fault");
+    let asked: usize = args
+        .iter()
+        .map(|arg| arg.matches(": repository(").count())
+        .sum();
+    let ms = |name: &str| state[name].as_u64().unwrap_or(0);
+    let wait = ms("delayMs") + ms("perPrMs") * asked.saturating_sub(1) as u64;
+    std::thread::sleep(Duration::from_millis(wait));
     match reply(state["prs"].as_array().expect("prs"), args) {
-        Ok(_) if state["offline"] == true => {
-            eprintln!(
-                "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com"
-            );
-            1
-        }
-        Ok(answer) => {
-            println!("{answer}");
-            0
-        }
+        Ok(answer) => match fault.filter(|fault| *fault != Fault::Cut || asked > 0) {
+            Some(fault) => {
+                eprintln!("{}", fault.said());
+                1
+            }
+            None => {
+                println!("{answer}");
+                0
+            }
+        },
         Err(why) => {
             let mut refused = fs::OpenOptions::new()
                 .append(true)

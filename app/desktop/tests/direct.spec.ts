@@ -177,6 +177,7 @@ for (const width of [1512, 900])
       return { before: top, ...(await view()) };
     };
 
+    await expect(talk(page).getByText('Avant.', { exact: true })).toBeAttached();
     expect((await view(0)).left).toBeGreaterThan(200);
     await field(page).fill(text);
     const held = rig.holdRequest('agent-message');

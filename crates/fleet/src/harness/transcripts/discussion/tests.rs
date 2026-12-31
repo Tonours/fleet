@@ -320,6 +320,64 @@ fn a_transcript_over_the_window_reads_on() {
     }
 }
 
+/// More newer transcripts of another folder than one answer reads stand before
+/// the conversation at each read.
+#[test]
+fn a_dialogue_among_newer_ones_reads_on() {
+    for (kind, _) in KINDS.into_iter().skip(1) {
+        let mut world = World::new();
+        let path = world.file(kind, 0);
+        let mut saved = Readings::new();
+        let mut read = |world: &mut World, step: &str| {
+            for name in 1..=130 {
+                let other = world.file(kind, name);
+                world.write(&other, opening(kind, "/else", MARKER).as_bytes());
+            }
+            let seen = world.check(&mut saved, SMALL, &format!("{kind:?}, {step}"));
+            assert!(seen.matched && saved.len() == 1, "{kind:?}, {step}");
+            let texts: Vec<_> = seen.rows.into_iter().map(|row| row.text).collect();
+            (texts, seen.partial)
+        };
+        let says = |text: &str| message(kind, "assistant", text);
+        let start = opening(kind, CWD, MARKER) + &says("first");
+        world.write(&path, start.as_bytes());
+        assert_eq!(read(&mut world, "first read").0, ["first"]);
+
+        let line = says("second");
+        let (one, two) = line.as_bytes().split_at(line.len() / 2);
+        world.append(&path, one);
+        assert_eq!(read(&mut world, "half a row").0, ["first"]);
+        world.append(&path, two);
+        let (texts, partial) = read(&mut world, "the other half");
+        assert_eq!(texts, ["first", "second"]);
+        assert!(!partial);
+
+        for index in 0..12 {
+            world.append(
+                &path,
+                says(&format!("{index} {}", "x".repeat(1000))).as_bytes(),
+            );
+            let (texts, _) = read(&mut world, &format!("part {index}"));
+            assert!(texts.last().unwrap().starts_with(&format!("{index} ")));
+        }
+        assert!(read(&mut world, "over the window").1);
+
+        world.write(&path, start.as_bytes());
+        assert_eq!(read(&mut world, "cut").0, ["first"]);
+        let new = path.with_extension("new");
+        let text = opening(kind, CWD, MARKER) + &says("replaced") + &says(&"z".repeat(5000));
+        world.write(&new, text.as_bytes());
+        fs::rename(&new, &path).unwrap();
+        assert_eq!(read(&mut world, "replaced").0[0], "replaced");
+
+        let text = text.replace("replaced", "modified") + &says("last");
+        world.write(&path, text.as_bytes());
+        let (seen, _) = world.read(saved, SMALL);
+        assert_eq!(seen.rows[0].text, "replaced", "{kind:?} was read from zero");
+        assert_eq!(seen.rows[2].text, "last");
+    }
+}
+
 /// A line changed far back by the writes that also added one stays as it was
 /// read: only the end of the known part is compared.
 #[test]

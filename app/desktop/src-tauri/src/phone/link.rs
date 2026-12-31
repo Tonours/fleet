@@ -2,29 +2,66 @@
 //! itself before anything is signed, and runs its own command whatever is asked.
 use super::{Address, Key, Keys, Paired, SignFailure};
 use crate::Failure;
+use russh::ChannelId;
 use russh::client::{self, AuthResult, Handle};
 use russh::keys::agent::AgentIdentity;
 use russh::keys::ssh_encoding::Encode;
 use russh::keys::ssh_key::private::Ed25519Keypair;
 use russh::keys::ssh_key::public::{EcdsaPublicKey, KeyData};
 use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate};
+use std::future::pending;
 use std::net::Shutdown;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{DuplexStream, copy, duplex, split};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// To reach the host or to open a channel, as the `ConnectTimeout` of the desktop.
 const SETUP: Duration = Duration::from_secs(5);
+/// How long an answer may take before its connection has to show that it lives,
+/// then how long until it has to again.
+const DOUBT: Duration = Duration::from_secs(1);
 /// For the owner to put their finger: sshd ends a longer login itself.
 const LOGIN: Duration = Duration::from_secs(120);
 
-/// The fingerprints that the host may prove.
-pub(super) struct Pinned(Vec<String>);
+/// The fingerprints that the host may prove, and how much it has said since.
+pub(super) struct Pinned {
+    keys: Vec<String>,
+    heard: Arc<AtomicUsize>,
+}
 
-pub(super) type Link = Handle<Pinned>;
+/// A connection, and what has come by it so far.
+pub(super) struct Link {
+    ssh: Handle<Pinned>,
+    heard: Arc<AtomicUsize>,
+    /// Nothing answered on it any more.
+    silent: AtomicBool,
+}
+
+impl Link {
+    /// Closed, or open and silent: nothing more comes by it.
+    pub(super) fn dead(&self) -> bool {
+        self.is_closed() || self.silent.load(Ordering::Relaxed)
+    }
+}
+
+impl Deref for Link {
+    type Target = Handle<Pinned>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.ssh
+    }
+}
+
+impl DerefMut for Link {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.ssh
+    }
+}
 
 impl client::Handler for Pinned {
     type Error = russh::Error;
@@ -35,8 +72,18 @@ impl client::Handler for Pinned {
     ) -> Result<bool, Self::Error> {
         Ok(
             matches!(shown, PublicKeyOrCertificate::PublicKey { key, .. }
-            if self.0.contains(&key.fingerprint(HashAlg::Sha256).to_string())),
+            if self.keys.contains(&key.fingerprint(HashAlg::Sha256).to_string())),
         )
+    }
+
+    async fn data(
+        &mut self,
+        _channel: ChannelId,
+        data: &[u8],
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        self.heard.fetch_add(data.len(), Ordering::Relaxed);
+        Ok(())
     }
 }
 
@@ -138,10 +185,18 @@ async fn reach(at: &Address) -> Result<Link, Failure> {
         let socket = socket.into_std()?;
         let mut handshake = Handshake(Some(socket.try_clone()?));
         let socket = TcpStream::from_std(socket)?;
-        let pinned = Pinned(at.host_keys.clone());
+        let heard = Arc::new(AtomicUsize::new(0));
+        let pinned = Pinned {
+            keys: at.host_keys.clone(),
+            heard: heard.clone(),
+        };
         let ssh = client::connect_stream(Arc::new(config), socket, pinned).await?;
         handshake.0 = None;
-        Ok(ssh)
+        Ok(Link {
+            ssh,
+            heard,
+            silent: AtomicBool::new(false),
+        })
     };
     match timeout(SETUP, ssh).await {
         Ok(Ok(ssh)) => Ok(ssh),
@@ -210,6 +265,27 @@ pub(super) async fn run(link: Arc<Link>, command: &str) -> Result<DuplexStream, 
     Ok(near)
 }
 
+/// Ends when nothing comes by `link`, as late as for an exchange that opens a
+/// channel. A slow link has its answers wait behind the data, which proves it too.
+pub(super) async fn silent(link: &Link) {
+    loop {
+        sleep(DOUBT).await;
+        if link.silent.load(Ordering::Relaxed) {
+            return;
+        }
+        let heard = link.heard.load(Ordering::Relaxed);
+        match timeout(SETUP - DOUBT, link.send_ping()).await {
+            // Closed: its channels end too, after an answer that has already arrived.
+            Ok(Err(_)) => pending().await,
+            Err(_) if link.heard.load(Ordering::Relaxed) == heard => {
+                link.silent.store(true, Ordering::Relaxed);
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The connection that the everyday exchanges share, open while one of them is.
 #[derive(Default)]
 pub(super) struct Everyday(Mutex<Shared>);
@@ -229,12 +305,13 @@ impl Everyday {
         host: &Paired,
         keys: &dyn Keys,
         command: &str,
-    ) -> Result<DuplexStream, Failure> {
+    ) -> Result<(DuplexStream, Arc<Link>), Failure> {
         let link = self.link(host, keys, None).await?;
         if let Ok(stream) = run(link.clone(), command).await {
-            return Ok(stream);
+            return Ok((stream, link));
         }
-        run(self.link(host, keys, Some(&link)).await?, command).await
+        let link = self.link(host, keys, Some(&link)).await?;
+        Ok((run(link.clone(), command).await?, link))
     }
 
     /// The shared connection, or a new one in the place of a dead one. Whoever
@@ -250,7 +327,7 @@ impl Everyday {
         let mut shared = self.0.lock().await;
         if let Some(link) = shared.link.upgrade()
             && shared.host.as_ref() == Some(host)
-            && !link.is_closed()
+            && !link.dead()
             && !dead.is_some_and(|dead| Arc::ptr_eq(dead, &link))
         {
             return Ok(link);
@@ -277,7 +354,51 @@ impl Everyday {
 
 #[cfg(test)]
 mod tests {
-    use super::signature;
+    use super::*;
+    use russh::{Disconnect, server};
+
+    struct Host;
+
+    impl server::Handler for Host {
+        type Error = russh::Error;
+    }
+
+    #[tokio::test]
+    async fn a_link_is_dead_once_its_host_closes_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let at = Address {
+            name: String::new(),
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            user: String::new(),
+            host_keys: vec![key.public_key().fingerprint(HashAlg::Sha256).to_string()],
+        };
+        let config = server::Config {
+            keys: vec![key],
+            ..Default::default()
+        };
+        let host = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let host = server::run_stream(Arc::new(config), socket, Host).await;
+            host.unwrap().handle()
+        });
+        let Ok(link) = reach(&at).await else {
+            panic!("no link");
+        };
+        assert!(!link.dead());
+        let bye = Disconnect::ByApplication;
+        let host = host.await.unwrap();
+        host.disconnect(bye, String::new(), String::new())
+            .await
+            .unwrap();
+        let closed = async {
+            while !link.dead() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        assert!(timeout(DOUBT, closed).await.is_ok());
+    }
 
     #[test]
     fn a_signature_keeps_its_two_integers() {

@@ -59,7 +59,7 @@ export function kindOf(member: Member, board: Reading): Kind {
 }
 
 /** What a request says after a name. « Ce qui t’attend » begins the text that no short question sums up. */
-const asks = ({ question, line }: Waiting) =>
+export const asks = ({ question, line }: Waiting) =>
   question && !watchdog(question.text) && !questionAlone(question.text) ? 'attend ta décision' : line;
 
 /** Every agent of the reading once, under what it is now, then the activities that belong to no subject. */

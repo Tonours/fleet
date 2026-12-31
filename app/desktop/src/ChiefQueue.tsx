@@ -130,6 +130,8 @@ export function useChiefQueue(scope: Scope) {
     if (!first || blocked || stop) return;
     let active = true;
     let timer: number;
+    /** The page has shown the turn that these messages follow, still being written. */
+    let written = false;
     const valid = () =>
       active &&
       !owner.current.disabled &&
@@ -152,6 +154,14 @@ export function useChiefQueue(scope: Scope) {
           accepted(current.current.items[0], turn);
           return;
         }
+        if (written) {
+          const { turn } = await exchange(owner.current, 'operation', { epoch, operation: current.current.after });
+          if (!valid()) return;
+          if (turn?.state === 'pending') {
+            timer = window.setTimeout(run, 1000);
+            return;
+          }
+        }
         const page = await exchange(owner.current, 'conversation', { epoch, conversation: 'global' });
         if (!valid()) return;
         const last = page.turns.at(-1);
@@ -160,6 +170,7 @@ export function useChiefQueue(scope: Scope) {
           return;
         }
         if (last.state === 'pending') {
+          written = true;
           timer = window.setTimeout(run, 1000);
           return;
         }

@@ -377,6 +377,36 @@ impl Storage {
         })
     }
 
+    /// Whether the owner wrote the chief directly in this Slack thread (queued
+    /// as `chief` with no channel-context inspection `target`), excluding
+    /// `@fleet` mentions and viewed-channel inspections.
+    pub fn slack_owner_direct_thread(
+        &self,
+        channel: &str,
+        root: &str,
+    ) -> Result<bool, StorageError> {
+        self.with("read slack owner direct thread", |conn| {
+            let has_direct = query_one(
+                conn,
+                "SELECT 1 FROM slack_inbox WHERE channel = ? AND kind = 'chief' AND target IS NULL AND (ts = ? OR thread_ts = ?) LIMIT 1",
+                params![channel, root, root],
+                |row| row.get::<_, i64>(0),
+            )?
+            .is_some();
+            if !has_direct {
+                return Ok(false);
+            }
+            let has_channel_context = query_one(
+                conn,
+                "SELECT 1 FROM slack_inbox WHERE channel = ? AND (kind = 'mention' OR (kind = 'chief' AND target IS NOT NULL)) AND (ts = ? OR thread_ts = ?) LIMIT 1",
+                params![channel, root, root],
+                |row| row.get::<_, i64>(0),
+            )?
+            .is_some();
+            Ok(!has_channel_context)
+        })
+    }
+
     pub fn slack_thread_viewed(
         &self,
         channel: &str,

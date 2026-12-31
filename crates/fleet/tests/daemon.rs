@@ -509,6 +509,71 @@ fn refuses_fleet_react_without_slack_or_link() {
     });
 }
 
+#[test]
+fn say_enforces_pause_and_validation_over_the_socket() {
+    run(async {
+        let setup = Setup::new();
+        let daemon = start_daemon(setup.options()).await.expect("start");
+
+        // Refused while paused.
+        let paused = call(&daemon.socket_path, json!({"method": "pause"})).await;
+        assert_eq!(paused["ok"], json!(true), "{paused}");
+        let while_paused = call(
+            &daemon.socket_path,
+            json!({"method": "say", "params": {"target": "C0123ABCD", "text": "hello"}}),
+        )
+        .await;
+        assert_eq!(while_paused["ok"], json!(false), "{while_paused}");
+        assert!(
+            while_paused["error"]
+                .as_str()
+                .is_some_and(|text| text.contains("fleet is paused")),
+            "{while_paused}"
+        );
+
+        let resumed = call(&daemon.socket_path, json!({"method": "resume"})).await;
+        assert_eq!(resumed["ok"], json!(true), "{resumed}");
+
+        for (params, expected) in [
+            (
+                json!({"target": "C0123ABCD", "text": "hello"}),
+                "needs [slack]",
+            ),
+            (
+                json!({"target": "C0123ABCD:1796749589.800259", "text": "hello", "key": "k-1"}),
+                "needs [slack]",
+            ),
+            (json!({"target": "#tech-pr", "text": "hello"}), "permalink"),
+            (
+                json!({"target": "C0123ABCD", "text": "   \n"}),
+                "must not be empty",
+            ),
+            (
+                json!({"target": "C0123ABCD", "text": "hello", "key": "bad key"}),
+                "key must be",
+            ),
+            (
+                json!({"target": "C0123ABCD", "text": "hello", "extra": 1}),
+                "does not take extra",
+            ),
+        ] {
+            let response = call(
+                &daemon.socket_path,
+                json!({"method": "say", "params": params}),
+            )
+            .await;
+            assert_eq!(response["ok"], json!(false), "{response}");
+            assert!(
+                response["error"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(expected)),
+                "{expected}: {response}"
+            );
+        }
+        daemon.stop().await.expect("stop");
+    });
+}
+
 // it: tightens a pre-existing lax data directory to 0700
 #[test]
 fn tightens_a_pre_existing_lax_data_directory_to_0700() {

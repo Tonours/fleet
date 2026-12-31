@@ -15,6 +15,7 @@ pub(crate) mod review_request;
 mod reviews;
 pub(crate) use reviews::DIAGNOSTIC;
 mod router;
+pub mod say;
 mod shortcut;
 mod socket;
 mod tech_pr;
@@ -464,6 +465,9 @@ pub struct Slack {
     /// When each open follow-up was last read, for those that are read less often.
     followup_reads: RefCell<HashMap<i64, i64>>,
     checks: RefCell<HashMap<(SlackKind, String, String), writer::Check>>,
+    say_in_flight: RefCell<HashSet<String>>,
+    say_checks: RefCell<HashMap<String, i64>>,
+    say_seq: Cell<u64>,
     sweep_ms: u64,
     sleep: SleepFn,
     actions: SlackActions,
@@ -525,6 +529,9 @@ pub fn create_slack(options: SlackOptions) -> Rc<Slack> {
         followup_reads: RefCell::default(),
         mono,
         checks: RefCell::new(HashMap::new()),
+        say_in_flight: RefCell::new(HashSet::new()),
+        say_checks: RefCell::new(HashMap::new()),
+        say_seq: Cell::new(0),
         storage: options.storage,
         api: options.api,
         config: options.config,

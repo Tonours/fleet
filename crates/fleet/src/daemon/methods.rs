@@ -343,6 +343,57 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     {
+        let slot = Rc::clone(&slack_slot);
+        let storage = Rc::clone(&storage);
+        let core = Rc::clone(&core);
+        methods.insert(
+            "say".into(),
+            async_method(Access::Any, move |params, ctx| {
+                let caller = (ctx.caller)();
+                let storage_check = Rc::clone(&storage);
+                let core_check = Rc::clone(&core);
+                let check = move || -> CallResult<()> {
+                    super::exchange::owner_or_slack_chief(
+                        &storage_check,
+                        &caller,
+                        |id| core_check.is_inspection(id),
+                        "say",
+                        "may post to Slack",
+                    )?;
+                    if storage_check.paused()? {
+                        return Err(CallError::refused("say refused: fleet is paused"));
+                    }
+                    Ok(())
+                };
+                let initial = check();
+                let slack = slot.get();
+                async move {
+                    initial?;
+                    let (target, text, key) = say_params(params.as_ref())?;
+                    let slack =
+                        slack.ok_or_else(|| CallError::refused("say needs [slack] configured"))?;
+                    let may_send = || check().map_err(|err| err.message().to_string());
+                    let posted = slack
+                        .post_verbatim(&target, &text, key.as_deref(), &may_send)
+                        .await
+                        .map_err(|reason| {
+                            if reason.starts_with("say refused:") {
+                                CallError::refused(reason)
+                            } else {
+                                CallError::other(reason)
+                            }
+                        })?;
+                    Ok(json!({
+                        "channel": posted.channel,
+                        "ts": posted.ts,
+                        "threadTs": posted.thread_ts,
+                        "permalink": posted.permalink,
+                    }))
+                }
+            }),
+        );
+    }
+    {
         let (slot, storage) = (Rc::clone(&prs_slot), Rc::clone(&storage));
         methods.insert(
             "merge".into(),
@@ -1734,6 +1785,37 @@ fn react_params(params: Option<&Value>) -> CallResult<(String, String, Vec<Strin
         return Err(CallError::other("react needs at least one add or remove"));
     }
     Ok((channel, ts, remove, add))
+}
+
+fn say_params(
+    params: Option<&Value>,
+) -> CallResult<(super::slack::say::SayTarget, String, Option<String>)> {
+    let params = record(params)?;
+    if let Some(key) = params
+        .keys()
+        .find(|key| !matches!(key.as_str(), "target" | "text" | "key"))
+    {
+        return Err(CallError::other(format!("say does not take {key}")));
+    }
+    let raw_target = text(&params, "target")?;
+    let Some(target) = super::slack::say::parse_target(&raw_target) else {
+        return Err(CallError::refused(
+            "say refused: give one Slack message permalink, <channel>:<ts>, or channel ID (<channel>)",
+        ));
+    };
+    let body = params
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CallError::other("text must be a string"))?
+        .to_string();
+    if body.trim().is_empty() {
+        return Err(CallError::refused("say refused: text must not be empty"));
+    }
+    let key = optional_text(&params, "key")?;
+    if let Some(k) = key.as_deref() {
+        super::slack::say::validate_key(k).map_err(CallError::refused)?;
+    }
+    Ok((target, body, key))
 }
 
 async fn metrics_github(

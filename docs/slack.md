@@ -17,6 +17,7 @@ The daemon connects out to Slack over Socket Mode, so the Mac needs no public UR
 | Choose when messages arrive | `quiet`, `mute`, `digest` | [Quiet, mute and digest](#quiet-mute-and-digest) |
 | List your PRs that are ready to announce | `recap_at` | [PR recap](#pr-recap) |
 | Ask a colleague for a first review | The desktop app, which posts to Slack once you confirm | [First review request](#first-review-request) |
+| Post a free-form message as the Fleet bot | `fleet say <permalink \| channel[:ts]> (--text <text> \| --text-file <path>)` | [Post a free-form message](#post-a-free-form-message) |
 | Send your replies to a task thread, not the chief | `fleet thread follow` | [Send replies to a task thread](#send-replies-to-a-task-thread) |
 | Know that the daemon died | `silent_after` | [Dead-man warning](#dead-man-warning) |
 
@@ -947,6 +948,15 @@ That check follows these rules for every message:
 - A fixed notice stays `due` and is sent again only after the check found nothing. It is not recorded as a Slack post, so the next attempt of its sender runs the check on whichever route (thread reply or DM) held the earlier attempt: a notice whose route changed in between is not sent a second time.
 - A reply has nothing to send it again: it is dropped (logged as `reply lost`) rather than posted a second time. Its check reads the replies of its thread.
 - Ephemeral replies and the digest are not recorded yet.
+
+### Post a free-form message
+
+`fleet say <permalink | channel[:ts]> (--text <text> | --text-file <path>) [--key <id>]` posts free-form text from your terminal, the chief's exchange pane, or a direct top-level Slack one-shot on your own message (ticks, asks, threads, discussions, specialists, Desktop chief turns and channel-context inspections are refused).
+
+- **Bot account only.** The message always leaves with `[slack] bot_keychain` (`xoxb-…`), never your user token. Without a bot token, it fails with no fallback. It is also refused while Fleet is paused.
+- **Verbatim and quiet.** Text (from `--text` or strict UTF-8 `--text-file`) is sent verbatim (`mrkdwn: false`, `link_names: false`, no rephrasing). Text containing secrets is refused rather than silently altered. `@channel`, `@here`, `@everyone` and Slack broadcast/group tokens (`<!channel>`, `<!here>`, `<!everyone>`, `<!group>`, `<!subteam^…>`) are neutralized so no channel or group ping fires.
+- **Threads and permalink.** A permalink (including `?thread_ts=…`) or `<channel>:<ts>` replies in that thread (pass the thread root `ts`); a bare channel ID (`C…`, `G…`, `D…`) posts at the top level. The command returns the message `permalink`.
+- **No duplicate on retry.** Before calling `chat.postMessage`, Fleet persists the attempt in `slack_says` and tags the message with `fleet_say` metadata. Without `--key`, automatic deduplication lasts 10 minutes: retrying after a lost CLI or permalink reply returns the original permalink without re-posting, and after an ambiguous Slack failure retry checks `conversations.history` / `conversations.replies` first (requiring the channel history scope) and adopts an already-posted message instead of duplicating it; if history cannot confirm absence (or before the two-minute settle window), Fleet refuses rather than posting twice. Pass `--key <id>` for a durable idempotency key that never expires or to post an identical message again intentionally.
 
 A scope the app lacks (`missing_scope`, `not_allowed_token_type`) on any Web API method the writer calls (not the Socket Mode connection) is logged once per method and fails that call; the token stays and fleet does not report an auth failure.
 

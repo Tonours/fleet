@@ -403,6 +403,14 @@ pub(super) struct Core {
 }
 
 impl Core {
+    /// Whether `session` is currently running as an untrusted inspection one-shot.
+    pub(super) fn is_inspection(&self, session: &str) -> bool {
+        self.running
+            .borrow()
+            .iter()
+            .any(|(id, entry)| id == session && matches!(entry.access, OneShotAccess::Inspection))
+    }
+
     /// Ends the run of this session, if it still runs.
     pub(super) fn stop_run(&self, session: &str) {
         for (id, entry) in self.running.borrow().iter() {

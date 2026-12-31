@@ -37,7 +37,10 @@ const highest = () => [...document.querySelectorAll<HTMLElement>(layers)].at(-1)
  */
 window.addEventListener('focusin', ({ target, relatedTarget: had }) => {
   const modal = highest();
-  if (!modal || modal.contains(clicked) || !(target instanceof HTMLElement) || !document.getElementById('app')?.contains(target)) return;
+  if (!modal || modal.contains(clicked) || !(target instanceof HTMLElement)) return;
+  /** A list that the modal opened is in neither. */
+  const behind = target.closest(layers) ?? target.closest('#app');
+  if (!behind || behind === modal) return;
   if (had instanceof HTMLElement && modal.contains(had)) had.focus({ preventScroll: true });
   else target.blur();
 });

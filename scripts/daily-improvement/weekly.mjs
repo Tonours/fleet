@@ -45,7 +45,7 @@ function learningCounts(rows) {
   const facts = rows('factory_learning', 'recorded_at', "kind IN ('outcome','activate','dismiss','verdict','report')", `
     seq = max(seq) OVER (PARTITION BY order_id, improvement, kind) AS latest, kind,
     json_extract(body, '$.outcome') AS outcome, json_extract(body, '$.cause') AS cause,
-    json_type(body, '$.restart') = 'text' AS restart, json_extract(body, '$.reason') AS reason,
+    json_type(body, '$.restart') = 'text' AS restart, coalesce(json_extract(body, '$.reason'), 'unspecified') AS reason,
     json_extract(body, '$.value') AS verdict, json_extract(body, '$.data.summary.status') AS status`);
   const latest = kind => facts.filter(row => row.latest && row.kind === kind);
   const observations = latest('outcome');
@@ -53,7 +53,7 @@ function learningCounts(rows) {
     outcomes: counts(observations, 'outcome', ['corrected', 'reverted', 'escaped', 'clear', 'unknown']),
     causes: counts(observations, 'cause', ['plan', 'execution', 'base', 'ci', 'review', 'changed-request', 'unknown']),
     restarts: observations.filter(row => row.restart).length,
-    dismissals: counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope']),
+    dismissals: counts(latest('dismiss'), 'reason', ['fixed', 'false-positive', 'costly', 'alternative', 'later', 'scope', 'unspecified']),
     activated: latest('activate').length,
     verdicts: counts(latest('verdict'), 'verdict', ['helped', 'ineffective', 'harmed', 'inconclusive']),
     reports: counts(latest('report'), 'status', ['promising', 'inconclusive', 'regressed', 'no_gain']),

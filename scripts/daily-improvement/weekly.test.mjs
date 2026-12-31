@@ -221,3 +221,15 @@ test('missing factory tables and unrecognized observations never zero-fill or lo
   assert.equal(next.factory.proposed, 1);
   assert.doesNotMatch(JSON.stringify(next), /private future/);
 });
+
+test('setting an improvement aside via the original CLI keeps other evidence measurable', t => {
+  const { config, db } = database(t);
+  factoryTables(db, ['orders', 'order_studies', 'learning']);
+  db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-02', '2026-11-02');
+    INSERT INTO factory_improvements VALUES ('i', 1, '{}', 'dismissed', NULL, '2026-11-03');
+    INSERT INTO factory_learning(improvement, kind, body, recorded_at) VALUES ('i', 'dismiss', '{"reason":null}', '2026-11-03');`);
+  const factory = runWeekly(config, day).factory;
+  assert.equal(factory.decisions.dismissed, 1);
+  assert.equal(factory.learning.dismissals.unspecified, 1);
+  assert.equal(factory.learning.activated, 0);
+});

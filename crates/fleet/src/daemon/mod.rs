@@ -29,6 +29,7 @@ pub mod event_router;
 pub mod exchange;
 pub mod followups;
 pub mod gh;
+pub mod git_turns;
 pub mod interruptions;
 pub mod jobs;
 pub mod jump;

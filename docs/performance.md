@@ -17,6 +17,8 @@ Eight timings the owner waits for and two steady costs, how to replay them, and 
 
 P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
 
+P12, the starts of a queue, runs only by name: `cargo bench --bench speed -- p12`. It queues `QUEUE_SIZE` starts together, 4 without the variable, and stops when the last agent has read its task, five times. The cases that leave work behind, a hung agent and 100 items, run once. The other `QUEUE_*` variables are in `queue.rs` and `doubles.rs`, in `crates/fleet/benches/speed/`: a freed slot, a pause, a stop, a slow or failing `git fetch`.
+
 Each command prints the number of trials, the p50 and the p95. A trial that loses a message, a review decision or a write stops the run. P5 reads GitHub through `gh`, and fails when it finds fewer than 30 runs. The others run offline, on Linux or macOS, in temporary folders and with synthetic data.
 
 ## Frozen reference

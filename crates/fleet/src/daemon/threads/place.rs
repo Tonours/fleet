@@ -65,6 +65,38 @@ impl Threads {
         }
     }
 
+    /// Reads the branch `name` of origin, as it is now or later. Git refuses the
+    /// write when a fetch outside Fleet moved the ref first, so it tries again.
+    /// Once `hurried`, one fetch is enough for all who wait.
+    async fn fetch_branch(
+        &self,
+        repo: &str,
+        name: &str,
+        hurried: impl Fn() -> bool,
+    ) -> Result<String, String> {
+        let refspec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+        let args = ["-C", repo, "fetch", "--quiet", "origin", &refspec];
+        git_turns::fetch(repo, name, hurried, async || {
+            let mut fetched = self.git(&args).await;
+            for _ in 0..2 {
+                match &fetched {
+                    Err(error) if error.contains("cannot lock ref") => {
+                        fetched = self.git(&args).await;
+                    }
+                    _ => break,
+                }
+            }
+            fetched
+        })
+        .await
+    }
+
+    /// Runs a git command that changes the worktrees of `repo`.
+    async fn git_worktrees(&self, repo: &str, args: &[&str]) -> Result<String, String> {
+        let _turn = git_turns::worktrees(repo).await;
+        self.git(&[&["-C", repo][..], args].concat()).await
+    }
+
     async fn place(
         &self,
         thread: &ThreadRecord,
@@ -104,11 +136,12 @@ impl Threads {
         with_branch.base = Some(base.clone());
         self.handoff_of(&with_branch, project)?;
         let name = &base["origin/".len()..];
-        let refspec = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
-        let fetch = ["-C", repo, "fetch", "--quiet", "origin", &refspec];
         // Both ask GitHub and neither needs the other. A refusal still waits for the
         // fetch: killing git there can leave a lock that blocks every later fetch.
-        let (free, fetched) = tokio::join!(self.without_pr(repo, branch), self.git(&fetch));
+        let (free, fetched) = tokio::join!(
+            self.without_pr(repo, branch),
+            self.fetch_branch(repo, name, || self.halted())
+        );
         let branch = new;
         if let Err(error) = &fetched {
             self.log(&format!(
@@ -127,21 +160,22 @@ impl Threads {
                 "thread {}: resuming the existing branch {branch}",
                 thread.id
             ));
-            self.git(&["-C", repo, "worktree", "add", &thread.dir, &branch])
+            self.git_worktrees(repo, &["worktree", "add", &thread.dir, &branch])
                 .await
         } else {
             *created = true;
-            self.git(&[
-                "-C",
+            self.git_worktrees(
                 repo,
-                "worktree",
-                "add",
-                "--no-track",
-                "-b",
-                &branch,
-                &thread.dir,
-                &base,
-            ])
+                &[
+                    "worktree",
+                    "add",
+                    "--no-track",
+                    "-b",
+                    &branch,
+                    &thread.dir,
+                    &base,
+                ],
+            )
             .await
         };
         if let Err(error) = added {
@@ -270,16 +304,11 @@ impl Threads {
         } else {
             None
         };
-        self.git(&[
-            "-C",
-            repo,
-            "fetch",
-            "--quiet",
-            "origin",
-            &format!("+refs/heads/{branch}:refs/remotes/origin/{branch}"),
-        ])
-        .await
-        .map_err(|error| CallError::Other(format!("cannot fetch {branch}: {}", short(&error))))?;
+        self.fetch_branch(repo, branch, || false)
+            .await
+            .map_err(|error| {
+                CallError::Other(format!("cannot fetch {branch}: {}", short(&error)))
+            })?;
         self.free_branch(repo, branch).await?;
         let local = format!("refs/heads/{branch}");
         if self
@@ -328,21 +357,22 @@ impl Threads {
             self.require_pr_commit(repo, &format!("refs/remotes/{upstream}"), head)
                 .await?;
         }
-        self.git(&[
-            "-C",
+        self.git_worktrees(
             repo,
-            "worktree",
-            "add",
-            if pinned.is_some() {
-                "--no-track"
-            } else {
-                "--track"
-            },
-            "-B",
-            branch,
-            &thread.dir,
-            pinned.map_or(upstream.as_str(), |(head, _)| head),
-        ])
+            &[
+                "worktree",
+                "add",
+                if pinned.is_some() {
+                    "--no-track"
+                } else {
+                    "--track"
+                },
+                "-B",
+                branch,
+                &thread.dir,
+                pinned.map_or(upstream.as_str(), |(head, _)| head),
+            ],
+        )
         .await
         .map_err(|error| {
             CallError::Other(format!("cannot create the worktree: {}", short(&error)))
@@ -605,6 +635,7 @@ impl Threads {
         let Some(repo) = &thread.repo else {
             return;
         };
+        let _turn = git_turns::worktrees(repo).await;
         if fs::symlink_metadata(format!("{}/.git", thread.dir)).is_ok_and(|meta| meta.is_file()) {
             let removed = if worktree::holds_mount(&thread.dir).await {
                 Err(format!("something is mounted in {}", thread.dir))

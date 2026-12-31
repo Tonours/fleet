@@ -1314,6 +1314,10 @@ test.describe('place', () => {
     await beside(page).locator('[data-target=fold]').click();
     const before = beside(page).getByRole('button', { name: 'Messages précédents' });
     await before.focus();
+    await place(page, 'Aujourd’hui').click();
+    await row(page, 'Garder la session').click();
+    const gives = inUsine(page).getByRole('button', { name: 'Abandonner…' });
+    await gives.focus();
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
     await again.focus();
@@ -1337,6 +1341,9 @@ test.describe('place', () => {
     await place(page, 'Filtres de recherche').click();
     await expect(before).toHaveJSProperty('disabled', true);
     await expect(name(page)).toBeFocused();
+    await place(page, 'Garder la session').click();
+    await expect(gives).toHaveJSProperty('disabled', true);
+    await expect(article(page, 'Garder la session')).toBeFocused();
   });
 
   test('An older order that its owner follows from a link has its name and what became of it', { tag: '@flow' }, async ({ page }) => {

@@ -1622,12 +1622,12 @@
         > p:not(:focus-within) { @apply sr-only }
       }
     }
-    /* A new work: a long request takes the room that the keyboard leaves, between the two rows of the bar and what is
-       said over the act. Its name comes with the first word, and moves nothing. */
+    /* A new work: a long request takes the room that the keyboard leaves, from the top of the screen to what is said over
+       the act, and leaves the bar its row when there is no keyboard. Its name comes with the first word, and moves nothing. */
     .word { min-height: 2.75rem; padding-inline: 0.75rem }
     [data-part=phrase] { row-gap: 0.5rem; > div { min-height: 2.75rem } }
     .request textarea {
-      @variant half { --room: calc(100dvh - var(--above) - 14.125rem) }
+      @variant half { --room: calc(100dvh - var(--above) - var(--below) - 11.75rem) }
       @variant thin { --room: min(4.5rem, 100dvh - var(--above) - 4.25rem) }
     }
     .request {

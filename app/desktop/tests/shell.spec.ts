@@ -515,7 +515,7 @@ test('the first connection names its machine', { tag: '@flow' }, async ({ page }
   const rig = await open(page);
   rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Connexion à macbook-work…']);
   await expect(page.getByText(/choisis une autre machine/)).toBeVisible();
 });
 

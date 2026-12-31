@@ -376,6 +376,10 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
     let pr = json!({ "number": 7, "url": "https://github.com/a/b/pull/7", "state": "OPEN", "waiting": "checks failed" });
     for (more, fact) in [
         (json!({}), "Working"),
+        (json!({ "pane": "working" }), "Working"),
+        (json!({ "pane": "idle" }), "Idle"),
+        (json!({ "pane": "blocked" }), "Pane blocked"),
+        (json!({ "pane": "gone" }), "No agent running"),
         (json!({ "open": false }), "No agent running"),
         (json!({ "pr": pr }), "Checks failed"),
         (

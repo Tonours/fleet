@@ -277,7 +277,7 @@ struct Place {
     /// worktrees, run at once. A `worktree add` on a branch named `broken`
     /// fails after its work.
     control: String,
-    _gh: FakeGh,
+    gh: FakeGh,
 }
 
 fn place(count: usize) -> Place {
@@ -366,7 +366,7 @@ exec '{git}' "$@"
         repos,
         paths,
         control,
-        _gh: gh,
+        gh,
     }
 }
 
@@ -378,6 +378,17 @@ impl Place {
     async fn until(&self, name: &str) {
         soon(async {
             while !Path::new(&self.control(name)).exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+    }
+
+    /// Waits until `count` starts on a named branch want the fetch of their
+    /// base: each asks GitHub for its PRs in the same step.
+    async fn until_wanting(&self, count: usize) {
+        soon(async {
+            while self.gh.calls().len() < count {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -1602,12 +1613,7 @@ fn starts_of_one_repository_share_the_fetch_that_begins_after_they_ask() {
             );
         }
         let rest = spawn_pass(env);
-        soon(async {
-            while live(env) < 6 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
+        place.until_wanting(6).await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(fetches(), 1);
         fs::remove_file(&slow).expect("free the fetch");
@@ -1637,12 +1643,7 @@ fn a_stop_waits_for_one_fetch_whatever_the_starts_that_want_it() {
             branch_item(&place, &format!("n{n}"), "q", &branch, 0);
         }
         spawn_pass(env);
-        soon(async {
-            while live(env) < 4 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
+        place.until_wanting(4).await;
         env.stopping.set(true);
         let threads = Rc::clone(&env.threads);
         let stopped = spawn_eager(async move { threads.stop().await });

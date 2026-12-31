@@ -8,7 +8,7 @@ import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
 import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
-import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, remarksLeft, tell, wayBack, type Flow, type Mark, type Step, type StepPhase } from './flow';
+import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, owedOf, remarksLeft, wayBack, type Flow, type Mark, type State, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
 import { useSecond } from './useOrders';
@@ -182,28 +182,33 @@ function Expected({ all }: { all: Expectation[] }) {
   );
 }
 
+/** Nobody is at this step while its order waits for its owner, or is put aside. */
+const still = (words: string) => ({ mine: words, stopped: words });
 const leads: Record<StepPhase, Partial<Record<Mark, string>> & { next: string }> = {
   planning: {
     done: 'Le plan couvre la demande. Fleet l’a vérifié avant de laisser écrire le code.',
     now: 'Son agent étudie la demande et écrit le plan. Le code commence quand Fleet l’a vérifié.',
+    ...still('Le code commence quand Fleet a vérifié le plan.'),
     next: 'Le plan vient avant le code.',
   },
   building: {
     done: 'Le changement est écrit et remis. Les contrôles disent ensuite s’il tient.',
     now: 'Son agent travaille dans sa propre copie du projet, sur une branche à part.',
+    ...still('Le changement s’écrit dans une copie à part du projet, sur sa propre branche.'),
     next: 'Le code commence quand le plan est prêt.',
   },
   checking: {
     done: 'Tous les contrôles exigés passent sur cette version.',
-    now: 'GitHub vérifie cette version. La relecture commence quand tout passe.',
-    mine: 'La relecture commence quand les contrôles passent sur cette version.',
-    bad: 'GitHub a refusé cette version. Son agent lit l’échec et le répare.',
+    now: 'GitHub vérifie cette version. La suite attend que tout passe.',
+    ...still('La suite attend que les contrôles passent sur cette version.'),
+    bad: 'GitHub a refusé cette version. Elle est revenue à son agent, avec ce qui suit.',
     again: 'Ils passaient sur la version relue. La correction les relance tous.',
     next: 'GitHub les lance quand une version est remise.',
   },
   reviewing: {
     done: 'La relecture n’a plus rien de bloquant contre cette version.',
     now: 'Un agent qui n’a rien écrit du changement le relit.',
+    mine: 'Un agent qui n’a rien écrit du changement doit le relire.',
     bad: 'La relecture a renvoyé cette version à son agent, avec ce qui suit.',
     stopped: 'Cette étape n’est pas allée au bout.',
     next: 'Un agent qui n’a rien écrit du changement le relit, quand les contrôles passent.',
@@ -292,14 +297,18 @@ function Panel({ step, order, full, work }: { step: Step; order: OrderRow; full?
   const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => name !== 'checks.required' || / can still come$/.test(why)) : step.pieces;
   const counts = phase === 'building' ? took(order.tally) : [];
   const reviews = phase === 'reviewing' ? (full?.reviews ?? []) : [];
-  const contested = reviews.filter(({ axis }) => pieces.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
-  /** Nothing else goes on: it waits for its owner, or ended there. */
-  const settles = mark === 'mine' ? objections(order) > 0 : mark === 'stopped' && contested.length > 0;
+  const contested = reviews.filter(({ axis }) => full?.evidence.some((piece) => piece.name === `review.${axis}` && isContested(piece)));
+  const owed = phase === 'reviewing' ? owedOf(order) : undefined;
+  /** Nothing else goes on there: it waits for its owner, will once the checks pass, or ended there. */
+  const settles = (mark === 'mine' && objections(order) > 0) || (owed !== 'review' && pieces.some(isContested) && ['mine', 'next', 'stopped'].includes(mark));
+  const read = owed === 'nothing' && (mark === 'mine' || (mark === 'next' && order.phase === 'checking'));
   const lead = settles
     ? 'La relecture s’est arrêtée sur ce qui suit, et seul son agent y a répondu.'
     : phase === 'checking' && mark === 'done' && order.caution
       ? 'Les contrôles qui ont tourné sur cette version passent.'
-      : (leads[phase][mark] ?? (mark === 'mine' || mark === 'stopped' ? leads[phase].now : undefined) ?? leads[phase].next);
+      : mark === 'next' && (owed === 'unsure' || owed === 'decision')
+        ? 'Cette étape vient quand les contrôles passent.'
+        : (leads[phase][read ? 'done' : mark] ?? leads[phase].next);
   const used = order.cost?.steps[phase];
   const spent = [ms !== undefined && `${span(ms)} en tout`, used && tokens(used)].filter(Boolean).join(' · ');
   return (
@@ -370,6 +379,8 @@ interface Props {
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
+  /** The same as on its line. */
+  state: State;
   /** Its agent, when Fleet sees it. */
   member?: Member;
   by: string;
@@ -388,9 +399,8 @@ interface Props {
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
+export function OrderFlow({ order, full, state: { now: head, then }, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
   const flow = flowOf(order);
-  const [head, then] = tell(order, flow, by);
   const [first] = useState(head);
   /** The step that the owner chose to read. Without one, the panel follows the order. */
   const [looked, look] = useState<StepPhase>();

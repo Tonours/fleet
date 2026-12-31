@@ -38,8 +38,223 @@ export function order(id: string, phase: OrderPhase, now: number, own: Partial<F
   };
 }
 
+const url = 'https://github.com/acme/web/pull/7';
+const pull = { number: 7, url, weakened: [] as string[] };
+const holds = (hold: string) => ({ who: 'owner' as const, hold, action: hold });
+const waits = (action: string) => ({ who: 'owner' as const, action });
+const objects = (n: number) =>
+  holds(`${n} blocking ${n > 1 ? 'objections' : 'objection'} that only its agent answered: \`fleet order retry <id>\` has the change checked again, or merge its PR on GitHub as it is`);
+const gone = "Fleet's own command does not run, so every command of its agent is refused: /opt/fleet is gone. Once it runs again, Fleet goes on by itself";
+/** The last round of a review, which only its agent answered. */
+export const only = (axis: string, n = 1) => ({ state: 'missing' as const, why: `round 2 of the ${axis} review has ${n} blocking, which only its agent answered` });
+/** A review that sends the change back. No reviewer reads what answers its second round, the last. */
+export const blocks = (axis: string, round: 1 | 2) => ({
+  state: 'missing' as const,
+  why: `round ${round} of the ${axis} review has 1 blocking: fix or refute each, then \`fleet order submit\` with \`--findings\`${round === 2 ? ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried' : ''}`,
+});
+const runs = (round: number) => ({ state: 'waiting' as const, why: `round ${round} runs` });
+const replan = { state: 'missing' as const, why: 'the plan changed: say how the change answers it with `fleet order submit`' };
+const behind = { state: 'missing' as const, why: 'main moved: merge it into the branch' };
+const unarchived = { state: 'missing' as const, why: 'the plan is not archived with `fleet order archive <path>`' };
+const reserved = { name: 'paths.reserved', state: 'missing' as const, why: 'it changes docs/a.md, which no order may: put it back as it is on main' };
+/** Until it is read again, all that its PR had given is only what an earlier daemon read. */
+const unread = (reviews: Record<string, Omit<Piece, 'name'>>) =>
+  evidence(reviews).map((piece) => (piece.state === 'given' && !piece.name.startsWith('plan.') ? { name: piece.name, state: 'unread' as const } : piece));
+const checked = (reviews: Record<string, Omit<Piece, 'name'>>) => ({
+  who: 'github' as const, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
+});
+const work: OrderPhase[] = ['planning', 'building', 'checking', 'reviewing'];
+const pr: OrderPhase[] = ['checking', 'reviewing'];
+
+/**
+ * Each thing that the daemon says of an order, with the phases where it says it: the word of its line, what its owner
+ * does of it, the mark, and the sentence that opens its page. `then` is what comes next, where only the whys of its own
+ * reading tell it.
+ */
+export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: string; act?: string; mark: string; now: string; then?: string }[] = [
+  { phases: ['delivered'], own: {}, word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.' },
+  { phases: ['abandoned'], own: {}, word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.' },
+  {
+    phases: [...work, 'ready'], own: { who: 'nobody', suspended: 'Plus tard.', action: 'suspended, `fleet order resume <id>` takes it up again: Plus tard.' },
+    word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.',
+  },
+  { phases: work, own: waits('answer its question: `fleet context --question q1`'), word: 'Une question', act: 'Répondre', mark: 'attention', now: 'Claude attend ta réponse.' },
+  { phases: ['reviewing'], own: objects(1), word: 'Une objection', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 1 objection grave.' },
+  { phases: ['reviewing'], own: objects(2), word: 'Deux objections', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 2 objections graves.' },
+  { phases: ['reviewing'], own: objects(12), word: '12 objections', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 12 objections graves.' },
+  { phases: ['reviewing'], own: objects(120), word: 'Des objections', act: 'Trancher', mark: 'attention', now: 'Seul son agent a répondu à 120 objections graves.' },
+  { phases: ['ready'], own: { ...waits(`merge ${url} on GitHub`), pr: pull }, word: 'Prêt à fusionner', act: 'Fusionner', mark: 'attention', now: 'Il ne manque que ta fusion.' },
+  {
+    phases: ['ready'], own: { ...waits(`merge ${url} on GitHub; look first at a.test.ts (deleted)`), pr: { ...pull, weakened: ['a.test.ts (deleted)'] } },
+    word: 'Prêt, à regarder', act: 'Fusionner', mark: 'warning', now: 'Il ne manque que ta fusion.',
+  },
+  {
+    phases: ['ready'],
+    own: { ...waits(`merge ${url} on GitHub; look first at its optional checks that failed: visual`), pr: { ...pull, optional: { failed: ['visual'], more: 0, running: false, whole: true } } },
+    word: 'Prêt, à regarder', act: 'Fusionner', mark: 'warning', now: 'Il ne manque que ta fusion.',
+  },
+  { phases: pr, own: holds('PR #7 is closed: reopen it or abandon the order'), word: 'PR fermée', act: 'Débloquer', mark: 'destructive', now: 'La PR #7 est fermée.' },
+  {
+    phases: pr,
+    own: holds('2 open PRs come from its folder: #7 (fleet/a), #9 (fleet/b). Only #7 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on'),
+    word: 'Deux PR ouvertes', act: 'Débloquer', mark: 'destructive', now: '2 PR ouvertes viennent de son dossier.',
+  },
+  { phases: pr, own: holds('its branch has 3 open PRs: keep one'), word: '3 PR ouvertes', act: 'Débloquer', mark: 'destructive', now: 'Sa branche a 3 PR ouvertes.' },
+  {
+    phases: ['checking'],
+    own: holds('no check ran on PR #7 and main requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to main and merge main into the branch. The order goes on by itself once a check reports'),
+    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'Aucun contrôle n’a tourné sur la PR #7, et main n’en exige aucun.',
+  },
+  {
+    phases: ['checking'], own: holds('main requires no status check, so nothing proves the change: add a rule on GitHub'),
+    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'main n’exige aucun contrôle, rien ne prouve donc le changement.',
+  },
+  {
+    phases: pr, own: holds('the logic review failed 2 times: no login. Mend it, then `fleet order retry <id>`'),
+    word: 'Relecture en panne', act: 'Débloquer', mark: 'destructive', now: 'La relecture de la logique a échoué 2 fois : no login.',
+  },
+  {
+    phases: work,
+    own: {
+      ...holds('its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry <id>`'),
+      evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests failed' } }),
+    },
+    word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Son agent a été réveillé 3 fois sans rien apporter de nouveau.',
+  },
+  { phases: work, own: holds(gone), word: 'À l’arrêt', act: 'Débloquer', mark: 'muted', now: 'La commande de Fleet ne se lance plus.' },
+  { phases: work, own: waits('its thread is gone: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent n’existe plus.' },
+  { phases: work, own: waits('its thread is resolved: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son travail a été clos.' },
+  {
+    phases: work, own: waits('its thread failed: `fleet thread resolve <id>`, `fleet order abandon <id> --reason <text>`, then start it again'),
+    word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent est en échec.',
+  },
+  { phases: work, own: waits('its agent is blocked: look at the pane of web-1'), word: 'Au terminal', act: 'Débloquer', mark: 'destructive', now: 'Son agent est bloqué.' },
+  { phases: work, own: waits('Fleet is paused: `fleet resume` starts its agent'), word: 'En pause', mark: 'resting', now: 'Fleet est en pause.' },
+  {
+    phases: pr, own: waits('Fleet is paused: `fleet resume` wakes its agent for checks.required: CI requires no status check, lint failed'),
+    word: 'En pause', mark: 'resting', now: 'Fleet est en pause.',
+  },
+  { phases: ['admitted', ...work], own: waits('its agent is starting; if this lasts, look for a dialog in the pane of web-1'), word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
+  { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'a sentence of a newer daemon.' },
+  { phases: ['checking'], own: { who: 'github', action: 'checks.required: Tests runs' }, word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.' },
+  { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.threat: round 2 runs', evidence: evidence({ 'review.logic': only('logic'), 'review.threat': runs(2) }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite, sans autre défaut : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.threat': blocks('threat', 1) }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': only('logic'), 'review.threat': { state: 'waiting', why: 'round 2 starts once the required checks pass' } }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : un autre agent relit le changement. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': blocks('logic', 2) }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.spec': replan, 'review.logic': only('logic') }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': blocks('logic', 1), 'review.spec': replan }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Ensuite : Claude corrige ce qu’une relecture a déjà trouvé. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.spec': replan, 'review.threat': only('threat') }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : Claude complète la PR, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'base.current': behind }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Sans défaut, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'], own: checked({ 'review.logic': only('logic'), 'plan.archived': unarchived, 'base.current': behind }),
+    word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.', then: 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'plan.archived': unarchived }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.', then: 'Sans défaut, Claude archive le plan, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'],
+    own: { who: 'fleet', action: 'review.logic: round 1 runs', evidence: evidence({ 'review.logic': runs(1), 'review.threat': runs(1), 'plan.archived': unarchived, 'base.current': behind }) },
+    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    then: 'Sans défaut, Claude archive le plan, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: [...pr, 'ready'], own: { who: 'fleet', action: 'reads the PR again after its start', evidence: unread({}) },
+    word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.', then: 'Tu n’as rien à faire.',
+  },
+  {
+    phases: pr, own: { who: 'fleet', action: 'reads the PR again after its start', evidence: unread({ 'review.logic': only('logic') }) },
+    word: 'Relit la PR', mark: 'running', now: 'Relit la PR après son démarrage.', then: 'Seul Claude a répondu à 1 objection grave. Tu n’as rien à faire.',
+  },
+  { phases: ['ready'], own: { who: 'fleet', action: `takes ${url} out of draft` }, word: 'Fleet s’en occupe', mark: 'running', now: 'Sort la PR du brouillon.' },
+  { phases: work, own: { action: 'sleeps until Fleet wakes it for plan.archived: missing' }, word: 'En veille', mark: 'resting', now: 'En veille.' },
+  {
+    phases: ['checking'], own: { action: 'checks.required: Tests failed', evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests failed' } }) },
+    word: 'Répare un échec', mark: 'running', now: 'Des contrôles ont échoué. Claude les répare.',
+  },
+  {
+    phases: ['reviewing'],
+    own: {
+      action: 'review.logic: round 1 of the logic review has 2 blocking: fix or refute each',
+      evidence: evidence({ 'review.logic': { state: 'missing', why: 'round 1 of the logic review has 2 blocking: fix or refute each' } }),
+    },
+    word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 2 points bloquants. Claude les corrige.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.logic: ${blocks('logic', 2).why}`, evidence: evidence({ 'review.logic': blocks('logic', 2), 'review.threat': blocks('threat', 1) }) },
+    word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 1 point bloquant. Claude le corrige.', then: 'Ensuite : nouveaux contrôles, puis une autre relecture. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.logic: ${blocks('logic', 2).why}`, evidence: evidence({ 'review.logic': blocks('logic', 2), 'review.threat': only('threat') }) },
+    word: 'Corrige un défaut', mark: 'running', now: 'La relecture a trouvé 1 point bloquant. Claude le corrige.',
+    then: 'Ensuite : nouveaux contrôles, puis ta décision. Tu n’as rien à faire.',
+  },
+  { phases: ['admitted', 'planning'], own: { action: 'its agent writes the plan' }, word: 'Écrit le plan', mark: 'running', now: 'Claude écrit le plan.' },
+  { phases: ['building'], own: { action: 'its agent builds the change' }, word: 'Écrit le code', mark: 'running', now: 'Claude écrit le code.' },
+  {
+    phases: pr, own: { action: 'plan.archived: the plan is not archived with `fleet order archive <path>`' },
+    word: 'Complète la PR', mark: 'running', now: 'Plan archivé : l’agent n’a pas encore archivé le plan.', then: 'Sans défaut, la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `base.current: ${behind.why}`, evidence: evidence({ 'base.current': behind }) },
+    word: 'Complète la PR', mark: 'running', now: 'Branche à jour : main a avancé, la branche doit la reprendre.', then: 'Ensuite : nouveaux contrôles. Sans défaut, la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'],
+    own: { action: 'checks.required: Tests has not run on this commit', evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests has not run on this commit' }, 'base.current': behind }) },
+    word: 'Complète la PR', mark: 'running', now: 'Contrôles de GitHub : tests n’a pas tourné sur ce commit.',
+    then: 'Ensuite : les contrôles de GitHub. Sans défaut, la branche est mise à jour et vérifiée à nouveau, puis la PR sera à toi. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `review.spec: ${replan.why}`, evidence: evidence({ 'review.spec': replan, 'review.logic': only('logic') }) },
+    word: 'Complète la PR', mark: 'running', now: 'Réponse au plan : le plan a changé, l’agent doit dire comment la PR y répond.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['reviewing'], own: { action: `paths.reserved: ${reserved.why}`, evidence: [reserved, ...evidence({ 'review.logic': only('logic') })] },
+    word: 'Complète la PR', mark: 'running', now: 'Fichiers réservés : il touche docs/a.md, réservé.',
+    then: 'Son agent doit le remettre comme il était. Si la demande en a besoin, abandonne l’ordre : la PR reste, hors de la ligne. Seul Claude a répondu à 1 objection grave. Ensuite : nouveaux contrôles, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+  {
+    phases: ['checking'],
+    own: { action: 'checks.required: Tests has not run on this commit', evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests has not run on this commit' }, 'review.logic': only('logic') }) },
+    word: 'Complète la PR', mark: 'running', now: 'Contrôles de GitHub : tests n’a pas tourné sur ce commit.',
+    then: 'Seul Claude a répondu à 1 objection grave. Ensuite : les contrôles de GitHub, puis ta décision sur l’objection. Tu n’as rien à faire.',
+  },
+];
+
 /** A list has no why, as in the daemon. */
-const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
+export const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
   ...row,
   evidence: row.evidence.map(({ name, state }) => ({ name, state })),
 });

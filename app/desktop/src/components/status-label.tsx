@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDashed, CircleDot, CircleX, TriangleAlert } from 'lucide-react';
+import { Circle, CircleCheck, CircleDashed, CircleDot, CircleX, TriangleAlert } from 'lucide-react';
 import type { HTMLAttributes } from 'react';
 import { cn } from '#lib/utils';
 
@@ -10,6 +10,8 @@ const tones = {
   destructive: ['text-destructive', CircleX],
   success: ['text-success', CircleCheck],
   muted: ['text-muted-foreground', CircleDashed],
+  running: ['text-foreground', CircleDot],
+  resting: ['text-muted-foreground', Circle],
 } as const;
 
 export type Tone = keyof typeof tones;

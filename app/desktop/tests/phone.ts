@@ -65,6 +65,28 @@ export async function bars(page: Page, insets = { top: 32, bottom: 24 }) {
 }
 
 /**
+ * The text of the system, larger: its letters and its lines grow, nothing else does. Once the page is drawn. The rule
+ * of the body gives its own in one `font`, whose parts a rule does not tell: they are read on the body itself.
+ */
+export const enlarge = (page: Page, by: number) =>
+  page.evaluate((by) => {
+    const grow = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if ('cssRules' in rule) grow(rule.cssRules as CSSRuleList);
+        if (!('style' in rule)) continue;
+        const style = rule.style as CSSStyleDeclaration;
+        for (const name of ['font-size', 'line-height']) {
+          const size = style.getPropertyValue(name);
+          if (/rem|px|var/.test(size)) style.setProperty(name, `calc((${size}) * ${by})`, style.getPropertyPriority(name));
+        }
+      }
+    };
+    for (const sheet of document.styleSheets) grow(sheet.cssRules);
+    const { fontSize, lineHeight } = getComputedStyle(document.body);
+    Object.assign(document.body.style, { fontSize: `${parseFloat(fontSize) * by}px`, lineHeight: `${parseFloat(lineHeight) * by}px` });
+  }, by);
+
+/**
  * What a finger would miss in the surface on top, the fields that the phone would zoom on, and what goes past the
  * window outside of a box that scrolls for it. A name in a sentence is as high as its line.
  */

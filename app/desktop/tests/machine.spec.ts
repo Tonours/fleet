@@ -655,11 +655,13 @@ test('The list that was asked for comes to the top at once, and stays there whil
   await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(9);
   await expect.poll(() => under(page, 'Accès')).toBe(before);
   // Who goes elsewhere in the page is not brought back.
+  await page.mouse.move(0, 0);
+  await expect(pane(page)).not.toHaveAttribute('data-hand');
   await scrolls(pane(page), 0);
   chat.factory.orders = [];
   await expect.poll(() => names(page)).toHaveLength(3);
   const drawn = (el: Element) => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(el.scrollTop))));
-  expect(await pane(page).evaluate(drawn)).toBe(0);
+  await expect.poll(() => pane(page).evaluate(drawn)).toBe(0);
 });
 
 test('The next rows of a private list take nothing from who writes by then', { tag: '@flow' }, async ({ page }) => {

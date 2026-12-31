@@ -387,11 +387,16 @@ When the daemon lets you act:
 On a closed order choose **Noter le résultat** or **Corriger le résultat**.
 Record the main cause and any later PR. For an abandonment you can confirm
 which order took over. The suggested links need your judgement.
+The [phone example](screenshots/factory-outcome.png) shows how to report
+a defect even when you do not yet know the cause.
 
 In **Améliorer**, check the measure, the evidence and the cost before you
 edit the brief or choose a reason to set the proposal aside. You can compare
 variants from the [owner terminal](cli.md#test-a-proposal). Inspect the
 imported result here before deciding whether to include it in the brief.
+In the [example study](screenshots/factory-study.png), one order has
+incomplete traces. Expand **Mesures** to see how many orders contributed
+to each measure.
 
 Use **Voir le suivi** to follow a decision. A merge leaves the proposal waiting
 for **Confirmer la mise en service**. Use **Dresser le bilan** once you have

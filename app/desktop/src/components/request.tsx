@@ -11,13 +11,14 @@ import {
   type Ref,
 } from 'react';
 import { Dot } from '#components/dot';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated } from '../board';
 import { columns, useMedia } from '../media';
 import { point } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { inWords, named, type Waiting } from '../waiting';
+import { WaitingLine } from '../waiting-line';
 
 /**
  * With columns, the page beside holds the whole text of the request and its images: true while they show
@@ -292,6 +293,7 @@ export function Acts({
   next = [],
   reach,
   openAll,
+  wait,
   children,
 }: {
   /** Where the owner stands in linked questions. */
@@ -301,6 +303,8 @@ export function Acts({
   reach?: (item: Waiting) => () => void;
   /** « Ce qui t’attend ». */
   openAll?: () => void;
+  /** What the answer that left waits for. It is said in the place of what comes next. */
+  wait?: Wait;
   /** The one that answers comes first. It is drawn at the end of the line. */
   children?: ReactNode;
 }) {
@@ -310,30 +314,32 @@ export function Acts({
       <div className="flex flex-row-reverse flex-wrap gap-2 phone:w-full phone:*:min-h-11 phone:*:flex-1 phone:[&>:first-child]:basis-full thin:*:basis-auto thin:[&>:first-child]:basis-auto">
         {children}
       </div>
-      <p className="m-0 min-w-48 flex-1 text-pretty">
-        {step && <span>{step}</span>}
-        {step && next.length > 0 && '. '}
-        {next.length > 0 && (
-          <>
-            Ensuite{'\u00a0'}:{' '}
-            {joined([
-              ...shown.map((item) => (
-                <Door key={item.key} open={reach?.(item)} subject={item.thread} title={item.whole}>
-                  {item.name ?? item.line}
-                </Door>
-              )),
-              ...(others
-                ? [
-                    <Door key="others" open={openAll}>
-                      {others === 1 ? 'une autre' : inWords(others) + ' autres'}
-                    </Door>,
-                  ]
-                : []),
-            ])}
-            {others ? '.' : point(shown.at(-1)!.name ?? '')}
-          </>
-        )}
-      </p>
+      <WaitingLine wait={wait}>
+        <p className="m-0 min-w-48 flex-1 text-pretty">
+          {step && <span>{step}</span>}
+          {step && next.length > 0 && '. '}
+          {next.length > 0 && (
+            <>
+              Ensuite{'\u00a0'}:{' '}
+              {joined([
+                ...shown.map((item) => (
+                  <Door key={item.key} open={reach?.(item)} subject={item.thread} title={item.whole}>
+                    {item.name ?? item.line}
+                  </Door>
+                )),
+                ...(others
+                  ? [
+                      <Door key="others" open={openAll}>
+                        {others === 1 ? 'une autre' : inWords(others) + ' autres'}
+                      </Door>,
+                    ]
+                  : []),
+              ])}
+              {others ? '.' : point(shown.at(-1)!.name ?? '')}
+            </>
+          )}
+        </p>
+      </WaitingLine>
     </div>
   );
 }

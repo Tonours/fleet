@@ -1543,6 +1543,7 @@ mod tests {
             let told = Objections {
                 axis,
                 head: "h",
+                base: "",
                 texts: vec!["protocol.ts:83 left untouched"],
             };
             let answer = format!(
@@ -1562,6 +1563,7 @@ mod tests {
         let told = Objections {
             axis: super::Axis::Logic,
             head: "h",
+            base: "",
             texts: vec!["protocol.ts:83 left untouched"],
         };
         let no_auth = told.standing(

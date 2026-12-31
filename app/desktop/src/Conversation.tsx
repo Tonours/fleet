@@ -1,6 +1,6 @@
 import { Select } from '@base-ui/react/select';
 import { localStore } from './localKeys';
-import { behindModal } from './modal';
+import { behindModal, giveFocus, modalOpen } from './modal';
 import { useCompletion } from './Completion';
 import { usePoll } from './pollClock';
 import { References } from './WebLink';
@@ -650,7 +650,7 @@ function Tracking({
     panel.open = true;
     section.scrollIntoView({ block: 'center' });
     // Repeating Enter must not toggle the setting.
-    section.focus({ preventScroll: true });
+    giveFocus(section);
   }
   useLayoutEffect(() => {
     if (!alertsVisit) return;
@@ -1473,7 +1473,7 @@ export function Conversation({
     } finally {
       if (alive.current) {
         setHalting(false);
-        onToField(composerInput.current);
+        if (!modalOpen()) onToField(composerInput.current);
       }
     }
   }
@@ -1601,7 +1601,7 @@ export function Conversation({
     if (reads.current.delete(read) && accepted.length && alive.current) {
       const now = latest.current;
       setAttachments((prev) => housed([...prev, ...accepted], now));
-      composerInput.current?.focus({ preventScroll: true });
+      giveFocus(composerInput.current);
     }
   }
 
@@ -1758,7 +1758,7 @@ export function Conversation({
       place.leaves();
       arrived(pendingRecord);
       onSent?.();
-      composerInput.current?.focus({ preventScroll: true });
+      giveFocus(composerInput.current);
       return;
     }
     const pendingJson = JSON.stringify(pendingRecord);
@@ -1933,7 +1933,7 @@ export function Conversation({
     const input = composerInput.current;
     if (!input) return;
     input.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
-    input.focus({ preventScroll: true });
+    giveFocus(input);
     input.setSelectionRange(input.value.length, input.value.length);
     onRevealed?.();
   }, [revealComposer, active, before, paging, page, onRevealed]);

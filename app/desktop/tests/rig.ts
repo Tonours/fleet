@@ -231,6 +231,24 @@ export const laidOut = (page: Page) =>
     };
   });
 
+/** The files that the owner adds are read when the test says so. */
+export const holdFiles = (page: Page) =>
+  page.addInitScript(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    const held: (() => Promise<unknown>)[] = [];
+    FileReader.prototype.readAsDataURL = function (file) {
+      held.push(() => {
+        const ended = new Promise((done) => this.addEventListener('loadend', () => requestAnimationFrame(() => requestAnimationFrame(done))));
+        read.call(this, file);
+        return ended;
+      });
+    };
+    Object.assign(window, { readFiles: () => Promise.all(held.splice(0).map((go) => go())) });
+  });
+export const readFiles = (page: Page) => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
+export const addFile = (page: Page, name: string) =>
+  page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
+
 export function seedMessages(chat: ReturnType<typeof dialogue>, count: number) {
   for (let i = 0; i < count; i++)
     chat.handle({

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { journal, open, seedMessages } from './rig';
+import { addFile, holdFiles, journal, open, readFiles, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 const stop = (page: Page) => page.getByRole('button', { name: /^(Arrêter la réponse|Arrêt…)$/ });
@@ -52,6 +52,53 @@ test('A message stopped before any answer goes back to its field', { tag: '@flow
   await expect(composer(page)).toHaveValue('Autre chose');
   expect(rig.chat.turns.map(({ state }) => state)).toEqual(['interrupted', 'interrupted']);
 });
+
+type Answering = Awaited<ReturnType<typeof answering>>;
+
+/** Each act gives the keyboard to the field once it is over. It begins, then what it returns ends it. */
+const ends: [string, (page: Page, rig: Answering) => Promise<() => Promise<unknown>>][] = [
+  ['the reply stops', async (page, rig) => {
+    const held = rig.holdRequest('stop');
+    await page.keyboard.press('Control+.');
+    return async () => {
+      held.pass();
+      await expect(last(page)).toContainText('Réponse arrêtée.');
+    };
+  }],
+  ['a file is read', async (page) => {
+    await addFile(page, 'notes.txt');
+    return async () => {
+      await readFiles(page);
+      await expect(page.locator('[data-part=attachment-chip]')).toHaveCount(1);
+    };
+  }],
+  ['a message with a file is in the queue', async (page, rig) => {
+    await addFile(page, 'notes.txt');
+    await readFiles(page);
+    const held = rig.holdRequest('save_attachments');
+    await composer(page).fill('Et ensuite ?');
+    await composer(page).press('Enter');
+    await expect.poll(held.waiting).toBe(true);
+    return async () => {
+      held.pass();
+      await expect(page.locator('[data-part=composer] textarea')).toHaveValue('');
+    };
+  }],
+];
+for (const [what, begins] of ends)
+  test(`The search keeps the keyboard as ${what}, and the field has it back after`, { tag: '@flow' }, async ({ page }) => {
+    await holdFiles(page);
+    const rig = await answering(page);
+    await composer(page).focus();
+    const over = await begins(page, rig);
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await over();
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(composer(page)).toBeFocused();
+  });
 
 for (const what of ['a draft of another window', 'a file for the next message'])
   test(`A stopped message does not come back over ${what}`, { tag: '@flow' }, async ({ page }) => {

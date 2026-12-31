@@ -26,6 +26,11 @@ for (const type of ['keydown', 'click', 'wheel', 'touchmove'])
 /** A modal is open right now. */
 export const modalOpen = () => !!document.querySelector(layers);
 
+/** For what ends by itself: a modal opened since keeps the keyboard, or what is written in it would go behind. */
+export function giveFocus(el: HTMLElement | null) {
+  if (!modalOpen()) el?.focus({ preventScroll: true });
+}
+
 /** The event belongs to an open modal: the page behind it must not react. */
 export const behindModal = (e: Event) => shielded.has(e);
 

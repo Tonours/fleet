@@ -1,10 +1,32 @@
-use crate::time::{iso_string, now_ms};
+use crate::time::{iso_string, now_ms, parse_ms};
 use std::cell::Cell;
 
 const PAUSE_MS: i64 = 15 * 60_000;
+/// How far the clock of this machine can be ahead of the one of GitHub.
+const RESET_MARGIN_MS: i64 = 5_000;
 
 thread_local! {
     static PAUSED_UNTIL: Cell<i64> = const { Cell::new(0) };
+    static RESETS_AT: Cell<i64> = const { Cell::new(0) };
+}
+
+/// When GitHub said that the hourly budget comes back.
+pub fn resets_at(iso: &str) {
+    if let Some(at) = parse_ms(iso) {
+        RESETS_AT.set(at);
+    }
+}
+
+/// A fixed while, or less when the hourly budget is back before it. A secondary
+/// limit has no such time.
+fn pause_end(secondary: bool) -> i64 {
+    let now = now_ms();
+    let reset = RESETS_AT.get();
+    if secondary || reset <= now {
+        now + PAUSE_MS
+    } else {
+        (reset + RESET_MARGIN_MS).min(now + PAUSE_MS)
+    }
 }
 
 pub fn paused() -> bool {
@@ -45,9 +67,10 @@ pub fn unreachable(error: &str) -> bool {
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
     if let Err(error) = &read {
         let lower = error.to_lowercase();
-        if lower.contains("api rate limit") || lower.contains("secondary rate limit") {
+        let secondary = lower.contains("secondary rate limit");
+        if secondary || lower.contains("api rate limit") {
             let tripped = !paused();
-            let until = now_ms() + PAUSE_MS;
+            let until = pause_end(secondary);
             PAUSED_UNTIL.set(until);
             if tripped {
                 log(&format!(

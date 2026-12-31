@@ -1571,6 +1571,9 @@ impl Prs {
             let has_next = page.has_next_page;
             let next_cursor = page.end_cursor.clone();
             let remaining = page.rate_remaining;
+            if let Some(at) = &page.rate_reset_at {
+                super::gh::resets_at(at);
+            }
             let page_prs = page.prs;
 
             let acc = match &mut merged {

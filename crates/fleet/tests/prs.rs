@@ -17,7 +17,7 @@ use fleet::daemon::prs::{
 use fleet::storage::db::{
     EventChanges, EventKind, NewEvent, NewThread, OwnerEvent, Storage, ThreadFields, ThreadState,
 };
-use fleet::time::{iso_string, skew_clock};
+use fleet::time::{iso_string, now_ms, skew_clock};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::process::Command;
@@ -1256,6 +1256,46 @@ fn pauses_background_gh_reads_on_the_rate_limit_and_says_so_once_per_pause() {
     let _ = gh::checked(Err("API rate limit already exceeded".into()), log);
     assert!(gh::paused());
     assert_eq!(lines.borrow().len(), 2);
+}
+
+#[test]
+fn reads_github_again_when_its_hourly_budget_is_back() {
+    let log = |_: &str| {};
+    let spent = || Err("gh: API rate limit exceeded for user ID 1.".to_string());
+    gh::resets_at(&iso_string(now_ms() + 4 * 60_000));
+    let _ = gh::checked(spent(), log);
+    skew_clock(3 * 60_000);
+    assert!(gh::paused());
+    let _ = gh::checked(spent(), log);
+    skew_clock(66_000);
+    assert!(!gh::paused());
+
+    let _ = gh::checked(spent(), log);
+    skew_clock(14 * 60_000);
+    assert!(gh::paused());
+    skew_clock(60_000);
+    assert!(!gh::paused());
+
+    gh::resets_at(&iso_string(now_ms() + 60_000));
+    let _ = gh::checked(Err("You have exceeded a secondary rate limit.".into()), log);
+    skew_clock(2 * 60_000);
+    assert!(gh::paused());
+}
+
+#[test]
+fn takes_the_time_of_the_budget_from_the_open_prs() {
+    run(async {
+        let rig = rig(&["o/r"]);
+        let page =
+            search(&[], None).replace("2026-11-26T02:00:00Z", &iso_string(now_ms() + 4 * 60_000));
+        rig.gh
+            .set(&json!({ "routes": [{ "argv": ["api"], "stdout": page }] }));
+        rig.prs.pass().await.expect("pass");
+        let _ = gh::checked(Err("API rate limit exceeded".into()), |_| {});
+        assert!(gh::paused());
+        skew_clock(4 * 60_000 + 6_000);
+        assert!(!gh::paused());
+    });
 }
 
 #[test]

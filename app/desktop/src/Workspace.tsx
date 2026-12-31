@@ -715,9 +715,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     },
   });
   const undo = useUndo();
+  const [listed, list] = useState(false);
+  if (!thumb && listed) list(false);
   /** The work that its owner has just closed. Its page and its place stay as long as they can take it back. */
   const [shut, keepShut] = useState<Taken>();
-  const held = shut ? [...inHand.tabs, shut] : inHand.tabs;
+  const keptTabs = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
@@ -1052,7 +1054,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       go(space, false, true, tab);
       setTrail(behind.slice(0, -1));
     }
-  });
+  }, 'page');
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);
@@ -1948,7 +1950,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             }}
             work={(thread) => (thread && threadLink(thread)?.open) || undefined}
             order={inHand.on?.order}
-            held={held.flatMap(({ order }) => order ?? [])}
+            held={keptTabs.flatMap(({ order }) => order ?? [])}
             aim={led}
             open={(id) => openOrder({ id, here: true })}
             started={(id, name, left) => {
@@ -2079,7 +2081,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               setRecent={setRecent}
               resetFilter={personalReset}
               jump={personalJump}
-              held={held}
+              held={keptTabs}
               tab={space === 'personal' ? tab : undefined}
               chose={chose}
               inspect={inspect}

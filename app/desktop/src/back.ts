@@ -58,15 +58,17 @@ export function listenToBack() {
 export const uncover = () => layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
 
 /** While something is open, the back button of the phone goes back in it before it leaves the app. */
-export function useBack(open: number | boolean, back: () => void, over = false) {
+export function useBack(open: number | boolean, back: () => void, over: boolean | 'page' = false) {
   const leave = useEffectEvent(back);
   const own = useRef<Layer>(undefined);
   const shown = !!open;
   useLayoutEffect(() => {
     if (!shown) return;
-    const layer = { steps: 0, back: () => leave(), over };
+    const layer = { steps: 0, back: () => leave(), over: over === true };
     own.current = layer;
-    layers.push(layer);
+    /** A page can open again under the list that restored it. Back still closes the list first. */
+    if (over === 'page') layers.unshift(layer);
+    else layers.push(layer);
     return () => {
       own.current = undefined;
       layers.splice(layers.indexOf(layer), 1);

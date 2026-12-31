@@ -111,7 +111,6 @@ function Offer({ told, undo: { take, end } }: { told: Told; undo: Undoes }) {
       ref={fades}
       className="arrive pointer-events-auto relative flex max-w-full items-center gap-3.5 overflow-hidden rounded-md bg-foreground px-4 py-2.25 text-sm/5 text-balance wrap-anywhere text-background [--from:0.5rem] [--press:var(--press-main)] has-[button]:py-1.25 has-[button]:pr-1.5 phone:has-[button]:py-0.25 phone:has-[button]:pr-0.5"
       {...useTime(told, end)}
-      // The field where the owner writes keeps the focus.
       onMouseDown={(e) => e.preventDefault()}
     >
       <span>{told.says}</span>

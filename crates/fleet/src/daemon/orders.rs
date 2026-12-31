@@ -7,8 +7,8 @@ use super::exchange::owner_or_direct_chief;
 use super::methods::session_of;
 use super::projects::only;
 use super::socket::{Access, CallContext, CallError, CallResult, Methods};
-use super::threads::Threads;
 use super::threads::relay::{PlanStatus, only_plan_status, plan_text, text_in};
+use super::threads::{Recorded, Threads};
 use crate::config::schema::ProjectCatalog;
 use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
@@ -328,12 +328,18 @@ impl Orders {
 
     /// Admits a request, once: the same request answers its open order.
     pub async fn start(&self, params: Option<&Value>) -> CallResult<Value> {
-        self.admit(params, false).await
+        self.admit(params, false, &|_| Ok(())).await
     }
 
     /// `once`: a request that an order already delivered answers that order. One
     /// that was given up starts anew beside it, since its thread keeps its name.
-    pub(super) async fn admit(&self, params: Option<&Value>, once: bool) -> CallResult<Value> {
+    /// `recorded` hears a new order before its agent starts.
+    pub(super) async fn admit(
+        &self,
+        params: Option<&Value>,
+        once: bool,
+        recorded: Recorded<'_>,
+    ) -> CallResult<Value> {
         let mut fields = record(params)?;
         let expectations = expected::taken(&mut fields)?;
         only(&fields, &["project", "slug", "task", "repo"], "order-start")?;
@@ -405,7 +411,12 @@ impl Orders {
         // An order asks for its plan itself: neither the project's relay nor
         // its plan adversary runs on it.
         fields.insert("plan".into(), Value::Bool(true));
-        let launched = self.threads.start_order(fields, order).await;
+        let launched = self
+            .threads
+            .start_order(fields, order, &|_| recorded(&id))
+            .await;
+        // A window that follows the orders hears that the start is over.
+        self.turns.set(self.turns.get() + 1);
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
             (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
@@ -648,10 +659,16 @@ impl Orders {
         let title = thread.as_ref().and_then(|thread| title_of(&thread.task));
         let state = thread.map(|thread| thread.state);
         let (judgement, pull) = self.judged(order)?;
+        // It is on the record many seconds before its agent runs.
+        let starts = order.closed_at.is_none()
+            && state == Some(ThreadState::Starting)
+            && self.threads.starts_agent_of(&order.thread)
+            && !self.storage.paused()?;
         let (who, action) = match self.looks.borrow().get(&order.id) {
             _ if judgement.suspended.is_some() && order.closed_at.is_none() => {
                 next(&self.storage, order, state, &judgement, pull.as_ref())?
             }
+            _ if starts => ("fleet", "starts its agent".to_string()),
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),

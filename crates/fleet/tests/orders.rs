@@ -8,19 +8,25 @@ use common::gh::{FakeGh, fake_gh};
 use common::git_path;
 use common::support::run;
 use fleet::daemon::orders::{OrderTools, Orders, started_thread};
+use fleet::daemon::panes::PaneStatus;
 use fleet::daemon::socket::CallError;
+use fleet::daemon::tasks::Done;
 use fleet::harness::transcripts::Homes;
+use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
-    NewOrder, NewQuestion, NewThread, NewWake, OrderPhase, PrState, QuestionAnswer, QuestionFrom,
-    QuestionOption, Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution, ThreadState,
-    WakeRuleName,
+    NewOrder, NewQuestion, NewThread, NewWake, Order, OrderPhase, PrState, QuestionAnswer,
+    QuestionFrom, QuestionOption, Resolved, ThreadFields, ThreadPr, ThreadRecord, ThreadResolution,
+    ThreadState, WakeRuleName,
 };
 use fleet::time::{iso_string, now_ms, parse_ms, skew_clock};
 use rusqlite::Connection;
 use serde_json::{Map, Value, json};
+use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 use support::{Env, Repos, git, params, project_with, reopened, repos, setup};
+use tokio::time::timeout;
 
 const RECIPE: &str = r#"{"schema_version":1,"tiers":{"standard":{"evidence":[
     {"name":"plan.ready","from":"repository"},
@@ -127,6 +133,25 @@ fn id_of(order: &Value) -> String {
 
 async fn start(orders: &Orders) -> Result<Value, CallError> {
     orders.start(Some(&params(&[]))).await
+}
+
+/// Once the agent of a thread has started, or failed to.
+async fn begun(env: &Env, id: &str) {
+    for _ in 0..500 {
+        let thread = env.storage.thread(id).expect("read").expect("thread");
+        if thread.state != ThreadState::Starting {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("an agent never started");
+}
+
+/// An order once its agent has started, or failed to.
+async fn launched(env: &Env, id: &str) -> Order {
+    let read = || env.storage.order(id).expect("read").expect("an order");
+    begun(env, &read().thread).await;
+    read()
 }
 
 fn show(orders: &Orders, id: &str) -> Value {
@@ -5746,6 +5771,96 @@ fn a_window_starts_and_closes_an_order_and_a_refusal_is_an_answer() {
 }
 
 #[test]
+fn a_window_hears_of_an_order_before_its_agent_has_started() {
+    run(async {
+        for (ends, then) in [
+            ("started", ("agent", "its agent writes the plan")),
+            ("blocked", ("owner", "its agent is starting; if this lasts")),
+            ("failed", ("owner", "its thread failed")),
+        ] {
+            let made = repos();
+            let env = setup(vec![spec(&made.clone)]);
+            recipe(&env, RECIPE);
+            let orders = orders(&env, spec(&made.clone));
+            let gate = Done::new();
+            *env.panes.start_gate.borrow_mut() = Some(gate.clone());
+            env.panes.start_with.set(ends);
+            let asked =
+                json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
+            let soon = Duration::from_secs(5);
+            let told = timeout(soon, orders.act(Some(&asked))).await;
+            let told = told.expect("before its agent runs").expect("an answer");
+            assert!(told["refused"].is_null(), "{told}");
+
+            let page = orders.page(None).expect("page");
+            let row = &page["open"][0];
+            assert_eq!(row["id"], told["order"]);
+            assert_eq!(row["thread"], "starting");
+            assert_eq!(
+                (&row["who"], &row["action"]),
+                (&json!("fleet"), &json!("starts its agent"))
+            );
+            assert!(row["waitsSince"].is_null(), "{row}");
+            let again = orders.act(Some(&asked)).await.expect("the same");
+            assert_eq!(again["order"], told["order"]);
+
+            gate.finish();
+            let after = json!({"after": page["mark"]});
+            let page = timeout(soon, orders.follow(Some(&after))).await;
+            let page = page.expect("the end of a start is told").expect("page");
+            let row = &page["open"][0];
+            assert_eq!(row["who"], then.0, "{ends}: {row}");
+            let action = row["action"].as_str().expect("an action");
+            assert!(action.starts_with(then.1), "{ends}: {action}");
+        }
+    });
+}
+
+#[test]
+fn a_window_gets_the_order_whose_start_fails_right_after_its_record() {
+    run(async {
+        let made = repos();
+        let project = spec(&made.clone);
+        let env = setup(vec![project.clone()]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, project.clone());
+        // Its thread cannot have a folder there.
+        std::fs::create_dir_all(&project.dir).expect("the folder of the project");
+        std::fs::write(Path::new(&project.dir).join("threads"), "").expect("a file");
+        let asked =
+            json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
+        let told = orders.act(Some(&asked)).await.expect("an answer");
+        assert!(told["refused"].is_null(), "{told}");
+        let order = launched(&env, told["order"].as_str().expect("an order")).await;
+        let thread = env.storage.thread(&order.thread).expect("read");
+        assert_eq!(thread.expect("its thread").state, ThreadState::Failed);
+    });
+}
+
+#[test]
+fn a_look_at_an_agent_that_waits_is_not_its_start() {
+    run(async {
+        let made = repos();
+        let env = setup(vec![spec(&made.clone)]);
+        recipe(&env, RECIPE);
+        let orders = orders(&env, spec(&made.clone));
+        env.panes.start_with.set("blocked");
+        start(&orders).await.expect("started");
+        let told = Rc::new(RefCell::new(Vec::new()));
+        *env.panes.state_hook.borrow_mut() = Some(Rc::new({
+            let (orders, told) = (Rc::clone(&orders), Rc::clone(&told));
+            move |_| {
+                let page = orders.page(None).expect("page");
+                told.borrow_mut().push(page["open"][0]["who"].clone());
+                Box::pin(async { Some(Ok(PaneStatus::Agent(AgentStatus::Blocked))) })
+            }
+        }));
+        env.threads.sweep().await.expect("sweep");
+        assert_eq!(*told.borrow(), [json!("owner")]);
+    });
+}
+
+#[test]
 fn a_window_that_starts_a_delivered_request_again_gets_its_order() {
     run(async {
         let made = repos();
@@ -5756,7 +5871,7 @@ fn a_window_that_starts_a_delivered_request_again_gets_its_order() {
             json!({"act": "start", "project": "p1", "slug": "login", "task": "Fix the login"});
         let first = orders.act(Some(&asked)).await.expect("started");
         let id = first["order"].as_str().expect("an order");
-        let order = env.storage.order(id).expect("read").expect("an order");
+        let order = launched(&env, id).await;
         assert!(
             env.storage
                 .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
@@ -6106,7 +6221,7 @@ fn a_window_starts_a_request_with_other_expectations_only_once_it_was_given_up()
         let first = act("login", "--repo=/x").await;
         let id = first["order"].as_str().expect("an order").to_string();
         assert_eq!(show(&orders, &id)["expectations"][0]["text"], "--repo=/x");
-        let order = env.storage.order(&id).expect("read").expect("an order");
+        let order = launched(&env, &id).await;
         let delivered = env
             .storage
             .move_order(&order, OrderPhase::Delivered, "daemon", "merged");
@@ -6876,6 +6991,51 @@ fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
 }
 
 #[test]
+fn an_improvement_is_decided_before_the_agent_that_carries_it_has_started() {
+    run(async {
+        // An order where the project takes them, else a thread.
+        for (takes, ends) in [(true, "started"), (false, "started"), (false, "failed")] {
+            let found = [improvement("one", "p1"), improvement("two", "p1")];
+            let made = Studied::new(2, takes, Some(&found));
+            made.call(json!({"act": "run"})).await.expect("asked");
+            made.settled().await;
+            let gate = Done::new();
+            *made.env.panes.start_gate.borrow_mut() = Some(gate.clone());
+            made.env.panes.start_with.set(ends);
+            let pick = json!({"act": "improve", "id": "i1-1"});
+            let told = timeout(Duration::from_secs(5), made.orders.act(Some(&pick))).await;
+            let told = told.expect("before its agent runs").expect("an answer");
+            let work = told["order"].as_str().expect("its work").to_string();
+            assert_eq!(count(&made.env, "factory_orders") == 3, takes);
+
+            let states = || {
+                let page = made.orders.page(None).expect("page");
+                let shown = page["study"]["improvements"].as_array().expect("some");
+                let one = |id: &str| shown.iter().find(|one| one["id"] == id).cloned();
+                (one("i1-1").expect("one"), one("i1-2").expect("two"))
+            };
+            let (one, two) = states();
+            assert_eq!(
+                (&one["state"], &one["work"]),
+                (&json!("started"), &json!(work))
+            );
+            assert_eq!(two["state"], "open");
+            let again = made.orders.act(Some(&pick)).await.expect("an answer");
+            let again = again["refused"].as_str().expect("why");
+            assert!(
+                again.contains("no improvement i1-1 waits for you"),
+                "{again}"
+            );
+
+            gate.finish();
+            let thread = made.env.storage.order(&work).expect("read");
+            begun(&made.env, &thread.map_or(work, |order| order.thread)).await;
+            assert_eq!(states(), (one, two), "{ends}");
+        }
+    });
+}
+
+#[test]
 fn an_owner_asks_for_a_study_and_picks_what_starts() {
     run(async {
         let found = [
@@ -6969,7 +7129,10 @@ fn an_improvement_waits_as_long_as_its_owner_does() {
         };
         let (started, dismissed) = tokio::join!(start, dismiss);
         let refused = why(dismissed);
-        assert!(refused.contains("i1-1 is starting"), "{refused}");
+        assert!(
+            refused.contains("no improvement i1-1 waits for you"),
+            "{refused}"
+        );
         let one = made.env.storage.improvement("i1-1").expect("read");
         let one = one.expect("an improvement");
         assert_eq!(json!(one.work), started.expect("started")["id"]);

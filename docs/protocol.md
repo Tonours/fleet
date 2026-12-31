@@ -332,7 +332,8 @@ was null. Its reply has the `lessons` that the last orders propose, each with wh
 comes from, and the `effects` of what the line already answers. With `task`, the text of a request, it also has `named`: the
 names of `recipe.keep` and `workflow.keep` that this text writes as a path. Older daemons refuse `task`: say nothing then.
 `recipe.open` has the names that an order may change, for a Threat review of each version, unless `workflow.keep` has them too. Older daemons leave it out. `desktop-order` acts on one order: `act` is `start` with `project`, `slug`, `task`
-and, when the project has several, `repo`, with optional `expected` and `mustNotChange`, one line of at most 300 characters each, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. A second `start` with the same request
+and, when the project has several, `repo`, with optional `expected` and `mustNotChange`, one line of at most 300 characters each, `retry` with `id`, `abandon` or `suspend` with `id` and `reason`, `resume` with `id`, `study` alone, or `improve` or `dismiss` with the `id` of an improvement. `improve` answers the order or the thread it started. `start` and `improve` answer once that work is on the record: its agent
+starts after the answer, and until it runs `fleet` acts next, on `starts its agent`. Older daemons answer once the agent runs. A second `start` with the same request
 answers the order that goes on or that was delivered, even when a later one was abandoned: its change is in.
 With other `expected` or `mustNotChange` than this order has, it is refused; with neither, it is answered.
 To have it done once more, use `fleet order start`. A request with only abandoned orders starts again,

@@ -169,7 +169,7 @@ async fn call(target: Target, method: &str, params: Value) -> Result<Value, Fail
     let budget = if proofs::METHODS.contains(&method)
         || method == review_request::METHOD
         || method == personal::METHOD
-        // It makes the worktree of the order before it answers.
+        // An older daemon answers once the agent of the order runs.
         || method == line::ACT
     {
         Duration::from_secs(210)

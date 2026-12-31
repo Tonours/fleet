@@ -297,6 +297,7 @@ export function stateOf(order: OrderRow, by: string): State {
   const better = (now: string) => ({ ...goes, now, then: next });
   if (order.who === 'github') return { ...better('GitHub vérifie le changement.'), word: 'Contrôles', mark: 'resting' };
   if (order.who === 'fleet') {
+    if (order.action === 'starts its agent') return { ...goes, word: 'Démarre' };
     if (/^reads the PR again/.test(order.action)) return { ...goes, word: 'Relit la PR' };
     if (at !== 3) return { ...goes, word: 'Fleet s’en occupe' };
     return { ...(/^review\.\w+: round \d+ runs/.test(order.action) ? better('Un autre agent relit le changement.') : goes), word: 'En relecture' };

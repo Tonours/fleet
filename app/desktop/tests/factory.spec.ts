@@ -947,7 +947,7 @@ test('A line that changed elsewhere is never written over unseen, and a draft ou
 });
 
 test('The owner starts an order here, and a refusal keeps what was typed', { tag: '@flow' }, async ({ page }) => {
-  const { chat } = await factory(page, []);
+  const { chat } = await factory(page, [], (peer) => { peer.follows = true; });
   await enter(page);
   await view(page).getByRole('button', { name: 'Nouvel ordre' }).click();
   const form = view(page).getByRole('form', { name: 'Nouvel ordre' });
@@ -960,8 +960,12 @@ test('The owner starts an order here, and a refusal keeps what was typed', { tag
   chat.factory.refusal = undefined;
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(rows(page).filter({ hasText: 'Réparer la redirection après la connexion' })).toHaveAttribute('aria-current', 'true');
-  await expect(view(page).getByRole('heading', { level: 2, name: 'Son agent écrit le plan.' })).toBeVisible();
+  // The daemon answers before the agent runs. Nothing waits for the owner meanwhile.
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Son agent démarre.' })).toBeVisible();
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 ordre');
   expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'start', project: 'web', slug: 'reparer-la-redirection-apres' });
+  chat.factory.orders = chat.factory.orders.map((one) => ({ ...one, phase: 'planning', who: 'agent', action: 'its agent writes the plan' }));
+  await expect(view(page).getByRole('heading', { level: 2, name: 'Son agent écrit le plan.' })).toBeVisible();
 });
 
 const writing = async (page: Page) => {

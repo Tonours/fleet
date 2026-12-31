@@ -617,12 +617,15 @@ mod crowd {
         }
     }
 
+    /// Each file costs one chunk, and there is one more than an answer can read:
+    /// the next answer pays for that one alone, then for the conversation.
     #[test]
     fn a_search_for_the_owners_cut_short_says_partial_then_goes_on() {
         let kind = TranscriptKind::Codex;
         let home = Home::new();
         home.write(kind, "own", 0, &conversation(kind, CWD, MARKER), 0);
-        for index in 0..65 {
+        let others = OWNER_BYTES / CHUNK_BYTES + 1;
+        for index in 0..others as u64 {
             let name = index.to_string();
             home.write(kind, &name, 1 + index, "", CHUNK_BYTES as u64);
         }

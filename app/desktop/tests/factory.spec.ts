@@ -2138,6 +2138,10 @@ test('Factory learning keeps due reviews visible in a read-only factory', { tag:
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
   await expect(view(page).getByRole('button', { name: /^Améliorer/ })).toHaveCount(0);
+  const due = view(page).getByRole('region', { name: 'Améliorations à suivre' });
+  await expect(due.getByRole('listitem')).toHaveText(['Préserver les cas limites (i0-1)']);
+  await expect(due.locator('code')).toHaveText('fleet order study');
+  await expect(due.getByRole('button')).toHaveCount(0);
 });
 
 test('Factory learning separates admissions on either side of activation in the same millisecond', { tag: '@component' }, () => {

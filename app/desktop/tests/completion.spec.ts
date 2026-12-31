@@ -37,6 +37,76 @@ test('A slash offers the commands of the window and the skills, and a key takes 
   await expect.poll(rig.sent).toEqual(['/pr-council-review sur #12 puis /plan-implement ']);
 });
 
+for (const [how, take] of [
+  ['a key', (page: Page) => page.keyboard.press('Tab')],
+  ['a press', (page: Page) => list(page).getByRole('option').first().click()],
+] as const)
+  test(`A name completed by ${how} is undone as if it was typed, then all that came before it`, { tag: '@flow' }, async ({ page }) => {
+    await start(page);
+    const plays = async (keys: string, value: string) => {
+      await page.keyboard.press(keys);
+      await expect(composer(page)).toHaveValue(value);
+    };
+    await composer(page).pressSequentially('voir  ce soir');
+    for (let i = 0; i < ' ce soir'.length; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('/pla');
+    await take(page);
+    await expect(composer(page)).toHaveValue('voir /plan-implement ce soir');
+    await plays('ControlOrMeta+z', 'voir /pla ce soir');
+    await plays('ControlOrMeta+Shift+z', 'voir /plan-implement ce soir');
+    await plays('x', 'voir /plan-implement xce soir');
+    await plays('ControlOrMeta+z', 'voir /plan-implement ce soir');
+    await plays('ControlOrMeta+z', 'voir /pla ce soir');
+    await plays('n', 'voir /plan ce soir');
+    await expect(async () => {
+      await page.keyboard.press('ControlOrMeta+z');
+      await expect(composer(page)).toHaveValue('', { timeout: 100 });
+    }).toPass();
+  });
+
+test('Undo and redo lead back to each name that was completed', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await composer(page).pressSequentially('/pla et /pla');
+  for (let i = 0; i < ' et /pla'.length; i++) await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('/plan-implement et /pla');
+  for (let i = 0; i < 'et /pla'.length; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('/plan-implement et /plan-implement ');
+  for (const keys of ['ControlOrMeta+z', 'ControlOrMeta+z', 'ControlOrMeta+Shift+z', 'x']) await page.keyboard.press(keys);
+  await expect(composer(page)).toHaveValue('/plan-implement xet /pla');
+});
+
+test('A name that goes to the next line of a full field stays in sight', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  const field = composer(page);
+  const height = () => field.evaluate((el) => el.scrollHeight);
+  let text = 'Une ligne\n'.repeat(20);
+  await field.fill(text + '/plan-implement');
+  const high = await height();
+  while ((await height()) === high) await field.fill((text += 'mot ') + '/plan-implement');
+  await field.fill(text);
+  await page.keyboard.type('/pla');
+  await active(page).waitFor();
+  await page.keyboard.press('Tab');
+  await expect(field).toHaveValue(text + '/plan-implement ');
+  await expect.poll(() => field.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBe(0);
+});
+
+test('A name taken while a keyboard composes it is whole, and so is the next word', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await composer(page).pressSequentially('voir /');
+  const keyboard = await page.context().newCDPSession(page);
+  const composes = (text: string) =>
+    keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  await composes('pla');
+  await list(page).getByRole('option').first().click();
+  await expect(composer(page)).toHaveValue('voir /plan-implement ');
+  await composes('pui');
+  await keyboard.send('Input.insertText', { text: 'puis' });
+  await expect(composer(page)).toHaveValue('voir /plan-implement puis');
+});
+
 test('A command acts at once and leaves the field empty', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await composer(page).pressSequentially('/cl');

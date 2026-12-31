@@ -29,15 +29,28 @@ const METRICS: [Metric; 12] = [
 /// Several proposals, the pilot and the recent totals can share an order.
 /// Keep one reading per reply so the next request sees owner corrections.
 #[derive(Default)]
-pub(super) struct Readings(BTreeMap<String, Rc<Reading>>);
+pub(super) struct Readings {
+    scanned: BTreeMap<String, Reading>,
+    measured: BTreeMap<String, Rc<Reading>>,
+}
 
 impl Readings {
+    /// Keep just the counts when a page or a study already has the record.
+    /// Look up the owner's assessment and the trace coverage on first use.
+    pub(super) fn scan(&mut self, order: &Order, facts: &[OrderFact]) {
+        self.scanned
+            .insert(order.id.clone(), Reading::from_facts(order, facts));
+    }
+
     pub(super) fn get(&mut self, orders: &Orders, order: &Order) -> CallResult<Rc<Reading>> {
-        if let Some(value) = self.0.get(&order.id) {
+        if let Some(value) = self.measured.get(&order.id) {
             return Ok(Rc::clone(value));
         }
-        let value = Rc::new(orders.reading(order)?);
-        self.0.insert(order.id.clone(), Rc::clone(&value));
+        let value = Rc::new(match self.scanned.remove(&order.id) {
+            Some(read) => orders.finish_reading(order, read)?,
+            None => orders.reading(order)?,
+        });
+        self.measured.insert(order.id.clone(), Rc::clone(&value));
         Ok(value)
     }
 }
@@ -155,13 +168,8 @@ impl Reading {
             );
         }
     }
-}
 
-impl Orders {
-    pub(super) fn reading(&self, order: &Order) -> CallResult<Reading> {
-        let facts = self.storage.order_facts(&order.id)?;
-        let outcome = self.outcome(order)?;
-        let label = |key: &str| outcome[key].as_str().unwrap_or("unknown").to_string();
+    fn from_facts(order: &Order, facts: &[OrderFact]) -> Self {
         let count = |kind: &str| facts.iter().filter(|f| f.kind == kind).count();
         let source = facts
             .iter()
@@ -175,9 +183,6 @@ impl Orders {
             }),
             id: order.id.clone(),
             project: order.project.clone(),
-            outcome: label("outcome"),
-            cause: label("cause"),
-            restarted: outcome["restart"].is_string(),
             elapsed: order
                 .closed_at
                 .as_deref()
@@ -202,10 +207,9 @@ impl Orders {
                 .count(),
             ..Reading::default()
         };
-        read.handovers(&facts);
-        read.reviewed(&facts);
-        read.trace(&self.storage.trace_counts(&order.id)?);
-        if let Some(cost) = last(&facts, "cost") {
+        read.handovers(facts);
+        read.reviewed(facts);
+        if let Some(cost) = last(facts, "cost") {
             if cost.body["whole"] == true
                 && let Some(tokens) = cost.body["total"].as_u64()
             {
@@ -220,6 +224,23 @@ impl Orders {
             read.questions.is_some(),
             read.questions.is_some_and(|n| n > 0),
         );
+        read
+    }
+}
+
+impl Orders {
+    pub(super) fn reading(&self, order: &Order) -> CallResult<Reading> {
+        let facts = self.storage.order_facts(&order.id)?;
+        self.finish_reading(order, Reading::from_facts(order, &facts))
+    }
+
+    fn finish_reading(&self, order: &Order, mut read: Reading) -> CallResult<Reading> {
+        let outcome = self.outcome(order)?;
+        let label = |key: &str| outcome[key].as_str().unwrap_or("unknown").to_string();
+        read.outcome = label("outcome");
+        read.cause = label("cause");
+        read.restarted = outcome["restart"].is_string();
+        read.trace(&self.storage.trace_counts(&order.id)?);
         read.signal(
             Metric::Rework,
             read.outcome != "unknown",

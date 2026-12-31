@@ -558,7 +558,12 @@ fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_onl
         ]);
         closed(&made.env, &made.repo, "bare", None, &no_rules);
         closed(&made.env, &made.repo, "empty", None, &[]);
-        let diag = async || made.call(json!({})).await.unwrap()["diagnostics"].clone();
+        let diag = async || {
+            let diagnostics = made.call(json!({})).await.unwrap()["diagnostics"].clone();
+            let page = made.orders.page(None).unwrap();
+            assert_eq!(page["study"]["diagnostics"], diagnostics);
+            diagnostics
+        };
         let initial = diag().await;
         assert_eq!(initial["pilot"]["planned"], 2);
         assert_eq!(initial["pilot"]["decision"], "undecided");

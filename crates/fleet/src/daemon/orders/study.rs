@@ -368,9 +368,9 @@ impl Orders {
             // Older readers can still analyze the facts. Only a reader that
             // understands the ownership contract gets the trace windows.
             let (windows, omitted) = self.windows(&order)?;
-            let facts: Vec<Value> = self
-                .storage
-                .order_facts(id)?
+            let facts = self.storage.order_facts(id)?;
+            readings.scan(&order, &facts);
+            let facts: Vec<Value> = facts
                 .into_iter()
                 .map(|fact| {
                     json!({ "kind": fact.kind, "by": fact.producer, "at": fact.observed_at, "body": fact.body })
@@ -531,8 +531,7 @@ impl Orders {
 
     /// What a window and the command line show: the last study, the improvements,
     /// and the earlier studies that these come from.
-    pub(super) fn studied(&self) -> CallResult<Value> {
-        let mut readings = Readings::default();
+    pub(super) fn studied(&self, mut readings: Readings) -> CallResult<Value> {
         let last = self.storage.last_study()?;
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
@@ -772,7 +771,7 @@ impl Orders {
         }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {
-            None => self.studied(),
+            None => self.studied(Readings::default()),
             Some("run") => self.study_now(),
             Some("experiment") => self.experiment(&text(&fields, "id")?),
             Some("start") => self.improve(&text(&fields, "id")?, &|_| Ok(())).await,

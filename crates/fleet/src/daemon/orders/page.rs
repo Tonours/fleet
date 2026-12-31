@@ -3,7 +3,8 @@
 
 use super::judge::{Judgement, judge};
 use super::look::Pull;
-use super::{Asked, Orders, asked, last, review};
+use super::signals::Readings;
+use super::{Asked, Judged, Orders, asked, last, review};
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
@@ -212,10 +213,8 @@ impl Orders {
 
     /// A window's line of an order, on one read of its record: the daemon answers
     /// nobody else meanwhile.
-    fn row(&self, order: &Order) -> CallResult<Value> {
-        let facts = self.storage.order_facts(&order.id)?;
-        let judged = self.judged_on(order, &facts)?;
-        let shown = self.summary_on(order, &facts, &judged)?;
+    fn row(&self, order: &Order, facts: &[OrderFact], judged: &Judged) -> CallResult<Value> {
+        let shown = self.summary_on(order, facts, judged)?;
         let (judgement, pull) = judged;
         let closed = order.closed_at.is_some();
         let waits = shown["next"]["who"] == "owner";
@@ -238,7 +237,7 @@ impl Orders {
             "phase": order.phase,
             "who": shown["next"]["who"],
             "action": shown["next"]["action"],
-            "waitsSince": if waits { self.waits_since(order, &judgement, &facts)? } else { None },
+            "waitsSince": if waits { self.waits_since(order, judgement, facts)? } else { None },
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
             "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
             "caution": shown["caution"],
@@ -247,7 +246,7 @@ impl Orders {
             "stale": shown["stale"],
             "thread": shown["thread"]["state"],
             "threadId": order.thread,
-            "pr": pull.map(|pull| json!({
+            "pr": pull.as_ref().map(|pull| json!({
                 "number": pull.number,
                 "url": pull.url,
                 "head": pull.head,
@@ -256,13 +255,13 @@ impl Orders {
                 "optional": pull.optional,
             })),
             "evidence": judgement.evidence.iter().map(state).collect::<Vec<_>>(),
-            "remarks": review::remarks_left(&facts),
+            "remarks": review::remarks_left(facts),
             "createdAt": parse_ms(&order.created_at),
             "closedAt": order.closed_at.as_deref().and_then(parse_ms),
-            "cost": self.cost_of(order, &facts),
+            "cost": self.cost_of(order, facts),
             // Its cost is counted later, and moves nothing.
             "movedAt": facts.iter().rfind(|fact| fact.kind != "cost").and_then(|fact| parse_ms(&fact.observed_at)),
-            "tally": tally(&facts, now_ms()),
+            "tally": tally(facts, now_ms()),
         }))
     }
 
@@ -376,9 +375,10 @@ impl Orders {
         if let Some(id) = asked {
             let order = self.known(&id)?;
             let mut facts = self.storage.order_facts(&id)?;
+            let judged = self.judged_on(&order, &facts)?;
+            let mut shown = self.row(&order, &facts, &judged)?;
+            let (judgement, pull) = judged;
             facts.retain(|fact| fact.kind != "cost");
-            let (judgement, pull) = self.judged(&order)?;
-            let mut shown = self.row(&order)?;
             if order.closed_at.is_some() {
                 shown["learning"] = self.assessment(&order)?;
             }
@@ -434,9 +434,19 @@ impl Orders {
             Some(_) => Vec::new(),
             None => self.storage.open_orders()?,
         };
-        let rows = |orders: &[Order]| -> CallResult<Vec<Value>> {
-            orders.iter().map(|order| self.row(order)).collect()
+        let mut readings = Readings::default();
+        let mut rows = |orders: &[Order]| -> CallResult<Vec<Value>> {
+            orders
+                .iter()
+                .map(|order| {
+                    let facts = self.storage.order_facts(&order.id)?;
+                    readings.scan(order, &facts);
+                    self.row(order, &facts, &self.judged_on(order, &facts)?)
+                })
+                .collect()
         };
+        let open = rows(&open)?;
+        let closed_rows = rows(&closed)?;
         let projects = self.taking();
         let mut lessons = Map::new();
         let mut blocked = Map::new();
@@ -458,9 +468,9 @@ impl Orders {
             "learning": true,
             "lessons": lessons,
             "blockedLessons": blocked,
-            "study": self.studied()?,
-            "open": rows(&open)?,
-            "closed": rows(&closed)?,
+            "study": self.studied(readings)?,
+            "open": open,
+            "closed": closed_rows,
             "next": closed.last().filter(|_| more).map(|order| &order.id),
         }))
     }

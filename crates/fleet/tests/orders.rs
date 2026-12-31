@@ -5444,12 +5444,21 @@ fn a_window_reads_the_record_of_each_order_once() {
             made.orders.page(None).expect("page");
             RECORDS_READ.get()
         };
+        let detail = || {
+            RECORDS_READ.set(0);
+            made.orders
+                .page(Some(&json!({"order": made.line.id})))
+                .expect("order");
+            RECORDS_READ.get()
+        };
         assert_eq!(reads(), 1, "one that goes on");
+        assert_eq!(detail(), 1, "open order in full");
         let closed = json!({"id": made.line.id, "reason": "enough"});
         made.orders.abandon(Some(&closed)).expect("abandoned");
         // What comes back in closed orders is read once for all pages.
         reads();
         assert_eq!(reads(), 1, "one that closed");
+        assert_eq!(detail(), 1, "closed order in full");
     });
 }
 

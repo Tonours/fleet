@@ -78,7 +78,7 @@ export function OutagePage({ ref, outage: { file, failure, since }, target, now,
           {file ? 'Remets-le en place' : 'Répare-la'}
         </h3>
         <p className="m-0 text-base text-pretty text-foreground">
-          {file && 'Si un antivirus l’a retiré, restaure-le et autorise-le. Sinon, une version plus récente de Fleet le remet. '}
+          {file && 'Si un antivirus l’a retiré, autorise d’abord ce fichier, sinon il l’enlèvera encore. '}
           Lance sur {hostOf(target)} la commande de ton installation{'\u00a0:'}
         </p>
         <ul className="m-0 grid list-none gap-4 p-0">

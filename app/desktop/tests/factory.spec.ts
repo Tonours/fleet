@@ -306,7 +306,7 @@ test('Fleet’s own command that does not run is one thing to mend, told once', 
   await expect(cause(page).getByRole('heading', { level: 2 })).toHaveText('La commande de Fleet ne se lance plus');
   await expect(cause(page)).toContainText('En panne depuis 10:52');
   await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
-  await expect(cause(page)).toContainText('Si un antivirus l’a retiré, restaure-le et autorise-le.');
+  await expect(cause(page)).toContainText('Si un antivirus l’a retiré, autorise d’abord ce fichier');
   await expect(cause(page)).toContainText('Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.');
   await expect.poll(async () => (await view(page).innerText()).split(lost).length - 1, 'the path is told once').toBe(1);
   await expect(cause(page).getByRole('listitem')).toHaveText([

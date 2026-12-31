@@ -172,7 +172,8 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
       } else if (moved) {
         // A short page has nothing to scroll by.
         rows.style.minHeight = `${scroller.clientHeight + still.getBoundingClientRect().top - rows.getBoundingClientRect().top}px`;
-        if (!writes()) scroller.scrollTop += moved;
+        /** A focused list may already have scrolled to its heading in this resize. */
+        if (!writes()) scroller.scrollTop = (still === rows ? scroller.scrollTop : read) + moved;
       }
       /** Keep the scroll range while a shorter list above the hand would force the browser back from the end. */
       if (still !== rows) rows.style.minHeight = `${rows.offsetHeight}px`;

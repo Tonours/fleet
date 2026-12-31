@@ -648,6 +648,8 @@ test('The list that was asked for comes to the top at once, and stays there whil
   await expect(part(page, 'Accès').getByRole('listitem')).toHaveCount(30);
   await expect(part(page, 'Terminaux')).toHaveText('TerminauxRelevé des agents…');
   await expect.poll(() => under(page, 'Accès')).toBeLessThan(24);
+  await part(page, 'Accès').getByRole('listitem').nth(1).hover();
+  await expect(pane(page)).toHaveAttribute('data-hand');
   const before = await under(page, 'Accès');
   over.pass();
   await expect(part(page, 'Terminaux').getByRole('listitem')).toHaveCount(9);

@@ -396,8 +396,8 @@ The window shows a summary. Three lists read more, only when you open, continue 
 | List | Shows | What you can do |
 | --- | --- | --- |
 | **Toutes les demandes** ([protocol](protocol.md#owner-queue)) | Every unknown effect, open question and proposal, beyond the limits of the summary | Open a question that can be answered here. [Decide a proposal](#decide-a-proposal). Others show their ids and the `fleet context` command to run on the host |
-| **Accès** ([protocol](protocol.md#access-checks)) | Configured repositories that Claude Code does not trust yet: project, rank and a short reference, never a path | Get the `fleet config show` command that names the repository. Trust itself is given in Claude Code |
-| **Terminaux** ([protocol](protocol.md#blocked-agents)) | Open sessions observed as blocked, with their rank, opening time and a short reference | Nothing here. Open the agent on the host to find out why |
+| **Accès** ([protocol](protocol.md#access-checks)) | Configured repositories that Claude Code does not trust yet: project, rank and a short reference, never a path | Copy the `fleet config show` command to identify the repository. Grant trust in Claude Code, then choose **Vérifier à nouveau** to refresh the list |
+| **Terminaux** ([protocol](protocol.md#blocked-agents)) | Open sessions observed as blocked, with their rank, opening time and a short reference | Check the terminal on that machine, then choose **Relever à nouveau**. The list cannot tell what the agent needs |
 
 The first one opens at the end of **Ce qui t’attend**, and from the search. The last two are on [the page of the machine](#the-page-of-a-machine), and the search leads there too, as **Accès par dépôt** and **Agents bloqués**.
 

@@ -55,6 +55,12 @@ async function consult(page: Page, count: number) {
 }
 
 test('G5b · two homonyms read apart, then one opens its exact guidance', { tag: '@flow' }, async ({ page }) => {
+  const copied: string[] = [];
+  await page.exposeFunction('copied', (text: string) => void copied.push(text));
+  await page.addInitScript(() => {
+    const { copied } = window as unknown as { copied: (text: string) => Promise<void> };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied } });
+  });
   const { access, chat } = await start(page);
   await consult(page, 3);
   await expect(view(page).getByText('Claude Code ne fait pas encore confiance à 3 accès.')).toBeInViewport();
@@ -74,7 +80,9 @@ test('G5b · two homonyms read apart, then one opens its exact guidance', { tag:
   await expect(view(page).getByText('fleet config show projects/api.md', { exact: true })).toBeVisible();
   await expect(view(page).getByText(/sur ce poste/).first()).toBeVisible();
   // Inspection only: nothing here approves, writes or leads anywhere.
-  await expect(view(page).getByRole('button')).toHaveText(['Retour à la liste']);
+  await expect(view(page).getByRole('button')).toHaveText(['Copier', 'Vérifier à nouveau', 'Retour à la liste']);
+  await view(page).getByRole('button', { name: 'Copier' }).click();
+  await expect.poll(() => copied).toEqual(['fleet config show projects/api.md']);
   await expect(view(page).getByRole('link')).toHaveCount(0);
   expect(calls).toEqual([
     {
@@ -92,13 +100,30 @@ test('G5b · two homonyms read apart, then one opens its exact guidance', { tag:
   expect(access.calls).toHaveLength(2);
 });
 
+test('G5b · checking again from the exact access reads a fresh list without granting trust', { tag: '@flow' }, async ({ page }) => {
+  const { access, holdRequest } = await start(page, { items: repositories('api', false) });
+  await consult(page, 1);
+  await rows(page).first().click();
+  const exact = view(page).getByRole('group', { name: 'Détail exact' });
+  await expect(exact).toContainText('Confiance non accordée');
+  const held = holdRequest('access');
+  await exact.getByRole('button', { name: 'Vérifier à nouveau' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  await expect(view(page).locator('[data-part=reload]')).toHaveAttribute('aria-disabled', 'true');
+  access.items[0].trusted = true;
+  held.pass();
+  await expect(view(page)).toContainText('Claude Code fait confiance au seul accès vérifié.');
+  await expect(rows(page)).toHaveCount(0);
+  await expect.poll(() => access.calls.at(-1)).toEqual({ epoch: 'demo' });
+});
+
 test('G5b · a project without a safe name gives no command', { tag: '@flow' }, async ({ page }) => {
   await start(page, { items: repositories(null, false) });
   await consult(page, 1);
   await expect(rows(page).first()).toContainText('Projet non précisé · dépôt 1 sur 1');
   await rows(page).first().click();
   await expect(view(page).getByRole('heading', { name: 'Confiance non accordée' })).toBeFocused();
-  await expect(view(page).locator('code')).toHaveCount(0);
+  await expect(view(page).locator('code, pre')).toHaveCount(0);
   await expect(view(page)).toContainText(/sur ce poste/);
 });
 

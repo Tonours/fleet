@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { changes, mistakes, refusal, slugOf, troubleOf, written } from '../src/line.ts';
+import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { cautionOf, detailed, flowOf, main, optionalOf, owedOf, remarksLeft, stateOf, wayBack } from '../src/flow.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
@@ -677,6 +677,39 @@ test('a block holds an order only when it is whole', () => {
   assert.equal(sameAs({ ...order, slug: 'menu-clavier-r2' }, draft), false);
   assert.equal(sameAs({ ...order, repo: '/work/My web' }, placed), true);
   assert.equal(sameAs({ ...order, repo: '/work/api' }, placed), false);
+});
+
+test('what an act left behind it is told from what was there before', () => {
+  const from = 10_000_000;
+  const source = daemon('orders.rs');
+  const asked = (kind, at = from + 1, by = 'owner') => ({ order: whole('export', 'reviewing', from, { facts: [{ kind, by, at }] }) });
+  for (const kind of ['retry', 'suspend', 'resume']) {
+    assert.ok(source.includes(`.step_order(&order, order.phase, "${kind}", "owner", `), kind);
+    const act = { act: kind, id: 'export', reason: 'Demain' };
+    assert.equal(receiptOf(act, asked(kind), from), 'export');
+    for (const other of [asked(kind, from), asked(kind, null), asked(kind, from + 1, 'daemon'), asked('phase')])
+      assert.equal(receiptOf(act, other, from), undefined, kind);
+  }
+  const abandon = { act: 'abandon', id: 'export', reason: 'Plus utile' };
+  assert.equal(receiptOf(abandon, { order: whole('export', 'abandoned', from) }, from), 'export');
+  assert.equal(receiptOf(abandon, asked('phase'), from), undefined);
+
+  const start = { act: 'start', project: 'web', slug: 'menu', task: 'Ouvrir le menu' };
+  const list = (own = {}, closed = false) => {
+    const rows = [row(whole('menu-1', 'admitted', from, { slug: 'menu', title: 'Ouvrir le menu', createdAt: from, ...own }))];
+    return { open: closed ? [] : rows, closed: closed ? rows : [] };
+  };
+  assert.equal(receiptOf(start, list(), from), 'menu-1');
+  assert.equal(receiptOf(start, list({}, true), from), 'menu-1');
+  for (const other of [{ createdAt: from - 1 }, { title: 'Fermer le menu' }, { project: 'api' }, { slug: 'menus' }]) assert.equal(receiptOf(start, list(other), from), undefined);
+
+  const study = (study) => ({ open: [], closed: [], ...(study && { study: { every: 10, unread: 0, last: null, improvements: [], ...study } }) });
+  assert.equal(receiptOf({ act: 'study' }, study({ last: { id: 'study-2', startedAt: from } }), from), 'study-2');
+  for (const other of [undefined, {}, { last: { id: 'study-1', startedAt: from - 1 } }, { last: { id: 'study-1' } }]) assert.equal(receiptOf({ act: 'study' }, study(other), from), undefined);
+  const improvements = [{ id: 'a', state: 'started', work: 'menu-1' }, { id: 'b', state: 'dismissed' }, { id: 'c', state: 'open' }];
+  const found = (act, id) => receiptOf({ act, id }, study({ improvements }), from);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => found('improve', id)), ['menu-1', undefined, undefined, undefined]);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => found('dismiss', id)), [undefined, 'b', undefined, undefined]);
 });
 
 test('the Chief is told to write an order as the window reads it', () => {

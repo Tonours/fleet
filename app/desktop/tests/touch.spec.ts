@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { confirm, deaf, draftChoices, find, ink, invitation, journal, lines, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 import { syntheticProfileOption } from './scenario';
 
@@ -140,8 +140,8 @@ for (const [held, viewport] of [
         await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name }).tap();
         await fits(page, String(name));
       }
-      await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-      await expect(page.getByRole('form', { name: 'Nouvel ordre' })).toBeVisible();
+      await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+      await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
       await fits(page, 'new order');
     });
 
@@ -167,6 +167,20 @@ for (const [held, viewport] of [
     });
   });
 
+/** A sheet stands on the bottom edge: its ground goes under the bar of Android, not its last line, nor its buttons. */
+const rests = (sheet: Locator) =>
+  expect
+    .poll(() =>
+      sheet.evaluate((el) => {
+        const body = el.querySelector('[data-part=dialog-body]');
+        body?.scrollTo(0, body.scrollHeight);
+        const { top, bottom } = el.getBoundingClientRect();
+        const ends = [...el.querySelectorAll(':not(:has(*))')].filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect().bottom);
+        return [top >= 32, bottom === innerHeight, Math.max(...ends) <= innerHeight - 24];
+      }),
+    )
+    .toEqual([true, true, true]);
+
 test('nothing stands under the bars of Android', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await bars(page);
@@ -177,10 +191,14 @@ test('nothing stands under the bars of Android', { tag: '@flow' }, async ({ page
   await day(page, afternoon());
   await between(space(page, /^Fleet/));
   await between(page.locator('[data-part=composer] .composer-box'));
-  await between(await menu(page));
+  await rests(await menu(page));
   await page.keyboard.press('Escape');
   await tool(page, 'Diagnostic');
-  await between(page.getByRole('dialog'));
+  await rests(page.getByRole('dialog'));
+  await page.keyboard.press('Escape');
+  // This one has no foot.
+  await page.keyboard.press('?');
+  await rests(page.getByRole('dialog', { name: 'Raccourcis' }));
   await page.keyboard.press('Escape');
   await every(page);
   await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
@@ -196,11 +214,7 @@ test('a long dialog and its question stay between the bars of Android', { tag: '
   await list.getByRole('button', { name: 'Refuser…' }).tap();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   /** The first one is hidden to a screen reader from there on. */
-  for (const layer of await page.locator('[role=dialog], [role=alertdialog]').all()) {
-    const { top, bottom, high } = await layer.evaluate((el) => ({ ...el.getBoundingClientRect().toJSON(), high: innerHeight }));
-    expect(top).toBeGreaterThanOrEqual(32);
-    expect(bottom).toBeLessThanOrEqual(high - 24);
-  }
+  for (const layer of await page.locator('[role=dialog], [role=alertdialog]').all()) await rests(layer);
 });
 
 /** Whole in the window, with nothing over it. */
@@ -317,8 +331,32 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   async 'a new order'(page, _, adjust) {
     await factory(page, adjust);
     await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-    const form = page.getByRole('form', { name: 'Nouvel ordre' });
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
+  },
+  /** What is said of the other one takes a line of its own, over the button. */
+  async 'a work close to another'(page, _, adjust) {
+    await factory(page, adjust);
+    await space(page, /^Usine/).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    await form.getByLabel('Demande').fill('Exporter les factures en PDF. ');
+    await expect(form).toContainText('Un travail proche avance déjà');
+    return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
+  },
+  /** What it says of that stands with its button. */
+  async 'a new order that did not leave'(page) {
+    const { holdRequest } = await factory(page);
+    await space(page, /^Usine/).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+    const form = page.getByRole('form', { name: 'Nouveau travail' });
+    await form.getByLabel('Demande').fill('Réparer la redirection');
+    const held = holdRequest('order');
+    await form.getByRole('button', { name: /^Lancer/ }).tap();
+    await expect.poll(held.waiting).toBe(true);
+    held.release('timeout');
+    await expect(form.getByRole('alert')).toBeVisible();
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
   },
   async 'an answer completed'(page) {
@@ -401,7 +439,49 @@ const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page:
   await page.keyboard.insertText('. Une phrase assez longue pour prendre plusieurs lignes.'.repeat(14));
   await expect.poll(() => clear(field)).toBe(true);
   await expect.poll(() => clear(send)).toBe(true);
+  if (await field.evaluate((el) => el.matches('textarea'))) expect((await lines(field)) % 1, 'it ends on a whole line').toBe(0);
 };
+
+const tilted: Phone = [{ width: 844, height: 390 }, { width: 844, height: 180 }];
+/** Its act stands under it, or beside it. The first one is without its keyboard. */
+for (const [what, rows, phone = tilted] of [
+  ['a new order', 9, [large.viewport, large.viewport]],
+  ['the request of a review', 9, [large.viewport, large.viewport]],
+  ['a new order', 2, sideways],
+  ['a new order', 3],
+  ['a free answer', 3],
+  ['a correction', 2],
+  ['a message to Fleet', 1],
+  ['a message to an agent', 1],
+] as [string, number, Phone?][])
+  test(`where a phone leaves ${phone[1].height} px, ${what} shows ${rows} of its lines at most, and the one that is written is black`, { tag: '@flow' }, async ({ page }) => {
+    await shows(what, phone)({ page });
+    const field = page.locator('textarea:focus');
+    expect(await lines(field)).toBe(rows);
+    await field.fill('Une ligne\n'.repeat(39) + 'Une ligne');
+    for (let i = 0; i < 20; i++) await field.press('ArrowUp');
+    const { lines: seen, thread } = await ink(page, field);
+    const faded = seen.map((one) => one < 0.99);
+    expect(thread, 'it says where one is, in a single line too').toBeGreaterThan(8);
+    expect(thread).toBeLessThan(rows * 16);
+    expect(faded).toEqual(Array.from({ length: rows }, (_, i) => rows > 2 && (i === 0 || i === rows - 1)));
+  });
+
+/** Its margins are smaller over the keyboard. */
+test('a text of a dialog shows whole again once the keyboard of a phone held sideways has gone', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.setViewportSize(tilted[0]);
+  await pocket(page);
+  await bars(page);
+  const [field] = await fields['the request of a review'](page);
+  await field.tap();
+  await type(page, tilted);
+  await page.keyboard.insertText('Une ligne\nUne autre\nLa dernière');
+  await expect.poll(() => lines(field)).toBe(2);
+  await page.setViewportSize(tilted[0]);
+  await expect.poll(() => lines(field)).toBe(3);
+  await expect(field).not.toHaveAttribute('data-under');
+});
 
 const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
 const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];
@@ -516,8 +596,8 @@ test('what comes over a form, and what leaves, moves neither the field nor what 
   await bars(page);
   const { state } = await factory(page);
   await space(page, /^Usine/).tap();
-  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
-  const field = page.getByRole('form', { name: 'Nouvel ordre' }).getByLabel('Résultat attendu');
+  await page.getByRole('button', { name: 'Nouveau travail' }).tap();
+  const field = page.getByRole('form', { name: 'Nouveau travail' }).getByLabel('Résultat attendu');
   await field.tap();
   await type(page, upright);
   await page.keyboard.insertText('Un mot');
@@ -716,11 +796,11 @@ for (const high of [456, 590]) {
     await bars(page);
     const { chat } = await factory(page);
     await space(page, /^Usine/).tap();
-    await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+    await page.getByRole('button', { name: 'Nouveau travail' }).tap();
     const send = page.getByRole('form').getByRole('button', { name: /^Lancer/ });
-    for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom']) {
-      const field = page.getByRole('form').getByLabel(name);
-      await field.tap();
+    for (const name of ['Demande', 'Résultat attendu', 'À ne pas changer', 'Nom du travail']) {
+      const field = page.getByRole('form').getByRole('textbox', { name });
+      await field.or(page.getByRole('form').getByRole('button', { name })).tap();
       await page.keyboard.insertText('mot');
       await expect.poll(() => clear(field), name).toBe(true);
       await expect.poll(() => clear(send), name).toBe(true);

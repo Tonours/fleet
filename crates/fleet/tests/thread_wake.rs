@@ -2043,9 +2043,13 @@ fn wakes_no_thread_that_the_fleet_paused_or_that_left_its_state_during_its_pr_re
         wait_for(|| t.gh.calls().len() == 1, 5000).await;
         t.env.storage.set_paused(true).expect("pause");
         reading.wait().await;
-        t.env.storage.set_paused(false).expect("resume");
+        assert_eq!(t.panes.start_count(), 0);
+        assert_eq!(t.pending_count(), 1);
+        let t = setup();
+        t.pending();
+        t.gh.set(&json!({ "prs": [pr(&[])], "delayMs": 200 }));
         let again = t.start_pr_sweep();
-        wait_for(|| t.gh.calls().len() == 2, 5000).await;
+        wait_for(|| t.gh.calls().len() == 1, 5000).await;
         t.set_state("t1", ThreadState::Starting, None);
         again.wait().await;
         assert_eq!(t.panes.start_count(), 0);

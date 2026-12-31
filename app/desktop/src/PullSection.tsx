@@ -6,11 +6,12 @@ import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
+import { filesRead } from './filesRead';
 import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
-import { checksLine, unfolded } from './pull';
-import { FileChanges, NextFiles } from './PullFiles';
+import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
+import { FileChanges, NextFiles, type Came } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
@@ -69,6 +70,7 @@ function KnownPull({
   opens,
   active,
   held,
+  came,
 }: {
   scope: Scope;
   pull: SeenPull;
@@ -76,6 +78,7 @@ function KnownPull({
   opens: number;
   active: boolean;
   held: RefObject<HTMLElement | null>;
+  came: RefObject<Came>;
 }) {
   const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head });
 
@@ -107,34 +110,49 @@ function KnownPull({
 
   /** What was read stays in its place until all that replaces it has come. Another commit takes it away at once. */
   const [{ page: before, files: shown }, show] = useState({ page, files });
+  const told = page ?? before;
+  const detail = told?.detail;
+  /** The files that show go with the reading that counted them. */
+  const counted = shown.length ? before?.detail : detail;
   /** The base moved twice while they were read: the ones of before would hide the way to the new ones. */
-  const lost = !!page?.detail && !busy && !files.length && tries > 1 && shown.length >= page.detail.changed;
+  const lost = !!page?.detail && !busy && !files.length && tries > 1 && !!counted && shown.length >= counted.changed;
   if ((!short || problem === 'changed' || lost) && (page !== before || files !== shown)) {
     show({ page, files });
     if (!lost) setTries(0);
   }
-  const told = page ?? before;
-  const detail = told?.detail;
 
   const id = identity(pull);
+  const compared = `${known.head} ${counted?.baseBranch}`;
   const [, redraw] = useState(0);
-  function fold(path: string, open: boolean) {
-    folds.set(id, new Map(folds.get(id)).set(path, open));
+  function fold(rows: [string, boolean | undefined][]) {
+    const chosen = new Map(folds.get(id));
+    for (const [row, open] of rows) {
+      if (open === undefined) chosen.delete(row);
+      else chosen.set(row, open);
+    }
+    folds.set(id, chosen);
     redraw((n) => n + 1);
   }
   const [first, widen] = useState(opens);
   if (opens > first) widen(opens);
 
-  const list = useRef<HTMLUListElement>(null);
+  const change = useRef<HTMLElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
   const pressed = useRef<HTMLElement>(null);
-  /** The keyboard goes on from the first file that came, unless the owner went elsewhere meanwhile. */
+  /** The keyboard goes on from the first file that came, one still to read if there is one, unless the owner went elsewhere meanwhile. */
   useLayoutEffect(() => {
     if (short || !pressed.current) return;
     const stayed = held.current === pressed.current;
     pressed.current = null;
     if (!stayed) return;
-    const rows = [...(list.current?.children ?? [])].slice(wanted - 20);
-    rows.flatMap((row) => row.querySelector('summary') ?? [])[0]?.focus({ preventScroll: true });
+    const arrived = shown
+      .slice(wanted - 20)
+      .map((file) => ({ path: file.path, last: madeByTool(file.path) ? 2 : +filesRead().has(versionOf(file, id, compared)) }))
+      .sort((one, other) => one.last - other.last);
+    for (const row of arrived.flatMap(({ path }) => rowsOf(path))) {
+      const shows = change.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"] summary`);
+      if (shows) return shows.focus({ preventScroll: true });
+    }
   }, [short]);
 
   const reading = busy || unread || due;
@@ -199,9 +217,22 @@ function KnownPull({
         )}
       </div>
       {shown.length > 0 && (
-        <FileChanges ref={list} files={shown} open={unfolded(shown, first, folds.get(id))} fold={fold} />
+        <FileChanges
+          ref={change}
+          id={id}
+          compared={compared}
+          url={pull.url}
+          files={shown}
+          total={Math.max(shown.length, counted?.changed ?? 0)}
+          first={first}
+          chosen={folds.get(id)}
+          fold={fold}
+          active={active}
+          came={came}
+          next={next}
+        />
       )}
-      {detail && shown.length < detail.changed && (
+      {counted && shown.length < counted.changed && (
         <div className={cn('flex items-center gap-3 px-(--inset) pt-4', !shown.length && 'border-t')}>
           {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">
@@ -210,6 +241,7 @@ function KnownPull({
           ) : (
             <>
               <NextFiles
+                ref={next}
                 read={shown.length}
                 className="phone:min-h-11"
                 aria-disabled={blocked}
@@ -224,7 +256,7 @@ function KnownPull({
               />
               {shown.length > 0 && (
                 <span className="text-sm text-muted-foreground">
-                  {shown.length} fichiers sur {detail.changed}
+                  {shown.length} fichiers sur {counted.changed}
                 </span>
               )}
             </>
@@ -258,6 +290,7 @@ export function PullSection({
   const { known } = pull;
   /** What has the focus in here. React tells no blur of what it takes off the page: it is still named then. */
   const held = useRef<HTMLElement>(null);
+  const came = useRef<Came>({});
   /** What leaves with the focus gives it to the title of the page, where the digits still answer. */
   const watch = useCallback(
     (section: HTMLElement) => {
@@ -285,7 +318,9 @@ export function PullSection({
       }}
       onBlur={({ target }) => {
         /** Behind another window it keeps the focus. */
-        if (target !== document.activeElement) held.current = null;
+        if (target === document.activeElement) return;
+        held.current = null;
+        came.current.keys = undefined;
       }}
       className="-mx-(--inset) border-t pb-6"
     >
@@ -320,6 +355,7 @@ export function PullSection({
           opens={opens}
           active={active}
           held={held}
+          came={came}
         />
       )}
     </section>

@@ -374,4 +374,91 @@ impl Storage {
             Ok(rows.collect::<rusqlite::Result<HashSet<String>>>()?)
         })
     }
+
+    pub fn slack_say(&self, dedup_key: &str) -> Result<Option<SlackSayRecord>, StorageError> {
+        self.with("read slack say", |conn| {
+            query_one(
+                conn,
+                "SELECT dedup_key, channel, thread_ts, text_hash, attempt, floor_ts, ts, permalink, state, started_at, posted_at FROM slack_says WHERE dedup_key = ?",
+                params![dedup_key],
+                |row| {
+                    Ok(SlackSayRecord {
+                        dedup_key: row.get(0)?,
+                        channel: row.get(1)?,
+                        thread_ts: row.get(2)?,
+                        text_hash: row.get(3)?,
+                        attempt: row.get(4)?,
+                        floor_ts: row.get(5)?,
+                        ts: row.get(6)?,
+                        permalink: row.get(7)?,
+                        state: row.get(8)?,
+                        started_at: row.get(9)?,
+                        posted_at: row.get(10)?,
+                    })
+                },
+            )
+        })
+    }
+
+    pub fn begin_slack_say(&self, row: &NewSlackSay<'_>) -> Result<(), StorageError> {
+        self.with("begin slack say", |conn| {
+            execute(
+                conn,
+                "INSERT INTO slack_says (dedup_key, channel, thread_ts, text_hash, attempt, floor_ts, ts, permalink, state, started_at, posted_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 'sending', ?, NULL) ON CONFLICT(dedup_key) DO UPDATE SET channel = excluded.channel, thread_ts = excluded.thread_ts, text_hash = excluded.text_hash, attempt = excluded.attempt, floor_ts = excluded.floor_ts, ts = NULL, permalink = NULL, state = 'sending', started_at = excluded.started_at, posted_at = NULL",
+                params![
+                    row.dedup_key,
+                    row.channel,
+                    row.thread_ts,
+                    row.text_hash,
+                    row.attempt,
+                    row.floor_ts,
+                    row.started_at
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn record_slack_say_sent(
+        &self,
+        dedup_key: &str,
+        channel: &str,
+        ts: &str,
+        posted_at: &str,
+    ) -> Result<(), StorageError> {
+        self.with("record slack say sent", |conn| {
+            execute(
+                conn,
+                "UPDATE slack_says SET channel = ?, ts = ?, state = 'sent', posted_at = ? WHERE dedup_key = ?",
+                params![channel, ts, posted_at, dedup_key],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_slack_say_permalink(
+        &self,
+        dedup_key: &str,
+        permalink: &str,
+    ) -> Result<(), StorageError> {
+        self.with("set slack say permalink", |conn| {
+            execute(
+                conn,
+                "UPDATE slack_says SET permalink = ? WHERE dedup_key = ?",
+                params![permalink, dedup_key],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_slack_say(&self, dedup_key: &str) -> Result<(), StorageError> {
+        self.with("delete slack say", |conn| {
+            execute(
+                conn,
+                "DELETE FROM slack_says WHERE dedup_key = ?",
+                params![dedup_key],
+            )?;
+            Ok(())
+        })
+    }
 }

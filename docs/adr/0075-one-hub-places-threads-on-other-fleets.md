@@ -28,7 +28,7 @@ The owner has several machines, and one of them does all the work. Two earlier t
 ## Consequences
 
 - A discussion stays on the hub, and a thread placed elsewhere starts no thread. The hub follows one thread for each dispatch: the threads of a placed one would work, ask and keep their files out of its sight.
-- Only a plain start by the owner can leave. A named branch or a PR is protected by the hub's own checkout, a ticket or a relay by its records.
+- Only a plain start by the owner can leave, with its `--done` condition if it has one: the machine that runs the thread keeps the condition and gets the claim. A named branch or a PR is protected by the hub's own checkout, a ticket or a relay by its records.
 - The hub relays the owner's commands on a thread to the Fleet that has it, by the exact id of the thread. One that changes the thread goes once, and no other machine is tried. An agent of the hub gets no reach on another machine. A command that is not relayed says so instead of calling the thread unknown.
 - The hub follows a thread at the address and in the database where it was sent, whatever `[balancer]` says later. An answer from another database settles nothing.
 - A database copied to another machine keeps its identity. If the SSH alias then moves to the copy while a start is unconfirmed, the copy can wrongly say that it never ran. Do not copy a Fleet database between machines.

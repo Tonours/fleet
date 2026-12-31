@@ -16,6 +16,7 @@ const left = new Map<string, [start: number, end: number, top: number]>();
  */
 export function Field({
   ref,
+  box,
   value,
   excess = 0,
   onChange,
@@ -24,6 +25,8 @@ export function Field({
   ...props
 }: Omit<ComponentProps<'textarea'>, 'maxLength' | 'ref' | 'value'> & {
   ref?: RefObject<HTMLTextAreaElement | null>;
+  /** The style of what has its outline: the text alone fades where it goes on, not its ground. */
+  box?: string;
   value: string;
   excess?: number;
 }) {
@@ -73,23 +76,26 @@ export function Field({
     box?.addEventListener('mousedown', press);
     return () => box?.removeEventListener('mousedown', press);
   }, []);
+  const text = (
+    <textarea
+      {...(!host && { spellCheck: false, autoCorrect: 'off' })}
+      {...props}
+      ref={field}
+      aria-invalid={excess > 0 || undefined}
+      aria-describedby={[described, excess > 0 && id].filter(Boolean).join(' ') || undefined}
+      onChange={(e) => {
+        typing.current = true;
+        onChange?.(e);
+      }}
+      onKeyDown={(e) => {
+        onKeyDown?.(e);
+        actKey(e);
+      }}
+    />
+  );
   return (
     <>
-      <textarea
-        {...(!host && { spellCheck: false, autoCorrect: 'off' })}
-        {...props}
-        ref={field}
-        aria-invalid={excess > 0 || undefined}
-        aria-describedby={[described, excess > 0 && id].filter(Boolean).join(' ') || undefined}
-        onChange={(e) => {
-          typing.current = true;
-          onChange?.(e);
-        }}
-        onKeyDown={(e) => {
-          onKeyDown?.(e);
-          actKey(e);
-        }}
-      />
+      {box ? <div className={box}>{text}</div> : text}
       {excess > 0 && (
         <small id={id} aria-hidden className="block text-xs/5 text-warning">
           {excess} {excess > 1 ? 'caractères' : 'caractère'} de trop.
@@ -104,5 +110,5 @@ export function Field({
 
 /** The same with the outline of the other controls. `rows` is the least that it shows. */
 export function Textarea({ className, ...props }: ComponentProps<typeof Field>) {
-  return <Field className={cn(outline, 'resize-none', className)} {...props} />;
+  return <Field box={cn(outline, 'field-box p-0 has-disabled:opacity-50', className)} className="block w-full px-3 pt-(--over) pb-(--under)" {...props} />;
 }

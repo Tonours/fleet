@@ -1,11 +1,12 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
-import { Button } from '#components/ui/button';
+import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
 import { orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
-import { Problem, useAct } from './FactoryLine';
+import { useAct } from './FactoryLine';
+import { WaitingLine } from './waiting-line';
 
 interface Props {
   scope: Scope;
@@ -65,15 +66,20 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study, now, offline, acted, opens, going, agent }: Props) {
-  const { busy, problem, send } = useAct(scope, acted);
+export function Studied({ scope, study: read, now, offline, acted, opens, going, agent }: Props) {
+  const { wait, send, of } = useAct(scope, acted);
+  const off = offline || !!wait;
+  /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
+  const [study, show] = useState(read);
+  if (!wait && study !== read) show(read);
   const { last, unread, every, earlier = [] } = study;
   const running = last?.status === 'running';
   const waiting = study.improvements.filter(({ state }) => state === 'open');
   const decided = study.improvements.filter(({ state }) => state !== 'open');
+  const falls = useFalls(`${running} ${waiting.map(({ id }) => id)}`);
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
-    <article aria-label="Analyse des traces" className="grid content-start gap-6">
+    <article aria-label="Analyse des traces" className="grid content-start gap-6" onClickCapture={(e) => falls(e) && e.stopPropagation()}>
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
@@ -90,13 +96,13 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
         {unread > 0 && !running && (
           <>
             <p className="m-0 text-muted-foreground">{ordersOf(unread)} à lire.</p>
-            <Button variant="outline" disabled={offline || busy} during="Lancement…" onClick={() => send({ act: 'study' })}>
+            <Button variant="outline" disabled={off} during="Lancement…" wait={of('study').wait} onClick={() => send({ act: 'study' })}>
               Analyser maintenant
             </Button>
           </>
         )}
+        <WaitingLine {...of('study')} />
       </div>
-      <Problem>{problem}</Problem>
       {waiting.length > 0 && (
         <section aria-label="Propositions" className="grid gap-3">
           <h4 className="m-0 text-sm/5 font-medium">À décider</h4>
@@ -118,12 +124,13 @@ export function Studied({ scope, study, now, offline, acted, opens, going, agent
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Reason one={one} study={study} />
                       <div className="mt-1 flex flex-wrap gap-2">
-                        <Button variant="default" disabled={offline || busy} during="Lancement…" onClick={() => send({ act: 'improve', id: one.id })}>
+                        <Button variant="default" disabled={off} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
                           Lancer sur {one.target}
                         </Button>
-                        <Button variant="ghost" disabled={offline || busy} onClick={() => send({ act: 'dismiss', id: one.id })}>
+                        <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>
                           Écarter
                         </Button>
+                        <WaitingLine {...of(one.id)} />
                       </div>
                     </li>
                   ))}

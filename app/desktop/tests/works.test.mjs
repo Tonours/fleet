@@ -339,6 +339,28 @@ test('the review that a colleague asks is one work with the agent that reads the
   assert.deepEqual(reads(read({ members: [on(asks)], requests, needs: questions, answered: ['q'] })), asked);
 });
 
+test('it is also one work with the order that goes on with the PR', () => {
+  const requests = [{ repo: 'Atelier/portail', number: 7, title: 'docs: corriger les exemples', author: 'camille' }];
+  const pr = { number: 7, url: url(7), weakened: [] };
+  const asked = { Relectures: ['Ordre a: camille te demande une relecture.'] };
+  // Its agent has the PR before it, and what stops Fleet or the order stops no colleague.
+  for (const [edit, members] of [
+    [{ pr }, []],
+    [{}, [agent('t-a', { pr: { number: 7, state: 'OPEN', url: url(7) } })]],
+    [{ pr, ...halts() }, []],
+    [{ pr, ...mine('Fleet is paused: `fleet resume` starts it again') }, []],
+    [{ pr, suspended: 'plus tard' }, []],
+  ]) {
+    const day = read({ orders: [order('a', edit)], members, requests });
+    assert.deepEqual(reads(day), asked);
+    assert.deepEqual(day.waits.map(({ key, whole, pull, leads }) => [key, whole, pull, leads]), [['order:a', undefined, 7, { to: 'pull', space: 'reviews', target: 'reviews:atelier/portail#7' }]]);
+  }
+  // What the order itself waits for goes first.
+  const closed = order('a', mine('PR #7 is closed: reopen it or abandon the order', { pr }));
+  assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
+  assert.deepEqual(reads(read({ orders: [order('a', { pr })], requests, needs: { questions: [ask('q', 't-a')] } })), { Répondre: ['Ordre a: On garde q ?'] });
+});
+
 test('the longest wait comes first, then what nothing dates', () => {
   const day = read({
     orders: [

@@ -65,6 +65,7 @@ interface Read {
   board: Reading;
   agents: readonly ObservedAgent[];
   waits: readonly Waiting[];
+  /** The open ones: a daemon closes an order as it is merged. */
   orders: readonly OrderRow[];
 }
 
@@ -161,7 +162,7 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
   const open = new Map(waits.flatMap(({ question }) => (question ? [...idsOf([question])].map((id) => [id, question] as const) : [])));
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
   const calling = (member: Member) => ({ ...ofState[member.pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', asks: [] } as const);
-  /** The reviews that colleagues ask of the owner. The agent that reads such a PR is a part of its work, from its start to its end. */
+  /** The reviews that colleagues ask of the owner. The agent or the order that has such a PR is one work with it, from its start to its end. */
   const reviews = new Map((board.prs?.requests ?? []).map((pr) => {
     const key = pullKey('reviews', pr);
     const says = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
@@ -176,6 +177,13 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     asked.delete(thread);
     return requests;
   };
+  /** The review that is asked of a PR, once. */
+  const reviewOf = (pull: Parameters<typeof pullKey>[1] | null) => {
+    const key = pull ? pullKey('reviews', pull) : '';
+    const review = reviews.get(key);
+    reviews.delete(key);
+    return review;
+  };
   const alone = waits.filter((one) => !threadFrom(one));
 
   for (const order of orders) {
@@ -185,7 +193,9 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
     threads.add(thread);
     // Its agent can have the PR before it.
-    for (const one of [repo && { repo, number: pr!.number }, agent && memberPull(agent)]) if (one) pulls.add(pullKey('personal', one));
+    const prs = [repo && { repo, number: pr!.number }, agent && memberPull(agent)].filter((one) => !!one);
+    for (const one of prs) pulls.add(pullKey('personal', one));
+    const review = prs.map(reviewOf).find(Boolean);
     const work = { key: `order:${id}`, name: order.title ?? slug, project, pull: pr?.number, leads: { to: 'order', id } as const };
     const { word, mark, act } = stateOf(order, 'Son agent');
     const requests = take(thread);
@@ -197,10 +207,12 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
       (known.has(question) ? 'Ta réponse est partie' : agent && !calls && memberState(agent, board).text);
     // Its page tells better than its terminal what blocks its agent.
     if (requests.some(({ check }) => check?.kind !== 'blocked')) day.waits.push({ ...work, ...asking(requests) });
-    else if (isHalted(order) || isPaused(order)) day.halted.push({ ...work, mark: 'muted', says: word });
+    else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word });
     else if (own && !settled)
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });
     else if (requests.length) day.waits.push({ ...work, ...asking(requests) });
+    // Whatever becomes of the order, a colleague waits for its owner.
+    else if (review) day.waits.push({ ...review, key: work.key, name: work.name, whole: undefined });
     else if (settled) day.going.push({ ...work, mark: 'running', says: settled });
     else if (calls && !read.has(thread)) day.waits.push({ ...work, ...calling(agent), says: memberState(agent, board).text });
     // Its owner put it aside: it neither waits for them nor goes on.
@@ -215,9 +227,7 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     threads.add(member.id);
     const listed = listedPull(item.pull, board);
     if (listed) pulls.add(pullKey('personal', listed.row));
-    const reviewed = item.pull ? pullKey('reviews', item.pull) : '';
-    const review = reviews.get(reviewed);
-    reviews.delete(reviewed);
+    const review = reviewOf(item.pull);
     const work = review ?? {
       key: `agent:${member.id}`,
       // As what it asks is known by: its terminal can have another name.

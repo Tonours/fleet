@@ -33,7 +33,7 @@ import { Button } from '#components/ui/button';
 import { uncover, useBack } from './back';
 import { dated, healthOf, hostOf, machines, present, questionKey, verificationRecourse, type Failure, type SourceFreshness } from './board';
 import { Missing } from './Absent';
-import { agentDraft, targetOf } from './AgentDialogue';
+import { hasAgentDraft, targetOf } from './AgentDialogue';
 import { pageIn, same, spaceOf, targetIn, type Closed, type Late, type Page, type Stand, type Tab as Taken } from './inHand';
 import { type Cursor, type HistoryPage, type Reading, type Scope, type Space, isSheet, pullKey, spaceAt, spaces, spacesOf } from './desktop';
 import { composing, type DecidedItem, type MovedPull } from './dialogue';
@@ -674,7 +674,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   const moved = useMoved(props, asked, recap, following);
   /** An older daemon has nothing to put in the third column: it lists every subject. */
   const spare = moved.column === null && !recap.summary;
-  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits, spare);
+  /** The work that its owner has just closed. Its page and its place stay as long as they can take it back. */
+  const [shut, keepShut] = useState<Taken>();
+  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits, spare, shut?.thread);
   const greeting = headline({
     board,
     now: board.at,
@@ -710,15 +712,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
     drafted(thread) {
+      if (space === 'chief' && thread === pages.thread) return false;
       const to = targetOf(props, pages.find(thread));
-      return !!to && !!agentDraft(props, to).trim();
+      return !!to && hasAgentDraft(props, to);
     },
   });
   const undo = useUndo();
   const [listed, list] = useState(false);
   if (!thumb && listed) list(false);
-  /** The work that its owner has just closed. Its page and its place stay as long as they can take it back. */
-  const [shut, keepShut] = useState<Taken>();
   const keptTabs = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
@@ -909,14 +910,15 @@ export const Workspace = memo(function Workspace(props: Props) {
   }
   /** Takes in hand the work that these tell, on one of its pages. One that was closed starts anew: nothing takes that back any more. */
   function take(refs: Pick<Work, 'order' | 'thread' | 'pr'>, page: Page, name: string) {
-    if (shut && same([shut], refs)) {
+    const work = { ...refs, ...same(inHand.works, refs) };
+    if (shut && same([shut], work)) {
       /** A hidden view defers its drawing. Finish it without this page before taking the same work again. */
       flushSync(() => {
         undo.end();
         finish((n) => n + 1);
       });
     }
-    return inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...refs, ...same(inHand.works, refs), page });
+    return inHand.take({ name: same(inHand.tabs, refs)?.name ?? name, ...work, page });
   }
   /**
    * A link that names a step leads there, wherever its owner left the order. Going there first draws what is still being
@@ -1389,6 +1391,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const key = useEffectEvent((e: KeyboardEvent) => {
     pointed(false);
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
+    const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
+    if (undoKey && (listed || !behindModal(e)) && !e.defaultPrevented && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
+      if (undo.take()) e.preventDefault();
+      return;
+    }
     if (behindModal(e)) return;
     /** On a Mac the same keys write signs, `{` and `«` among them: a field keeps them. */
     const figure = mac() && e.target.matches('input, textarea') ? undefined : placeOfKey(e);
@@ -1404,7 +1411,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (key === 'k') {
         e.preventDefault();
         search();
-      } else if (key === 'z' && !e.shiftKey && !e.target.matches('input, textarea') && undo.take()) e.preventDefault();
+      }
       return;
     }
     if (e.defaultPrevented) return;

@@ -339,7 +339,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     flushSync(() => talking(false));
     if (adrift()) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && whole, close);
+  useBack(shown && whole, close, 'sheet');
   const chief = talk && ((words?: Partial<ChatReference>) => {
     const one = parts.find(({ id }) => id === contents.current!.at);
     const step = one ? `, ${one.name}` : '';

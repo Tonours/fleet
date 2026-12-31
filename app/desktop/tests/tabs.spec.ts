@@ -411,6 +411,42 @@ test.describe('bar', () => {
     await expect(own).toHaveText(usual!);
   });
 
+  test('When Fleet shows the same agent the field speaks for its own draft', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
+    await start(page, several(), { subjects: [{ ...search }] });
+    await visit(page, 'Fleet');
+    await expect(name(page)).toHaveText('Nora');
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await beside(page).getByRole('textbox').fill('Pense aussi au tri.');
+    await poll(page);
+    const tab = place(page, 'Filtres de recherche');
+    await expect(tab).toContainText('Attend une relecture');
+    await place(page, 'Aujourd’hui').click();
+    await expect(tab).toContainText('Brouillon');
+    await visit(page, 'Fleet');
+    await expect(name(page)).toHaveText('Nora');
+    await expect(tab).toContainText('Attend une relecture');
+  });
+
+  test('Only what follows a message on its way is a draft', { tag: '@flow' }, async ({ page }) => {
+    const rig = await start(page, several(), { subjects: [{ ...search }] });
+    const tab = place(page, 'Filtres de recherche');
+    await row(page, 'Filtres de recherche').click();
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    const field = beside(page).getByRole('textbox');
+    await field.fill('Vérifie les filtres');
+    const pending = rig.holdRequest('agent-message');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await place(page, 'Aujourd’hui').click();
+    await expect(tab).toContainText('Attend une relecture');
+    await tab.click();
+    await field.fill('Et le tri');
+    await place(page, 'Aujourd’hui').click();
+    await expect(tab).toContainText('Brouillon');
+    pending.pass();
+  });
+
   test('Another computer has its own works in hand: nothing of this one is written there', { tag: '@flow' }, async ({ page }) => {
     // Here this pull request has an agent, and the name of what it works on.
     await kept(page, [{ id: 'personal:atelier/portail#240', name: 'Trier les résultats', to: 'pull' }], 'macbook-work');
@@ -803,6 +839,25 @@ test.describe('place', () => {
       expect(await beside(page).locator('.scroller').evaluate((el) => el.scrollTop), `Agent ${i}`).toBe(at[i]);
     }
     expect(new Set(at).size).toBe(agents.length);
+  });
+
+  test('An agent closed after ten other pages stays mounted until undo expires', { tag: '@flow' }, async ({ page }) => {
+    const agents = Array.from({ length: 14 }, (_, i) => ({ ...search, id: `a${i}`, agent: `Agent ${i}`, slug: `travail-${10 + i}`, pr: null }));
+    await kept(page, agents.map(({ id }, i) => ({ id, name: `Travail ${10 + i}`, to: 'agent' })));
+    await start(page, [], { subjects: agents });
+    for (const [i] of agents.entries()) {
+      await place(page, `Travail ${10 + i}`).dispatchEvent('click');
+      await expect(name(page)).toHaveText(`Agent ${i}`);
+      if (i === 1) await name(page).evaluate((el) => el.setAttribute('data-first', ''));
+    }
+    for (const i of [...Array.from({ length: 12 }, (_, i) => i + 2), 1]) {
+      await cross(page, `Travail ${10 + i}`).dispatchEvent('click');
+      await expect(place(page, `Travail ${10 + i}`)).toHaveCount(0);
+    }
+    await takeBack(page).click();
+    await place(page, 'Travail 11').click();
+    await expect(name(page)).toHaveText('Agent 1');
+    await expect(name(page)).toHaveAttribute('data-first', '');
   });
 
   test('An order that cannot be read opens no other one in its place', { tag: '@flow' }, async ({ page }) => {
@@ -1318,6 +1373,19 @@ test.describe('place', () => {
     await expect(lit(page)).toContainText('Filtres de recherche');
     await expect(detail).toContainText('#239');
     await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  test('A checkbox leaves the undo shortcut to the window', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several(), pulls);
+    await hold(page, 'Thème sombre');
+    await visit(page, 'Mes PR');
+    const box = page.getByRole('checkbox', { name: /Dernière heure/ });
+    await box.focus();
+    await cross(page, 'Thème sombre').dispatchEvent('click');
+    await expect(box).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(place(page, 'Thème sombre')).toBeVisible();
+    await expect(box).toBeFocused();
   });
 
   test('A pull request that one closed and opens again starts anew', { tag: '@flow' }, async ({ page }) => {
@@ -1968,6 +2036,21 @@ test.describe('undo', () => {
     await expect(told(page)).toHaveText('Remis comme avant');
   });
 
+  test('An order opened through its new agent drops the old offer', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const { chat } = await start(page, several(), { subjects: [{ ...search }] });
+    await row(page, 'Thème sombre').click();
+    await page.clock.pauseAt(now + 600_000);
+    await cross(page, 'Thème sombre').click();
+    await expect(takeBack(page)).toBeVisible();
+    chat.factory.orders = several().map((one) => one.id === 'dark' ? { ...one, threadId: search.id } : one);
+    await page.clock.runFor(4000);
+    await expect(row(page, 'Filtres de recherche')).toHaveCount(0);
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await expect(told(page)).toHaveCount(0);
+  });
+
   test('It is offered for six seconds, which stop while one points at it or has the keyboard there', { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await start(page, several());
@@ -2383,6 +2466,32 @@ test.describe('thumb', () => {
     await pane(page).locator('[data-item]').filter({ hasText: 'Garder la session' }).tap();
     await expect(lit(page)).toContainText('Garder la session');
     await expect(list(page)).toHaveCount(0);
+  });
+
+  test('Back closes the list before a restored exchange', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const orders = [one('dark', 'building', 'Thème sombre'), one('filters', 'building', 'Filtres', { threadId: search.id })];
+    await kept(page, orders.map(({ id, title }) => ({ id, name: title! })), 'atelier/local');
+    await start(page, orders, { subjects: [{ ...search }] });
+    await place(page, 'Filtres').tap();
+    await agent(page).getByRole('button', { name: 'Échange', exact: true }).tap();
+    await lit(page).tap();
+    await list(page).getByRole('button', { name: 'Fermer l’onglet Filtres' }).tap();
+    await list(page).getByRole('button', { name: 'Annuler' }).tap();
+    await goBack(page);
+    await expect(list(page)).toHaveCount(0);
+    await expect(agent(page).getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await goBack(page);
+    await expect(title(page)).toHaveText('Filtres');
+  });
+
+  test('The undo shortcut works in the open list too', { tag: '@flow' }, async ({ page }) => {
+    await phone(page, undefined, several());
+    await others(page).tap();
+    await list(page).getByRole('button', { name: 'Fermer l’onglet Garder la session' }).tap();
+    await expect(list(page).getByRole('button', { name: 'Annuler' })).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(list(page).getByRole('status')).toHaveText('Remis comme avant');
   });
 
   test('A finger takes back in the list what it has just closed there', { tag: '@flow' }, async ({ page }) => {

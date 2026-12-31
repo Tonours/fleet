@@ -83,6 +83,8 @@ pub struct Dispatcher {
 /// A start that may leave this machine.
 struct Wanted {
     fields: Params,
+    /// The same, with the relay of the project when the start takes it.
+    sent: Params,
     project: String,
     slug: String,
     /// `owner/name`, and its checkout here.
@@ -152,7 +154,8 @@ impl Dispatcher {
         let Some(spec) = deps.projects.get(&project) else {
             return Ok(None);
         };
-        if !deps.threads.plain_start(&spec, &fields, &slug)
+        let sent = Threads::with_relay(&spec, &fields);
+        if !deps.threads.plain_start(&spec, &sent, &slug)
             || deps.threads.check_start(fields.clone()).await.is_err()
         {
             return Ok(None);
@@ -167,6 +170,7 @@ impl Dispatcher {
         let wanted = Wanted {
             branch: named("branch"),
             fields,
+            sent,
             project,
             slug,
             repo,
@@ -228,8 +232,8 @@ impl Dispatcher {
             return Ok(None);
         }
         let plain = deps.projects.get(&wanted.project).is_some_and(|spec| {
-            deps.threads
-                .plain_start(&spec, &wanted.fields, &wanted.slug)
+            let same = Threads::with_relay(&spec, &wanted.fields) == wanted.sent;
+            same && deps.threads.plain_start(&spec, &wanted.sent, &wanted.slug)
         });
         if !plain || deps.threads.halted() || deps.storage.paused()? {
             return Ok(None);
@@ -285,7 +289,7 @@ impl Dispatcher {
     }
 
     async fn deliver(&self, sent: &NewDispatch, wanted: Wanted) -> CallResult<Value> {
-        let mut request = wanted.fields.clone();
+        let mut request = wanted.sent.clone();
         request.insert("fleet".into(), json!(sent.fleet));
         request.insert("dispatch".into(), json!(sent.id));
         request.insert("repo".into(), json!(wanted.repo));

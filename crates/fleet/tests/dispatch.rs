@@ -18,7 +18,9 @@ use common::gh::{FakeGh, fake_gh};
 use common::support::run;
 #[cfg(target_os = "linux")]
 use common::temp_dir;
-use fleet::config::schema::{Balancer, Machine as Declared, ProjectSpec};
+use fleet::config::schema::{
+    Balancer, HarnessKind, HarnessProfile, Machine as Declared, ProjectRelay, ProjectSpec, RelayGo,
+};
 use fleet::daemon::asks::thread_of_ref;
 use fleet::daemon::dispatch::{Dispatcher, DispatcherDeps, Pace};
 use fleet::daemon::machine::{CALL, Machine, READ, SETTLE, START, VIEW};
@@ -103,15 +105,36 @@ struct Mini {
     ssh: PathBuf,
 }
 
-/// Threads that read GitHub from `gh`.
-fn with_gh(project: &ProjectSpec, gh: &FakeGh) -> Env {
+/// Threads that read GitHub from `gh`, and know the profiles of a relay or none.
+fn with_gh(project: &ProjectSpec, gh: &FakeGh, relays: bool) -> Env {
     let binary = gh.binary.to_string_lossy().into_owned();
-    setup_with(vec![project.clone()], |deps| deps.gh = Some(binary))
+    setup_with(vec![project.clone()], |deps| {
+        deps.gh = Some(binary);
+        if relays {
+            let profile = |(name, kind, model): (&str, _, &str)| {
+                let profile = HarnessProfile {
+                    kind,
+                    model: Some(model.into()),
+                    args: None,
+                    context_limit: None,
+                };
+                (name.to_string(), profile)
+            };
+            deps.profiles = [
+                ("planner", HarnessKind::Claude, "claude-fable-5-2"),
+                ("builder", HarnessKind::Claude, "claude-sonnet-5-5"),
+                ("judge", HarnessKind::Codex, "gpt-6.1-sol"),
+            ]
+            .map(profile)
+            .into();
+            deps.adversaries = vec!["judge".into()];
+        }
+    })
 }
 
-fn mini(project: ProjectSpec) -> Rc<Mini> {
+fn mini(project: ProjectSpec, relays: bool) -> Rc<Mini> {
     let gh = fake_gh();
-    let env = with_gh(&project, &gh);
+    let env = with_gh(&project, &gh, relays);
     let dir = PathBuf::from(&env.dir);
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
@@ -310,16 +333,24 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        let ((project, ssh), (there, _)) = (web(), web());
+        Self::with(None, false)
+    }
+
+    /// A hub whose project starts its threads on `relay`, unlike the one of
+    /// `mini`, which knows the profiles of that relay or not.
+    fn with(relay: Option<ProjectRelay>, known: bool) -> Self {
+        let ((mut project, ssh), (there, _)) = (web(), web());
         let gh = fake_gh();
+        let relays = relay.is_some();
+        project.relay = relay;
         Self {
-            hub: with_gh(&project, &gh),
+            hub: with_gh(&project, &gh, relays),
             gh,
             clone: project.repos[0].clone(),
             origin: ssh.display().to_string().replace(".ssh", ""),
             project,
             checkout: there.repos[0].clone(),
-            mini: mini(there),
+            mini: mini(there, known),
         }
     }
 
@@ -592,6 +623,59 @@ fn starts_here_on_its_branch_what_another_machine_cannot_start_on_it() {
             assert_eq!((world.threads(), world.open()), ((1, 0), vec![]), "{case}");
             assert_eq!(started["branch"], BRANCH, "{case}");
             assert_eq!(world.failed(), [""; 0], "{case}");
+        }
+    });
+}
+
+fn relay(go: RelayGo) -> Option<ProjectRelay> {
+    Some(ProjectRelay {
+        plan_profile: "planner".into(),
+        implement_profile: "builder".into(),
+        go,
+    })
+}
+
+// it: sends the relay of the project with the start, once, even when the reply is lost
+#[test]
+fn sends_the_relay_of_the_project_with_the_start_once_even_when_the_reply_is_lost() {
+    run(async {
+        for (link, go) in [(Link::Up, RelayGo::Auto), (Link::LoseReply, RelayGo::Owner)] {
+            let world = World::with(relay(go), true);
+            world.mini.link.set(link);
+            let started = start(&world.balancer(full()), &[]).await.unwrap();
+            assert_eq!(world.threads(), (0, 1));
+            assert_eq!(started["profile"], "planner");
+            let there = &world.mini.env.storage;
+            let relay = there.relay(started["thread"].as_str().unwrap()).unwrap();
+            let relay = relay.expect("a relay there");
+            assert_eq!(relay.plan_profile, "planner");
+            assert_eq!(relay.implement_profile, "builder");
+            assert_eq!(relay.go, Some(go), "its project there has no relay");
+        }
+    });
+}
+
+// it: starts here, on the relay of the project, what another machine cannot relay
+#[test]
+fn starts_here_on_the_relay_of_the_project_what_another_machine_cannot_relay() {
+    run(async {
+        for case in ["unknown", "older", "untrusted", "lost"] {
+            let world = World::with(relay(RelayGo::Auto), case != "unknown");
+            match case {
+                "older" => world.mini.link.set(Link::Old),
+                "lost" => world.mini.link.set(Link::LoseStart),
+                "untrusted" => {
+                    let known = format!("{}/.claude.json", world.mini.env.dir);
+                    fs::write(known, r#"{"projects":{}}"#).unwrap();
+                }
+                _ => {}
+            }
+            let started = start(&world.balancer(full()), &[]).await.unwrap();
+            assert!(world.mini.asked.borrow().contains(&START.to_string()));
+            assert_eq!((world.threads(), world.open()), ((1, 0), vec![]), "{case}");
+            let id = started["thread"].as_str().unwrap();
+            let relay = world.hub.storage.relay(id).unwrap().expect(case);
+            assert_eq!(relay.go, None, "{case}: the project here says it");
         }
     });
 }
@@ -906,7 +990,7 @@ fn starts_here_what_was_lost_on_its_way_only_once_the_machine_refuses_it_for_goo
             "{taken}"
         );
 
-        let stranger = self::mini(web().0);
+        let stranger = self::mini(web().0, false);
         rusqlite::Connection::open(format!("{}/fleet.sqlite", stranger.env.dir))
             .unwrap()
             .execute("UPDATE journal_meta SET epoch = 'other'", [])

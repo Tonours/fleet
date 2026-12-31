@@ -13,6 +13,14 @@ class KeyboardTest {
   }
 
   @Test
+  fun aFingerTellsBothThePresentHeightAndTheEndOfItsWay() {
+    assertEquals(
+      "dispatchEvent(new CustomEvent('fleet:keyboard',{detail:{from:780.0,to:600.0,time:0,since:123,curve:[0,1],held:456.0}}))",
+      tells(780f, 600f, 0, 123, 456f) { it },
+    )
+  }
+
+  @Test
   fun thePageIsToldTheWholeWayBeforeItBegins() {
     val curve = List(24) { "0.0" } + "1.0"
     val way = "from:844.0,to:544.5,time:285,since:1767225600000,curve:[${curve.joinToString(",")}]"

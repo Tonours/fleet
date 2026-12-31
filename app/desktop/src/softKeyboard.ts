@@ -11,6 +11,8 @@ export interface Way {
   time: number;
   since: number;
   curve: readonly number[];
+  /** A finger sets each position itself. This is the end it is heading for. */
+  held?: number;
 }
 
 /** What the keyboard pushes up. What stands in something that it pushes too has only the rest to go. */
@@ -32,7 +34,7 @@ const late = 500;
 
 /** Where the top of the keyboard is after so many milliseconds. */
 export function reached({ from, to, time, curve }: Way, ms: number) {
-  if (ms >= time) return to;
+  if (!time || ms >= time) return to;
   const at = (Math.max(0, ms) / time) * (curve.length - 1);
   const step = Math.floor(at);
   return from + (to - from) * (curve[step] + (at - step) * (curve[step + 1] - curve[step]));
@@ -97,6 +99,7 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   /** Another page can cover it. */
   if (!seen((top + bottom) / 2)) return [];
   const foot = pinned(page, field, 'bottom') ?? pinned(page, seen(bottom - 1), 'bottom');
+  if (to < half && field?.closest('#day-pane [data-part=ask-decision]') && page.closest('#main-pane')) return [];
   const words = foot && field && foot.contains(field) ? field : undefined;
   const floor = bottom - (words ? folded : 0);
   /** Under the day, all that is left of the talk is its foot: its column goes over the day. */
@@ -105,7 +108,9 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   const pins = (whole: Part) => (head ? [part(head, 0, head, whole)] : []);
   const by = Math.max(0, floor - to);
   if (!field || words || !page.contains(field)) {
-    const whole = part(page, to + (rises.get(page)?.(by) ?? 0), seen((foot ? place(foot).top : bottom) - 12) ?? page);
+    const line = seen((foot ? place(foot).top : bottom) - 12);
+    const mark = line && !foot?.contains(line) ? line : page.querySelector('[data-part=transcript]');
+    const whole = part(page, to + (rises.get(page)?.(by) ?? 0), mark ?? page);
     /** Beside the sheet of an order, its talk scrolls by itself over the field. */
     const talk = foot?.previousElementSibling;
     const own = talk && getComputedStyle(talk).overflowY !== 'visible' && rises.get(talk);
@@ -120,7 +125,7 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   const acts = act?.closest<HTMLElement>('.acts');
   /** What stays over the keyboard: what sends a form, the acts of an answer that has only a few lines, or the message to Fleet. */
   const stand = pinned(page, act, 'bottom');
-  const over = foot && to >= half ? foot.offsetHeight : 0;
+  const over = foot && foot !== stand && to >= half ? foot.offsetHeight : 0;
   const under = (el: Element, room = read(el, 'scrollMarginBottom')) => place(el).bottom + room + over - to;
   const rowEnd = place(field.closest('.choice-row') ?? field).bottom;
   const need = Math.max(0, acts ? rowEnd + acts.offsetHeight + 4 + over - to : under(field), act && !stand ? under(act) : 0);
@@ -152,18 +157,23 @@ function inDialog(dialog: HTMLElement, field: Element, to: number): Part[] {
   const goes = foot ? place(foot).bottom - (onEdge ? bar : 0) - end : 0;
   const need = place(field).bottom + 4 + (foot ? foot.clientHeight - (onEdge ? bar : 0) : 0) - end;
   const up = Math.max(whole.floor - to, need);
-  return [
-    whole,
-    ...(foot instanceof HTMLElement && !foot.contains(field) ? [part(foot, to + goes, foot, whole)] : []),
-    ...[...(body?.children ?? [])].map((el) => part(el as HTMLElement, to + up, field, whole)),
-  ];
+  const rows = [...(body?.children ?? [])].map((el) => part(el as HTMLElement, to + up, field, whole));
+  const parts = [whole, ...rows];
+  if (foot instanceof HTMLElement && !foot.contains(field)) {
+    const row = rows.find((row) => row.el.contains(foot));
+    parts.push(part(foot, to + goes, foot, row ?? whole));
+  }
+  return parts;
 }
 
 /** All that the keyboard moves once its top goes up to `to`: the dialog of the field, or each column. */
 function cast(field: Element | undefined, to: number, folded = 0) {
   const dialog = field?.closest<HTMLElement>('[role=dialog], [role=alertdialog]');
   if (field && dialog) return inDialog(dialog, field, to);
-  return [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => inPage(page, field, to, folded));
+  const parts = [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => inPage(page, field, to, folded));
+  const actions = field?.closest('[data-part=phone-page] .scroller')?.nextElementSibling;
+  if (actions instanceof HTMLElement) parts.push(part(actions, place(actions).bottom));
+  return parts;
 }
 
 /** How far from its place in the page something was drawn last. */
@@ -237,7 +247,7 @@ export function listenToKeyboard() {
     for (const { el, within } of parts) if (!within) el.parentElement?.setAttribute('data-clips', '');
     watch();
     /** Once it stands, what it pushed stays there until the page has the size that it leaves. */
-    wait = window.setTimeout(rest, time - ago + (to > innerHeight - 1 ? 50 : late));
+    if (next.held === undefined) wait = window.setTimeout(rest, time - ago + (to > innerHeight - 1 ? 50 : late));
   }
   function told({ detail }: CustomEvent<Way>) {
     if (way) {
@@ -247,7 +257,8 @@ export function listenToKeyboard() {
     const el = document.activeElement;
     if (el?.matches('textarea, input')) field = el;
     if (!field?.isConnected) field = undefined;
-    if (detail.to < innerHeight) {
+    const target = detail.held ?? detail.to;
+    if (target < innerHeight) {
       if (!writing.length) full = innerHeight;
       writes(field);
     }
@@ -256,14 +267,15 @@ export function listenToKeyboard() {
       wait = window.setTimeout(rest, detail.time + late);
       return;
     }
-    if (detail.to < thin && innerHeight >= thin) folded = fold(field);
-    parts = cast(field, Math.min(detail.to, innerHeight), folded?.by);
+    if (target < thin && innerHeight >= thin) folded = fold(field);
+    parts = cast(field, Math.min(target, innerHeight), folded?.by);
     go(detail);
   }
   function laid() {
-    const [turned, had] = [innerWidth !== width, height];
+    const [turned, had, previousWidth] = [innerWidth !== width, height, width];
     [width, height] = [innerWidth, innerHeight];
-    if (turned || (!way && innerHeight >= full)) writes();
+    if (turned) full = previousWidth;
+    if (!way && innerHeight >= full) writes();
     if (turned) rest();
     if (!way) return keepFieldInView();
     const on = way;

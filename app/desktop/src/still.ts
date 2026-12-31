@@ -112,7 +112,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     support.current = strut(el, content);
     /** Followed to its end, it goes up with what stands at its foot, once the room over that one is taken. */
     rises.set(el, (by) => {
-      const foot = el.querySelector('.foot');
+      const foot = el.querySelector('.foot') ?? (el.nextElementSibling?.matches('.foot') ? el.nextElementSibling : null);
       return follows.current ? Math.max(0, by - (foot ? spare(foot) : 0)) : 0;
     });
     const scrolled = () => {

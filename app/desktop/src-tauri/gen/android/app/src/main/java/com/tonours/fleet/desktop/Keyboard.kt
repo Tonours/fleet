@@ -22,9 +22,10 @@ fun roomUnder(now: Int, next: Int, moves: Boolean) = if (moves) minOf(now, next)
  * Tells the page where the top of the keyboard goes: from one height to another, counted from the top of the page in its
  * own pixels, in how many milliseconds, since when, and on which curve.
  */
-fun tells(from: Float, to: Float, time: Long, since: Long, curve: (Float) -> Float): String {
-  val steps = (0..STEPS).joinToString(",") { "${curve(it / STEPS.toFloat())}" }
-  return "dispatchEvent(new CustomEvent('fleet:keyboard',{detail:{from:$from,to:$to,time:$time,since:$since,curve:[$steps]}}))"
+fun tells(from: Float, to: Float, time: Long, since: Long, held: Float? = null, curve: (Float) -> Float): String {
+  val target = held?.let { ",held:$it" } ?: ""
+  val steps = if (held != null) "0,1" else (0..STEPS).joinToString(",") { "${curve(it / STEPS.toFloat())}" }
+  return "dispatchEvent(new CustomEvent('fleet:keyboard',{detail:{from:$from,to:$to,time:$time,since:$since,curve:[$steps]$target}}))"
 }
 
 /**
@@ -38,6 +39,7 @@ class Keyboard(private val content: View, private val covers: Int, private val t
 
   /** What the page was last told that it covers, from the bottom of the window. */
   private var high = 0
+  private var target = 0
 
   /** Android 11 says nothing of a way that is given up before it starts. */
   private val over = Runnable { stands() }
@@ -59,6 +61,7 @@ class Keyboard(private val content: View, private val covers: Int, private val t
     val next = insets.getInsets(covers)
     val room = Insets.of(next.left, next.top, next.right, roomUnder(view.paddingBottom, next.bottom, way != null))
     val way = way
+    target = next.bottom
     if (way?.held == true) goes(high, way)
     else if (next.bottom != high && (way != null || room.bottom == view.paddingBottom)) goes(next.bottom, way)
     else high = next.bottom
@@ -87,7 +90,8 @@ class Keyboard(private val content: View, private val covers: Int, private val t
     high = to
     val top = { covered: Int -> (content.height - content.paddingTop - covered) / content.resources.displayMetrics.density }
     val curve = way?.takeUnless { it.held }
-    tell(tells(top(from), top(to), curve?.time ?: 0, System.currentTimeMillis()) { curve?.interpolator?.getInterpolation(it) ?: it })
+    val held = if (way?.held == true) top(target) else null
+    tell(tells(top(from), top(to), curve?.time ?: 0, System.currentTimeMillis(), held) { curve?.interpolator?.getInterpolation(it) ?: it })
   }
 
   private fun waitFor(way: WindowInsetsAnimationCompat) {
@@ -97,6 +101,7 @@ class Keyboard(private val content: View, private val covers: Int, private val t
 
   private fun stands() {
     content.removeCallbacks(over)
+    if (way?.held == true) goes(high, null)
     way = null
     ViewCompat.requestApplyInsets(content)
   }

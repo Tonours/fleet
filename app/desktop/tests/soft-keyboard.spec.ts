@@ -122,12 +122,18 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
   const gap = await top(field(page)) - await bottom(list);
-  await tell(page, 780, 600, 0);
+  const finger = (to: number) => page.evaluate((to) => {
+    dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from: 780, to, held: 456, time: 0, since: Date.now(), curve: [0, 1] } }));
+  }, to);
+  await finger(780);
+  await finger(600);
   await expect.poll(() => bottom(box(page))).toBe(600);
   await expect.poll(async () => await top(field(page)) - await bottom(list)).toBe(gap);
-  await tell(page, 600, 680, 0);
+  await finger(456);
+  await expect.poll(async () => [await top(last(page)), await bottom(box(page))]).toEqual([read, 456]);
+  await finger(680);
   await expect.poll(() => bottom(box(page))).toBe(680);
-  await expect.poll(() => top(last(page))).toBe(read);
+  await expect.poll(async () => [await top(last(page)), await bottom(box(page))]).toEqual([read, 680]);
   await tell(page, 680, 780, 0);
   await expect(page.locator('[data-clips]')).toHaveCount(0);
 });

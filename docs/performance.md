@@ -1,6 +1,6 @@
 # Speed
 
-Seven timings the owner waits for and two steady costs, how to replay them, and the values frozen before any optimization.
+Eight timings the owner waits for and two steady costs, how to replay them, and the values frozen before any optimization.
 
 | Timing | What it measures | Command |
 | --- | --- | --- |
@@ -13,6 +13,7 @@ Seven timings the owner waits for and two steady costs, how to replay them, and 
 | P7 | CPU of the scan that follows the trees of the open sessions, beside a read of every process, and the orphans each one misses | `cargo bench --bench speed -- p7` |
 | P8 | `desktop-agent-stream`, which the app reads every 2 s while the dialogue of an agent is open: 1 or 5 dialogues read at the same moment, on transcripts of 1, 10 and 43 MB that rest, gain a line, or gain 1 MB before each read, with the CPU of the daemon per round | `cargo bench --bench speed -- p8` |
 | P13 | First read of the PRs of 30 threads after the daemon starts again, and until a PR approved meanwhile is stored | `cargo bench --bench speed -- p13` |
+| P14 | Read of 30 threads without a PR, made every minute, and until a PR opened meanwhile is stored | `cargo bench --bench speed -- p14` |
 
 P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
 
@@ -57,7 +58,7 @@ Two rows were added on the same commit after the freeze, which they do not chang
 P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 33 ms for the board and 402 to 670 ms for the opening. Compare versions in one sitting, never against the table alone.
 
 - P7 holds both reads in one run, and takes them in turn.
-- P1 to P4, P8 and P13: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
+- P1 to P4, P8, P13 and P14: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
 - P6: `SPEED_BUILDS="base=<dist>,head=<dist>" npx playwright test --grep @speed` alternates two builds trial by trial.
 
 ## What the doubles stand for
@@ -66,7 +67,7 @@ P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 
 
 | Double | Behavior |
 | --- | --- |
-| `gh` | Answers after 1,300 ms in P2. In P1 only the number of commands counts, so it answers at once. It also answers one GraphQL query that names several PRs, so a batched read is measured by the same run. In P13 it answers after 1,300 ms, and 75 ms more for each further PR of one query, as GitHub did on 2026-12-30 (1.0 s for one PR, 4.0 s for 40). It refuses a command or a field it does not know, and the run stops. Offline, it fails as `gh` does without a network. |
+| `gh` | Answers after 1,300 ms in P2. In P1 only the number of commands counts, so it answers at once. It also answers one GraphQL query that names several PRs, so a batched read is measured by the same run. In P13 and P14 it answers after 1,300 ms, and 75 ms more for each further PR of one query, as GitHub did on 2026-12-30 (1.0 s for one PR, 4.0 s for 40). It refuses a command or a field it does not know, and the run stops. Offline, it fails as `gh` does without a network. |
 | `git fetch` | Takes 2,600 ms, then runs the real fetch. The base branch moves before every start. |
 | the shell | Takes 200 ms to start and reads no file of the machine. |
 | `claude` | Reports itself ready after 1,500 ms and records each message it reads. |
@@ -77,7 +78,7 @@ The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a qui
 ## What the timings leave out
 
 - P1 covers the sweep of the threads' PRs, about 85% of the GitHub commands on the owner's Mac when online. The PR list and the reviews are not in it. The clock is simulated and advances by `PR_SWEEP_MS`, the timer of the daemon. The bench calls the sweep itself, so the timer loop is not exercised.
-- P13 has no frozen value: it came after the freeze. `SPEED_P13` sets another number of threads, latency, number of repositories or failure (`benches/speed/first_sweep.rs`). The temporary folder is often in memory, where a write costs less than on a disk.
+- P13 and P14 have no frozen value: they came after the freeze. `SPEED_P13` sets, for both, another number of threads, latency, number of repositories or failure (`benches/speed/first_sweep.rs`). The temporary folder is often in memory, where a write costs less than on a disk.
 - P4 reads follow each other by 20 ms, so most reuse the terminals the daemon observed less than a second ago. The two "alone" rows leave 1.1 s between reads, like a lone app that polls, and pay for a new observation.
 - P6 runs the built interface with a Tauri bridge that answers from a fixture. The native window and the socket are not in it. The opening stops its clock when the list can be clicked, up to a frame before it is painted, for both builds alike.
 - P7 leaves out the 0.1 s timer and the fold of the snapshot into the trees. On macOS both columns are the same read. For exact numbers of processes on Linux, run the binary in a namespace of its own: `unshare -Urpf --mount-proc <binary> --bench p7`.

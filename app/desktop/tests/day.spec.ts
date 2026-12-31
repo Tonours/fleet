@@ -170,6 +170,7 @@ test('A question whose deadline is near stands open before a longer wait', { tag
 
 test('What waits next opens once the owner has answered, and the counts follow', { tag: '@flow' }, async ({ page }) => {
   const { chat, holdRequest } = await start(page, all());
+  await expect(lead(page).getByRole('radio').first()).toBeVisible();
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('1');
   await expect(lead(page).getByRole('radio').first()).toBeChecked();
@@ -324,6 +325,8 @@ test('Every key of the day leads somewhere, and Escape comes back from it', { ta
   await start(page, all());
   const focus = page.locator(':focus');
   const row = pane(page).locator('[data-item]');
+  await expect(lead(page).getByRole('radio').first()).toBeVisible();
+  await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
   await expect(title(page)).toBeFocused();
   await page.keyboard.press('2');
   await expect(lead(page).getByRole('radio').nth(1)).toBeChecked();
@@ -863,6 +866,7 @@ for (const talks of [true, false])
       },
     });
     await expect(page.locator('#main-pane [data-part=composer]')).toHaveCount(talks ? 1 : 0);
+    await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
     state.offline = true;
     await poll(page);
     await expect(strip(page)).toHaveText('Hors connexion depuis 08:45.Réessayer');
@@ -1310,39 +1314,46 @@ test.describe('on a phone', () => {
 
   test('Its field is there whatever the conversation shows, and so is what it lacks', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
-    const { holdRequest } = await start(page, all(), { ...morning(), prepare: (chat) => seedMessages(chat, 60) });
+    const { chat, holdRequest } = await start(page, all(), { ...morning(), prepare: (chat) => seedMessages(chat, 60) });
     const composer = page.locator('#main-pane [data-part=composer]');
-    await space(page, /^Fleet/).tap();
-    await page.getByRole('button', { name: 'Messages précédents' }).tap();
-    await expect(page.getByRole('button', { name: 'Messages suivants' })).toBeVisible();
+    const again = composer.getByRole('button', { name: 'Recharger' });
+    const { handle } = chat;
+    let lost = false;
+    chat.handle = (asked) => (lost && 'conversation' in asked ? 'timeout' : handle(asked));
+    const before = async () => {
+      await space(page, /^Fleet/).tap();
+      await page.getByRole('button', { name: 'Messages précédents' }).tap();
+      await expect(page.locator('[data-part=transcript]').getByText('Tour 39', { exact: true })).toBeAttached();
+    };
+    await before();
     await space(page, /^Aujourd’hui/).tap();
     await expect(composer.locator('textarea')).toBeVisible();
 
     const fails = async (goes: () => Promise<unknown>) => {
-      const reading = holdRequest('conversation');
+      lost = true;
       await goes();
       await expect(title(page)).toBeVisible();
+      await expect(again).toBeVisible();
+      // A reading that nobody asked for would take the button away before the finger.
+      const reading = holdRequest('conversation');
+      lost = false;
+      await again.tap();
       await expect.poll(reading.waiting).toBe(true);
-      reading.release('timeout');
-      await composer.getByRole('button', { name: 'Recharger' }).tap();
+      reading.pass();
       await expect(composer.locator('textarea')).toBeVisible();
-      await expect(composer.getByRole('button', { name: 'Recharger' })).toHaveCount(0);
+      await expect(again).toHaveCount(0);
     };
-    await space(page, /^Fleet/).tap();
-    await page.getByRole('button', { name: 'Messages précédents' }).tap();
-    await expect(page.getByRole('button', { name: 'Messages suivants' })).toBeVisible();
+    await before();
     await fails(() => space(page, /^Aujourd’hui/).tap());
+    // The page goes back in its history a moment after it left Fleet, which would stop the reload.
+    await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
     await fails(() => page.reload());
 
     // What it has can be answered: a later reading that fails says nothing over it.
-    const again = holdRequest('conversation');
+    lost = true;
     await poll(page);
-    await expect.poll(again.waiting).toBe(true);
-    again.release('timeout');
-    // The one that follows would clear it.
-    holdRequest('conversation');
     await expect(page.locator('[data-part=transcript]').getByText('Lecture à vérifier')).toBeAttached();
-    await expect(composer.getByRole('button', { name: 'Recharger' })).toHaveCount(0);
+    await expect(again).toHaveCount(0);
     await expect(composer.locator('textarea')).toBeVisible();
   });
 });

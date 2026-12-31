@@ -47,17 +47,48 @@ const taken = (at: Element) =>
   !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
   (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
 
-/** Says where the lines go on past the right edge, so that they fade there. */
-function goesOn(lines: HTMLElement | null) {
-  if (!lines) return;
+/** Keeps the horizontal fade and the measured height of each unfolded diff. */
+function watchDiff(lines: HTMLPreElement) {
+  const block = lines.parentElement!;
+  const skips = CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', '1px');
+  let measured: DOMRectReadOnly | undefined;
+  let keep = 0;
   const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
-  const sizes = new ResizeObserver(read);
-  /** Other lines can take their place in the same box. */
-  for (const box of [lines, lines.firstElementChild!]) sizes.observe(box);
+  const sizes = new ResizeObserver((changed) => {
+    const box = changed.find(({ target }) => target === block)?.contentRect;
+    if (box?.height && measured && box.width !== measured.width) return measure();
+    read();
+    if (!box?.height || box.height === measured?.height) return;
+    measured = box;
+    cancelAnimationFrame(keep);
+    /** Let every block's observer read before any block starts skipping. */
+    keep = requestAnimationFrame(() => {
+      block.style.containIntrinsicBlockSize = `${box.height}px`;
+      block.style.contentVisibility = 'auto';
+    });
+  });
+  const measure = () => {
+    cancelAnimationFrame(keep);
+    measured = undefined;
+    block.style.contentVisibility = '';
+    sizes.unobserve(block);
+    sizes.observe(block);
+  };
+  if (skips) {
+    sizes.observe(block);
+    document.fonts.addEventListener('loadingdone', measure);
+  } else sizes.observe(lines);
+  sizes.observe(lines.firstElementChild!);
   lines.addEventListener('scroll', read, { passive: true });
   return () => {
     sizes.disconnect();
     lines.removeEventListener('scroll', read);
+    if (skips) {
+      cancelAnimationFrame(keep);
+      document.fonts.removeEventListener('loadingdone', measure);
+      block.style.contentVisibility = '';
+      block.style.containIntrinsicBlockSize = '';
+    }
   };
 }
 
@@ -84,28 +115,38 @@ type Version = { file: string; version: string };
 export type Came = { hand?: Version; keys?: Version };
 
 /** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
-const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
-  patchLines(patch).map((line, i) =>
-    'same' in line ? (
-      <span key={i} data-part="same">
-        <span>
-          {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
-        </span>
-      </span>
-    ) : (
-      <span key={i} data-part="code-line" data-sign={line.sign?.trim() || undefined}>
-        <span data-part="number">
-          <span>{line.was}</span>
-          <span>{line.now}</span>
-          <span>{line.sign === '-' ? '−' : line.sign}</span>
-        </span>
-        {line.sign
-          ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
-          : line.text}
-      </span>
-    ),
-  ),
-);
+const Diff = memo(({ path, patch }: { path: string; patch: string }) => {
+  const ref = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => watchDiff(ref.current!), [patch]);
+  return (
+    <div className="lines">
+      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
+        <code>
+          {patchLines(patch).map((line, i) =>
+            'same' in line ? (
+              <span key={i} data-part="same">
+                <span>
+                  {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
+                </span>
+              </span>
+            ) : (
+              <span key={i} data-part="code-line" data-sign={line.sign?.trim() || undefined}>
+                <span data-part="number">
+                  <span>{line.was}</span>
+                  <span>{line.now}</span>
+                  <span>{line.sign === '-' ? '−' : line.sign}</span>
+                </span>
+                {line.sign
+                  ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
+                  : line.text}
+              </span>
+            ),
+          )}
+        </code>
+      </pre>
+    </div>
+  );
+});
 
 /** Lines added, then removed. A total says when lines are missing, or files (`all`). Images have none. */
 function Size({ files, all = true, className }: { files: ChangedFile[]; all?: boolean; className?: string }) {
@@ -397,15 +438,7 @@ export function FileChanges({
         }
         state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
       >
-        {patch && (
-          <div className="lines">
-            <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
-              <code>
-                <Lines path={path} patch={patch} />
-              </code>
-            </pre>
-          </div>
-        )}
+        {patch && <Diff path={path} patch={patch} />}
         {!isWhole(file) && (
           <p className={cn('m-0 px-(--inset) py-2', !patch && 'border-t')}>
             <Rest file={file} url={url} />

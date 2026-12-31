@@ -402,13 +402,13 @@ test('it is also one work with the order that goes on with the PR', () => {
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], requests, needs: { questions: [ask('q', 't-a')] } })), { Répondre: ['Ordre a: On garde q ?'] });
 });
 
-test('a machine works on its orders and its agents, not on a PR that none of them follows nor on an access to give', () => {
+test('a machine works on its orders and its agents, not on a PR, a terminal or an access that no work has', () => {
   const follows = agent('docs', { pr: { number: 42, state: 'OPEN', url: url(42) } });
   const setup = {
     orders: [order('a'), order('b', halts('/usr/bin/fleet is gone'))],
     groups: { feedback: [pull(9, 'Changes requested')], waiting: [pull(8, 'Awaiting review', { forYou: false })] },
     requests: [{ repo: 'atelier/portail', number: 42, title: 'docs: corriger les exemples', author: 'camille', url: url(42), updatedAt: null }],
-    needs: { trust: [{ project: 'vitrine' }] },
+    needs: { trust: [{ project: 'vitrine' }], blocked: [{ name: 'iris' }] },
   };
   const rows = ({ waits, going, halted }) => [waits, going, halted].map((all) => all.map(({ name }) => name));
   const works = (...members) => {
@@ -416,11 +416,13 @@ test('a machine works on its orders and its agents, not on a PR that none of the
     return [day, onMachine(day, agents)].map(rows);
   };
   assert.deepEqual(works(follows), [
-    [['vitrine', 'Corriger les exemples', 'PR 9'], ['Ordre a', 'PR 8'], ['Ordre b']],
+    [['Iris', 'vitrine', 'Corriger les exemples', 'PR 9'], ['Ordre a', 'PR 8'], ['Ordre b']],
     [[], ['Corriger les exemples', 'Ordre a', 'Ordre b'], []],
   ]);
   for (const members of [[], [{ ...follows, state: 'resolved', stage: 'done' }], [{ ...follows, state: 'failed' }]])
     assert.deepEqual(works(...members)[1], [[], ['Ordre a', 'Ordre b'], []]);
+  // The same terminal is the one of a work, once its agent is there.
+  assert.deepEqual(works(agent('iris'))[1], [[], ['Iris', 'Ordre a', 'Ordre b'], []]);
 });
 
 test('the longest wait comes first, then what nothing dates', () => {

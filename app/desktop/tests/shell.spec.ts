@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   appWindow,
+  awake,
   choose,
   headline,
   here,
@@ -13,6 +14,7 @@ import {
   request,
   reviewChoices,
   seedMessages,
+  sends,
   stopped,
   today,
   viewOf,
@@ -275,7 +277,8 @@ test('an answer gives its place to the decision that waits, and the digits answe
   const card = page.locator('[data-part=ask-decision]');
   await request(page).getByRole('button', { name: 'Navigation', exact: true }).click();
   await card.getByRole('textbox').fill('Oui, garde-les.');
-  await card.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await awake(page);
+  await card.getByRole('button', { name: sends }).click();
   await expect(page.locator('[data-part=answered]')).toHaveCount(1);
   await expect(request(page).locator('h2')).toHaveText('Sans droit d’export, on grise le bouton ?');
   await expect(headline(page)).toBeFocused();
@@ -512,7 +515,7 @@ test('the first connection names its machine', { tag: '@flow' }, async ({ page }
   const rig = await open(page);
   rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Connexion à macbook-work…']);
   await expect(page.getByText(/choisis une autre machine/)).toBeVisible();
 });
 

@@ -56,16 +56,16 @@ import {
 import { broughtBack, clearing, inView, isRead } from './inView';
 import { threadOf, type Asking } from './beside';
 import { beside, columns, phone, useMedia } from './media';
-import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
+import { behindModal, focusTitle, modalOpen } from './modal';
 import { capital, pullHeading, shortName, wholeName } from './names';
 import { host } from './phone';
 import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
 import { Palette, type Goal, type Loaded } from './Palette';
-import { Access } from './AccessDialog';
+import { Access } from './AccessSection';
 import { exactSubjectKey, observedAgents, revalidateAgentRef, threadLinks, toldApart, type ObservedAgent } from './agents';
 import { ThreadLinks, type ThreadLink } from './Markdown';
-import { Blockages } from './BlockagesDialog';
+import { Blockages } from './BlockagesSection';
 import { Factory, type Aim } from './FactorySpace';
 import { Drafts } from './OrderDraft';
 import { isOrder, line, ordersOf, outageOf, waitingIn } from './factory';
@@ -80,7 +80,7 @@ import { Stage, Today } from './Day';
 import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
-import { arrive } from './motion';
+import { arrive, riseFrom } from './motion';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
@@ -94,7 +94,7 @@ import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, reminder, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, type Work } from './works';
+import { dayOf, inTerminal, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -109,16 +109,13 @@ function Tab({ active, from, immediateHide, children }: { active: boolean; from:
   return active || (immediateHide && stillShown) || from !== drawn || !later ? children : later;
 }
 
-/** A private observation of its own, apart from the queue. */
-type Private = 'access' | 'blockages';
+type DialogState = 'help' | 'search' | { kind: 'pulls'; pulls: readonly MovedPull[] } | 'queue';
 
-type DialogState =
-  | 'help'
-  | 'search'
-  | { kind: 'pulls'; pulls: readonly MovedPull[] }
-  | 'queue'
-  | Private
-  | `${Private}FromQueue`;
+/** What the owner asked of the page of the machine: one of its private lists, from the queue or not. */
+interface Wanted {
+  part?: 'access' | 'blockages';
+  queue?: boolean;
+}
 
 interface Props extends Scope {
   drafts: Map<string, Draft>;
@@ -396,7 +393,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const blockages = !!d.blockages;
   const orders = !!d.orders;
   const all = spacesOf(d);
-  const openBlockages = blockages && !props.disabled ? () => setDialog('blockages') : undefined;
+  /** Asked for again, a list is read again, even from its own page. */
+  const [wanted, want] = useState<Wanted & { times: number }>({ times: 0 });
+  const turn = useRef<Promise<void>>(undefined);
+  const openBlockages = blockages && !props.disabled ? () => toMachine({ part: 'blockages' }) : undefined;
   // Another source or journal replaces this whole workspace, dialogs included.
   const connection = props.disabled ? null : JSON.stringify(board.daemon ?? null);
   const daemonKey = board.daemon ? JSON.stringify(board.daemon) : null;
@@ -410,20 +410,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The conversation is beside the factory: the window has room for both. */
   const roomy = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
-  /** The sheet of an order takes the whole window. */
-  const [alone, setAlone] = useState(false);
-  const flanked = roomy && space === 'factory' && !alone;
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
   const sided = useMedia(beside) && sheet;
-  const home = space === 'chief' || sheet || flanked;
   /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
   }), [board, props.disabled, props.target, daemonKey, props.day]);
-  useLayoutEffect(() => {
-    if (!checks) setDialog((open) => (typeof open === 'string' && open.startsWith('access') ? undefined : open));
-    if (!blockages) setDialog((open) => (typeof open === 'string' && open.startsWith('blockages') ? undefined : open));
-  }, [checks, blockages]);
   const [recent, setRecent] = useState(false);
   const [personalReset, resetPersonal] = useState(0);
   const [reviewJump, setReviewJump] = useState<{ target?: string }>();
@@ -478,26 +470,24 @@ export const Workspace = memo(function Workspace(props: Props) {
     () => [
       { label: 'Tous les sujets', open: () => acts.current.openList({ kind: 'every' }) },
       { label: machines[props.target], detail: health, open: () => acts.current.toMachine() },
-      ...(blockages ? [{ label: 'Agents bloqués', open: () => setDialog('blockages'), disabled: props.disabled }] : []),
-      ...(checks ? [{ label: 'Accès par dépôt', open: () => setDialog('access'), disabled: props.disabled }] : []),
       ...(host ? [] : [{ label: 'Raccourcis', open: () => setDialog('help'), shortcut: letters ? '?' : '' }]),
     ],
-    [blockages, checks, props.disabled, props.target, health, letters],
+    [props.target, health, letters],
   );
   useLayoutEffect(() => {
     offer(tools);
     return () => offer([]);
   }, [offer, tools]);
-  /** The search holds them all, and the queue that no menu holds. */
+  /** The search holds them all, then what no menu holds: the queue, and the lists of the machine. */
   const offered: Tool[] = [
     { ...tools[0], open: () => acts.current.openList({ kind: 'every' }, true) },
     ...(entire ? [{ label: 'Toutes les demandes', open: () => setDialog('queue'), disabled: props.disabled }] : []),
-    { ...tools[1], detail: spaces.machine, open: () => acts.current.toMachine(true) },
+    { ...tools[1], detail: spaces.machine, open: () => acts.current.toMachine({}, true) },
     ...entries,
+    ...(blockages ? [{ label: 'Agents bloqués', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'blockages' }, true), disabled: props.disabled }] : []),
+    ...(checks ? [{ label: 'Accès par dépôt', detail: machines[props.target], open: () => acts.current.toMachine({ part: 'access' }, true), disabled: props.disabled }] : []),
     ...tools.slice(2),
   ];
-
-  const Observation = typeof dialog === 'string' && dialog.startsWith('blockages') ? Blockages : Access;
 
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
@@ -583,17 +573,29 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** A decision opened from the queue starts from the exact reading just verified. */
   const [opened, countOpened] = useState(0);
   const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
-  /** The request that the app opens on is there at once. The next ones appear in its place. */
-  const [atFirst] = useState(cardKey);
+  /** The request that the app opens on is there at once. The next ones appear in its place, and so does that one after them. */
+  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
+  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: true });
   const drawnCard = useRef<HTMLElement>(null);
   const height = useRef(0);
+  /** The pointer was on the act of the one that left. */
+  const onAct = useRef(false);
   /** What waits can leave with the focus, even during a poll. */
   const card = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     drawnCard.current = el;
-    if (height.current) el.style.minHeight = height.current + 'px';
+    if (height.current) {
+      el.style.minHeight = height.current + 'px';
+      /** A question comes up from under the one that left. */
+      const page = el.querySelector<HTMLElement>('[data-part=asking]');
+      if (page) {
+        el.classList.remove('appear');
+        riseFrom(page, height.current);
+      }
+    }
     return () => {
       height.current = el.offsetHeight;
+      onAct.current = !!el.querySelector('.acts:hover');
       const held = document.activeElement;
       if (!(held instanceof HTMLElement) || !el.contains(held)) return;
       const seen = inView(held);
@@ -612,9 +614,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       height.current = 0;
       drawnCard.current?.style.removeProperty('min-height');
     };
-    if (!awaited) return release();
-    const timer = setTimeout(release, 1000);
-    return () => clearTimeout(timer);
+    if (awaited) {
+      const timer = setTimeout(release, 1000);
+      return () => clearTimeout(timer);
+    }
+    const place = drawnCard.current?.parentElement;
+    /** The next act comes under the pointer that has just pressed one, and what gets shorter by itself brings nothing else there. */
+    if (!(onAct.current || lost) || !place?.matches(':hover') || !matchMedia('(hover: hover)').matches) return release();
+    place.addEventListener('pointerleave', release, { once: true });
+    return () => place.removeEventListener('pointerleave', release);
   }, [awaited, cardKey]);
   useLayoutEffect(() => {
     if ((space === 'chief' || day) && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
@@ -722,6 +730,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   if (!thumb && listed) list(false);
   const keptTabs = shut ? [...inHand.tabs, shut] : inHand.tabs;
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
+  const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
+  /** The last one that was read after it had just started: until then the page where it was asked for stays. */
+  const [begun, sheets] = useState<string>();
+  /** The sheet of an order takes the whole window. */
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const flanked = roomy && space === 'factory' && !alone;
+  const home = space === 'chief' || sheet || flanked;
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -816,17 +831,22 @@ export const Workspace = memo(function Workspace(props: Props) {
     else toChief(quiet, thread && same(inHand.tabs, { thread })?.id);
   }
 
-  /** The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too. */
-  function toSheet(to: 'day' | 'machine', quiet = false) {
+  /**
+   * The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too, or one
+   * of its lists: its name has the focus, and comes to the top by itself (`ListSection.tsx`).
+   */
+  function toSheet(to: 'day' | 'machine', quiet = false, list: Wanted = {}) {
     flushSync(() => {
       uncover();
       go(to, quiet, false);
+      want(({ times }) => ({ ...list, times: list.part ? times + 1 : times }));
     });
-    dayPage()?.scrollTo(0, 0);
-    title.current?.focus({ preventScroll: true });
+    const page = dayPage();
+    page?.scrollTo(0, 0);
+    ((list.part && page?.querySelector<HTMLElement>(`[data-part=${list.part}] h2`)) || title.current)?.focus({ preventScroll: true });
   }
   const toDay = () => toSheet('day');
-  const toMachine = (searched = false) => toSheet('machine', searched && unchecked);
+  const toMachine = (list?: Wanted, searched = false) => toSheet('machine', searched && unchecked, list);
 
   /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
   function toRequest(item?: Waiting, decision?: Held, quiet = false) {
@@ -1206,7 +1226,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       const scope = to.accessList;
       if (checks && !props.disabled && scope.target === props.target && scope.connection === daemonKey &&
           scope.epoch === d.feed.cursor.epoch) {
-        setDialog('access');
+        toMachine({ part: 'access' }, true);
       } else miss('Vérification');
       return;
     }
@@ -1305,8 +1325,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     const at = document.activeElement;
     if (at === document.body || (askedFor && at?.matches('[data-part=machines], main'))) title.current?.focus({ preventScroll: true });
     const press = () => pointed();
+    /** Before the control itself, which can keep its key. */
+    const type = () => pointed(false);
     document.addEventListener('pointerdown', press, true);
-    return () => document.removeEventListener('pointerdown', press, true);
+    document.addEventListener('keydown', type, true);
+    return () => {
+      document.removeEventListener('pointerdown', press, true);
+      document.removeEventListener('keydown', type, true);
+    };
   }, []);
 
   // A slow conversation must not reclaim focus after a new interaction.
@@ -1389,7 +1415,6 @@ export const Workspace = memo(function Workspace(props: Props) {
    * The search opens from anywhere: the line of a menu that is off refuses every key but Tab.
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
-    pointed(false);
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     const undoKey = (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z';
     if (undoKey && (listed || !behindModal(e)) && !e.defaultPrevented && !e.target.matches('input:not([type=checkbox], [type=radio]), textarea') && !e.target.isContentEditable) {
@@ -1484,11 +1509,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     const show = (e: KeyboardEvent) => {
       held &&= e.repeat;
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
+      /** This key was for the question before the one that has just come. */
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector('[data-part=ask-decision]:not([data-awake])');
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
         held = broughtBack(e.target);
         if (!held) return;
-        pointed(false);
       }
       e.preventDefault();
       e.stopPropagation();
@@ -1501,7 +1527,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   }, [main]);
 
   const openQueue = entire && !props.disabled ? () => setDialog('queue') : undefined;
-  const openAccess = checks && !props.disabled ? () => setDialog('access') : undefined;
+  const openAccess = checks && !props.disabled ? () => toMachine({ part: 'access' }) : undefined;
   const { counts } = omitted;
   /** The windows that hold what this reading leaves out. */
   const leads = [
@@ -1541,6 +1567,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   /** What became of the last answer. The conversation says it too, where it shows. */
   const became = last && handed(last.recipients, board, true).join(' ');
+  /** The next question says in two words that the agent has its answer. One that slept is told in a sentence, which keeps its place. */
+  const [slept, setSlept] = useState<string>();
+  const handedOver = !!last?.recipients.length && last.recipients.every(({ state }) => state === 'delivered');
+  if (last && !handedOver && last.operation !== slept) setSlept(last.operation);
+  const remitted = !!deciding && handedOver && last.operation !== slept;
   const label = lost || asks ? 'À décider' : 'À vérifier';
   /** What the owner is asked. It has one drawing, whichever page shows it: its draft, and what is unfolded in it, go with it. */
   const requestCard = request && (
@@ -1548,16 +1579,19 @@ export const Workspace = memo(function Workspace(props: Props) {
       key={cardKey}
       ref={card}
       data-target={(lost ?? asks)?.id && `question:${(lost ?? asks)?.id}`}
-      className={cardKey === atFirst ? undefined : 'appear'}
+      className={inPlace.follows ? 'appear' : undefined}
     >
       {lost ? (
         <LostDecision
           question={lost}
           name={picked?.name}
           whole={picked?.whole}
+          thread={picked?.thread}
           headingId={askedId}
           at={board.at}
           readOnly={!!known}
+          leftOut={counts.questions > 0}
+          openQueue={openQueue}
           saved={lost.id ? draftOf(props, lost.id, props.drafts) : undefined}
           leave={() => {
             pick(undefined);
@@ -1573,7 +1607,9 @@ export const Workspace = memo(function Workspace(props: Props) {
             </p>
           )}
           <Decision
-            inline={deciding.text || 'Décision'}
+            words={deciding.text || 'Décision'}
+            comes={inPlace.follows}
+            told={remitted ? 'Réponse remise' : undefined}
             memory={props.drafts}
             scope={props}
             id={deciding.id}
@@ -1618,13 +1654,15 @@ export const Workspace = memo(function Workspace(props: Props) {
             name={first?.name}
             whole={first?.whole}
             text={asks.text}
+            project={asks.project}
+            since={asks.createdAt}
             until={asks.deadline}
             at={board.at}
           >
             {advice && <p className={prose}>Recommandation · {advice.split('\n')[0]}</p>}
           </Asked>
           <StatusLabel as="p" tone="warning" className="mt-3 mb-0 text-sm/5">
-            Décision en lecture seule.
+            Tu ne peux pas y répondre d’ici.
           </StatusLabel>
           <Acts {...ways}>
             {talk && (
@@ -1646,7 +1684,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       asked={request && space !== 'factory' ? askedId : undefined}
       keys={space === 'factory' ? noKeys : keys}
       leftOut={leftOut}
-      told={!wide && request ? became : null}
+      told={!wide && request && !remitted ? became : null}
       label={label}
       brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
@@ -1747,7 +1785,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         <>
           {leftOut && <p>{leftOut}</p>}
           {lacking}
-          {became && !sided && <p>{became}</p>}
+          {became && !sided && !remitted && <p>{became}</p>}
         </>
       }
       open={openWork}
@@ -1757,6 +1795,16 @@ export const Workspace = memo(function Workspace(props: Props) {
     />,
     daySlot,
   );
+  const listOf = (part: 'access' | 'blockages', offered: boolean) => ({
+    scope: props,
+    offered,
+    connection: offered ? connection : null,
+    /** A page that comes back by itself, after a restart, reads nothing. */
+    asks: askedFor || moves > 0 || wanted.times > 0,
+    led: wanted.part === part,
+    turn,
+    openQueue: wanted.part === part && wanted.queue ? openQueue : undefined,
+  });
   const machine = space === 'machine' && daySlot && createPortal(
     <Machine
       target={props.target}
@@ -1774,9 +1822,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       strip={!props.error && strip}
       run={stopped?.run && <Run {...stopped.run} on={hostOf(props.target)} />}
       notes={lacking}
+      lists={
+        <Fragment key={wanted.times}>
+          <Blockages {...listOf('blockages', blockages)} />
+          <Access {...listOf('access', checks)} />
+        </Fragment>
+      }
       kept={drafted}
       retry={props.refresh}
-      open={openWork}
+      open={(work) => (openBlockages && inTerminal(work) ? openBlockages() : openWork(work))}
       create={order}
       write={d.dialogue ? writeToChief : undefined}
     />,
@@ -1810,7 +1864,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-gone={pages.gone || undefined}
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
-      data-sheet={(space === 'factory' && alone) || undefined}
+      data-sheet={alone || undefined}
       data-day={sheet || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -1872,57 +1926,42 @@ export const Workspace = memo(function Workspace(props: Props) {
           close={() => openResult(undefined)}
         />
       )}
-      {(dialog === 'help' ||
-        dialog === 'search' ||
-        typeof dialog === 'object' ||
-        (dialog === 'queue' && entire) ||
-        (typeof dialog === 'string' && dialog.startsWith('access') && checks) ||
-        (typeof dialog === 'string' && dialog.startsWith('blockages') && blockages)) && (
-        <ReturnFocus>
-          {dialog === 'help' ? (
-            <Help all={all} close={() => setDialog(undefined)} />
-          ) : dialog === 'search' ? (
-            <Palette
-              board={board}
-              target={props.target}
-              connection={daemonKey}
-              offline={props.disabled}
-              committed={committed}
-              loaded={loaded.current}
-              tools={offered}
-              go={follow}
-              close={() => setDialog(undefined)}
-            />
-          ) : typeof dialog === 'object' && dialog.kind === 'pulls' ? (
-            <PullsDialog
-              pulls={dialog.pulls}
-              openPersonal={() => {
-                setDialog(undefined);
-                go('personal');
-              }}
-              close={() => setDialog(undefined)}
-            />
-          ) : dialog === 'queue' ? (
-            <Queue
-              scope={props}
-              connection={connection}
-              sending={!!pending}
-              blocked={blocked}
-              trust={trust}
-              decide={decideExactly}
-              openAccess={checks ? () => setDialog('accessFromQueue') : undefined}
-              openBlockages={blockages ? () => setDialog('blockagesFromQueue') : undefined}
-              close={() => setDialog(undefined)}
-            />
-          ) : (
-            <Observation
-              scope={props}
-              connection={connection}
-              openQueue={typeof dialog === 'string' && dialog.endsWith('FromQueue') && entire ? () => setDialog('queue') : undefined}
-              close={() => setDialog(undefined)}
-            />
-          )}
-        </ReturnFocus>
+      {dialog === 'help' && <Help all={all} close={() => setDialog(undefined)} />}
+      {dialog === 'search' && (
+        <Palette
+          board={board}
+          target={props.target}
+          connection={daemonKey}
+          offline={props.disabled}
+          committed={committed}
+          loaded={loaded.current}
+          tools={offered}
+          go={follow}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === 'queue' && entire && (
+        <Queue
+          scope={props}
+          connection={connection}
+          sending={!!pending}
+          blocked={blocked}
+          trust={trust}
+          decide={decideExactly}
+          openAccess={checks ? () => toMachine({ part: 'access', queue: true }) : undefined}
+          openBlockages={blockages ? () => toMachine({ part: 'blockages', queue: true }) : undefined}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {typeof dialog === 'object' && (
+        <PullsDialog
+          pulls={dialog.pulls}
+          openPersonal={() => {
+            setDialog(undefined);
+            go('personal');
+          }}
+          close={() => setDialog(undefined)}
+        />
       )}
       {paneSlot && createPortal(
         <Tab active={space === 'chief'} from={from} immediateHide>
@@ -1992,7 +2031,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               ),
             }}
             talk={discussion}
-            alone={setAlone}
+            begins={sheets}
             onSent={moved.act}
           />
         </Tab>,

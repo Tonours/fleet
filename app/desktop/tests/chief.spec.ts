@@ -3,6 +3,7 @@ import {
   about,
   afterWorkspaceResize,
   attention,
+  awake,
   choose,
   faint,
   filled,
@@ -17,6 +18,7 @@ import {
   scrolls,
   seeChecks,
   seedMessages,
+  sends,
   stopped,
   tinted,
   today,
@@ -153,7 +155,7 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
     return reply;
   };
   await page.reload();
-  await expect(askCard(page).getByRole('button', { name: 'Envoyer la réponse' })).toBeDisabled();
+  await expect(askCard(page).getByRole('button', { name: 'Choisis une réponse' })).toBeDisabled();
 
   expect(await filled(page)).toEqual([]);
 
@@ -168,10 +170,10 @@ test('AC-2 · scoped keyboard shortcuts (1-9, Arrow, Enter) stay inside AskDecis
   await page.keyboard.press('2');
   await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(askCard(page).getByRole('radio').nth(1)).toBeChecked();
-  expect(await filled(page)).toEqual(['Envoyer la réponse']);
+  expect(await filled(page)).toEqual(['Envoyer «\u00a0Masquer le bouton\u00a0»']);
 
   await page.keyboard.press('3');
-  const detail = askCard(page).getByRole('textbox', { name: 'Précision (facultative)' });
+  const detail = askCard(page).getByRole('textbox');
   await expect(detail).toBeFocused();
   await detail.pressSequentially('12p custom');
   await expect(detail).toHaveValue('12p custom');
@@ -207,7 +209,7 @@ test('AC-2 · non-actionable escalation renders read-only card and hands ADR 004
   const ro = page.locator('[data-part=readonly-decision]');
   await expect(ro).toBeVisible();
   await expect(ro).toContainText('Impossible de relancer 4 threads Failed sur api');
-  await expect(ro).toContainText('Décision en lecture seule.');
+  await expect(ro).toContainText('Tu ne peux pas y répondre d’ici.');
   expect(await filled(page)).toEqual(['M’en parler']);
   await ro.getByRole('button', { name: 'M’en parler' }).click();
   await expect(about(page)).toHaveText('À propos de « Impossible de relancer 4 threads Failed sur api »');
@@ -1809,7 +1811,8 @@ for (const removed of [false, true]) {
       await expect(card).toContainText('Cette question n’attend plus ta réponse');
       await expect(card).toContainText('Ne pas supprimer le raccourci');
       await expect(card.getByRole('button', { name: /Envoyer|Continuer/ })).toHaveCount(0);
-      await card.getByRole('button', { name: 'Décision suivante' }).click();
+      await awake(page);
+      await card.getByRole('button', { name: 'Suivant : Navigation' }).click();
       await expect(page.locator('[data-target="question:q1"]')).toBeVisible();
       expect(await page.evaluate(() => JSON.stringify(localStorage))).toContain('Ne pas supprimer le raccourci');
     } else {
@@ -1844,7 +1847,7 @@ for (const writing of ['decision', 'conversation']) {
       await expect(focused).toBeInViewport({ ratio: 1 });
       await expect(card.getByText(/Préserver les raccourcis/)).toHaveCSS('font-weight', '560');
       await expect(card.getByText('Sans réponse').first()).toHaveCSS('font-weight', '400');
-      await expect(card).toContainText('Ensuite : Navigation.');
+      await expect(card).toContainText('Suivant : Navigation');
       gone = false;
       await page.clock.fastForward(5100);
       await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
@@ -1865,12 +1868,13 @@ for (const other of [false, true]) {
     await card.getByRole('radio', { name: /Griser/ }).check();
     readOnly = true;
     await rig.refresh();
-    await expect(card).toContainText('lecture seule');
+    await expect(card).toContainText('Tu ne peux plus y répondre d’ici');
     await expect(card).toContainText('Griser le bouton Exporter');
     await expect(card).not.toContainText('absente');
-    if (other) await expect(card).toContainText('Ensuite : Navigation.');
-    else await expect(card).not.toContainText('Ensuite');
-    await card.getByRole('button', { name: other ? 'Décision suivante' : 'Fermer' }).click();
+    if (other) await expect(card).toContainText('Suivant : Navigation');
+    else await expect(card).not.toContainText(/Ensuite|Suivant/);
+    await awake(page);
+    await card.getByRole('button', { name: other ? 'Suivant : Navigation' : 'Fermer' }).click();
     await expect(page.locator(other ? '[data-target="question:q1"]' : '[data-target="question:group"]')).toBeVisible();
     await expect(page.getByText('Envoi suspendu', { exact: false })).toHaveCount(0);
     expect(rig.chat.decisions.calls).toEqual([]);

@@ -2179,7 +2179,7 @@ export function Conversation({
             </article>
           ),
           failed,
-          unkept,
+          !wide && unkept,
           !page && !error && (
             <p key="reading" aria-live="off" className="m-0">
               {disabled ? 'Dialogue indisponible pour le moment.' : 'Lecture de la conversation…'}
@@ -2207,9 +2207,9 @@ export function Conversation({
           {halted || calls || (!queued && atWork)}
           {!calls && queued}
         </FootLine>
-        {alone && (
+        {(alone || wide) && (
           <div className="mb-2 grid gap-2 empty:hidden">
-            {(!page || paging) && failed}
+            {alone && (!page || paging) && failed}
             {unkept}
           </div>
         )}

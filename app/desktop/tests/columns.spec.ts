@@ -620,6 +620,15 @@ test('A menu opened from another one keeps the keyboard', { tag: '@flow' }, asyn
   }
 });
 
+test('The search opens from a line of a menu that is off', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const off = (await plus(page)).getByRole('menuitem', { disabled: true });
+  await page.keyboard.press('End');
+  await expect(off).toBeFocused();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox')).toBeFocused();
+});
+
 test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const search = page.getByRole('dialog', { name: 'Rechercher' });

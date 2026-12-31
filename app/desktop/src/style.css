@@ -605,6 +605,7 @@
   /* What was just done, and the way back for as long as its line lasts, over what stays at the foot of its page. It takes no
      room there. The page of an order has its foot beside it, or under it. */
   .undo {
+    grid-auto-rows: max-content;
     position: sticky;
     z-index: 11;
     bottom: calc(var(--foot, 0px) + 0.625rem);
@@ -1167,6 +1168,7 @@
       > [data-part=number] { box-shadow: inset 2px 0 var(--primary) }
     }
     [data-part=number] > [data-part=figures] { position: absolute; left: calc(100cqi - var(--end)); translate: -100% }
+    [data-part=number] [data-part=figure] { margin-block: 0.125rem; height: 1rem; min-width: 1rem }
     /* One number is enough in a narrow column: the one of after, or of before for a line that left. */
     @container (width < 48rem) {
       --numbers: 4rem;
@@ -1198,7 +1200,7 @@
       .foot:has([data-part=send-back]) { display: none }
       @variant thin {
         .order-steps, [data-part=head] { position: static }
-        [data-part=remark] { --pad: 0.1875rem; --rows: 2 }
+        [data-part=remark]:has(textarea:focus) { --pad: 0.1875rem }
       }
     }
   }

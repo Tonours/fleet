@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { changed, codeIn, lineIn, table } from './pull';
 import { poll, visit } from './rig';
-import { agent, lineOf, pr, ready, reviewing, sheet, worker, works } from './sheet';
+import { agent, lineOf, pr, ready, reviewing, sheet, up, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -163,6 +163,34 @@ test('A page that turns round while one writes keeps the box, the words and the 
   await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
 });
 
+test('The list also withholds merge until the corrections leave', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  await up(page);
+  const orders = page.getByRole('list', { name: 'Ordres' });
+  await expect(orders).toBeVisible();
+  await expect(orders.getByRole('link', { name: 'Fusionner #241' })).toHaveCount(0);
+  await expect(orders).toContainText('À renvoyer');
+});
+
+test('An order whose agent has finished offers no new corrections', { tag: '@flow' }, async ({ page }) => {
+  await start(page, ready(), undefined, { subjects: [{ ...worker, stage: 'done' }] });
+  await expect(line(page, 9)).not.toHaveAttribute('tabindex');
+});
+
+test('A correction can be withdrawn from the sheet without the files', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  pull.head = '';
+  await poll(page);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(codeIn(sheet(page))).toHaveCount(0);
+  await expect(field(page, 1)).toHaveValue('Garde le jour.');
+  await box(page, 1).getByRole('button').click();
+  await expect(merge(page)).toBeVisible();
+});
+
 test('While corrections wait the merge is not offered, and what sends them stands in its place', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await start(page);
   await expect(merge(page)).toBeVisible();
@@ -176,6 +204,9 @@ test('While corrections wait the merge is not offered, and what sends them stand
   await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-les.');
   for (const n of [1, 2]) await sheet(page).getByRole('button', { name: `Retirer la correction ${n}` }).click();
   await expect(merge(page)).toBeVisible();
+  const notice = sheet(page).locator('.undo > div');
+  await expect(notice).toBeInViewport({ ratio: 1 });
+  expect((await place(notice)).height).toBeGreaterThanOrEqual(38);
   await expect(foot(page).getByRole('textbox')).toHaveAttribute('placeholder', 'Écrire à l’agent…');
 
   await corrects(page, 9, 'Garde le jour.');
@@ -210,4 +241,19 @@ test('A new commit leaves the box where it is on the sheet, then its line has it
   await expect(field(page, 1)).toHaveAccessibleName('Correction 1, src/rates.ts, ligne 13');
   await expect.poll(() => off(page, 1, 13)).toBeLessThan(2);
   await expect(field(page, 1)).toHaveValue('Garde le jour.');
+});
+
+test('A second correction of the same line comes back to it after a commit', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  await page.keyboard.press('Control+Enter');
+  await expect(boxes(page)).toContainText('Envoyée à l’agent');
+  await corrects(page, 9, 'Et la nuit.', 2);
+  pull.head = '3'.repeat(40);
+  pull.files = [table({ start: 10 })];
+  await poll(page);
+  await expect(foot(page)).toContainText('Un nouveau commit est là.');
+  await page.keyboard.press('Escape');
+  await expect(field(page, 2)).toHaveAccessibleName(/ligne 13/);
+  await expect(line(page, 13)).toBeFocused();
 });

@@ -150,6 +150,8 @@ test('A press that selects some code opens nothing', { tag: '@flow' }, async ({ 
 test('The keyboard goes from one changed line to the next, corrects one, and comes back to it', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   await code(page).focus();
+  await page.keyboard.press('c');
+  await expect(code(page)).toBeFocused();
   await page.keyboard.press('j');
   await expect(taken(page, 8)).toBeFocused();
   await page.keyboard.press('j');
@@ -228,6 +230,8 @@ test('A box shows two lines at least and ten at most, and counts what does not f
   for (let i = 0; i < 14; i++) await page.keyboard.press('Enter');
   expect(await high()).toBeGreaterThan(10);
   expect(await high()).toBeLessThan(11);
+  await page.keyboard.press('Escape');
+  await expect(field(page, 1)).toHaveJSProperty('scrollTop', 0);
   await expect(field(page, 1)).toHaveJSProperty('ariaInvalid', null);
   await field(page, 1).fill('é'.repeat(1030));
   await expect(field(page, 1)).toHaveAttribute('aria-invalid', 'true');
@@ -258,6 +262,20 @@ test('No line opens a box in a window that sends nothing', { tag: '@flow' }, asy
   await expect(boxes(page)).toHaveCount(0);
   await expect(line(page, 9)).not.toHaveAttribute('tabindex');
   await expect(line(page, 9)).toHaveCSS('cursor', 'auto');
+});
+
+test('A thread that now answers read-only offers no new corrections', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await act(page, 'Écrire à l’agent…').click();
+  const read = rig.holdRequest('agent-history');
+  rig.subjects[0].note = 'Dernière réponse';
+  await poll(page);
+  await expect.poll(read.waiting).toBe(true);
+  read.release({ version: 1, live: false, messages: [], more: false });
+  const next = rig.holdRequest('agent-history');
+  await expect(beside(page)).toContainText('Lecture seule');
+  await expect(line(page, 9)).not.toHaveAttribute('tabindex');
+  next.pass();
 });
 
 test('Once its agent has finished no line opens a box, and what was written stays', { tag: '@flow' }, async ({ page }) => {
@@ -420,6 +438,36 @@ for (const width of [1512, 1200])
     expect(await place(button)).toEqual(before);
   });
 
+test('An earlier reading cannot replace another window’s receipt', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  await word(page).fill('Merci.');
+  const sent = rig.holdRequest('agent-message');
+  await page.evaluate(() => {
+    const [key, text] = Object.entries(localStorage).find(([key]) => key.includes(':corrections:'))!;
+    const state = JSON.parse(text);
+    const to = Object.keys(localStorage).find((name) => name.includes(':agent:') && name.endsWith(':draft'))!.slice(0, -6);
+    state.leaving = { operation: 'other', ids: [state.items[0].id], head: state.items[0].head, to, told: 'Un' };
+    localStorage.setItem(key, JSON.stringify(state));
+  });
+  await act(page, 'Renvoyer 2 corrections et un mot').click();
+  await expect.poll(sent.calls).toBe(1);
+  await expect.poll(() => pending(page)).toBe('other');
+  sent.release({ version: 1, message: null });
+  await expect(says(page)).toContainText('Pas parti');
+  expect(has(rig)).toEqual([]);
+});
+
+test('A refusal still shows when the next commit arrived during the send', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const held = rig.holdRequest('agent-message');
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect.poll(held.calls).toBe(1);
+  await commits(page, rig, table({ start: 10 }), changed('ci.yml'));
+  await expect(field(page, 1)).toHaveAccessibleName(/ligne 47/);
+  held.release('rejected');
+  await expect(says(page)).toContainText('Pas parti');
+});
+
 test('What did not leave says why, stays, and leaves again as the same message until it changes', { tag: '@flow' }, async ({ page }) => {
   const rig = await two(page);
   const press = () => act(page, 'Renvoyer 2 corrections').click();
@@ -557,7 +605,7 @@ test('The page where one corrects stays when the question of its agent is answer
   await corrects(page, line(page, 9), 'Garde le jour.');
   const question = page.locator('#main-pane [data-part=ask-decision]');
   await question.getByRole('radio').first().check();
-  await question.getByRole('button', { name: 'Envoyer la réponse' }).click();
+  await question.getByRole('button', { name: 'Envoyer « Oui »' }).click();
   await expect(question).toContainText('Je garde les filtres ?');
   await expect(field(page, 1)).toHaveValue('Garde le jour.');
   await expect(line(page, 9)).toBeVisible();
@@ -946,4 +994,15 @@ test('No key takes away the page of an agent whose corrections wait', { tag: '@f
   await title.focus();
   await page.keyboard.press('ArrowDown');
   await expect(title).not.toHaveText('Iris');
+});
+
+test('No key takes away the page of an agent while its corrections leave', { tag: '@flow' }, async ({ page }) => {
+  const rig = await two(page);
+  const held = rig.holdRequest('agent-message');
+  await act(page, 'Renvoyer 2 corrections').click();
+  await expect.poll(held.calls).toBe(1);
+  await name(page).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(name(page)).toHaveText('Iris');
+  held.pass();
 });

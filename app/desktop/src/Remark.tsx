@@ -144,6 +144,7 @@ export const Remark = memo(function Remark({ desk, one, level }: {
         rows={2}
         value={words}
         readOnly={leaves}
+        onBlur={(e) => { e.currentTarget.scrollTop = 0; }}
         limit={limited(words, { characters: mostCharacters })}
         aria-label={`Correction ${n}, ${placeOf(one)}`}
         placeholder="Ce qu’il faut changer ici…"

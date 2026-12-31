@@ -677,7 +677,8 @@ for (const where of pages)
     await expect(word, 'it stays until they have left').toBeVisible();
     await back.tap();
     await expect(figures).toHaveCount(0);
-    await expect(word).toBeVisible();
+    if (where === 'order') await expect(foot.getByRole('link', { name: 'Fusionner #241' })).toBeVisible();
+    else await expect(word).toBeVisible();
   });
 
 /** A larger text takes more lines above and under what scrolls in a dialog, and makes a higher button. */

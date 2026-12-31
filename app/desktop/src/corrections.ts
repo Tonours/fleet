@@ -48,6 +48,7 @@ function desk(key: string) {
     open,
     gone,
     adds: shared(false),
+    closed: shared(false),
     behind,
     flight,
     failed,

@@ -36,7 +36,7 @@ export function SendBack({ dialogue, name, act, word, held, off, leave }: {
     items.find(({ id, sent }) => !sent && limited(words[id] ?? '', { characters: mostCharacters }).past),
   );
   const full = desk.kept.useOf((state) => !letterBack(state));
-  const problem = desk.kept.useOf((state) => failed && letterBack(state)?.body === failed.still && failed.why);
+  const problem = desk.kept.useOf((state) => failed && dialogue.contents(state) === failed.still && failed.why);
 
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(

@@ -8,7 +8,7 @@ import { useBack } from './back';
 import { dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import { useLeftToSend } from './corrections';
-import { hears, type Member, type Scope } from './desktop';
+import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
@@ -283,6 +283,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
   /** The merge is not offered while the owner has corrections that did not leave. */
   const waits = useLeftToSend(scope, pr?.url);
+  /** Even without the files or their agent, what waits can still be read and withdrawn. */
+  const address = pullAt(pr?.url);
+  const change = pull ?? (address && { ...address, state: '' });
   const merging = state.act === 'Fusionner' && !recalled;
   const title = order.title || order.slug;
   const heard = heardOf(order);
@@ -428,17 +431,17 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             <div>
               {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
               <Change step={code} order={order} head={known?.head} slot={hold}>
-                {known && (
+                {change && (known || waits) ? (
                   <PullSection
                     scope={scope}
-                    pull={pull!}
+                    pull={change}
                     opens={sided ? Infinity : 0}
                     active={shown && (sided || !whole)}
-                    corrects={!!member && hears(member) && !!addressOf(scope, member) && !!scope.board.desktop.agentSend}
+                    corrects={!!member && !isFinished(member) && hears(member) && !!addressOf(scope, member) && !!scope.board.desktop.agentSend}
                     title={heading}
                     holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
                   />
-                )}
+                ) : undefined}
               </Change>
             </div>
             <div>
@@ -447,7 +450,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             <Course flow={flow} order={order} full={full} now={now} started={started} />
           </div>
-          {pull && <Withdrawn scope={scope} pull={pull} shown={shown} />}
+          {change && <Withdrawn scope={scope} pull={change} shown={shown} />}
         </div>
         <Margin
           scope={scope}

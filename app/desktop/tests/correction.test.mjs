@@ -370,6 +370,8 @@ test('one message takes all those that wait with the word under them, and the co
   const room = 8192 - bytes(says(false) + '\n\n');
   assert.equal(leaves('a'.repeat(room)).body, says(false) + '\n\n' + 'a'.repeat(room));
   assert.equal(leaves('a'.repeat(room + 1)), null);
+  state.words[a.id] = 'é'.repeat(1025);
+  assert.equal(leaves(''), null);
 });
 
 test('what became of a line is a fact, or is not known', () => {

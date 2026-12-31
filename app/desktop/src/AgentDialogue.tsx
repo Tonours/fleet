@@ -10,7 +10,7 @@ import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { inSentence, unsent } from './board';
 import { useCompletion } from './Completion';
-import { agentFinished, handed, letterBack, told, unsentOf, type Corrections } from './correction';
+import { agentFinished, handed, leftToSend, letterBack, told, unsentOf, type Corrections } from './correction';
 import { correctionsOf } from './corrections';
 import { hears, memberPull, type Scope } from './desktop';
 import {
@@ -64,7 +64,7 @@ export function waitsFor(scope: Scope, target: AgentTarget) {
   const { missions } = scope.board.desktop;
   const member = missions.flatMap(({ members }) => members).find(({ id, generation }) => id === target.thread && generation === target.generation);
   const pull = member && memberPull(member);
-  return !!pull && unsentOf(correctionsOf(scope, pull).kept.get()).length > 0;
+  return !!pull && leftToSend(correctionsOf(scope, pull).kept.get()) > 0;
 }
 
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
@@ -73,6 +73,10 @@ export function draftsOf(scope: Scope, thread: string) {
   const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next)?:draft$/, '') : [])));
   return [...keys].flatMap((key) => [inField(uncovered(waiting(key))), draftAt<string>(key + ':next:draft').get() ?? '']).filter((words) => words.trim());
 }
+
+/** A commit can move a correction without changing the words that failed to leave. */
+const contents = (state: Corrections, writing: Writing) =>
+  JSON.stringify([unsentOf(state).map(({ id }) => [id, state.words[id]]), toSend(writing)]);
 
 /** What the send button sends. Null when it is too long. */
 const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), inField(writing));
@@ -161,6 +165,9 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
   const [messages, show] = useState<AgentMessage[]>([]);
   const [readFailed, failRead] = useState(false);
   const [live, setLive] = useState<boolean>();
+  useLayoutEffect(() => {
+    if (shown && pull) desk.closed.set(live === false);
+  }, [shown, desk, live]);
   const [more, setMore] = useState(false);
   const [stream, setStream] = useState<AgentLine[]>([]);
   const [earlier, setEarlier] = useState(false);
@@ -355,8 +362,11 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     const back = desk.kept.get().leaving;
     if (back?.operation === operation)
       return inPlace(() => {
-        write(delivered(kept, message, back.told));
-        desk.kept.change(handed);
+        desk.kept.change((state) => {
+          if (state.leaving?.operation !== operation) return state;
+          write(delivered(kept, message, back.told));
+          return handed(state);
+        });
       });
     if (pendingOperation(receipt) === operation) write(delivered(kept, message));
     else change(kept);
@@ -434,6 +444,10 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     }
   }
 
+  /** A receipt that another window has left in its place belongs to that window. */
+  function release(operation: string) {
+    desk.kept.change((state) => state.leaving?.operation === operation ? { items: state.items, words: state.words } : state);
+  }
   /** The corrections that leave on `call`. Without it, what is known of them is the receipt that Fleet may have. */
   async function follow(call: Promise<{ message: AgentMessage | null }>, says: string, body?: string) {
     const back = desk.kept.get().leaving;
@@ -462,13 +476,13 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
       if (body) onSent();
       show((items) => [...items.filter((m) => m.seq !== message.seq), message].sort((a, b) => a.seq - b.seq));
     } catch (error) {
-      desk.kept.change(({ items, words, leaving }) => (leaving?.operation === operation ? { items, words } : { items, words, leaving }));
+      release(operation);
       const what = (state: Corrections) => letterBack(state, waiting(key), pull.number, back.head)?.body;
       const now = desk.kept.get();
       desk.failed.set({
         operation,
         body: body ?? what({ ...now, items: now.items.filter(({ id }) => ids.includes(id)) }),
-        still: what(now),
+        still: contents(now, waiting(key)),
         why: unsent(error) ?? `Pas parti : ${error === unheard ? 'Fleet ne l’a pas reçu' : inSentence(whyNot(error))}. ${ids.length > 1 ? 'Tes corrections restent' : 'Ta correction reste'} ici.`,
       });
     } finally {
@@ -481,16 +495,18 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     const kept = waiting(key);
     if (letterOf(kept) !== letterOf(writing)) return warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
     warn('');
-    /** From what this device has now: another window can have written there since. */
-    desk.kept.change((state) => state);
-    const letter = letterBack(desk.kept.get(), kept, pull.number, head);
+    const seen = desk.kept.get();
+    const letter = letterBack(seen, kept, pull.number, head);
     if (!letter?.ids.length) return;
     const { body, told, ids } = letter;
     const last = desk.failed.get();
     const operation = last?.body === body ? last.operation : operationId();
-    desk.kept.change((state) => ({ ...state, leaving: { operation, to: key, ids, told, head } }));
+    /** Never replace another window's receipt, or send on its behalf what it just changed. */
+    const leaving = { operation, to: key, ids, told, head };
+    desk.kept.change((state) => state.leaving || state !== seen ? state : { ...state, leaving });
+    if (desk.kept.get().leaving !== leaving) return;
     if (desk.kept.refused()) {
-      desk.kept.change(({ items, words }) => ({ items, words }));
+      release(operation);
       return warn('Reçu impossible à conserver. Rien envoyé.');
     }
     void follow(exchange(scope, 'agent-message', { target, epoch, operation, message: body }), 'Envoi…', body);
@@ -508,8 +524,8 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
   /** What was on its way to another agent of this pull request was not heard by this one: it waits again. */
   const elsewhere = shown && !!leaving && !returns && !flight;
   useEffect(() => {
-    if (elsewhere) desk.kept.change(({ items, words }) => ({ items, words }));
-  }, [elsewhere]);
+    if (elsewhere) release(leaving.operation);
+  }, [elsewhere, leaving]);
 
   /** Claude takes a message while it works. */
   const later = worker?.pane?.state === 'working' && worker.pane.harness !== 'claude';
@@ -633,6 +649,7 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     sendBack,
     /** The owner has a word to add to them. */
     said: !!toSend(writing).trim(),
+    contents: (state: Corrections) => contents(state, writing),
     /** What would leave with these corrections. */
     letterBack: (state: Corrections) => (pull ? letterBack(state, writing, pull.number, head) : null),
     /** It ends its turn before it reads what comes. */

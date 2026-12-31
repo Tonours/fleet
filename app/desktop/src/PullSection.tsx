@@ -379,6 +379,7 @@ export function PullSection({
   const heading = useId();
   const { item, activate, failure } = useWebLink(pull.url);
   const desk = correctionsOf(scope, pull);
+  const closed = desk.closed.use();
   /** While the owner writes on a line, the version that they read stays. The one that came shows once they leave the box. */
   const open = desk.open.useOf((one) => one?.id);
   const writes = active ? open : undefined;
@@ -474,7 +475,7 @@ export function PullSection({
           desk={desk}
           writes={writes}
           behind={behind}
-          corrects={corrects}
+          corrects={corrects && !closed}
           held={held}
           came={came}
           back={back}

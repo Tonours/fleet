@@ -103,7 +103,7 @@ type Version = { file: string; version: string };
 export type Came = { hand?: Version; keys?: Version; led?: Version };
 
 /** What holds the place of these corrections on the page, when it is their line. */
-const targetOf = (here: readonly Correction[]) => (here.length ? 'remark:' + here[0].id : undefined);
+const targetOf = (here: readonly Correction[]) => (here.length ? 'remark:' + (here.find((one) => !one.sent) ?? here[0]).id : undefined);
 
 /** One line, with the numbers of what is asked there. One that can be corrected takes the focus. */
 const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = [], target?: string) =>
@@ -526,7 +526,7 @@ export function FileChanges({
     e.preventDefault();
     const line = target.closest<HTMLElement>('[data-line]') ?? lineOf(target.closest('[data-part=remark]') ?? target);
     /** As a hand does: a page that follows its end stops there too. */
-    if (letter === 'c' && line) line.click();
+    if (letter === 'c') line?.click();
     else step((target.closest('[data-level]') && line) || target, letter === 'k');
   };
 

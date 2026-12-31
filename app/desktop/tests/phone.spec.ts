@@ -2,7 +2,8 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, here, hide, invitation, journal, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
+import { confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
+import { act, look, other, title } from './sheet';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
@@ -189,28 +190,29 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
       ...{ rig, request: 'order' },
       send: () => view.getByRole('button', { name: 'Lancer sur web' }).click(),
       kept: () => expect(text).toHaveValue('Réparer la redirection'),
-      done: () => expect(view.locator('[data-item]').filter({ hasText: 'Réparer la redirection' })).toBeVisible(),
+      done: () => expect(title(page)).toHaveText('Réparer la redirection'),
     };
   },
   async 'the end of an order and its reason'(page) {
-    const { rig, view } = await factory(page);
-    const end = view.getByRole('button', { name: 'Abandonner…' });
+    const { rig } = await factory(page);
+    await look(page, 'Exporter');
+    const end = async () => (await other(page, 'Abandonner…')).tap();
     const question = page.getByRole('alertdialog');
-    await end.tap();
+    await end();
     await question.getByLabel('Pourquoi').fill('Plus utile');
     await confirm(page, 'Annuler');
     return {
       ...{ rig, request: 'order' },
       async send() {
-        await end.tap();
+        await end();
         await confirm(page, 'Abandonner');
       },
       async kept() {
-        await end.tap();
+        await end();
         await expect(question.getByLabel('Pourquoi')).toHaveValue('Plus utile');
         await confirm(page, 'Annuler');
       },
-      done: () => expect(end).toHaveCount(0),
+      done: () => expect(act(page).getByRole('button', { name: 'Abandonné' })).toBeVisible(),
     };
   },
   async 'the line of a project'(page) {
@@ -258,6 +260,8 @@ interface Lasting {
   asks: string;
   row: Locator;
   act: Locator;
+  /** How high it is. */
+  high?: number;
   /** It says why it did not leave with the question, which is read again. */
   asked?: boolean;
 }
@@ -270,8 +274,9 @@ const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
     return { rig, asks: 'order', row, act: row.getByRole('button') };
   },
   async 'the restart of an order'(page) {
-    const { rig, view } = await factory(page, 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`');
-    return { rig, asks: 'order', row: view, act: view.getByRole('button', { name: /^(Relanc|Vérifier l’envoi)/ }) };
+    const { rig } = await factory(page, 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`');
+    await look(page, 'Exporter');
+    return { rig, asks: 'order', row: act(page), act: act(page).getByRole('button', { name: /^(Relanc|Vérifier l’envoi)/ }), high: 48 };
   },
   async 'the launch of an improvement'(page) {
     const { rig, view } = await factory(page);
@@ -317,7 +322,7 @@ test.describe('a phone', () => {
         await page.setViewportSize(viewport);
         await page.clock.install({ time: now });
         await pocket(page);
-        const { rig, asks, row, act, asked } = await prepare(page);
+        const { rig, asks, row, act, high = 44, asked } = await prepare(page);
         await act.scrollIntoViewIfNeeded();
         await page.clock.runFor(1000);
         const call = rig.holdRequest(asks);
@@ -330,7 +335,7 @@ test.describe('a phone', () => {
           const [over, under] = [(await line.boundingBox())!, (await act.boundingBox())!];
           expect(over.y + over.height, says).toBeLessThanOrEqual(under.y);
           expect(over.x, says).toBe(under.x);
-          expect({ ...under, y: 0 }, says).toEqual({ ...before, y: 0, height: 44 });
+          expect({ ...under, y: 0 }, says).toEqual({ ...before, y: 0, height: high });
           expect(Math.abs(under.y - before.y), says).toBeLessThan(1);
           for (const part of [line, act]) await expect(part).toBeInViewport({ ratio: 1 });
         };
@@ -338,6 +343,7 @@ test.describe('a phone', () => {
         await holds('Tu peux aller ailleurs');
         await page.clock.runFor(12_000);
         await holds('Le vérifier ne l’envoie pas une deuxième fois.');
+        expect((await line.getByText(/^1\d s$/).boundingBox())!.height, 'its seconds hold on one line').toBeLessThan(24);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
         if (asked) return;
         call.release('rejected');
@@ -418,10 +424,16 @@ test.describe('a phone', () => {
     await page.setViewportSize({ width: 360, height: 480 });
     await page.clock.install({ time: now });
     await pocket(page);
-    const { rig, asks, row, act } = await lasting['the restart of an order'](page);
-    const under = async (part: Locator) => (await part.boundingBox())!.y - (await row.boundingBox())!.y;
+    const { rig, asks, row, act } = await lasting['the launch of an improvement'](page);
+    const { improvements } = rig.chat.factory.study!;
+    /** With what follows it, its page can go on until it is at the top. */
+    for (const id of ['i1-3', 'i1-4', 'i1-5']) improvements.push({ ...improvements[0], id, title: `Autre amélioration, ${id}` });
+    const view = page.getByRole('region', { name: 'Usine', exact: true });
+    await page.clock.runFor(21_000);
+    await expect(view.getByText('Autre amélioration')).toHaveCount(3);
+    const under = async (part: Locator) => (await part.boundingBox())!.y - (await view.boundingBox())!.y;
     await page.clock.runFor(1000);
-    await row.evaluate((el, by) => (el.scrollTop += by), (await under(act)) - 4);
+    await view.evaluate((el, by) => (el.scrollTop += by), (await under(act)) - 4);
     expect(await under(act)).toBeCloseTo(4, 0);
     const call = rig.holdRequest(asks);
     await act.tap();
@@ -506,25 +518,24 @@ test.describe('a phone', () => {
     await pocket(page);
     let last: Reading | undefined;
     const rig = await open(page, (board) => void (last = board), true, true, { now });
-    await tool(page, 'Diagnostic');
-    const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
+    const here = await machine(page, 'atelier');
     const lost = rig.holdRequest('snapshot');
-    await dialog.getByRole('button', { name: 'Actualiser' }).click();
-    await expect(dialog.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+    await here.getByRole('button', { name: 'Lire à nouveau' }).click();
+    await expect(here.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
     await expect.poll(lost.waiting).toBe(true);
     /** The phone has its link back: what was being read never comes, and nothing has changed since. */
     const next = rig.holdRequest('snapshot');
     await page.evaluate(() => void dispatchEvent(new Event('online')));
     await expect.poll(next.waiting).toBe(true);
     next.release(last);
-    await expect(dialog.locator('button[data-waiting]')).toHaveCount(0);
+    await expect(here.locator('button[data-waiting]')).toHaveCount(0);
     /** It fails once the good reading is there: that one stays. */
     const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
     await heard(page, 'snapshot', read + 1);
-    await expect(dialog.getByText('Connecté', { exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+    await expect(here.getByText('Elle répond.', { exact: true })).toBeVisible();
+    await visit(page, 'Aujourd’hui');
+    await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
   });
 
   test('back from sleep, Fleet reads again at once and says how old the rest is', { tag: '@flow' }, async ({ page }) => {
@@ -552,7 +563,7 @@ test.describe('a phone', () => {
     lost.release('offline');
     await page.clock.runFor(400);
     await today(page).click();
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
+    await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
 
     const first = rig.holdRequest('snapshot');
     await page.reload();
@@ -648,7 +659,7 @@ test.describe('a computer', () => {
     const calls = journal(chat);
     const past = () => page.evaluate(() => [history.length, history.state]);
     const before = await past();
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : Ce poste, /);
+    await expect(source(page)).toHaveAccessibleName(/^Machine : Ce poste, /);
     const tools = await menu(page);
     await expect(tools.getByRole('menuitem', { name: 'Raccourcis' })).toBeVisible();
     await expect(tools.getByRole('menuitem', { name: 'Oublier cet ordinateur' })).toHaveCount(0);

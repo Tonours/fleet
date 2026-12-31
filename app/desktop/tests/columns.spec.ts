@@ -228,9 +228,11 @@ interface State {
   board?: (board: Reading) => void;
   /** The next readings fail this way. */
   failure?: string;
-  /** After the name of the source, for a screen reader. */
+  /** The machine gives no sign at all: its button says so. */
+  silent?: true;
+  /** After the name of the machine, for a screen reader. */
   says: string;
-  /** Beside « Actualiser ». */
+  /** Beside « Lire à nouveau ». */
   detail: string;
   /** A dot beside the name. */
   dot: boolean;
@@ -309,6 +311,7 @@ const states: Record<string, State> = {
   },
   offline: {
     failure: 'offline',
+    silent: true,
     says: 'hors connexion depuis 08:12',
     detail: 'relevé de 08:12',
     dot: true,
@@ -317,6 +320,7 @@ const states: Record<string, State> = {
   'offline after a reading cut short': {
     board: cutShort,
     failure: 'offline',
+    silent: true,
     says: 'hors connexion depuis 08:12, relevé partiel',
     detail: 'relevé de 08:12, relevé partiel',
     dot: true,
@@ -324,6 +328,7 @@ const states: Record<string, State> = {
   },
   'too slow to answer': {
     failure: 'timeout',
+    silent: true,
     says: 'Fleet ne répond pas depuis 08:12',
     detail: 'relevé de 08:12',
     dot: true,
@@ -366,7 +371,8 @@ for (const [name, state] of Object.entries(states))
       await poll(page);
     }
     await expect(field(page)).toHaveValue('Un brouillon');
-    await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + state.says);
+    await expect(source(page)).toHaveText(state.silent ? 'Ce poste ne répond plus' : 'Ce poste');
+    await expect(source(page)).toHaveAccessibleName(`Machine : Ce poste${state.silent ? ' ne répond plus' : ''}, ${state.says}`);
     await expect(source(page).locator('[data-part=late-dot]')).toHaveCount(state.dot ? 1 : 0);
     const late = page.locator('[data-part=late]');
     for (const space of ['Mes PR', 'Reviews', 'Fleet'] as const) {
@@ -382,7 +388,7 @@ for (const [name, state] of Object.entries(states))
       await expect(stopped(page).getByRole('button', { name: 'Réessayer' }), space).toHaveCount(state.failure ? 1 : 0);
     }
     const items = await menu(page);
-    await expect(items.getByRole('menuitem', { name: /^Actualiser/ })).toHaveText('Actualiser' + state.detail);
+    await expect(items.getByRole('menuitem', { name: /^Lire à nouveau/ })).toHaveText('Lire à nouveau' + state.detail);
     await page.keyboard.press('Escape');
     if (state.failure) {
       // From a list too.
@@ -394,7 +400,7 @@ for (const [name, state] of Object.entries(states))
       rig.options.failure = '';
       held.release(last);
       await expect(stopped(page)).toHaveCount(0);
-      await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
+      await expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
       await visit(page, 'Fleet');
     }
     await expect(field(page)).toHaveValue('Un brouillon');
@@ -408,13 +414,13 @@ test('A night offline is dated the same in the menu and above the field', { tag:
   rig.options.failure = 'offline';
   await poll(page);
   await expect(stopped(page).getByRole('status')).toHaveText('Hors connexion depuis 23:58.');
-  await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion depuis 23:58');
+  await expect(source(page)).toHaveAccessibleName('Machine : Ce poste ne répond plus, hors connexion depuis 23:58');
   await page.clock.fastForward('10:00');
   await poll(page);
   const said = stopped(page).getByRole('status');
   await expect(said).toHaveText(/^Hors connexion depuis (?!23:58\.)/);
   const [, since] = (await said.textContent())!.match(/^Hors connexion (depuis .+)\.$/)!;
-  await expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, hors connexion ' + since);
+  await expect(source(page)).toHaveAccessibleName('Machine : Ce poste ne répond plus, hors connexion ' + since);
 });
 
 test('A conversation that is turned off stops the field, and says nothing over a list', { tag: '@flow' }, async ({ page }) => {
@@ -496,7 +502,7 @@ test('A word says what is new for the owner in another view, source by source, a
   await mine();
 });
 
-test('The menu of the bar holds every subject, the sources and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
+test('The menu of the bar holds every subject, the machines and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare: (chat) => {
       for (const part of [chat.queue, chat.access, chat.blockages]) part.enabled = true;
@@ -504,8 +510,8 @@ test('The menu of the bar holds every subject, the sources and the tools, in one
   });
   const lines = async () => {
     const items = await menu(page);
-    const all = await items.locator('[role^=menuitem]').evaluateAll((rows) =>
-      rows.map((row) => ({ says: row.textContent, checked: row.ariaChecked, height: row.getBoundingClientRect().height })),
+    const all = await items.getByRole('menuitem').evaluateAll((rows) =>
+      rows.map((row) => ({ says: row.textContent, height: row.getBoundingClientRect().height })),
     );
     await page.keyboard.press('Escape');
     await expect(items).toHaveCount(0);
@@ -515,15 +521,13 @@ test('The menu of the bar holds every subject, the sources and the tools, in one
   const desk = await lines();
   expect(desk.map((line) => line.says)).toEqual([
     'Tous les sujets',
-    'Ce poste',
-    'macbook-work',
-    'Actualiserà jour',
-    'Diagnostic',
+    'Ce posterépond',
+    'macbook-workpas lue',
+    'Lire à nouveauà jour',
     'Agents bloqués',
     'Accès par dépôt',
     'Raccourcis?',
   ]);
-  expect(desk.map((line) => line.checked)).toEqual([null, 'true', 'false', null, null, null, null, null]);
   expect(desk.every((line) => line.height === 32)).toBe(true);
   // A phone has no key to learn, and a finger needs more room.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -534,19 +538,19 @@ test('The menu of the bar holds every subject, the sources and the tools, in one
 
 test('No line of the open menu moves when the tools of Fleet come or go', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
-  const items = page.getByRole('menu').locator('[role^=menuitem]');
+  const items = page.getByRole('menu').getByRole('menuitem');
   const lines = () =>
     items.evaluateAll((rows) => rows.map((row) => [row.firstChild!.textContent, Math.round(row.getBoundingClientRect().top)]));
   const every = page.getByRole('menuitem', { name: 'Tous les sujets' });
 
-  // A source that has not answered yet has no subject to list.
+  // A machine that has not answered yet has no subject to list.
   const first = rig.holdRequest('snapshot');
   await choose(page, 'macbook-work');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect.poll(first.waiting).toBe(true);
   await menu(page);
   const early = await lines();
-  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Actualiser', 'Diagnostic']);
+  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau']);
   first.release('unavailable');
   await expect(places(page)).toBeVisible();
   expect(await lines()).toEqual(early);
@@ -609,7 +613,7 @@ test('A menu opened from another one keeps the keyboard', { tag: '@flow' }, asyn
     await expect(page.getByRole('menu')).toHaveCount(1);
     await expect(page.getByRole('menu')).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(page.getByRole('menuitem').or(page.getByRole('menuitemradio')).first()).toBeFocused();
+    await expect(page.getByRole('menuitem').first()).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(next).toBeFocused();
@@ -632,22 +636,24 @@ test('The search finds what the menu holds', { tag: '@flow' }, async ({ page }) 
   const reach = async (words: string, line: string) => {
     await page.keyboard.press('Control+k');
     await search.getByRole('searchbox').fill(words);
-    await expect(search.getByRole('option')).toHaveText([line]);
+    await expect(search.getByRole('group', { name: 'Menu' }).getByRole('option')).toHaveText([line]);
+    // It comes after a decision with the same word.
+    await page.keyboard.press('ArrowUp');
     await page.keyboard.press('Enter');
     await expect(search).toHaveCount(0);
   };
   await field(page).focus();
-  await reach('diagnostic', 'Diagnostic');
-  await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
+  await reach('raccourcis', 'Raccourcis');
+  await expect(page.getByRole('dialog', { name: 'Raccourcis' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(field(page)).toBeFocused();
   await reach('tous les sujets', 'Tous les sujets');
   await expect(subjects(page)).toBeVisible();
   await page.keyboard.press('Escape');
-  await reach('actualiser', 'Actualiserà jour');
+  await reach('lire à nouveau', 'Lire à nouveauà jour');
   await expect(page.locator('header [aria-live]')).toHaveText('Relevé actualisé');
-  await reach('macbook', 'macbook-workSource Fleet');
-  await expect(source(page)).toHaveAccessibleName(/^Source Fleet : macbook-work/);
+  await reach('macbook', 'macbook-workMachine');
+  await expect(source(page)).toHaveAccessibleName(/^Machine : macbook-work/);
 });
 
 test('An agent opened from another view takes its place along the top, and Escape gives that view back', { tag: '@flow' }, async ({ page }) => {

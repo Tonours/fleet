@@ -6,6 +6,8 @@ import {
   filled,
   focusMark,
   headline,
+  machine,
+  menu,
   open,
   openCheck,
   recall,
@@ -16,13 +18,14 @@ import {
   tinted,
   today,
   tool,
+  visit,
 } from './rig';
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
-/** How fresh the source is, on its button. */
+/** How fresh the reading of the machine is, on its button. */
 const fresh = (page: Page, state: string) =>
-  expect(source(page)).toHaveAccessibleName('Source Fleet : Ce poste, ' + state);
+  expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + state);
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
 
 function makeMixed(b: Reading) {
@@ -236,7 +239,7 @@ test(
 );
 
 test(
-  'G2 · a late source is said once, above every space, and the menu opens its diagnostics',
+  'G2 · a late source is said once, above every space, and the menu opens the page that dates it',
   { tag: '@flow' },
   async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -300,19 +303,14 @@ test(
       expect(at, width + ' px').toEqual({ gap: 8, cut: false });
     }
 
-    // The menu of the bar opens the whole diagnostic, and gives the focus back.
+    // The menu of the bar opens the page of the machine, which takes the focus.
     await source(page).focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: 'Diagnostic' }).press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Connecté');
-    await expect(dialog).toContainText('GitHub');
-    await expect(dialog).toContainText('À actualiser');
-    await expect(dialog).toContainText('10:12');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(source(page)).toBeFocused();
+    await page.getByRole('menuitem', { name: 'Ce poste' }).press('Enter');
+    const here = page.getByRole('region', { name: 'Ce poste', exact: true });
+    await expect(here.getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(here).toContainText('Elle répond.');
+    await expect(here.getByRole('listitem').filter({ hasText: 'GitHub' })).toHaveText('GitHub10:12, plus rien depuis');
   },
 );
 
@@ -331,6 +329,7 @@ test(
         b.desktop.missions = [];
         b.threads.items = [];
         b.prs!.requests = [];
+        b.prs!.groups = [];
         b.prs!.read = mode === 'partial' ? 2 : 3;
         b.prs!.total = 3;
         b.paused = mode === 'paused';
@@ -340,23 +339,22 @@ test(
       { eligible: false },
     );
 
-    // What the menu says beside « Actualiser », and what the whole diagnostic concludes.
-    const dialog = page.getByRole('dialog', { name: 'Diagnostic' });
+    // What the menu says beside « Lire à nouveau », and what the page of the machine concludes.
+    const here = page.getByRole('region', { name: 'Ce poste', exact: true });
     const lateDot = source(page).locator('[data-part=late-dot]');
-    const diagnosed = async (detail: string, idle: boolean) => {
-      await source(page).click();
-      await expect(page.getByRole('menuitem', { name: /^Actualiser/ })).toHaveText('Actualiser' + detail);
-      await page.getByRole('menuitem', { name: 'Diagnostic' }).click();
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText(/Repos confirmé/)).toHaveCount(idle ? 1 : 0);
-      await page.keyboard.press('Escape');
-      await expect(dialog).toHaveCount(0);
+    const diagnosed = async (detail: string, concludes: RegExp) => {
+      const lines = (await menu(page)).getByRole('menuitem');
+      await expect(lines.filter({ hasText: 'Lire à nouveau' })).toHaveText('Lire à nouveau' + detail);
+      await lines.filter({ hasText: 'Ce poste' }).click();
+      await expect(here.getByRole('region', { name: 'Lectures' }).getByRole('paragraph')).toHaveText(concludes);
+      await visit(page, 'Fleet');
+      await expect(here).toHaveCount(0);
     };
 
     // 1. Confirmed idle.
     await fresh(page, 'tout est à jour');
     await expect(lateDot).toHaveCount(0);
-    await diagnosed('à jour', true);
+    await diagnosed('à jour', /^Repos confirmé/);
 
     // 2. Partial readout (connected, NOT idle). The menu says it, no line does: it could stay for days.
     mode = 'partial';
@@ -364,14 +362,14 @@ test(
     await fresh(page, 'relevé partiel');
     await expect(lateDot).toBeVisible();
     await expect(page.locator('[data-part=late]')).toBeEmpty();
-    await diagnosed('relevé partiel', false);
+    await diagnosed('relevé partiel', /^2 PR lues sur 3\.$/);
 
     // 3. Paused (NOT idle).
     mode = 'paused';
     await rig.refresh();
     await fresh(page, 'en pause');
     await expect(stopped(page)).toHaveText('Fleet est en pause, rien ne part.');
-    await diagnosed('en pause', false);
+    await diagnosed('en pause', /^État relevé pendant la pause\.$/);
 
     // 4. Disconnected with local draft preserved.
     mode = 'idle';
@@ -383,24 +381,24 @@ test(
     rig.state.offline = true;
     await rig.refresh();
     await expect(stopped(page)).toHaveText(/^Hors connexion depuis .+\. Ton brouillon est gardé\.Réessayer$/);
-    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : Ce poste, hors connexion depuis /);
+    await expect(source(page)).toHaveAccessibleName(/^Machine : Ce poste ne répond plus, hors connexion depuis /);
     await expect(lateDot).toBeVisible();
     await expect(input).toHaveValue(draft);
 
-    // Diagnostics dialog confirms local draft preservation and error guidance.
-    await tool(page, 'Diagnostic');
-    await expect(dialog).toContainText('Hors connexion');
-    await expect(dialog.getByText(/Repos confirmé/)).toHaveCount(0);
-    await expect(dialog.getByText('À jour', { exact: true })).toHaveCount(0);
-    await expect(dialog).toContainText('Brouillon local conservé');
-    await page.keyboard.press('Escape');
+    // The page of the machine confirms local draft preservation and error guidance.
+    await machine(page);
+    await expect(here).toContainText('Ne répond plus depuis');
+    await expect(here).toContainText('Vérifie que le daemon Fleet est lancé sur ce poste');
+    await expect(here).not.toContainText(/Repos confirmé|Elle répond|complet/);
+    await expect(here).toContainText('Ton brouillon est gardé.');
+    await visit(page, 'Fleet');
 
     // Recover online -> draft still intact, returns to confirmed idle.
     rig.state.offline = false;
     await stopped(page).getByRole('button', { name: 'Réessayer' }).click();
     await expect(stopped(page).getByRole('button')).toHaveCount(0);
     await fresh(page, 'tout est à jour');
-    await diagnosed('à jour', true);
+    await diagnosed('à jour', /^Repos confirmé/);
     await expect(input).toHaveValue(draft);
   },
 );
@@ -478,13 +476,11 @@ for (const [width, height, colorScheme] of [
         expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
       }
 
-      // Diagnostics dialog meets text & outline contrast and Escape restores focus cleanly.
-      await tool(page, 'Diagnostic');
-      await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
+      // The page of the machine meets text & outline contrast.
+      await expect((await machine(page)).getByRole('heading', { level: 1 })).toBeFocused();
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
-      await page.keyboard.press('Escape');
-      await expect(source(page)).toBeFocused();
+      await visit(page, 'Fleet');
 
       await page.keyboard.press('Tab');
       const overflow = await page.evaluate(() =>
@@ -527,9 +523,7 @@ test('G2 · a pending receipt prevents confirmed idle even after the decision di
   cleared = true;
   await page.reload();
   await expect(page.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
-  await tool(page, 'Diagnostic');
-  await expect(page.getByRole('dialog', { name: 'Diagnostic' })).toBeVisible();
-  await expect(page.getByRole('dialog').getByText(/Repos confirmé/)).toHaveCount(0);
+  await expect((await machine(page)).getByRole('region', { name: 'Lectures' }).getByRole('paragraph')).toHaveText('Relevé complet.');
   held.release('offline');
 });
 

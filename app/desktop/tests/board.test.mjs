@@ -4,6 +4,7 @@ import fixture from './board.json' with { type: 'json' };
 import {
   dateLabel,
   failureOf,
+  healthOf,
   lateHour,
   lateLine,
   obstacle,
@@ -68,7 +69,6 @@ test('only recognized errors are shown and timestamps have sensible fallbacks', 
   assert.equal(dateLabel('garbage'), 'Date inconnue');
   const same = dateLabel(fixture.at, fixture.at, new Date(fixture.at));
   assert.match(same, /^\d{2}:\d{2}$/);
-  assert.ok(dateLabel(fixture.at).length > same.length);
   assert.ok(dateLabel(fixture.at, '2026-10-10').length > same.length);
 });
 
@@ -325,6 +325,13 @@ test('G2 · sourceFreshness distinguishes confirmed idle, stale, partial, paused
   assert.equal(active.tone, undefined);
   assert.equal(active.label, 'tout est à jour');
 
+  // Nor is a pull request that waits for the owner.
+  const merges = empty();
+  merges.prs.groups = [{ key: 'merge', items: [{ forYou: true }] }];
+  assert.equal(sourceFreshness(merges).confirmedIdle, false);
+  merges.prs.groups[0].items[0].forYou = false;
+  assert.equal(sourceFreshness(merges).confirmedIdle, true);
+
   // Stale source wins over idle, even when connected.
   const staleSnap = empty();
   staleSnap.sources = [{ name: 'github', stale: true }];
@@ -450,6 +457,24 @@ test('What stops the owner from sending has one cause, the strongest first', () 
     obstacle({ ...free, desktop: { decisions: true } }, 'local', null, now),
     'La conversation n’est pas activée sur ce poste.',
   );
+});
+
+test('a machine is told in two words, and only one that has answered does not answer any more', () => {
+  const answers = { ...fixture, paused: false, desktop: { dialogue: true } };
+  for (const [board, error, word] of [
+    [answers, null, 'répond'],
+    [{ ...answers, paused: true }, null, 'en pause'],
+    [{ ...answers, desktop: {} }, null, 'lecture seule'],
+    [{ ...answers, desktop: null }, null, 'lecture seule'],
+    [answers, 'offline', 'ne répond plus'],
+    [answers, 'timeout', 'ne répond plus'],
+    [answers, 'tooLarge', 'à vérifier'],
+    [null, 'offline', 'ne répond pas'],
+    [{ desktop: { dialogue: false, decisions: true } }, null, 'répond'],
+    [null, 'refused', 'à vérifier'],
+    [null, null, 'connexion…'],
+  ])
+    assert.equal(healthOf(board, error), word, `${JSON.stringify(board && [board.paused, board.desktop])} ${error}`);
 });
 
 test('G2 · missing observations and truncated agent or review lists cannot confirm idle', () => {

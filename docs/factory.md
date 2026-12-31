@@ -92,10 +92,12 @@ assessment keeps the previous one and leaves the order journal intact
 ### Read the numbers
 
 The overview covers the last 40 closed orders. Each comparison uses only
-the project and repository pairs that supplied the quotes. The reference
-orders closed before the first order of the study began. Later orders must
-start after activation and be closed. Both sides exclude the whole study
-batch and the order implementing the change. Fleet looks at up to 40 candidates
+the project and repository pairs that supplied the quotes. Reference orders
+closed before the earliest start among orders studied for the first time.
+If every order was studied before, the cutoff is the start of this study.
+A late correction therefore cannot move the cutoff back to an old incident.
+Later orders must start after activation and be closed. Both sides exclude
+the whole study batch and the order implementing the change. Fleet looks at up to 40 candidates
 per side, stopping at ten that can answer the chosen question. The figures
 can change when further evidence arrives. The study prompts you to review
 the result at ten eligible orders, when the search reaches its limit, or
@@ -107,7 +109,9 @@ complete counters, even if the text of the study was shortened. An order
 without a Logic review says nothing about what that review
 would have found. A failure counts at most once per order. The 95% Wilson
 interval gives a sense of sample uncertainty. Similar orders can share a cause,
-and the workload, model and rules can all change together. Read the orders
+and the workload, model and rules can all change together. Fleet flags differences
+in the rules, recipe, requested model and effort recorded at admission. Each
+sample counts missing settings separately. Read the orders
 before drawing a conclusion. A token total includes complete counts only.
 Partial and missing counts appear separately.
 

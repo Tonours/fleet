@@ -319,16 +319,18 @@ GitHub nothing and moves nothing.
   and `traces`. A restart inferred from the request has source `request`. Only
   source `owner` confirms it. Abandoned orders keep outcome `abandoned`.
 - At admission the order records available version digests. `recipe` identifies
-  the applied recipe, `recipeFile` its source file. `rules` covers the installed
-  agent rules, Claude global instructions, implementation loop, review and
-  review rounds, plus the plan-implement, implement, review and code-quality
-  skills. Missing components have a null digest. Routing, reviewer and study
+  the applied recipe, `recipeFile` its source file. `rules` identifies the installed
+  Markdown under `workflow` and `skills/shared`, plus `claude/claude-global.md`.
+  The snapshot uses relative paths and file digests. Without any instructions
+  or with an incomplete scan, the digest is null. Limits are 512 directory entries, 4 MiB
+  in total and 2 MiB per file. Routing, reviewer and study
   reader versions are separate. A digest identifies installed bytes and
   cannot establish which instructions an agent followed.
 - A new owner outcome makes that closed order unread once per observed
   revision. A completed study records the revisions it received. The reader
   reports `countersComplete` independently of digest length. Older readers
-  use `complete` for both. Missing counters have no weight in comparisons.
+  use `complete` for both. A positive failure or repeat count proves an
+  affected order. A clean tool result requires both counts to be zero.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
 - The `last` study, and each of the `earlier` ones that its improvements come from, has an `id` and counts its orders by
@@ -339,7 +341,11 @@ GitHub nothing and moves nothing.
   costs, recurring problems and the pilot. For each binary metric, `affected`
   counts orders within `eligible`, `unknown` counts exclusions and `interval`
   is a pair of fractions or null. [Reading the figures](factory.md#read-the-numbers)
-  explains the windows.
+  explains the windows. Diagnostics, each window and the combined comparison
+  can include `provenance`. Each of `rules`, `recipe`, `model` and `effort`
+  reports `distinct` known values and `unknown` orders at admission. Model and
+  effort describe requests. `comparison.from` is the exclusive cutoff for the
+  reference orders, in milliseconds since the Unix epoch.
 - A measured improvement has a `metric` and a `remedy`. Its `learning` object
   has its own `revision`, `bound` target flag, `route`, `stage`, comparison,
   guardrails, experiment summary and owner decisions. Stages are `open`,

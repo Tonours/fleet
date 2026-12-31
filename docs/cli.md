@@ -464,7 +464,7 @@ before the next study count as one order. Once ten orders wait, Fleet runs
 a study by itself.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
-- `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
+- `--start` starts a pending improvement as an order when its project takes them. Otherwise a thread opens a PR. Changes to Fleet or Etabli always go through a thread. You merge the PR.
 - `--dismiss` sets it aside. The next studies are told so.
 - `--record-file <file>` [records an observation](#record-an-observation), a decision or an experiment result.
 - `--experiment <improvement-id>` [prepares a synthetic test](#test-a-proposal) for a measured proposal.
@@ -483,13 +483,17 @@ The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli
 targets. A shared proposal must refer to the same checkout. Changing how a
 project takes work leaves the identity of already delivered work intact.
+The reader sees whether the owner edited a brief before launch. The verdict
+applies to the work as launched. A new verdict brings the proposal back to
+the top of recent decisions.
 
 An order can have complete counts even when the reader shortened a long
 digest. A later study with missing traces preserves previous complete counts.
-A repeated read requires the same inputs in one session before a possible edit.
-Opaque shell reads leave the read count unknown unless the reader saw a
-repeat. Tool failures and repetitions are observations. Check why they
-happened before deciding whether a change would help.
+Repeated reads need identical explicit read arguments within one session.
+A possible edit by any participant separates them. Shell activity alone says
+nothing about file reads. The tool measure includes repeated reads and searches,
+identical consecutive calls to other tools in one trace and failed calls.
+Check why they happened before deciding whether a change would help.
 
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
 

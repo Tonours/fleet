@@ -398,6 +398,9 @@ In the [example study](screenshots/factory-study.png), one order has
 incomplete traces. Expand **Mesures** to see how many orders contributed
 to each measure.
 
+The **Améliorer** badge includes pending proposals and decisions due for
+confirmation or review. An ended agent can still have an open PR. The owner
+count includes that improvement once, even if a merge check is also due.
 Use **Voir le suivi** to follow a decision. A merge leaves the proposal waiting
 for **Confirmer la mise en service**. Use **Dresser le bilan** once you have
 observations and **Revoir le bilan** to correct them. A finding of harm asks

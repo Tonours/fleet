@@ -8,8 +8,8 @@ use common::{
 };
 use fleet::config::load::{LoadResult, Overlay, load_config_dir, load_config_in};
 use fleet::config::schema::{
-    AgentSpec, AutomationMode, AutomationOn, AutomationSpec, AutonomyLevel, CatchUp,
-    FirebaseConfig, FleetConfig, HarnessKind, HarnessProfile, LinearMode, ProjectRelay,
+    AgentSpec, AutomationMode, AutomationOn, AutomationSpec, AutonomyLevel, Balancer, CatchUp,
+    FirebaseConfig, FleetConfig, HarnessKind, HarnessProfile, LinearMode, Machine, ProjectRelay,
     ProjectSpec, RelayGo, Rules, Runtime, Trigger, WakeRule, autonomy_of, is_cron, is_time_zone,
     wake_rule_enabled,
 };
@@ -656,6 +656,121 @@ fn refuses_an_empty_verify_fixes_skill_and_unknown_keys_in_council() {
         &write_fleet(toml_fixture(format!("{base}[council]\nskill = \"x\"\n"))).config_dir(),
         &["fleet.toml: council: Unrecognized key: \"skill\""],
     );
+}
+
+// it: leaves the balancer off by default, takes its machines in [balancer], and refuses bad ones with their path
+#[test]
+fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_with_their_path() {
+    let bin = temp_dir();
+    let node = text(&fake_binary(bin.path(), "node"));
+    let base = format!("timezone = \"UTC\"\n[binaries]\nnode = \"{node}\"\nherdr = \"{node}\"\n");
+    let balancer = |body: &str| {
+        loaded(load_config_dir(
+            &write_fleet(toml_fixture(format!("{base}{body}"))).config_dir(),
+        ))
+        .balancer
+    };
+    let mini = "[[balancer.machines]]\nname = \"minimarchy\"\nssh = \"mini.lan\"\n";
+    let machine = Machine {
+        name: "minimarchy".to_string(),
+        ssh: "mini.lan".to_string(),
+        threads: None,
+        code: None,
+    };
+    let off = Balancer {
+        enabled: false,
+        min_memory_gb: 3,
+        min_disk_gb: 15,
+        threads: None,
+        machines: Vec::new(),
+    };
+    assert_eq!(balancer(""), off);
+    assert_eq!(balancer("[balancer]\nenabled = false\n"), off);
+    assert_eq!(
+        balancer(mini),
+        Balancer {
+            machines: vec![machine.clone()],
+            ..off.clone()
+        }
+    );
+    assert_eq!(
+        balancer(&format!(
+            "[balancer]\nenabled = true\nmin-memory-gb = 64\nmin-disk-gb = 1000\nthreads = 1\n{mini}threads = 2\ncode = false\n[[balancer.machines]]\nname = \"i7\"\nssh = \"i7\"\n"
+        )),
+        Balancer {
+            enabled: true,
+            min_memory_gb: 64,
+            min_disk_gb: 1000,
+            threads: Some(1),
+            machines: vec![
+                Machine {
+                    threads: Some(2),
+                    code: Some(false),
+                    ..machine
+                },
+                Machine {
+                    name: "i7".to_string(),
+                    ssh: "i7".to_string(),
+                    threads: None,
+                    code: None,
+                },
+            ],
+        }
+    );
+    let nine: String = (1..=9)
+        .map(|n| format!("[[balancer.machines]]\nname = \"m{n}\"\nssh = \"m{n}\"\n"))
+        .collect();
+    for (body, refusal) in [
+        (
+            "[balancer]\nenabled = true\n".to_string(),
+            "fleet.toml: balancer.enabled: needs at least one [[balancer.machines]]",
+        ),
+        (
+            "[balancer]\nenabled = \"yes\"\n".to_string(),
+            "fleet.toml: balancer.enabled: Invalid input: expected boolean, received string",
+        ),
+        (
+            "[balancer]\nmin-memory-gb = 0\n".to_string(),
+            "fleet.toml: balancer.min-memory-gb: must be a whole number from 1 to 64",
+        ),
+        (
+            "[balancer]\nmin-disk-gb = 1001\n".to_string(),
+            "fleet.toml: balancer.min-disk-gb: must be a whole number from 1 to 1000",
+        ),
+        (
+            "[balancer]\nthreads = 1.5\n".to_string(),
+            "fleet.toml: balancer.threads: must be a whole number from 1 to 64",
+        ),
+        (
+            "[balancer]\nmachine = \"mini\"\n".to_string(),
+            "fleet.toml: balancer: Unrecognized key: \"machine\"",
+        ),
+        (
+            format!("{mini}{mini}"),
+            "fleet.toml: balancer.machines.1.name: minimarchy is already a machine",
+        ),
+        (
+            mini.replace("minimarchy", "local"),
+            "fleet.toml: balancer.machines.0.name: is reserved for this machine",
+        ),
+        (
+            mini.replace("mini.lan", "-oProxyCommand=x"),
+            "fleet.toml: balancer.machines.0.ssh: must be a letter or digit",
+        ),
+        (
+            format!("{mini}cpus = 4\n"),
+            "fleet.toml: balancer.machines.0: Unrecognized key: \"cpus\"",
+        ),
+        (
+            nine,
+            "fleet.toml: balancer.machines: Too big: expected array to have <=8 items",
+        ),
+    ] {
+        expect_refused(
+            &write_fleet(toml_fixture(format!("{base}{body}"))).config_dir(),
+            &[refusal],
+        );
+    }
 }
 
 // it: takes the idle commands as lists starting with an executable in [host], none by default, and refuses bad commands and unknown keys

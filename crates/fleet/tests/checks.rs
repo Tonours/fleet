@@ -96,6 +96,7 @@ fn fleet(agents: Vec<AgentSpec>, projects: Vec<ProjectSpec>) -> FleetConfig {
         modes: std::collections::BTreeMap::new(),
         mode: None,
         host: Host::default(),
+        balancer: Default::default(),
         linear: None,
         slack: None,
         firebase: None,

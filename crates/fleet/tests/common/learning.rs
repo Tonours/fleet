@@ -401,13 +401,13 @@ fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
             let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
             let work = work(&made).await;
             let conn = db(&made.env);
-            // Replay migration 105 with a real admission and just the fields
-            // that a schema 104 daemon recorded for this proposal.
+            // Replay migration 106 with a real admission and just the fields
+            // that a schema 105 daemon recorded for this proposal.
             conn.execute_batch(
                 "DROP TABLE factory_learning;
                  DROP INDEX factory_improvement_work;
                  UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute');
-                 PRAGMA user_version=104;",
+                 PRAGMA user_version=105;",
             ).unwrap();
             fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))
                 .unwrap()

@@ -162,7 +162,7 @@ For the optional Fleet Desktop window, follow the [recovery sequence](desktop-re
 
 **Orders across versions.** The daemon judges an order by its own rules, from the same record. A version from before [ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md) takes the word of an agent for an answer to the last round of a review, except of a Threat review in a project with `threatAlways`: an order that waited for you to arbitrate becomes `ready`, its PR leaves draft and you are told to merge it. Put these orders aside first with [`fleet order suspend`](cli.md#fleet-order-suspend-and-fleet-order-resume). Updating does the reverse: an order that was `ready` that way is held for you, and its PR stays out of draft. A version from before [ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md) also holds an order for a review that said `BLOCK` over `medium` and `low` remarks. Updating lets such an order go on. One whose `BLOCK` names nothing stays held.
 
-**Factory feedback across versions.** Schema 105 adds `factory_learning`.
+**Factory feedback across versions.** Schema 106 adds `factory_learning`.
 Keep the daemon and watchdog together. Existing orders and studies keep their
 evidence. A delivery without a recorded assessment has an unknown outcome.
 An earlier proposal without an identified checkout can still be read or set

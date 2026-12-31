@@ -104,12 +104,13 @@ Every binary except `node` must be an executable file. Run setup again after you
 | `firebase.google_services` | with `[firebase]` | Absolute path of the `google-services.json` that the Firebase console gives for the Android app `com.tonours.fleet.desktop`. Turns on the [alerts on your phones](spec/phone-link.md#alerts). |
 | `firebase.keychain` | no | The Keychain service of the JSON key of the service account that sends, with the same rules as `linear.keychain`. Defaults to `fleet-firebase`. |
 
-### Alerts, host, profiles and modes
+### Alerts, host, balancer, profiles and modes
 
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `alerts.thread_tokens_per_day` | no | A whole number of tokens, `0` or more. Once per local day, a thread whose fresh tokens since local midnight (input without cache reads, plus output) pass it raises one `spend` event: a herdr notification and a Slack message that you can dismiss. It stops and throttles nothing. Defaults to `5000000`; `0` turns the alert off. See [ADR 0043](adr/0043-thread-spend-alert.md). |
 | `host.idle` | no | Where your idle time is read. See [Owner idle on a remote Mac](#owner-idle-on-a-remote-mac). |
+| `balancer` | no | Other machines this daemon may start threads on, off by default. See [Several machines](#several-machines). |
 | `profiles.<name>` | no | A named harness profile: `kind` (required), optional `model`, `effort`, `args`, `contextLimit` and `fallback`. See [Profiles](#profiles). |
 | `relay.adversaries` | no | The profiles a relay may run as its plan adversary. See [Relay](#relay). |
 | `modes.<name>` | no | Homes and profiles a mode replaces. See [Modes](#modes). |
@@ -369,6 +370,33 @@ listener {
 ```
 
 logind takes the hint only for a graphical session: `loginctl show-session auto -p Type` must say `wayland` or `x11`. The idle time counts from the hint, so it is short of the real one by the `timeout`. Check that `IdleAction` in `logind.conf` is still `ignore`, its default, or logind acts on the hint too. With no session open, the sample is skipped.
+
+## Several machines
+
+`[balancer]` lists the machines that can take thread starts from this daemon. Each one runs its own Fleet. It is off unless `enabled = true`, and this version only checks these keys: no thread starts on another machine yet.
+
+```toml
+[balancer]
+enabled = true
+
+[[balancer.machines]]
+name = "minimarchy"
+ssh = "minimarchy"
+threads = 2
+code = false
+```
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `balancer.enabled` | no | `true` turns it on and needs at least one machine. Defaults to `false`, which keeps the machines listed. |
+| `balancer.min-memory-gb` | no | The available memory a machine needs to take a start, from 1 to 64. Defaults to `3`. |
+| `balancer.min-disk-gb` | no | The free disk a machine needs to take a start, from 1 to 1000. Defaults to `15`. |
+| `balancer.threads` | no | How many threads this machine runs at once, from 1 to 64. Defaults to half its CPU threads. |
+| `balancer.machines` | with `enabled = true` | Up to 8 machines. |
+| `name` | yes | Its name in the logs, in `[a-z][a-z0-9-]*`, used once. `local` is reserved. |
+| `ssh` | yes | Its host in your `~/.ssh/config`. |
+| `threads` | no | How many threads it runs at once, from 1 to 64. Defaults to half its CPU threads. |
+| `code` | no | Whether it takes threads with a repo. Defaults to `true` from 8 CPU threads. |
 
 ## Automations
 

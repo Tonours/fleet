@@ -226,7 +226,7 @@ impl Threads {
     /// Whether a thread, live or resolved, has the name `slug` in the project.
     pub fn holds(&self, project: &str, slug: &str) -> CallResult<bool> {
         let holders = self.storage.thread_by_ref(&format!("{project}/{slug}"))?;
-        Ok(!holders.is_empty())
+        Ok(!holders.is_empty() || self.storage.dispatch_on(project, slug)?.is_some())
     }
 
     /// Refuses a slug a live thread has, or a resolved thread whose worktree
@@ -247,6 +247,11 @@ impl Threads {
                 kept.id,
                 kept.kept.as_deref().unwrap_or("worktree kept")
             ))),
+            (None, None) if self.storage.dispatch_on(slug, name)?.is_some() => {
+                Err(CallError::Refused(format!(
+                    "thread start refused: {slug}/{name} is already a thread on another machine"
+                )))
+            }
             (None, None) => Ok(()),
         }
     }
@@ -1201,6 +1206,7 @@ impl Threads {
                 target.as_ref().map(|(n, url)| (*n, url.as_str())),
                 Some((&binding, request)),
                 None,
+                None,
             )?
         } else {
             match (&mode, pr, pr_target.as_deref()) {
@@ -1215,6 +1221,7 @@ impl Threads {
                     None,
                     None,
                     Some(work),
+                    None,
                 )?,
                 (StartMode::PrEvent(guard), _, _) => self
                     .storage

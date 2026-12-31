@@ -33,6 +33,7 @@ macro_rules! undo_desktop {
     ($rest:literal) => {
         concat!(
             "DROP TABLE factory_learning; ",
+            "DROP TABLE dispatches; DROP TABLE dispatch_receipts; ",
             "ALTER TABLE tickets DROP COLUMN order_request; ",
             "DROP TABLE factory_improvements; DROP TABLE factory_studies; ",
             "DROP TRIGGER factory_orders_branch; DROP TABLE factory_facts; DROP TABLE factory_orders; ",
@@ -5133,9 +5134,10 @@ fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
 fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);
-    let old = seed_at(&path, 104);
+    let old = seed_at(&path, 105);
     old.execute_batch(
-        "INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
+        "INSERT INTO dispatch_receipts(dispatch,thread,created_at) VALUES ('sent','worker','a');
+         INSERT INTO factory_studies(orders,status,started_at,ended_at) VALUES ('[]','complete','a','b');
          INSERT INTO factory_improvements(id,study,body) VALUES ('i1-1',1,'{}');"
     ).unwrap();
     drop(old);
@@ -5162,10 +5164,12 @@ fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorab
         .unwrap()
     };
     assert_eq!(count(&raw(&path), "factory_learning"), 1);
+    assert_eq!(count(&raw(&path), "dispatch_receipts"), 1);
     let restore = dir.path().join("restore.sqlite");
     fs::copy(&pre_migration_backups(&dir)[0], &restore).unwrap();
     let restored = raw(&restore);
-    assert_eq!(user_version(&restored), 104);
+    assert_eq!(user_version(&restored), 105);
+    assert_eq!(count(&restored, "dispatch_receipts"), 1);
     assert_eq!(count(&restored, "factory_improvements"), 1);
     assert!(restored.prepare("SELECT * FROM factory_learning").is_err());
 }
@@ -5176,7 +5180,7 @@ fn schema_parity() {
     let dir = temp_dir();
     let path = db_path(&dir);
     migrate(&path).close().expect("close");
-    let expected = fs::read_to_string(fixture("schema-v105.txt")).expect("schema fixture");
+    let expected = fs::read_to_string(fixture("schema-v106.txt")).expect("schema fixture");
     assert_eq!(schema_dump(&raw(&path)), expected);
     let prepared = dir.path().join("prepared.sqlite");
     open(&prepared).close().expect("close");
@@ -5202,7 +5206,7 @@ fn a_released_v99_database_upgrades_to_the_current_schema() {
     assert_eq!(tables(&schema_dump(&old)), tables(&released));
     drop(old);
     open(&path).close().expect("upgrade");
-    let current = fs::read_to_string(fixture("schema-v105.txt")).expect("current schema");
+    let current = fs::read_to_string(fixture("schema-v106.txt")).expect("current schema");
     assert_eq!(schema_dump(&raw(&path)), current);
 }
 

@@ -450,6 +450,7 @@ test('Messages from the same hour count separately, even across readings', { tag
 test('The thread follows its end in both directions as a phone turns', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   const rig = await talks(page);
+  await scrolls(talk(page), 200);
   await page.setViewportSize({ width: 390, height: 844 });
   await atEnd(page);
   says(rig, worker.id, 'Après la rotation.', now + 1);
@@ -487,4 +488,21 @@ test('A taller view clears the count as soon as the new message shows', { tag: '
   await expect.poll(() => under(page)).toBeGreaterThan(0);
   await expect(newer(page)).toHaveCount(0);
   held.pass();
+});
+
+test('A first reading that succeeds on retry opens on the latest message', { tag: '@flow' }, async ({ page }) => {
+  const rig = await works(page, [ready()]);
+  await visit(page, 'Usine');
+  const held = rig.holdRequest('agent-history');
+  const stream = rig.holdRequest('agent-stream');
+  await lineOf(page, 'redirection').click();
+  await open(page);
+  await expect.poll(held.waiting).toBe(true);
+  await expect.poll(stream.waiting).toBe(true);
+  for (let n = 1; n <= 14; n++) says(rig, worker.id, `Étape ${n}. ${long}`, now + n);
+  held.pass();
+  stream.release('timeout');
+  await expect(agent(page)).toContainText('Son dernier message n’a pas pu être lu.');
+  await expect(row(page, 'Étape 14.')).toBeVisible();
+  await atEnd(page);
 });

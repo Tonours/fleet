@@ -16,6 +16,7 @@ import { pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } fr
 import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
 import { inView } from './inView';
+import { beside, useMedia } from './media';
 import { behindModal } from './modal';
 import { moving } from './motion';
 import { useNewer } from './newer';
@@ -193,20 +194,25 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
   const dialogue = useAgentDialogue({
     scope, target, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
   });
-  const { entries, known, kept, take, pending, call, written, ready } = dialogue;
+  const { entries, kept, take, pending, call, written, ready } = dialogue;
   const lines = whole ? threadOf(dialogue, full) : [];
   const focus = () => notes.current?.focus({ preventScroll: true });
   const letters = useRef(written);
   /** Messages and facts arrive independently. The first reading of either is history. */
-  const drawn = useRef<{ keys: ReadonlySet<string>; messages: boolean; facts: boolean }>(undefined);
+  const drawn = useRef<{ keys: ReadonlySet<string>; messages: boolean; facts: boolean; loading: boolean }>(undefined);
   const below = useRef<string>(undefined);
   useLayoutEffect(() => {
     const was = drawn.current;
-    drawn.current = whole ? { keys: new Set(lines.map(({ key }) => key)), messages: known, facts: !!full } : undefined;
+    drawn.current = whole ? {
+      keys: new Set(lines.map(({ key }) => key)),
+      messages: dialogue.done !== undefined || !!was?.messages,
+      facts: !!full,
+      loading: dialogue.loading,
+    } : undefined;
     const came = was ? lines.filter((line) => {
       if ('note' in line || was.keys.has(line.key)) return false;
       if (!('said' in line)) return was.facts;
-      return was.messages && !dialogue.loading;
+      return was.messages && !was.loading && !dialogue.loading;
     }) : [];
     /** What the owner sends leads to the end by itself. */
     const comes = came.find((line) => !('said' in line && line.said.kind === 'mine'))?.key;
@@ -230,15 +236,20 @@ function Talk({ scope, target, member, full, name, late, shown, whole, talk, chi
     talk(true);
     toEnd('request' + sent);
   }, [sent]);
-  const opened = useRef(false);
+  const sided = useMedia(beside);
+  const opened = useRef({ whole: false, sided });
   useLayoutEffect(() => {
-    if (opened.current === whole) return;
-    opened.current = whole;
+    const was = opened.current;
+    opened.current = { whole, sided };
+    if (was.whole === whole) {
+      if (whole && sided && !was.sided) toEnd();
+      return;
+    }
     if (whole) toEnd(sent ? 'request' + sent : undefined);
     if (whole && adrift()) focus();
     const timed = moving();
     if (timed) notes.current!.animate([{ opacity: 0.3, translate: '0 8px' }, {}], timed('settle', 'out'));
-  }, [whole]);
+  }, [whole, sided]);
   /** What came under what is read, once the page stands where it goes. */
   const newer = useNewer(notes, entries, whole);
   const falls = useFalls(!!newer);

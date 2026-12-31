@@ -40,15 +40,18 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const end = () => box.current!.scrollHeight - box.current!.clientHeight;
   const left = () => end() - box.current!.scrollTop;
   /** Where the view stands to read a row from its first line. */
-  const stand = (row?: string) => {
+  const stand = (row?: string, following = false) => {
     const el = box.current!;
     const node = row !== undefined && el.querySelector(`[data-target="${CSS.escape(row)}"]`);
-    return node ? Math.max(0, offset(el, node) - covered(el) - 14) : Infinity;
+    if (!node) return Infinity;
+    const top = offset(el, node) - covered(el);
+    if (following && top < el.scrollTop - 1) return Infinity;
+    return Math.max(0, top - 14);
   };
   /** Its end, or before it the first line that what comes there would take away. */
   const goal = () => {
-    const firsts = comes.current === undefined ? [] : [asked.current, comes.current].map(stand);
-    return Math.min(end(), ...firsts.filter((at) => at > box.current!.scrollTop - 2));
+    if (comes.current === undefined) return end();
+    return Math.min(end(), stand(asked.current, true), stand(comes.current, true));
   };
   const read = () => {
     const el = box.current!;

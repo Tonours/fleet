@@ -35,7 +35,7 @@ import {
   compare,
   compatibleImages,
   display,
-  extra,
+  limitOf,
   nature,
   peek,
   ready,
@@ -51,6 +51,7 @@ import {
   type Detail,
 } from './decisions';
 import type { Scope } from './desktop';
+import type { Limit } from './writing';
 import { distinctNames, wholeName } from './names';
 
 const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
@@ -107,7 +108,7 @@ function Mark({ on }: { on: boolean }) {
 function Question({
   q,
   answer,
-  excess,
+  room,
   change,
   frozen,
   label,
@@ -116,8 +117,8 @@ function Question({
 }: {
   q: Prompt;
   answer: Answer;
-  /** How many characters of the text do not fit. */
-  excess: number;
+  /** Where the text stands to its limits. */
+  room: Limit;
   change: (a: Answer) => void;
   /** Nothing changes while the answer is on its way. */
   frozen?: boolean;
@@ -235,7 +236,7 @@ function Question({
           ref={field}
           aria-label={added ? 'Précision (facultative)' : kind}
           placeholder={added ? undefined : 'Ta réponse…'}
-          excess={excess}
+          limit={room}
           rows={1}
           readOnly={frozen}
           className="block w-[calc(100%+0.5rem)] pr-2 text-base text-foreground disabled:opacity-50 [--over:0px] [--under:0px] [--rows:6]"
@@ -1000,7 +1001,7 @@ export function Decision({
       answer={draft.answers[draft.step]}
       frozen={inFlight}
       label={headingId}
-      excess={extra(draft, draft.step)}
+      room={limitOf(draft, draft.step)}
       onSubmitShortcut={inline !== undefined && ready(draft, draft.step) ? advanceInline : undefined}
       keyHandlerRef={keys}
       change={(a) => {

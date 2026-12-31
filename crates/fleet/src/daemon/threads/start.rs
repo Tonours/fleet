@@ -591,6 +591,33 @@ impl Threads {
         self.launches.borrow().contains(id)
     }
 
+    /// Whether sessions on this profile run Claude Code.
+    pub(crate) fn runs_claude(&self, profile: &str) -> bool {
+        let found = self.profiles.get(profile);
+        found.is_some_and(|profile| profile.kind == HarnessKind::Claude)
+    }
+
+    /// An owner's start as another machine gets it: on the relay of this
+    /// project when it takes it, named in full, since the project there may
+    /// have another one or none.
+    pub(crate) fn with_relay(project: &ProjectSpec, fields: &Params) -> Params {
+        let mut sent = fields.clone();
+        if let Some(relay) = project
+            .relay
+            .as_ref()
+            .filter(|_| takes_project_relay(fields))
+        {
+            for (key, value) in [
+                ("profile", relay.plan_profile.as_str()),
+                ("implementProfile", relay.implement_profile.as_str()),
+                ("relayGo", relay.go.as_str()),
+            ] {
+                sent.insert(key.into(), Value::from(value));
+            }
+        }
+        sent
+    }
+
     /// Starts the thread that another machine placed here, for the owner. Its
     /// `repo` is a GitHub `owner/name`, found among the project's own.
     pub(crate) async fn start_dispatched(
@@ -628,7 +655,15 @@ impl Threads {
             ))
             .into());
         }
-        let mode = StartMode::Dispatch(dispatch.to_string());
+        let go = match optional_text(&fields, "relayGo")? {
+            None => None,
+            Some(go) => Some(
+                RelayGo::parse(&go)
+                    .ok_or_else(|| CallError::Range("relayGo must be auto or owner".into()))?,
+            ),
+        };
+        fields.remove("relayGo");
+        let mode = StartMode::Dispatch(dispatch.to_string(), go);
         self.start_as("owner".into(), None, fields, None, mode, None, None)
             .await?
             .ok_or_else(|| CallError::Other("thread start recorded nothing".into()).into())
@@ -1096,7 +1131,7 @@ impl Threads {
             StartMode::Check
             | StartMode::Now
             | StartMode::Order(_)
-            | StartMode::Dispatch(_)
+            | StartMode::Dispatch(..)
             | StartMode::TakeOver(_) => parent,
             StartMode::PrEvent(guard) => {
                 let dir = repo
@@ -1278,7 +1313,7 @@ impl Threads {
             )
             .into());
         }
-        if binding.is_some() && matches!(mode, StartMode::Dispatch(_)) {
+        if binding.is_some() && matches!(mode, StartMode::Dispatch(..)) {
             return Err(CallError::refused(
                 "thread start refused: a mission of this machine holds this ticket",
             )
@@ -1394,7 +1429,7 @@ impl Threads {
                 (StartMode::Order(order), _, _) => {
                     self.storage.record_order_thread(&new_thread, order)?
                 }
-                (StartMode::Dispatch(id), _, _) => {
+                (StartMode::Dispatch(id, _), _, _) => {
                     self.storage.record_dispatched_thread(&new_thread, id)?
                 }
                 (StartMode::TakeOver(dispatch), _, _) => self
@@ -1419,10 +1454,11 @@ impl Threads {
             self.storage.set_thread_plan(&id)?;
         }
         if let Some((plan, implement, family)) = &relay {
-            self.storage
-                .create_relay(&crate::storage::db::RelayRecord::new(
-                    &id, plan, implement, family,
-                ))?;
+            let mut relay = crate::storage::db::RelayRecord::new(&id, plan, implement, family);
+            if let StartMode::Dispatch(_, go) = &mode {
+                relay.go = *go;
+            }
+            self.storage.create_relay(&relay)?;
         }
         self.log(&format!(
             "thread {id} recorded for {slug} ({name}){}{}",
@@ -1432,7 +1468,7 @@ impl Threads {
             match &mode {
                 StartMode::Item(item) => format!(" from queued start {item}"),
                 StartMode::Order(order) => format!(" for order {}", order.id),
-                StartMode::Dispatch(id) => format!(" for dispatch {id}"),
+                StartMode::Dispatch(id, _) => format!(" for dispatch {id}"),
                 StartMode::TakeOver(id) => format!(" in place of dispatch {id}"),
                 _ => String::new(),
             }

@@ -1,3 +1,5 @@
+import { reveal } from './inView.ts';
+
 /** What Fleet runs on: null on a computer. A phone reads Fleet through the computer that it is paired with. */
 export type Status = { paired: false } | { paired: true; name: string } | null;
 
@@ -44,7 +46,8 @@ export function keepFieldInView() {
       const act = actOf(field);
       const acts = act?.closest<HTMLElement>('.acts');
       if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4}px`;
-      for (const part of [act, field]) part?.scrollIntoView({ block: 'nearest' });
+      act?.scrollIntoView({ block: 'nearest' });
+      reveal(field);
     }),
   );
 }

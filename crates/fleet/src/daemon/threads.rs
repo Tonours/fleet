@@ -51,7 +51,7 @@ use super::thread_context;
 use crate::board::render::clean;
 use crate::config::schema::{
     FleetSpec, HARNESS_KINDS, HarnessKind, HarnessProfile, LinearMode, ProjectCatalog, ProjectSpec,
-    WakeRule, is_effort, js_trim, wake_rule_enabled,
+    RelayGo, WakeRule, is_effort, js_trim, wake_rule_enabled,
 };
 use crate::errno;
 use crate::exec::{ExecError, ExecOptions, exec_file, shell_quote};
@@ -2534,7 +2534,7 @@ pub struct Threads {
     sized: RefCell<HashMap<String, i64>>,
     turned: RefCell<HashMap<String, i64>>,
     starting_tickets: RefCell<HashMap<String, Vec<String>>>,
-    /// The branch each start in flight was asked, with its `turns::shared`.
+    /// The branch each start in flight was asked, with its `git_turns::shared`.
     starting_branches: RefCell<HashMap<String, (std::path::PathBuf, String)>>,
     /// The threads whose agent this daemon starts now.
     launches: RefCell<HashSet<String>>,
@@ -2598,7 +2598,8 @@ enum StartMode {
     /// An order's thread, admitted with its order.
     Order(Box<crate::storage::db::NewOrder>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
-    Dispatch(String),
+    /// The dispatch, and the `go` of the project relay it runs.
+    Dispatch(String, Option<RelayGo>),
     TakeOver(String),
 }
 
@@ -3061,7 +3062,7 @@ impl Threads {
             .map(|relay| {
                 relay::planner_rule(
                     &relay.implement_profile,
-                    self.auto_go(&placed.project),
+                    self.auto_go(&relay, &placed.project),
                     &placed.project,
                 )
             });

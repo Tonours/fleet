@@ -321,6 +321,8 @@ Findings past 8 KiB, or past the room the wake leaves under its 256 KiB limit, a
 
 The key is read when the verdict is applied, so it also covers a relay started by hand in that project.
 
+On [another machine](configuration.md#several-machines), the thread keeps the `go` it left with. The whole relay runs there, the adversary included, and its questions show among yours.
+
 ## PRs
 
 With `[binaries] gh`, the daemon reads the threads' PRs every 60 s (every 5 minutes for a quiet sleeping thread, never while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.

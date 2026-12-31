@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { finger, goBack, pocket, small } from './phone';
 import { here, open, otherViews, scrolls, source, tool, visit } from './rig';
+import { syntheticProfileOption } from './scenario';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 test.use({ timezoneId: 'Europe/Paris' });
@@ -10,14 +11,19 @@ const start = (page: Page) =>
   open(page, undefined, true, true, {
     now,
     today: true,
-    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, orders: [order('tva', 'building', now, { title: 'Arrondir la TVA' })] }),
+    prepare({ factory, state }) {
+      Object.assign(factory, { enabled: true, acts: true, orders: [order('tva', 'building', now, { title: 'Arrondir la TVA' })] });
+      for (const effort of ['low', 'high', 'xhigh']) state.profiles!.push(syntheticProfileOption({ id: `sol-${effort}`, provider: 'codex', model: 'gpt-6.2-sol', effort, available: true }));
+    },
   });
 
-/** What can stand on the bottom edge, and how each one opens. */
-const kinds: Record<string, { opens: (page: Page) => Promise<unknown>; box: (page: Page) => Locator }> = {
-  'a dialog': { opens: (page) => tool(page, 'Diagnostic'), box: (page) => page.getByRole('dialog', { name: 'Diagnostic' }) },
-  'a question': { opens: (page) => tool(page, 'Oublier cet ordinateur'), box: (page) => page.getByRole('alertdialog') },
-  'a menu': { opens: (page) => source(page).click(), box: (page) => page.getByRole('menu') },
+const profiles = (page: Page) => page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
+/** What can stand on the bottom edge, how each one opens, and what has the focus back. */
+const kinds: Record<string, { opens: (page: Page) => Promise<unknown>; from: (page: Page) => Locator; box: (page: Page) => Locator }> = {
+  'a dialog': { opens: (page) => tool(page, 'Diagnostic'), from: source, box: (page) => page.getByRole('dialog', { name: 'Diagnostic' }) },
+  'a question': { opens: (page) => tool(page, 'Oublier cet ordinateur'), from: source, box: (page) => page.getByRole('alertdialog') },
+  'a menu': { opens: (page) => source(page).click(), from: source, box: (page) => page.getByRole('menu') },
+  'a choice': { opens: (page) => profiles(page).click(), from: profiles, box: (page) => page.getByRole('listbox', { name: 'Profils Fleet' }) },
 };
 const place = (box: Locator) => box.evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
 /** How far under its place it stands, and how much of its veil is left. */
@@ -157,7 +163,7 @@ test.describe('a phone held upright', () => {
       await hand.up();
       // It is gone at once: the page behind has the keyboard back, and what goes on is a picture.
       await expect(sheet).toHaveCount(0);
-      await expect(source(page)).toBeFocused();
+      await expect(one.from(page)).toBeFocused();
       const out = await moveOf(left(page).locator('.rises'));
       expect([Math.round(out.places[0]), Math.round(out.places.at(-1)!)]).toEqual([third + 4, Math.round(height) + 24]);
       expect(out.places.every((place, i) => !i || place >= out.places[i - 1]), String(out.places)).toBe(true);
@@ -345,7 +351,8 @@ test.describe('a phone held upright', () => {
         Object.assign(window, { seen });
         const look = () => {
           const box = document.querySelector('[data-base-ui-portal] .rises');
-          if (box) seen.push(Math.round(box.getBoundingClientRect().bottom - innerHeight));
+          // A list stays there once it has left, and shows nothing.
+          if (box?.checkVisibility()) seen.push(Math.round(box.getBoundingClientRect().bottom - innerHeight));
           requestAnimationFrame(look);
         };
         look();
@@ -368,6 +375,20 @@ test.describe('a phone held upright', () => {
       await finish(page);
       await expect(left(page)).toHaveCount(0);
     }
+  });
+
+  test('a choice has the room of its mark before it is made, then the list leaves as high as it stood', { tag: '@flow' }, async ({ page }) => {
+    await start(page);
+    const list = kinds['a choice'].box(page);
+    const made = list.getByRole('option', { selected: true });
+    await profiles(page).tap();
+    await expect(made).toHaveText(/Par défaut/);
+    expect(new Set(await list.getByRole('option').evaluateAll((all) => all.map((el) => el.firstElementChild!.clientWidth))).size).toBe(1);
+    await list.getByRole('option', { name: /sol-high/ }).tap();
+    await expect(list).toHaveCount(0);
+    await expect(profiles(page)).toBeFocused();
+    await profiles(page).tap();
+    await expect(made).toHaveText(/sol-high/);
   });
 
   test('what scrolls in a sheet keeps its scroll, and the sheet follows from its top', { tag: '@flow' }, async ({ page }) => {
@@ -529,7 +550,7 @@ for (const [form, use] of [
 ] as const)
   test.describe(form, () => {
     test.use(use);
-    test('a dialog stands in the middle and a menu by its button, and neither follows', { tag: '@flow' }, async ({ page }) => {
+    test('a dialog stands in the middle, a menu and a choice by their button, and none follows', { tag: '@flow' }, async ({ page }) => {
       if (form.startsWith('a phone')) await pocket(page);
       await start(page);
       const { width, height } = use.viewport;
@@ -555,5 +576,16 @@ for (const [form, use] of [
       expect(Math.abs(top - button.bottom - 4)).toBeLessThanOrEqual(1);
       expect(narrow).toBe(240);
       await expect(page.locator('.veil')).toBeHidden();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await profiles(page).click();
+      const list = kinds['a choice'].box(page);
+      const above = await place(profiles(page));
+      await expect.poll(async () => Math.round(above.top - (await place(list)).bottom)).toBe(8);
+      expect((await place(list)).width).toBe(Math.min(368, width - 10));
+      await expect(list.locator('[data-part=grip]')).toBeHidden();
+      await expect(page.locator('.veil')).toBeHidden();
+      // A line parts two groups, and stands over none.
+      expect(await list.getByRole('group').evaluateAll((all) => all.map((el) => getComputedStyle(el).borderTopWidth))).toEqual(['0px', '1px']);
     });
   });

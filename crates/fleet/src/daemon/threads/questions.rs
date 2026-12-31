@@ -97,6 +97,7 @@ impl Threads {
         self: &Rc<Self>,
         question: &QuestionRecord,
         id: &str,
+        start: Start,
     ) -> CallResult<()> {
         if self.mission_held(id)?
             || self.storage.review_choice_held(&question.id)?
@@ -170,7 +171,7 @@ impl Threads {
                 }],
             )?;
             self.not_typed.borrow_mut().remove(&question.id);
-            return self.wake(id).await;
+            return self.wake(id, start).await;
         };
         if self.storage.review_choice_held(&question.id)? {
             return Ok(());
@@ -235,7 +236,12 @@ impl Threads {
 
     /// Types an ask, unless another call typed it, or its agent answered it,
     /// after the caller listed it.
-    pub(super) async fn type_ask(self: &Rc<Self>, ask: &AskRecord, id: &str) -> CallResult<bool> {
+    pub(super) async fn type_ask(
+        self: &Rc<Self>,
+        ask: &AskRecord,
+        id: &str,
+        start: Start,
+    ) -> CallResult<bool> {
         if self.mission_held(id)?
             || self.storage.paused()?
             || self.storage.review_ask_held(&ask.id)?
@@ -278,7 +284,7 @@ impl Threads {
             )?;
             self.storage
                 .mark_ask_typed(&ask.id, &iso_string(now_ms()))?;
-            self.wake(id).await?;
+            self.wake(id, start).await?;
             return Ok(true);
         };
         if self.is_foreign_session(&session) {

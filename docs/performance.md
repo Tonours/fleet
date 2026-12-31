@@ -92,5 +92,6 @@ The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a qui
 - P7 leaves out the 0.1 s timer and the fold of the snapshot into the trees. On macOS both columns are the same read. For exact numbers of processes on Linux, run the binary in a namespace of its own: `unshare -Urpf --mount-proc <binary> --bench p7`.
 - P11 stops its clock once no message in view is a blank. It says nothing of the Linux and macOS windows: WebKit draws every message there. With `SPEED_DELAY` it reports no tick of the answer: the page asks for it every 350 ms, and a held read can end in the next tick.
 - The `bench` profile has no link-time optimization, unlike a release.
+- P17 has no frozen value and runs only by name: `cargo bench --bench speed -- p17 [threads] [condition] [rounds]`, by default 10 threads that sleep and wake together, 5 times, from the start of Fleet until each agent has read its wake. `benches/speed/wakes.rs` lists the conditions, such as an agent that never comes up or a slow `hc`.
 
 The numbers prove a ratio between two versions of Fleet. They do not predict a time on the owner's Mac: `fleet metrics` reports means there, and `health: slow` lines only cover calls over one second.

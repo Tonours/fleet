@@ -32,20 +32,32 @@ const stateIn = (step: Step): { look: Look; says: string } => (rereads(step) ? a
 /** What the row of the steps has past its right edge fades there. */
 const fade = (row: HTMLElement) => row.toggleAttribute('data-more', row.scrollWidth - row.scrollLeft - row.clientWidth > 1);
 
-/** Writes the height of what stays in place over the page where its styles read it: what `Tab` reaches always shows whole. */
-function usePinned(box: RefObject<HTMLElement | null>, name: string) {
-  const [measured] = useState(() => (part: HTMLElement | null) => {
-    if (!part) return;
+/** Writes the heights of what stays in place over the page where its styles read them: what `Tab` reaches always shows whole. */
+function usePinned(box: RefObject<HTMLElement | null>) {
+  const [pinned] = useState(() => {
+    const parts = new Map<string, HTMLElement>();
+    /** All of them are read before one is written: what is read after a writing lays the whole page out again. */
     const measure = () => {
-      box.current?.style.setProperty(name, `${part.offsetHeight}px`);
-      if (part.matches('.order-steps')) fade(part);
+      const heights = [...parts].map(([name, part]) => [name, `${part.offsetHeight}px`]);
+      const row = parts.get('--steps');
+      if (row) fade(row);
+      const { style } = box.current!;
+      for (const [name, height] of heights) if (style.getPropertyValue(name) !== height) style.setProperty(name, height);
     };
-    measure();
     const sizes = new ResizeObserver(measure);
-    sizes.observe(part);
-    return () => sizes.disconnect();
+    const as = (name: string) => (part: HTMLElement | null) => {
+      if (!part) return;
+      parts.set(name, part);
+      sizes.observe(part);
+      return () => {
+        parts.delete(name);
+        sizes.unobserve(part);
+      };
+    };
+    return { measure, steps: as('--steps'), who: as('--who'), foot: as('--foot') };
   });
-  return measured;
+  useLayoutEffect(pinned.measure, []);
+  return pinned;
 }
 
 function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) {
@@ -252,11 +264,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const contents = useRef<Contents>(null);
+  const pinned = usePinned(box);
   const still = useStill(box, false, () => contents.current?.asked);
   useLayoutEffect(() => contents.current!.track(true));
-  const steps = usePinned(box, '--steps');
-  const who = usePinned(box, '--who');
-  const foot = usePinned(box, '--foot');
   const sided = useMedia(beside);
   const folds = useMedia(folded);
   const [whole, open] = useState(false);
@@ -416,7 +426,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             </div>
             {children}
           </header>
-          <Steps ref={contents} row={steps} box={box} all={parts} go={go} />
+          <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
@@ -458,8 +468,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           acts={!!button}
           told={acts.waits || !!acts.problem}
           field={field}
-          head={who}
-          foot={foot}
+          head={pinned.who}
+          foot={pinned.foot}
           toEnd={() => !sided && still.toEnd()}
         >
           <Act

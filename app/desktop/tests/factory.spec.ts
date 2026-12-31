@@ -257,10 +257,30 @@ test.describe('on a phone', () => {
   });
 });
 
+test('Opening an order and coming back to its line never restyle the whole list', { tag: '@flow' }, async ({ page, browser, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Chromium counts the elements styled in each pass.');
+  await start(page, every);
+  await enter(page);
+  const id = every.find(({ phase }) => phase === 'reviewing')!.id;
+  const line = list(page).locator(`[data-order="${id}"] [data-item]`);
+  await expect(line).toBeVisible();
+  const marks = await list(page).locator('.step-mark').count();
+  await browser.startTracing(page, { categories: ['devtools.timeline'] });
+  await line.click();
+  await expect(sheet(page)).toBeVisible();
+  await up(page);
+  await expect(line).toBeFocused();
+  const trace: { traceEvents: { name: string; args: { elementCount?: number } }[] } = JSON.parse((await browser.stopTracing()).toString());
+  const passes = trace.traceEvents.filter(({ name }) => name === 'UpdateLayoutTree').map(({ args }) => args.elementCount ?? 0);
+  expect(Math.max(...passes)).toBeGreaterThan(0);
+  expect(Math.max(...passes)).toBeLessThan(marks);
+});
+
 const lives: [string, OrderPhase[], string][] = [
   ['until its change is written', ['admitted', 'planning', 'building'], 'En cours'],
   ['while its version is checked', ['checking'], 'En cours'],
-  ['from its reviews on', ['reviewing', 'ready'], 'En cours'],
+  ['during its reviews', ['reviewing'], 'En cours'],
+  ['when ready to merge', ['ready'], 'En cours'],
   ['once it is over', ['delivered', 'abandoned'], 'Terminés'],
 ];
 for (const [when, phases, where] of lives) {

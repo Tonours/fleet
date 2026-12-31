@@ -79,7 +79,7 @@ import { Stage, Today } from './Day';
 import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
-import { arrive } from './motion';
+import { arrive, riseFrom } from './motion';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
@@ -408,12 +408,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The conversation is beside the factory: the window has room for both. */
   const roomy = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
-  /** The sheet of an order takes the whole window. */
-  const [alone, setAlone] = useState(false);
-  const flanked = roomy && space === 'factory' && !alone;
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
   const sided = useMedia(beside) && sheet;
-  const home = space === 'chief' || sheet || flanked;
   /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
@@ -581,17 +577,29 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** A decision opened from the queue starts from the exact reading just verified. */
   const [opened, countOpened] = useState(0);
   const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
-  /** The request that the app opens on is there at once. The next ones appear in its place. */
-  const [atFirst] = useState(cardKey);
+  /** The request that the app opens on is there at once. The next ones appear in its place, and so does that one after them. */
+  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
+  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: true });
   const drawnCard = useRef<HTMLElement>(null);
   const height = useRef(0);
+  /** The pointer was on the act of the one that left. */
+  const onAct = useRef(false);
   /** What waits can leave with the focus, even during a poll. */
   const card = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     drawnCard.current = el;
-    if (height.current) el.style.minHeight = height.current + 'px';
+    if (height.current) {
+      el.style.minHeight = height.current + 'px';
+      /** A question comes up from under the one that left. */
+      const page = el.querySelector<HTMLElement>('[data-part=asking]');
+      if (page) {
+        el.classList.remove('appear');
+        riseFrom(page, height.current);
+      }
+    }
     return () => {
       height.current = el.offsetHeight;
+      onAct.current = !!el.querySelector('.acts:hover');
       const held = document.activeElement;
       if (!(held instanceof HTMLElement) || !el.contains(held)) return;
       const seen = inView(held);
@@ -610,9 +618,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       height.current = 0;
       drawnCard.current?.style.removeProperty('min-height');
     };
-    if (!awaited) return release();
-    const timer = setTimeout(release, 1000);
-    return () => clearTimeout(timer);
+    if (awaited) {
+      const timer = setTimeout(release, 1000);
+      return () => clearTimeout(timer);
+    }
+    const place = drawnCard.current?.parentElement;
+    /** The next act comes under the pointer that has just pressed one, and what gets shorter by itself brings nothing else there. */
+    if (!(onAct.current || lost) || !place?.matches(':hover') || !matchMedia('(hover: hover)').matches) return release();
+    place.addEventListener('pointerleave', release, { once: true });
+    return () => place.removeEventListener('pointerleave', release);
   }, [awaited, cardKey]);
   useLayoutEffect(() => {
     if ((space === 'chief' || day) && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
@@ -709,6 +723,13 @@ export const Workspace = memo(function Workspace(props: Props) {
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
   });
   const lit = day ? 'day' : (inHand.on?.id ?? 'apart');
+  const sheeted = space === 'factory' && factory.page ? inHand.on?.order : undefined;
+  /** The last one that was read after it had just started: until then the page where it was asked for stays. */
+  const [begun, sheets] = useState<string>();
+  /** The sheet of an order takes the whole window. */
+  const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
+  const flanked = roomy && space === 'factory' && !alone;
+  const home = space === 'chief' || sheet || flanked;
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -1259,8 +1280,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     const at = document.activeElement;
     if (at === document.body || (askedFor && at?.matches('[data-part=machines], main'))) title.current?.focus({ preventScroll: true });
     const press = () => pointed();
+    /** Before the control itself, which can keep its key. */
+    const type = () => pointed(false);
     document.addEventListener('pointerdown', press, true);
-    return () => document.removeEventListener('pointerdown', press, true);
+    document.addEventListener('keydown', type, true);
+    return () => {
+      document.removeEventListener('pointerdown', press, true);
+      document.removeEventListener('keydown', type, true);
+    };
   }, []);
 
   // A slow conversation must not reclaim focus after a new interaction.
@@ -1343,7 +1370,6 @@ export const Workspace = memo(function Workspace(props: Props) {
    * The search opens from anywhere: the line of a menu that is off refuses every key but Tab.
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
-    pointed(false);
     if (composing(e) || !(e.target instanceof HTMLElement)) return;
     if (behindModal(e)) return;
     /** On a Mac the same keys write signs, `{` and `«` among them: a field keeps them. */
@@ -1433,11 +1459,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     const show = (e: KeyboardEvent) => {
       held &&= e.repeat;
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
+      /** This key was for the question before the one that has just come. */
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector('[data-part=ask-decision]:not([data-awake])');
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
         held = broughtBack(e.target);
         if (!held) return;
-        pointed(false);
       }
       e.preventDefault();
       e.stopPropagation();
@@ -1490,6 +1517,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   );
   /** What became of the last answer. The conversation says it too, where it shows. */
   const became = last && handed(last.recipients, board, true).join(' ');
+  /** The next question says in two words that the agent has its answer. One that slept is told in a sentence, which keeps its place. */
+  const [slept, setSlept] = useState<string>();
+  const handedOver = !!last?.recipients.length && last.recipients.every(({ state }) => state === 'delivered');
+  if (last && !handedOver && last.operation !== slept) setSlept(last.operation);
+  const remitted = !!deciding && handedOver && last.operation !== slept;
   const label = lost || asks ? 'À décider' : 'À vérifier';
   /** What the owner is asked. It has one drawing, whichever page shows it: its draft, and what is unfolded in it, go with it. */
   const requestCard = request && (
@@ -1497,16 +1529,19 @@ export const Workspace = memo(function Workspace(props: Props) {
       key={cardKey}
       ref={card}
       data-target={(lost ?? asks)?.id && `question:${(lost ?? asks)?.id}`}
-      className={cardKey === atFirst ? undefined : 'appear'}
+      className={inPlace.follows ? 'appear' : undefined}
     >
       {lost ? (
         <LostDecision
           question={lost}
           name={picked?.name}
           whole={picked?.whole}
+          thread={picked?.thread}
           headingId={askedId}
           at={board.at}
           readOnly={!!known}
+          leftOut={counts.questions > 0}
+          openQueue={openQueue}
           saved={lost.id ? draftOf(props, lost.id, props.drafts) : undefined}
           leave={() => {
             pick(undefined);
@@ -1522,7 +1557,9 @@ export const Workspace = memo(function Workspace(props: Props) {
             </p>
           )}
           <Decision
-            inline={deciding.text || 'Décision'}
+            words={deciding.text || 'Décision'}
+            comes={inPlace.follows}
+            told={remitted ? 'Réponse remise' : undefined}
             memory={props.drafts}
             scope={props}
             id={deciding.id}
@@ -1567,13 +1604,15 @@ export const Workspace = memo(function Workspace(props: Props) {
             name={first?.name}
             whole={first?.whole}
             text={asks.text}
+            project={asks.project}
+            since={asks.createdAt}
             until={asks.deadline}
             at={board.at}
           >
             {advice && <p className={prose}>Recommandation · {advice.split('\n')[0]}</p>}
           </Asked>
           <StatusLabel as="p" tone="warning" className="mt-3 mb-0 text-sm/5">
-            Décision en lecture seule.
+            Tu ne peux pas y répondre d’ici.
           </StatusLabel>
           <Acts {...ways}>
             {talk && (
@@ -1595,7 +1634,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       asked={request && space !== 'factory' ? askedId : undefined}
       keys={space === 'factory' ? noKeys : keys}
       leftOut={leftOut}
-      told={!wide && request ? became : null}
+      told={!wide && request && !remitted ? became : null}
       label={label}
       brief={moved.brief}
       write={d.dialogue ? writeToChief : undefined}
@@ -1698,7 +1737,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         <>
           {leftOut && <p>{leftOut}</p>}
           {lacking}
-          {became && !sided && <p>{became}</p>}
+          {became && !sided && !remitted && <p>{became}</p>}
         </>
       }
       open={openWork}
@@ -1761,7 +1800,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       data-gone={pages.gone || undefined}
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
-      data-sheet={(space === 'factory' && alone) || undefined}
+      data-sheet={alone || undefined}
       data-day={sheet || undefined}
       onFocus={({ target }) => {
         aside.current = target.closest('#side-pane > aside, #list-pane');
@@ -1954,7 +1993,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               ),
             }}
             talk={discussion}
-            alone={setAlone}
+            begins={sheets}
             onSent={moved.act}
           />
         </Tab>,

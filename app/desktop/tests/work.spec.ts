@@ -736,7 +736,7 @@ for (const width of [900, 1280]) {
       b.prs = null;
       b.desktop.watchError = true;
     }, true, true);
-    const verification = page.locator('[data-part=readonly-decision]').getByText('Décision en lecture seule.');
+    const verification = page.locator('[data-part=readonly-decision]').getByText('Tu ne peux pas y répondre d’ici.');
     await expect.soft(verification).toHaveAttribute('data-tone', 'warning', { timeout: 1000 });
     await page.keyboard.press('3');
     for (const text of [/^Demandes GitHub indisponibles/, /^Relevé incomplet · Historique/]) {

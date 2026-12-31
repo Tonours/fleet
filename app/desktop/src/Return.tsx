@@ -6,7 +6,7 @@ import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated, dateLabel } from './board';
 import { DecidedLine } from './Decided';
-import type { Cursor, Desktop, Scope, Space } from './desktop';
+import { isSheet, type Cursor, type Desktop, type Scope, type Space } from './desktop';
 import {
   decidedOf,
   exchange,
@@ -83,7 +83,7 @@ export function useReturn(
   asked: Asked,
   openDecided: (decided: Decided) => void,
 ) {
-  const poll = usePoll(space === 'chief' || space === 'day');
+  const poll = usePoll(space === 'chief' || isSheet(space));
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
   const [pressed] = useState(presses);

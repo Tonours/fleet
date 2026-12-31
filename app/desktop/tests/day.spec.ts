@@ -4,7 +4,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { about, afterWorkspaceResize, faint, headline, here, offered, poll, raw, request, seedMessages, shapes, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
+import { about, afterWorkspaceResize, faint, finish, headline, here, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -1087,6 +1087,19 @@ test('A line under the bar begins where the day does, at every width', { tag: '@
   }
 });
 
+test('Offline nothing turns, not even the work that has left the top under a hand', { tag: '@flow' }, async ({ page }) => {
+  const { chat, state } = await start(page, [session()], told(nothing));
+  const mark = lead(page).locator('svg').first();
+  await expect(mark).toHaveAttribute('data-tone', 'attention');
+  await lead(page).getByRole('paragraph').hover();
+  chat.factory.orders = [one('session', 'building', 'Garder la session ouverte au changement d’onglet', 'portail')];
+  await expect(mark).toHaveAttribute('data-tone', 'running');
+  state.offline = true;
+  await poll(page);
+  await expect(mark).toHaveAttribute('data-tone', 'resting');
+  await expect(lead(page), 'it stays under the hand').toHaveAttribute('data-left');
+});
+
 test('A line that leaves with the last press takes no focus from where its owner writes', { tag: '@flow' }, async ({ page }) => {
   const { state } = await start(page, all());
   state.offline = true;
@@ -1121,29 +1134,6 @@ test('What stops Fleet comes with the command that takes it up again', { tag: '@
   await poll(page);
   await expect(strip(page)).toHaveCount(0);
 });
-
-/** Holds each move of the day at its start, where a test can read it. */
-const still = (page: Page) =>
-  page.addInitScript(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (...how) {
-      const move = animate.apply(this, how);
-      if (this.matches('[data-part=split], #day-pane, #factory-pane') || this.closest('[data-part=works]')) move.pause();
-      return move;
-    };
-  });
-/** What moves, from where, and how long. A mark that turns has no end: it is no move. */
-const moves = (page: Page) =>
-  page.evaluate(() =>
-    document.getAnimations().flatMap(({ effect }) => {
-      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #factory-pane') || effect.getComputedTiming().endTime === Infinity) return [];
-      const [{ opacity, translate }, end] = effect.getKeyframes();
-      const what = effect.target.id || effect.target.querySelector('.font-medium')?.firstChild?.textContent;
-      const how = end.opacity === '0' ? 'leaves' : opacity === '0' ? 'comes' : effect.target.id ? `from ${translate}` : 'glides';
-      return [`${what} ${how} in ${effect.getTiming().duration} ms`];
-    }).sort(),
-  );
-const finish = (page: Page) => page.evaluate(() => document.getAnimations().forEach((move) => move.effect?.getComputedTiming().endTime !== Infinity && move.finish()));
 
 test('What stays glides from where it was, what leaves fades and what comes rises', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1360,12 +1350,15 @@ test.describe('on a phone', () => {
     await alert();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(title(page)).toBeFocused();
-    for (const tool of ['Diagnostic', 'Oublier cet ordinateur']) {
-      await page.getByRole('button', { name: /^Source Fleet/ }).tap();
-      await page.getByRole('menuitem', { name: tool }).tap();
-      await expect(page.getByRole(tool === 'Diagnostic' ? 'dialog' : 'alertdialog')).toBeVisible();
+    for (const [line, over] of [
+      ['atelier', page.getByRole('region', { name: 'atelier', exact: true })],
+      ['Oublier cet ordinateur', page.getByRole('alertdialog')],
+    ] as const) {
+      await source(page).tap();
+      await page.getByRole('menuitem', { name: line }).tap();
+      await expect(over).toBeVisible();
       await alert();
-      await expect(page.locator('[role=dialog], [role=alertdialog]')).toHaveCount(0);
+      await expect(over).toHaveCount(0);
       await expect(title(page)).toBeFocused();
     }
     await expect(async () => expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(0)).toPass();
@@ -1651,7 +1644,7 @@ test.describe('on a phone', () => {
     });
     await start(page, all());
     await expect(title(page)).toBeVisible();
-    await page.getByRole('button', { name: /^Source Fleet/ }).tap();
+    await source(page).tap();
     await page.getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier' }).tap();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);

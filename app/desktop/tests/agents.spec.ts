@@ -567,7 +567,7 @@ test('G6 · Iris in the last rows, daemon restart, target switch, githubOrgs sco
 
   // Empty roster never claims rest.
   emptyMode = true;
-  await tool(page, /^Actualiser/);
+  await tool(page, /^Lire à nouveau/);
   await expect(list).toContainText('Aucun agent en cours');
   await expect(list).toContainText(/ne prouve pas le repos/i);
 });
@@ -813,7 +813,7 @@ for (const width of [1680, 900])
       await hide();
       await expect(input, place).toBeHidden();
       // The discussion leaves with the link, and comes back with it.
-      const lost = page.getByRole('button', { name: /^Source Fleet : .*hors connexion/, includeHidden: true });
+      const lost = page.getByRole('button', { name: /^Machine : .*hors connexion/, includeHidden: true });
       rig.state.offline = true;
       await poll(page);
       await expect(lost, place).toHaveCount(1);

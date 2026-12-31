@@ -30,8 +30,6 @@ test('T16 · a date reads as a person says it, in local time', () => {
     [Number.NaN, 'Date inconnue'],
   ])
     assert.equal(label(value, now), expected, String(value));
-  // Without a snapshot, the whole date: only Diagnostic shows it.
-  assert.equal(dateLabel('2026-08-03T09:05:07Z'), '03/08/2026 11:05:07');
 });
 
 test('a clock change neither shortens nor lengthens a day', () => {

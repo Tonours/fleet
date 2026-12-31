@@ -15,8 +15,8 @@ type Rpc = (name: string, query: Query) => unknown;
 
 export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 
-/** The button at the end of the bar: the source, and in its name how fresh it is. */
-export const source = (page: Page) => page.getByRole('button', { name: /^Source Fleet : / });
+/** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
+export const source = (page: Page) => page.getByRole('button', { name: /^Machine : / });
 
 /** Under a finger the tools stand in the head of the day: this goes there. */
 async function toTools(page: Page) {
@@ -24,7 +24,7 @@ async function toTools(page: Page) {
   if (thumb && (await places(page).count()) && !(await today(page).getAttribute('aria-current'))) await today(page).click();
 }
 
-/** The menu of the bar, open: every subject, the sources and the tools. */
+/** The menu of the bar, open: every subject, the machines and the tools. */
 export async function menu(page: Page) {
   await toTools(page);
   await source(page).click();
@@ -44,9 +44,15 @@ export async function pressTool(page: Page, name: string | RegExp) {
   await page.getByRole('menuitem', { name }).press('Enter');
 }
 
-/** Read Fleet somewhere else. */
+/** Read Fleet on another machine. Its page opens once it answers. */
 export const choose = async (page: Page, name: string) =>
-  (await menu(page)).getByRole('menuitemradio', { name }).click();
+  (await menu(page)).getByRole('menuitem', { name }).click();
+
+/** The page of a machine, from the menu. */
+export async function machine(page: Page, name = 'Ce poste') {
+  await choose(page, name);
+  return page.getByRole('region', { name, exact: true });
+}
 
 /** The « + » of the field, open: a file, and the ways to start again. */
 export async function plus(page: Page) {
@@ -68,6 +74,29 @@ export async function poll(page: Page) {
     expect(readings.get(page) ?? 0).toBeGreaterThan(before);
   }).toPass();
 }
+
+/** Holds each move of a page at its start, where a test can read it. */
+export const still = (page: Page) =>
+  page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...how) {
+      const move = animate.apply(this, how);
+      if (this.matches('[data-part=split], #day-pane, #factory-pane') || this.closest('[data-part=works]')) move.pause();
+      return move;
+    };
+  });
+/** What moves, from where, and how long. A mark that turns has no end: it is no move. */
+export const moves = (page: Page) =>
+  page.evaluate(() =>
+    document.getAnimations().flatMap(({ effect }) => {
+      if (!(effect instanceof KeyframeEffect) || effect.pseudoElement || !effect.target?.closest('#day-pane, #factory-pane') || effect.getComputedTiming().endTime === Infinity) return [];
+      const [{ opacity, translate }, end] = effect.getKeyframes();
+      const what = effect.target.id || effect.target.querySelector('.font-medium')?.firstChild?.textContent;
+      const how = end.opacity === '0' ? 'leaves' : opacity === '0' ? 'comes' : effect.target.id ? `from ${translate}` : 'glides';
+      return [`${what} ${how} in ${effect.getTiming().duration} ms`];
+    }).sort(),
+  );
+export const finish = (page: Page) => page.evaluate(() => document.getAnimations().forEach((move) => move.effect?.getComputedTiming().endTime !== Infinity && move.finish()));
 
 /** Another window covers the app, then leaves it in view. A hidden app reads nothing. */
 export const hide = (page: Page, hidden: boolean) =>
@@ -478,7 +507,7 @@ export async function open(
   if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
-    await tool(page, /^Actualiser/);
+    await tool(page, /^Lire à nouveau/);
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(page.locator('main')).toHaveAttribute('aria-busy', 'false');
   };

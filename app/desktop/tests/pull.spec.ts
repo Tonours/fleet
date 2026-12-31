@@ -51,7 +51,7 @@ async function hold(page: Page, words: string, files: number) {
 /** What is left to read. */
 const count = (page: Page) => section(page).locator('[aria-live=polite]');
 /** The files that are read. */
-const readOnes = (page: Page) => rows(page).filter({ hasText: /lu$/ });
+const readOnes = (page: Page) => rows(page).locator('summary').filter({ hasText: /lu$/ });
 const github = (page: Page) => section(page).getByRole('link', { name: 'Ouvrir la PR 241 sur GitHub' });
 
 /** A digit answers the question and goes to this answer. Where the focus is lost, it opens a space instead. */
@@ -666,8 +666,7 @@ test('Files past the first 20 are one press away, and the keyboard goes on from 
   await start(page, 'two', pull);
   await expect(rows(page)).toHaveCount(20);
   await expect(section(page)).toContainText('20 fichiers sur 21');
-  await more(page).focus();
-  await page.keyboard.press('Enter');
+  await enter(more(page));
   await expect(rows(page)).toHaveCount(21);
   await expect(rows(page).last().locator('summary')).toBeFocused();
   await expect(more(page)).toHaveCount(0);
@@ -1057,6 +1056,70 @@ test('What was read stays read on this device, and goes back to read at the pres
   await expect(count(page)).toHaveText('3 fichiers à lire');
 });
 
+/** Another window of the app, on the same device. */
+async function beyond(page: Page, before?: (page: Page) => Promise<unknown>) {
+  const other = await page.context().newPage();
+  await other.clock.install({ time: now });
+  await before?.(other);
+  await start(other);
+  await expect(rows(other)).toHaveCount(3);
+  return other;
+}
+async function press(page: Page, words: string, path: string) {
+  await unfoldAll(page);
+  await section(page).getByRole('button', { name: `${words}, ${path}` }).click();
+}
+
+test('Two windows keep the marks of each other, and what one of them takes back stays so', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  const other = await beyond(page);
+  await press(page, 'Marquer lu', 'src/rates.ts');
+  await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+  await press(other, 'Marquer lu', 'ci.yml');
+  await expect(readOnes(other)).toHaveText([/rates\.ts/, /ci\.yml/]);
+  await press(other, 'Remettre à lire', 'src/rates.ts');
+  await expect(readOnes(other)).toHaveText([/ci\.yml/]);
+  await press(page, 'Marquer lu', 'src/241.ts');
+  await expect(readOnes(page)).toHaveText([/241\.ts/, /ci\.yml/]);
+  await expect(readOnes(await beyond(page))).toHaveText([/241\.ts/, /ci\.yml/]);
+});
+
+test('Marks survive a storage that cannot be read, then one that is full', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await press(page, 'Marquer lu', 'src/rates.ts');
+  await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+  const other = await beyond(page, (other) =>
+    other.addInitScript(() => {
+      const host = Object.assign(window, { refused: 'getItem' });
+      for (const act of ['getItem', 'setItem'] as const) {
+        const does = Storage.prototype[act] as (...asked: string[]) => string | null;
+        Object.assign(Storage.prototype, {
+          [act](this: Storage, ...asked: string[]) {
+            if (asked[0] === 'fleet:files-read' && host.refused === act) throw new Error('refused');
+            return does.apply(this, asked);
+          },
+        });
+      }
+    }),
+  );
+  const refuses = (refused = '') => other.evaluate((refused) => void Object.assign(window, { refused }), refused);
+  const kept = async (paths: RegExp[], why: string) => expect(readOnes(await beyond(page)), why).toHaveText(paths);
+
+  await expect(count(other)).toHaveText('3 fichiers à lire');
+  await press(other, 'Marquer lu', 'src/241.ts');
+  await expect(readOnes(other)).toHaveText([/241\.ts/]);
+  await kept([/rates\.ts/], 'what cannot be read is not written over');
+  await refuses('setItem');
+  await press(other, 'Marquer lu', 'ci.yml');
+  await expect(readOnes(other)).toHaveText([/rates\.ts/, /241\.ts/, /ci\.yml/]);
+  await kept([/rates\.ts/], 'it is full');
+  await refuses();
+  await press(other, 'Remettre à lire', 'ci.yml');
+  await expect(readOnes(other)).toHaveText([/rates\.ts/, /241\.ts/]);
+  await kept([/rates\.ts/, /241\.ts/], 'the one that it refused is there too');
+});
+
 test('L is a letter where one writes, and an answer keeps its own keys', { tag: '@flow' }, async ({ page }) => {
   await start(page, 'two', pulls(), [cause]);
   await expect(count(page)).toHaveText('3 fichiers à lire');
@@ -1171,33 +1234,47 @@ test('Nothing is marked that did not show: L leads there first, and a file start
   await last.focus();
   await expect(last).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('l');
-  await expect(readOnes(page), 'a file that has the keyboard is the one, even folded').toHaveText([/a\.ts/, /c\.ts/]);
+  await expect(code(page, 'c.ts'), 'a file that has the keyboard is the one').toBeFocused();
+  await expect(code(page, 'c.ts')).toBeInViewport();
+  await expect(count(page), 'folded, it only shows').toHaveText('3 fichiers, 2 à lire');
+  await page.keyboard.press('l');
+  await expect(readOnes(page)).toHaveText([/a\.ts/, /c\.ts/]);
   await expect(code(page, 'b.ts'), 'the one left is above').toBeFocused();
   await page.keyboard.press('l');
   await expect(count(page)).toHaveText('3 fichiers, tous lus');
   expect(await unfolded(page)).toEqual([]);
 });
 
+/** Sixty new lines, higher than the page. */
+const long = (words: string) => ['@@ -0,0 +1,60 @@', ...Array.from({ length: 60 }, (_, i) => `+${words} ${i}`)].join('\n');
 /** Three files unfolded under a long text: the first one and the last one are higher than the page. */
-async function longOnes(page: Page) {
+async function longOnes(page: Page, last = changed('c.ts', { patch: long('ligne') })) {
   const pull = pulls({ subjects: [{ ...portal, said: Array.from({ length: 60 }, (_, i) => `Point ${i}.`).join('\n\n') }, search] });
-  const patch = ['@@ -0,0 +1,60 @@', ...Array.from({ length: 60 }, (_, i) => '+ligne ' + i)].join('\n');
-  pull.first.files = [changed('a.ts', { patch }), changed('b.ts'), changed('c.ts', { patch })];
+  pull.first.files = [changed('a.ts', { patch: long('ligne') }), changed('b.ts'), last];
   await start(page, 'two', pull);
   await expect(count(page)).toHaveText('3 fichiers à lire');
   await unfoldAll(page);
   await expect(code(page, 'b.ts')).toBeAttached();
+  return pull;
+}
+/** Another base or another commit: other changes take the place of the ones of a file, line for line. */
+async function replaces(page: Page, pull: ReturnType<typeof pulls>, by: 'base' | 'head', { lines, nth = 0 }: { lines?: typeof long; nth?: number } = {}) {
+  const { path } = pull.first.files[nth];
+  pull.first.files[nth] = changed(path, lines && { patch: lines('autre') }, 'autre');
+  Object.assign(pull.first, { [by]: 'd'.repeat(40), fact: 'Conflicts with base' });
+  await poll(page);
+  await expect(code(page, path)).toContainText('autre');
 }
 
-test('L marks the file whose last lines show, before the next one that shows whole', { tag: '@flow' }, async ({ page }) => {
+test('L marks the file whose last line shows, before the next one that shows whole', { tag: '@flow' }, async ({ page }) => {
   await longOnes(page);
   await name(page).focus();
   const left = async () => {
     const [lines, from] = [await code(page, 'a.ts').boundingBox(), await words(page).boundingBox()];
     return Math.round(lines!.y + lines!.height - from!.y);
   };
-  await words(page).evaluate((el, by) => (el.scrollTop += by), (await left()) - 40);
-  await expect.poll(left, 'its last two lines').toBe(40);
+  await words(page).evaluate((el, by) => (el.scrollTop += by), (await left()) - 24);
+  await expect.poll(left, 'its last line, and what is under it').toBe(24);
   await expect(code(page, 'b.ts')).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('l');
   await expect(readOnes(page)).toHaveText([/a\.ts/]);
@@ -1232,16 +1309,210 @@ for (const key of ['Enter', ' '])
     await expect(readOnes(page)).toHaveText([/b\.ts/]);
   });
 
+for (const [kind, last, tells] of [
+  ['its lines', undefined, 'ligne 0'],
+  ['what is said in place of its lines', changed('c.png', { partial: true, patch: null }), 'Une image, sans ligne à montrer.'],
+] as const)
+  test(`L leads to ${kind} when the row of a file is alone on the page`, { tag: '@flow' }, async ({ page }) => {
+    await longOnes(page, last);
+    const row = rows(page).last().locator('summary');
+    await row.focus();
+    await row.evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const covered = () =>
+      rows(page).last().getByText(tells).evaluate((words) => {
+        const { left, top } = words.getBoundingClientRect();
+        return !words.contains(document.elementFromPoint(left + 60, top + 14));
+      });
+    await expect.poll(covered, 'its first line is under the field').toBe(true);
+    await page.keyboard.press('l');
+    await expect.poll(covered).toBe(false);
+    await expect(count(page)).toHaveText('3 fichiers à lire');
+    await page.keyboard.press('l');
+    await expect(readOnes(page)).toHaveText([/^c\./]);
+  });
+
+test('L leads to the lines of a file when only the count over them shows', { tag: '@flow' }, async ({ page }) => {
+  await longOnes(page, changed('c.ts', { patch: '@@ -2 +2 @@\n-old\n+new' }));
+  const lines = code(page, 'c.ts');
+  await rows(page).last().locator('summary').evaluate((row) => row.focus({ preventScroll: true }));
+  /** How much of them is over the field: the count takes 32 px, and each line 20 px more. */
+  const over = async () => Math.round((await beside(page).locator('.foot').boundingBox())!.y - (await lines.boundingBox())!.y);
+  await words(page).evaluate((el, by) => (el.scrollTop += by), 40 - (await over()));
+  await expect.poll(over, 'the first line is under it, but for its top').toBe(40);
+  await expect(lines).toHaveText(/^1 ligne inchangée/);
+  await page.keyboard.press('l');
+  await expect(lines).toBeFocused();
+  await expect.poll(over).toBeGreaterThanOrEqual(72);
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(readOnes(page)).toHaveText([/^c\./]);
+});
+
+for (const [way, key] of [['Enter', 'Enter'], ['Space', ' '], ['L', 'l']])
+  test(`${way} marks no changes that came after the keyboard: it leads to them first`, { tag: '@flow' }, async ({ page }) => {
+    const pull = await longOnes(page);
+    const mark = section(page).getByRole('button', { name: 'Marquer lu, a.ts' });
+    const come = async () => {
+      await mark.focus();
+      await expect(mark).toBeInViewport({ ratio: 1 });
+    };
+    await come();
+    await replaces(page, pull, 'base', { lines: long });
+    await expect(mark).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(code(page, 'a.ts')).toBeFocused();
+    await expect(rows(page).first().locator('summary'), 'from its start').toBeInViewport({ ratio: 1 });
+    await expect(count(page)).toHaveText('3 fichiers à lire');
+    if (key !== 'l') await come();
+    await page.keyboard.press(key);
+    await expect(readOnes(page)).toHaveText([/a\.ts/]);
+  });
+
+test('Changes that came while the lines were away show once, then L marks them', { tag: '@flow' }, async ({ page }) => {
+  const pull = await longOnes(page);
+  const lines = code(page, 'a.ts');
+  await lines.focus();
+  await expect(lines).toBeInViewport();
+  await words(page).hover();
+  await page.mouse.wheel(0, -20_000);
+  await expect(lines).not.toBeInViewport();
+  await replaces(page, pull, 'base', { lines: long });
+  await page.keyboard.press('l');
+  await expect(lines).toBeInViewport();
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(readOnes(page)).toHaveText([/a\.ts/]);
+});
+
+test('L leads back to the file that the keyboard was in, once another commit has changed it', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page, 'three');
+  await code(page, 'src/241.ts').focus();
+  await replaces(page, pull, 'head', { nth: 1 });
+  await expect(name(page), 'the files left with the focus').toBeFocused();
+  await page.keyboard.press('l');
+  await expect(code(page, 'src/241.ts'), 'not the first one that shows').toBeFocused();
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(readOnes(page)).toHaveText([/241\.ts/]);
+});
+
+test('L marks nothing in the place of a file that another commit took away', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page, 'three');
+  await code(page, 'src/241.ts').focus();
+  pull.first.files.splice(1, 1);
+  await replaces(page, pull, 'head');
+  await expect(name(page)).toBeFocused();
+  await page.keyboard.press('l');
+  await expect(code(page, 'src/rates.ts')).toBeFocused();
+  await expect(count(page)).toHaveText('2 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+});
+
+/** Where the pointer is, without a move. */
+async function click(page: Page) {
+  await page.mouse.down();
+  await page.mouse.up();
+}
+for (const [kind, by] of [['base', 'base'], ['commit', 'head']] as const)
+  test(`A click marks no changes that another ${kind} put under a hand at rest`, { tag: '@flow' }, async ({ page }) => {
+    const { pull } = await start(page);
+    const mark = section(page).getByRole('button', { name: 'Marquer lu, src/rates.ts' });
+    await mark.hover();
+    const before = await mark.boundingBox();
+    await replaces(page, pull, by);
+    expect(await mark.boundingBox(), 'the button is under the pointer').toEqual(before);
+    await click(page);
+    await expect(code(page, 'src/rates.ts')).toBeFocused();
+    await expect(count(page)).toHaveText('3 fichiers à lire');
+    await click(page);
+    await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+  });
+
+test('The hand is on the next file once a click has put its button there, in the version of that moment', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  /** Two lines more: once they fold, the button of the next file is where this one was. */
+  pull.first.files[0].patch += '\n+one\n+two';
+  await start(page, 'two', pull);
+  const mark = (path: string) => section(page).getByRole('button', { name: 'Marquer lu, ' + path });
+  await mark('src/rates.ts').click();
+  await expect(mark('src/241.ts'), 'the page put it under a pointer that did not move').toHaveAttribute('data-still');
+  await replaces(page, pull, 'base', { nth: 1 });
+  await click(page);
+  await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
+  await click(page);
+  await expect(readOnes(page)).toHaveText([/rates\.ts/, /241\.ts/]);
+});
+
+test('The press that would have put a file back marks nothing once its other changes are to read', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page);
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
+  const first = rows(page).first();
+  await expect(first).toHaveText(/lu$/);
+  await first.locator('summary').click();
+  await first.getByRole('button', { name: 'Remettre à lire' }).focus();
+  await replaces(page, pull, 'base');
+  await expect(first.getByRole('button', { name: 'Marquer lu' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(code(page, 'src/rates.ts')).toBeFocused();
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+});
+
+for (const [who, come] of [
+  ['The hand that comes', (mark) => mark.click()],
+  ['The keyboard that comes', async (mark) => {
+    await mark.page().keyboard.press('Tab');
+    await expect(mark).toBeFocused();
+    await mark.page().keyboard.press('Enter');
+  }],
+  ['L from out of the files', async (mark) => {
+    await name(mark.page()).focus();
+    await mark.page().keyboard.press('l');
+  }],
+] satisfies [string, (mark: Locator) => Promise<void>][])
+  test(`${who} after the other changes marks them at once`, { tag: '@flow' }, async ({ page }) => {
+    const { pull } = await start(page);
+    const mark = section(page).getByRole('button', { name: 'Marquer lu, src/rates.ts' });
+    await mark.hover();
+    await title(page).hover();
+    await code(page, 'src/rates.ts').focus();
+    await replaces(page, pull, 'base');
+    await come(mark);
+    await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+  });
+
+test.describe('Under a finger', () => {
+  test.use({ hasTouch: true });
+  test('A tap comes and presses at once: it marks the changes that are there', { tag: '@flow' }, async ({ page }) => {
+    const { pull } = await start(page);
+    const first = rows(page).first();
+    const mark = first.getByRole('button', { name: 'Marquer lu' });
+    await mark.tap();
+    await expect(first).toHaveText(/lu$/);
+    await first.locator('summary').tap();
+    await expect(first.getByRole('button', { name: 'Remettre à lire' })).toBeVisible();
+    await replaces(page, pull, 'base');
+    await mark.tap();
+    await expect(readOnes(page)).toHaveText([/rates\.ts/]);
+  });
+});
+
 test('A file shows under one whose name is higher than the page', { tag: '@flow' }, async ({ page }) => {
   const pull = pulls();
-  pull.first.files = [changed('un-dossier/'.repeat(180) + 'a.ts'), changed('b.ts'), changed('c.ts')];
+  pull.first.files = [changed('un-dossier/'.repeat(180) + 'a.ts'), changed('b.ts', { patch: long('ligne') }), changed('c.ts')];
   await start(page, 'one', pull);
   await opens(page, 'Iris');
   await expect(count(page)).toHaveText('3 fichiers à lire');
   await rows(page).first().locator('summary').focus();
   await page.keyboard.press('l');
+  await expect(code(page, 'un-dossier/'.repeat(180) + 'a.ts'), 'its own lines are under that name').toBeInViewport();
+  await expect(count(page)).toHaveText('3 fichiers à lire');
+  await page.keyboard.press('l');
   await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
-  await expect(code(page, 'b.ts')).toBeInViewport({ ratio: 1 });
+  await expect(rows(page).nth(1).locator('summary')).toBeInViewport({ ratio: 1 });
+  await expect(code(page, 'b.ts').getByText('ligne 9')).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('l');
   await expect(count(page)).toHaveText('3 fichiers, 1 à lire');
 });
@@ -1388,6 +1659,24 @@ test('After the last file received the keyboard is on the way to the next ones, 
   await expect(count(page)).toHaveText('21 fichiers, tous lus');
 });
 
+test('The keyboard goes on from the first of the next files that is still to read, or else from one that was read', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  pull.first.files = [changed('README.md'), ...many(19, 'day'), changed('yarn.lock'), changed('a.ts'), changed('b.ts')];
+  await start(page, 'two', pull);
+  const row = (path: string) => fileList(page).locator(`[data-row="${path}"] > details > summary`);
+  await enter(more(page));
+  await expect(row('a.ts')).toBeFocused();
+  for (const [path, next] of [['a.ts', 'b.ts'], ['b.ts', 'a.ts']]) {
+    await row(path).click();
+    await section(page).getByRole('button', { name: 'Marquer lu, ' + path }).click();
+    await expect(readOnes(page).filter({ hasText: path })).toHaveCount(1);
+    await page.reload();
+    await enter(more(page));
+    await expect(more(page)).toHaveCount(0);
+    await expect(row(next)).toBeFocused();
+  }
+});
+
 for (const [kind, last, row] of [
   ['a tool wrote', ['yarn.lock'], '//'],
   ['one reads, before a tool', ['yarn.lock', 'zoom.ts'], 'zoom.ts'],
@@ -1400,3 +1689,17 @@ for (const [kind, last, row] of [
     await expect(more(page)).toHaveCount(0);
     await expect(fileList(page).locator(`[data-row="${row}"] > details > summary`)).toBeFocused();
   });
+
+test('L on the row of a folder leads to its first file to read', { tag: '@flow' }, async ({ page }) => {
+  const pull = pulls();
+  pull.first.files = [...many(20, 'day'), changed('tests/a.ts')];
+  await start(page, 'two', pull);
+  await enter(more(page));
+  await expect(folder(page, 'tests').locator('summary')).toBeFocused();
+  await page.keyboard.press('l');
+  await expect(code(page, 'tests/a.ts')).toBeFocused();
+  await expect(count(page)).toHaveText('21 fichiers à lire');
+  await page.keyboard.press('l');
+  await expect(count(page)).toHaveText('21 fichiers, 20 à lire');
+  await expect(folder(page, 'tests')).toHaveText(/lu$/);
+});

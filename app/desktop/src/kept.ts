@@ -14,7 +14,7 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
     }
   }
   const get = () => (held ??= { value: stored() }).value;
-  return {
+  const store = {
     get,
     set(value: T) {
       held = { value };
@@ -29,6 +29,19 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
       }
       for (const watcher of watchers) watcher();
     },
+    /** Changes what is stored now: another window can have written since. What cannot be read is not written over. */
+    change(by: (value: T) => T) {
+      let now: T;
+      try {
+        now = read(localStorage.getItem(name));
+      } catch {
+        held = { value: by(get()) };
+        refused = true;
+        for (const watcher of watchers) watcher();
+        return;
+      }
+      store.set(by(now));
+    },
     /** Whether this machine has not kept the last one. */
     refused: () => refused,
     use: () =>
@@ -37,6 +50,7 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
         return () => watchers.delete(watcher);
       }, get),
   };
+  return store;
 }
 
 /** A choice of this machine that is on until the owner turns it off. */

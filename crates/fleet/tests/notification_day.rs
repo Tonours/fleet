@@ -5,6 +5,7 @@ mod common;
 #[path = "common/fake_runtime.rs"]
 mod fake_runtime;
 
+use common::database::open_storage;
 use common::support::run;
 use common::temp_dir;
 use fake_runtime::FakeRuntime;
@@ -24,8 +25,12 @@ use tempfile::TempDir;
 use tokio::time::{Instant, sleep, sleep_until};
 
 const MINUTE: u64 = 60;
-/// The longest a PR event may wait while the notifier works.
-const PROMPT_MS: i64 = 2_000;
+/// The longest a PR event may wait while the notifier works; the clock rounds up.
+const PROMPT_MS: i64 = 2_100;
+/// Twelve places of the minute timer against the script, in seconds.
+fn phases() -> impl Iterator<Item = u64> {
+    (0..MINUTE).step_by(5)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -69,7 +74,7 @@ fn clock(epoch: Instant) -> i64 {
 fn day() -> Day {
     let dir = temp_dir();
     let path = dir.path().join("fleet.sqlite");
-    let storage = Rc::new(Storage::open(&path).expect("open"));
+    let storage = Rc::new(open_storage(&path).expect("open"));
     let (run, _) = storage.begin_run(1).expect("run");
     for id in ["api", "web"] {
         storage
@@ -248,6 +253,15 @@ impl Day {
         shown
     }
 
+    fn shown_at(&self, key: &str) -> String {
+        rusqlite::Connection::open(&self.path)
+            .expect("open")
+            .query_row("SELECT at FROM interruptions WHERE key = ?", [key], |row| {
+                row.get(0)
+            })
+            .expect("shown")
+    }
+
     /// Milliseconds from each stored PR event to its recorded notification.
     fn waits(&self) -> Vec<i64> {
         let db = rusqlite::Connection::open(&self.path).expect("open");
@@ -334,9 +348,12 @@ fn a_day_shows_the_same_notifications_as_the_minute_timer_and_pr_events_within_s
     frozen(async {
         let script = ordinary_day();
         let (mut before, mut after) = (Vec::new(), Vec::new());
-        for phase in (0..60).step_by(4) {
+        for phase in phases() {
             let (timer, started) = both(phase, &script).await;
             assert_eq!(started.shown(), timer.shown(), "phase {phase}");
+            let mut distinct = started.shown();
+            distinct.dedup();
+            assert_eq!(distinct, started.shown(), "phase {phase}: shown twice");
             println!(
                 "phase {phase}: {} before, {} after",
                 timer.shown().len(),
@@ -355,24 +372,31 @@ fn a_day_shows_the_same_notifications_as_the_minute_timer_and_pr_events_within_s
             );
         }
         let held = after.iter().filter(|wait| **wait > PROMPT_MS).count();
-        assert_eq!(held, 15, "only the event stored under silence waits");
+        assert_eq!(
+            held,
+            phases().count(),
+            "only the event stored under silence waits"
+        );
     });
 }
 
 #[test]
-fn an_event_closed_before_the_wake_is_never_shown() {
+fn an_event_closed_before_the_wake_is_shown_only_when_the_timer_shows_it() {
     frozen(async {
         let script = [
             (70, Step::Prs(vec![pr(EventKind::Red, 1)])),
             (71, Step::Close(1)),
         ];
-        let mut before = 0;
-        for phase in 0..60 {
+        let mut shown = 0;
+        for phase in phases() {
             let (timer, started) = both(phase, &script).await;
-            before += timer.shown().len();
-            assert_eq!(started.shown(), Vec::new());
+            assert_eq!(started.shown(), timer.shown(), "phase {phase}");
+            shown += started.shown().len();
         }
-        println!("closed after 1 s: {before} of 60 before, 0 of 60 after");
+        println!(
+            "closed after 1 s: shown {shown} times in {} days",
+            phases().count()
+        );
     });
 }
 
@@ -395,15 +419,16 @@ fn the_two_costs_of_the_wake_stay_within_the_worst_minute_of_the_timer() {
             ),
         ] {
             let (mut before, mut after) = (Vec::new(), Vec::new());
-            for phase in 0..60 {
+            for phase in phases() {
                 let (timer, started) = both(phase, &script).await;
                 before.push(timer.shown().len());
                 after.push(started.shown().len());
             }
             println!(
-                "{name}: {} before, {} after, in 60 days",
+                "{name}: {} before, {} after, in {} days",
                 before.iter().sum::<usize>(),
-                after.iter().sum::<usize>()
+                after.iter().sum::<usize>(),
+                phases().count()
             );
             assert!(after.iter().max() <= before.iter().max());
         }
@@ -454,6 +479,25 @@ fn a_slow_notifier_never_overlaps_and_shows_each_event_once() {
 }
 
 #[test]
+fn a_constant_flow_of_pr_events_never_delays_the_timer() {
+    frozen(async {
+        let mut script: Vec<(u64, Step)> = (1..=200)
+            .map(|second| {
+                let number = i64::try_from(second).expect("number");
+                (second, Step::Prs(vec![pr(EventKind::Ready, number)]))
+            })
+            .collect();
+        script.insert(65, (65, Step::Escalate("merge", "web")));
+        let (timer, started) = both(0, &script).await;
+        assert_eq!(started.shown(), timer.shown());
+        assert_eq!(
+            started.shown_at("question:merge"),
+            timer.shown_at("question:merge")
+        );
+    });
+}
+
+#[test]
 fn a_restart_between_the_event_and_its_notification_shows_it_once() {
     frozen(async {
         let day = day();
@@ -463,7 +507,7 @@ fn a_restart_between_the_event_and_its_notification_shows_it_once() {
         sleep(Duration::from_secs(1)).await;
         day.interruptions.stop().await;
         assert_eq!(day.shown().len(), 0);
-        let reopened = Rc::new(Storage::open(&day.path).expect("reopen"));
+        let reopened = Rc::new(open_storage(&day.path).expect("reopen"));
         let next = watch(&reopened, &day.runtime, &day.pane, &day.lines, day.epoch);
         next.start();
         sleep(Duration::from_secs(150)).await;

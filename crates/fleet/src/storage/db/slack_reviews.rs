@@ -137,6 +137,27 @@ impl Storage {
         })
     }
 
+    /// Settled local reviews whose definitive-failure diagnostic alert has not been delivered yet
+    /// (for example because Slack had no token when the review finished).
+    pub fn undelivered_local_review_diagnostics(&self) -> Result<Vec<String>, StorageError> {
+        self.with("read undelivered local review diagnostics", |conn| {
+            query_all(
+                conn,
+                "SELECT r.thread FROM slack_reviews r
+                 WHERE r.channel = '' AND r.reaction = 'unavailable'
+                 AND json_valid(r.result)
+                 AND json_extract(r.result, '$.verdict') IN ('failed', 'inconclusive')
+                 AND NOT EXISTS (
+                     SELECT 1 FROM slack_posts p
+                     WHERE p.kind = 'review' AND p.item = r.thread AND p.generation = 'diagnostic'
+                 )
+                 ORDER BY r.created_at, r.thread",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn recent_slack_reviews(
         &self,
         since: &str,

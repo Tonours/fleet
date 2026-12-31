@@ -538,6 +538,7 @@ fn reads_the_context_of_the_fleet_and_of_a_project() {
                 "paused": false,
                 "project": null,
                 "prReviews": null,
+                "reviewFollowups": [],
                 "handovers": [],
                 "projects": [{"slug": "p1", "goal": "First", "repos": []}],
                 "agents": [

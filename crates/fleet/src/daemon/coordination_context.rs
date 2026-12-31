@@ -557,6 +557,7 @@ pub fn index(value: &Value) -> CallResult<Value> {
         "tickets",
         "reviews",
         "prReviews",
+        "reviewFollowups",
         "routines",
         "handovers",
         "queue",

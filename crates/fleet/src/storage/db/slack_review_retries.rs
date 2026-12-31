@@ -1,6 +1,6 @@
 //! Reviews that ended without a verdict and start again by themselves (migration 99): one row per
 //! request that needed another attempt, moved with it to each new discussion.
-use super::review_followup::follow_push_on;
+use super::review_followup::{adopt_local_followup_on, follow_push_on};
 use super::slack_reviews::reset_statuses;
 use super::*;
 
@@ -306,6 +306,9 @@ impl Storage {
                     if running.head != asked.head {
                         let at = parse_ms(now).unwrap_or_else(now_ms);
                         follow_push_on(conn, &running, asked, at)?;
+                    } else if running.channel.is_empty() && adopt_on(conn, &running.thread, asked)?
+                    {
+                        adopt_local_followup_on(conn, &running.thread, asked)?;
                     }
                     return Ok(Some(running.thread));
                 }
@@ -333,6 +336,9 @@ impl Storage {
                         params![now, thread],
                     )?;
                     let adopted = local && adopt_on(conn, &thread, asked)?;
+                    if adopted {
+                        adopt_local_followup_on(conn, &thread, asked)?;
+                    }
                     if told || adopted {
                         reset_statuses(conn, &thread)?;
                         execute(
@@ -363,6 +369,58 @@ impl Storage {
     pub fn renew_slack_review(&self, thread: &str, now: &str) -> Result<(), StorageError> {
         self.with("renew slack review", |conn| {
             transaction(conn, true, || renew_on(conn, thread, now))
+        })
+    }
+
+    /// Adopts a pending local review (no Slack channel yet, before settlement) into a Slack thread
+    /// and migrates any open local follow-up for that PR to keep a single Slack-anchored follow-up.
+    pub fn adopt_running_local_review(
+        &self,
+        thread: &str,
+        channel: &str,
+        root_ts: &str,
+        request_ts: &str,
+        repo: &str,
+        number: i64,
+    ) -> Result<bool, StorageError> {
+        if channel.is_empty() {
+            return Ok(false);
+        }
+        let asked = SlackReview {
+            thread: thread.to_string(),
+            channel: channel.to_string(),
+            root_ts: root_ts.to_string(),
+            request_ts: request_ts.to_string(),
+            repo: repo.to_string(),
+            number,
+            head: String::new(),
+            reviewer: String::new(),
+            own: false,
+            baseline_review: 0,
+            executor: SlackReviewExecutor::Thread,
+            receipt: None,
+            created_at: String::new(),
+            verify_started_at: None,
+            result: None,
+            reaction: "pending".into(),
+            reacted_at: None,
+        };
+        self.with("adopt running local review", |conn| {
+            transaction(conn, true, || {
+                let eligible = exists(
+                    conn,
+                    "SELECT 1 FROM slack_reviews
+                     WHERE thread = ? AND lower(repo) = lower(?) AND number = ?
+                     AND channel = '' AND reaction = 'pending'
+                     AND own = 0 AND executor = 'thread'",
+                    params![thread, repo, number],
+                )?;
+                if !eligible || !adopt_on(conn, thread, &asked)? {
+                    return Ok(false);
+                }
+                adopt_local_followup_on(conn, thread, &asked)?;
+                Ok(true)
+            })
         })
     }
 }

@@ -73,6 +73,8 @@ fn protected(conn: &Connection, thread: &ThreadRecord) -> Res<Option<String>> {
         WHEN EXISTS (SELECT 1 FROM source_deliveries d JOIN source_deliveries other ON other.ask = d.ask WHERE d.thread = ?1 AND other.thread <> ?1) THEN 'shared source ask'
         WHEN EXISTS (SELECT 1 FROM owner_events WHERE closed_at IS NULL AND (thread = ?1 OR subject = ?1)) THEN 'open owner event'
         WHEN EXISTS (SELECT 1 FROM slack_reviews WHERE thread = ?1 AND reaction = 'pending') THEN 'pending Slack review'
+        WHEN EXISTS (SELECT 1 FROM slack_reviews r WHERE r.thread = ?1 AND r.channel = '' AND r.reaction = 'unavailable' AND json_valid(r.result) AND json_extract(r.result, '$.verdict') IN ('failed', 'inconclusive') AND NOT EXISTS (SELECT 1 FROM slack_posts p WHERE p.kind = 'review' AND p.item = r.thread AND p.generation = 'diagnostic')) THEN 'undelivered local review diagnostic'
+        WHEN EXISTS (SELECT 1 FROM review_followups WHERE thread = ?1 AND state = 'open') THEN 'open review follow-up'
         WHEN EXISTS (SELECT 1 FROM slack_posts WHERE closed_at IS NULL AND (thread = ?1 OR item = ?1)) THEN 'open Slack post'
         WHEN EXISTS (SELECT 1 FROM slack_sending WHERE item = ?1 OR item IN (SELECT id FROM owner_events WHERE thread = ?1 OR subject = ?1)) THEN 'Slack delivery in progress'
         WHEN EXISTS (WITH RECURSIVE owned(id) AS (

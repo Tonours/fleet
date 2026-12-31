@@ -166,6 +166,63 @@ pub(super) fn follow_push_on(
     Ok(())
 }
 
+/// Moves an open local follow-up of `(asked.repo, asked.number)` to the Slack thread of `asked`
+/// when Slack adopts a running or retrying local review. Leaves storage unchanged when no local
+/// follow-up is open yet so the review's verdict opens the Slack follow-up once it settles.
+pub(super) fn adopt_local_followup_on(
+    conn: &Connection,
+    thread: &str,
+    asked: &SlackReview,
+) -> Res<()> {
+    if asked.channel.is_empty() {
+        return Ok(());
+    }
+    let Some((old, reason)) = query_one(
+        conn,
+        "SELECT * FROM review_followups
+         WHERE channel = '' AND lower(repo) = lower(?1) AND number = ?2 AND state = 'open'
+         ORDER BY id LIMIT 1",
+        params![asked.repo, asked.number],
+        |row| Ok((followup_row(row)?, row.get::<_, Option<String>>("reason")?)),
+    )?
+    else {
+        return Ok(());
+    };
+    let updated = iso_string(now_ms());
+    execute(
+        conn,
+        "UPDATE review_followups SET state = 'closed', reason = 'replaced', updated_at = ?
+         WHERE channel = '' AND lower(repo) = lower(?) AND number = ? AND state = 'open'",
+        params![updated, asked.repo, asked.number],
+    )?;
+    execute(
+        conn,
+        "INSERT INTO review_followups (channel, root_ts, request_ts, repo, number, thread, head, verified_head, verified_at, replied_at, last_event_at, runs, state, reason, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 'open', ?12, ?13)
+         ON CONFLICT (channel, root_ts, repo, number) DO UPDATE SET
+           request_ts = excluded.request_ts, thread = excluded.thread, head = excluded.head,
+           verified_head = excluded.verified_head, verified_at = excluded.verified_at,
+           replied_at = excluded.replied_at, last_event_at = excluded.last_event_at,
+           runs = 0, reason = iif(state = 'open', reason, excluded.reason), state = 'open', updated_at = excluded.updated_at",
+        params![
+            asked.channel,
+            asked.root_ts,
+            asked.request_ts,
+            asked.repo,
+            asked.number,
+            thread,
+            old.head,
+            old.verified_head,
+            old.verified_at,
+            old.replied_at,
+            old.last_event_at,
+            reason,
+            updated
+        ],
+    )?;
+    Ok(())
+}
+
 impl Storage {
     /// Opens, or reopens from scratch, the follow-up of a review that gave a verdict.
     /// `started_at` is when that review started: replies before it are already covered.

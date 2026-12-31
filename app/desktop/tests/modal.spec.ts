@@ -201,7 +201,7 @@ test('The list of profiles leaves a picture too, chosen or not, and the keyboard
     await expect(left(page)).toHaveCount(0);
   }
   // A profile that is gone has a line of its own, until its choice takes it away.
-  await page.evaluate(() => localStorage.setItem('fleet:dialogue:local:profile', JSON.stringify({ version: 2, id: 'gone', fingerprint: '0'.repeat(64) })));
+  await page.evaluate(() => localStorage.setItem('fleet:dialogue:local:profile', JSON.stringify({ version: 2, id: 'gone', fingerprint: 'v1:' + '0'.repeat(64) })));
   await page.reload();
   await expect(button).toContainText('gone');
   await button.click();

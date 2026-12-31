@@ -12,10 +12,11 @@
 @custom-variant phone {
   @media (width <= 32.5rem), (pointer: coarse) { @slot }
 }
-/* Under a pointer that points at it: not under a finger, nor where the page has put it by itself (`press.ts`). */
+/* Under a pointer that points at it: not under a finger, nor where the page has put it by itself (`press.ts`). What is off
+   says nothing. */
 @custom-variant hover {
   @media (hover: hover) {
-    &:hover:where(:not([data-still])) { @slot }
+    &:hover:where(:not([data-still], :disabled, [aria-disabled=true]:not([data-waiting]))) { @slot }
   }
 }
 /* Two columns, in a window high enough to pin the request at the top of the first one (`columns` in media.ts). */
@@ -347,7 +348,7 @@
   }
   .choice-row {
     @variant hover {
-      kbd { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground) }
+      kbd { background-color: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground) }
     }
   }
   /* A link in a sentence has no ground to shade: its line says that it is pressed. */
@@ -928,7 +929,7 @@
   }
   /* A system that sets the colours takes the shade away. */
   @media (forced-colors: active) {
-    [data-press] { outline: 2px solid Highlight; outline-offset: -2px }
+    :is([data-press], [data-waiting=""]) { outline: 2px solid Highlight; outline-offset: -2px }
   }
   /* Only what the hand has just left fades: the shade of what it lets go of, the whole look of what the pointer goes away
      from. A change of kind, a refresh, a scroll and live output never do. */

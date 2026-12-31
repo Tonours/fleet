@@ -164,9 +164,11 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
   const answer = page.locator('.choice-row').first();
   const next = page.getByRole('button', { name: 'Continuer' });
   await expect(next).toBeDisabled();
+  const off = await ground(next);
   await next.hover({ force: true });
   await page.mouse.down();
   expect(await shade(next)).toBe('none');
+  expect(await ground(next)).toBe(off);
   await page.mouse.up();
   await answer.hover();
   await page.mouse.down();
@@ -188,6 +190,23 @@ test('An answer is pressed like the rest, and what is off not at all', { tag: '@
   await page.mouse.down();
   expect(await shade(line)).toBe('none');
   await page.mouse.up();
+});
+
+test('What is off says nothing under the pointer, whatever its kind', { tag: '@flow' }, async ({ page }) => {
+  await factory(page);
+  await space(page, /^Usine/).click();
+  await expect(view(page).getByRole('button', { name: 'Relancer' })).toBeVisible();
+  const kinds = new Set<string | null>();
+  for (const one of await page.locator('[data-variant]:visible').all()) {
+    kinds.add(await one.getAttribute('data-variant'));
+    await one.evaluate((el) => el.setAttribute('aria-disabled', 'true'));
+    const look = () => one.evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]);
+    await page.mouse.move(0, 0);
+    const rest = await look();
+    await one.hover({ force: true });
+    expect(await look(), await one.innerText()).toEqual(rest);
+  }
+  expect([...kinds]).toEqual(expect.arrayContaining(['default', 'ghost', 'outline']));
 });
 
 test('The figures of the answers stay while one is pressed', { tag: '@flow' }, async ({ page }) => {
@@ -228,8 +247,9 @@ test('The line of a list is pressed from one edge to the other', { tag: '@flow' 
 });
 
 test('Where the system sets the colours, a press has a line', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
   await page.emulateMedia({ forcedColors: 'active' });
-  await open(page, undefined, true, true);
+  const { holdRequest } = await factory(page);
   const search = page.getByRole('button', { name: 'Rechercher' });
   await search.hover();
   await expect(search).toHaveCSS('outline-style', 'none');
@@ -238,6 +258,16 @@ test('Where the system sets the colours, a press has a line', { tag: '@flow' }, 
   await page.mouse.move(2, 2);
   await page.mouse.up();
   await expect(search).toHaveCSS('outline-style', 'none');
+  // It keeps the line until its mark comes.
+  await space(page, /^Usine/).click();
+  holdRequest('order');
+  const again = view(page).getByRole('button', { name: 'Relancer' });
+  await expect(again).toBeVisible();
+  await page.clock.pauseAt(now + 60_000);
+  await again.click();
+  await expect(view(page).locator('[data-waiting=""]')).toHaveCSS('outline-style', 'solid');
+  await page.clock.runFor(300);
+  await expect(view(page).locator('[data-waiting=late]')).toHaveCSS('outline-style', 'none');
 });
 
 test('The pointer shades at once, what it leaves goes back in 100 ms, and what changes its kind takes no time', { tag: '@flow' }, async ({ page }) => {

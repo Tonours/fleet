@@ -77,7 +77,7 @@ test('G2 · texts and signs read on every ground they can meet', () => {
   for (const theme of [light, { ...light, ...dark }])
     for (const [names, grounds, least] of [
       [['foreground', 'warning', 'destructive', 'success'], [...calm, 'surface-strong'], 4.5],
-      // On what is pressed, the muted words turn to ink.
+      // On the line that Enter would choose, the muted words turn to ink.
       [['muted-foreground'], [...calm, 'chip'], 4.5],
       [['attention'], [...calm, 'surface-strong'], 3],
       [['input'], ['background', 'surface-subtle', 'secondary'], 3],
@@ -93,6 +93,14 @@ test('G2 · texts and signs read on every ground they can meet', () => {
 test('G2 · the ring of the keyboard is there at once', () => {
   // These lists of Tailwind hold the colour of an outline.
   for (const list of ['transition-colors', 'transition-all']) assert.deepEqual(holding(list), []);
+});
+
+// A rule of its own would hold under a finger and where the page has put it. `background` would take the shade of a press away.
+test('G2 · what is under the pointer goes through one variant, and leaves its shade to a press', () => {
+  const styles = readFileSync(new URL('style.css', sources), 'utf8');
+  assert.equal(styles.match(/:hover\b/g).length, 1);
+  assert.ok(styles.match(/@variant hover \{/g).length > 5);
+  assert.deepEqual(styles.match(/@variant hover \{[^}]*\bbackground:/g), null);
 });
 
 test('G2 · no ground has a colour of its own', () => {

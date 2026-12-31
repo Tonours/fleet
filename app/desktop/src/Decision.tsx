@@ -21,7 +21,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
-import { Textarea } from '#components/ui/textarea';
+import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { composing, exchange, operationId } from './dialogue';
 import { bringBack, broughtBack, holds, questionsOf } from './inView';
@@ -230,14 +230,14 @@ function Question({
       {ordered.length > 0 && sign}
       <label className="min-w-0 cursor-text scroll-my-3 pointer-coarse:-my-2.75 pointer-coarse:py-2.75">
         {added && <span className="block text-sm/6">Précision (facultative)</span>}
-        <Textarea
+        <Field
           ref={field}
           aria-label={added ? 'Précision (facultative)' : kind}
           placeholder={added ? undefined : 'Ta réponse…'}
           excess={excess}
           rows={1}
           readOnly={frozen}
-          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base thin:max-h-14"
+          className="block w-[calc(100%+0.5rem)] pr-2 text-base text-foreground disabled:opacity-50 [--over:0px] [--under:0px] [--rows:6]"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}

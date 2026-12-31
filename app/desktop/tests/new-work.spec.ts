@@ -34,9 +34,10 @@ test('N opens the page of a new work from every space, ready to be written', { t
     await expect(request(page), from).toBeFocused();
     await expect(request(page), from).toHaveValue('');
   }
-  await expect(request(page), 'its line alone tells it').toHaveCSS('outline-style', 'none');
+  const box = request(page).locator('..');
+  for (const one of [request(page), box]) await expect(one, 'its line alone tells it').toHaveCSS('outline-style', 'none');
   await page.emulateMedia({ contrast: 'more' });
-  await expect(request(page), 'a whole ring for who asked for contrast').toHaveCSS('outline-style', 'solid');
+  await expect(box, 'a whole ring for who asked for contrast').toHaveCSS('outline-style', 'solid');
 });
 
 test('N pressed while the space before is still being drawn has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
@@ -396,10 +397,10 @@ test.describe('On a phone', () => {
       const read = () =>
         request(page).evaluate((el: HTMLElement) => ({
           ended: el.scrollHeight - el.clientHeight - el.scrollTop < 2,
-          gap: el.offsetHeight - el.clientHeight,
+          gap: el.parentElement!.offsetHeight - el.clientHeight,
           lines: el.clientHeight / parseFloat(getComputedStyle(el).lineHeight),
         }));
-      await expect.poll(read).toMatchObject(height < 320 ? { ended: true, gap: 4, lines: 2 } : { ended: true, gap: 10 });
+      await expect.poll(read).toMatchObject(height < 320 ? { ended: true, gap: 4, lines: 3 } : { ended: true, gap: 10, lines: 9 });
     });
 });
 test('What is under the sentence keeps its place when its words come', { tag: '@flow' }, ({ page }) => steady(page));

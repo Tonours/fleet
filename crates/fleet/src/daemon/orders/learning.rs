@@ -6,6 +6,7 @@ use crate::storage::db::Subject;
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -157,7 +158,7 @@ pub(super) fn changed() -> CallError {
 }
 
 impl Orders {
-    pub(super) async fn learn(&self, fields: Value, method: &str) -> CallResult<Value> {
+    pub(super) async fn learn(self: &Rc<Self>, fields: Value, method: &str) -> CallResult<Value> {
         let record: Record = serde_json::from_value(fields)
             .map_err(|e| CallError::Range(format!("invalid factory record: {e}")))?;
         record.validate().map_err(CallError::Range)?;
@@ -172,7 +173,20 @@ impl Orders {
             Change::Launch {
                 request,
                 include_report,
-            } => return self.launch(&id, revision, request, include_report).await,
+            } => {
+                if method == super::study::METHOD {
+                    return self
+                        .launch(&id, revision, request, include_report, &|_| Ok(()))
+                        .await;
+                }
+                return self
+                    .until_recorded(async move |orders, recorded| {
+                        orders
+                            .launch(&id, revision, request, include_report, recorded)
+                            .await
+                    })
+                    .await;
+            }
             Change::Report { report } => {
                 if method != super::study::METHOD {
                     return Err(CallError::refused(

@@ -9,6 +9,7 @@ use crate::config::schema::ProjectSpec;
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
+use crate::daemon::threads::Recorded;
 use crate::harness::run::read_command;
 use crate::storage::db::Subject;
 use crate::storage::db::{FactoryWork, Launch};
@@ -659,9 +660,9 @@ impl Orders {
     }
 
     /// The work must still point to the checkout offered to this particular study.
-    pub(super) async fn improve(&self, id: &str) -> CallResult<Value> {
+    pub(super) async fn improve(&self, id: &str, recorded: Recorded<'_>) -> CallResult<Value> {
         let revision = self.storage.learning(Subject::Improvement(id))?.revision;
-        self.launch(id, revision, None, false).await
+        self.launch(id, revision, None, false, recorded).await
     }
 
     pub(super) async fn launch(
@@ -670,6 +671,7 @@ impl Orders {
         revision: i64,
         request: Option<String>,
         include_report: bool,
+        recorded: Recorded<'_>,
     ) -> CallResult<Value> {
         let one = self.waiting(id)?;
         if self.storage.paused()? {
@@ -706,7 +708,12 @@ impl Orders {
             report: replay.as_ref().map(|(binding, _)| binding.clone()),
         };
         self.deciding.borrow_mut().insert(id.to_string());
-        let _hold = Deciding(self, id);
+        let hold = std::cell::Cell::new(Some(Deciding(self, id)));
+        let decided = |work: &str| {
+            // The admission transaction now owns the decision, even if the agent fails.
+            drop(hold.take());
+            recorded(work)
+        };
         let mut task = format!("{request}\n\nHow to see that it helps: {}", found.proof);
         if let Some((_, summary)) = replay {
             task.push_str(&summary);
@@ -719,7 +726,9 @@ impl Orders {
             "project": place.project.slug, "slug": found.slug, "task": task, "repo": place.repo,
         });
         if order {
-            let started = self.admit_for(Some(&fields), false, Some(launch)).await?;
+            let started = self
+                .admit(Some(&fields), false, Some(launch), &decided)
+                .await?;
             return Ok(json!({"id":started["id"]}));
         }
         let started = self
@@ -731,6 +740,7 @@ impl Orders {
                     launch: Some(launch),
                     provenance: None,
                 },
+                &decided,
             )
             .await?;
         Ok(json!({"id":started.thread}))
@@ -765,7 +775,7 @@ impl Orders {
             None => self.studied(),
             Some("run") => self.study_now(),
             Some("experiment") => self.experiment(&text(&fields, "id")?),
-            Some("start") => self.improve(&text(&fields, "id")?).await,
+            Some("start") => self.improve(&text(&fields, "id")?, &|_| Ok(())).await,
             Some("dismiss") => self.set_aside(&text(&fields, "id")?),
             Some(other) => Err(CallError::Range(format!("{METHOD} takes no act {other}"))),
         }

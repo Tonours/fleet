@@ -8,6 +8,7 @@ import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
+import { Textarea } from '#components/ui/textarea';
 import { Back } from './back';
 import { dateLabel, unsent } from './board';
 import { exchange, operationId } from './dialogue';
@@ -16,6 +17,7 @@ import { visibility, type Pull, type ResultView } from './proofs';
 import { ActivityLog, Followup, type Activity, type ReviewWatch } from './Followup';
 import { mark, requestKeys } from './requests';
 import { read } from './useProofReceipts';
+import { excess, inOne } from './writing';
 
 /** A row of buttons. */
 export const actions = 'my-3 flex flex-wrap items-center gap-2';
@@ -205,7 +207,7 @@ export function ReviewRequest({
   const [draft, setDraft] = useState<Draft>(() => {
     const saved = read<Draft>(draftKey);
     if (typeof saved?.text === 'string' && typeof saved.route === 'string' && typeof saved.edit === 'string')
-      return { ...saved, text: saved.text.replace(/[\r\n]+/g, ' ') };
+      return saved as Draft;
     return {
       text: 'Peux-tu relire cette PR ? Les vérifications sont dans la description.',
       route: '',
@@ -395,7 +397,9 @@ export function ReviewRequest({
     preview(undefined);
     notify(status(reassigned ? 'destination' : 'changed'));
   }, [reassigned, newHead]);
-  const body = { head: result?.head, seen: result?.seen, route: draft.route, text: draft.text };
+  const text = inOne(draft.text);
+  const extra = excess(text, { bytes: 1200 });
+  const body = { head: result?.head, seen: result?.seen, route: draft.route, text };
   function change(update: Partial<Draft>) {
     const next = { ...draft, ...update, edit: operationId() };
     setDraft(next);
@@ -755,16 +759,18 @@ export function ReviewRequest({
             )}
             <label className={field}>
               Message de review
-              <Input
+              <Textarea
                 className="mt-2"
+                rows={2}
+                excess={extra}
                 disabled={busy || away}
                 value={draft.text}
                 onChange={(e) => change({ text: e.target.value })}
               />
             </label>
             <small className="mt-1 block text-xs/5">
-              Une ligne de 1 200 octets maximum, sans barre oblique ni barre inversée. Écris par exemple «
-              avant et après ». Évite les mentions et les liens. Fleet ajoute les deux liens GitHub.
+              Sans barre oblique ni barre inversée. Écris par exemple « avant et après ». Évite les mentions
+              et les liens. Fleet ajoute les deux liens GitHub, et envoie le tout sur une ligne.
             </small>
             {quota && (
               <StatusLabel as="p" tone="warning">
@@ -774,7 +780,7 @@ export function ReviewRequest({
             <div className={actions}>
               <Button
                 variant={lead}
-                disabled={disabled || blocked || !result || !chosen || !draft.text.trim()}
+                disabled={disabled || blocked || !result || !chosen || !text || !!extra}
                 onClick={() => run({ action: 'preview', ...body })}
               >
                 Relire la demande

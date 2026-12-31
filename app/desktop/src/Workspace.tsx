@@ -32,7 +32,7 @@ import { Button } from '#components/ui/button';
 import { useBack } from './back';
 import { present, questionKey, verificationRecourse } from './board';
 import { type Cursor, type Reading, type Scope, type Space, pullKey, spaceAt, spaces, spacesOf } from './desktop';
-import type { DecidedItem, MovedPull } from './dialogue';
+import { composing, type DecidedItem, type MovedPull } from './dialogue';
 import { isDesktopMessageAvailable } from './dialogueState';
 import { Decision, type AnswerKeys } from './Decision';
 import { Help } from './Help';
@@ -973,7 +973,7 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   const key = useEffectEvent((e: KeyboardEvent) => {
     main.current?.removeAttribute('data-pointer-focus');
-    if (e.isComposing || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
+    if (composing(e) || e.defaultPrevented || e.altKey || !(e.target instanceof HTMLElement)) return;
     if (behindModal(e)) return;
     const key = e.key.toLowerCase();
     if (e.metaKey || e.ctrlKey) {

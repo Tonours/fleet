@@ -394,6 +394,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^takes \S+ out of draft$/, () => 'Sort la PR du brouillon'],
   [/^reads the PR again; the last try failed: (.+)$/s, (why) => `Relit la PR, le dernier essai a échoué : ${why}`],
   [/^reads the PR again after its start$/, () => 'Relit la PR après son démarrage'],
+  [/^starts its agent$/, () => 'Son agent démarre'],
   [/^suspended, `fleet order resume \S+` takes it up again: .+$/s, () => 'Suspendu'],
   [/^the order is \w+$/, () => 'Plus rien à faire'],
   [/^its agent builds the change$/, () => 'Écrit le changement'],

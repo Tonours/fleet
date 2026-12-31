@@ -270,6 +270,8 @@
     line-height: 1.5rem;
     @variant phone { min-height: 3rem; padding-top: 0.625rem }
   }
+  textarea { max-height: min(24rem, 60dvh) }
+  .composer-box > small { order: 1; flex-basis: 100%; padding-inline: 0.25rem }
   .composer-box textarea::placeholder { color: var(--muted-foreground); opacity: 1 }
   .composer-box:has(textarea:focus) { border-color: var(--muted-foreground) }
   @media (prefers-contrast: more), (forced-colors: active) {
@@ -338,6 +340,7 @@
     padding-bottom: 1.5rem;
   }
   [data-part=transcript] > :not(:first-child, [data-part=room]:first-child + *) { margin-top: 1.5rem }
+  [data-part=strut] { flex: none; height: 0; visibility: hidden }
   [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }

@@ -249,7 +249,7 @@ test(
       'ghost',
     );
     const field = (await dialog.getByLabel('Message de review').boundingBox())!;
-    const help = (await dialog.getByText(/Une ligne de 1 200 octets/).boundingBox())!;
+    const help = (await dialog.getByText(/Sans barre oblique/).boundingBox())!;
     expect(help.y - field.y - field.height).toBeGreaterThanOrEqual(4);
     expect(help.y - field.y - field.height).toBeLessThanOrEqual(8);
   },

@@ -1701,3 +1701,49 @@ fn either_tool_failure_or_repetition_proves_a_hit_but_zero_needs_both_counts() {
         assert_eq!(tool["unknown"], 1);
     });
 }
+
+#[test]
+fn the_window_hears_the_edited_decision_before_its_worker_starts() {
+    run(async {
+        for takes in [true, false] {
+            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+            made.call(json!({"act":"run"})).await.unwrap();
+            made.settled().await;
+            let gate = Done::new();
+            *made.env.panes.start_gate.borrow_mut() = Some(gate.clone());
+            let change = record(
+                "i1-1",
+                0,
+                json!({"kind":"launch","request":"Save the empty test case."}),
+            );
+            let told = timeout(Duration::from_secs(5), made.orders.act(Some(&change)))
+                .await
+                .expect("a receipt before the agent starts")
+                .unwrap();
+            let id = told["order"].as_str().expect("work id");
+            let saved = proposal(&made).await;
+            assert_eq!(saved["state"], "started");
+            assert_eq!(saved["work"], id);
+            assert_eq!(saved["learning"]["edited"], true);
+            let thread = made
+                .env
+                .storage
+                .order(id)
+                .unwrap()
+                .map_or_else(|| id.to_string(), |order| order.thread);
+            let worker = made.env.storage.thread(&thread).unwrap().unwrap();
+            assert!(worker.task.starts_with("Save the empty test case."));
+            assert_eq!(worker.state, ThreadState::Starting);
+            let again = made.orders.act(Some(&change)).await.unwrap();
+            assert!(
+                again["refused"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no improvement")
+            );
+            gate.finish();
+            begun(&made.env, &thread).await;
+            assert_eq!(proposal(&made).await["work"], id);
+        }
+    });
+}

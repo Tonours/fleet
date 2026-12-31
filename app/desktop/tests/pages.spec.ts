@@ -654,6 +654,22 @@ test('News moves nothing that is read in a list, and the focus follows its row, 
   expect((await spot(list.locator('.scroller')))[0]).toBeLessThanOrEqual(at[0]);
 });
 
+test('A subject that leaves above the end of a list moves nothing that is read there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 2560, height: 480 });
+  const rig = await day(page, afternoon());
+  const list = await every(page);
+  const rows = list.getByRole('listitem');
+  const before = await rows.count();
+  await list.locator('.scroller').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await expect(rows.first()).not.toBeInViewport();
+  const { y } = (await rows.last().boundingBox())!;
+  await expect(row(list, 'Export csv')).not.toBeInViewport();
+  rig.subjects.splice(rig.subjects.findIndex(({ slug }) => slug === 'export-csv'), 1);
+  await poll(page);
+  await expect(rows).toHaveCount(before - 1);
+  expect(Math.abs((await rows.last().boundingBox())!.y - y), 'a scroll ends on a pixel of the screen').toBeLessThan(1);
+});
+
 test('A row that had the focus never takes it from where the owner is since', { tag: '@flow' }, async ({ page }) => {
   await resize(page, 'two');
   const rig = await day(page, afternoon());

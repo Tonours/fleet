@@ -1,0 +1,125 @@
+/** Two steps of one scroll are closer than this, and so are a key and the first one it makes. */
+const pause = 150;
+/** No scroll goes on by itself for longer. */
+const longest = 3000;
+/** A busy window gets the steps of a scroll this late: a key pressed meanwhile can come first. */
+const late = 1000;
+/** A wheel turned slowly makes a notch at least this often. */
+const slow = 500;
+/** Two slow notches of a mouse, 4 px each on a Mac. By one alone, a wheel can turn back as it stops. */
+const climb = 8;
+/** The keys that lead up. */
+const rises = ['ArrowUp', 'Home', 'PageUp'];
+
+/** In a field, a key moves what is written. These can scroll the page from there too. */
+const scrolls = ['Home', 'End', 'PageUp', 'PageDown', 'Tab'];
+
+/**
+ * What the owner does to scroll a page. A trackpad goes on for a second or two after the fingers have left it: what
+ * is sent meanwhile leads down, and the end of that scroll is not them going back up to read. What they do next is:
+ * a wheel that starts again, a key, or a press, which the scroll bar tells too.
+ */
+export function hand() {
+  /** When the last step of the wheel was made, and when the window got it. */
+  let made = -Infinity;
+  let told = -Infinity;
+  /** The longest step of late: it gets shorter with the scroll. Several of them can come as one. */
+  let peak = 0;
+  let way = 0;
+  /** When they last led the page up. */
+  let rose = -Infinity;
+  /** How far up it has gone without a rest, and when it last did. */
+  let risen = 0;
+  let moved = -Infinity;
+  /** When they last pressed a key that leads up. */
+  let pressed = -Infinity;
+  let sent = -Infinity;
+  /** The page was scrolling when they sent something, and they did nothing since. */
+  let still = false;
+  let left = false;
+
+  const acts = () => {
+    still = false;
+  };
+  const recent = (at: number) => performance.now() - at < slow;
+  const wheel = ({ deltaY, timeStamp }: WheelEvent) => {
+    /** Sideways, it says nothing of this scroll. */
+    if (!deltaY) return;
+    const step = Math.abs(deltaY);
+    const anew = timeStamp - made > pause || way * deltaY < 0;
+    /** What goes on by itself only slows down: a much longer step, one back, or one after a pause, is a new scroll. */
+    if (anew || step > 3 * peak) {
+      acts();
+      /** Whatever they sent before it. */
+      risen = Math.max(0, risen);
+    }
+    made = timeStamp;
+    told = performance.now();
+    way = deltaY;
+    peak = anew ? step : Math.max(0.9 * peak, step);
+    rose = deltaY < 0 ? told : -Infinity;
+    if (deltaY > 0) risen = Math.min(0, risen);
+  };
+  const press = (act: Event) => {
+    const key = act instanceof KeyboardEvent ? act.key : '';
+    const writes = act.target instanceof Element && !!act.target.closest('input, textarea, select');
+    if (writes && !scrolls.includes(key)) return;
+    acts();
+    const up = rises.includes(key);
+    pressed = up ? performance.now() : -Infinity;
+    if (up) rose = pressed;
+    risen = up ? 0 : Math.min(0, risen);
+  };
+  const rests = () => still && performance.now() - sent < longest;
+  /** One press says it: the first step that the page makes then is enough. */
+  const keyed = () => performance.now() - pressed < pause;
+
+  return {
+    acts,
+    /** They send something: from here, the scroll that goes on counts no more. Without one, all that comes is theirs. */
+    sends() {
+      sent = performance.now();
+      still = sent - told < late;
+      left = false;
+      risen = -Infinity;
+    },
+    /** It left: the view follows it. What is refused leaves the page to its scroll. */
+    leaves() {
+      left = true;
+    },
+    /** What moves the page is the end of a scroll older than what they sent. */
+    get rests() {
+      return rests();
+    },
+    /** The same, once that message has left. */
+    get holds() {
+      return left && rests();
+    },
+    /**
+     * The page went `up` by as much. It says so itself: what they scroll can be a box in it. Safari can move it a
+     * moment before it tells of the wheel.
+     */
+    went(up: number) {
+      if (up <= 0) return;
+      risen = (recent(moved) ? risen : Math.min(0, risen)) + up;
+      moved = performance.now();
+    },
+    /** A key is about to take them up. Safari gives that up if something says where the page is before it goes. */
+    get starts() {
+      return keyed() && risen < 1;
+    },
+    /** They are on their way up. */
+    get climbs() {
+      return !rests() && recent(rose) && recent(moved) && risen >= (keyed() ? 1 : climb);
+    },
+    /** An act anywhere can lead `box` somewhere: a link in another column, a shortcut. */
+    attach(box: HTMLElement) {
+      box.addEventListener('wheel', wheel, { passive: true });
+      for (const act of ['keydown', 'pointerdown']) addEventListener(act, press, { capture: true, passive: true });
+      return () => {
+        box.removeEventListener('wheel', wheel);
+        for (const act of ['keydown', 'pointerdown']) removeEventListener(act, press, { capture: true });
+      };
+    },
+  };
+}

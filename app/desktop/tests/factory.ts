@@ -136,6 +136,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   },
   { phases: ['admitted', ...work], own: waits('its agent is starting; if this lasts, look for a dialog in the pane of web-1'), word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
   { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'a sentence of a newer daemon.' },
+  { phases: ['admitted', 'planning'], own: { who: 'fleet', action: 'starts its agent' }, word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
   { phases: ['checking'], own: { who: 'github', action: 'checks.required: Tests runs' }, word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.' },
   { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },
   {
@@ -395,7 +396,8 @@ export function factoryPeer(now: number) {
     if (q.act === 'start') {
       const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
       if (kept) return { version: 1, order: kept.id, refused: null };
-      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, action: 'its agent writes the plan' }), ...peer.orders];
+      const starts = { phase: 'admitted' as const, thread: 'starting', who: 'fleet' as const, action: 'starts its agent' };
+      peer.orders = [order(q.slug, 'planning', now, { title: q.task.split('\n')[0], project: q.project, ...starts }), ...peer.orders];
       return { version: 1, order: q.slug, refused: null };
     }
     if (q.act === 'study') {

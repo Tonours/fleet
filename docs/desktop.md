@@ -169,8 +169,9 @@ The button at the end of the bar names the source. Its menu holds **Tous les suj
 | `1` to `9` | The headline, the question, an answer, or the page that shows its text beside the answers | Pick or toggle an answer, or open **Autre réponse** |
 | Up, Down | An answer | Move between answers |
 | Enter | A picked answer | Continue, or send a single question. The button shows **↵** while Enter presses it |
-| Enter | A free answer | Insert a line break |
 | Enter | Chief or agent message | Send. During a Chief reply, queue the message |
+| Enter | Any other text | Start a line. In a form, Enter launches nothing, whichever field you are in |
+| Ctrl or Command Enter | A field | Press its button: send, answer, launch, confirm |
 | Ctrl or Command `.` | **Fleet**, during a Chief reply | Stop the reply |
 | Shift Enter | Chief or agent message | Insert a line break |
 | `/` | A Chief or agent message, at its start or after a space | Offer the commands and the skills |
@@ -321,7 +322,7 @@ The button reads **Envoi…** until the daemon has your answer. The next decisio
 
 If the question changed meanwhile, Fleet refuses the answer. The request marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
 
-Limits: 4,096 characters per answer, and 7,800 UTF-16 units or 30 KiB per recipient. Shorten long notes if Fleet refuses them.
+Limits: 4,096 characters per answer, and 7,800 UTF-16 units per recipient, for all its answers. The field says how many characters are too many, and its button waits.
 
 ### Lists that go further
 
@@ -529,7 +530,7 @@ The published section describes the commit it names. It says nothing about a lat
 **Demander une review** sends one Slack message about your open, non-draft PR to a [configured destination](slack.md#first-review-request).
 
 1. In **Mes PR**, open **Voir le résultat** on the PR, publish an up-to-date **Vérifications** section, then choose **Demander une review**.
-2. Choose the destination and edit the message: one line, up to 1,200 bytes. Mentions, angle brackets, slashes and backslashes are refused, so that no link or path slips in. Fleet adds links to the PR and to its checks.
+2. Choose the destination and edit the message, up to 1,200 bytes. Fleet sends it on one line. Mentions, angle brackets, slashes and backslashes are refused, so that no link or path slips in. Fleet adds links to the PR and to its checks.
 3. Read the preview. It names partial checks and missing captures. Make sure that everyone in the channel can open the repository.
 4. **Confirmer l’envoi dans Slack**, then **Envoyer la demande**. This authorizes one message.
 
@@ -697,7 +698,7 @@ The window uses React, TypeScript and Vite, with a design system on Tailwind CSS
 | Motion | What answers a gesture takes 100 ms, what arrives on the page takes 160 ms, both on one curve. A keyboard focus shows at once. The line under a space slides to the one that is clicked. What has arrived does not arrive again when its space is shown once more. After an answer, the card keeps its height until the next question is read. Refreshes and live output never move, and nothing moves when the system asks for less motion |
 | Dialogs | Title and actions stay in place while the body scrolls. In a short window, the whole dialog scrolls. The second click of a double click never sends what just appeared |
 | Reading place | Refreshes, new replies and older pages never move the reader |
-| Text fields | Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
+| Text fields | One field is under every text, in `src/components/ui/textarea.tsx`. It is as high as its text, then it scrolls. A text longer than what the daemon takes stays whole: the field says how many characters are too many, and its button waits. Spell checking and automatic correction are off, in this app alone, whatever the setting of the Mac |
 | Touch | Under a finger (`pointer: coarse`), a control has 44 px each way and a field its text of 16 px, or the phone zooms on it. A name in a sentence keeps the height of its line. `phone` in the styles means a narrow window or a finger. What only a phone needs waits for the finger, or for `host` in `src/phone.ts`, so that no window of a computer moves |
 | Back button | What closes with Escape or **×** goes through `useBack` in `src/back.ts`, the one place that writes in the history |
 | Screen edges | The page and what floats stay between the bars of Android, `--above` and `--below`. A WebView older than 144 may not know where they are: the app then only gives it the room between them. The digits of the pairing are larger than the three sizes, 40 px on 48 |
@@ -767,6 +768,7 @@ node tests/restart.mjs
 | [Agents](../app/desktop/tests/agents.spec.ts), [PRs and reviews](../app/desktop/tests/work.spec.ts), [results](../app/desktop/tests/result.spec.ts), [review requests](../app/desktop/tests/request.spec.ts) | Discussion, groups, evidence, sharing and requests |
 | [Beside](../app/desktop/tests/beside.spec.ts), [its pull request](../app/desktop/tests/pull.spec.ts), [its page and the lists](../app/desktop/tests/pages.spec.ts), [columns](../app/desktop/tests/columns.spec.ts), [their widths](../app/desktop/tests/split.spec.ts) | The thread beside its question, the PR under its words, one live field, each draft to its own thread, the keys from one thread to the next, what a window that changes size keeps |
 | [Pairing](../app/desktop/tests/pairing.spec.ts), [phone](../app/desktop/tests/phone.spec.ts), [touch](../app/desktop/tests/touch.spec.ts), [back button](../app/desktop/tests/back.spec.ts) | On two sizes of phone: what a failed pairing says, what you keep when the phone does not sign, the return from sleep, targets, bars and keyboard, the history behind the button, and a computer that has none of it |
+| [Writing](../app/desktop/tests/writing.spec.ts) | Every text of the window, from one table: the keys, the growth, the limits |
 | [Correction](../app/desktop/tests/correction.spec.ts) | A decision taken back: who gets the message, what it says, and the drafts that wait under it |
 | [Restart](../app/desktop/tests/restart.mjs) | A real daemon, a stopped socket, receipt recovery and the CLI fallback for linked questions |
 | [Demo](../app/desktop/tests/demo.mjs) | The native window and a real local transport against a simulated daemon |

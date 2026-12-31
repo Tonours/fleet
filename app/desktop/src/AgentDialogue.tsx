@@ -1,11 +1,11 @@
 import { localStore } from './localKeys';
-import { grow } from './growth';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
+import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { unsent } from './board';
 import { useCompletion } from './Completion';
@@ -18,7 +18,7 @@ import {
 import { away, onReturn, onToField } from './phone';
 import type { Entry } from './session';
 import {
-  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, toSend, typed, uncovered,
+  delivered, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, surplus, toSend, typed, uncovered,
   type ChatReference, type Writing,
 } from './writing';
 
@@ -137,7 +137,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [sendingText, setSendingText] = useState('');
   const about = writing.proposals.at(-1);
   const text = inField(writing);
-  const ready = !!toSend(writing).trim();
+  const extra = surplus(about, text);
+  const ready = !!toSend(writing).trim() && !extra;
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
@@ -290,10 +291,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     )
       return;
     const body = check ? undefined : letterOf(writing);
-    if (body === null) {
-      warn('Message trop long. Limite de 8 Kio.');
-      return;
-    }
+    if (body === null) return;
     const operation = pending ?? operationId();
     if (!check) {
       try {
@@ -410,6 +408,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     },
     text,
     /** The owner has something to send. */
+    extra,
     ready,
     /** What waits here, even under a text that they emptied. */
     kept: inField(uncovered(writing)).trim(),
@@ -531,15 +530,10 @@ export function AgentField({ dialogue, name, field, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
+  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, loading, call } = dialogue;
   const still = !!call || !!pending || closed || !offered;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
-  useLayoutEffect(() => {
-    const el = field.current;
-    // In a low window a line typed pushes the button below the fold. Bring it back.
-    if (el && grow(el) && document.activeElement === el) el.parentElement!.scrollIntoView({ block: 'nearest' });
-  }, [written, field]);
   useItsEnd(field, proposals.at(-1));
   return (
     <>
@@ -558,11 +552,10 @@ export function AgentField({ dialogue, name, field, line, write }: {
           }}
         />
         {completion.list}
-        <textarea
+        <Field
           {...completion.field}
-          spellCheck={false}
-          autoCorrect="off"
           ref={field}
+          excess={extra}
           aria-label={'Message direct à ' + name}
           aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"

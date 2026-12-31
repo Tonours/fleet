@@ -404,6 +404,9 @@ impl From<ThreadError> for CallError {
 
 type TResult<T> = Result<T, ThreadError>;
 
+/// Hears the id of what a start put on the record, before its agent starts.
+pub(crate) type Recorded<'a> = &'a dyn Fn(&str) -> CallResult<()>;
+
 pub type RememberFn = Rc<dyn Fn(&str, &str, &str, &str) -> CallResult<()>>;
 
 pub struct ThreadDeps {
@@ -2486,6 +2489,8 @@ pub struct Threads {
     sized: RefCell<HashMap<String, i64>>,
     turned: RefCell<HashMap<String, i64>>,
     starting_tickets: RefCell<HashMap<String, Vec<String>>>,
+    /// The threads whose agent this daemon starts now.
+    launches: RefCell<HashSet<String>>,
     asked: RefCell<HashMap<String, Asked>>,
     /// Questions asked, answered or withdrawn per thread: a rotation in flight
     /// is void once it moves, whatever the thread's state does.
@@ -2706,6 +2711,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         sized: RefCell::new(HashMap::new()),
         turned: RefCell::new(HashMap::new()),
         starting_tickets: RefCell::new(HashMap::new()),
+        launches: RefCell::new(HashSet::new()),
         asked: RefCell::new(asked),
         question_changes: RefCell::new(HashMap::new()),
         rotate_logs: RefCell::new(HashMap::new()),
@@ -3158,7 +3164,7 @@ impl Threads {
             && !self.panes.owns_runtime(session.runtime.as_deref())
     }
 
-    fn report(&self, error: &CallError) {
+    pub(crate) fn report(&self, error: &CallError) {
         match error {
             CallError::Storage(error) => (self.on_fatal)(error),
             other => self.log(&format!("threads: {}", short(other.message()))),

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  answers, delivered, housed, inField, joins, letter, over, propose, putAway, received, remaining, restored, sending, toSend,
-  typed, uncovered,
+  answers, delivered, excess, housed, inField, inOne, joins, letter, over, propose, putAway, received, remaining, restored,
+  sending, surplus, toSend, typed, uncovered,
 } from '../src/writing.ts';
 
 const tarifs = { label: 'Page des tarifs', canonical: 'check:unknown Page des tarifs', text: 'Vérifie si elle est partie.' };
@@ -317,4 +317,30 @@ test('a take-back updates a touched question draft metadata while preserving the
   const newerWords = typed(updated, 'Finalement, gardons.');
   assert.deepEqual(sending(edited, sentOld, newerWords), newerWords);
   assert.deepEqual(received(newerWords, sentOld), newerWords);
+});
+
+test('a text that is too long says by how many characters, as the daemon counts them', () => {
+  assert.equal(excess('😀'.repeat(300), { characters: 300 }), 0);
+  assert.equal(excess('😀'.repeat(302), { characters: 300 }), 2);
+  assert.equal(excess('é'.repeat(500), { bytes: 1000 }), 0);
+  assert.equal(excess('a' + 'é'.repeat(500), { bytes: 1000 }), 1, 'one that fits by half does not fit');
+  const barely = 'question:q1 « ' + 'a'.repeat(185) + ' »';
+  const split = 'question:q1 ' + 'a'.repeat(187) + '😀' + 'é'.repeat(50);
+  assert.deepEqual([barely.length, split.slice(199, 201)], [201, '😀'], 'one subject past the cut, one cut in a character');
+  const full = 'a'.repeat(7978);
+  assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full)], [null, 1], 'that one keeps 200 characters too');
+  assert.equal(surplus({ canonical: `question:${'a'.repeat(9000)} Trop` }, 'un mot'), 6, 'its subject leaves no room');
+  for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split]) {
+    const about = canonical && { canonical };
+    const words = 'a'.repeat(9000);
+    const left = words.length - surplus(about, words);
+    assert.notEqual(letter(about, words.slice(0, left)), null);
+    assert.equal(letter(about, words.slice(0, left + 1)), null);
+    assert.equal(surplus(about, words.slice(0, left)), 0);
+  }
+});
+
+test('what the daemon takes on one line keeps its words', () => {
+  assert.equal(inOne(' La liste montre  l’export\n\n  et son total\tà droite \n'), 'La liste montre  l’export et son total à droite');
+  assert.equal(inOne('Un retour dans une note\u2028reste\u00a0: une ligne'), 'Un retour dans une note reste\u00a0: une ligne');
 });

@@ -7,13 +7,16 @@ use super::{Asked, Orders, asked, last, review};
 use crate::daemon::asks::{optional_text, record, text};
 use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
+use crate::daemon::threads::Recorded;
 use crate::storage::db::{Order, OrderFact, OrderPhase, ThreadState};
 use crate::time::{iso_string, now_ms, parse_ms};
 use serde_json::{Map, Value, json};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 pub const METHOD: &str = "desktop-orders";
 pub const ACT: &str = "desktop-order";
@@ -268,14 +271,25 @@ impl Orders {
         fields.remove("act");
         let fields = Value::Object(fields);
         let done = match act.as_str() {
-            "start" => self.admit(Some(&fields), true).await,
+            "start" => {
+                self.until_recorded(async move |orders, recorded| {
+                    orders.admit(Some(&fields), true, None, recorded).await
+                })
+                .await
+            }
             "retry" => self.retry(Some(&fields)).await,
             "abandon" => self.abandon(Some(&fields)),
             "suspend" => self.suspend(Some(&fields)),
             "resume" => self.resume(Some(&fields)).await,
             "study" => self.study_now(),
             "learn" => self.learn(fields, ACT).await,
-            "improve" => self.improve(&text(&record(Some(&fields))?, "id")?).await,
+            "improve" => {
+                let id = text(&record(Some(&fields))?, "id")?;
+                self.until_recorded(async move |orders, recorded| {
+                    orders.improve(&id, recorded).await
+                })
+                .await
+            }
             "dismiss" => self.set_aside(&text(&record(Some(&fields))?, "id")?),
             _ => return Err(CallError::Range(format!("{ACT} takes no act {act}"))),
         };
@@ -285,6 +299,36 @@ impl Orders {
             Err(error) => (Value::Null, Some(error.message().to_string())),
         };
         Ok(json!({ "version": 1, "order": order, "refused": refused }))
+    }
+
+    /// Answers as soon as the work that a window asks for is on the record, or is over
+    /// without it. Its agent takes many seconds more to start, and the work itself shows
+    /// what comes of that.
+    pub(super) async fn until_recorded(
+        self: &Rc<Self>,
+        work: impl AsyncFnOnce(Rc<Self>, Recorded<'_>) -> CallResult<Value> + 'static,
+    ) -> CallResult<Value> {
+        let (tell, told) = oneshot::channel();
+        let (orders, threads) = (Rc::clone(self), Rc::clone(&self.threads));
+        tokio::task::spawn_local(async move {
+            let tell = Cell::new(Some(tell));
+            let recorded = |id: &str| {
+                if let Some(tell) = tell.take() {
+                    let _ = tell.send(Ok(json!({ "id": id })));
+                }
+                Ok(())
+            };
+            let done = work(orders, &recorded).await;
+            match (tell.take(), done) {
+                (Some(tell), done) => {
+                    let _ = tell.send(done);
+                }
+                (None, Err(error)) => threads.report(&error),
+                (None, Ok(_)) => {}
+            }
+        });
+        told.await
+            .map_err(|_| CallError::other("the start ended without an answer"))?
     }
 
     /// Names what a window shows now. It changes with the record, with how the

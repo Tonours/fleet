@@ -26,8 +26,11 @@ export function grow(field: HTMLTextAreaElement) {
   const height = field.offsetHeight;
   // Not a height: in a column too low for it, the box would shrink with the field.
   box.style.minHeight = `${box.offsetHeight}px`;
+  // In a grid the row takes what its box keeps, and the field would fill it.
+  field.style.alignSelf = 'start';
   field.style.height = 'auto';
-  field.style.height = `${field.scrollHeight}px`;
+  field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+  field.style.alignSelf = '';
   box.style.minHeight = '';
   return field.offsetHeight > height;
 }

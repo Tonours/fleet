@@ -514,6 +514,11 @@ impl Threads {
         self.start_with_slack(caller, params, None).await
     }
 
+    /// Whether this daemon starts the agent of a thread now.
+    pub(crate) fn starts_agent_of(&self, id: &str) -> bool {
+        self.launches.borrow().contains(id)
+    }
+
     /// A new order's id.
     pub(crate) fn order_id(&self) -> TResult<String> {
         loop {
@@ -525,11 +530,12 @@ impl Threads {
     }
 
     /// Admits an order or an improvement with its work, for the owner.
-    /// It takes no place in a project's queue.
+    /// After the thread and its decision commit, the caller hears its id before the agent starts.
     pub(crate) async fn start_factory(
         self: &Rc<Self>,
         fields: super::super::asks::Params,
         work: crate::storage::db::FactoryWork,
+        recorded: Recorded<'_>,
     ) -> CallResult<ThreadStartResult> {
         self.start_as(
             "owner".into(),
@@ -537,7 +543,7 @@ impl Threads {
             fields,
             None,
             StartMode::Factory(Box::new(work)),
-            None,
+            Some(recorded),
             None,
         )
         .await?
@@ -562,30 +568,26 @@ impl Threads {
     ) -> Result<ThreadStartResult, DispatchError> {
         let mode = guard.map_or(StartMode::Now, |guard| StartMode::PrEvent(Box::new(guard)));
         let admitted = Cell::new(false);
+        let admits = |_: &str| {
+            admitted.set(true);
+            Ok(())
+        };
         let fields =
             record(Some(params)).map_err(|e| DispatchError::Refused(e.message().into()))?;
-        self.start_as(
-            "owner".into(),
-            None,
-            fields,
-            None,
-            mode,
-            Some(&admitted),
-            pin,
-        )
-        .await
-        .map_err(|error| {
-            if admitted.get() {
-                DispatchError::Uncertain(error.message().into())
-            } else if error.message() == super::super::prs::CONFLICT_UNKNOWN
-                || error.message() == MISSION_HELD
-            {
-                DispatchError::Deferred(error.message().into())
-            } else {
-                DispatchError::Refused(error.message().into())
-            }
-        })?
-        .ok_or_else(|| DispatchError::Refused("No worker was recorded.".into()))
+        self.start_as("owner".into(), None, fields, None, mode, Some(&admits), pin)
+            .await
+            .map_err(|error| {
+                if admitted.get() {
+                    DispatchError::Uncertain(error.message().into())
+                } else if error.message() == super::super::prs::CONFLICT_UNKNOWN
+                    || error.message() == MISSION_HELD
+                {
+                    DispatchError::Deferred(error.message().into())
+                } else {
+                    DispatchError::Refused(error.message().into())
+                }
+            })?
+            .ok_or_else(|| DispatchError::Refused("No worker was recorded.".into()))
     }
 
     pub(crate) async fn start_followup(
@@ -648,7 +650,7 @@ impl Threads {
         mut fields: super::super::asks::Params,
         mut slack: Option<crate::storage::db::SlackStart>,
         mode: StartMode,
-        admitted: Option<&Cell<bool>>,
+        recorded: Option<Recorded<'_>>,
         pin: Option<(&str, &str)>,
     ) -> TResult<Option<ThreadStartResult>> {
         for key in fields.keys() {
@@ -1226,8 +1228,8 @@ impl Threads {
                     .record_thread_with_slack(&new_thread, slack.as_ref())?,
             }
         };
-        if let Some(admitted) = admitted {
-            admitted.set(true);
+        if let Some(recorded) = recorded {
+            recorded(&id)?;
         }
         if plan {
             self.storage.set_thread_plan(&id)?;
@@ -1260,6 +1262,7 @@ impl Threads {
                 .borrow_mut()
                 .insert(id.clone(), tickets);
         }
+        self.launches.borrow_mut().insert(id.clone());
         let started = self
             .held(&id, async {
                 let prepared = self
@@ -1276,6 +1279,7 @@ impl Threads {
                     .await
             })
             .await;
+        self.launches.borrow_mut().remove(&id);
         self.starting_tickets.borrow_mut().remove(&id);
         started.map(Some)
     }

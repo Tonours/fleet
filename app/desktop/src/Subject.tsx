@@ -26,7 +26,7 @@ import { movement, type Asking } from './beside';
 import { dated, dateLabel } from './board';
 import type { AnswerKeys } from './Decision';
 import type { Scope } from './desktop';
-import { directOnly, exchange, type AgentTarget } from './dialogue';
+import { composing, directOnly, exchange, type AgentTarget } from './dialogue';
 import { extractOriginalDraftFromBody } from './dialogueState';
 import { Markdown } from './Markdown';
 import { columns, phone, useMedia } from './media';
@@ -645,7 +645,7 @@ export const Subject = memo(
         onEnter={act}
         onKeyDown={(e) => {
           if (e.target instanceof HTMLTextAreaElement) {
-            if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
+            if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
             e.preventDefault();
             title.current?.focus({ preventScroll: true });
           } else if (answers && /^[1-9]$/.test(e.key) && !(e.target as Element).closest(named)) keys.current?.(e);

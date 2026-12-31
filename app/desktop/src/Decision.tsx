@@ -23,8 +23,7 @@ import { Dialog } from '#components/ui/dialog';
 import { Kbd } from '#components/ui/kbd';
 import { Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
-import { exchange, operationId } from './dialogue';
-import { grow } from './growth';
+import { composing, exchange, operationId } from './dialogue';
 import { bringBack, broughtBack, holds, questionsOf } from './inView';
 import { ThreadLinks } from './Markdown';
 import { takeFirstDecision } from './firstDecision';
@@ -34,12 +33,14 @@ import {
   compare,
   compatibleImages,
   display,
+  extra,
   nature,
   peek,
   ready,
   recommendation,
   resume,
   slot,
+  unready,
   type Answer,
   type Change,
   type Draft,
@@ -104,6 +105,7 @@ function Mark({ on }: { on: boolean }) {
 function Question({
   q,
   answer,
+  excess,
   change,
   frozen,
   label,
@@ -112,6 +114,8 @@ function Question({
 }: {
   q: Prompt;
   answer: Answer;
+  /** How many characters of the text do not fit. */
+  excess: number;
   change: (a: Answer) => void;
   /** Nothing changes while the answer is on its way. */
   frozen?: boolean;
@@ -139,9 +143,6 @@ function Question({
     if (refocus.current === 'line') groupRef.current?.querySelector<HTMLElement>('[data-option-other]')?.focus();
     refocus.current = undefined;
   }, [open]);
-  useLayoutEffect(() => {
-    if (field.current) grow(field.current);
-  }, [answer.text, open]);
 
   function toggleOption(key: string) {
     if (frozen) return;
@@ -163,7 +164,7 @@ function Question({
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (
       frozen ||
-      e.nativeEvent.isComposing ||
+      composing(e.nativeEvent) ||
       e.defaultPrevented ||
       e.metaKey ||
       e.ctrlKey ||
@@ -204,7 +205,7 @@ function Question({
       return;
     }
 
-    if (e.key === 'Enter' && onSubmitShortcut && e.target.matches('[data-enter]') && ready(q, answer)) {
+    if (e.key === 'Enter' && onSubmitShortcut && e.target.matches('[data-enter]')) {
       e.preventDefault();
       e.stopPropagation();
       onSubmitShortcut();
@@ -232,15 +233,15 @@ function Question({
           ref={field}
           aria-label={added ? 'Précision (facultative)' : kind}
           placeholder={added ? undefined : 'Ta réponse…'}
-          maxLength={4096}
+          excess={excess}
           rows={1}
           readOnly={frozen}
-          className="max-h-36 resize-none rounded-none border-0 bg-transparent p-0 text-base"
+          className="max-h-36 rounded-none border-0 bg-transparent p-0 text-base"
           value={answer.text ?? ''}
           onFocus={() => write(true)}
           onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape' || e.nativeEvent.isComposing || answer.text || !ordered.length) return;
+            if (e.key !== 'Escape' || composing(e.nativeEvent) || answer.text || !ordered.length) return;
             e.preventDefault();
             e.stopPropagation();
             refocus.current = 'line';
@@ -909,7 +910,8 @@ export function Decision({
       problem
     )
       return;
-    if (!draft.detail.questions.every((q, i) => ready(q, draft.answers[i]))) return;
+    const first = unready(draft);
+    if (first >= 0) return save({ ...draft, step: first });
     if (inline !== undefined && cardRef.current && recalls(cardRef.current, draft.answers)) return;
     const op = operationId();
     try {
@@ -974,8 +976,6 @@ export function Decision({
 
   function advanceInline() {
     if (!draft || !view) return;
-    const current = view.questions[draft.step];
-    if (!current || !ready(current, draft.answers[draft.step])) return;
     if (count === 1) {
       void send();
     } else {
@@ -990,7 +990,8 @@ export function Decision({
       answer={draft.answers[draft.step]}
       frozen={inFlight}
       label={headingId}
-      onSubmitShortcut={inline === undefined ? undefined : advanceInline}
+      excess={extra(draft, draft.step)}
+      onSubmitShortcut={inline !== undefined && ready(draft, draft.step) ? advanceInline : undefined}
       keyHandlerRef={keys}
       change={(a) => {
         setRefused('');
@@ -1015,8 +1016,8 @@ export function Decision({
     const hasChanges = !!(draft?.previous && draft.checkedRevision !== view?.revision);
     const asking = !conflict && !hasChanges && (!operation || inFlight) ? draft : undefined;
     const current = asking && !reviewing ? asking.detail.questions[asking.step] : undefined;
-    const answered = !!current && ready(current, asking!.answers[asking!.step]);
-    const allReady = !!asking && asking.detail.questions.every((q, i) => ready(q, asking.answers[i]));
+    const answered = !!current && ready(asking!, asking!.step);
+    const allReady = !!asking && unready(asking) < 0;
     const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
     const lead = {
       name,
@@ -1259,7 +1260,7 @@ export function Decision({
             )}
             <Button
               variant="default"
-              disabled={!ready(view.questions[draft.step], draft.answers[draft.step])}
+              disabled={!ready(draft, draft.step)}
               onClick={() => save({ ...draft, step: draft.step + 1 })}
             >
               {draft.step === count - 1 ? 'Relire' : 'Continuer'}

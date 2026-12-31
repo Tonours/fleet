@@ -201,7 +201,7 @@ impl Storage {
                 conn,
                 "SELECT MAX(IFNULL(w.started_at, a.typed_at)) FROM asks a \
                  LEFT JOIN wakes w ON w.key = ?1 || ':asked:' || a.id \
-                 WHERE a.to_agent = ?2 AND a.status <> 'answered' AND a.typed_at IS NOT NULL",
+                 WHERE a.to_agent = ?2 AND a.answered_at IS NULL AND a.typed_at IS NOT NULL",
                 params![thread, format!("{THREAD_ASK}{thread}")],
                 |row| row.get(0),
             )?

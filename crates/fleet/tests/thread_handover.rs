@@ -17,7 +17,7 @@ use fleet::storage::db::{
     NewDeferredHandover, NewQuestion, NewWake, PaneFields, QuestionAnswer, QuestionFrom,
     SessionOutcome, ThreadFields, ThreadState, WakeRuleName,
 };
-use fleet::time::skew_clock;
+use fleet::time::{iso_string, now_ms, skew_clock};
 use serde_json::{Value, json};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1784,6 +1784,25 @@ fn a_handover_waits_30_s_after_a_steer_whatever_its_pane_shows() {
         passes(&env, 1).await;
         assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
         assert_eq!(ends(&env), ["s2"]);
+    });
+}
+
+#[test]
+fn an_answer_ends_the_wait_after_a_steer_even_past_its_deadline() {
+    run(async {
+        let env = setup(vec![claude_project()]);
+        let (_, part) = coordinated(&env, &[]).await;
+        free(&env);
+        let ask = steer_pi(&env, &part);
+        env.threads.sweep().await.expect("typed");
+        let handover = deferred_reply(&env, &part, "in-flight").await;
+        let at = iso_string(now_ms());
+        env.storage
+            .expire_asks("9999-12-31T23:59:59.999Z")
+            .expect("expire");
+        assert!(env.storage.answer_ask(&ask, "Done.", "s2", &at).unwrap());
+        passes(&env, 1).await;
+        assert_eq!(row_state(&env, &handover), DeferredHandoverState::Applied);
     });
 }
 

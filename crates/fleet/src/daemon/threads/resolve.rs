@@ -41,9 +41,6 @@ impl Threads {
                 if !restful(self.panes.state(session.id.clone()).await?) {
                     return Ok(Some("its agent is working"));
                 }
-                if self.just_asked(&id, &session)? {
-                    return Ok(Some("its agent was just given an ask"));
-                }
                 if self.storage.open_thread_question(&id)?.is_some()
                     || self.storage.waiting_answer(&id)?
                     || self.storage.workers_question(&id)?
@@ -54,8 +51,8 @@ impl Threads {
                     return Ok(Some("a wake is pending"));
                 }
                 let line = format!("thread {id} sleeping: the owner put it to sleep");
-                self.doze(&thread, &session, &line).await?;
-                Ok::<_, CallError>(None)
+                let slept = self.doze(&thread, &session, &line).await?;
+                Ok::<_, CallError>((!slept).then_some("its agent was just given an ask"))
             })
             .await?;
         if let Some(reason) = refusal {

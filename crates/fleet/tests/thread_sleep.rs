@@ -1514,6 +1514,22 @@ fn the_owner_cannot_put_a_working_asking_or_woken_thread_to_sleep() {
 }
 
 #[test]
+fn an_idle_agent_does_not_fall_asleep_just_after_a_steer() {
+    run(async {
+        let t = setup();
+        t.t1();
+        t.at_head();
+        t.steer().await;
+        t.cycle().await;
+        t.cycle().await;
+        assert_eq!(t.state(), ThreadState::Working);
+        skew_clock(30_000);
+        t.cycle().await;
+        assert_eq!(t.state(), ThreadState::Sleeping, "{:?}", t.log());
+    });
+}
+
+#[test]
 fn the_owner_cannot_put_an_agent_to_sleep_just_after_a_steer() {
     run(async {
         let t = setup();

@@ -217,7 +217,7 @@ Until it is paired, the app shows this alone:
 2. Choose **Scanner le code**. Without the camera, **Coller le texte du code** takes the text that the terminal shows under it.
 3. Both screens show six digits. Compare them, then answer in the terminal. If they differ, answer no.
 
-The phone then opens **Aujourd’hui**. The head of the day has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
+What to press stands at the foot of these pages, or at their right with the phone held sideways. A page that has just come takes no press for 300 ms: it was meant for the one before. The phone then opens **Aujourd’hui**. The head of the day has the name of that computer in the place of **Ce poste**. **Annuler** and the back button end a pairing: the next one needs a new code.
 
 | What you see | What to do |
 | --- | --- |

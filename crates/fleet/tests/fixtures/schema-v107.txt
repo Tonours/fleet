@@ -517,7 +517,7 @@ table|factory_orders|factory_orders|CREATE TABLE factory_orders (
     phase TEXT NOT NULL CHECK (phase IN ('admitted','planning','building','checking','reviewing','ready','delivered','abandoned')),
     seq INTEGER NOT NULL CHECK (seq > 0),
     created_at TEXT NOT NULL,
-    closed_at TEXT, branch TEXT, branches TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(branches)), seen TEXT CHECK (seen IS NULL OR json_valid(seen)),
+    closed_at TEXT, branch TEXT, branches TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(branches)), seen TEXT CHECK (seen IS NULL OR json_valid(seen)), pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0),
     CHECK ((closed_at IS NOT NULL) = (phase IN ('delivered','abandoned')))
 )
 table|factory_studies|factory_studies|CREATE TABLE factory_studies (

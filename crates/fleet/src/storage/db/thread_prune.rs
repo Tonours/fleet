@@ -30,6 +30,7 @@ pub(super) fn delete_thread_rows(
     value: &dyn ToSql,
 ) -> Res<(i64, i64, i64)> {
     let run = |sql: &str| -> Res<i64> { Ok(execute(conn, sql, [value])? as i64) };
+    orders::keep_owner_questions(conn, gone, value)?;
     // A work id can be reused after pruning. Preserve the final observation
     // of this launch before either retention path deletes the matching thread.
     execute(conn,&format!(

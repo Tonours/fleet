@@ -1,3 +1,7 @@
+-- An order can outlive its agent. Keep the count if the thread is pruned
+-- before the closing fact can record it. NULL means no observation.
+ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (pruned_owner_questions >= 0);
+
 CREATE TABLE factory_learning (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     order_id TEXT REFERENCES factory_orders(id),

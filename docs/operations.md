@@ -334,7 +334,7 @@ The tables are in `fleet.sqlite`. The folders `orders/` and `jobs/` are beside i
 
 | What | Where | Until |
 | --- | --- | --- |
-| The order and its steps: project, branch, PR, what the agent handed over, what the reviews found, the text of the archived plan, your reasons, the tokens | `factory_orders`, `factory_facts` | You delete the database |
+| The order and its steps, including the project, branch, PR, handover, review findings, archived plan, your reasons, tokens and number of questions you answered | `factory_orders`, `factory_facts` | You delete the database |
 | The studies, with quotes from the work of the agents | `factory_studies`, `factory_improvements` | You delete the database |
 | Each outcome, cause, follow-up, dismissal, launch, work receipt, activation, finding and imported experiment record, including corrected versions | `factory_learning` | You delete the database |
 | Your request, the questions of the agent and your answers | `threads`, `questions` | The prune above, 30 days after the [thread is resolved](threads.md#resolve) with nothing kept |

@@ -512,6 +512,7 @@ fn upgrade_study(made: &Studied) {
     db(&made.env)
         .execute_batch(
             "DROP TABLE factory_learning;
+             ALTER TABLE factory_orders DROP COLUMN pruned_owner_questions;
              DROP INDEX factory_improvement_work;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
              PRAGMA user_version=106;",
@@ -985,6 +986,114 @@ fn a_reused_thread_cannot_supply_a_merge_and_an_abandoned_order_cannot_activate(
                     .is_err()
             );
         }
+    });
+}
+
+#[test]
+fn pilot_keeps_the_first_thirteen_admissions_when_the_clock_moves_back() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for n in 0..14 {
+            closed(&made.env, &made.repo, &format!("admission-{n}"), None, &[]);
+        }
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET created_at='2026-11-30T23:59:59.999Z'
+                 WHERE id='o-admission-13'",
+                [],
+            )
+            .unwrap();
+        let pilot = made.env.storage.pilot_orders().unwrap();
+        assert_eq!(
+            pilot.into_iter().map(|one| one.id).collect::<Vec<_>>(),
+            (0..13)
+                .map(|n| format!("o-admission-{n}"))
+                .collect::<Vec<_>>()
+        );
+    });
+}
+
+#[test]
+fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
+    run(async {
+        for (general, owners) in [(true, 2), (false, 2), (true, 0)] {
+            let line = Line::new(RECIPE).await;
+            let storage = &line.env.storage;
+            let order = storage.order(&line.id).unwrap().unwrap();
+            for (id, by) in [
+                ("other", "interlocutor"),
+                ("first", "owner"),
+                ("second", "owner"),
+            ]
+            .into_iter()
+            .take(1 + owners)
+            {
+                asks(&line, id, |q| q.created_at = order.created_at.clone());
+                let answer = QuestionAnswer {
+                    key: None,
+                    text: Some("private answer".into()),
+                    at: order.created_at.clone(),
+                };
+                assert!(storage.answer_question_by(id, &answer, by).unwrap());
+            }
+            line.env
+                .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+            db(&line.env)
+                .execute(
+                    "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at
+                     WHERE id=?",
+                    [&order.thread],
+                )
+                .unwrap();
+            if !general {
+                let snapshot = line.thread();
+                let pruned = storage
+                    .prune_threads(&[snapshot], &[order.thread.clone()].into(), i64::MAX, false)
+                    .unwrap();
+                assert_eq!(
+                    pruned.removed,
+                    std::slice::from_ref(&order.thread),
+                    "{:?}",
+                    pruned.retained
+                );
+            }
+            storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+            assert!(storage.thread(&order.thread).unwrap().is_none());
+            assert_eq!(count(&line.env, "questions"), 0);
+            assert!(
+                storage
+                    .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            let facts = storage.order_facts(&order.id).unwrap();
+            let last = &facts.last().unwrap().body;
+            assert_eq!(last["ownerQuestions"], owners);
+            assert!(!last.to_string().contains("private answer"));
+        }
+    });
+}
+
+#[test]
+fn closing_an_order_ignores_answers_from_a_replacement_thread() {
+    run(async {
+        let line = Line::new(RECIPE).await;
+        let storage = &line.env.storage;
+        let order = storage.order(&line.id).unwrap().unwrap();
+        db(&line.env)
+            .execute(
+                "UPDATE threads SET slug='other' WHERE id=?",
+                [&order.thread],
+            )
+            .unwrap();
+        asks(&line, "other", |q| q.created_at = order.created_at.clone());
+        answered(&line, "other", 1, [None, Some("other answer")], "owner");
+        assert!(
+            storage
+                .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                .unwrap()
+        );
+        let facts = storage.order_facts(&order.id).unwrap();
+        assert_eq!(facts.last().unwrap().body["ownerQuestions"], Value::Null);
     });
 }
 

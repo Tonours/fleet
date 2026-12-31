@@ -120,6 +120,10 @@ sample counts missing settings separately. Read the orders
 before drawing a conclusion. A token total includes complete counts only.
 Partial and missing counts appear separately.
 
+For owner attention, Fleet counts questions the owner answered. If the
+agent's thread is pruned before the order closes, Fleet keeps only that
+count. If the thread was already gone at upgrade, the count is unknown.
+
 Under **Lignes**, **Suivi des règles** shows which rules the orders actually
 carried. The first and last dates come from observed use. They cannot date
 an installation. A finding can name a file without telling us how often

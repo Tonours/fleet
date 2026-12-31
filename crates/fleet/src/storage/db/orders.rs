@@ -177,6 +177,27 @@ pub(super) fn admit_order_on(
     add_fact(conn, &order.id, 2, "phase", "daemon", &planning, at)
 }
 
+// A missing or replaced thread is unknown. A matching thread without an
+// answer from the owner is a measured zero. Read no question or answer text.
+const OWNER_QUESTIONS: &str = "(SELECT (SELECT count(*) FROM questions q
+    WHERE q.from_thread = t.id AND q.created_at >= t.created_at AND q.answered_by = 'owner')
+    FROM threads t WHERE t.id = o.thread AND t.created_at = o.created_at
+    AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo)";
+
+/// Both retention paths remove the agent before they can remove its questions.
+/// A later reuse of the thread id must not replace the first observation.
+pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn ToSql) -> Res<()> {
+    execute(
+        conn,
+        &format!(
+            "UPDATE factory_orders AS o SET pruned_owner_questions = {OWNER_QUESTIONS}
+             WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NULL AND o.thread IN ({gone})"
+        ),
+        [value],
+    )?;
+    Ok(())
+}
+
 impl Storage {
     pub fn order(&self, id: &str) -> Result<Option<Order>, StorageError> {
         self.with("read order", |conn| {
@@ -359,7 +380,7 @@ impl Storage {
         self.with("read pilot orders", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders ORDER BY created_at,rowid LIMIT 13",
+                "SELECT * FROM factory_orders ORDER BY rowid LIMIT 13",
                 [],
                 order_row,
             )
@@ -550,14 +571,12 @@ impl Storage {
                     return Ok(false);
                 }
                 if phase.closes() {
-                    // Questions can be pruned. Keep only the number the owner
-                    // answered, and only while this is still the original thread.
-                    let questions: Option<i64> = query_one(
-                        conn,
-                        "SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
-                            AND q.created_at >= t.created_at AND q.answered_by = 'owner')
-                         FROM threads t WHERE t.id = ? AND t.created_at = ? AND t.project = ?",
-                        params![order.thread, order.created_at, order.project],
+                    let questions: Option<i64> = conn.query_row(
+                        &format!(
+                            "SELECT coalesce(o.pruned_owner_questions, {OWNER_QUESTIONS})
+                             FROM factory_orders o WHERE o.id = ?"
+                        ),
+                        [&order.id],
                         |r| r.get(0),
                     )?;
                     body["ownerQuestions"] = json!(questions);

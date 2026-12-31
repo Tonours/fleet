@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { journal, open, seedMessages } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
-const stop = (page: Page) => page.getByRole('button', { name: 'Arrêter la réponse' });
+const stop = (page: Page) => page.getByRole('button', { name: /^(Arrêter la réponse|Arrêt…)$/ });
 const last = (page: Page) => page.locator('[data-part=message]').last();
 
 /** The Chief answers the last of two messages. */

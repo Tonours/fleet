@@ -1799,6 +1799,8 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
   await field.fill('Même présentation');
   await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
   await composer(page).evaluate((el: HTMLTextAreaElement) => el.blur());
+  // The window tells its size before its columns take their place: a font can come in between.
+  await page.evaluate(() => addEventListener('resize', () => document.fonts.dispatchEvent(new Event('loading'))));
   for (const [width, height] of [[900, 720], [390, 844], [1280, 410], [2560, 1440], [1280, 820]]) {
     await page.setViewportSize({ width, height });
     await afterWorkspaceResize(page);
@@ -1817,24 +1819,6 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
     await page.setViewportSize({ width, height: 820 });
     await afterWorkspaceResize(page);
     await expect(read, `${width}`).toBeInViewport();
-  }
-});
-
-test('What comes as the window takes another size does not hide the answer being written', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1512, height: 944 });
-  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
-  await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  await option(page).first().click();
-  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
-  const field = card(page).getByRole('textbox');
-  await field.fill('Même présentation');
-  // The window tells its size before its columns take their place.
-  await page.locator('[data-part=message]').last().evaluate((el) => addEventListener('resize', () => el.append(' Encore une ligne.')));
-  for (const [width, height] of [[900, 720], [1512, 944], [900, 720]]) {
-    await page.setViewportSize({ width, height });
-    await afterWorkspaceResize(page);
-    await expect(field, `${width} × ${height}`).toBeFocused();
-    await expect(field, `${width} × ${height}`).toBeInViewport({ ratio: 1 });
   }
 });
 

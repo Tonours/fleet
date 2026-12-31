@@ -12,11 +12,14 @@ const sizes = new ResizeObserver((entries) => {
 });
 /**
  * Letters whose font comes late are not as wide as what stood in for them: their text takes other lines too. Safari says
- * that a font is asked for, never that it has come: `ready` does.
+ * that a font is asked for, never that it has come: `ready` does. In a frame, so that a window that has just taken
+ * another size has its columns in their place.
  */
 document.fonts.addEventListener('loading', async () => {
   await document.fonts.ready;
-  for (const field of document.querySelectorAll('textarea')) if (widths.has(field)) grow(field);
+  requestAnimationFrame(() => {
+    for (const field of document.querySelectorAll('textarea')) if (widths.has(field)) grow(field);
+  });
 });
 
 /**

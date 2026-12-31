@@ -110,6 +110,9 @@ const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet conte
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
 
+/** Whether it waits for its owner in its terminal, whatever else this reading says of it. */
+export const inTerminal = ({ word }: Work) => word === callsFor('blocked');
+
 /** What a sentence says first. What tells how, by whom or since when stays in the sentence. */
 const brief = (says: string) => says.replace(/(?: ·|,| (?:avec|depuis|jusqu|par|sur)(?![\p{L}])).*$/su, '');
 /** An agent that holds its terminal, or asks something that the reading leaves out. */
@@ -363,12 +366,16 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
 
 /**
  * What the machine of a reading works on, in one group: its orders, its agents and what it asks. A PR that none of its
- * agents follows any more runs nowhere, and a repository that waits to be trusted is an access, not a work.
+ * agents follows any more runs nowhere. A blocked agent that no work has and a repository to trust are no works: its
+ * page lists them apart.
  */
 export function onMachine({ waits, going, halted, aside }: Day, agents: readonly ObservedAgent[]): Day {
   const followed = new Set(agents.flatMap(({ pull, finished }) => (pull && !finished ? [prOf(pull)] : [])));
-  const here = ({ key, pr, leads }: Work) =>
-    key.startsWith('pull:') ? !!pr && followed.has(pr) : leads.to !== 'request' || leads.item.check?.kind !== 'trust';
+  const here = ({ key, pr, leads }: Work) => {
+    if (key.startsWith('pull:')) return !!pr && followed.has(pr);
+    const kind = key.startsWith('ask:') && leads.to === 'request' && leads.item.check?.kind;
+    return kind !== 'blocked' && kind !== 'trust';
+  };
   return { waits: [], going: [...waits, ...going, ...halted].filter(here), halted: [], aside };
 }
 

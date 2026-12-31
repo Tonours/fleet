@@ -179,13 +179,16 @@ pub fn phone_pair_cancel() {
     phone::pair_cancel();
 }
 
+/// The host goes first, then what the phone keeps for it. Once it is gone, a failure means that its keys are still there:
+/// the window says how to end them. One of the alerts leaves nothing to do, as a phone without a host shows none.
 #[tauri::command]
 pub async fn phone_forget(
     keystore: State<'_, Keystore>,
     messaging: State<'_, Messaging>,
 ) -> Result<(), Failure> {
     phone::forget()?;
-    let alerts = messaging.ask("forget", ()).await;
-    keystore.ask::<()>("forget", Value::Null).await?;
-    alerts
+    if let Err(failure) = messaging.ask::<()>("forget", ()).await {
+        eprintln!("the alerts of the last host are still there: {failure:?}");
+    }
+    Ok(keystore.ask::<()>("forget", Value::Null).await?)
 }

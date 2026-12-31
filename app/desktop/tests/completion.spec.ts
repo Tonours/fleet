@@ -153,6 +153,39 @@ test('A whole name leaves with Enter, and Escape closes the list alone', { tag: 
   await expect(list(page)).toHaveCount(0);
 });
 
+/** The daemon can be on another machine: a name typed at once would leave as it is. */
+test('The first name of a field waits for no answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  const held = rig.holdRequest('skills');
+  await composer(page).pressSequentially('voir /pla');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('voir /plan-implement ');
+  expect(held.calls(), 'read again at each name').toBe(1);
+});
+
+test('Names that never come leave Enter to the text, and late ones never hide those read since', { tag: '@flow' }, async ({ page }) => {
+  let able = false;
+  const rig = await open(page, (board) => { board.desktop.skills = able; }, true, true);
+  const calls = journal(rig.chat);
+  const opening = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(opening.waiting).toBe(true);
+  await composer(page).pressSequentially('/pla');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls.flatMap((c) => c.message?.message ?? [])).toEqual(['/pla']);
+
+  const since = rig.holdRequest('skills');
+  await composer(page).pressSequentially('puis /pla');
+  await expect.poll(since.waiting).toBe(true);
+  since.pass();
+  await expect(active(page)).toContainText('/plan-implement');
+  opening.release({ version: 1, skills: { claude: [] } });
+  await composer(page).pressSequentially('n-');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('puis /plan-implement ');
+});
+
 test('An older daemon offers the commands alone, and is asked for nothing', { tag: '@component' }, async ({ page }) => {
   const rig = await start(page, false);
   await composer(page).pressSequentially('/');

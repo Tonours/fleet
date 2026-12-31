@@ -32,6 +32,14 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   useLayoutEffect(() => {
     latest.current = scope;
   });
+  /** Read as the field opens: the first name would wait for them, and leave as it is typed. */
+  useEffect(() => {
+    if (!known) return;
+    exchange(latest.current, 'skills', {}).then(
+      (reply) => setSkills((newer) => newer ?? reply.skills),
+      () => {},
+    );
+  }, [known]);
   useEffect(() => {
     if (!wanted) return;
     let alive = true;

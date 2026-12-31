@@ -1010,9 +1010,10 @@ test.describe('on a phone', () => {
   test('With no answer chosen, a new question calls only once it leaves the view', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     const rig = await day(page, asks());
-    rig.asks.push(cause);
+    rig.asks.push({ ...cause, of: place.of });
     await poll(page);
     await expect(asked(page)).toBeInViewport();
+    await expect(call(page)).toHaveCount(0);
     await page.getByRole('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await expect(asked(page)).not.toBeInViewport();
     await expect(line(page)).toBeHidden();

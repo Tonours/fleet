@@ -465,7 +465,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [deferred, defer] = useState(false);
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
-  const callSlot = document.getElementById('calls');
 
   const presented = useMemo(() => present(board, { committed }), [board, committed]);
   const { questionEntries, verifications, omitted } = presented;
@@ -715,7 +714,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), run.approved || (!!run.verdict && run.verdict !== 'failed')] as const),
     ...d.watch.map((pr) => [pullKey('personal', pr), ['done', 'reviewed'].includes(pr.state)] as const),
   ]), [d.watch, d.history, attempts]);
+  const [personalRead, readPersonal] = useState<string>();
+  const [reviewRead, readReview] = useState<string>();
+  const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
+  const visible = works.waits.find((work) =>
+    space === 'chief' ? pages.thread && work.thread === pages.thread && (pages.opened || !work.asks.length) : pull && work.pr === pull,
+  );
   const inHand = useInHand(props.target, works, {
+    visible: visible?.key,
     today: day,
     tab,
     /** In Fleet the app can show another subject than the one that its owner opened. */
@@ -739,10 +745,13 @@ export const Workspace = memo(function Workspace(props: Props) {
   const typing = useKeyboard();
   /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
   const talks = flanked || sheet || (space === 'chief' && (pages.columns || !pages.opened));
-  const seat: Seat = alone ? 'sheet' : low && !sided ? 'row' : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page' : talks ? 'talk' : 'row';
+  const seat: Seat = alone ? 'sheet'
+    : low && !sided ? (space === 'chief' && talks ? 'talk-row' : 'row')
+    : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page'
+    : talks ? 'talk' : 'row';
   /** What it asks stands in this conversation. */
   const atHand = space === 'chief' && talks && first ? inHand.calling.find(({ asks }) => asks.includes(first.key)) : undefined;
-  const voice = useVoice([count, greeting.leftOut].filter(Boolean).join(' '), inHand.calling.filter((work) => work !== atHand));
+  const voice = useVoice([count, greeting.leftOut].filter(Boolean).join(' '), inHand.calling, atHand);
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -858,7 +867,11 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (pending && (item || decision)) {
         if ((decision?.id ?? item?.question?.id) !== pending) setBlockedBySend(pending);
       } else if (item || decision) {
-        if (item) pick(item);
+        if (item) {
+          const work = inHand.calling.find(({ asks }) => asks.includes(item.key));
+          if (work) inHand.hush(work.key);
+          pick(item);
+        }
         hold(decision);
         if ((decision?.id ?? item?.question?.id) === told?.id) pages.bring();
         else pages.clear();
@@ -1841,7 +1854,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       <p role="status" data-part="waiting-news" className="sr-only">
         {voice}
       </p>
-      {callSlot && createPortal(<CallRow />, callSlot)}
+      <CallRow />
       {noticeSlot && (notice || absent || outage) && createPortal(
         <>
           {outage && (
@@ -2103,6 +2116,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               held={inHand.tabs}
               tab={space === 'personal' ? tab : undefined}
               chose={chose}
+              onReading={readPersonal}
               inspect={inspect}
               consult={consult}
               talkAbout={discussion}
@@ -2122,6 +2136,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             setPages={setAttempts}
             jump={reviewJump}
             readAnother={readAnotherReview}
+            onReading={readReview}
             chose={chose}
             talkAbout={discussion}
           />

@@ -1,17 +1,18 @@
 import { X } from 'lucide-react';
 import { createContext, use, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { option } from '#components/spaces';
 import { StatusMark } from '#components/status-label';
 import { useFalls } from '#components/ui/button';
 import { freeOver, gap } from './free';
 import type { Called } from './inHand';
-import { clearing } from './inView';
+import { clearing, isPinned } from './inView';
 import { phone } from './media';
 import { moving } from './motion';
 import { Ring } from './Ring';
 
 /** The foot of the conversation, of the page of an agent or of the sheet of an order, or a row of its own under a page that has none. */
-export type Seat = 'talk' | 'page' | 'sheet' | 'row';
+export type Seat = 'talk' | 'page' | 'sheet' | 'row' | 'talk-row';
 
 interface Given {
   seat: Seat;
@@ -51,26 +52,35 @@ export function Hearing({ hears, children }: { hears: boolean; children: ReactNo
  */
 export function useCall(here: Seat | false, inSight = true): ReactNode {
   const given = here ? use(Calls) : undefined;
-  const works = !given || given.away || given.seat !== here ? [] : given.works.filter((work) => !inSight || work !== given.stands);
+  const below = here === 'talk' && given?.seat === 'talk-row';
+  const works = !given || given.away || (!below && given.seat !== here) ? [] : given.works.filter((work) => !inSight || work !== given.stands);
   const [work] = works;
   const falls = useFalls(work?.turn);
-  return given && work && <Card {...given} work={work} others={works.length - 1} falls={falls} />;
+  if (!given || !work) return null;
+  const card = <Card {...given} work={work} others={works.length - 1} falls={falls} />;
+  return below ? inRow(card) : card;
+}
+
+function inRow(card: ReactNode) {
+  const slot = document.getElementById('calls');
+  return slot && createPortal(<div className="call-row gutter">{card}</div>, slot);
 }
 
 /** The row that it has under a page without a foot, or in a window so low that a foot scrolls away with its page. */
-export function CallRow() {
-  const call = useCall('row');
-  return call && <div className="call-row gutter">{call}</div>;
+export function CallRow({ here = 'row' }: { here?: 'row' | 'sheet' }) {
+  const call = useCall(here);
+  return call && inRow(call);
 }
 
 const sentence = ({ says }: Called) => (/[.?!…]$/.test(says) ? says : `${says}.`);
 const counted = (others: number) => (others > 1 ? `${others} autres` : '1 autre');
 
 /** One voice: the last of these works, once it begins to call, else what waits, once that changes. Neither is said twice. */
-export function useVoice(count: string, works: readonly Called[]) {
-  const call = works.at(-1);
-  const turn = call?.turn ?? 0;
-  const others = works.length - 1;
+export function useVoice(count: string, works: readonly Called[], stands?: Called) {
+  const calls = works.filter((work) => work !== stands);
+  const call = calls.at(-1);
+  const turn = works.at(-1)?.turn ?? 0;
+  const others = calls.length - 1;
   const [voice, speak] = useState({ count, turn, told: turn, says: count });
   if (voice.count !== count || voice.turn !== turn)
     speak({
@@ -78,7 +88,7 @@ export function useVoice(count: string, works: readonly Called[]) {
       turn,
       told: Math.max(voice.told, turn),
       says:
-        call && turn > voice.told
+        call && call.turn > voice.told
           ? `${call.name} t’attend. ${sentence(call)}${others > 0 ? ` Et ${counted(others)}.` : ''}`
           : voice.count !== count ? count : '',
     });
@@ -105,8 +115,13 @@ function passing(foot: HTMLElement, page: HTMLElement) {
 function hidden(page: Element, foot: Element, room: number) {
   const held = document.activeElement;
   if (!held || !page.contains(held) || held.querySelector('button, a')) return 0;
-  const [box, edge] = [held, foot].map((el) => el.getBoundingClientRect());
-  const by = box.bottom + gap - edge.top;
+  const opening = held.closest('[data-part=opening]');
+  if (opening && isPinned(opening)) return 0;
+  const acts = opening && !held.closest('.acts') && held.closest('[data-part=ask-decision]')?.querySelector('.acts');
+  const more = acts && getComputedStyle(acts).position === 'sticky' ? acts.getBoundingClientRect().height : 0;
+  const box = (held.closest('.choice-row') ?? held).getBoundingClientRect();
+  const edge = foot.getBoundingClientRect();
+  const by = box.bottom + gap + more - edge.top;
   return by <= room + 2 * gap && !isBeside(box, edge) ? Math.max(0, by) : 0;
 }
 
@@ -114,7 +129,7 @@ function hidden(page: Element, foot: Element, room: number) {
 function settle(card: HTMLElement, foot: HTMLElement, page: HTMLElement) {
   const over = passing(foot, page);
   const stood = card.dataset.free !== undefined;
-  const own = card.offsetHeight;
+  const own = card.getBoundingClientRect().height;
   const room = () => own + parseFloat(getComputedStyle(card).marginBottom);
   const left = () => over.scrollHeight - over.clientHeight - over.scrollTop;
   const { top, bottom } = clearing(over);
@@ -122,7 +137,7 @@ function settle(card: HTMLElement, foot: HTMLElement, page: HTMLElement) {
   /** The page gets shorter as the card leaves the foot: what is read there can come down by as much as it then lacks. */
   const lacks = Math.max(0, gives - left());
   const edge = foot.getBoundingClientRect();
-  const by = matchMedia(phone).matches
+  const by = bottom <= top || matchMedia(phone).matches
     ? undefined
     : freeOver(
         { top, bottom: bottom + gives, own },
@@ -136,10 +151,10 @@ function settle(card: HTMLElement, foot: HTMLElement, page: HTMLElement) {
     card.style.setProperty('--free', `${by}px`);
     return;
   }
-  delete card.dataset.free;
   if (!stood) return;
   /** What was read to its end still is: the conversation alone sees to that by itself. */
-  const ended = !page.matches('main') && over.scrollTop > 0 && left() < room() + 1;
+  const ended = !page.matches('main') && over.scrollTop > 0 && left() < 1;
+  delete card.dataset.free;
   const further = Math.max(ended ? left() : 0, foot.contains(document.activeElement) ? 0 : hidden(over, foot, room()));
   if (further) over.scrollTop += further;
 }
@@ -184,17 +199,19 @@ function Card({ work, others, figure, open, later, falls, risen }: Given & {
     const timed = !risen.current && moving();
     risen.current = true;
     if (timed) el.animate([{ translate: '0 0.5rem' }, {}], timed('settle', 'out'));
-    const page = el.closest('[data-part=split] > *') ?? document.querySelector('[data-part=split]')!;
-    /** What had the focus leaves: a title takes it, where Enter presses nothing. */
+    const page = el.closest<HTMLElement>('[data-part=split] > *') ?? document.querySelector<HTMLElement>('[data-part=split]')!;
+    /** What had the focus leaves: the sheet title or the reading area takes it, where Enter presses nothing. */
     return () => {
       if (!el.contains(document.activeElement)) return;
       queueMicrotask(() => {
         if (document.activeElement !== document.body) return;
-        const title = [...page.querySelectorAll<HTMLElement>('h1, h2')].find(
+        const title = [...page.querySelectorAll<HTMLElement>('.order-head h1, [data-part=subject], [data-part=sheet], main')].find(
           (one) => one.getClientRects().length && getComputedStyle(one).visibility === 'visible',
         );
-        if (title) title.tabIndex = -1;
-        title?.focus({ preventScroll: true });
+        const target = title?.querySelector<HTMLElement>('.order-head h1') ?? title;
+        const rest = target?.getClientRects().length ? target : title ?? page;
+        if (rest.tabIndex < 0) rest.tabIndex = -1;
+        rest.focus({ preventScroll: true });
       });
     };
   }, []);
@@ -213,7 +230,10 @@ function Card({ work, others, figure, open, later, falls, risen }: Given & {
     if (!foot || !page) {
       delete el.dataset.free;
       const row = el.parentElement!;
-      if (hidden(document.querySelector('[data-part=split]')!, row, row.offsetHeight)) document.activeElement!.scrollIntoView({ block: 'nearest' });
+      const by = hidden(document.querySelector('[data-part=split]')!, row, row.offsetHeight);
+      const main = document.activeElement?.closest('[data-part=opening]')?.closest('main');
+      if (main) main.scrollTop += by;
+      else if (by) document.activeElement!.scrollIntoView({ block: 'nearest' });
       return;
     }
     settle(el, foot, page);

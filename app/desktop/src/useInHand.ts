@@ -12,6 +12,7 @@ export function useInHand(
     today,
     tab: read,
     shows,
+    visible,
     orders,
     ...known
   }: {
@@ -21,6 +22,8 @@ export function useInHand(
     tab?: string;
     /** Whether its page is the one that shows. */
     shows: (tab: Tab) => boolean;
+    /** A work that the owner reads without opening a tab. */
+    visible?: string;
     /** The orders that they launched, and the one that its page could not read. */
     launched: ReadonlySet<string>;
     unknown?: string;
@@ -45,7 +48,7 @@ export function useInHand(
   const says = tabs.map((tab) => ({ tab, ...told(tab, day, { orders, ...known, shown: on?.id }) }));
   const [was, call] = useState<Calls>();
   const seen = says.find(({ tab }) => tab === on)?.work?.key;
-  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
+  const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen || key === visible);
   if (now !== was) call(now);
   const calls = now?.calls ?? new Map<string, number>();
 

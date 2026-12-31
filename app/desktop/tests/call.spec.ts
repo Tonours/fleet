@@ -124,6 +124,129 @@ test('A work that takes an agent while it calls is the same one: it is not said 
   expect(await said()).toEqual(['Exporter les factures en CSV t’attend. Il ne manque que ta fusion.']);
 });
 
+test('A question that first appears in view has one announcement of the count', { tag: '@flow' }, async ({ page }) => {
+  const asks: NonNullable<Setup['asks']> = [];
+  const { wait } = await busy(page, { asks });
+  await visit(page, 'Fleet');
+  const said = await heard(page);
+  asks.push(filters);
+  await wait();
+  await expect(request(page)).toBeInViewport({ ratio: 1 });
+  await expect(call(page)).toHaveCount(0);
+  await expect.poll(said).toEqual(['Une décision t’attend.']);
+  await place(page, 'Thème sombre').click();
+  await expect(call(page)).toHaveCount(1);
+  await expect.poll(said).toEqual(['Une décision t’attend.']);
+});
+
+test('A question outside a low conversation calls in the row until it comes back into view', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 460 });
+  const asks: NonNullable<Setup['asks']> = [];
+  const { wait } = await busy(page, { asks, prepare: (chat) => seedMessages(chat, 12) });
+  await visit(page, 'Fleet');
+  asks.push(filters);
+  await wait();
+  await expect(request(page)).toBeAttached();
+  await page.getByRole('main').evaluate((main) => main.scrollTo(0, 0));
+  await expect(request(page)).not.toBeInViewport();
+  await expect(page.locator('.call-row').locator(call(page))).toHaveCount(1);
+  await opens(page).press('Enter');
+  await expect(request(page)).toBeInViewport();
+  await expect(call(page)).toHaveCount(0);
+});
+
+for (const [width, height] of [[900, 650], [1440, 460], [390, 844]])
+  test(`The answer with the keyboard stays above its act when a work calls, ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const text = 'La cause de la panne ? ' + 'Voici ce que chaque choix change pour les comptes invités. '.repeat(24);
+    const { wait } = await busy(page, { asks: [{ ...filters, text }], prepare: (chat) => seedMessages(chat, 6) });
+    await visit(page, 'Fleet');
+    const held = request(page).getByRole('radio').first();
+    await held.check();
+    await held.focus();
+    const room = (place = false) => held.evaluate(async (el, place) => {
+      const main = el.closest('main')!;
+      const act = main.querySelector('.acts[data-stays]')!;
+      const row = el.closest('.choice-row')!;
+      const gap = () => act.getBoundingClientRect().top - row.getBoundingClientRect().bottom;
+      if (place) main.scrollTop += 8 - gap();
+      await new Promise(requestAnimationFrame);
+      return Math.round(gap());
+    }, place);
+    await room(true);
+    await expect.poll(async () => Math.abs((await room()) - 8)).toBeLessThanOrEqual(1);
+    await wait('csv');
+    await expect(call(page)).toHaveCount(1);
+    await expect(held).toBeFocused();
+    await expect.poll(() => room()).toBeGreaterThanOrEqual(0);
+  });
+
+test('After dismissal in Fleet, Enter leaves the composer at rest', { tag: '@flow' }, async ({ page }) => {
+  const { wait } = await busy(page);
+  await visit(page, 'Fleet');
+  await wait('csv');
+  await later(page).press('Enter');
+  await expect(call(page)).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(composer(page)).not.toBeFocused();
+  await expect(page.locator('body')).not.toBeFocused();
+});
+
+test('A pull request already open in Mes PR does not call for itself', { tag: '@flow' }, async ({ page }) => {
+  let waits = false;
+  const rig = await busy(page, { adjust(board) {
+    board.desktop.personalDetail = true;
+    const group = board.prs!.groups![0];
+    group.key = 'merge';
+    group.items[0].forYou = waits;
+  } });
+  await visit(page, 'Mes PR');
+  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  waits = true;
+  await rig.refresh();
+  await expect(call(page)).toHaveCount(0);
+  await place(page, 'Thème sombre').click();
+  await expect(call(page)).toHaveCount(0);
+});
+
+test('In a narrow exchange the keyboard has a place after the last card leaves', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  const { wait } = await busy(page, crew);
+  await margin(page).getByRole('button', { name: 'Échange' }).click();
+  await wait('csv');
+  await later(page).press('Enter');
+  await expect(call(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+});
+
+test.describe('On a wide touch screen', () => {
+  test.use({ hasTouch: true });
+  test('A sheet read just above its end stays on the same line when the card takes the foot', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 520 });
+    const { wait } = await busy(page, crew);
+    await page.addStyleTag({ content: '.order-sheet { min-height: 1200px }' });
+    const top = await sheet(page).evaluate((el) => (el.scrollTop = el.scrollHeight - el.clientHeight - 40));
+    expect(top).toBeGreaterThan(0);
+    await wait('csv');
+    await expect(call(page)).toHaveCount(1);
+    await expect(call(page)).not.toHaveAttribute('data-free');
+    await expect.poll(() => sheet(page).evaluate((el) => el.scrollTop)).toBe(top);
+  });
+});
+
+test('The agent read without a tab does not call while its owner is on its page', { tag: '@flow' }, async ({ page }) => {
+  const agent = { ...search };
+  const { wait } = await busy(page, { subjects: [agent] });
+  await visit(page, 'Fleet');
+  await page.keyboard.press('j');
+  await expect(page.locator('[data-part=subject]:visible')).toContainText('Les filtres sont faits.');
+  agent.state = 'blocked';
+  await wait();
+  await expect(call(page)).toHaveCount(0);
+  await place(page, 'Thème sombre').click();
+  await expect(call(page)).toHaveCount(0);
+});
+
 test('A question that its owner has seen in the conversation keeps its card on the next page, and is not said again', { tag: '@flow' }, async ({ page }) => {
   const asks: NonNullable<Setup['asks']> = [];
   const { wait } = await busy(page, { asks });
@@ -749,6 +872,18 @@ for (const [where, width] of [['beside', 1440], ['under', 800]] as const)
     await expect(lit(page)).toContainText('Exporter les factures en CSV');
     await expect(call(page)).toHaveCount(0);
   });
+
+test('Where only the field shows under a machine, the card stays in the foot at larger text sizes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 });
+  const { wait } = await busy(page);
+  await machine(page);
+  await page.addStyleTag({ content: ':root { font-size: 125% !important }' });
+  await wait('csv');
+  await expect(call(page)).toBeInViewport({ ratio: 1 });
+  const changes = await hops(page);
+  expect(await changes()).toBe(0);
+  await expect(call(page)).not.toHaveAttribute('data-free');
+});
 
 test('The page of an agent that was read to its end still is as the card comes at its foot, and goes on to follow it once it is put off', { tag: '@flow' }, async ({ page }) => {
   const agent = { ...search, said: lined(30) };

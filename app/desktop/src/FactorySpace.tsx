@@ -6,7 +6,7 @@ import { NativeSelect } from '#components/ui/native-select';
 import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { dateLabel, dated } from './board';
-import { Hearing } from './Call';
+import { CallRow, Hearing } from './Call';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
@@ -540,6 +540,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
         </div>
         <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
       </section>
+      {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => (
         <Kept key={id} shows={id === row?.id}>
           {row && id === row.id && (

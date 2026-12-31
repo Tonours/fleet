@@ -326,13 +326,36 @@ fn shows_for_a_day_a_start_that_no_machine_ran_and_one_unconfirmed_after_a_minut
     storage
         .dispatch_started("d2", "t8", ThreadState::Resolved, None)
         .unwrap();
+    storage.close_dispatch("d2").unwrap();
     send("d3", "lost");
     storage
         .dispatch_started("d3", "t9", ThreadState::Working, None)
         .unwrap();
-    assert_eq!(printed(at(0)), [""; 0], "started again since");
-    let quiet = board_json(&snap(&at(0)), None).unwrap();
-    assert_eq!(quiet.get("lostStarts"), None);
+    let there = "p1/lost on another machine, working";
+    assert_eq!(printed(at(0)), [there], "started again since");
+    let stale = format!("{there}, not read since");
+    assert_eq!(printed(at(2 * MINUTE)), [stale]);
+    let json = board_json(&snap(&at(0)), None).unwrap();
+    assert_eq!(json.get("lostStarts"), None);
+    assert_eq!(json["elsewhere"][0]["machine"], "mini");
+    assert_eq!(json["elsewhere"][0]["stale"], false);
+    let topo =
+        |wanted: &str| fleet::board::render::topo_text(at(0), Some(wanted), 120, None).unwrap();
+    assert_eq!(topo("Lost"), Some(vec![there.to_string()]));
+    assert_eq!(topo("nothing"), None);
+
+    storage
+        .dispatch_started("d3", "t9", ThreadState::Failed, Some("no login"))
+        .unwrap();
+    assert_eq!(
+        printed(at(0)),
+        ["p1/lost on another machine, failed: no login"]
+    );
+    storage.close_dispatch("d3").unwrap();
+    assert_eq!(
+        board_json(&snap(&at(0)), None).unwrap().get("elsewhere"),
+        None
+    );
 }
 
 fn board_health(storage: &Storage) -> Value {

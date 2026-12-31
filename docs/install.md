@@ -350,4 +350,4 @@ The action `fleet: remove service` (or `bin/fleet-service remove`) unloads the s
 
 ## Several machines
 
-Each machine runs its own daemon, with its own configuration and data. Nothing is shared between them. On a Mac you drive remotely, set `[host] idle` so the brief sees your input on the laptop ([Configuration](configuration.md#owner-idle-on-a-remote-mac)).
+Each machine runs its own daemon, with its own configuration and data. Nothing is shared between them. One of them can start threads on the others by itself: install Fleet on each, declare the same projects there, check that `ssh <host>` opens without a prompt, then list them under [`[balancer]`](configuration.md#several-machines) on the one you use. On a Mac you drive remotely, set `[host] idle` so the brief sees your input on the laptop ([Configuration](configuration.md#owner-idle-on-a-remote-mac)).

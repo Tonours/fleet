@@ -373,7 +373,7 @@ logind takes the hint only for a graphical session: `loginctl show-session auto 
 
 ## Several machines
 
-`[balancer]` lists the machines that can take thread starts from this daemon. Each one runs its own Fleet. It is off unless `enabled = true`. It works between Linux machines only: nothing leaves a Mac or goes to one, and the log says so.
+`[balancer]` lists the machines that can take thread starts from this daemon. Each one runs its own Fleet. It is off unless `enabled = true`. Threads go to Linux machines only. A Mac can send its starts to them with `balancer.threads = 0`: without it nothing leaves a Mac, and the log says so.
 
 ```toml
 [balancer]
@@ -391,7 +391,7 @@ code = true
 | `balancer.enabled` | no | `true` turns it on and needs at least one machine. Defaults to `false`, which keeps the machines listed. |
 | `balancer.min-memory-gb` | no | The available memory a machine needs to take a start, from 1 to 64. Defaults to `3`. |
 | `balancer.min-disk-gb` | no | The free disk a machine needs to take a start, from 1 to 1000. Defaults to `15`. |
-| `balancer.threads` | no | How many threads this machine runs at once, from 1 to 64. Defaults to half its CPU threads. |
+| `balancer.threads` | no | How many threads this machine runs at once, from 0 to 64. Defaults to half its CPU threads. With `0`, a start stays here only when it may not leave or no other machine takes it. |
 | `balancer.machines` | with `enabled = true` | Up to 8 machines. |
 | `name` | yes | Its name in the logs, in `[a-z][a-z0-9-]*`, used once. `local` is reserved. |
 | `ssh` | yes | Its host in your `~/.ssh/config`. |

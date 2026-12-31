@@ -1,6 +1,6 @@
 # Speed
 
-Seven timings the owner waits for and one steady cost, how to replay them, and the values frozen before any optimization.
+Seven timings the owner waits for and two steady costs, how to replay them, and the values frozen before any optimization.
 
 | Timing | What it measures | Command |
 | --- | --- | --- |
@@ -11,6 +11,7 @@ Seven timings the owner waits for and one steady cost, how to replay them, and t
 | P5 | First macOS job start to last macOS job end, on green first attempts of CI | `sh scripts/ci-duration.sh [branch] [runs] [push or pull_request]` |
 | P6 | Desktop interface in Chromium: opening until the list can be clicked, and changing space | `cd app/desktop && npm run build && npx playwright test --grep @speed` |
 | P7 | CPU of the scan that follows the trees of the open sessions, beside a read of every process, and the orphans each one misses | `cargo bench --bench speed -- p7` |
+| P8 | `desktop-agent-stream`, which the app reads every 2 s while the dialogue of an agent is open: 1 or 5 dialogues read at the same moment, on transcripts of 1, 10 and 43 MB that rest, gain a line, or gain 1 MB before each read, with the CPU of the daemon per round | `cargo bench --bench speed -- p8` |
 | P13 | First read of the PRs of 30 threads after the daemon starts again, and until a PR approved meanwhile is stored | `cargo bench --bench speed -- p13` |
 
 P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
@@ -56,7 +57,7 @@ Two rows were added on the same commit after the freeze, which they do not chang
 P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 33 ms for the board and 402 to 670 ms for the opening. Compare versions in one sitting, never against the table alone.
 
 - P7 holds both reads in one run, and takes them in turn.
-- P1 to P4 and P13: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
+- P1 to P4, P8 and P13: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
 - P6: `SPEED_BUILDS="base=<dist>,head=<dist>" npx playwright test --grep @speed` alternates two builds trial by trial.
 
 ## What the doubles stand for

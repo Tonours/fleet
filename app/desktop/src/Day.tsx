@@ -18,11 +18,10 @@ import { Button } from '#components/ui/button';
 import { dayAndHour } from './board';
 import type { AnswerKeys } from './Decision';
 import { moving } from './motion';
-import { capital } from './names';
 import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
 import { singleKeys } from './singleKeys';
-import { aloneOf, gestures, holding, titleOf, worksOf, type Day, type Gesture, type Held, type Kept, type Mine, type Work } from './works';
+import { aloneOf, gestures, haltOf, holding, titleOf, worksOf, type Day, type Gesture, type Held, type Kept, type Mine, type Work } from './works';
 
 /** What the owner is asked, when it stands open at the top of the day. */
 export interface Request {
@@ -231,14 +230,6 @@ const topOf = ({ waits }: Day, request?: Request) => (request ? waits.find(({ as
 /** What comes after the one that stands open. */
 const Then = ({ works }: { works: readonly Work[] }) =>
   works.length > 0 && <span className="text-muted-foreground">Puis {works.slice(0, 2).map(({ name }) => name).join(' et ')}</span>;
-
-/** Why nothing of these goes on, and what makes them start again. Under a hand, some have since. */
-function halt(works: readonly Kept<Work>[], broken: boolean) {
-  const n = works.filter(({ left }) => !left).length;
-  if (!n) return `${capital(worksOf(works.length))} ${works.length > 1 ? 'sont repartis' : 'est reparti'}.`;
-  const [wait, start] = n > 1 ? ['attendent', 'repartiront seuls'] : ['attend', 'repartira seul'];
-  return `${capital(worksOf(n))} ${wait} ${broken ? 'la commande de Fleet' : 'que tu reprennes Fleet'} et ${start} avec ${broken ? 'elle' : 'lui'}.`;
-}
 
 /**
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
@@ -453,7 +444,7 @@ export function Today({ day, skew, offline, reading, whole, visit, unfolded, hea
           <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
-            {group('halted', 'À l’arrêt', seen.halted.map((work) => ({ ...work, says: '' })), many, <p data-left={seen.halted.every(({ left }) => left) || undefined}>{halt(seen.halted, !!seen.outage && !seen.outage.left)}</p>)}
+            {group('halted', 'À l’arrêt', seen.halted.map((work) => ({ ...work, says: '' })), many, <p data-left={seen.halted.every(({ left }) => left) || undefined}>{haltOf(seen.halted)}</p>)}
           </div>
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>

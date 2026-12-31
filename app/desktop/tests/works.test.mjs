@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { waitingList } from '../src/waiting.ts';
-import { aloneOf, dayOf, gestures, holding, titleOf } from '../src/works.ts';
+import { aloneOf, dayOf, gestures, haltOf, holding, titleOf } from '../src/works.ts';
 import { cases, halts, order as made } from './factory.ts';
 
 const at = '2026-12-24T10:00:00Z';
@@ -143,6 +143,23 @@ test('what one cause holds stands apart, and starts again with it', () => {
     assert.deepEqual(reads(read({ orders: [order('a', own)], members: [agent('t-a', asks)], needs: { questions: [ask('q', 'portail/t-a')] } })), {
       Répondre: ['Ordre a: On garde q ?'],
     });
+});
+
+test('two causes that hold works each say what makes them start again', () => {
+  const held = (id) => order(id, halts('/usr/bin/fleet is gone'));
+  const paused = (id) => order(id, mine('Fleet is paused: `fleet resume` starts its agent'));
+  const says = (...orders) => haltOf(read({ orders }).halted);
+  const [command, owner] = ['Un travail attend la commande de Fleet et repartira seul avec elle.', 'Un travail attend que tu reprennes Fleet et repartira seul avec lui.'];
+  assert.deepEqual([says(held('a')), says(paused('a'))], [command, owner]);
+  assert.equal(says(held('a'), held('b')), 'Deux travaux attendent la commande de Fleet et repartiront seuls avec elle.');
+  assert.equal(says(paused('a'), held('b')), `${command} Un autre attend que tu reprennes Fleet et repartira seul avec lui.`);
+  assert.equal(says(paused('a'), paused('b'), held('c')), `${command} Deux autres attendent que tu reprennes Fleet et repartiront seuls avec lui.`);
+  // Under a hand, only the ones that have not started again wait for something.
+  const day = read({ orders: [held('a'), paused('b')] });
+  const later = (...orders) => haltOf(holding(day, read({ orders })).halted);
+  assert.deepEqual([later(order('a'), paused('b')), later(held('a'), order('b'))], [owner, command]);
+  assert.equal(later(order('a'), order('b')), 'Deux travaux sont repartis.');
+  assert.equal(haltOf(holding(read({ orders: [held('a')] }), read({ orders: [order('a')] })).halted), 'Un travail est reparti.');
 });
 
 test('a question is asked by its work, once, and leaves with its answer', () => {
@@ -366,16 +383,21 @@ test('it is also one work with the order that goes on with the PR', () => {
     assert.deepEqual(reads(day), asked);
     assert.deepEqual(day.waits.map(({ key, whole, pull, leads }) => [key, whole, pull, leads]), [['t-a', undefined, 7, { to: 'pull', space: 'reviews', target: 'reviews:atelier/portail#7' }]]);
   }
-  // The review of another PR of its agent has its own row.
+  // The review of another PR of its agent has its own row, once, whether that order goes on or waits.
   const both = [...requests, { ...requests[0], number: 5 }];
   const old = agent('t-a', { pr: { number: 5, state: 'OPEN', url: url(5) } });
   assert.deepEqual(read({ orders: [order('a', { pr })], members: [old], requests: both }).waits.map(({ pull }) => pull), [7, 5]);
+  const other = { members: [old], requests: [both[1]], groups: { merge: [pull(5, 'Approved')] } };
+  const review = { Relectures: ['Corriger les exemples: camille te demande une relecture.'] };
+  assert.deepEqual(reads(read({ ...other, orders: [order('a', { pr })] })), { ...review, 'Sans toi': ['Ordre a: Écrit le code'] });
+  assert.deepEqual(reads(read({ ...other, orders: [order('a', { pr, ...halts() })] })), { ...review, 'À l’arrêt': ['Ordre a'] });
   // So does another one that « Mes PR » has.
   const groups = { merge: [pull(5, 'Approved')], progress: [pull(7, 'Checks running', { forYou: false })] };
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], members: [old], groups })), { Fusionner: ['PR 5: Approuvée'], 'Sans toi': ['Ordre a: Écrit le code'] });
   // What the order itself waits for goes first.
   const closed = order('a', mine('PR #7 is closed: reopen it or abandon the order', { pr }));
   assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
+  assert.deepEqual(reads(read({ ...other, orders: [closed] })), { Débloquer: ['Ordre a: La PR #7 est fermée.'], ...review });
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], requests, needs: { questions: [ask('q', 't-a')] } })), { Répondre: ['Ordre a: On garde q ?'] });
 });
 

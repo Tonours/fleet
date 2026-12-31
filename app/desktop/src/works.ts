@@ -40,6 +40,12 @@ export interface Work {
   leads: Leads;
 }
 
+/** One that starts again by itself once Fleet does. */
+export interface Halted extends Work {
+  /** Its owner paused Fleet. Else Fleet's own command is gone. */
+  paused: boolean;
+}
+
 /** One that waits for its owner. */
 export interface Mine extends Work {
   gesture: Gesture;
@@ -58,8 +64,7 @@ export interface Day {
   waits: Mine[];
   /** What goes on without them. */
   going: Work[];
-  /** What starts again by itself once Fleet does: its command is gone, or its owner paused it. */
-  halted: Work[];
+  halted: Halted[];
   outage?: Outage;
 }
 
@@ -180,16 +185,16 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
   }));
 
   const threads = new Set<string>();
-  const pulls = new Set<string>();
+  const pulls = new Set([...reviews.values()].map(({ pr }) => pr));
   /** What an agent asks, once: what is left at the end belongs to no work of the reading. */
   const take = (thread: string) => {
     const requests = asked.get(thread) ?? [];
     asked.delete(thread);
     return requests;
   };
-  /** The first review that is asked of these PRs, once. The others keep their own row. */
-  const reviewOf = (...pulls: (Parameters<typeof pullKey>[1] | null)[]) => {
-    const key = pulls.map((pull) => (pull ? pullKey('reviews', pull) : '')).find((key) => reviews.has(key)) ?? '';
+  /** The review that is asked of the PR of a row, once. */
+  const reviewOf = (pull?: Parameters<typeof pullKey>[1] | null) => {
+    const key = pull ? pullKey('reviews', pull) : '';
     const review = reviews.get(key);
     reviews.delete(key);
     return review;
@@ -203,10 +208,10 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
     const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/i.exec(pr?.url ?? '')?.[1];
     threads.add(thread);
     // Its agent can have the PR before it. When it has another one, that one is another work.
-    const prs = [repo && { repo, number: pr!.number }, agent && memberPull(agent)].filter((one) => !!one);
-    if (prs[0]) pulls.add(prOf(prs[0]));
-    const review = reviewOf(...prs);
-    const work = { key: thread, name: order.title ?? slug, project, pull: pr?.number, pr: prs[0] && prOf(prs[0]), leads: { to: 'order', id } as const };
+    const its = repo ? { repo, number: pr!.number } : agent && memberPull(agent);
+    if (its) pulls.add(prOf(its));
+    const review = reviewOf(its);
+    const work = { key: thread, name: order.title ?? slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined, leads: { to: 'order', id } as const };
     const { word, mark, act } = stateOf(order, 'Son agent');
     const requests = take(thread);
     const own = isMine(order) && act;
@@ -217,7 +222,7 @@ export function dayOf({ board, agents, waits, orders }: Read): Day {
       (known.has(question) ? 'Ta réponse est partie' : agent && !calls && memberState(agent, board).text);
     // Its page tells better than its terminal what blocks its agent.
     if (requests.some(({ check }) => check?.kind !== 'blocked')) day.waits.push({ ...work, ...asking(requests) });
-    else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word });
+    else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word, paused: isPaused(order) });
     else if (own && !settled)
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });
     else if (requests.length) day.waits.push({ ...work, ...asking(requests) });
@@ -301,7 +306,7 @@ export type Kept<T extends Work> = T & { left?: boolean };
 export interface Held extends Day {
   waits: Kept<Mine>[];
   going: Kept<Work>[];
-  halted: Kept<Work>[];
+  halted: Kept<Halted>[];
   /** The one that was there, as it is now, `left` once Fleet's command is back. One that comes where none was is not here. */
   outage?: Outage & { left?: boolean };
   /** How many works wait since, that have no row yet and do not stand open. */
@@ -364,4 +369,19 @@ export function aloneOf({ waits, going }: Pick<Day, 'waits' | 'going'>): string 
   if (!n) return;
   const goes = n > 1 ? 'avancent' : 'avance';
   return capital(waits.length ? `${inWords(n)} ${n > 1 ? 'autres' : 'autre'} ${goes} sans toi` : `${worksOf(n)} ${goes} sans toi`);
+}
+
+/** Why nothing of these goes on, and what makes them start again: each cause has its own way out. Under a hand, some have since. */
+export function haltOf(works: readonly Kept<Halted>[]): string {
+  const still = works.filter(({ left }) => !left);
+  if (!still.length) return `${capital(worksOf(works.length))} ${works.length > 1 ? 'sont repartis' : 'est reparti'}.`;
+  const says = (n: number, who: string, waits: string, it: string) =>
+    n ? [`${capital(who)} ${n > 1 ? 'attendent' : 'attend'} ${waits} et ${n > 1 ? 'repartiront seuls' : 'repartira seul'} avec ${it}.`] : [];
+  const paused = still.filter((work) => work.paused).length;
+  const held = still.length - paused;
+  const others = paused > 1 ? `${inWords(paused)} autres` : 'un autre';
+  return [
+    ...says(held, worksOf(held), 'la commande de Fleet', 'elle'),
+    ...says(paused, held ? others : worksOf(paused), 'que tu reprennes Fleet', 'lui'),
+  ].join(' ');
 }

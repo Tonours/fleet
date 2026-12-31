@@ -17,7 +17,7 @@ function database(t) {
   const path = join(privateDir(join(home, 'Library/Application Support/fleet')), 'fleet.sqlite');
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE proposals (id TEXT PRIMARY KEY, summary TEXT, status TEXT, decided_at TEXT, decided_via TEXT, external_ref TEXT);
-    CREATE TABLE questions (id TEXT PRIMARY KEY, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
+    CREATE TABLE questions (id TEXT PRIMARY KEY, from_thread TEXT, project TEXT, text TEXT, status TEXT, answered_at TEXT, answered_by TEXT, answer_key TEXT, answer_text TEXT);
     CREATE TABLE threads (id TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL, repo TEXT, created_at TEXT NOT NULL);
     CREATE TABLE pr_autofix (repo TEXT, number INTEGER, passes INTEGER, head TEXT, state TEXT, delivered INTEGER, claimed_at INTEGER, updated_at TEXT, thread TEXT);`);
   t.after(() => db.close());
@@ -54,7 +54,7 @@ test('read-only Fleet records distinguish autonomous decisions from owner action
   proposal.run('p', 'Approve repair', 'done', '2026-11-03T12:00:00Z', 'interlocutor', null);
   for (const by of ['cli', 'board', 'slack', 'owner', null]) proposal.run(String(by), 'Human approval', 'done', '2026-11-03T12:00:00Z', by, null);
   proposal.run('reject', 'Rejected', 'rejected', '2026-11-03T12:00:00Z', 'interlocutor', null);
-  const question = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const question = db.prepare('INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key, answer_text) VALUES (?, ?, ?, ?, ?, ?, ?)');
   question.run('q', 'Choose a repair', 'answered', '2026-11-04T12:00:00Z', 'thread:worker', 'yes', 'Use the verified repair');
   question.run('human', 'Owner answer', 'answered', '2026-11-04T12:00:00Z', 'owner', 'yes', null);
   question.run('old', 'Old answer', 'answered', '2026-10-01T12:00:00Z', 'interlocutor', 'yes', null);
@@ -137,7 +137,7 @@ test('a late first run captures the closed week its key names, never the current
 test('exceeding a source limit reports coded unavailable coverage instead of truncating the population', t => {
   const { config, db } = database(t);
   db.exec('BEGIN');
-  const insert = db.prepare('INSERT INTO questions VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key, answer_text) VALUES (?, ?, ?, ?, ?, ?, ?)');
   for (let i = 0; i <= 10000; i++) insert.run(String(i), 'Question', 'answered', '2026-11-04T12:00:00Z', 'interlocutor', 'yes', null);
   db.exec('COMMIT');
   const audit = runWeekly(config, day);
@@ -155,7 +155,7 @@ function factoryTables(db, tables) {
 test('the frozen audit counts factory activity independently from its sample and excludes private text', t => {
   const { config, db } = database(t);
   factoryTables(db, ['orders', 'order_studies']);
-  const question = db.prepare("INSERT INTO questions VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes', NULL)");
+  const question = db.prepare("INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key) VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes')");
   for (let i = 0; i < 9; i++) question.run(String(i), window.from);
   const expected = sampleDecisions(readDecisions(config, window), window);
   const order = db.prepare(`INSERT INTO factory_orders VALUES (?, 'private request', 'private project', 'x',

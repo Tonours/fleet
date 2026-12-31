@@ -497,7 +497,6 @@ impl Threads {
             self.held(&thread, self.type_answer(&question, &thread))
                 .await?;
         }
-        let mut asked_threads = HashSet::new();
         for ask in self.storage.thread_asks(&iso_string(now_ms()))? {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
@@ -506,12 +505,10 @@ impl Threads {
             if self.inflight.borrow().contains(&id) {
                 continue;
             }
-            if self.held(&id, self.type_ask(&ask, &id)).await? {
-                asked_threads.insert(id);
-            }
+            self.held(&id, self.type_ask(&ask, &id)).await?;
         }
         self.wake_limited_sleepers()?;
-        self.apply_handovers(&asked_threads).await?;
+        self.apply_handovers().await?;
         self.return_primaries().await?;
         self.relay_pass().await?;
         for thread in self.storage.waking_threads()? {
@@ -848,26 +845,59 @@ impl Threads {
         let this = Rc::clone(self);
         let id = id.to_string();
         let done = spawn_eager(async move {
-            // The pass can hold the thread after it listed its messages.
-            this.free(&id).await;
-            if this.halted() || this.inflight.borrow().contains(&id) {
-                return;
-            }
-            // Another message can arrive while one is typed, and finds the
-            // thread held.
-            let typed = this.held(&id, async {
-                while let Some(ask) = this.storage.waiting_message(&id, &iso_string(now_ms()))? {
-                    if !this.type_ask(&ask, &id).await? {
-                        break;
-                    }
-                }
-                CallResult::Ok(())
-            });
-            if let Err(error) = typed.await {
-                this.report(&error);
-            }
+            let next = || -> CallResult<Option<AskRecord>> {
+                Ok(this.storage.waiting_message(&id, &iso_string(now_ms()))?)
+            };
+            this.type_waiting(&id, next).await;
         });
         self.track(&done);
+    }
+
+    /// Types what waits for this thread after a steer, the oldest first,
+    /// without waiting for the next pass nor holding the caller. An answer
+    /// goes before any ask, so while one waits the pass types them all.
+    pub fn steered(self: &Rc<Self>, id: &str) {
+        let this = Rc::clone(self);
+        let id = id.to_string();
+        let done = spawn_tracked(async move {
+            let to = format!("{THREAD_ASK}{id}");
+            let next = || -> CallResult<Option<AskRecord>> {
+                if this.storage.waiting_answer(&id)? {
+                    return Ok(None);
+                }
+                let asks = this.storage.thread_asks(&iso_string(now_ms()))?;
+                Ok(asks.into_iter().find(|ask| ask.to == to))
+            };
+            this.type_waiting(&id, next).await;
+        });
+        self.track(&done);
+    }
+
+    /// Types what `next` gives until nothing waits or one cannot be typed now,
+    /// which the next pass tries again.
+    async fn type_waiting(
+        self: &Rc<Self>,
+        id: &str,
+        next: impl Fn() -> CallResult<Option<AskRecord>>,
+    ) {
+        // The pass can hold the thread after it listed its messages.
+        self.free(id).await;
+        if self.halted() || self.inflight.borrow().contains(id) {
+            return;
+        }
+        // Another message can arrive while one is typed, and finds the
+        // thread held.
+        let typed = self.held(id, async {
+            while let Some(ask) = next()? {
+                if !self.type_ask(&ask, id).await? {
+                    break;
+                }
+            }
+            CallResult::Ok(())
+        });
+        if let Err(error) = typed.await {
+            self.report(&error);
+        }
     }
 
     pub fn questioned(&self, thread: &str, question: &str) -> CallResult<()> {

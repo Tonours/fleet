@@ -13,9 +13,9 @@ use fleet::harness::run::AbortSignal;
 use fleet::peer::caller::Caller;
 use fleet::runtime::AgentStatus;
 use fleet::storage::db::{
-    NewQuestion, NewSlackPost, NewThread, PaneFields, QuestionFrom, Resolved, SessionEnd,
-    SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind, ThreadFields,
-    ThreadResolution, ThreadState,
+    NewQuestion, NewSlackPost, NewThread, PaneFields, QuestionAnswer, QuestionFrom, Resolved,
+    SessionEnd, SessionOutcome, SlackInboxKind, SlackInboxRow, SlackInboxState, SlackKind,
+    ThreadFields, ThreadResolution, ThreadState,
 };
 use fleet::time::{iso_string, now_ms};
 use serde_json::{Value, json};
@@ -1445,5 +1445,328 @@ fn an_agent_that_waits_for_the_owner_is_told_how_to_settle_its_own_question() {
                 vec![("s1".into(), whole_with("op", "Take the first way.", line))]
             );
         }
+    });
+}
+
+/// Steers as the socket method does, and gives the ask it records.
+fn steer_as(t: &Rig, caller: &Caller, thread: &str, request: &str) -> String {
+    let id = record_steer(t, caller, thread, request);
+    t.env.threads.steered(thread);
+    id
+}
+
+fn record_steer(t: &Rig, caller: &Caller, thread: &str, request: &str) -> String {
+    let params = json!({"id": thread, "request": request});
+    let sent = fleet::daemon::routing::steer(&t.env.storage, caller, Some(&params)).expect("steer");
+    let event = sent["event"].as_str().expect("event");
+    t.env
+        .storage
+        .source_links(Some(event), None)
+        .expect("links")[0]["ask"]
+        .as_str()
+        .expect("ask")
+        .to_string()
+}
+
+fn steer(t: &Rig, thread: &str, request: &str) -> String {
+    steer_as(t, &Caller::Owner, thread, request)
+}
+
+/// Lets what a steer started go as far as it can without a pass.
+async fn turns() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// The session and the request of each steer typed so far.
+fn steers(t: &Rig) -> Vec<(String, String)> {
+    typed(t)
+        .into_iter()
+        .filter_map(|(session, text)| Some((session, text.lines().nth(1)?.to_string())))
+        .collect()
+}
+
+fn to(session: &str, requests: &[&str]) -> Vec<(String, String)> {
+    requests
+        .iter()
+        .map(|request| (session.to_string(), (*request).to_string()))
+        .collect()
+}
+
+#[test]
+fn a_steer_is_typed_at_once_after_the_caller_has_its_answer() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        let id = steer(&t, "t1", "Turn left");
+        assert!(typed(&t).is_empty(), "the caller does not wait");
+        turns().await;
+        assert_eq!(steers(&t), to("s1", &["Turn left"]));
+        assert!(t.env.storage.ask(&id).unwrap().unwrap().typed_at.is_some());
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t).len(), 1);
+    });
+}
+
+#[test]
+fn a_steer_follows_the_older_asks_of_its_thread() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], BUSY, "❯");
+        ask(&t, "t1", "How far are you?").await.expect("ask");
+        // The owner's steer could enter this working pane, the older ask cannot.
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        pane(&t, &["s1"], FREE, "❯");
+        steer(&t, "t1", "Then stop");
+        turns().await;
+        let order = ["How far are you?", "Turn left", "Then stop"];
+        assert_eq!(steers(&t), to("s1", &order));
+    });
+}
+
+#[test]
+fn two_steers_sent_together_are_typed_once_each_in_order() {
+    run(async {
+        let mut t = rig();
+        t.env.threads = (t.env.restart)(&|deps| deps.busy_wait_ms = Some(5_000));
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        let gate = Done::new();
+        *t.env.panes.hold.borrow_mut() = Some(gate.clone());
+        steer(&t, "t1", "One");
+        steer(&t, "t1", "Two");
+        turns().await;
+        assert_eq!(steers(&t), to("s1", &["One"]));
+        gate.finish();
+        turns().await;
+        // Longer than the second call waits between two looks at the thread.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(steers(&t), to("s1", &["One", "Two"]));
+    });
+}
+
+#[test]
+fn a_steer_leaves_an_answer_that_waits_to_the_pass_which_types_it_first() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        t.env
+            .storage
+            .record_question(&NewQuestion {
+                id: "q1".into(),
+                from: QuestionFrom::Thread("t1".into()),
+                project: Some("p1".into()),
+                chain: "t1".into(),
+                digest: "d".into(),
+                session_id: Some("s1".into()),
+                text: "Which way?".into(),
+                options: Vec::new(),
+                created_at: iso_string(now_ms()),
+            })
+            .unwrap();
+        t.env
+            .storage
+            .answer_question(
+                "q1",
+                &QuestionAnswer {
+                    key: None,
+                    text: Some("The first way".into()),
+                    at: iso_string(now_ms()),
+                },
+            )
+            .unwrap();
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        t.env.threads.sweep().await.unwrap();
+        let texts = typed(&t);
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(texts[0].1.contains("The first way"), "{texts:?}");
+        assert!(texts[1].1.contains("Turn left"), "{texts:?}");
+    });
+}
+
+#[test]
+fn the_pass_and_a_steer_type_it_once() {
+    run(async {
+        // The pass types into the thread, for longer than the steer waits or not.
+        for busy_wait_ms in [0, 5_000] {
+            let mut t = rig();
+            t.env.threads = (t.env.restart)(&|deps| deps.busy_wait_ms = Some(busy_wait_ms));
+            thread(&t, "t1", Some("s1"), "claude");
+            pane(&t, &["s1"], FREE, "❯");
+            record_steer(&t, &Caller::Owner, "t1", "Turn left");
+            let (gate, pass) = held_pass(&t).await;
+            t.env.threads.steered("t1");
+            turns().await;
+            gate.finish();
+            pass.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(steers(&t), to("s1", &["Turn left"]), "{busy_wait_ms}");
+        }
+
+        // The steer is typed while the pass still holds the list it read before.
+        let t = rig();
+        thread(&t, "t0", Some("s0"), "claude");
+        thread_named(&t, ("p1", "other"), "t1", Some("s1"), "claude", None);
+        pane(&t, &["s0", "s1"], FREE, "❯");
+        record_steer(&t, &Caller::Owner, "t0", "For the slow one");
+        record_steer(&t, &Caller::Owner, "t1", "Turn left");
+        let (gate, pass) = held_pass(&t).await;
+        *t.env.panes.hold.borrow_mut() = None;
+        t.env.threads.steered("t1");
+        turns().await;
+        assert_eq!(typed(&t).len(), 2);
+        gate.finish();
+        pass.await.unwrap();
+        assert_eq!(typed(&t).len(), 2, "{:?}", typed(&t));
+    });
+}
+
+#[test]
+fn a_paused_fleet_types_no_steer_even_when_the_pause_comes_after_it() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        t.env.storage.set_paused(true).unwrap();
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        assert!(typed(&t).is_empty(), "paused before");
+        t.env.storage.set_paused(false).unwrap();
+
+        t.env.threads.steered("t1");
+        t.env.storage.set_paused(true).unwrap();
+        turns().await;
+        assert!(typed(&t).is_empty(), "paused before the call starts");
+        t.env.storage.set_paused(false).unwrap();
+
+        let storage = Rc::clone(&t.env.storage);
+        *t.env.panes.state_hook.borrow_mut() = Some(Rc::new(move |_| {
+            storage.set_paused(true).unwrap();
+            Box::pin(async { Some(Ok(FREE)) })
+        }));
+        t.env.threads.steered("t1");
+        turns().await;
+        assert!(typed(&t).is_empty(), "paused while the pane is read");
+
+        *t.env.panes.state_hook.borrow_mut() = None;
+        t.env.storage.set_paused(false).unwrap();
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(steers(&t), to("s1", &["Turn left"]));
+    });
+}
+
+#[test]
+fn only_the_owners_steer_enters_a_working_claude_pane_at_once() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "codex");
+        thread_under(&t, "w1", Some("sw1"), "claude", Some("t1"));
+        let coordinator = Caller::Session {
+            session_id: "s1".into(),
+        };
+        pane(&t, &["sw1"], BUSY, "❯");
+        steer_as(&t, &coordinator, "w1", "From the coordinator");
+        turns().await;
+        assert!(typed(&t).is_empty(), "a working pane");
+        pane(&t, &["sw1"], FREE, "❯ half typed");
+        t.env.threads.steered("w1");
+        turns().await;
+        assert!(typed(&t).is_empty(), "a filled input box");
+        pane(&t, &["sw1"], FREE, "❯");
+        t.env.threads.steered("w1");
+        turns().await;
+        assert_eq!(steers(&t), to("sw1", &["From the coordinator"]));
+        pane(&t, &["sw1"], BUSY, "❯");
+        steer(&t, "w1", "From the owner");
+        turns().await;
+        let both = ["From the coordinator", "From the owner"];
+        assert_eq!(steers(&t), to("sw1", &both));
+    });
+}
+
+#[test]
+fn steers_wake_a_sleeping_thread_at_once_in_one_session() {
+    run(async {
+        let mut t = rig();
+        t.env.threads = (t.env.restart)(&|deps| deps.busy_wait_ms = Some(5_000));
+        t.env.panes.start_with.set("started");
+        thread(&t, "t1", None, "claude");
+        t.env
+            .storage
+            .set_thread_state("t1", ThreadState::Sleeping, &ThreadFields::default())
+            .unwrap();
+        let gate = Done::new();
+        *t.env.panes.hold.borrow_mut() = Some(gate.clone());
+        let first = steer(&t, "t1", "One");
+        turns().await;
+        assert_eq!(t.env.panes.starts.borrow().len(), 1);
+        let second = steer(&t, "t1", "Two");
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(t.env.panes.starts.borrow().len(), 1);
+        gate.finish();
+        turns().await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(t.env.panes.starts.borrow().len(), 1);
+        for id in [first, second] {
+            let copies = typed(&t)
+                .iter()
+                .filter(|(_, text)| text.contains(&id))
+                .count();
+            assert_eq!(copies, 1, "{:?}", typed(&t));
+        }
+    });
+}
+
+#[test]
+fn a_runtime_that_does_not_answer_for_one_thread_holds_no_other() {
+    run(async {
+        let t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        thread_named(&t, ("p1", "other"), "t2", Some("s2"), "claude", None);
+        pane(&t, &["s1", "s2"], FREE, "❯");
+        *t.env.panes.state_hook.borrow_mut() = Some(Rc::new(|id| {
+            Box::pin(async move {
+                if id == "s1" {
+                    std::future::pending::<()>().await;
+                }
+                None
+            })
+        }));
+        steer(&t, "t1", "Never read");
+        turns().await;
+        steer(&t, "t2", "Turn left");
+        turns().await;
+        assert_eq!(steers(&t), to("s2", &["Turn left"]));
+        record_steer(&t, &Caller::Owner, "t2", "Then stop");
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(steers(&t), to("s2", &["Turn left", "Then stop"]));
+    });
+}
+
+#[test]
+fn a_steer_recorded_before_a_restart_is_typed_by_the_next_pass() {
+    run(async {
+        let mut t = rig();
+        thread(&t, "t1", Some("s1"), "claude");
+        pane(&t, &["s1"], FREE, "❯");
+        steer(&t, "t1", "Turn left");
+        t.env.stopping.set(true);
+        turns().await;
+        assert!(typed(&t).is_empty());
+        t.env.stopping.set(false);
+        t.env.threads = (t.env.restart)(&|_| {});
+        t.env.threads.sweep().await.unwrap();
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(steers(&t), to("s1", &["Turn left"]));
     });
 }

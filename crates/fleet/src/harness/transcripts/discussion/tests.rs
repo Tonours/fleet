@@ -261,6 +261,38 @@ fn an_opening_still_being_written_is_read_again() {
     }
 }
 
+/// The head no longer changes once it is full, so an opening it cuts matches
+/// neither from the start nor from a saved reading.
+#[test]
+fn an_opening_that_reaches_past_the_head_answers_like_a_full_read() {
+    let mut matched = 0;
+    for (kind, _) in KINDS {
+        let short = opening(kind, CWD, MARKER);
+        for size in [SMALL.head - 1, SMALL.head, SMALL.head + 1, SMALL.head + 900] {
+            let pad = format!("in {CWD}.{}", "x".repeat(size - short.len()));
+            let text = short.replace(&format!("in {CWD}."), &pad);
+            assert_eq!(text.len(), size);
+            let mut world = World::new();
+            let path = world.file(kind, 0);
+            let mut saved = Readings::new();
+            world.write(&path, b"");
+            let mut at = 0;
+            for end in [size - 900, SMALL.head - 1, SMALL.head, size - 1, size] {
+                if (at + 1..=size).contains(&end) {
+                    world.append(&path, &text.as_bytes()[at..end]);
+                    world.check(&mut saved, SMALL, &format!("{kind:?} {size} at {end}"));
+                    at = end;
+                }
+            }
+            world.append(&path, message(kind, "assistant", "ok").as_bytes());
+            let seen = world.check(&mut saved, SMALL, &format!("{kind:?} {size} answered"));
+            assert_eq!(seen.rows.len(), usize::from(size <= SMALL.head + 1));
+            matched += usize::from(seen.matched);
+        }
+    }
+    assert_eq!(matched, 9);
+}
+
 #[test]
 fn a_transcript_over_the_window_reads_on() {
     for (kind, _) in KINDS {

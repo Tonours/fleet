@@ -36,6 +36,7 @@ pub(crate) mod expected;
 mod finish;
 mod judge;
 mod lessons;
+mod limits;
 mod look;
 mod page;
 pub(crate) mod pending;
@@ -332,6 +333,8 @@ pub struct Orders {
     looks: RefCell<HashMap<String, Result<(), String>>>,
     /// How many of these looks ended another way than the one before.
     turns: Cell<u64>,
+    /// When GitHub can be asked again.
+    limits: limits::Limits,
     /// For each order with no PR yet, the branch it starts from when it requires no check.
     bases: RefCell<HashMap<String, String>>,
     /// When this daemon started.
@@ -370,6 +373,7 @@ impl Orders {
             troubles: RefCell::default(),
             looks: RefCell::default(),
             turns: Cell::default(),
+            limits: limits::Limits::default(),
             bases: RefCell::default(),
             born: now_ms(),
             finished: RefCell::default(),
@@ -1007,6 +1011,11 @@ impl Orders {
                 "this folder has a change that is neither committed nor ignored: {file}"
             ));
         }
+        self.head(dir).await
+    }
+
+    /// The commit a folder is at.
+    async fn head(&self, dir: &str) -> Result<String, String> {
         let args = ["rev-parse", "--verify", "HEAD"];
         Ok(self.git(dir, &args).await?.trim().to_string())
     }
@@ -1063,6 +1072,14 @@ impl Orders {
                 "this project asks a Threat review of every change: leave `--no-threat` out".into(),
             ));
         }
+        // What was said is of this commit, whatever is committed while GitHub answers.
+        let then = match kept.and_then(|kept| kept.body["head"].as_str()) {
+            Some(head) => head.to_string(),
+            None => self.head(&thread.dir).await.map_err(refused)?,
+        };
+        let moved = |now: &str| {
+            (now != then).then(|| format!("the change is at {now}: it changed since {then}"))
+        };
         for _ in 0..3 {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
@@ -1085,11 +1102,6 @@ impl Orders {
             let looked = self.look(&order, &asked.floors).await;
             // After the read, which left time for an edit.
             let here = self.pushed(&thread.dir).await;
-            let moved = |now: &str| {
-                let then = kept.and_then(|kept| kept.body["head"].as_str());
-                let then = then.filter(|then| *then != now);
-                then.map(|then| format!("the change is at {now}: it changed since {then}"))
-            };
             let pull = match looked {
                 Ok(pull) => pull,
                 Err(unread) => {
@@ -1109,7 +1121,10 @@ impl Orders {
                     continue;
                 }
             };
-            let changed = pull.as_ref().and_then(|pull| moved(&pull.head));
+            // A PR that is behind this folder asks for a push, unless Fleet waited.
+            let left = pull.as_ref().filter(|_| kept.is_some());
+            let left = left.and_then(|pull| moved(&pull.head));
+            let changed = here.as_ref().ok().and_then(|here| moved(here)).or(left);
             let ready = match (&pull, here) {
                 (_, Err(why)) => Err(why),
                 _ if changed.is_some() => Err(changed.unwrap_or_default()),

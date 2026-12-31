@@ -4,7 +4,6 @@
 
 use super::Orders;
 use super::look::{MORE_PAGES, PAGE, Unread};
-use crate::daemon::gh;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -88,6 +87,11 @@ fn pr(told: &Value, branch: &str) -> Option<Value> {
     }))
 }
 
+/// The app that a check must come from, null for any. Another word is no answer.
+fn app(told: &Value) -> Option<&Value> {
+    (told.is_null() || told.is_i64()).then_some(told)
+}
+
 fn rule(told: &Value) -> Option<Value> {
     let kind = told["type"].as_str()?;
     if kind != "required_status_checks" {
@@ -96,7 +100,9 @@ fn rule(told: &Value) -> Option<Value> {
     let asked = told["parameters"]["required_status_checks"].as_array()?;
     let checks = asked.iter().map(|check| {
         let name = check["context"].as_str()?;
-        Some(json!({ "context": name, "integrationId": check["integration_id"] }))
+        // GitHub leaves it out of a rule that takes the check from any app.
+        let app = app(check.get("integration_id").unwrap_or(&Value::Null))?;
+        Some(json!({ "context": name, "integrationId": app }))
     });
     let checks: Vec<Value> = checks.collect::<Option<_>>()?;
     Some(json!({ "type": kind, "parameters": { "requiredStatusChecks": checks } }))
@@ -120,10 +126,10 @@ fn protection(told: &Value, admin: bool) -> Option<(Value, Value)> {
         return None;
     }
     let checks = checks.iter().map(|check| {
-        let app = json!({ "databaseId": check["app_id"] });
-        json!({ "context": check["context"], "app": app })
+        let app = json!({ "databaseId": app(check.get("app_id")?)? });
+        Some(json!({ "context": check["context"], "app": app }))
     });
-    let checks: Vec<Value> = checks.collect();
+    let checks: Vec<Value> = checks.collect::<Option<_>>()?;
     Some((json!({ "requiredStatusChecks": checks }), Value::Null))
 }
 
@@ -191,15 +197,10 @@ impl<'a> Rest<'a> {
         Ok(rest)
     }
 
-    /// What REST does not answer, GraphQL can once its limit ends. A login that
-    /// GitHub refuses stays refused.
     async fn get(&self, place: &str) -> Result<Value, Unread> {
         let path = format!("repos/{}{place}", self.slug);
         let read = self.orders.api(self.gh, vec![path]).await;
-        read.map_err(|error| match error.wait {
-            None if !gh::signed_out(&error.why) => Unread::later(error.why),
-            _ => error,
-        })
+        read.map_err(Unread::or_later)
     }
 
     /// Every entry of a list that says how many it has.

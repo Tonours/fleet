@@ -2,6 +2,7 @@
 //! PR. The record keeps the words of the agent with the commit they are of, and Fleet
 //! hands them over again by itself, as if they had just been sent.
 
+use super::limits::HORIZON_MS;
 use super::look::Unread;
 use super::{Orders, plan_digest};
 use crate::daemon::gh::Limit;
@@ -18,8 +19,6 @@ const TRIES: u32 = 10;
 /// How long before it asks when GitHub does not say, doubled each time.
 const FIRST_MS: i64 = 60_000;
 const LONGEST_MS: i64 = 3_600_000;
-/// No limit of GitHub lasts longer: a later time is a mistake.
-const HORIZON_MS: i64 = 24 * LONGEST_MS;
 
 /// What became last of what the agent handed over.
 fn last(facts: &[OrderFact]) -> Option<&OrderFact> {

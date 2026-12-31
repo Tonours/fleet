@@ -2,6 +2,7 @@
 //! itself is read from the local repository by commit, so no page is cut short.
 
 use super::Orders;
+use super::limits::Api;
 use super::rest::Rest;
 use crate::daemon::gh::{self, Limit};
 use crate::daemon::reviews::ORIGIN;
@@ -216,13 +217,30 @@ impl Unread {
     }
 
     /// What GitHub said, without the command that asked.
-    fn said(&self) -> String {
+    pub(super) fn said(&self) -> String {
         let said = self
             .why
             .split_once('\n')
             .map_or(&*self.why, |(_, said)| said);
         let words: Vec<&str> = said.split_whitespace().collect();
         words.join(" ").chars().take(SAID_CHARS).collect()
+    }
+
+    /// A fact that REST did not give: GraphQL can, once its limit ends. A login that
+    /// GitHub refuses stays refused.
+    pub(super) fn or_later(self) -> Self {
+        match self.wait {
+            None if !gh::signed_out(&self.why) => Self::later(self.why),
+            _ => self,
+        }
+    }
+
+    /// GitHub wants no call at all for now.
+    fn alone(self) -> Self {
+        Self {
+            why: format!("GitHub limits the calls of this account ({})", self.said()),
+            ..self
+        }
     }
 
     /// Neither API said it: `self` for the limit of GraphQL, `rest` for what REST
@@ -244,8 +262,8 @@ impl Unread {
 /// What GitHub says of the PRs of an order.
 struct Told {
     found: Option<Read>,
-    /// Its default branch, which an order with no PR starts from.
-    base: Value,
+    /// Its default branch, which an order with no PR starts from, when it was read.
+    base: Option<Value>,
     /// Whether a check still runs, when the base requires none.
     running: bool,
 }
@@ -1000,6 +1018,14 @@ impl Orders {
 
     /// Asks `gh api`, whose headers say when a limit ends.
     pub(super) async fn api(&self, gh: &str, asked: Vec<String>) -> Result<Value, Unread> {
+        let api = if asked.first().is_some_and(|first| first == "graphql") {
+            Api::Graph
+        } else {
+            Api::Rest
+        };
+        if let Some(held) = self.limits.held(api) {
+            return Err(held);
+        }
         let mut args = vec!["api".to_string()];
         args.extend(asked);
         args.extend(["-i", "--hostname", "github.com"].map(String::from));
@@ -1017,7 +1043,8 @@ impl Orders {
         let answer = answer.map_err(|why| Unread {
             wait: gh::limit(&why, gh::headed(&printed).0),
             why,
-        })?;
+        });
+        let answer = answer.inspect_err(|unread| self.limits.note(api, unread))?;
         serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
     }
 
@@ -1139,15 +1166,27 @@ impl Orders {
         }
         Ok(Told {
             found,
-            base,
+            base: Some(base),
             running,
         })
     }
 
-    /// The same through REST. The base and the checks of a PR take several calls: they
-    /// are read for the one that speaks for the order alone.
+    /// The same through REST, whose calls each tell of their own moment: a PR that
+    /// moved between the first and the last is read once more.
     async fn rest(&self, gh: &str, order: &Order, slug: &str) -> Result<Told, Unread> {
         let rest = Rest::open(self, gh, slug).await?;
+        for _ in 0..2 {
+            if let Some(told) = self.rest_once(&rest, order).await? {
+                return Ok(told);
+            }
+        }
+        Err(Unread::later("the PR moved while it was read".into()))
+    }
+
+    /// One read through REST, none when the PR moved meanwhile. The base and the checks
+    /// of a PR take several calls: they are read for the one that speaks for the order
+    /// alone.
+    async fn rest_once(&self, rest: &Rest<'_>, order: &Order) -> Result<Option<Told>, Unread> {
         let mut lists = Lists::default();
         for branch in &order.branches {
             let prs = rest.prs(branch).await;
@@ -1157,13 +1196,12 @@ impl Orders {
             }
         }
         let Some(pr) = speaks(&lists.now, &lists.earlier).cloned() else {
-            let found = lists.read()?;
-            let base = rest.base(&rest.main).await?;
-            return Ok(Told {
-                found,
-                base,
+            return Ok(Some(Told {
+                found: lists.read()?,
+                // No PR is an answer of its own: this one is only for the status.
+                base: rest.base(&rest.main).await.ok(),
                 running: false,
-            });
+            }));
         };
         // An open PR may not be the one that speaks: another branch is not read.
         if pr["state"] != "MERGED"
@@ -1172,6 +1210,7 @@ impl Orders {
             return Err(why);
         }
         let (base, head) = (text(&pr["baseRefName"])?, text(&pr["headRefOid"])?);
+        let branch = text(&pr["headRefName"])?;
         let (commit, turns) = rest.commit(&head).await?;
         let base = rest.base(&base).await?;
         let mut all = lists.now.iter_mut().chain(&mut lists.earlier);
@@ -1187,11 +1226,17 @@ impl Orders {
             let suites = rest.suites(&head, &turns).await?;
             running = count_all(pull, commit, Some(&suites))?;
         }
-        Ok(Told {
+        // The checks were asked by commit: only the PR says that it still is at it.
+        let now = own(&rest.prs(&branch).await?, &order.created_at)?;
+        let now = now.iter().find(|one| one["number"] == pr["number"]);
+        let same = ["state", "isDraft", "baseRefName", "headRefOid"]
+            .iter()
+            .all(|field| now.is_some_and(|now| now[field] == pr[field]));
+        Ok(same.then_some(Told {
             found,
-            base: Value::Null,
+            base: None,
             running,
-        })
+        }))
     }
 
     /// The order's PR as it stands, none when its branches have none.
@@ -1204,10 +1249,11 @@ impl Orders {
             .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
             .to_string();
         let told = match self.graph(gh, order, &slug).await {
+            Err(limited) if limited.wait.is_some_and(|wait| wait.secondary) => Err(limited.alone()),
             Err(limited) if limited.wait.is_some() => self
                 .rest(gh, order, &slug)
                 .await
-                .map_err(|rest| limited.and(rest)),
+                .map_err(|rest| limited.and(rest.or_later())),
             told => told,
         };
         let Told {
@@ -1216,7 +1262,9 @@ impl Orders {
             running,
         } = told?;
         let Some(Read { mut pull, onto, .. }) = found else {
-            self.starts_from(&order.id, &base);
+            if let Some(base) = base {
+                self.starts_from(&order.id, &base);
+            }
             return Ok(None);
         };
         let seen = super::seen(order);

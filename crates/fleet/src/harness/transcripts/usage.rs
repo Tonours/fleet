@@ -183,12 +183,9 @@ pub(crate) fn study_files(
 /// The names in `dir`; `None` when it exists but cannot be listed.
 fn listing(dir: &str) -> Option<Vec<String>> {
     match fs::read_dir(dir) {
-        Ok(found) => Some(
-            found
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect(),
-        ),
+        Ok(found) => found
+            .map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect(),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
         Err(_) => None,
     }
@@ -230,7 +227,14 @@ fn files(
                 dirs.push(folder);
             }
         }
-        TranscriptKind::Codex => dirs = codex_day_dirs(home, codex_since_ms),
+        TranscriptKind::Codex => {
+            dirs = codex_day_dirs(home, codex_since_ms, |dir| {
+                listing(dir).unwrap_or_else(|| {
+                    unlisted = true;
+                    Vec::new()
+                })
+            });
+        }
         TranscriptKind::Pi => {
             dirs = forms
                 .iter()
@@ -257,9 +261,11 @@ fn files(
                 continue;
             }
             let path = join(&[&dir, &name]);
-            if fs::metadata(&path)
-                .is_ok_and(|info| info.is_file() && mtime_ms(&info) >= from_ms - MTIME_SLACK_MS)
-            {
+            let Ok(info) = fs::metadata(&path) else {
+                unlisted = true;
+                continue;
+            };
+            if info.is_file() && mtime_ms(&info) >= from_ms - MTIME_SLACK_MS {
                 found.push(path);
             }
         }
@@ -269,8 +275,8 @@ fn files(
 }
 
 /// Whether a Codex or Pi transcript belongs to the cwd: its first line
-/// names it, and a Codex rollout is not a `codex exec` run. A first line
-/// longer than the probe cannot be judged: an error.
+/// names it, and a Codex rollout is not a `codex exec` run. Only a
+/// readable header can establish that a transcript belongs elsewhere.
 fn owned(
     kind: TranscriptKind,
     path: &str,
@@ -288,21 +294,28 @@ fn owned(
     if !found_newline && len > bytes_read as u64 {
         return Err(std::io::Error::other("first line longer than the probe"));
     }
-    let first = parse(&String::from_utf8_lossy(&line));
-    Ok(first.is_some_and(|meta| match kind {
-        TranscriptKind::Codex => {
-            str_of(&meta, "type") == Some("session_meta")
-                && object(meta.get("payload")).is_some_and(|payload| {
-                    str_of(payload, "cwd").is_some_and(|cwd| known.contains(cwd))
-                        && str_of(payload, "source") != Some("exec")
-                })
+    let invalid =
+        || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid transcript header");
+    let meta = std::str::from_utf8(&line)
+        .ok()
+        .and_then(parse)
+        .ok_or_else(invalid)?;
+    let session = match (kind, str_of(&meta, "type")) {
+        (TranscriptKind::Codex, Some("session_meta")) => {
+            let payload = object(meta.get("payload")).ok_or_else(invalid)?;
+            if str_of(payload, "source") == Some("exec") {
+                return Ok(false);
+            }
+            payload
         }
-        TranscriptKind::Pi => {
-            str_of(&meta, "type") == Some("session")
-                && str_of(&meta, "cwd").is_some_and(|cwd| known.contains(cwd))
-        }
-        TranscriptKind::Claude => true,
-    }))
+        (TranscriptKind::Pi, Some("session")) => &meta,
+        (TranscriptKind::Claude, _) => return Ok(true),
+        _ => return Err(invalid()),
+    };
+    let cwd = str_of(session, "cwd")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    Ok(known.contains(cwd))
 }
 
 pub(super) struct Key<'de>(pub(super) Cow<'de, str>);
@@ -1012,4 +1025,69 @@ fn pi_usage(entry: &UsageLine<'_>, at_ms: i64) -> Option<UsageEntry> {
         cached,
         output: usage.output.unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn study_discovery_distinguishes_missing_and_unreadable_codex_folders() {
+        let home = tempfile::tempdir().unwrap();
+        let read = || {
+            study_files(
+                TranscriptKind::Codex,
+                "/work",
+                home.path().to_str().unwrap(),
+                0,
+                &mut Budget::default(),
+            )
+        };
+        assert_eq!(read(), Some(vec![]));
+        // A non-directory fails read_dir even when the tests run as root.
+        let mut dir = home.path().to_path_buf();
+        for component in ["sessions", "2026", "11", "30"] {
+            dir.push(component);
+            fs::write(&dir, "").unwrap();
+            assert_eq!(read(), None, "{dir:?}");
+            fs::remove_file(&dir).unwrap();
+            fs::create_dir(&dir).unwrap();
+            assert_eq!(read(), Some(vec![]));
+        }
+    }
+
+    #[test]
+    fn study_discovery_distinguishes_corrupt_headers_from_foreign_transcripts() {
+        for (kind, path, other) in [
+            (
+                TranscriptKind::Codex,
+                "sessions/2026/11/30/rollout-one.jsonl",
+                r#"{"type":"session_meta","payload":{"cwd":"/else","source":"cli"}}"#,
+            ),
+            (
+                TranscriptKind::Pi,
+                "sessions/--work--/one.jsonl",
+                r#"{"type":"session","cwd":"/else"}"#,
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let file = home.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let read = || {
+                study_files(
+                    kind,
+                    "/work",
+                    home.path().to_str().unwrap(),
+                    0,
+                    &mut Budget::default(),
+                )
+            };
+            fs::write(&file, other).unwrap();
+            assert_eq!(read(), Some(vec![]));
+            for header in ["broken", "", "{}"] {
+                fs::write(&file, format!("{header}\n{other}\n")).unwrap();
+                assert_eq!(read(), None, "{path}: {header}");
+            }
+        }
+    }
 }

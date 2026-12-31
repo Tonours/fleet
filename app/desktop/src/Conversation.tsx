@@ -1713,6 +1713,7 @@ export function Conversation({
     /** What is typed ahead waits, a command too. */
     if (busy || uncertain) return;
     if (clearKey && !about && draft.trim() === '/clear' && files.length === 0) {
+      larger.sent();
       clearView();
       leaveField();
       return;
@@ -2018,7 +2019,10 @@ export function Conversation({
     scope,
     field: composerInput,
     text: draft,
-    write: type,
+    write: (text) => {
+      if (!text) larger.sent();
+      type(text);
+    },
     harness: activeProfile?.provider,
     commands: about || files.length ? [] : [
       ...(clearKey ? [{ name: 'clear', says: 'Effacer l’affichage', run: clearView }] : []),

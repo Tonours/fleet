@@ -1399,6 +1399,33 @@ test('a large message gives the caret back when its last button leaves', { tag: 
   await expect(field).toBeFocused();
 });
 
+test('a large message closes when a command takes its place', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 2) });
+  const box = await found['a message to Fleet'](page);
+  const field = box.getByRole('textbox');
+  await field.fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  await field.fill('');
+  await field.pressSequentially('/clear');
+  await expect(box.getByRole('listbox')).toBeVisible();
+  await field.press('Enter');
+  await expect(field).toHaveValue('');
+  await expect(reduce(box)).toBeHidden();
+});
+
+test('a large message yields to the day when a key reaches it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page, undefined, true, true);
+  await today(page).click();
+  const box = await found['a message to Fleet'](page);
+  await box.getByRole('textbox').fill('Un\nDeux\nTrois');
+  await expand(box).click();
+  const control = page.locator('#day-pane button:visible').first();
+  await control.focus();
+  await expect(control).toBeFocused();
+  await expect(reduce(box)).toBeHidden();
+});
+
 test('a large message rises from the foot and gets out of the way of a control behind it', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 25) });
   const box = await found['a message to Fleet'](page);

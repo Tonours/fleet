@@ -84,15 +84,17 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     const foot = el.closest<HTMLElement>('.foot')!;
     const page = foot.closest<HTMLElement>('.scroller')!;
     /** Under the day the transcript is hidden, so it cannot tell the grid the height of the foot. */
-    const split = foot.closest('[data-part=workspace][data-day]')?.closest<HTMLElement>('[data-part=split]');
+    const split = foot.matches('[data-part=composer]') ? foot.closest<HTMLElement>('[data-part=split]') : null;
     split?.style.setProperty('--large-foot', `${low}px`);
     const head = [...page.querySelectorAll('[data-part=head], .order-who')].find((one) => one.getClientRects().length);
     let [high, tall] = [0, 0];
     const measure = () => {
       if (!foot.offsetHeight || matchMedia(sideways).matches) return set(0);
-      foot.style.height = `${Math.min(low, page.clientHeight)}px`;
       const stays = head && getComputedStyle(head).position !== 'static' ? head.getBoundingClientRect().bottom : 0;
-      foot.style.setProperty('--climb', `${foot.getBoundingClientRect().top - Math.max(stays, page.getBoundingClientRect().top)}px`);
+      const view = page.getBoundingClientRect();
+      const top = Math.max(stays, view.top);
+      foot.style.height = `${Math.min(low, Math.max(0, view.bottom - top))}px`;
+      foot.style.setProperty('--climb', `${foot.getBoundingClientRect().top - top}px`);
       /** What takes room takes it from the first lines that show. In another window the one that is written shows too. */
       if (el.clientHeight < high) el.scrollTop += high - el.clientHeight;
       if (tall && innerHeight !== tall) showLine(el);
@@ -100,7 +102,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     };
     /** What it covers cannot have the focus unseen. */
     const leaves = ({ target }: FocusEvent) => {
-      if (!(target instanceof HTMLElement) || !page.contains(target) || foot.contains(target)) return;
+      if (!(target instanceof HTMLElement) || foot.contains(target)) return;
+      if (!page.contains(target) && !(split && target.closest('#day-pane'))) return;
       const [part, own] = [target, foot].map((one) => one.getBoundingClientRect());
       if (part.left < own.right && part.right > own.left && !inView(target)) set(0);
     };

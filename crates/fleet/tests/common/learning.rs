@@ -1329,6 +1329,38 @@ fn trace_windows_exclude_aliases_of_a_shared_cwd_and_assign_a_handover_once() {
 }
 
 #[test]
+fn an_overlap_at_a_handover_omits_both_ambiguous_windows() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        for (id, thread, start, stop) in [
+            ("before", "o-n0", "00:00", "00:02"),
+            ("overlap", "other", "00:01", "00:03"),
+            ("after", "o-n0", "00:02", "00:04"),
+        ] {
+            conn.execute(
+                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
+                 VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended')",
+                rusqlite::params![id, made.env.run_id, made.repo, thread,
+                    format!("2026-11-30T{start}:00.000Z"), format!("2026-11-30T{stop}:00.000Z")],
+            ).unwrap();
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        assert_eq!(asked["orders"][0]["omittedSessions"], 2);
+        assert_eq!(asked["orders"][0]["windows"], json!([]));
+    });
+}
+
+#[test]
 fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent_session() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));

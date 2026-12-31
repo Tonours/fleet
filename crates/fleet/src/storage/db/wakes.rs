@@ -400,17 +400,18 @@ impl Storage {
         })
     }
 
-    /// Earliest competing start per directory, including a handover at `to`.
+    /// For each competing directory, does any session overlap before `to`?
+    /// A handover at `to` alone yields false. Any overlap takes precedence.
     /// Resolve aliases after releasing the database connection.
     pub fn concurrent_session_dirs(
         &self,
         session: &SessionRecord,
         to: &str,
-    ) -> Result<Vec<(String, String)>, StorageError> {
+    ) -> Result<Vec<(String, bool)>, StorageError> {
         self.with("check concurrent sessions", |conn| {
             query_all(
                 conn,
-                "SELECT cwd, MIN(started_at) FROM sessions WHERE id<>?1 AND harness=?2
+                "SELECT cwd, MAX(started_at < ?3) FROM sessions WHERE id<>?1 AND harness=?2
                  AND cwd IS NOT NULL AND started_at<=?3
                  AND (ended_at IS NULL OR ended_at>?4 OR (ended_at=?4 AND started_at=?4))
                  AND outcome IS NOT 'spawn-failed' GROUP BY cwd",

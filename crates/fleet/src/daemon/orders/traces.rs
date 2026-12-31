@@ -124,11 +124,11 @@ impl Orders {
             }
             let forms = cwd_forms(cwd);
             let mut handover = None;
-            for (other, start) in self.storage.concurrent_session_dirs(&pane, to)? {
+            for (other, overlaps) in self.storage.concurrent_session_dirs(&pane, to)? {
                 if !cwd_forms(&other).iter().any(|path| forms.contains(path)) {
                     continue;
                 }
-                if start != to || from == to {
+                if overlaps || from == to {
                     continue 'panes;
                 }
                 // The reader includes both endpoints. Give the boundary

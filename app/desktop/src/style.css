@@ -880,6 +880,30 @@
       }
     }
   }
+  /* What was just done, and what takes it back (`undo.tsx`), over the page and at its foot: under a dialog, over the page of an agent. */
+  [data-part=undo] {
+    position: absolute;
+    inset: 0;
+    grid-area: 1 / 1;
+    z-index: 35;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 1rem calc(var(--aside, 0px) + 1rem) max(1.5rem, calc(var(--low, 0px) + 0.75rem)) 1rem;
+    pointer-events: none;
+    @variant phone { padding-bottom: calc(var(--low, 0px) + 0.625rem) }
+    &:empty { display: none }
+    [data-part=time] {
+      position: absolute;
+      inset: auto 0 0;
+      height: 2px;
+      background: color-mix(in srgb, var(--background) 45%, transparent);
+      transform-origin: 0 50%;
+      animation: drain 6s linear forwards;
+      @media (prefers-reduced-motion: reduce) { display: none }
+    }
+    [data-stays] > [data-part=time] { animation-play-state: paused }
+  }
   [data-part=workspace][data-day] {
     @variant under {
       > section { min-height: 0 }
@@ -2232,7 +2256,10 @@
 }
 /* A line that is new comes from 4 px under its place. */
 @keyframes arrive {
-  from { opacity: 0; translate: 0 0.25rem }
+  from { opacity: 0; translate: 0 var(--from, 0.25rem) }
+}
+@keyframes drain {
+  to { scale: 0 1 }
 }
 @keyframes open {
   from { opacity: 0; translate: 0 0.5rem }

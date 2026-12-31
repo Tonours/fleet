@@ -1242,6 +1242,8 @@ test.describe('on a phone', () => {
       await page.setViewportSize({ width, height });
       for (const one of await act(page).getByRole('button').all()) await expect(one, `${width} × ${height}`).toBeInViewport({ ratio: 1 });
     }
+    /** What has just taken the place of the act before it hears no finger for 300 ms. */
+    await page.waitForTimeout(300);
     await onward(page).tap();
     await expect(title(page)).toHaveText('Garder le tri');
   });

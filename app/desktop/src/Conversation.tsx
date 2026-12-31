@@ -52,6 +52,7 @@ import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
+import { useCall } from './Call';
 import { columns, useMedia } from './media';
 import { draftAt } from './draft';
 import { MovedMessage, type Reach } from './Moved';
@@ -109,7 +110,7 @@ import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
 import { fades, Lines } from './fades';
 import { doubtful, Followup } from './Followup';
-import { Leaving, until } from './waiting-line';
+import { Leaving, until, useBehind } from './waiting-line';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
 export type DiscussionAction = { label: string; open: (ref: ChatReference) => void };
@@ -172,8 +173,6 @@ type Props = {
   onDraftChange?: (hasDraft: boolean) => void;
   /** What stops every message from here, said above the field. */
   stopped?: ReactNode;
-  /** What waits for the owner, once its words have left the view. */
-  recall?: ReactNode;
   /** The agents at work, when nothing waits. */
   atWork?: ReactNode;
   /** Its field is at rest while the owner writes in another one. This brings it alive. */
@@ -566,6 +565,7 @@ function WatchLine({
   item,
   at,
   stop,
+  problem,
   busy,
   quiet,
   setting,
@@ -581,6 +581,8 @@ function WatchLine({
   /** The line is the last one received, not a check in progress. */
   offline: boolean;
   stop: () => unknown;
+  /** Why the last change of the follow-ups was refused. */
+  problem: string;
   busy: boolean;
 }) {
   const trouble =
@@ -604,6 +606,7 @@ function WatchLine({
           action="Arrêter le suivi"
           disabled={busy}
           during="Arrêt…"
+          problem={problem}
           confirm={stop}
         >
           <p>
@@ -661,6 +664,7 @@ function Tracking({
   disabled,
   offline,
   alertsVisit,
+  problem,
   change,
 }: {
   board: Reading;
@@ -671,6 +675,7 @@ function Tracking({
   disabled: boolean;
   offline: boolean;
   alertsVisit?: number;
+  problem: string;
   change: (c: Change) => unknown;
 }) {
   const [dated, setDated] = useState(false);
@@ -763,6 +768,7 @@ function Tracking({
           quiet={page.quiet}
           setting={setting}
           stop={() => change({ kind: 'stop', conversation: item.conversation })}
+          problem={problem}
           busy={disabled}
           offline={offline}
         />
@@ -859,6 +865,18 @@ function Tracking({
   );
 }
 
+/** What came of the last act of the page. */
+function Feedback({ children }: { children: string }) {
+  const told = useBehind(children);
+  return (
+    told && (
+      <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
+        {told}
+      </StatusLabel>
+    )
+  );
+}
+
 /** Nothing is hidden when storage is unreadable. */
 function clearedThrough(key: string | undefined): Cleared {
   if (!key) return { seq: 0, at: 0 };
@@ -902,7 +920,6 @@ export function Conversation({
   onMessageAvailabilityChange,
   onDraftChange,
   stopped,
-  recall,
   atWork,
   wake,
 }: Props) {
@@ -1863,12 +1880,12 @@ export function Conversation({
       if (alive.current) setPage((p) => p && { ...p, ...data });
     } catch (reason) {
       if (!alive.current || reason === 'refused') return;
-      setFeedback(
-        unsent(reason) ??
-          (reason === 'rejected'
-            ? 'Suivi refusé. Vérifie la mission et l’échéance.'
-            : 'Modification à vérifier. Relis le suivi avant de réessayer.'),
-      );
+      const rejection = input.kind === 'stop'
+        ? 'Arrêt du suivi refusé. Relis le suivi avant de réessayer.'
+        : 'Suivi refusé. Vérifie la mission et l’échéance.';
+      const refused = unsent(reason) ?? (reason === 'rejected' ? rejection : undefined);
+      setFeedback(refused ?? 'Modification à vérifier. Relis le suivi avant de réessayer.');
+      return !refused;
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -2039,7 +2056,7 @@ export function Conversation({
       />
     ));
   const queued = !!outbox?.items.length && <QueuedMessages queue={outbox} last={last} held={!!halted} />;
-  const calls = !halted && unseen.request && recall;
+  const call = useCall('talk', !unseen.request);
   return (
     <div className="contents">
       <div data-part="transcript" ref={transcript} aria-live="polite">
@@ -2065,6 +2082,7 @@ export function Conversation({
                 <Tracking
                   board={scope.board}
                   alertsVisit={alertsVisit}
+                  problem={feedback}
                   inspect={inspect}
                   consult={consult}
                   page={page}
@@ -2203,9 +2221,10 @@ export function Conversation({
             <ArrowDown aria-hidden className="size-4" />
           </button>
         )}
+        {call}
         <FootLine>
-          {halted || calls || (!queued && atWork)}
-          {!calls && queued}
+          {halted || (!queued && atWork)}
+          {queued}
         </FootLine>
         {(alone || wide) && (
           <div className="mb-2 grid gap-2 empty:hidden">
@@ -2213,11 +2232,7 @@ export function Conversation({
             {unkept}
           </div>
         )}
-        {feedback && (
-          <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
-            {feedback}
-          </StatusLabel>
-        )}
+        <Feedback>{feedback}</Feedback>
         {page && uncertain && (
           <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
             Envoi à vérifier. Aucun renvoi automatique.{' '}

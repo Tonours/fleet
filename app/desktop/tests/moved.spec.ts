@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, cause, day, guests, list, name, news, night, now, put, rule, rush, search, subjects, type Subject } from './beside';
-import { awake, faint, filled, headline, here, inSight, poll, recall, request, seedMessages, sends, shapes, tinted, tool, unmarked } from './rig';
+import { awake, faint, filled, headline, here, inSight, poll, request, seedMessages, sends, shapes, tinted, tool, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -839,7 +839,7 @@ test('The third column says where its facts end when a later reading fails, and 
   await expect(page.locator('[data-part=return-error], [data-part=agent-overview]')).toHaveCount(0);
 });
 
-test('On one page the line above the field brings the same words back, once', { tag: '@flow' }, async ({ page }) => {
+test('On one page the way back to what waits brings the same words back, once', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const rig = await day(page, { ...night(), prepare: (chat) => seedMessages(chat, 12) });
   const parts = page.getByRole('main').locator('[data-part=priority], [data-part=return], [data-part=news]');
@@ -850,7 +850,8 @@ test('On one page the line above the field brings the same words back, once', { 
   await expect.poll(order).toEqual(['priority', 'return', 'news']);
   await expect.poll(() => reads(rig).length).toBe(2);
   await page.locator('[data-part=message]').first().scrollIntoViewIfNeeded();
-  await recall(page).click();
+  await page.getByRole('main').focus();
+  await page.keyboard.press('1');
   await expect(headline(page)).toBeFocused();
   await expect.poll(() => reads(rig).length).toBe(3);
   await page.clock.runFor(6000);

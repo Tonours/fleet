@@ -130,6 +130,7 @@ test('The mark of a press turns three times as fast, and goes on when its owner 
   await page.getByRole('alertdialog').getByLabel('Pourquoi').fill('Plus utile');
   await page.getByRole('alertdialog').getByRole('button', { name: 'Abandonner' }).click();
   await page.clock.runFor(300);
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Fermer' }).click();
   await expect.poll(() => turn(asked)).toEqual([expect.objectContaining({ ...quick, ...runs })]);
   await page.clock.runFor(15_300);
   await expect(asked).toHaveCount(0);

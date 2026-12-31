@@ -1178,14 +1178,18 @@ for (const [how, what] of [
     await question.getByLabel('Pourquoi').fill('Après la livraison.');
     Object.assign(chat.factory, what);
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await expect(act(page).getByRole('alert')).toBeVisible();
+    await expect(question.getByRole('alert')).toBeVisible();
     Object.assign(chat.factory, { refusal: undefined, failure: undefined });
-    if ('failure' in what) await act(page).getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    if ('failure' in what) await question.getByRole('button', { name: 'Vérifier l’envoi' }).press('Enter');
+    await question.getByRole('button', { name: 'Annuler' }).press('Enter');
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await act(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
-    await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+    const resume = act(page).getByRole('button', { name: 'Reprendre' });
+    /** It rests until the list is read again, and a key does not wait for it. */
+    await expect(resume).toBeEnabled();
+    await resume.press('Enter');
+    await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });

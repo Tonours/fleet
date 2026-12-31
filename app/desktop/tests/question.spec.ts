@@ -3,7 +3,7 @@ import type { Detail, Prompt } from '../src/decisions';
 import { cause, day, every, morning, name, now, place, rule, type Ask } from './beside';
 import { finger, pocket } from './phone';
 import { entries } from './queue';
-import { appWindow, awake, clear, faint, headline, poll, precision, raw, recall, shapes, tinted, unmarked } from './rig';
+import { appWindow, awake, call, clear, faint, poll, precision, raw, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1440, height: 900 } });
 
@@ -97,6 +97,50 @@ test('The next question has its act under the pointer that has just pressed one,
   await page.mouse.move(2, 2);
   await expect.poll(() => top(act(page))).toBeLessThan(before);
 });
+
+test('A question still opens when the window has no storage', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('denied', 'SecurityError');
+      },
+    });
+  });
+  await day(page, { ...asks(cause), today: true });
+  await expect(asked(page)).toHaveText(first);
+});
+
+test('Space on the next send button waits for the question to wake up', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  await page.clock.pauseAt(now + 60_000);
+  await act(page).click();
+  await expect(asked(page)).toHaveText(last);
+  await page.keyboard.press('2');
+  await expect(act(page)).toBeEnabled();
+  await act(page).press('Space');
+  await expect(answers(page).last()).toBeChecked();
+  await page.clock.runFor(400);
+  await awake(page);
+  await expect(asked(page)).toHaveText(last);
+  await act(page).press('Space');
+  await expect.poll(() => sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }, { id: 'place', keys: ['k1'] }]);
+});
+
+for (const key of ['Enter', 'Space', '2', 'ArrowDown', 'ArrowUp'])
+  test(`A control still covered after scrolling ignores ${key}`, { tag: '@flow' }, async ({ page }) => {
+    const rig = await day(page, asks(cause, place));
+    await answers(page).first().check();
+    await awake(page);
+    const focused = key === 'Enter' || key === 'Space' ? act(page) : answers(page).first();
+    await focused.focus();
+    await page.addStyleTag({ content: 'body::after { content: ""; position: fixed; inset: 0; z-index: 9999 }' });
+    await page.keyboard.press(key);
+    await expect(answers(page).first()).toBeChecked();
+    await expect(focused).toBeFocused();
+    expect(sent(rig)).toEqual([]);
+  });
 
 test('A press and an Enter that were for one question do nothing to the next, and its digits answer at once', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
@@ -350,6 +394,44 @@ for (const [where, answer, given] of [
     await expect(card(page).getByRole('button', { name: 'Ajouter une précision' })).toHaveCount(0);
   });
 
+test('A settled multiple choice shows its exact choices and the remaining note', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  becomes(rig, 'cause', over((q) => {
+    const text = `[k1] ${q.options[1].label}\n[k0] ${q.options[0].label}\nPréviens le support.`;
+    Object.assign(q, { mode: 'multiple', min: 1, max: 2, status: 'answered', answer: { text, at } });
+  }));
+  await poll(page);
+  await expect(card(page).getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await expect(told(page)).toContainText('La réponse est « Retirer le test », « Corriger la cause », « Préviens le support. ».');
+  await expect(box(page)).toHaveValue('Préviens le support.');
+});
+
+test('A former multiple choice with an explicit answer key keeps the note separate', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  becomes(rig, 'cause', over((q) => {
+    Object.assign(q, { mode: 'multiple', status: 'answered', answer: { key: 'k1', text: 'Préviens le support.', at } });
+  }));
+  await poll(page);
+  await expect(card(page).getByRole('checkbox').last()).toBeChecked();
+  await expect(box(page)).toHaveValue('Préviens le support.');
+});
+
+test('A revised question settled elsewhere recalls the answer to the earlier wording', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  rewrite(rig);
+  await poll(page);
+  await expect(told(page)).toContainText('Choisis à nouveau');
+  await expect(picked(page)).toHaveCount(0);
+  becomes(rig, 'cause', over(elsewhere[0][1]));
+  await poll(page);
+  await expect(told(page)).toContainText('Le Chief y a déjà répondu');
+  await expect(told(page)).toContainText('Tu avais choisi « Corriger la cause ».');
+  expect(sent(rig)).toEqual([]);
+});
+
 test('A text that was given elsewhere is said to be the answer, where there was no other one', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, asks({ ...cause, options: [] }, place));
   await box(page).fill('Attends mardi.');
@@ -524,6 +606,20 @@ test('An answer that a decision takes over from the one before stays in sight wh
   await expect(card(page)).toContainText('Sans toucher aux tarifs.');
 });
 
+test('A lost draft keeps the earlier wording beside its answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, { ...asks({ ...cause, text: first }, place), today: true });
+  await answers(page).first().check();
+  rig.asks[0].text = 'On corrige la panne avant lundi ?';
+  becomes(rig, 'cause', (q) => void (q.seen = 'v2'));
+  await page.reload();
+  await expect(asked(page)).toHaveText(rig.asks[0].text);
+  rig.asks.shift();
+  await poll(page);
+  await expect(told(page)).toContainText('Cette question n’attend plus ta réponse');
+  await expect(card(page).getByText(first, { exact: true })).toBeVisible();
+  await expect(card(page).getByText('Corriger la cause', { exact: true })).toBeVisible();
+});
+
 test('A question that is gone still leads to its work, with what was prepared for it', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...asks(cause, place), today: true });
   await answers(page).first().check();
@@ -632,6 +728,15 @@ for (const [width, height] of [[1440, 900], [1280, 640], [1024, 768]])
     await expect.poll(over).toBeGreaterThanOrEqual(24);
   });
 
+test('The sticky send button fits a short day window', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 400 });
+  await day(page, { ...asks({ ...cause, options: Array(9).fill('Essayer encore') }, place), today: true });
+  await answers(page).first().check();
+  await expect(act(page)).toBeEnabled();
+  await page.locator('[data-part=day]').evaluate(el => el.scrollTop = 0);
+  await expect(act(page)).toBeInViewport({ ratio: 1 });
+});
+
 test('On the day, which hides what waits next, a long text stands right over its act', { tag: '@flow' }, async ({ page }) => {
   await day(page, { ...asks(cause, place), today: true });
   await other(page).click();
@@ -679,7 +784,7 @@ test('A question out of sight is told beside its act, and a press on it brings i
   await expect(asked(page)).not.toBeInViewport();
   await expect(line(page)).toHaveText(first);
   await expect(act(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=recall]')).toHaveCount(0);
+  await expect(call(page)).toHaveCount(0);
   await line(page).click();
   await expect(asked(page)).toBeInViewport({ ratio: 1 });
   await expect(asked(page)).toBeFocused();
@@ -883,7 +988,7 @@ test.describe('on a phone', () => {
     await page.getByRole('main').evaluate((el, title) => el.scrollBy(0, title!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 40), await asked(page).elementHandle());
     await expect(line(page)).toHaveText(first);
     await expect(act(page)).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('[data-part=recall]')).toHaveCount(0);
+    await expect(call(page)).toHaveCount(0);
     await awake(page);
     await line(page).tap();
     await expect(asked(page)).toBeInViewport({ ratio: 1 });
@@ -1007,15 +1112,22 @@ test.describe('on a phone', () => {
     await expect.poll(() => sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }]);
   });
 
-  test('With no answer chosen, only the line over the field for the Chief says that something waits', { tag: '@flow' }, async ({ page }) => {
+  test('With no answer chosen, a new question calls only once it leaves the view', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
-    await day(page, asks(cause, place));
+    const rig = await day(page, asks());
+    rig.asks.push({ ...cause, of: place.of });
+    await poll(page);
     await expect(asked(page)).toBeInViewport();
+    await expect(call(page)).toHaveCount(0);
     await page.getByRole('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await expect(asked(page)).not.toBeInViewport();
     await expect(line(page)).toBeHidden();
-    await expect(recall(page)).toHaveText('Deux décisions t’attendent.');
-    await recall(page).tap();
-    await expect(headline(page)).toBeFocused();
+    await expect(call(page)).toHaveCount(1);
+    await expect(async () => {
+      await call(page).locator('[data-part=call-open]').tap({ timeout: 500 });
+      await expect(asked(page)).toBeInViewport({ timeout: 500 });
+    }).toPass();
+    await expect(call(page)).toHaveCount(0);
+    expect(sent(rig)).toEqual([]);
   });
 });

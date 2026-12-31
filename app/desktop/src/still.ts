@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { hand } from './hand';
 import { moving } from './motion';
+import { rises, spare } from './softKeyboard';
 import { strut } from './strut';
 
 /** Where a row is in what scrolls. */
@@ -18,8 +19,9 @@ function covered(box: HTMLElement) {
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
  * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
  * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. It
- * stops where what comes would take its own first line out of the view, or what the owner asked. All that scrolls is
- * in one element. Where rows stand side by side, `reads` names the one to hold before the others.
+ * stops where what comes would take its own first line out of the view, or what the owner asked. The card of another
+ * work at its foot is nothing of it. All that scrolls is in one element. Where rows stand side by side, `reads` names
+ * the one to hold before the others.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
   const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
@@ -145,6 +147,11 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     const content = el.firstElementChild!;
     for (const one of [el, content]) sizes.observe(one);
     support.current = strut(el, content);
+    /** Followed to its end, it goes up with what stands at its foot, once the room over that one is taken. */
+    rises.set(el, (by) => {
+      const foot = el.querySelector('.foot') ?? (el.nextElementSibling?.matches('.foot') ? el.nextElementSibling : null);
+      return follows.current ? Math.max(0, by - (foot ? spare(foot) : 0)) : 0;
+    });
     const scrolled = () => {
       if (follows.current && shows() && height.current !== el.clientHeight) return hold();
       const by = el.scrollTop - place.current.top;
@@ -155,7 +162,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       read();
     };
     const press = ({ target }: Event) => {
-      if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
+      if ((target as Element).closest('button:not([data-part=call] *), summary, a') && follows.current) follows.current = false;
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);

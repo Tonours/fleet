@@ -392,7 +392,7 @@ test('G8 · a late publication preview cannot cross an outage', { tag: '@flow' }
   await page.clock.fastForward(10100);
   await expect(dialog.getByText(/Hors connexion/)).toHaveCount(0);
   held.release({ version: 1, state: 'prepared', visibility: 'PRIVATE', preview: 'late', markdown: 'old' });
-  await expect(dialog.getByText('Vérification en cours…')).toHaveCount(0);
+  await expect(dialog.locator('button[data-waiting]')).toHaveCount(0);
   await expect(dialog.getByText('Publier sur la PR')).toHaveCount(0);
   expect(calls.filter(q => q.proof?.action === 'publish')).toEqual([]);
 });

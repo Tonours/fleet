@@ -135,9 +135,8 @@ export async function openCheck(page: Page, words: string | RegExp = '') {
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
-/** What says that a question waits once it has left the view: the line of its button while this one stays, else the one above the field. */
-export const recall = (page: Page) =>
-  page.locator('[data-part=asked-again], [data-part=recall]').filter({ visible: true }).last();
+/** The card of a work that began to wait while its owner is in another one. */
+export const call = (page: Page) => page.locator('[data-part=call]');
 
 /** What the text in the field is about, when the app proposed it. */
 export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
@@ -391,9 +390,13 @@ export async function open(
   const options = { failPage: false, legacy: false, refuse: false, failure: '' };
   const attachmentsSaved: Array<{ operation: string; files: { name: string; mime: string; data: string }[] }> = [];
   const delayed = new Map<string, (answer: () => unknown) => Promise<unknown>>();
-  function holdRequest(method: string) {
+  /** With `once`, what is asked after it is answered: the receipt of a send goes by the same method. */
+  function holdRequest(method: string, once = false) {
     const held: { answer: () => unknown; give: (reply: unknown) => void }[] = [];
-    delayed.set(method, (answer) => new Promise((give) => held.push({ answer, give })));
+    delayed.set(method, (answer) => {
+      if (once) delayed.delete(method);
+      return new Promise((give) => held.push({ answer, give }));
+    });
     const end = (reply: (answer: () => unknown) => unknown) => {
       delayed.delete(method);
       for (const { answer, give } of held) give(reply(answer));
@@ -404,6 +407,15 @@ export async function open(
       release: (reason: unknown = 'refused') => end(() => reason),
       /** Fleet answers each one what it was asked, as if nothing had held it. */
       pass: () => end((answer) => answer()),
+      /** Fleet does what it was asked last, and its answer still does not come. */
+      does: () => {
+        const hold = delayed.get(method);
+        delayed.delete(method);
+        const last = held.at(-1)!;
+        const did = last.answer();
+        last.answer = () => did;
+        if (hold) delayed.set(method, hold);
+      },
     };
   }
   const rpc: Rpc = (method, query) => {
@@ -583,6 +595,19 @@ export async function find(page: Page, name: string) {
   const search = page.getByRole('dialog', { name: 'Rechercher' });
   await search.getByRole('searchbox').fill(name);
   await search.getByRole('option', { name }).click();
+}
+
+/** The private lists of this machine that the search offers, in its order. */
+export async function offers(page: Page) {
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('ce poste');
+  const lines = search.getByRole('group', { name: 'Menu' }).getByRole('option');
+  await expect(lines.first()).toHaveText('Ce posteMachine');
+  const names = await lines.filter({ hasText: /^(Agents bloqués|Accès par dépôt)/ }).locator('span:first-child').allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(search).toHaveCount(0);
+  return names;
 }
 
 /** Answer yes to the open question. `name` is the label of its button. */
@@ -1086,14 +1111,14 @@ function marks(page: Page, asked: boolean) {
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. The facts of the day, those of a request, the words of a place in the bar and its
+ * a hairline has one of 2 px at most. The facts of the day, those of a request or a call, the words of a place in the bar and its
  * name on a phone held sideways have a size, what stands open on the day has another, and so has a title on a phone. A
  * large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const small = '[data-part=tab-word]' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
+    const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
       [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
@@ -1204,7 +1229,7 @@ export function raw(page: Page, whole = '') {
 /**
  * Visible elements whose ground has a hue. A colour is a sign, a word or a line of code, never
  * what stands behind them: only a mark without a word, 12 px at most, is painted with one, what
- * changed while the owner answered, and a line that a change adds or removes. The greys lean to blue
+ * changed while the owner answered, the card of a work that calls and a changed line. The greys lean to blue
  * by 8 levels of 255 at most, and to nothing else.
  */
 export function tinted(page: Page) {
@@ -1221,7 +1246,7 @@ export function tinted(page: Page) {
       return b < Math.max(r, g) || b - Math.min(r, g) > 8;
     }
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
-      .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number]'))
+      .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number], [data-part=call], [data-part=call-open]'))
       .filter((el) => {
         const { width, height } = el.getBoundingClientRect();
         if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;

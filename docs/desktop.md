@@ -322,7 +322,7 @@ The button reads **Envoi…** until the daemon has your answer. The next decisio
 
 If the question changed meanwhile, Fleet refuses the answer. The request marks each question as added, removed, changed with both versions, answered elsewhere or unchanged, and waits for your review. Compatible drafts carry over.
 
-Limits: 4,096 characters per answer, and 7,800 UTF-16 units or 30 KiB per recipient. Shorten long notes if Fleet refuses them.
+Limits: 4,096 characters per answer, and 7,800 UTF-16 units per recipient, for all its answers. The field says how many characters are too many, and its button waits.
 
 ### Lists that go further
 

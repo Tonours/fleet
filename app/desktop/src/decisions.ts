@@ -1,7 +1,6 @@
-import { keySelection } from './localKeys';
+import { keySelection } from './localKeys.ts';
 import type { Scope } from './desktop';
-import { cachePrefix } from './dialogue';
-import { excess } from './writing';
+import { cachePrefix } from './dialogue.ts';
 
 export interface Answer {
   id: string;
@@ -97,17 +96,34 @@ export function hasDecisionDraft(scope: Scope, memory: Map<string, Draft>) {
   return [...memory.values()].some(edited) || draftKeys(prefix(scope)).some((id) => edited(peek(scope, id, memory)));
 }
 
-/** How many characters of a text do not fit, after the choices that the daemon writes before it. */
-export function extra(q: Prompt, { keys, text }: Answer) {
-  const chosen = keys.map((k) => `[${k}] ${q.options.find((o) => o.key === k)?.label}\n`).join('');
-  return excess(text ?? '', { characters: 4096 - Array.from(chosen).length });
+type Written = { detail: Pick<Detail, 'questions'>; answers: Answer[] };
+/** An answer as its agent reads it: each choice on a line of its own, then what was written. */
+const told = (q: Prompt, { keys, text }: Answer) =>
+  [...keys.map((k) => `[${k}] ${q.options.find((o) => o.key === k)?.label}`), ...(text?.trim() ? [text] : [])].join('\n');
+
+/**
+ * How many characters of a text do not fit. The daemon takes 4,096 of them in an answer, with its choices, and 7,800
+ * units of UTF-16 in all that an agent gets at once: `add_line`, in its `decisions.rs`.
+ */
+export function extra({ detail: { questions }, answers }: Written, step: number) {
+  const { text } = answers[step];
+  if (!text?.trim()) return 0;
+  const { thread } = questions[step];
+  const lines = answers.map((a, i) => (questions[i].thread === thread ? `${a.id}: ${told(questions[i], a)}\n` : ''));
+  const sent = 'Fleet: owner answers. Read each question with fleet context --question <id>.\n' + lines.join('');
+  const kept = Math.max(0, 7800 - sent.length + text.length);
+  return Math.max(0, Array.from(told(questions[step], answers[step])).length - 4096, Array.from(text.slice(kept)).length);
 }
-export function ready(q: Prompt, a: Answer) {
-  if (extra(q, a)) return false;
-  const n = a.keys.length;
-  if (q.mode === 'multiple') return n >= (q.min ?? 1) && n <= (q.max ?? q.options.length);
-  return n === 1 || !!a.text?.trim();
+/** Whether an answer lets the owner go on: it fits after the ones before it. One that comes later is shortened there. */
+export function ready({ detail, answers }: Written, step: number) {
+  if (extra({ detail, answers: answers.slice(0, step + 1) }, step)) return false;
+  const q = detail.questions[step];
+  const { keys, text } = answers[step];
+  if (q.mode === 'multiple') return keys.length >= (q.min ?? 1) && keys.length <= (q.max ?? q.options.length);
+  return keys.length === 1 || !!text?.trim();
 }
+/** The first answer that keeps them all from leaving, or -1. */
+export const unready = (draft: Written) => draft.answers.findIndex((_, i) => !ready(draft, i) || !!extra(draft, i));
 export function display(q: Prompt, a: Answer) {
   return [...a.keys.map((k) => q.options.find((o) => o.key === k)?.label), a.text].filter(Boolean).join('\n');
 }
@@ -272,7 +288,7 @@ export function resume(scope: Scope, detail: Detail, memory: Map<string, Draft>)
     return { ...own, detail, edits, checkedRevision };
   }
   const answers = detail.questions.map((q, i) => sources[i]?.a ?? { id: q.id, keys: [] });
-  const first = detail.questions.findIndex((q, i) => !ready(q, answers[i]));
+  const first = unready({ detail, answers });
   const old = entries.filter((entry, i) => i === entries.findIndex((e) => e.q.id === entry.q.id));
   return {
     detail,

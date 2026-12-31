@@ -10,6 +10,7 @@ mod first_sweep;
 mod gh_reads;
 mod hc;
 mod queue;
+mod rests;
 mod scans;
 mod sends;
 mod starts;
@@ -37,7 +38,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flags, chosen): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg.starts_with("--"));
-    let timings = [&TIMINGS[..], &["p9", QUEUE]].concat();
+    let timings = [&TIMINGS[..], &["p9", QUEUE, "p16"]].concat();
     if let Some(unknown) = chosen.iter().find(|arg| !timings.contains(&arg.as_str())) {
         eprintln!(
             "speed: no timing named {unknown}. Choose among: {}",
@@ -77,6 +78,9 @@ fn main() {
     }
     if wanted("p9") {
         steers::measure(&bench);
+    }
+    if wanted("p16") {
+        rests::measure(&bench);
     }
     if wanted("p8") {
         dialogue::measure(&bench);

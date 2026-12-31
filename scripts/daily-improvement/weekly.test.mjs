@@ -228,7 +228,7 @@ test('missing factory tables and unrecognized observations never zero-fill or lo
   assert.doesNotMatch(JSON.stringify(next), /private future/);
 });
 
-test('before schema 106 only the known dismissals contribute to learning', t => {
+test('before schema 107 only the known dismissals contribute to learning', t => {
   const { config, db } = database(t);
   factoryTables(db, ['orders', 'order_studies']);
   db.exec(`INSERT INTO factory_studies(orders, status, started_at, ended_at) VALUES ('[]', 'complete', '2026-11-01', '2026-11-01');

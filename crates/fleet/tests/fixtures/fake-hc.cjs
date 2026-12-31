@@ -9,6 +9,7 @@ let previous;
 let output = Promise.resolve();
 let inputEnded = false;
 let pendingReplies = 0;
+let waits = false;
 const keepAlive = setInterval(() => {}, 1000);
 const finish = () => {
   if (inputEnded && pendingReplies === 0) output.then(() => {
@@ -39,11 +40,20 @@ process.stdin.on('end', () => {
   inputEnded = true;
   finish();
   // A dead test owner cannot leave a delayed/mute fixture behind.
-  setTimeout(() => process.exit(0), 1000).unref();
+  setTimeout(() => process.exit(0), waits ? 10000 : 1000).unref();
 });
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const request = JSON.parse(line);
   log({ pid: process.pid, request });
+  if (request.method === 'terminal.wait') {
+    pendingReplies++;
+    waits = true;
+    return setInterval(() => {
+      if (!fs.existsSync(`${root}/rest`)) return;
+      const result = JSON.parse(fs.readFileSync(`${root}/rest`, 'utf8'));
+      process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: request.id, result })}\n`, () => process.exit(0));
+    }, 5);
+  }
   const key = request.params.labels?.['fleet.workspace'] ?? 'status';
   const mode = fs.existsSync(`${root}/mode`) ? fs.readFileSync(`${root}/mode`, 'utf8') : '';
   if (mode === 'mute' || key === 'mute') return;

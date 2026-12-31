@@ -682,7 +682,9 @@ fleet job stop <job-id>
 
 Your direction becomes a durable owner request. Fleet types it at once when
 the pane can take it and nothing older waits for the thread; otherwise the next
-10 s sweep tries again. For 30 s after the typing, or until its agent answers,
+10 s sweep tries again. While the agent works, whatever waits for the thread is
+typed as soon as it rests: on `hc` Fleet is [told when](hc.md#connections), on
+herdr the sweep sees it. For 30 s after the typing, or until its agent answers,
 Fleet hands the thread over to no other session, does not reset its context and
 refuses to put it to sleep, whatever its pane shows. Only a pause of the fleet
 still puts it to sleep at once. A working Claude thread can

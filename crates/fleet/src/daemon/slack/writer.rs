@@ -25,9 +25,9 @@ use std::time::{Duration, Instant};
 const EVENT_TYPE: &str = "fleet_item";
 const DIGEST_MAX: usize = 40;
 const OPEN_QUESTIONS_MAX: i64 = 100;
-const CHECK_WAIT_MS: i64 = 120_000;
+pub(super) const CHECK_WAIT_MS: i64 = 120_000;
 const ROOT_WAIT_MS: i64 = 15 * 60_000;
-const HISTORY_PAGES_MAX: usize = 10;
+pub(super) const HISTORY_PAGES_MAX: usize = 10;
 const PACE: Duration = Duration::from_secs(1);
 const RATE_LIMIT_DEFAULT_S: u64 = 30;
 const TRANSIENT_BACKOFF_S: [u64; 3] = [2, 4, 8];
@@ -549,6 +549,7 @@ impl Slack {
                 built.method,
                 "conversations.history"
                     | "conversations.replies"
+                    | "chat.getPermalink"
                     | "chat.scheduledMessages.list"
                     | "users.lookupByEmail"
             ) {
@@ -684,7 +685,7 @@ impl Slack {
             .await
     }
 
-    async fn team_url(&self) -> Result<Option<String>, StorageError> {
+    pub(super) async fn team_url(&self) -> Result<Option<String>, StorageError> {
         self.lookup(&self.team_url, "auth.test", "auth.test", json!({}), "/url")
             .await
     }
@@ -703,7 +704,7 @@ impl Slack {
         }))
     }
 
-    async fn own_bot_id(&self) -> Result<Option<String>, StorageError> {
+    pub(super) async fn own_bot_id(&self) -> Result<Option<String>, StorageError> {
         self.lookup(&self.bot_id, "auth.test", "auth.test", json!({}), "/bot_id")
             .await
     }

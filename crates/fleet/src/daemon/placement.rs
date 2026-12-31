@@ -41,10 +41,11 @@ struct Candidate<'a> {
     capacity: u64,
 }
 
-/// `workers` holds the machines that answered. With no machine fit for the
-/// start it stays on the hub, as without a balancer.
-pub fn place(ask: &Ask, settings: &Balancer, hub: &Reading, workers: &[Reading]) -> Place {
-    let own = Some((hub, true, settings.threads, None));
+/// `workers` holds the machines that answered, `hub` is `None` when it keeps no
+/// thread. With no machine fit for the start it stays on the hub, as without a
+/// balancer.
+pub fn place(ask: &Ask, settings: &Balancer, hub: Option<&Reading>, workers: &[Reading]) -> Place {
+    let own = hub.map(|hub| (hub, true, settings.threads, None));
     let others = workers.iter().filter_map(|reading| {
         let machine = settings.machines.iter().find(|m| m.name == reading.name)?;
         Some((reading, false, machine.threads, machine.code))
@@ -158,10 +159,13 @@ mod tests {
             ..reading("hub", 16)
         };
         let workers = [reading("mini", 4), reading("i7", 8)];
-        assert_eq!(place(&TALK, &set, &hub, &workers), on("mini"));
-        assert_eq!(place(&CODE, &set, &hub, &workers), on("i7"));
-        assert_eq!(place(&CODE, &set, &hub, &workers[..1]), Place::Hub);
-        assert_eq!(place(&CODE, &set, &hub, &[reading("i7", 7)]), Place::Hub);
+        assert_eq!(place(&TALK, &set, Some(&hub), &workers), on("mini"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &workers), on("i7"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &workers[..1]), Place::Hub);
+        assert_eq!(
+            place(&CODE, &set, Some(&hub), &[reading("i7", 7)]),
+            Place::Hub
+        );
     }
 
     // it: lets the settings of a machine decide on code and on its capacity
@@ -173,19 +177,28 @@ mod tests {
         };
         let mut set = settings(&["mini"]);
         set.machines[0].code = Some(true);
-        assert_eq!(place(&CODE, &set, &hub, &[reading("mini", 4)]), on("mini"));
+        assert_eq!(
+            place(&CODE, &set, Some(&hub), &[reading("mini", 4)]),
+            on("mini")
+        );
         set.machines[0].code = Some(false);
-        assert_eq!(place(&CODE, &set, &hub, &[reading("mini", 16)]), Place::Hub);
-        assert_eq!(place(&TALK, &set, &hub, &[reading("mini", 4)]), on("mini"));
+        assert_eq!(
+            place(&CODE, &set, Some(&hub), &[reading("mini", 16)]),
+            Place::Hub
+        );
+        assert_eq!(
+            place(&TALK, &set, Some(&hub), &[reading("mini", 4)]),
+            on("mini")
+        );
         let two = [Reading {
             running: 2,
             ..reading("mini", 4)
         }];
-        assert_eq!(place(&TALK, &set, &hub, &two), Place::Hub);
+        assert_eq!(place(&TALK, &set, Some(&hub), &two), Place::Hub);
         set.machines[0].threads = Some(3);
-        assert_eq!(place(&TALK, &set, &hub, &two), on("mini"));
+        assert_eq!(place(&TALK, &set, Some(&hub), &two), on("mini"));
         set.machines[0].threads = Some(2);
-        assert_eq!(place(&TALK, &set, &hub, &two), Place::Hub);
+        assert_eq!(place(&TALK, &set, Some(&hub), &two), Place::Hub);
     }
 
     // it: drops a machine at each limit and takes it right at the edge
@@ -196,7 +209,7 @@ mod tests {
         let with = |change: fn(&mut Reading)| {
             let mut mini = reading("mini", 4);
             change(&mut mini);
-            place(&TALK, &set, &hub, &[mini])
+            place(&TALK, &set, Some(&hub), &[mini])
         };
         assert_eq!(with(|m| m.load.memory_available_mb = 3072), on("mini"));
         assert_eq!(with(|m| m.load.memory_available_mb = 3071), Place::Hub);
@@ -220,10 +233,10 @@ mod tests {
             ..reading("hub", 16)
         };
         let mut i7 = reading("i7", 8);
-        assert_eq!(place(&CODE, &set, &hub, &[i7.clone()]), on("i7"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7.clone()]), on("i7"));
         i7.projects.insert("app".to_string(), Vec::new());
-        assert_eq!(place(&CODE, &set, &hub, &[i7.clone()]), Place::Hub);
-        assert_eq!(place(&TALK, &set, &hub, &[i7]), on("i7"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7.clone()]), Place::Hub);
+        assert_eq!(place(&TALK, &set, Some(&hub), &[i7]), on("i7"));
     }
 
     // it: spreads code by share of capacity, the hub first on a tie
@@ -234,7 +247,7 @@ mod tests {
         let mut i7 = reading("i7", 8);
         let mut placed = Vec::new();
         for _ in 0..12 {
-            match place(&CODE, &set, &hub, &[i7.clone()]) {
+            match place(&CODE, &set, Some(&hub), &[i7.clone()]) {
                 Place::Hub => hub.running += 1,
                 Place::On(_) => i7.running += 1,
             }
@@ -242,7 +255,7 @@ mod tests {
         }
         assert_eq!(placed[..3], [(1, 0), (1, 1), (2, 1)]);
         assert_eq!(placed[11], (8, 4));
-        assert_eq!(place(&CODE, &set, &hub, &[i7]), Place::Hub);
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7]), Place::Hub);
     }
 
     // it: leaves a hub short of memory for a machine that has some
@@ -253,16 +266,16 @@ mod tests {
         hub.load.memory_available_mb = 1000;
         let mut i7 = reading("i7", 8);
         i7.running = 1;
-        assert_eq!(place(&CODE, &set, &hub, &[i7.clone()]), on("i7"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7.clone()]), on("i7"));
         let mut i9 = i7.clone();
         i9.name = "i9".to_string();
         assert_eq!(
-            place(&CODE, &set, &hub, &[i9.clone(), i7.clone()]),
+            place(&CODE, &set, Some(&hub), &[i9.clone(), i7.clone()]),
             on("i7")
         );
         i9.load.memory_available_mb += 1;
-        assert_eq!(place(&CODE, &set, &hub, &[i7.clone(), i9]), on("i9"));
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7.clone(), i9]), on("i9"));
         i7.load.memory_available_mb = 1000;
-        assert_eq!(place(&CODE, &set, &hub, &[i7]), Place::Hub);
+        assert_eq!(place(&CODE, &set, Some(&hub), &[i7]), Place::Hub);
     }
 }

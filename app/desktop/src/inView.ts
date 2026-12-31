@@ -38,6 +38,15 @@ export function along(page: HTMLElement, field: Element, by: number, under: numb
   return under > -1 ? Math.min(by, Math.max(0, room)) : by;
 }
 
+/**
+ * Whether the field that the owner writes in holds its page, which shows down to `bottom`: half of it shows, or it is
+ * over what does. Further down it would move what they read.
+ */
+export function leads(field: Element, bottom: number) {
+  const { top, height } = field.getBoundingClientRect();
+  return top + height / 2 < bottom;
+}
+
 /** With columns the request is pinned over the page: it scrolls in its own box, if it has to, and all of that box shows. */
 export const isPinned = (opening: Element) => getComputedStyle(opening).position === 'absolute';
 

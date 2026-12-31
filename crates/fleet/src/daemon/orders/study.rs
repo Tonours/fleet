@@ -157,7 +157,7 @@ struct StudyInput {
     tools: BTreeMap<String, usize>,
 }
 
-/// Until schema 106 a pending proposal only named a project. Require the
+/// Until schema 107 a pending proposal only named a project. Require the
 /// owner to identify the checkout and confirm the offer they read.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

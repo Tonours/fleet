@@ -144,6 +144,11 @@ const BUSY_WAIT_MS: u64 = 30_000;
 const BUSY_POLL_MS: u64 = 50;
 /// How long a session stays open after an ask was typed into it.
 const JUST_ASKED_MS: i64 = 30_000;
+/// How long one wait for an agent to rest lasts before the next pass renews it.
+const REST_WAIT_MS: u64 = 30 * 60_000;
+/// A wait that ends sooner is not renewed before the next pass: the pane
+/// runtime can say "rested" and still show the agent working.
+const REST_AGAIN_MS: u64 = 1_000;
 const SLEEP_AFTER_MS: i64 = 2 * 60_000;
 const GH_TIMEOUT_MS: u64 = 30_000;
 const PR_FIELDS: &str =
@@ -2405,6 +2410,10 @@ impl ExchangePanes for SweepPanes {
         self.inner.state(id)
     }
 
+    fn rest(&self, id: String, timeout_ms: u64) -> LocalFuture<'static, CallResult<bool>> {
+        self.inner.rest(id, timeout_ms)
+    }
+
     fn end(&self, id: String) -> LocalFuture<'static, CallResult<&'static str>> {
         self.cache.invalidate(&id);
         let cache = Rc::clone(&self.cache);
@@ -2490,6 +2499,8 @@ pub struct Threads {
     pending: RefCell<Vec<Done>>,
     last_errors: Seen,
     not_typed: Seen,
+    /// The threads with an ask that waits for their agent to rest.
+    resting: RefCell<HashMap<String, Resting>>,
     pr_errors: Seen,
     /// Halved each time a group fails, and doubled again after calm sweeps.
     prs_per_read: Cell<usize>,
@@ -2532,6 +2543,13 @@ pub struct Threads {
     timer: RefCell<Option<JoinHandle<()>>>,
     pr_timer: RefCell<Option<JoinHandle<()>>>,
     stopped: Cell<bool>,
+}
+
+/// A wait for an agent to rest, which ends when this is dropped. One that ended
+/// within [`REST_AGAIN_MS`] stays here, closed, until the next pass.
+struct Resting {
+    session: String,
+    wanted: tokio::sync::oneshot::Sender<()>,
 }
 
 struct Hold {
@@ -2703,6 +2721,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         pending: RefCell::new(Vec::new()),
         last_errors: RefCell::new(HashMap::new()),
         not_typed: RefCell::new(HashMap::new()),
+        resting: RefCell::new(HashMap::new()),
         pr_errors: RefCell::new(HashMap::new()),
         prs_per_read: Cell::new(pulls::PRS_PER_READ),
         calm_sweeps: Cell::new(0),
@@ -3289,6 +3308,7 @@ impl Threads {
         if let Some(queue_loop) = self.queue_loop.borrow_mut().take() {
             queue_loop.abort();
         }
+        self.resting.borrow_mut().clear();
         let sweeping = self.sweeping.borrow().clone();
         if let Some(done) = sweeping {
             done.wait().await;

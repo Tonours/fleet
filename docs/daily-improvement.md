@@ -210,7 +210,7 @@ It adds no candidate to the sample.
 Within `learning`, only the last revision of a given kind for the same order
 or improvement in the window counts. An abandonment stays in `orders` even
 when the owner records its cause with an unknown delivery outcome. An older
-dismissal without a reason counts as `unspecified`. Before schema 106, a
+dismissal without a reason counts as `unspecified`. Before schema 107, a
 week with dismissals reports them under `learning.dismissals.unspecified`
 and leaves the other learning measures `null`. A later week can count
 a correction again. It cannot change an earlier frozen report.

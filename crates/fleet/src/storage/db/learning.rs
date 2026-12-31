@@ -90,7 +90,7 @@ fn matches_admission(at: u128, created: [Option<SystemTime>; 2]) -> bool {
     })
 }
 
-/// Migration 106 recovers only unambiguous launches. Capture their checkout
+/// Migration 107 recovers only unambiguous launches. Capture their checkout
 /// once, inside the migration, even if a different repository appears later.
 pub(super) fn bind_legacy_launches(conn: &Connection) -> Res<()> {
     let rows = query_all(
@@ -127,7 +127,7 @@ impl FactoryWork {
                 "the target changed during admission".into(),
             ));
         }
-        // A pre-106 proposal gains its first binding only with the explicit
+        // A pre-107 proposal gains its first binding only with the explicit
         // owner decision. Roll it back together with a failed admission.
         if launch.confirmed_legacy
             && execute(

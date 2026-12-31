@@ -213,6 +213,17 @@ const clear = (part: Locator) =>
 /** Where it stands in the window, to the pixel. */
 const topOf = (part: Locator) => part.evaluate((el) => Math.round(el.getBoundingClientRect().top));
 
+/** Where it stands once the page has moved it for the last time: it takes a few frames to make room for a keyboard. */
+const restOf = (part: Locator) =>
+  part.evaluate(async (el) => {
+    const top = () => Math.round(el.getBoundingClientRect().top);
+    for (let [place, frames] = [top(), 0]; ; frames++) {
+      if (frames === 8) return place;
+      await new Promise(requestAnimationFrame);
+      if (top() !== place) [place, frames] = [top(), 0];
+    }
+  });
+
 /** With the size that its phone gives to a text. */
 async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
@@ -385,7 +396,7 @@ const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page:
   await expect.poll(() => clear(field)).toBe(true);
   /** A line that has not changed has nothing to send. */
   if (!/ of a (line|step)$/.test(what)) await expect.poll(() => clear(send)).toBe(true);
-  const before = await topOf(field);
+  const before = await restOf(field);
   await page.keyboard.insertText('Un mot');
   await expect.poll(() => clear(send)).toBe(true);
   expect(await topOf(field)).toBe(before);
@@ -513,7 +524,7 @@ test('what comes over a form, and what leaves, moves neither the field nor what 
   await type(page, upright);
   await page.keyboard.insertText('Un mot');
   await expect.poll(() => clear(field)).toBe(true);
-  const before = await topOf(field);
+  const before = await restOf(field);
   for (const [what, strip] of [
     ['late', page.locator('[data-part=late] > *')],
     ['offline', page.locator('[data-part=stopped]')],
@@ -589,7 +600,7 @@ for (const [who, reach] of Object.entries({
     await type(page, sideways);
     await page.keyboard.insertText('Un mot');
     await expect.poll(() => clear(field)).toBe(true);
-    const before = await topOf(field);
+    const before = await restOf(field);
     rig.state.offline = true;
     await poll(page);
     const stop = foot.locator('[data-part=stopped] p');

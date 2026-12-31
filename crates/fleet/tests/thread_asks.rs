@@ -1770,3 +1770,198 @@ fn a_steer_recorded_before_a_restart_is_typed_by_the_next_pass() {
         assert_eq!(steers(&t), to("s1", &["Turn left"]));
     });
 }
+
+const CODEX: &str = "\n›\n";
+
+/// The session of each wait for rest, and whether Fleet still waits.
+fn waits(t: &Rig) -> Vec<(String, bool)> {
+    let waits = t.env.panes.waits.borrow();
+    waits
+        .iter()
+        .map(|wait| (wait.session.clone(), !wait.end.is_closed()))
+        .collect()
+}
+
+/// Ends the last wait for rest as the pane runtime does.
+async fn rested(t: &Rig, said: bool) {
+    let wait = t.env.panes.waits.borrow_mut().pop().expect("a wait");
+    wait.end.send(said).expect("Fleet waits");
+    turns().await;
+}
+
+fn busy_thread() -> Rig {
+    let t = rig();
+    thread(&t, "t1", Some("s1"), "codex");
+    pane(&t, &["s1"], BUSY, CODEX);
+    t
+}
+
+#[test]
+fn what_waits_for_a_working_agent_is_typed_in_order_once_it_rests() {
+    run(async {
+        let t = busy_thread();
+        t.env.threads.sweep().await.unwrap();
+        assert!(waits(&t).is_empty(), "nothing to type");
+        ask(&t, "t1", "How far are you?").await.expect("ask");
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        steer(&t, "t1", "Then stop");
+        turns().await;
+        t.env.threads.sweep().await.unwrap();
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        assert_eq!(waits(&t), [("s1".into(), true)], "one for the thread");
+        pane(&t, &["s1"], FREE, CODEX);
+        rested(&t, true).await;
+        let order = ["How far are you?", "Turn left", "Then stop"];
+        assert_eq!(steers(&t), to("s1", &order));
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(typed(&t).len(), 3);
+        assert!(waits(&t).is_empty(), "nothing waits any more");
+    });
+}
+
+#[test]
+fn an_agent_that_starts_again_at_once_gets_it_after_that_turn() {
+    run(async {
+        let t = busy_thread();
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        tokio::time::sleep(Duration::from_millis(1_050)).await;
+        rested(&t, true).await;
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        assert_eq!(waits(&t), [("s1".into(), true)], "the next turn");
+        pane(&t, &["s1"], FREE, CODEX);
+        rested(&t, true).await;
+        assert_eq!(steers(&t), to("s1", &["Turn left"]));
+    });
+}
+
+#[test]
+fn a_wait_that_ends_at_once_for_a_working_agent_is_left_to_the_pass() {
+    run(async {
+        let t = busy_thread();
+        t.env.panes.rests_at_once.set(true);
+        steer(&t, "t1", "Turn left");
+        for pass in 1..4 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            steer(&t, "t1", "Then stop");
+            turns().await;
+            assert_eq!(waits(&t).len(), pass, "one wait for each pass");
+            t.env.threads.sweep().await.unwrap();
+            turns().await;
+        }
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+        t.env.panes.rests_at_once.set(false);
+        t.env.threads.sweep().await.unwrap();
+        pane(&t, &["s1"], FREE, CODEX);
+        rested(&t, true).await;
+        assert_eq!(steers(&t)[0], ("s1".into(), "Turn left".into()));
+    });
+}
+
+#[test]
+fn the_pass_and_a_rest_at_the_same_moment_type_it_once() {
+    run(async {
+        for busy_wait_ms in [0, 5_000] {
+            let mut t = busy_thread();
+            t.env.threads = (t.env.restart)(&|deps| deps.busy_wait_ms = Some(busy_wait_ms));
+            steer(&t, "t1", "Turn left");
+            turns().await;
+            pane(&t, &["s1"], FREE, CODEX);
+            let (gate, pass) = held_pass(&t).await;
+            rested(&t, true).await;
+            gate.finish();
+            pass.await.unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(steers(&t), to("s1", &["Turn left"]), "{busy_wait_ms}");
+        }
+    });
+}
+
+#[test]
+fn only_a_working_agent_is_waited_for_and_a_failed_wait_is_left_to_the_pass() {
+    run(async {
+        let t = busy_thread();
+        steer(&t, "t1", "Turn left");
+        turns().await;
+        for status in [AgentStatus::Blocked, AgentStatus::Unknown] {
+            pane(&t, &["s1"], PaneStatus::Agent(status), CODEX);
+            if !waits(&t).is_empty() {
+                rested(&t, true).await;
+            }
+            t.env.threads.sweep().await.unwrap();
+            assert!(waits(&t).is_empty(), "{status:?}");
+        }
+        pane(&t, &["s1"], BUSY, CODEX);
+        t.env.threads.sweep().await.unwrap();
+        for _ in 0..2 {
+            rested(&t, false).await;
+            assert!(waits(&t).is_empty(), "no wait before the next pass");
+            t.env.threads.sweep().await.unwrap();
+            assert_eq!(waits(&t), [("s1".into(), true)]);
+        }
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+    });
+}
+
+#[test]
+fn a_wait_ends_with_a_pause_the_steer_the_session_and_the_daemon() {
+    run(async {
+        let mut t = busy_thread();
+        let asked = steer(&t, "t1", "Turn left");
+        turns().await;
+        t.env.storage.set_paused(true).unwrap();
+        t.env.threads.sweep().await.unwrap();
+        turns().await;
+        assert_eq!(waits(&t), [("s1".into(), false)], "paused");
+        t.env.storage.set_paused(false).unwrap();
+
+        t.env.threads.sweep().await.unwrap();
+        t.env.storage.set_paused(true).unwrap();
+        pane(&t, &["s1"], FREE, CODEX);
+        rested(&t, true).await;
+        assert!(typed(&t).is_empty(), "a rest during a pause");
+        t.env.storage.set_paused(false).unwrap();
+
+        pane(&t, &["s1"], BUSY, CODEX);
+        t.env.threads.sweep().await.unwrap();
+        assert!(waits(&t)[1].1);
+        t.env.threads.stop().await;
+        turns().await;
+        assert!(!waits(&t)[1].1, "the daemon stops");
+        t.env.threads = (t.env.restart)(&|_| {});
+        t.env.threads.sweep().await.unwrap();
+        assert_eq!(waits(&t)[2], ("s1".into(), true), "it started again");
+
+        let place = PaneFields {
+            agent_name: "t1".into(),
+            cwd: "/w/p1/threads/t1".into(),
+            thread: Some("t1".into()),
+        };
+        let run_id = t.env.run_id;
+        let storage = &t.env.storage;
+        storage
+            .begin_session("s2", run_id, "codex", Some(&place), None, None, None)
+            .unwrap();
+        let fields = ThreadFields {
+            session_id: Some("s2".into()),
+            error: None,
+        };
+        storage
+            .set_thread_state("t1", ThreadState::Working, &fields)
+            .unwrap();
+        pane(&t, &["s2"], BUSY, CODEX);
+        t.env.threads.sweep().await.unwrap();
+        turns().await;
+        assert_eq!(waits(&t)[2..], [("s1".into(), false), ("s2".into(), true)]);
+
+        t.env
+            .storage
+            .mark_ask_typed(&asked, &iso_string(now_ms()))
+            .unwrap();
+        t.env.threads.sweep().await.unwrap();
+        turns().await;
+        assert!(!waits(&t)[3].1, "nothing waits any more");
+        assert!(typed(&t).is_empty(), "{:?}", typed(&t));
+    });
+}

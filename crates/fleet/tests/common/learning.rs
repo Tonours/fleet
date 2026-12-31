@@ -507,14 +507,14 @@ fn revision(one: &Value) -> i64 {
     one["learning"]["revision"].as_i64().unwrap()
 }
 
-/// Run the upgrade with only the proposal fields recorded by schema 105.
+/// Run the upgrade with only the proposal fields recorded by schema 106.
 fn upgrade_study(made: &Studied) {
     db(&made.env)
         .execute_batch(
             "DROP TABLE factory_learning;
              DROP INDEX factory_improvement_work;
              UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute','$.metric','$.remedy');
-             PRAGMA user_version=105;",
+             PRAGMA user_version=106;",
         )
         .unwrap();
     fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))

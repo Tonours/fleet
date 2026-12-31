@@ -178,8 +178,15 @@ impl Dispatcher {
         let mut leaving = deps.storage.open_dispatches()?;
         leaving.retain(|dispatch| dispatch.state == DispatchState::Sent);
         let minute = (deps.minute)();
+        let hub = async {
+            if deps.settings.threads == Some(0) {
+                return None;
+            }
+            let reading = deps.here.reading(HUB, &wanted.project);
+            Some(timeout(deps.pace.read, reading).await)
+        };
         let (hub, workers) = tokio::join!(
-            timeout(deps.pace.read, deps.here.reading(HUB, &wanted.project)),
+            hub,
             join_all(
                 deps.settings
                     .machines
@@ -190,12 +197,13 @@ impl Dispatcher {
             ),
         );
         let hub = match hub {
-            Ok(Ok(hub)) => hub,
-            Ok(Err(error)) => {
+            None => None,
+            Some(Ok(Ok(hub))) => Some(hub),
+            Some(Ok(Err(error))) => {
                 self.log(&format!("nothing leaves this machine: {}", error.message()));
                 return Ok(None);
             }
-            Err(_) => {
+            Some(Err(_)) => {
                 self.log("nothing leaves this machine: its load took too long to read");
                 return Ok(None);
             }
@@ -219,7 +227,7 @@ impl Dispatcher {
             project: &wanted.project,
             repo: Some(&wanted.repo),
         };
-        let Place::On(name) = place(&ask, &deps.settings, &hub, &readings) else {
+        let Place::On(name) = place(&ask, &deps.settings, hub.as_ref(), &readings) else {
             return Ok(None);
         };
         let machines = &deps.settings.machines;

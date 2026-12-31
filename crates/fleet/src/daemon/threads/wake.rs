@@ -463,7 +463,9 @@ impl Threads {
         session: SessionRecord,
     ) -> CallResult<Option<SessionRecord>> {
         match self.panes.state(session.id.clone()).await? {
-            PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done) => {
+            PaneStatus::Agent(AgentStatus::Idle | AgentStatus::Done)
+                if !self.just_asked(id, &session)? =>
+            {
                 if reads_input(&session.harness)
                     && let Some(block) =
                         reset_block(&*self.panes, &session.harness, &session.id, "thread").await?

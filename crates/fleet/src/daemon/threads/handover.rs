@@ -2,7 +2,7 @@ use super::*;
 
 impl Threads {
     /// `thread-handover`: the handover, or a record of it when the thread is
-    /// busy.
+    /// busy or was just given an ask.
     pub async fn handover(
         self: &Rc<Self>,
         caller: &Caller,
@@ -297,15 +297,12 @@ impl Threads {
     }
 
     /// Applies each waiting handover whose thread is free again, once.
-    pub(super) async fn apply_handovers(
-        self: &Rc<Self>,
-        asked_threads: &HashSet<String>,
-    ) -> CallResult<()> {
+    pub(super) async fn apply_handovers(self: &Rc<Self>) -> CallResult<()> {
         for row in self.storage.waiting_handovers()? {
             if self.halted() || self.storage.paused()? {
                 return Ok(());
             }
-            if asked_threads.contains(&row.thread) || self.inflight.borrow().contains(&row.thread) {
+            if self.inflight.borrow().contains(&row.thread) {
                 self.storage.set_deferred_waits_on(&row.id, "in-flight")?;
                 continue;
             }
@@ -570,6 +567,7 @@ impl Threads {
                 .into_iter()
                 .find(|entry| entry.ended_at.is_none()),
         };
+        let mut asked = false;
         if let Some(session) = &from {
             if self.is_foreign_session(session) {
                 let owner = session.runtime.as_deref().unwrap_or("unknown");
@@ -578,6 +576,7 @@ impl Threads {
                 )));
             }
             let state = self.panes.state(session.id.clone()).await?;
+            asked = self.just_asked(id, session)?;
             if state != PaneStatus::Gone {
                 if !restful(state) {
                     return Ok(Err(HandoverWait::Pane(
@@ -606,6 +605,9 @@ impl Threads {
         }
         if self.storage.waiting_answer(id)? {
             return Ok(Err(HandoverWait::Answer));
+        }
+        if asked {
+            return Ok(Err(HandoverWait::InFlight));
         }
         if self.halted() {
             return Err(CallError::Other("daemon stopped".into()));

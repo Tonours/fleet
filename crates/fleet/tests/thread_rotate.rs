@@ -752,6 +752,34 @@ fn rotates_at_once_on_a_note_written_in_this_context_within_30_s_of_the_transcri
     });
 }
 
+// it: keeps the context of an agent for 30 s after a steer
+#[test]
+fn does_not_reset_a_context_just_given_a_steer() {
+    run(async {
+        let t = setup();
+        let at = now_ms();
+        t.write_note_at(at);
+        t.tokens.borrow_mut().1 = iso_string(at + 29_000);
+        skew_clock(QUIET_MS + 29_000);
+        fleet::daemon::routing::steer(
+            &t.env.storage,
+            &fleet::peer::caller::Caller::Owner,
+            Some(&json!({"id": "t1", "request": "Look again."})),
+        )
+        .expect("steer");
+        t.env.threads.steered("t1");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(t.texts().len(), 1);
+        t.sweep().await;
+        assert_eq!(t.texts().len(), 1, "{:?}", t.texts());
+        skew_clock(30_000);
+        t.sweep().await;
+        assert_eq!(t.texts()[1], "/new");
+    });
+}
+
 // it: keeps no note request when the reset of a fresh-note rotation meets a dialog, so the next sweep checks again
 #[test]
 fn keeps_no_note_request_when_the_reset_of_a_fresh_note_rotation_meets_a_dialog() {

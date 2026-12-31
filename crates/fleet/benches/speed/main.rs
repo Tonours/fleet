@@ -12,6 +12,7 @@ mod hc;
 mod scans;
 mod sends;
 mod starts;
+mod steers;
 #[path = "../../tests/common/threads.rs"]
 mod threads;
 
@@ -33,10 +34,11 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (flags, chosen): (Vec<String>, Vec<String>) =
         args.into_iter().partition(|arg| arg.starts_with("--"));
-    if let Some(unknown) = chosen.iter().find(|arg| !TIMINGS.contains(&arg.as_str())) {
+    let timings = [&TIMINGS[..], &["p9"]].concat();
+    if let Some(unknown) = chosen.iter().find(|arg| !timings.contains(&arg.as_str())) {
         eprintln!(
             "speed: no timing named {unknown}. Choose among: {}",
-            TIMINGS.join(" ")
+            timings.join(" ")
         );
         std::process::exit(2);
     }
@@ -66,6 +68,9 @@ fn main() {
     }
     if wanted("p4") {
         board::measure(&bench);
+    }
+    if wanted("p9") {
+        steers::measure(&bench);
     }
     if wanted("p8") {
         dialogue::measure(&bench);

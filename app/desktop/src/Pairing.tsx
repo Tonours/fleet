@@ -13,7 +13,8 @@ interface Check {
   check: string;
 }
 
-const command = <code className="inline-block max-w-full text-foreground">fleet phone pair</code>;
+const line = (what: string) => <code className="inline-block max-w-full text-foreground">{`fleet phone ${what}`}</code>;
+const command = line('pair');
 const anew = <>Lance à nouveau {command} pour en avoir un autre.</>;
 
 /** What went wrong, and what to do about it. The computer refuses a pairing, a used code and one too old alike. */
@@ -60,8 +61,19 @@ export function PhonePage({ title, heading, acts, send, children }: {
   );
 }
 
-/** All that a phone shows until it is paired: a code to read, then a number to compare. `ask` reads its status again. */
-export function Pairing({ paired, ask }: { paired: (name: string) => void; ask: () => void }) {
+/** What came of the last try, or what is still to be done, with its sign. */
+const Told = ({ at, tone, children }: { at?: Ref<HTMLParagraphElement>; tone?: 'warning'; children: ReactNode }) => (
+  <p ref={at} className="flex gap-2.5 rounded-lg bg-secondary px-3 py-2.25 text-foreground">
+    {tone && <StatusMark tone={tone} className="h-lh" />}
+    <span className="min-w-0">{children}</span>
+  </p>
+);
+
+/**
+ * All that a phone shows until it is paired: a code to read, then a number to compare. `ask` reads its status again.
+ * `left` is a computer that it forgot without erasing the keys that open it: they are there until the next one.
+ */
+export function Pairing({ left, paired, ask }: { left?: string; paired: (name: string) => void; ask: () => void }) {
   const [step, go] = useState<'start' | 'paste' | 'join' | Check>('start');
   const [said, say] = useState<{ tone?: 'warning'; text: ReactNode }>();
   const [text, write] = useState('');
@@ -133,10 +145,9 @@ export function Pairing({ paired, ask }: { paired: (name: string) => void; ask: 
   const note = (
     <div role="status" className="empty:hidden">
       {said && (
-        <p ref={news} className="flex gap-2.5 rounded-lg bg-secondary px-3 py-2.25 text-foreground">
-          {said.tone && <StatusMark tone={said.tone} className="h-lh" />}
-          <span className="min-w-0">{said.text}</span>
-        </p>
+        <Told at={news} tone={said.tone}>
+          {said.text}
+        </Told>
       )}
     </div>
   );
@@ -213,6 +224,14 @@ export function Pairing({ paired, ask }: { paired: (name: string) => void; ask: 
       <p className="text-foreground">Sur l’ordinateur où tourne Fleet, lance cette commande dans un terminal, puis scanne le code qu’elle affiche.</p>
       <p className="rounded-lg bg-secondary px-3.5 py-2.25">{command}</p>
       <p>Le code sert une seule fois, et pendant deux minutes.</p>
+      {left && (
+        <div role="alert">
+          <Told at={said ? undefined : news} tone="warning">
+            {left} est oublié, mais ce téléphone n’a pas pu effacer ses clés. Pour qu’elles n’ouvrent plus rien, lance sur {left} {line('list')}, puis {line('revoke')} avec
+            l’identifiant de ce téléphone.
+          </Told>
+        </div>
+      )}
       {note}
     </PhonePage>
   );

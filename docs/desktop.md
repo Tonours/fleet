@@ -226,7 +226,7 @@ What to press stands at the foot of these pages, or at their right with the phon
 | **Ordinateur injoignable** | Turn the computer on, and Tailscale on the phone |
 | **Il faut une empreinte digitale enregistrée** | Enroll one in the settings of Android, then start again |
 
-**Oublier cet ordinateur**, at the end of the menu of the source, erases the keys of the phone after a confirmation. The computer keeps its side until you run `fleet phone list` there, then `fleet phone revoke` with the id of the phone. For a phone that you lost, that is the step that counts. Your drafts stay on the phone, and come back when you pair it with the same computer again. The works in hand do not.
+**Oublier cet ordinateur**, at the end of the menu of the source, erases the keys of the phone after a confirmation. The computer keeps its side until you run `fleet phone list` there, then `fleet phone revoke` with the id of the phone. For a phone that you lost, that is the step that counts. A phone that could not erase its keys says so on the page that asks for another computer: the next pairing replaces them, and `fleet phone revoke` ends what they open. Your drafts stay on the phone, and come back when you pair it with the same computer again. The works in hand do not.
 
 ### What changes there
 

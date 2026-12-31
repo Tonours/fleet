@@ -17,7 +17,7 @@ import { spaces } from './desktop';
 import { useKeyboard } from './keyboard';
 import { phone, useMedia } from './media';
 import { shortName, wholeName } from './names';
-import { host } from './phone';
+import { host, statusOf } from './phone';
 import { Split } from './Split';
 import { Workspace } from './Workspace';
 import {
@@ -278,8 +278,8 @@ function DiagnosticsDialog({
 }
 
 export default function App({ forgotten }: {
-  /** This phone is paired with no computer any more. */
-  forgotten: () => void;
+  /** This phone is paired with no computer any more. `left` is the one whose keys it could not erase. */
+  forgotten: (left?: string) => void;
 }) {
   const { clock, board, target, setTarget, loading, old, error, retry, feed, context, generation, stop, denyPrivate } =
     useSnapshot();
@@ -358,7 +358,10 @@ export default function App({ forgotten }: {
       await invoke('phone_forget');
       forgotten();
     } catch {
-      setUnforgotten(true);
+      /** It drops the computer first, then its keys. Without the first one it reads nothing any more. */
+      const now = await invoke('phone_status').then(statusOf).catch(() => null);
+      if (now?.paired === false) forgotten(host);
+      else setUnforgotten(true);
     }
   }
   const last = useMemo<Tool[]>(

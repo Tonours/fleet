@@ -99,11 +99,17 @@ impl Judgement {
 
     /// The piece to give first: the plan, then a check that did not pass, then
     /// the others in the recipe's order, and last what the owner arbitrates. What its
-    /// agent can give now goes before what something outside runs for.
+    /// agent can give now goes before what something outside runs for. While the checks
+    /// run, the archive, the base and the reviews come after them in any recipe.
     pub fn first_missing(&self) -> Option<&Piece> {
+        let run = |piece: &Piece| piece.name == CHECKS && piece.state == Standing::Waiting;
+        let run = self.evidence.iter().any(run);
         let rank = |piece: &&Piece| match piece.name.as_str() {
             PLAN => 0,
             CHECKS if piece.state == Standing::Missing => 1,
+            CHECKS => 2,
+            ARCHIVE | BASE if run => 3,
+            _ if run && piece.state == Standing::Waiting => 3,
             _ if piece.contested == 0 => 2,
             _ => 3,
         };

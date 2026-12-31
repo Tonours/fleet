@@ -114,8 +114,8 @@ pub struct Unruled {
     pub waits: bool,
 }
 
-/// The required checks that GitHub can still give on the head commit, while none of
-/// them failed.
+/// The required checks that GitHub can still give on the head commit, whatever became
+/// of the others.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Awaited {
     /// What still runs there, when a required check has no run of its own yet.
@@ -173,9 +173,9 @@ pub struct Pull {
     /// Set while a required check runs, or is absent and can still come.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub awaited: Option<Awaited>,
-    /// Whether GitHub says that the base cannot be merged into the head.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub conflicts: bool,
+    /// The tip of the base that GitHub says cannot be merged into the head.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflicts: Option<String>,
 }
 
 impl Pull {
@@ -525,6 +525,10 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
     };
+    let conflicts = match &onto {
+        Onto::Tip(tip) if pr["mergeable"] == "CONFLICTING" => Some(tip.clone()),
+        _ => None,
+    };
     let named = all()
         .filter(is("OPEN"))
         .map(|pr| Ok(format!("#{} ({})", pr["number"], text(&pr["headRefName"])?)));
@@ -560,7 +564,7 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             opened: None,
             weakened: Vec::new(),
             awaited: None,
-            conflicts: pr["mergeable"] == "CONFLICTING",
+            conflicts,
         },
         commit: commit.clone(),
         onto,
@@ -982,8 +986,8 @@ impl Orders {
         Ok(running)
     }
 
-    /// The runs that can still give the required checks of `pull`, none once it is its
-    /// agent's turn. A read that fails says nothing of them: the check is then missing.
+    /// The runs that can still give the required checks of `pull`, none when nothing can.
+    /// A read that fails says nothing of them: the check is then missing.
     async fn runs_left(
         &self,
         gh: &str,
@@ -992,8 +996,7 @@ impl Orders {
         commit: &Value,
     ) -> Option<Vec<String>> {
         let any = |state| pull.checks.iter().any(|check| check.state == state);
-        let settled = [CheckState::Failed, CheckState::Skipped, CheckState::Unread];
-        if pull.state != "OPEN" || settled.into_iter().any(any) {
+        if pull.state != "OPEN" || any(CheckState::Unread) {
             return None;
         }
         if any(CheckState::Running) {
@@ -1097,9 +1100,11 @@ impl Orders {
             let left = self.runs_left(gh, (&owner, &name), &pull, &commit).await;
             pull.awaited = left.map(|runs| awaited(seen.as_ref(), &pull, runs, now_ms()));
         }
-        if unsure {
+        // What GitHub said holds for these two commits alone.
+        if let (true, Onto::Tip(tip)) = (unsure, &onto) {
             let same = seen.as_ref().filter(|seen| seen.head == pull.head);
-            pull.conflicts = same.is_some_and(|seen| seen.conflicts);
+            let known = same.and_then(|seen| seen.conflicts.clone());
+            pull.conflicts = known.filter(|known| known == tip);
         }
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {

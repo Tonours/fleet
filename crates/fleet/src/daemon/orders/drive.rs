@@ -78,7 +78,7 @@ pub fn lost(
 ) -> Option<String> {
     let why = refused(facts)?.body["why"].as_str().unwrap_or_default();
     let mut owed = owed(evidence, pull).into_iter();
-    let tried = tried || pull.is_some_and(|pull| pull.conflicts);
+    let tried = tried || pull.is_some_and(|pull| pull.conflicts.is_some());
     owed.any(|(name, _)| tried || name != BASE).then(|| {
         format!(
             "Fleet's own command does not run, so every command of its agent is refused: {why}. Once it runs again, Fleet goes on by itself"
@@ -104,12 +104,15 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 
 /// Whether a wake asked for when the record held `at` facts still says what is
 /// left. A PR that moved since is judged again first. The time aside changes nothing,
-/// nor does a run that ended among those that GitHub still has to end.
+/// nor does a run that ended among those that GitHub still has to end, or a base that
+/// moved and conflicts as before.
 pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
     let read = |fact: &OrderFact| {
         let mut pull = fact.body["pull"].clone();
-        if !pull["awaited"].is_null() {
-            pull["awaited"] = json!(true);
+        for part in ["awaited", "conflicts"] {
+            if !pull[part].is_null() {
+                pull[part] = json!(true);
+            }
         }
         pull
     };
@@ -124,7 +127,8 @@ pub fn still_due(facts: &[OrderFact], at: usize) -> bool {
 }
 
 /// What the agent has to give now, none while a review runs or something is unknown.
-/// While GitHub runs required checks: one that failed, and what does not depend on them.
+/// While GitHub runs required checks: one that failed or was skipped, and what does not
+/// depend on them.
 pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let any = |state: CheckState| {
         pull.is_some_and(|pull| pull.checks.iter().any(|check| check.state == state))
@@ -137,9 +141,9 @@ pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     };
     let now = |name: &str| match name {
         _ if !runs => true,
-        CHECKS => any(CheckState::Failed),
+        CHECKS => any(CheckState::Failed) || any(CheckState::Skipped),
         // Fleet brings it in by itself once the checks passed, unless it conflicts.
-        BASE => pull.is_some_and(|pull| pull.conflicts),
+        BASE => pull.is_some_and(|pull| pull.conflicts.is_some()),
         ARCHIVE => false,
         _ => true,
     };
@@ -331,6 +335,15 @@ mod tests {
         let mut other = wait(&["b"]);
         other["head"] = json!("g");
         assert!(!told(other));
+        // The base moved, and conflicts as it did.
+        let against = |tip: &str| {
+            let mut pull = wait(&["a"]);
+            pull["conflicts"] = json!(tip);
+            fact("pull", pull)
+        };
+        let moved = [against("t"), against("u")];
+        assert!(still_due(&moved, 1));
+        assert!(!still_due(&[against("t"), fact("pull", wait(&["a"]))], 1));
     }
 
     /// Each piece in each state that it has: given, missing, waiting, or its owner's.

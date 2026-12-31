@@ -7750,12 +7750,22 @@ fn what_its_agent_can_give_wakes_it_while_other_checks_still_run() {
         made.line.answer(&[on("UNKNOWN")]);
         made.orders.sweep().await.expect("sweep");
         assert_eq!(show(&made.orders, &made.line.id)["next"]["who"], "agent");
+        // Of another base, it said nothing: the conflict can be gone.
+        made.line.made.commit("compatible");
+        made.line.answer(&[on("UNKNOWN")]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(shown["pull"]["conflicts"].is_null(), "{shown}");
+        assert_eq!(wakes(env).len(), 1);
+        made.line.answer(&[on("CONFLICTING")]);
+        let shown = made.asleep(|_| wakes(env).len() == 2).await;
+        assert_eq!(shown["next"]["who"], "agent");
 
         // A version that was not handed over.
         made.line.commit("more.txt");
         made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
-        made.asleep(|_| wakes(env).len() == 2).await;
-        assert!(wakes(env)[1].contains("review.spec"), "{:?}", wakes(env));
+        made.asleep(|_| wakes(env).len() == 3).await;
+        assert!(wakes(env)[2].contains("review.spec"), "{:?}", wakes(env));
     });
 }
 
@@ -7799,6 +7809,201 @@ fn a_wait_for_github_that_lasts_is_told_to_the_owner_as_one() {
         made.orders.sweep().await.expect("sweep");
         assert!(show(&made.orders, &made.line.id)["hold"].is_null());
         assert!(told(env).is_empty());
+    });
+}
+
+/// A PR whose base requires each of these checks of the app 15.
+fn needs(line: &Line, required: &[&str], all: &[(&str, i64, &str)]) -> Value {
+    line.pull(|pull| {
+        let one = |name: &&str| json!({"context": name, "integrationId": 15});
+        let rule = &mut pull["baseRef"]["rules"]["nodes"][0]["parameters"];
+        rule["requiredStatusChecks"] = required.iter().map(one).collect();
+        set_runs(pull, runs(all));
+    })
+}
+
+#[test]
+fn a_skipped_required_check_is_its_agents_while_the_others_run() {
+    run(async {
+        let all = ["lint", "macos", "test"];
+        for required in [&all[..], &all[..2]] {
+            let made = handed_to_macos().await;
+            let env = &made.line.env;
+            let on = |lint: &str| {
+                needs(
+                    &made.line,
+                    required,
+                    &[("lint", 15, lint), ("test", 15, "")],
+                )
+            };
+            made.line.answer(&[on("SKIPPED")]);
+            let shown = made.asleep(|_| wakes(env).len() == 1).await;
+            assert_eq!(shown["next"]["who"], "agent", "{shown}");
+            assert!(action(&shown).contains("lint was skipped"), "{shown}");
+            assert!(wakes(env)[0].contains("checks.required: lint was skipped"));
+            assert!(!wakes(env)[0].contains("plan.archived"));
+            // What runs is recorded all the same, and the owner hears of no long wait.
+            waited(&made.line, 3 * HOUR);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            assert_eq!(shown["pull"]["awaited"]["late"], true, "{shown}");
+            assert!(shown["hold"].is_null(), "{shown}");
+
+            // Without it, GitHub alone is waited for, and the owner knows.
+            made.line.answer(&[on("SUCCESS")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            let hold = shown["hold"].as_str().expect("hold");
+            assert!(hold.starts_with("a long wait on GitHub since "), "{hold}");
+            assert_eq!(wakes(env).len(), 1);
+        }
+    });
+}
+
+#[test]
+fn the_order_of_a_recipe_gives_its_agent_nothing_while_github_runs() {
+    run(async {
+        let check = r#"{"name":"checks.required","from":"github"},"#;
+        let recipe = REVIEWED.replace(check, "").replace(
+            r#""when":"threat-lists-tests"}]"#,
+            r#""when":"threat-lists-tests"},{"name":"plan.archived","from":"repository"},{"name":"base.current","from":"github"},{"name":"checks.required","from":"github"}]"#,
+        );
+        assert!(recipe.contains(r#""plan.archived""#));
+        let made = Reviewed::on(&recipe, None).await;
+        // The base moved too, which Fleet brings in by itself.
+        made.line.made.commit("other");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
+        let thread = made.line.thread();
+        let done = made.orders.submit(&thread, Some(&said)).await;
+        done.expect("handed over");
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert!(
+            action(&shown).starts_with("checks.required: macos waits"),
+            "{shown}"
+        );
+        assert!(wakes(&made.line.env).is_empty());
+    });
+}
+
+#[test]
+fn only_the_head_of_the_orders_own_pr_can_hold_the_wait() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let over = [("lint", 15, "SUCCESS")];
+        // The PR of a fork, on a branch of the same name.
+        let mut fork = needs_macos(&made.line, &MATRIX);
+        fork["number"] = json!(8);
+        fork["isCrossRepository"] = json!(true);
+        made.line.answer(&[fork, needs_macos(&made.line, &over)]);
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["pull"]["number"], 7);
+        assert!(shown["pull"]["awaited"].is_null(), "{shown}");
+
+        // The checks of another commit are none of this one's: nothing is read.
+        let mut old = needs_macos(&made.line, &MATRIX);
+        old["commits"]["nodes"][0]["commit"]["oid"] = json!("0".repeat(40));
+        made.line.answer(&[old]);
+        made.orders.sweep().await.expect("sweep");
+        let shown = show(&made.orders, &made.line.id);
+        assert_eq!(shown["stale"], true, "{shown}");
+        assert!(shown["pull"]["awaited"].is_null(), "{shown}");
+
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        made.orders.sweep().await.expect("sweep");
+        let shown = show(&made.orders, &made.line.id);
+        assert!(shown["pull"]["awaited"].is_object(), "{shown}");
+    });
+}
+
+#[test]
+fn a_check_of_another_app_holds_the_turn_and_never_passes() {
+    run(async {
+        let made = handed_to_macos().await;
+        let other = [("macos", 99, "SUCCESS"), ("lint", 99, "")];
+        made.line.answer(&[needs_macos(&made.line, &other)]);
+        let shown = made.asleep(|_| true).await;
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert_eq!(state_of(&shown, "checks.required"), "waiting");
+        assert_eq!(made.read("logic"), 0);
+        let own = [("macos", 15, "SUCCESS"), ("lint", 99, "")];
+        made.line.answer(&[needs_macos(&made.line, &own)]);
+        made.sweep().await;
+        assert_eq!(made.read("logic"), 1);
+    });
+}
+
+#[test]
+fn a_change_that_github_moved_past_is_not_handed_over_while_its_checks_run() {
+    run(async {
+        let made = handed_to_macos().await;
+        let said = json!({"checks": "passed", "spec": "done", "noThreat": "none"});
+        let submits = || {
+            let facts = made.line.env.storage.order_facts(&made.line.id);
+            let facts = facts.expect("facts");
+            facts.iter().filter(|fact| fact.kind == "submit").count()
+        };
+        let before = submits();
+        made.line.commit("next.txt");
+        made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+        git(&made.line.dir, &["reset", "--quiet", "--hard", "HEAD~1"]);
+        let thread = made.line.thread();
+        let refused = made.orders.submit(&thread, Some(&said)).await;
+        let refused = refused.expect_err("an older version");
+        assert!(refused.message().contains("push, then run it again"));
+        assert_eq!(submits(), before);
+
+        git(&made.line.dir, &["reset", "--quiet", "--hard", "ORIG_HEAD"]);
+        let done = made.orders.submit(&thread, Some(&said)).await;
+        let shown = done.expect("handed over");
+        assert_eq!(shown["next"]["who"], "github", "{shown}");
+        assert_eq!((submits(), made.read("logic")), (before + 1, 0));
+    });
+}
+
+#[test]
+fn a_wake_for_a_missing_check_is_dropped_once_the_ci_can_give_it() {
+    run(async {
+        for comes in [true, false] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let over = [("lint", 15, "SUCCESS")];
+            made.line.answer(&[needs_macos(&made.line, &over)]);
+            made.orders.sweep().await.expect("sweep");
+            let thread = made.line.thread().id;
+            let at = storage.order_facts(&made.line.id).expect("facts").len();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "checks.required: macos has not run on this commit".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            if comes {
+                made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
+                made.orders.sweep().await.expect("sweep");
+            }
+            let waiting = || storage.pending_wakes(&thread).expect("wakes").len();
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if waiting() == 0 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if comes {
+                ThreadState::Sleeping
+            } else {
+                ThreadState::Working
+            };
+            assert_eq!((waiting(), made.line.thread().state), (0, state));
+        }
     });
 }
 

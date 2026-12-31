@@ -1639,7 +1639,7 @@ test('What the traces show is proposed with its proof, and starts only when the 
     id, target, title, cause: 'Chaque agent cherche la commande des tests.', request: 'Écris la commande dans le README.',
     proof: 'Le prochain ordre la lance du premier coup.', evidence: [{ order: 'export', quote: 'npm test: missing script' }], state: 'open', work: null,
   });
-  const { chat } = await factory(page, [over], (peer) => {
+  const { chat, holdRequest } = await factory(page, [over], (peer) => {
     // No project takes orders any more: the ones that closed can still be read.
     peer.projects = [];
     peer.study = { every: 10, unread: 3, last: null, improvements: [] };
@@ -1676,13 +1676,20 @@ test('What the traces show is proposed with its proof, and starts only when the 
   await proposed.last().getByRole('button', { name: 'Écarter' }).click();
   await expect(proposed).toHaveCount(1);
   await page.clock.runFor(300);
+  const list = holdRequest('orders');
   await proposed.first().getByRole('button', { name: 'Lancer sur web' }).click();
+  // The order that starts is in hand at once, by the name that Fleet gives it, and its owner still reads the study.
+  const tabs = places(page).locator('[data-part=tab-name]');
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
+  await expect(here(page)).toContainText('Usine');
+  list.pass();
   await expect(proposed).toHaveCount(0);
   await page.clock.runFor(300);
   expect(chat.factory.acted.map((one) => one.act)).toEqual(['study', 'improve', 'dismiss', 'improve']);
+  await expect(tabs).toHaveText(['Aujourd’hui', 'Écris la commande dans le README.', 'Usine']);
   await study.getByText('Dire comment lancer les tests · lancée sur web').click();
   await study.getByRole('button', { name: 'Voir l’ordre' }).click();
-  await expect(title(page)).toHaveText('Ordre fait-i1-1');
+  await expect(title(page)).toHaveText('Écris la commande dans le README.');
 });
 
 test('A study says what it read before what it proposes, and an earlier one does the same', { tag: '@flow' }, async ({ page }) => {
@@ -2663,6 +2670,25 @@ test('Factory learning reads and records a first assessment without a seeded res
   expect(direct.learning).toMatchObject({ revision: 1, outcome: 'abandoned', cause: 'plan' });
 });
 
+test('Factory learning waits for a new reading before editing the outcome of an order that left the list', { tag: '@flow' }, async ({ page }) => {
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat } = await factory(page, [prior], (peer) => {
+    peer.learning = true;
+    peer.size = 1;
+    peer.follows = true;
+  });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const note = sheet(page).getByRole('button', { name: 'Noter le résultat' });
+  await expect(note).toBeEnabled();
+  chat.factory.slow = prior.id;
+  chat.factory.orders.unshift(order('o2', 'delivered', now));
+  await expect(note).toBeDisabled();
+  chat.factory.slow = undefined;
+  await expect(note).toBeEnabled();
+});
+
 test('Factory learning records an incident, its cause and a later PR without inferring an outcome', { tag: '@flow' }, async ({ page }) => {
   const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
   const { chat } = await factory(page, [prior], (peer) => { peer.learning = true; });
@@ -2968,6 +2994,26 @@ test('Factory learning offers an inconclusive verdict after a month without meas
   await expect(item).not.toContainText('Vérifie les identifiants');
   await save.click();
   await expect(item.getByRole('button', { name: 'Revoir le bilan' })).toBeVisible();
+});
+
+test('Factory learning keeps the edited order in hand before the next list arrives', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, [], learned);
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const name = 'Garder les exemples existants.';
+  await first.getByLabel('Demande à l’agent').fill(`# ${name}\nVérifier la liste après la livraison.`);
+  const list = holdRequest('orders');
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  const tabs = places(page).locator('[data-part=tab-name]');
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
+  await expect(here(page)).toContainText('Usine');
+  list.pass();
+  await expect(proposals(page)).toHaveCount(2);
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
+  await tabs.filter({ hasText: name }).click();
+  await expect(title(page)).toHaveText(name);
 });
 
 test('Factory learning sends the edited launch once while waiting for the daemon', { tag: '@flow' }, async ({ page }) => {

@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { improvementAgent, orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
+import { improvementAgent, isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, titleOf, type Improvement, type Study, type StudyRun } from './factory';
 import { useAct } from './FactoryLine';
 import { Comparison, Experiment, Observations } from './FactoryMeasures';
 import { Decide, Follow } from './FactoryDecision';
@@ -18,6 +18,8 @@ interface Props {
   now: string;
   offline: boolean;
   acted: () => void;
+  /** An improvement became this order. */
+  started: (id: string, name: string) => void;
   /** A verified order can be fetched directly. Legacy work may be a thread. */
   opens: (work: string, knownOrder: boolean) => (() => void) | undefined;
   /** The improvements whose agent is still at it. */
@@ -78,8 +80,15 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function Studied({ scope, study: read, learning, now, offline, acted, opens, going, agent }: Props) {
-  const { wait, send, of } = useAct(scope, acted);
+export function Studied({ scope, study: read, learning, now, offline, acted, started, opens, going, agent }: Props) {
+  function keep(one: Improvement, work: string, request = one.request) {
+    if (isOrder(work)) started(work, titleOf(request) || one.title);
+  }
+  const { wait, send, of } = useAct(scope, (work, act) => {
+    acted();
+    const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
+    if (one) keep(one, work);
+  });
   const off = offline || !!wait;
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
   const [study, show] = useState(read);
@@ -158,7 +167,7 @@ export function Studied({ scope, study: read, learning, now, offline, acted, ope
                       <Reason one={one} study={study} />
                       <Experiment one={one} now={now} />
                       {one.learning ? (
-                        learning && <Decide scope={scope} one={one} progress={one.learning} offline={off} acted={acted} />
+                        learning && <Decide scope={scope} one={one} progress={one.learning} offline={off} acted={acted} started={(work, request) => keep(one, work, request)} />
                       ) : (
                         <div className="mt-1 flex flex-wrap gap-2">
                           <Button variant="default" disabled={off || scope.board.paused} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>

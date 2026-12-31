@@ -165,12 +165,13 @@ test('a tab says what happens in its work, or that nobody finds it', () => {
 
 test('an order that no reading has had yet starts, or is on its way, and one that was merged is not lost', () => {
   const says = (own, options) => told(tab({ id: 'x', order: 'o', ...own }), day(), options).word;
-  assert.equal(says({}, { launched: 'o' }), 'Démarre');
-  assert.equal(says({}, { launched: 'o', orders: 'reading' }), 'lecture…');
+  assert.equal(says({}, { launched: new Set(['o']) }), 'Démarre');
+  assert.equal(says({}, { launched: new Set(['o', 'p']) }), 'Démarre', 'another one was launched since');
+  assert.equal(says({}, { launched: new Set(['o']), orders: 'reading' }), 'lecture…');
   assert.equal(says({}, { shown: 'x' }), 'lecture…');
-  assert.equal(says({}, { shown: 'y', launched: 'p' }), 'Introuvable');
+  assert.equal(says({}, { shown: 'y', launched: new Set(['p']) }), 'Introuvable');
   const met = { at: 2 };
-  assert.equal(says(met, { launched: 'o', shown: 'x' }), 'Introuvable');
+  assert.equal(says(met, { launched: new Set(['o']), shown: 'x' }), 'Introuvable');
   assert.equal(says({ at: 5 }), 'Fusionné');
   assert.equal(says({ order: undefined, thread: 't' }, { shown: 'x' }), 'Introuvable');
 });

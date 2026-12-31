@@ -1,5 +1,5 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import type { FullOrder, Improvement, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
+import { titleOf, type FullOrder, type Improvement, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory.ts';
 import type { LearningChange, OutcomeRecord, Progress } from '../src/learning';
 import { memberPull, type Member } from '../src/desktop.ts';
 
@@ -360,6 +360,8 @@ export function factoryPeer(now: number) {
     failure: undefined as string | undefined,
     /** An order whose own reading fails. */
     lost: undefined as string | undefined,
+    /** The order that takes its time to be read. */
+    slow: undefined as string | undefined,
     calls: [] as Request[],
     /** Whether the daemon tells of a change: a call with `after` then waits for one. */
     follows: false,
@@ -437,6 +439,7 @@ export function factoryPeer(now: number) {
     if (peer.failure) return peer.failure;
     const at = new Date(peer.now).toISOString();
     if ('order' in q) {
+      while (peer.slow === q.order) await new Promise((done) => setTimeout(done, 20));
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
       if (!found) return 'rejected';
@@ -485,6 +488,14 @@ export function factoryPeer(now: number) {
         keep, open: peer.opens, wakes: 3,
       },
     };
+  }
+  let nextOrder = 0;
+  function improvementOrder(item: Improvement, request = item.request) {
+    let id: string;
+    do { id = `o${String(++nextOrder).padStart(9, '0')}`; } while (peer.orders.some(row => row.id === id));
+    const work = order(id, 'planning', peer.now, { project: item.target, title: titleOf(request), createdAt: peer.now });
+    peer.orders.unshift(work);
+    return work;
   }
   function act(q: Act) {
     const now = peer.now;
@@ -553,16 +564,16 @@ export function factoryPeer(now: number) {
         progress.revision++;
         if (change.kind === 'launch') {
           item.state = 'started';
-          item.work = `fait-${id}`;
           progress.stage = 'working';
           progress.workKind = progress.route === 'order' ? 'order' : 'thread';
           progress.edited = (change.request ?? item.request).trim() !== item.request.trim();
           progress.reportIncluded = !!change.includeReport;
           if (progress.workKind === 'order') {
-            const work = order(item.work, 'planning', now, { project: item.target });
+            const work = improvementOrder(item, change.request);
+            item.work = work.id;
             launchedOrders.set(item, { id: work.id, project: work.project, createdAt: work.createdAt });
-            peer.orders.unshift(work);
           } else {
+            item.work = `fait-${id}`;
             progress.workGeneration = `gen-${item.work}`;
             peer.threads.unshift({
               id: item.work, generation: progress.workGeneration, slug: item.work, project: item.target, state: 'working', stage: 'code',
@@ -606,8 +617,8 @@ export function factoryPeer(now: number) {
     }
     if (q.act === 'improve' || q.act === 'dismiss') {
       const started = q.act === 'improve';
-      const work = started ? `fait-${q.id}` : null;
-      if (work) peer.orders = [order(work, 'planning', now), ...peer.orders];
+      const item = peer.study!.improvements.find((one) => one.id === q.id)!;
+      const work = started ? improvementOrder(item).id : null;
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
       /** What waits for the owner comes first. */
       improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));

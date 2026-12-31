@@ -394,9 +394,9 @@ export interface Held extends Day {
 export function holding(drawn: Day, now: Day, open = ''): Held {
   const rows = [...drawn.waits, ...drawn.going, ...drawn.halted];
   const works = new Set(worksIn(now));
-  /** What became of each row: the work of the same key, else one of the same PR that has no row. */
+  /** What became of each row: the work of the same order, else of the same key, else one of the same PR that has no row. */
   const become = new Map<string, Work>();
-  for (const id of ['key', 'pr'] as const)
+  for (const id of ['order', 'key', 'pr'] as const)
     for (const row of rows) {
       const work = row[id] && !become.has(row.key) && [...works].find((work) => work[id] === row[id]);
       if (!work) continue;

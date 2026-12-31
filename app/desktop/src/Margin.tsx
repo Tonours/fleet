@@ -259,10 +259,12 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
 }
 
 /** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
-export function actOf({ order: { pr }, order, state: { act }, acts: { frees, waits }, answer, blocked }: {
+export function actOf({ order: { pr }, order, state: { act }, acts: { frees, waits }, recalled, answer, blocked }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
+  /** It shows as it was read last: only its pull request says whether it was merged since. */
+  recalled: boolean;
   /** Leads to the question that its agent asks. */
   answer?: () => void;
   /** Leads to what holds every order. */
@@ -281,7 +283,7 @@ export function actOf({ order: { pr }, order, state: { act }, acts: { frees, wai
         Répondre
       </Button>
     ) : undefined;
-  if (act === 'Fusionner') return pr ? <PullButton key="merge" pr={pr} merge variant="default" /> : undefined;
+  if (act === 'Fusionner') return pr ? <PullButton key="merge" pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
   return frees ?? (act === 'Débloquer' && pr ? <PullButton key="pull" pr={pr} merge={false} /> : undefined);
 }
 

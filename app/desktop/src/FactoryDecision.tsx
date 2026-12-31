@@ -25,9 +25,12 @@ type Draft = { revision: number; request: string; attach: boolean; reason: Dismi
 export const staleDraft = 'Ce suivi a changé. Annule ton brouillon pour repartir de la dernière version.';
 
 /** Keep the revision from the first edit until acceptance or explicit cancellation. */
-export function Decide({ scope, one, progress, offline, acted }: Props) {
+export function Decide({ scope, one, progress, offline, acted, started }: Props & { started: (work: string, request?: string) => void }) {
   const [draft, setDraft] = useState<Draft>();
-  const { busy, wait, problem, send } = useAct(scope, acted);
+  const { busy, wait, problem, send } = useAct(scope, (work, act) => {
+    acted();
+    if (progress.route === 'order' && act.act === 'learn' && act.change.kind === 'launch') started(work, act.change.request);
+  });
   const closed = busy || offline;
   const stale = draft && draft.revision !== progress.revision;
   const edit = (mode: Draft['mode']) => setDraft({ mode, revision: progress.revision, request: one.request, attach: false, reason: '' });

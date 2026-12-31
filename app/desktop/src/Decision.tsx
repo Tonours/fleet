@@ -660,7 +660,13 @@ export function Decision({
   const pending = key + ':pending';
   const cache = key + ':draft';
   // Both inline AskDecisionCard and modal dialog own pending recovery for their decision id.
-  const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  const [operation, setOperation] = useState(() => {
+    try {
+      return localStorage.getItem(pending);
+    } catch {
+      return null;
+    }
+  });
   const [inFlight, setInFlight] = useState(false);
   const [wait, tell] = useState<Wait>();
   const [refused, setRefused] = useState('');

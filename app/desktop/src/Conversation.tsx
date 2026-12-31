@@ -45,7 +45,7 @@ import { StatusLabel } from '#components/status-label';
 import { Stopped } from '#components/stopped';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, useFollowed, useLate } from '#components/ui/button';
 import { Input } from '#components/ui/input';
 import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
@@ -100,12 +100,12 @@ import {
   unavailableReasonCopy,
   verifyTurnReceipt,
 } from './dialogueState';
-import { Back } from './back';
+import { useBack } from './back';
 import { dateLabel, momentLabel, unsent } from './board';
 import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
-import { fades } from './fades';
+import { fades, Lines } from './fades';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -366,6 +366,9 @@ function ProfilePicker({
 }) {
   const root = useRef<Select.Root.Actions>(null);
   const chosen = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [times, setTimes] = useState(0);
+  useBack(open, () => root.current?.close());
   if (!profiles.length && !staleProfileId) return null;
   const groups: Array<{ provider: string; items: ProfileOption[] }> = [];
   for (const item of profiles) {
@@ -387,17 +390,22 @@ function ProfilePicker({
     <Select.Root
       actionsRef={root}
       disabled={disabled}
+      onOpenChange={(open, { reason }) => {
+        setOpen(open);
+        chosen.current = reason === 'item-press';
+      }}
+      // It only hides once it is closed: another one takes its place, and the one that leaves fades.
+      onOpenChangeComplete={(open) => !open && setTimes(times + 1)}
       value={selected?.id ?? null}
       onValueChange={(id) => {
         if (id === '') onClearSelection();
         else if (id) onSelect(id);
       }}
-      onOpenChange={(_, { reason }) => (chosen.current = reason === 'item-press')}
     >
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
-          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
+          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent disabled:cursor-default disabled:opacity-50 phone:h-11"
         >
           {selected ? (
             <>
@@ -414,7 +422,7 @@ function ProfilePicker({
           <ChevronDown aria-hidden className="size-3 shrink-0" />
         </Select.Trigger>
       </div>
-      <Select.Portal>
+      <Select.Portal key={times}>
         <Select.Positioner ref={fades} side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
           <Select.Popup
             data-part="profile-list"
@@ -423,39 +431,40 @@ function ProfilePicker({
             finalFocus={() => (chosen.current && !host ? field.current : true)}
             className="picker-list w-[23rem]"
           >
-            <Back close={() => root.current?.close()} />
-            {staleProfileId && (
-              <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
-                {resetLabel}
-              </Select.Item>
-            )}
-            {groups.map(({ provider, items }) => (
-              <Select.Group key={provider} className="not-first:mt-1.5 not-first:border-t not-first:pt-1.5">
-                <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">
-                  {providerLabel(provider)}
-                </Select.GroupLabel>
-                {items.map((item) => {
-                  const state = profileStates.get(item.id);
-                  const meta = optionMetaLine(item, state);
-                  return (
-                    <Select.Item
-                      key={item.id}
-                      value={item.id}
-                      className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-xs text-foreground"
-                    >
-                      <span className="min-w-0 flex-1 wrap-anywhere">
-                        <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
-                        {meta && <span className="block text-muted-foreground">{meta}</span>}
-                        {state && !state.available && (
-                          <span className="block text-muted-foreground">{profileUnavailableCopy(state.reason)}</span>
-                        )}
-                      </span>
-                      <Select.ItemIndicator><Check aria-hidden className="size-4" /></Select.ItemIndicator>
-                    </Select.Item>
-                  );
-                })}
-              </Select.Group>
-            ))}
+            <Lines open={open}>
+              {staleProfileId && (
+                <Select.Item value="" className="cursor-pointer rounded-sm px-2.5 py-2 text-xs font-medium">
+                  {resetLabel}
+                </Select.Item>
+              )}
+              {groups.map(({ provider, items }) => (
+                <Select.Group key={provider} className="not-first:mt-1.5 not-first:border-t not-first:pt-1.5">
+                  <Select.GroupLabel className="px-2.5 py-1 text-xs font-semibold text-muted-foreground">
+                    {providerLabel(provider)}
+                  </Select.GroupLabel>
+                  {items.map((item) => {
+                    const state = profileStates.get(item.id);
+                    const meta = optionMetaLine(item, state);
+                    return (
+                      <Select.Item
+                        key={item.id}
+                        value={item.id}
+                        className="flex cursor-pointer items-center justify-between gap-2 rounded-sm px-2.5 py-2 text-xs text-foreground"
+                      >
+                        <span className="min-w-0 flex-1 wrap-anywhere">
+                          <Select.ItemText className="block font-medium">{optionModelLabel(item.model)}</Select.ItemText>
+                          {meta && <span className="block text-muted-foreground">{meta}</span>}
+                          {state && !state.available && (
+                            <span className="block text-muted-foreground">{profileUnavailableCopy(state.reason)}</span>
+                          )}
+                        </span>
+                        <Select.ItemIndicator><Check aria-hidden className="size-4" /></Select.ItemIndicator>
+                      </Select.Item>
+                    );
+                  })}
+                </Select.Group>
+              ))}
+            </Lines>
           </Select.Popup>
         </Select.Positioner>
       </Select.Portal>
@@ -1951,6 +1960,8 @@ export function Conversation({
   }, [revealComposer, active, before, paging, page, onRevealed]);
   const ticket = take && !uncertain && !busy ? linearTicket(draft) : undefined;
   const [asking, ask] = useState(false);
+  const [starting, start] = useFollowed();
+  const startsLate = useLate(starting);
   const subjectId = useId();
   const refresh = clearKey && scope.board.desktop.chiefFresh;
   const locked = disabled || uncertain || isPending;
@@ -2296,7 +2307,7 @@ export function Conversation({
                       >
                         <X
                           aria-hidden
-                          className="size-4 rounded-xs bg-background/90 p-0.75 text-foreground -outline-offset-2 outline-ring group-hover/remove:bg-surface-strong group-focus-visible/remove:outline-2 motion-safe:transition-[background-color] pointer-coarse:size-5 pointer-coarse:p-1.25"
+                          className="size-4 rounded-xs bg-background/90 p-0.75 text-foreground -outline-offset-2 outline-ring group-hover/remove:bg-surface-strong group-focus-visible/remove:outline-2 pointer-coarse:size-5 pointer-coarse:p-1.25"
                         />
                       </button>
                     </div>
@@ -2315,7 +2326,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => takeOut(item.id)}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-secondary motion-safe:transition-[color,background-color] hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
                       </button>
@@ -2333,7 +2344,9 @@ export function Conversation({
               aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"
               placeholder={
-                queueing && messageAvailable
+                startsLate
+                  ? 'Nouvelle conversation…'
+                  : queueing && messageAvailable
                   ? 'Ajouter une consigne après la réponse…'
                   : about
                   ? about.note ? 'Demander une suite au Chief…' : 'Poser une question sur cet élément…'
@@ -2378,6 +2391,7 @@ export function Conversation({
                     size="icon"
                     className="phone:size-11"
                     aria-label="Joindre un fichier, nouvelle conversation"
+                    waiting={starting && 'Nouvelle conversation…'}
                   >
                     <Plus aria-hidden className="size-4" />
                   </Button>
@@ -2463,7 +2477,7 @@ export function Conversation({
           action="Nouvelle conversation"
           variant="default"
           disabled={locked}
-          confirm={() => void startFresh()}
+          confirm={() => start(startFresh())}
         >
           <p>
             Le Chief of Staff repart sans le contexte des messages précédents, comme <code>fleet fresh</code>.

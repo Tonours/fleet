@@ -60,7 +60,7 @@ export function FileChanges({
                   <span className={row}>
                     <ChevronRight
                       aria-hidden
-                      className="-ml-1 size-4 shrink-0 motion-safe:transition-transform"
+                      className="-ml-1 size-4 shrink-0"
                     />
                     <Name path={file.path} />
                     <span className="shrink-0 tabular-nums">

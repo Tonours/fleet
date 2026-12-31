@@ -310,7 +310,7 @@ export function PersonalDetail({
                   key={name}
                   ref={name === 'CI' ? checksTab : undefined}
                   aria-pressed={section === name}
-                  className="rounded-none hover:bg-transparent aria-pressed:text-foreground aria-pressed:shadow-[inset_0_-2px_currentColor]"
+                  className="aria-pressed:rounded-none aria-pressed:text-foreground aria-pressed:hover:bg-transparent aria-pressed:shadow-[inset_0_-2px_currentColor]"
                   onClick={() => showSection(name)}
                 >
                   {name}

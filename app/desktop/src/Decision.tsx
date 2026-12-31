@@ -84,7 +84,7 @@ function ChoiceKey({ children }: { children: ReactNode }) {
       aria-hidden
       data-part="choice-key"
       className={cn(
-        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible phone:hidden',
+        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
         letters &&
           'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
       )}

@@ -231,8 +231,17 @@ test('T3 · talking or retrying leads when there is nothing to answer', { tag: '
   expect(await filled(page)).toEqual(['M’en parler']);
   await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
-  await input.fill('');
-  expect(await send.evaluate((el) => el.getAnimations().length), 'no moment with two of them').toBe(0);
+  // Read in the frame that takes the last letter away, where motion is allowed: no moment has two of them.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const fades = await input.evaluate(async (field: HTMLTextAreaElement) => {
+    field.select();
+    document.execCommand('delete');
+    await new Promise(requestAnimationFrame);
+    return [...document.querySelectorAll('[data-variant]')].flatMap((one) => one.getAnimations()).length;
+  });
+  await expect(input).toHaveValue('');
+  expect(fades).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await filled(page)).toEqual(['M’en parler']);
   await input.fill('Point rapide');
   state.offline = true;

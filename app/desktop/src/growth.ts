@@ -10,6 +10,17 @@ const sizes = new ResizeObserver((entries) => {
     } else if (target.getBoundingClientRect().width !== widths.get(target)) grow(target as HTMLTextAreaElement);
   }
 });
+/**
+ * Letters whose font comes late are not as wide as what stood in for them: their text takes other lines too. Safari says
+ * that a font is asked for, never that it has come: `ready` does. In a frame, so that a window that has just taken
+ * another size has its columns in their place.
+ */
+document.fonts.addEventListener('loading', async () => {
+  await document.fonts.ready;
+  requestAnimationFrame(() => {
+    for (const field of document.querySelectorAll('textarea')) if (widths.has(field)) grow(field);
+  });
+});
 
 /**
  * A field is as high as its text, up to the limit of its style. Call it in a layout effect when the text

@@ -370,7 +370,7 @@ function Exchange({
               onClick={() => unfold(!open)}
               className="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-sm text-left text-sm/6 text-muted-foreground hover:text-foreground"
             >
-              <ChevronRight aria-hidden className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+              <ChevronRight aria-hidden className={cn('size-4 shrink-0', open && 'rotate-90')} />
               {working
                 ? [worked(times, dialogue.more), until].filter(Boolean).join(', ')
                 : older

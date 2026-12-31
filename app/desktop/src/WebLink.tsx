@@ -79,7 +79,7 @@ export function WebLink({ href, text, label, standalone = false, explicit = fals
       aria-label={label}
       onClick={activate}
       className={card
-        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-secondary'
+        ? 'my-1 inline-block w-[min(100%,24rem)] cursor-pointer rounded-xl border p-3 align-middle hover:bg-accent'
         : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
     >
       {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}

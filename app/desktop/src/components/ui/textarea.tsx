@@ -32,6 +32,8 @@ export function Field({
   const typing = useRef(false);
   const last = useRef('');
   const id = useId();
+  // What it says while it is empty takes its lines too.
+  const hint = value ? '' : props.placeholder;
   useLayoutEffect(() => {
     const el = field.current!;
     // Not by React: it writes each text in the document too, and every letter would style the whole page again.
@@ -42,14 +44,14 @@ export function Field({
       // What comes back before their text leaves them where they were in it.
       if (before) el.setSelectionRange(start + before, end + before);
     }
-    const taller = grow(el, value.startsWith(last.current));
+    const taller = grow(el, !!last.current && value.startsWith(last.current));
     last.current = value;
     // A line typed can push the button of a message below the fold, or the end of a text: they come back. The app also
     // empties a text, or gives it back: only what the owner types moves the page.
     const shows = el.closest('.composer-box') ?? (el.selectionEnd === el.textLength && el);
     if (taller && typing.current && shows) shows.scrollIntoView({ block: 'nearest' });
     typing.current = false;
-  }, [value]);
+  }, [value, hint]);
   // They come back where they were in it, or at its end: they go on with it.
   useLayoutEffect(() => {
     const el = field.current!;

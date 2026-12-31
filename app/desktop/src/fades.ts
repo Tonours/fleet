@@ -1,4 +1,8 @@
+import { memo, type ReactNode } from 'react';
 import { moving } from './motion';
+
+/** The lines of a menu. What closes keeps the ones that it had: the choice that closes it can change them all. */
+export const Lines = memo<{ open: boolean; children: ReactNode }>(({ children }) => children, (was, { open }) => was.open && !open);
 
 /** The veil that leaves in this update, and whether that of another dialog takes its place. */
 let leaves: { replaced: boolean } | undefined;

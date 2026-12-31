@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { hand } from './hand';
+import { rises } from './softKeyboard';
 import { strut } from './strut';
 
 /** Where a row is in what scrolls. */
@@ -109,6 +110,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     const content = el.firstElementChild!;
     for (const one of [el, content]) sizes.observe(one);
     support.current = strut(el, content);
+    /** Followed to its end, it goes up with what stands at its foot, once the room over that one is taken. */
+    rises.set(el, (by) => (follows.current ? Math.max(0, by - parseFloat(getComputedStyle(el.querySelector('.foot') ?? el).marginTop)) : 0));
     const scrolled = () => {
       const by = el.scrollTop - place.current.top;
       owner.went(-by);

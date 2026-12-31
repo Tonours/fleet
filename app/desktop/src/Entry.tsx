@@ -6,6 +6,7 @@ import { listenToBack } from './back';
 import { forgetInHand } from './kept';
 import { Pairing, PhonePage } from './Pairing';
 import { keepFieldInView, pairWith, statusOf, type Status } from './phone';
+import { listenToKeyboard } from './softKeyboard';
 
 /** Asks once what Fleet runs on. A computer gets the app, and so does a phone once it is paired with one. */
 export function Entry() {
@@ -18,6 +19,7 @@ export function Entry() {
   function enter(next: Status) {
     if (next) {
       listenToBack();
+      listenToKeyboard();
       for (const change of ['resize', 'input']) window.addEventListener(change, keepFieldInView);
     }
     pairWith(next?.paired ? next.name : undefined);

@@ -1349,6 +1349,28 @@ fn a_branch_renamed_during_the_call_is_followed_the_same_sweep() {
     });
 }
 
+/// The repository the checkout has just left still has no PR of the branch.
+#[test]
+fn a_branch_moved_to_another_repository_during_the_call_is_read_alone() {
+    run(async {
+        let t = setup_without_pr().await;
+        t.gh.set(&json!({
+            "prs": [],
+            "graphql": { "delayMs": 400 },
+            "routes": [on_branch(2, "FAILURE")],
+        }));
+        let moved = "https://github.com/acme/other.git";
+        let checkout = t.checkout(2);
+        t.sweep_while(async { git(&checkout, &["remote", "set-url", "origin", moved]) })
+            .await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.asked_for(), [3]);
+        assert_eq!(t.alone(), ["feat/2"]);
+        assert_eq!(t.pr("t2"), Some(2));
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+    });
+}
+
 /// `gh` alone knows which of two repositories it would ask.
 #[test]
 fn a_branch_with_two_repositories_is_read_alone() {

@@ -151,12 +151,11 @@ impl Threads {
         let Some(checkout) = &pull.checkout else {
             return true;
         };
-        if pull.number.is_none() {
-            return self.head_branch(checkout).await.as_ref() == Some(&pull.branch);
-        }
-        self.followed_from(checkout)
-            .await
-            .is_some_and(|repo| repo.eq_ignore_ascii_case(&pull.repo))
+        let on_branch = async {
+            pull.number.is_some() || self.head_branch(checkout).await.as_ref() == Some(&pull.branch)
+        };
+        let (on_branch, repo) = tokio::join!(on_branch, self.followed_from(checkout));
+        on_branch && repo.is_some_and(|repo| repo.eq_ignore_ascii_case(&pull.repo))
     }
 
     pub(super) async fn ask_alone(

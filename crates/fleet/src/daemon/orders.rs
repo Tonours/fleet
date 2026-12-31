@@ -1276,16 +1276,21 @@ fn next(
         ),
         Some(ThreadState::Blocked) => match storage.board_thread_question(&order.thread)? {
             None => format!("its agent is blocked: look at the pane of {}", order.thread),
+            Some(asked) if asked.escalated_at.is_some() => format!(
+                "answer its question: `fleet context --question {}`",
+                asked.id
+            ),
+            Some(_) if storage.paused()? => {
+                "Fleet is paused: `fleet resume` has its question answered".into()
+            }
             Some(asked) => {
-                let read = format!("`fleet context --question {}`", asked.id);
-                if asked.escalated_at.is_some() {
-                    format!("answer its question: {read}")
-                } else if storage.paused()? {
-                    format!("Fleet is paused: `fleet resume` has its question answered: {read}")
-                } else {
-                    let first = "the Chief answers its question, or hands it to you";
-                    return Ok(("fleet", format!("{first}: {read}")));
-                }
+                return Ok((
+                    "fleet",
+                    format!(
+                        "the Chief answers its question, or hands it to you: `fleet context --question {}`",
+                        asked.id
+                    ),
+                ));
             }
         },
         Some(ThreadState::Sleeping) if storage.paused()? => {

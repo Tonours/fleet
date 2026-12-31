@@ -231,7 +231,7 @@ const weight = (text: string) => encoder.encode(text).length;
 /** The least that is told of a subject: its first 200 characters, or all of it when that is no longer. */
 function least(canonical: string) {
   const id = /^(?:question:\S+|check:[^\s:]+:\S+|thread:\S+|order:\S+) /.exec(canonical)?.[0].length ?? 0;
-  const cut = canonical.slice(0, Math.max(200, id + 20)) + '…';
+  const cut = Array.from(canonical).slice(0, Math.max(200, id + 20)).join('') + '…';
   return weight(cut) < weight(canonical) ? cut : canonical;
 }
 

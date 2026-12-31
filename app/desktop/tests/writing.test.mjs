@@ -327,6 +327,8 @@ test('a text that is too long says by how many characters, as the daemon counts 
   const barely = 'question:q1 « ' + 'a'.repeat(185) + ' »';
   const split = 'question:q1 ' + 'a'.repeat(187) + '😀' + 'é'.repeat(50);
   assert.deepEqual([barely.length, split.slice(199, 201)], [201, '😀'], 'one subject past the cut, one cut in a character');
+  const full = 'a'.repeat(7978);
+  assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full)], [null, 1], 'that one keeps 200 characters too');
   assert.equal(surplus({ canonical: `question:${'a'.repeat(9000)} Trop` }, 'un mot'), 6, 'its subject leaves no room');
   for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split]) {
     const about = canonical && { canonical };

@@ -391,18 +391,28 @@ fn starts_here_when_the_machine_is_down_paused_or_full_and_says_nothing_of_it() 
     });
 }
 
-// it: sends nothing once the hub is paused, even during the readings
+// it: sends nothing once the hub is paused or stops, even during the readings
 #[test]
-fn sends_nothing_once_the_hub_is_paused_even_during_the_readings() {
+fn sends_nothing_once_the_hub_is_paused_or_stops_even_during_the_readings() {
     run(async {
-        let world = World::new();
-        let balancer = world.balancer(full());
-        let hub = Rc::clone(&world.hub.storage);
-        let pause: Box<dyn Fn()> = Box::new(move || hub.set_paused(true).unwrap());
-        world.mini.on_read.replace(Some(pause));
-        assert_eq!(why(start(&balancer, &[]).await), "the fleet is paused");
-        assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
-        assert_eq!(*world.mini.asked.borrow(), [READ]);
+        for (stops, said) in [(false, "the fleet is paused"), (true, "daemon stopped")] {
+            let world = World::new();
+            let balancer = world.balancer(full());
+            let hub = Rc::clone(&world.hub.storage);
+            let threads = Rc::clone(&world.hub.threads);
+            let hook: Box<dyn Fn()> = Box::new(move || {
+                let threads = Rc::clone(&threads);
+                if stops {
+                    tokio::task::spawn_local(async move { threads.stop().await });
+                } else {
+                    hub.set_paused(true).unwrap();
+                }
+            });
+            world.mini.on_read.replace(Some(hook));
+            assert_eq!(why(start(&balancer, &[]).await), said);
+            assert_eq!((world.threads(), world.open()), ((0, 0), vec![]));
+            assert_eq!(*world.mini.asked.borrow(), [READ]);
+        }
     });
 }
 

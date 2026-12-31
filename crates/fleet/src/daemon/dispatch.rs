@@ -195,7 +195,11 @@ impl Dispatcher {
             }
         };
         // Read again: the readings took a while.
-        if deps.storage.paused()? || !deps.projects.contains(&wanted.project) {
+        let plain = deps.projects.get(&wanted.project).is_some_and(|spec| {
+            deps.threads
+                .plain_start(&spec, &wanted.fields, &wanted.slug)
+        });
+        if !plain || deps.threads.halted() || deps.storage.paused()? {
             return Ok(None);
         }
         let mut fleets = BTreeMap::new();

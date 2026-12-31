@@ -2748,7 +2748,7 @@ impl Threads {
         (self.log)(line);
     }
 
-    pub(super) fn halted(&self) -> bool {
+    pub(crate) fn halted(&self) -> bool {
         self.stopped.get() || (self.stopping)()
     }
 

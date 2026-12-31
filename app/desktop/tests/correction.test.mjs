@@ -375,14 +375,15 @@ test('one message takes all those that wait with the word under them, and the co
 test('what became of a line is a fact, or is not known', () => {
   const file = (patch, partial = false) => ({ path: 'src/rates.ts', status: 'modified', patch, partial });
   const says = (index, next, whole = true) => became(on(index), next, whole);
-  assert.deepEqual(says(at(8), file(patch)), { state: 'same', number: 8 });
-  assert.deepEqual(says(at(8), file(patch.replace('sum(rates)', 'sum(rates, day)'))), { state: 'changed' });
+  assert.deepEqual(says(at(8), file(patch)), { state: 'same', number: 8, index: at(8) });
+  assert.deepEqual(says(at(8), file(patch.replace('sum(rates)', 'sum(rates, day)'))), { state: 'changed', number: 8, index: at(8) });
   assert.deepEqual(says(at(8), file(patch.slice(0, 120), true)), { state: 'unknown' }, 'its end was not read');
-  assert.deepEqual(says(at(8), undefined), { state: 'changed' }, 'the file is as it was before the change');
+  assert.deepEqual(says(at(8), undefined), { state: 'gone' }, 'the file is as it was before the change');
   assert.deepEqual(says(at(8), undefined, false), { state: 'unknown' }, 'its file can still come');
-  assert.deepEqual(says(at(undefined, 8), file(patch.replace('-  const total = rates.length;', '   const total = rates.length;'))), { state: 'changed' });
+  assert.deepEqual(says(at(undefined, 8), file(patch.replace('-  const total = rates.length;', '   const total = rates.length;'))), { state: 'gone' }, 'one that came back is no longer taken away');
+  assert.deepEqual(says(at(8), file(patch.replace(/^\+.*sum\(rates\).*\n/m, ''))), { state: 'gone' }, 'what was around it is there, side by side');
   assert.deepEqual(says(at(12), file('@@ -80,3 +80,4 @@\n   for (const one of all) {\n+    keep(one);\n   }')), { state: 'unknown' }, 'a brace that can be another one');
   const further = '@@ -90,2 +90,3 @@\n   a();\n+  b();\n   c();';
   assert.deepEqual(says(at(6), file(further)), { state: 'unknown' }, 'a line that nothing changed is shown no more');
-  assert.deepEqual(says(at(6), file(further + '\n@@ -6,1 +6,1 @@\n-export function rates(day: string) {\n+export function rates() {')), { state: 'changed' });
+  assert.deepEqual(says(at(6), file(further + '\n@@ -6,1 +6,1 @@\n-export function rates(day: string) {\n+export function rates() {')), { state: 'gone' }, 'nothing that was around it says what took its place');
 });

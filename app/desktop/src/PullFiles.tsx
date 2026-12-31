@@ -732,7 +732,7 @@ export function Adrift({ items, files, all, desk }: {
                 <Name folder={file.slice(0, base)}>{file.slice(base)}</Name>
                 <span>
                   ligne {numberOf(line)}
-                  {line.now === undefined && ' retirée'}, {state === 'changed' ? 'disparue depuis' : 'pas affichée ici'}
+                  {line.now === undefined && ' retirée'}, {state === 'unknown' ? 'pas affichée ici' : 'disparue depuis'}
                 </span>
               </p>
               <div className="lines">

@@ -138,6 +138,8 @@ export function nearOf(lines: readonly (Line | Same)[], index: number): Correcti
 }
 
 const alike = (one: string | null, other: string | null) => one?.trim() === other?.trim();
+/** Whether some code says enough to be known alone: a brace is everywhere. */
+const says = (code: string) => code.replace(/[^\p{L}\p{N}]/gu, '').length > 5;
 
 /** Where the code of a corrected line is in other changes, and how much of what was around it is still there. */
 const likely = (lines: readonly (Line | Same)[], { line, near }: Correction) =>
@@ -156,8 +158,7 @@ const likely = (lines: readonly (Line | Same)[], { line, near }: Correction) =>
 export function foundAt(lines: readonly (Line | Same)[], one: Correction) {
   const [first, second] = likely(lines, one).sort((a, b) => b.near - a.near || a.away - b.away);
   if (!first) return;
-  const says = one.line.text.replace(/[^\p{L}\p{N}]/gu, '').length > 5;
-  return first.near || first.still || (says && !second) ? first.index : undefined;
+  return first.near || first.still || (says(one.line.text) && !second) ? first.index : undefined;
 }
 
 /** Those whose line is in these files, with that line as it is there. */
@@ -177,15 +178,36 @@ export function followed(state: Corrections, found: ReturnType<typeof placed>, h
   return state.items.some(goes) ? { ...state, items: state.items.map((one) => (goes(one) ? { ...one, ...found.get(one.id), head } : one)) } : state;
 }
 
-/** What a commit made of a line that was corrected. What nothing proves is not known. */
-export function became(one: Correction, file: ChangedFile | undefined, whole: boolean): { state: 'same'; number: number } | { state: 'changed' | 'unknown' } {
+/** What stands now where a line was: beside one of its neighbours, when that one says enough to be known. */
+function instead(lines: readonly (Line | Same)[], { line, near }: Correction) {
+  if (side(line) === 'was') return;
+  const file = lines.flatMap((one, index) => (isLine(one) && side(one) === 'was' ? [] : [{ one, index }]));
+  for (const [i, step] of [[0, 1], [1, -1]] as const) {
+    const beside = near[i];
+    if (!beside || !says(beside)) continue;
+    const [there] = file
+      .flatMap(({ one }, at) => (isLine(one) && alike(one.text, beside) ? [{ at: at + step, away: Math.abs(numberOf(one) + step - numberOf(line)) }] : []))
+      .sort((one, other) => one.away - other.away);
+    const now = there && file[there.at];
+    if (now && isLine(now.one)) return alike(now.one.text, near[1 - i]) ? undefined : now.index;
+  }
+}
+
+/**
+ * What a commit made of a line that was corrected: it is as it was, something stands in its place, or it is gone. What
+ * nothing proves is not known.
+ */
+export function became(one: Correction, file: ChangedFile | undefined, whole: boolean): { state: 'same' | 'changed'; number: number; index: number } | { state: 'gone' | 'unknown' } {
   const lines = patchLines(file?.patch ?? '');
+  const is = (state: 'same' | 'changed', index: number) => ({ state, number: numberOf(lines[index] as Line), index });
   const found = foundAt(lines, one);
-  if (found !== undefined) return { state: 'same', number: numberOf(lines[found] as Line) };
+  if (found !== undefined) return is('same', found);
   /** A line that the change left alone shows no more once nothing changes around it. */
   const alone = one.line.sign === ' ' && !lines.some((line) => isLine(line) && line.sign === '-' && alike(line.text, one.line.text));
   const read = file ? isWhole(file) : whole;
-  return { state: read && !alone && !likely(lines, one).length ? 'changed' : 'unknown' };
+  if (!read || alone || likely(lines, one).length) return { state: 'unknown' };
+  const now = instead(lines, one);
+  return now === undefined ? { state: 'gone' } : is('changed', now);
 }
 
 /**

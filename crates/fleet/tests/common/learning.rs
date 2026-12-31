@@ -1,0 +1,119 @@
+//! Coverage of the owner boundary, including the two RPC entry points.
+
+use super::*;
+
+fn record(id: &str, revision: i64, change: Value) -> Value {
+    json!({"act":"learn","id":id,"revision":revision,"change":change})
+}
+
+fn assessment(orders: &Orders, id: &str) -> Value {
+    orders.page(Some(&json!({"order":id}))).unwrap()["order"]["learning"].clone()
+}
+
+#[test]
+fn correct_an_owner_outcome_after_restart_without_altering_the_record() {
+    run(async {
+        let made = Studied::new(1, true, None);
+        let shown = |orders: &Orders| orders.show(Some(&json!({"id":"o-n0"}))).unwrap();
+        let before = shown(&made.orders);
+        let mark = made.orders.page(None).unwrap()["mark"].clone();
+        assert_eq!(before["learning"]["outcome"], "unknown");
+        assert!(before["learning"]["at"].is_null());
+        let change = json!({"kind":"outcome","outcome":"escaped","cause":"execution","pr":24});
+        let first = record("o-n0", 0, change);
+        let done = made.orders.act(Some(&first)).await.unwrap();
+        assert_eq!(done, json!({"version":1,"order":"o-n0","refused":null}));
+        assert_ne!(made.orders.page(None).unwrap()["mark"], mark);
+        let reopened = orders(&made.env, spec(&made.repo));
+        let result = assessment(&reopened, "o-n0");
+        assert_eq!(result, shown(&reopened)["learning"]);
+        assert_eq!(result["outcome"], "escaped");
+        assert_eq!(result["source"], "owner");
+        assert_eq!(result["cause"], "execution");
+        assert_eq!(result["pr"], 24);
+        assert!(result["at"].is_i64());
+        assert!(why(made.call(first).await).contains("changed"));
+        let revision = result["revision"].as_i64().unwrap();
+        let fix = json!({"kind":"outcome","outcome":"clear","cause":"unknown"});
+        made.call(record("o-n0", revision, fix)).await.unwrap();
+        let after = shown(&reopened);
+        assert_eq!(after["learning"]["outcome"], "clear");
+        assert!(after["learning"]["pr"].is_null());
+        assert_eq!(before["facts"], after["facts"]);
+        assert_eq!(before["phase"], after["phase"]);
+        assert_eq!(before["closedAt"], after["closedAt"]);
+    });
+}
+
+#[test]
+fn abandoned_orders_keep_their_phase_and_only_link_later_work_in_the_same_repo() {
+    run(async {
+        let made = Studied::new(6, true, None);
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET phase='abandoned' WHERE id='o-n0'",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE factory_orders SET created_at='2026-12-02T00:00:00.000Z', closed_at='2026-12-03T00:00:00.000Z' WHERE id IN ('o-n2','o-n3','o-n4')", []).unwrap();
+        conn.execute(
+            "UPDATE factory_orders SET repo='another' WHERE id='o-n3'",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE factory_orders SET project='p2' WHERE id='o-n4'", [])
+            .unwrap();
+        conn.execute(
+            "UPDATE factory_orders SET phase='planning',closed_at=NULL WHERE id='o-n5'",
+            [],
+        )
+        .unwrap();
+        let mut outcome = json!({"kind":"outcome","outcome":"unknown","cause":"plan"});
+        assert!(made.call(record("o-n5", 0, outcome.clone())).await.is_err());
+        for invalid in [
+            json!({"outcome":"clear"}),
+            json!({"pr":0}),
+            json!({"reason":"go"}),
+            json!({"cause":"owner"}),
+            json!({"outcome":"merged"}),
+        ] {
+            let mut bad = outcome.clone();
+            bad.as_object_mut()
+                .unwrap()
+                .extend(invalid.as_object().unwrap().clone());
+            let reply = made
+                .orders
+                .act(Some(&record("o-n0", 0, bad)))
+                .await
+                .unwrap();
+            assert!(reply["refused"].is_string(), "{invalid}");
+        }
+        for other in ["o-n0", "o-n1", "o-n3", "o-n4", "o-missing"] {
+            outcome["restart"] = json!(other);
+            assert!(
+                made.call(record("o-n0", 0, outcome.clone())).await.is_err(),
+                "{other}"
+            );
+        }
+        outcome["restart"] = json!("o-n2");
+        made.call(record("o-n0", 0, outcome)).await.unwrap();
+        let after = assessment(&made.orders, "o-n0");
+        assert_eq!(after["outcome"], "abandoned");
+        assert_eq!(after["restart"], "o-n2");
+        assert_eq!(after["restartSource"], "owner");
+        assert_eq!(after["cause"], "plan");
+        conn.execute(
+            "UPDATE factory_orders SET phase='abandoned' WHERE id='o-n1'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE factory_orders SET request='o-n1' WHERE id='o-n2'",
+            [],
+        )
+        .unwrap();
+        let matched = assessment(&made.orders, "o-n1");
+        assert_eq!(matched["restart"], "o-n2");
+        assert_eq!(matched["restartSource"], "request");
+    });
+}

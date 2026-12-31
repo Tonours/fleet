@@ -1,6 +1,8 @@
 //! Orders: one request, one order, kept through a restart and a prune.
 
 mod common;
+#[path = "common/learning.rs"]
+mod learning;
 #[path = "common/threads.rs"]
 mod support;
 

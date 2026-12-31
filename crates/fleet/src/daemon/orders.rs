@@ -34,6 +34,7 @@ pub(crate) mod drive;
 pub(crate) mod expected;
 mod finish;
 mod judge;
+mod learning;
 mod lessons;
 mod look;
 mod page;
@@ -723,6 +724,9 @@ impl Orders {
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
+        if order.closed_at.is_some() {
+            shown["learning"] = self.assessment(&order)?;
+        }
         let mut recorded = self.storage.order_facts(&id)?;
         let cost = self.cost_of(&order, &recorded);
         recorded.retain(|fact| fact.kind != "cost");

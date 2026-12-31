@@ -481,7 +481,11 @@ impl Orders {
 
     /// `fleet order study`: shows, or does the one thing asked.
     pub async fn study_call(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
-        let fields = record(params)?;
+        let mut fields = record(params)?;
+        if fields.get("act").and_then(Value::as_str) == Some("learn") {
+            fields.remove("act");
+            return self.learn(Value::Object(fields));
+        }
         only(&fields, &["act", "id"], METHOD)?;
         match optional_text(&fields, "act")?.as_deref() {
             None => self.studied(),

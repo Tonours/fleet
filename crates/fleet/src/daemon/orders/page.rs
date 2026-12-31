@@ -274,6 +274,7 @@ impl Orders {
             "suspend" => self.suspend(Some(&fields)),
             "resume" => self.resume(Some(&fields)).await,
             "study" => self.study_now(),
+            "learn" => self.learn(fields),
             "improve" => self.improve(&text(&record(Some(&fields))?, "id")?).await,
             "dismiss" => self.set_aside(&text(&record(Some(&fields))?, "id")?),
             _ => return Err(CallError::Range(format!("{ACT} takes no act {act}"))),
@@ -331,6 +332,9 @@ impl Orders {
             facts.retain(|fact| fact.kind != "cost");
             let (judgement, pull) = self.judged(&order)?;
             let mut shown = self.row(&order)?;
+            if order.closed_at.is_some() {
+                shown["learning"] = self.assessment(&order)?;
+            }
             let ends = steps(&facts).into_iter();
             shown["steps"] = ends
                 .map(|(phase, at)| json!({ "phase": phase, "at": at }))

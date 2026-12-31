@@ -1,0 +1,151 @@
+//! The owner may correct an observation without rewriting what the factory did.
+
+use super::{Order, OrderPhase, Orders};
+use crate::daemon::socket::{CallError, CallResult};
+use crate::storage::db::Subject;
+use crate::time::parse_ms;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    id: String,
+    revision: i64,
+    change: Change,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Change {
+    Outcome(Assessment),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Assessment {
+    outcome: Outcome,
+    cause: Cause,
+    pr: Option<u32>,
+    restart: Option<String>,
+}
+
+#[derive(PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Corrected,
+    Reverted,
+    Escaped,
+    Clear,
+    Unknown,
+}
+
+#[derive(PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum Cause {
+    Plan,
+    Execution,
+    Base,
+    Ci,
+    Review,
+    ChangedRequest,
+    Unknown,
+}
+
+pub(super) fn changed() -> CallError {
+    CallError::refused("the assessment changed, read it again before deciding")
+}
+
+impl Orders {
+    pub(super) fn learn(&self, fields: Value) -> CallResult<Value> {
+        let Record {
+            id,
+            revision,
+            change,
+        } = serde_json::from_value(fields)
+            .map_err(|e| CallError::Range(format!("invalid factory record: {e}")))?;
+        if id.is_empty() || id.len() > 128 || revision < 0 {
+            return Err(CallError::Range(
+                "expected a subject and nonnegative revision".into(),
+            ));
+        }
+        match change {
+            Change::Outcome(assessment) => self.observe(&self.known(&id)?, revision, assessment)?,
+        }
+        Ok(json!({"id":id}))
+    }
+
+    fn observe(&self, order: &Order, revision: i64, assessment: Assessment) -> CallResult<()> {
+        let Some(closed) = &order.closed_at else {
+            return Err(CallError::refused("only a closed order can be assessed"));
+        };
+        let abandoned = order.phase == OrderPhase::Abandoned;
+        if abandoned && assessment.outcome != Outcome::Unknown {
+            return Err(CallError::refused(
+                "an abandoned order cannot have a delivery outcome",
+            ));
+        }
+        if !abandoned
+            && matches!(assessment.outcome, Outcome::Unknown | Outcome::Clear)
+            && (assessment.cause != Cause::Unknown || assessment.pr.is_some())
+        {
+            return Err(CallError::refused(
+                "record the incident before its cause or follow-up PR",
+            ));
+        }
+        if let Some(number) = assessment.pr
+            && (number == 0
+                || number > i32::MAX as u32
+                || super::seen(order).is_some_and(|p| p.number == i64::from(number)))
+        {
+            return Err(CallError::refused(
+                "give a different, positive follow-up PR number",
+            ));
+        }
+        if let Some(restart) = &assessment.restart {
+            let other = self.known(restart)?;
+            if !abandoned
+                || other.project != order.project
+                || other.repo != order.repo
+                || other.created_at <= *closed
+            {
+                return Err(CallError::refused(
+                    "a restart must follow an abandonment in the same project and repository",
+                ));
+            }
+        }
+        if !self.storage.record_learning(
+            Subject::Order(&order.id),
+            revision,
+            "outcome",
+            &json!(assessment),
+        )? {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    pub(super) fn assessment(&self, order: &Order) -> CallResult<Value> {
+        let record = self.storage.learning(Subject::Order(&order.id))?;
+        let owner = record.get("outcome");
+        let abandoned = order.phase == OrderPhase::Abandoned;
+        let outcome = if abandoned {
+            "abandoned"
+        } else {
+            owner["outcome"].as_str().unwrap_or("unknown")
+        };
+        let (restart, source) = if let Some(id) = owner["restart"].as_str() {
+            (Some(id.to_owned()), Some("owner"))
+        } else if abandoned && let Some(id) = self.storage.resumed_as(order)? {
+            (Some(id), Some("request"))
+        } else {
+            (None, None)
+        };
+        Ok(json!({
+            "revision": record.revision, "outcome":outcome,"cause":owner["cause"].as_str().unwrap_or("unknown"),
+            "at":record.at("outcome").and_then(parse_ms),"source":record.at("outcome").map(|_|"owner"),
+            "pr":owner["pr"],"restart":restart,"restartSource":source,
+            "suggestions":self.storage.later_pulls(order)?,
+        }))
+    }
+}

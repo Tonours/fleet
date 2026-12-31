@@ -86,6 +86,35 @@ pub(super) fn decide_on(
 }
 
 impl Storage {
+    /// Only an exact repeat can identify a restart without an owner judgement.
+    pub fn resumed_as(&self, order: &Order) -> Result<Option<String>, StorageError> {
+        self.with("find a repeated order", |conn| {
+            query_one(
+                conn,
+                "SELECT id FROM factory_orders WHERE project = ? AND repo = ?
+                 AND request = (SELECT request FROM factory_orders WHERE id = ?)
+                 AND created_at > ? ORDER BY created_at, rowid LIMIT 1",
+                params![order.project, order.repo, order.id, order.closed_at],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    /// Suggestions only. A PR in the same repository need not be a correction.
+    pub fn later_pulls(&self, order: &Order) -> Result<Vec<u32>, StorageError> {
+        self.with("suggest later pull requests", |conn| {
+            query_all(
+                conn,
+                "SELECT DISTINCT json_extract(seen,'$.number') AS pr FROM factory_orders
+                 WHERE project = ? AND repo = ? AND created_at > ? AND seen IS NOT NULL
+                 AND json_type(seen,'$.number') = 'integer'
+                 AND pr BETWEEN 1 AND 2147483647 ORDER BY created_at, rowid LIMIT 3",
+                params![order.project, order.repo, order.closed_at],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn learning(&self, subject: Subject<'_>) -> Result<Learning, StorageError> {
         self.with("read factory learning", |conn| {
             let (column, id) = subject.key();

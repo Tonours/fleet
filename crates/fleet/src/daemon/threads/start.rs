@@ -276,8 +276,9 @@ impl Threads {
     }
 
     /// Whether `branch` is new to this machine: its checkout `repo` has none of
-    /// that name, no thread here is on it or about to be, and no other machine
-    /// has had one on it. The threads are read last, with no wait after.
+    /// that name, no thread here is on it or about to be, in any repository, as
+    /// two clones may share an origin, and no other machine has had one on it.
+    /// The threads are read last, with no wait after.
     pub(crate) async fn new_branch(
         &self,
         repo: &str,
@@ -291,17 +292,15 @@ impl Threads {
         if !listed.is_ok_and(|refs| refs.is_empty()) {
             return Ok(false);
         }
-        let wanted = (git_turns::shared(repo), branch.to_string());
         let starting = self
             .starting_branches
             .borrow()
             .values()
-            .any(|held| *held == wanted);
+            .any(|(_, held)| held == branch);
         let on_it = self.storage.threads_on_branch(branch)?;
-        let held = on_it.iter().any(|thread| {
-            thread.repo.as_deref() == Some(repo)
-                && (thread.state != ThreadState::Resolved || thread.kept.is_some())
-        });
+        let held = on_it
+            .iter()
+            .any(|thread| thread.state != ThreadState::Resolved || thread.kept.is_some());
         Ok(!starting && !held && !self.storage.branch_was_sent(origin, branch)?)
     }
 

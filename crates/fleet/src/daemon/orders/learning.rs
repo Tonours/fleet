@@ -7,7 +7,7 @@ use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     id: String,
@@ -15,7 +15,7 @@ struct Record {
     change: Change,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Change {
     Outcome(Assessment),
@@ -96,23 +96,61 @@ enum Dismissal {
     Scope,
 }
 
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+impl Record {
+    fn validate(&self) -> Result<(), String> {
+        if !valid_id(&self.id) || !(0..=9_007_199_254_740_991).contains(&self.revision) {
+            return Err("expected a subject and nonnegative revision".into());
+        }
+        match &self.change {
+            Change::Launch {
+                request: Some(brief),
+            } if brief.trim().is_empty()
+                || brief.chars().count() > 4000
+                || brief.contains('\0') =>
+            {
+                Err("a brief needs 1 to 4000 characters".into())
+            }
+            Change::Outcome(a)
+                if a.pr.is_some_and(|n| n == 0 || n > i32::MAX as u32)
+                    || a.restart.as_deref().is_some_and(|id| !valid_id(id)) =>
+            {
+                Err("give a positive PR number and a valid restart id".into())
+            }
+            Change::Verdict(finding) => finding.validate(),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Parse the typed record directly so duplicate JSON fields cannot disappear
+/// when constructing the request.
+pub(crate) fn file_record(bytes: &[u8]) -> Result<Value, String> {
+    let record: Record =
+        serde_json::from_slice(bytes).map_err(|e| format!("invalid factory record: {e}"))?;
+    record.validate()?;
+    let mut fields = json!(record);
+    fields["act"] = json!("learn");
+    Ok(fields)
+}
+
 pub(super) fn changed() -> CallError {
     CallError::refused("the assessment changed, read it again before deciding")
 }
 
 impl Orders {
     pub(super) async fn learn(&self, fields: Value) -> CallResult<Value> {
+        let record: Record = serde_json::from_value(fields)
+            .map_err(|e| CallError::Range(format!("invalid factory record: {e}")))?;
+        record.validate().map_err(CallError::Range)?;
         let Record {
             id,
             revision,
             change,
-        } = serde_json::from_value(fields)
-            .map_err(|e| CallError::Range(format!("invalid factory record: {e}")))?;
-        if id.is_empty() || id.len() > 128 || revision < 0 {
-            return Err(CallError::Range(
-                "expected a subject and nonnegative revision".into(),
-            ));
-        }
+        } = record;
         match change {
             Change::Activate {} => self.assess_work(&id, revision, None)?,
             Change::Verdict(finding) => self.assess_work(&id, revision, Some(finding))?,
@@ -142,9 +180,7 @@ impl Orders {
             ));
         }
         if let Some(number) = assessment.pr
-            && (number == 0
-                || number > i32::MAX as u32
-                || super::seen(order).is_some_and(|p| p.number == i64::from(number)))
+            && super::seen(order).is_some_and(|p| p.number == i64::from(number))
         {
             return Err(CallError::refused(
                 "give a different, positive follow-up PR number",

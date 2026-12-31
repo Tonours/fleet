@@ -26,6 +26,25 @@ enum Verdict {
     Inconclusive,
 }
 
+impl Finding {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if self.finding.trim().is_empty()
+            || self.finding.contains('\0')
+            || self.finding.chars().count() > 2000
+            || self.orders.len() > 10
+            || self.orders.iter().any(|id| id.is_empty() || id.len() > 128)
+            || (self.verdict != Verdict::Inconclusive && self.orders.is_empty())
+            || self.orders.iter().collect::<BTreeSet<_>>().len() != self.orders.len()
+        {
+            return Err(
+                "give a finding and cite up to ten distinct subsequent orders for a conclusion"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 struct Work {
     stage: &'static str,
@@ -160,17 +179,6 @@ impl Orders {
                     "activate the change before assessing its effect",
                 ));
             };
-            if f.finding.trim().is_empty()
-                || f.finding.contains('\0')
-                || f.finding.chars().count() > 2000
-                || f.orders.len() > 10
-                || (f.verdict != Verdict::Inconclusive && f.orders.is_empty())
-                || f.orders.iter().collect::<BTreeSet<_>>().len() != f.orders.len()
-            {
-                return Err(CallError::refused(
-                    "give a finding and cite up to ten distinct subsequent orders for a conclusion",
-                ));
-            }
             let scope = self.scope(&one)?;
             for id in &f.orders {
                 let order = self.known(id)?;

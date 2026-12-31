@@ -925,3 +925,41 @@ exec node "$HOME/reader" "$@"
         assert!(made.env.storage.open_orders().unwrap().is_empty());
     });
 }
+
+#[test]
+fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
+    run(async {
+        let made = Studied::new(
+            1,
+            true,
+            Some(&[measured("tests"), improvement("old", "p1")]),
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let export = |id: &str| made.call(json!({"act":"experiment","id":id}));
+        let case = export("i1-1").await.unwrap();
+        let digest = case["binding"].as_str().unwrap();
+        assert_eq!(digest.len(), 64);
+        assert!(digest.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            case,
+            json!({
+                "schema_version":1,"id":"i1-1","revision":0,"binding":digest,"metric":"tests",
+                "target":"project","signals":{"orders":1,"cited":1,"eligible":0,"affected":0}
+            })
+        );
+        assert_eq!(export("i1-1").await.unwrap(), case);
+        for id in ["i1-2", "i1-3", "missing"] {
+            assert!(export(id).await.is_err());
+        }
+        made.call(record(
+            "i1-1",
+            0,
+            json!({"kind":"dismiss","reason":"later"}),
+        ))
+        .await
+        .unwrap();
+        assert!(export("i1-1").await.is_err());
+        assert_eq!(count(&made.env, "threads"), 0);
+    });
+}

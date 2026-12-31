@@ -3106,3 +3106,75 @@ fn shell_word_reads_back_byte_for_byte_in_bash() {
         assert_eq!(String::from_utf8(read.stdout).unwrap(), path, "{word}");
     }
 }
+
+#[test]
+fn factory_experiment_binary_validates_inputs_before_connecting() {
+    let dir = temp_dir();
+    let socket = recording_server_with_result(Some(json!({"id":"i2-1"})));
+    let env = [("FLEET_SOCKET".to_owned(), text(&socket.path).to_owned())];
+    let invoke = |args: &[&str]| capture(Path::new(env!("CARGO_BIN_EXE_fleet")), args, &env);
+    for args in [
+        vec!["order", "study", "--experiment", "--help"],
+        vec!["--help", "order", "study", "--record-file"],
+        vec!["order", "study", "--record-file", "--help"],
+    ] {
+        let out = invoke(&args);
+        assert_eq!(out.status, Some(0), "{args:?}");
+        assert!(out.stderr.is_empty() && out.stdout.contains("--experiment"));
+    }
+    let file = write(dir.path(), "record with spaces.json", "{");
+    let run = |flags: &[&str]| invoke(&[&["order", "study"][..], flags].concat());
+    for flags in [
+        vec!["--record-file"],
+        vec!["--experiment"],
+        vec!["--experiment", "--run"],
+        vec!["--record-file", "--run"],
+        vec!["--experiment", "i2-1", "--", "--run"],
+        vec!["--unknown"],
+        vec!["--experiment="],
+        vec!["--record-file="],
+        vec!["--record-file", &file, "--run"],
+        vec!["--experiment", "i1-1", "--dismiss", "i1-1"],
+        vec!["--experiment", "i1-1", "--experiment=i2-1"],
+        vec!["--record-file", &file, "--record-file", &file],
+        vec!["--experiment", "i1-1", "--record-file", &file],
+        vec!["--run", "--run"],
+    ] {
+        let out = run(&flags);
+        assert_eq!(out.status, Some(2), "{flags:?} {}", out.stderr);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    for bad in [
+        "{".into(), "[]".into(), " ".repeat(65537),
+        r#"{"id":"i2-1","revision":0,"change":{"kind":"activate","also":"launch"}}"#.into(),
+        r#"{"id":"i2-1","revision":-1,"change":{"kind":"activate"}}"#.into(),
+        r#"{"id":"i2-1","id":"i2-2","revision":0,"change":{"kind":"activate"}}"#.into(),
+        r#"{"id":"i2-1","revision":0,"change":{"kind":"launch","request":" "}}"#.into(),
+        r#"{"id":"o1","revision":0,"change":{"kind":"outcome","outcome":"escaped","cause":"plan","pr":0}}"#.into(),
+    ]{
+        fs::write(&file,bad).unwrap();
+        let out=run(&["--record-file",&file]);
+        assert_eq!(out.status,Some(1),"{}",out.stderr);
+        assert!(out.stdout.is_empty() && !out.stderr.is_empty());
+    }
+    assert!(socket.requests.lock().unwrap().is_empty());
+    let change = json!({"kind":"launch","request":"--dry 'quoted' $(example)\nsecond line"});
+    let record = json!({"id":"i2-1","revision":2,"change":change});
+    fs::write(&file, record.to_string()).unwrap();
+    for flags in [vec!["--experiment=i2-1"], vec!["--record-file", &file]] {
+        let out = run(&flags);
+        assert_eq!(out.status, Some(0), "{}", out.stderr);
+        assert_eq!(
+            serde_json::from_str::<Value>(&out.stdout).unwrap(),
+            json!({"id":"i2-1"})
+        );
+        assert!(out.stderr.is_empty());
+    }
+    assert_eq!(
+        socket.requests.lock().unwrap()[..],
+        [
+            json!({"method":"order-study","params":{"act":"experiment","id":"i2-1"}}),
+            json!({"method":"order-study","params":{"act":"learn","id":"i2-1","revision":2,"change":change}}),
+        ]
+    );
+}

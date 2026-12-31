@@ -557,6 +557,13 @@ impl Orders {
             })
     }
 
+    pub(super) fn bound_route(&self, one: &Improvement) -> CallResult<Option<&'static str>> {
+        Ok(self
+            .target(one)?
+            .filter(|p| p.matches(one))
+            .map(|p| p.route()))
+    }
+
     pub(super) fn still_bound(&self, one: &Improvement) -> CallResult<bool> {
         Ok(self.target(one)?.is_some_and(|p| p.matches(one)))
     }
@@ -609,11 +616,6 @@ impl Orders {
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
         let request = request.as_deref().unwrap_or(&found.request).trim();
-        if request.is_empty() || request.chars().count() > 4000 || request.contains('\0') {
-            return Err(CallError::Range(
-                "a brief needs 1 to 4000 characters".into(),
-            ));
-        }
         let launch = Launch {
             id: id.to_string(),
             revision,
@@ -677,6 +679,7 @@ impl Orders {
         match optional_text(&fields, "act")?.as_deref() {
             None => self.studied(),
             Some("run") => self.study_now(),
+            Some("experiment") => self.experiment(&text(&fields, "id")?),
             Some("start") => self.improve(&text(&fields, "id")?).await,
             Some("dismiss") => self.set_aside(&text(&fields, "id")?),
             Some(other) => Err(CallError::Range(format!("{METHOD} takes no act {other}"))),

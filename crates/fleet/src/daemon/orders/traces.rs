@@ -4,7 +4,7 @@
 use super::{Order, Orders};
 use crate::daemon::socket::CallResult;
 use crate::harness::transcripts::{Budget, TranscriptKind, cwd_forms, study_files};
-use crate::storage::db::SessionOutcome;
+use crate::storage::db::SessionRecord;
 use crate::time::{iso_string, parse_ms};
 use serde_json::{Value, json};
 use std::io::Read;
@@ -94,20 +94,16 @@ impl Orders {
         })
     }
 
-    pub(super) fn windows(&self, order: &Order) -> CallResult<(Vec<Value>, usize)> {
+    pub(super) fn windows(
+        &self,
+        order: &Order,
+        sessions: &[SessionRecord],
+    ) -> CallResult<(Vec<Value>, usize)> {
         let mut windows = Vec::new();
-        let mut offered = 0;
         let Some(closed) = order.closed_at.as_deref() else {
             return Ok((windows, 0));
         };
-        'panes: for pane in self.storage.thread_sessions(&order.thread)? {
-            if pane.outcome == Some(SessionOutcome::SpawnFailed)
-                || pane.started_at < order.created_at
-                || pane.started_at.as_str() > closed
-            {
-                continue;
-            }
-            offered += 1;
+        'panes: for pane in sessions {
             let (Some(kind), Some(cwd)) =
                 (TranscriptKind::parse(&pane.harness), pane.cwd.as_deref())
             else {
@@ -127,7 +123,7 @@ impl Orders {
             }
             let forms = cwd_forms(cwd);
             let mut handover = None;
-            for (other, overlaps) in self.storage.concurrent_session_dirs(&pane, to)? {
+            for (other, overlaps) in self.storage.concurrent_session_dirs(pane, to)? {
                 if !cwd_forms(&other).iter().any(|path| forms.contains(path)) {
                     continue;
                 }
@@ -155,7 +151,7 @@ impl Orders {
                 "requestedModel":requested,"profile":pane.profile,"mode":pane.mode}),
             );
         }
-        let omitted = offered - windows.len();
+        let omitted = sessions.len() - windows.len();
         Ok((windows, omitted))
     }
 

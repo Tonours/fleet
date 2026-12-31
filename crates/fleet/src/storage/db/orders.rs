@@ -22,7 +22,7 @@ impl OrderPhase {
 }
 
 pub(crate) enum OrderWindow<'a> {
-    Before(&'a str, &'a Learning),
+    Before(&'a studies::StudyBoundary, &'a Learning),
     After(&'a Learning),
 }
 
@@ -309,15 +309,23 @@ impl Storage {
         cited: Option<&[String]>,
     ) -> Result<Vec<Order>, StorageError> {
         self.with("read comparison window", |conn| {
-            let record = match window {
-                OrderWindow::Before(_, record) | OrderWindow::After(record) => record,
+            let (record, first) = match window {
+                OrderWindow::Before(boundary, record) => (record, boundary.first.as_deref()),
+                OrderWindow::After(record) => (record, None),
             };
             let last = record.get("activate")["lastOrder"].as_str();
             let (when, sort, at) = match window {
-                OrderWindow::Before(first, _) => (
-                    "o.closed_at < ?3 AND (?6 IS NULL OR o.rowid <= (SELECT rowid FROM factory_orders WHERE id = ?6))",
+                // As with follow-ups, the admission order breaks millisecond
+                // ties unless the facts show that the two orders overlapped.
+                OrderWindow::Before(boundary, _) => (
+                    "(?6 IS NULL OR o.rowid <= (SELECT rowid FROM factory_orders WHERE id = ?6))
+                     AND (o.closed_at < ?3 OR (o.closed_at = ?3
+                       AND o.rowid < (SELECT rowid FROM factory_orders WHERE id = ?7)
+                       AND COALESCE(
+                         (SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') <
+                         (SELECT MIN(seq) FROM factory_facts WHERE order_id = ?7 AND kind <> 'cost'), 1)))",
                     "o.closed_at DESC, o.rowid DESC",
-                    Some(first),
+                    Some(boundary.at.as_str()),
                 ),
                 OrderWindow::After(_) if last.is_some() => (
                     "o.rowid > (SELECT rowid FROM factory_orders WHERE id = ?6)",
@@ -332,7 +340,7 @@ impl Storage {
                 &format!(
                     "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
                      AND o.id IS NOT ?2
-                     AND (?7 IS NULL OR o.id IN (SELECT value FROM json_each(?7)))
+                     AND (?8 IS NULL OR o.id IN (SELECT value FROM json_each(?8)))
                      AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
                      AND (o.project, o.repo) IN (
                         SELECT q.project, q.repo FROM factory_orders q
@@ -340,7 +348,7 @@ impl Storage {
                         ON q.id = json_extract(e.value, '$.order'))
                      ORDER BY {sort} LIMIT ?5"
                 ),
-                params![one.study, one.work, at, one.id, limit, last, cited.map(json_text).transpose()?],
+                params![one.study, one.work, at, one.id, limit, last, first, cited.map(json_text).transpose()?],
                 order_row,
             )
         })

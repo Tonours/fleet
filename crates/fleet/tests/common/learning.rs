@@ -665,6 +665,28 @@ fn upgraded_work_binds_the_original_checkout_through_a_symlink() {
 }
 
 #[test]
+fn upgraded_work_accepts_a_new_alias_for_the_same_checkout() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let id = work(&made).await;
+        upgrade_study(&made);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let one = proposal(&made).await;
+        let alias = Path::new(&made.repo).with_extension("alias");
+        std::os::unix::fs::symlink(&made.repo, &alias).unwrap();
+        let reopened = orders(&made.env, spec(alias.to_str().unwrap()));
+        let action = record("i1-1", revision(&one), json!({"kind":"activate"}));
+        reopened.study_call(Some(&action)).await.unwrap();
+        assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+    });
+}
+
+#[test]
 fn upgraded_work_cannot_bind_a_checkout_missing_during_migration() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
@@ -1247,7 +1269,7 @@ fn a_symlinked_reader_tracks_the_modules_beside_its_target() {
         let entry = made.scripts.join("factory-study");
         let target = made.scripts.join("checkout/factory-study");
         let module = "lib/factory-events.mjs";
-        for dir in [&made.scripts, target.parent().unwrap()] {
+        for dir in [made.scripts.as_path(), target.parent().unwrap()] {
             std::fs::create_dir_all(dir.join("lib")).unwrap();
             std::fs::write(dir.join(module), "initial").unwrap();
         }
@@ -1597,6 +1619,45 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
 }
 
 #[test]
+fn a_study_skips_the_sessions_of_pruned_and_reused_thread_ids() {
+    run(async {
+        let made = Studied::new(4, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute_batch("UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'")
+            .unwrap();
+        made.keep_threads();
+        conn.execute_batch(
+            "DELETE FROM threads WHERE id='o-n0';
+             UPDATE threads SET created_at='2026-11-30T00:00:00.000Z' WHERE id='o-n1';
+             UPDATE threads SET project='p2' WHERE id='o-n2';",
+        )
+        .unwrap();
+        for id in ["o-n0", "o-n1", "o-n2"] {
+            made.session(id, "codex", "2026-11-30", "ended");
+        }
+        made.session("o-n3", "pi", "2026-11-30", "ended");
+        conn.execute_batch("UPDATE sessions SET cwd='/work/'||thread")
+            .unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let shown = made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        for order in asked["orders"].as_array().unwrap() {
+            if order["id"] == "o-n3" {
+                assert_eq!(order["request"], "the original request");
+                assert_eq!(order["windows"].as_array().unwrap().len(), 1);
+            } else {
+                assert_eq!(order["windows"], json!([]), "{order}");
+                assert_eq!(order["omittedSessions"], 0);
+                assert!(!order["request"].as_str().unwrap().contains("original"));
+            }
+        }
+        assert_eq!(shown["last"]["tools"], json!({"pi":1, "unknown":3}));
+    });
+}
+
+#[test]
 fn trace_windows_exclude_aliases_of_a_shared_cwd_and_assign_a_handover_once() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));
@@ -1606,6 +1667,7 @@ fn trace_windows_exclude_aliases_of_a_shared_cwd_and_assign_a_handover_once() {
             [],
         )
         .unwrap();
+        made.keep_threads();
         let real = Path::new(&made.env.dir).join("work");
         let alias = real.with_file_name("link");
         std::fs::create_dir_all(&real).unwrap();
@@ -1648,6 +1710,7 @@ fn an_overlap_at_a_handover_omits_both_ambiguous_windows() {
             [],
         )
         .unwrap();
+        made.keep_threads();
         for (id, thread, start, stop) in [
             ("before", "o-n0", "00:00", "00:02"),
             ("overlap", "other", "00:01", "00:03"),
@@ -1680,6 +1743,7 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
             [],
         )
         .unwrap();
+        made.keep_threads();
         let launch =
             json!({"harness":{"kind":"codex","model":"proposed","args":["private-argument"]}});
         let from = "2026-11-30T00:00:00.000Z";
@@ -1854,6 +1918,7 @@ fn factory_experiment_shares_the_study_reader_with_etabli() {
                 [],
             )
             .unwrap();
+        made.keep_threads();
         made.session("ofeedbeef1", "pi", "2026-12-01", "ended");
         let dir = Path::new(&made.env.dir).join("pi/sessions/--work--");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2297,6 +2362,7 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
             [],
         )
         .unwrap();
+        made.keep_threads();
         let folder = Path::new(&made.env.dir).join("codex/sessions/2026/11/30");
         std::fs::create_dir_all(&folder).unwrap();
         for n in 0..15 {
@@ -2837,6 +2903,34 @@ fn the_next_study_knows_the_launch_was_edited_without_receiving_the_edit() {
         assert_eq!(asked["settled"][0]["id"], "i1-1");
         assert_eq!(asked["settled"][0]["edited"], true);
         assert!(!asked["settled"].to_string().contains("private fixture"));
+    });
+}
+
+#[test]
+fn the_reference_window_breaks_closure_ties_at_the_first_discovery_admission() {
+    run(async {
+        let made = Studied::new(0, true, Some(&[]));
+        let at = "2026-06-08T10:00:00.000Z";
+        for slug in ["reference", "overlap"] {
+            dated(&made, &made.repo, slug, at, &failed("test"));
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        dated(&made, &made.repo, "n0", at, &failed("test"));
+        // A late cost reading does not close an order. The other order
+        // finished after the new admission, despite its earlier rowid.
+        db(&made.env).execute_batch(
+            "INSERT INTO factory_facts(order_id,source_key,kind,producer,body,observed_at)
+             SELECT id,id||':last',CASE slug WHEN 'reference' THEN 'cost' ELSE 'phase' END,
+                    'daemon','{}',closed_at FROM factory_orders WHERE slug IN ('reference','overlap')"
+        ).unwrap();
+        // The second admission must not move the boundary past the overlap.
+        dated(&made, &made.repo, "n1", at, &failed("test"));
+        made.answers(&json!([]), &[measured("check")]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        let comparison = &reply["improvements"][0]["learning"]["comparison"];
+        assert_eq!(comparison["before"]["ids"], json!(["o-reference"]));
     });
 }
 

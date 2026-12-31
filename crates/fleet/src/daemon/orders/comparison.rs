@@ -60,11 +60,15 @@ impl Orders {
         let Ok(metric) = serde_json::from_value::<Metric>(one.body["metric"].clone()) else {
             return Ok(Value::Null);
         };
-        let Some((trigger, first)) = self.storage.study_boundary(one.study)? else {
+        let Some(boundary) = self.storage.study_boundary(one.study)? else {
             return Ok(Value::Null);
         };
-        let (before, mut observed) =
-            self.window(one, OrderWindow::Before(&first, record), metric, readings)?;
+        let (before, mut observed) = self.window(
+            one,
+            OrderWindow::Before(&boundary, record),
+            metric,
+            readings,
+        )?;
         let after = if record.at("activate").is_some() {
             let (after, rows) = self.window(one, OrderWindow::After(record), metric, readings)?;
             observed.extend(rows);
@@ -73,7 +77,7 @@ impl Orders {
             None
         };
         Ok(json!({
-            "trigger":trigger,"from":parse_ms(&first),"before":before,"after":after,
+            "trigger":boundary.trigger,"from":parse_ms(&boundary.at),"before":before,"after":after,
             "provenance":provenance(&observed),
         }))
     }

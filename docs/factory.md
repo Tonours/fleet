@@ -94,6 +94,8 @@ assessment keeps the previous one and leaves the order journal intact
 The overview covers the last 40 closed orders. Each comparison uses only
 the project and repository pairs that supplied the quotes. Reference orders
 closed before the earliest start among orders studied for the first time.
+Within that millisecond, an earlier admission counts unless its closing
+fact came after the new order began. Later cost readings do not count.
 If every order was studied before, the cutoff is the start of this study.
 A late correction therefore cannot move the cutoff back to an old incident.
 Later orders must start after activation and be closed. Fleet records the

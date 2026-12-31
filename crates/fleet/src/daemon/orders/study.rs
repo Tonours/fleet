@@ -151,6 +151,12 @@ struct Target {
     route: &'static str,
 }
 
+struct StudyInput {
+    input: Value,
+    bindings: BTreeMap<String, Target>,
+    tools: BTreeMap<String, usize>,
+}
+
 /// Until schema 106 a pending proposal only named a project. Require the
 /// owner to identify the checkout and confirm the offer they read.
 #[derive(Deserialize, Serialize)]
@@ -335,7 +341,11 @@ impl Orders {
 
     /// Starts a study of `orders`, on record before it runs.
     fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
-        let (input, bindings) = self.told_of(orders)?;
+        let StudyInput {
+            input,
+            bindings,
+            tools,
+        } = self.told_of(orders)?;
         // Record exactly what the reader saw. Any later correction is still due,
         // even if it arrived before this study finished.
         let revisions: BTreeMap<_, _> = input["orders"]
@@ -349,7 +359,6 @@ impl Orders {
                 ))
             })
             .collect();
-        let tools = self.tools_of(orders)?;
         let script = self.etabli().map_err(CallError::other)?;
         let script = script.join("scripts/factory-study");
         if !script.exists() {
@@ -394,23 +403,48 @@ impl Orders {
     }
 
     /// What the script is told of the orders, and of what was proposed before.
-    fn told_of(&self, orders: &[String]) -> CallResult<(Value, BTreeMap<String, Target>)> {
+    fn told_of(&self, orders: &[String]) -> CallResult<StudyInput> {
         let mut readings = Readings::default();
         let mut told = Vec::new();
+        let mut tools = Vec::new();
         let mut from = BTreeSet::new();
         for id in orders {
             let order = self.known(id)?;
-            let thread = self
-                .storage
-                .thread(&order.thread)?
-                .filter(|t| t.created_at == order.created_at && t.project == order.project);
-            let request = thread.map_or_else(
-                || "its thread was pruned, and the request with it".to_string(),
-                |thread| thread.task,
-            );
+            // An order outlives its thread and the id can be reused. The request,
+            // trace paths and tool counts must all come from the same admission.
+            let thread = self.storage.thread(&order.thread)?.filter(|t| {
+                t.created_at == order.created_at
+                    && t.project == order.project
+                    && t.slug == order.slug
+                    && t.repo.as_deref() == Some(&order.repo)
+            });
+            let (request, sessions) = if let Some(thread) = thread {
+                let mut sessions = self.storage.thread_sessions(&thread.id)?;
+                sessions.retain(|pane| {
+                    pane.outcome != Some(SessionOutcome::SpawnFailed)
+                        && pane.started_at >= order.created_at
+                        && Some(&pane.started_at) <= order.closed_at.as_ref()
+                });
+                (thread.task, sessions)
+            } else {
+                (
+                    "its thread was pruned, and the request with it".to_string(),
+                    Vec::new(),
+                )
+            };
+            if sessions.is_empty() {
+                tools.push(UNKNOWN.to_string());
+            } else {
+                tools.extend(
+                    sessions
+                        .iter()
+                        .map(|pane| pane.harness.clone())
+                        .collect::<BTreeSet<_>>(),
+                );
+            }
             // Older readers can still analyze the facts. Only a reader that
             // understands the ownership contract gets the trace windows.
-            let (windows, omitted) = self.windows(&order)?;
+            let (windows, omitted) = self.windows(&order, &sessions)?;
             let facts = self.storage.order_facts(id)?;
             readings.scan(&order, &facts);
             let facts: Vec<Value> = facts
@@ -471,36 +505,14 @@ impl Orders {
                 "comparison": progress["comparison"], "report": progress["report"],
             }));
         }
-        Ok((
-            json!({
+        Ok(StudyInput {
+            input: json!({
                 "targets": targets, "settled": settled, "orders": told,
                 "diagnostics": self.diagnostics(&mut readings)?,
             }),
             bindings,
-        ))
-    }
-
-    /// How many of `orders` each tool worked on until they closed. One that changed
-    /// tool counts for each, and the sessions of a pruned thread are lost.
-    fn tools_of(&self, orders: &[String]) -> CallResult<BTreeMap<String, usize>> {
-        let mut tools = Vec::new();
-        for id in orders {
-            let order = self.known(id)?;
-            let sessions = self.storage.thread_sessions(&order.thread)?.into_iter();
-            let own: BTreeSet<String> = sessions
-                .filter(|session| session.outcome != Some(SessionOutcome::SpawnFailed))
-                .filter(|session| {
-                    session.started_at >= order.created_at
-                        && Some(&session.started_at) <= order.closed_at.as_ref()
-                })
-                .map(|session| session.harness)
-                .collect();
-            if own.is_empty() {
-                tools.push(UNKNOWN.to_string());
-            }
-            tools.extend(own);
-        }
-        Ok(counted(tools))
+            tools: counted(tools),
+        })
     }
 
     fn study_folder(&self, seq: i64) -> PathBuf {
@@ -729,9 +741,10 @@ impl Orders {
             _ => return Ok(None),
         };
         let held = project.repos.iter().any(|repo| {
-            legacy.is_none_or(|old| old == repo)
-                && Launch::checkout(&project.slug, repo, route)
-                    .is_some_and(|(key, _)| one.body["binding"] == key)
+            // Migration recorded the canonical checkout. A new alias to
+            // that directory is valid, a replacement at the old name is not.
+            Launch::checkout(&project.slug, repo, route)
+                .is_some_and(|(key, _)| one.body["binding"] == key)
         });
         Ok(held.then_some(route))
     }

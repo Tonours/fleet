@@ -7018,6 +7018,15 @@ impl Studied {
         std::fs::write(self.scripts.join("study.json"), report.to_string()).expect("report");
     }
 
+    /// Keep the original admission for a study that will read pane sessions.
+    fn keep_threads(&self) {
+        db(&self.env).execute_batch(
+            "INSERT INTO threads (id, project, slug, dir, repo, task, state, created_by, created_at, updated_at, resolved_at)
+             SELECT thread, project, slug, repo, repo, 'the original request', 'resolved', 'owner', created_at, closed_at, closed_at
+             FROM factory_orders",
+        ).unwrap();
+    }
+
     /// A session of the agent of an order that closed on December 1st.
     fn session(&self, order: &str, tool: &str, day: &str, outcome: &str) {
         db(&self.env)
@@ -7104,6 +7113,7 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
         db(&made.env)
             .execute_batch("UPDATE factory_orders SET created_at='2026-11-28T00:00:00.000Z'; UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
             .expect("another project");
+        made.keep_threads();
         for (order, tool, day, outcome) in [
             ("o-n0", "claude", "2026-11-29", "ended"),
             ("o-n0", "claude", "2026-11-30", "ended"),

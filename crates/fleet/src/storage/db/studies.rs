@@ -15,6 +15,13 @@ string_enum!(ImprovementState {
     Dismissed => "dismissed",
 });
 
+pub(crate) struct StudyBoundary {
+    pub trigger: i64,
+    pub at: String,
+    /// The earliest new admission. A batch of corrections alone has none.
+    pub first: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Study {
     pub seq: i64,
@@ -123,21 +130,24 @@ impl Storage {
 
     /// A late correction brings an order back into the batch without
     /// moving its reference period back to the original incident.
-    pub fn study_boundary(&self, seq: i64) -> Result<Option<(i64, String)>, StorageError> {
+    pub(crate) fn study_boundary(&self, seq: i64) -> Result<Option<StudyBoundary>, StorageError> {
         self.with("read reference period", |conn| {
             query_one(
                 conn,
-                "SELECT json_array_length(s.orders), COALESCE((
-                    SELECT MIN(created_at) FROM factory_orders WHERE id IN (
+                "SELECT json_array_length(s.orders), COALESCE(o.created_at, s.started_at), o.id
+                 FROM factory_studies s LEFT JOIN factory_orders o ON o.id IN (
                         SELECT value FROM json_each(s.orders)
                         EXCEPT
                         SELECT batch.value FROM factory_studies prior JOIN json_each(prior.orders) batch
                         WHERE prior.seq < s.seq AND prior.status='complete'
-                    )
-                 ), s.started_at)
-                 FROM factory_studies s WHERE s.seq=?",
+                 )
+                 WHERE s.seq=? ORDER BY o.created_at, o.rowid LIMIT 1",
                 [seq],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok(StudyBoundary {
+                    trigger: row.get(0)?,
+                    at: row.get(1)?,
+                    first: row.get(2)?,
+                }),
             )
         })
     }

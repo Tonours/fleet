@@ -840,7 +840,7 @@ test('the grip of a large message over the day keeps the keyboard until a second
   await text.fill(words);
   const grip = page.locator('[data-part=grip]').filter({ visible: true });
   const button = page.getByRole('button', { name: 'Agrandir le champ' });
-  await expect.poll(() => button.evaluate((el) => [el.offsetWidth, el.offsetHeight])).toEqual([44, 44]);
+  await expect.poll(() => button.evaluate((el: HTMLButtonElement) => [el.offsetWidth, el.offsetHeight])).toEqual([44, 44]);
   const hand = await finger(page);
   const pull = async (by: number, cancelled = false) => {
     await expect(grip).toBeInViewport();

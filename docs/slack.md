@@ -426,7 +426,7 @@ An action on a threaded reply may return to the parent conversation. An action i
 
 Any remaining feedback gets ping-pong, however minor. :warning: is reserved for a run that could not produce a reliable result.
 
-**The reply** leads with one short French sentence, such as `2 retours à corriger` or `rien à signaler sur ce commit`. Its context line gives the status, reviewed commit and GitHub link. Execution details stay in the discussion's report. When one request covered several PRs, each verdict reply starts with its PR link, as in `<https://github.com/o/r/pull/7|github.com/o/r/pull/7> C'est approved`. A request made with `fleet review` has no Slack channel: Fleet posts nothing for it, but a Slack message that joins it gets the status reactions and a shortcut return.
+**The reply** leads with one short French sentence, such as `2 retours à corriger` or `rien à signaler sur ce commit`. Its context line gives the status, reviewed commit and GitHub link. Execution details stay in the discussion's report. When one request covered several PRs, each verdict reply starts with its PR link, as in `<https://github.com/o/r/pull/7|github.com/o/r/pull/7> C'est approved`. A request made with `fleet review` has no Slack channel: Fleet posts no verdict to any channel (on a definitive failure it still sends the usual owner diagnostic alert), while a Slack request joining a running local review on the same commit adopts its Slack thread for the verdict and follow-up.
 
 **The reactions** go on both your review request and the parent PR message, once when they are the same message. fleet removes its own :eyes: from each and leaves other people's reactions in place. A message carrying several reviews (the shared parent, or a request that started several) shows one reaction for the latest review of each PR attached to it, the first that applies:
 
@@ -487,9 +487,10 @@ Limits:
 
 - fleet reads the PR every minute, then every 15 minutes once 7 days pass with no push or author reply. One run per PR at a time; a head or reply already verified starts nothing. While another request's review of the PR waits for its next attempt, the follow-up waits too.
 - An automatic run never starts on a head you approved, while GitHub holds that approval. An approval given between two runs leaves the reaction as it was.
-- A run that ends without a report [starts again](#when-a-review-ends-without-a-verdict) like any other. Once no attempt is left, it sends only your alert, plus the usual error message when the thread is a DM, keeps :table_tennis_paddle_and_ball: on the public messages, and the next push starts another run.
+- A run that ends without a report [starts again](#when-a-review-ends-without-a-verdict) like any other. Once no attempt is left, it sends only your alert (for both Slack and `fleet review` requests), plus the usual error message when the thread is a DM, keeps :table_tennis_paddle_and_ball: on the public messages, and the next push starts another run.
 - A start the review route refuses (paused fleet, GitHub unavailable) is retried at the next sweep without counting as a run.
-- Your own PRs are never followed. A request made in Fleet Desktop or with `fleet review` is followed too, with its verdicts on the board alone. One request follows a PR at a time, and none while a Slack thread follows it. A push that another review already gave a verdict on starts nothing.
+- Your own PRs are never followed. A request made in Fleet Desktop or with `fleet review` follows its PR with the same rules: verdicts stay on GitHub and the board, nothing is posted in a Slack channel, and a definitive failure sends the usual owner alert. When a PR is requested from both Slack and `fleet review`, Fleet keeps a single follow-up anchored on the Slack thread (including when Slack joins a running or retrying local review). A push that another review already gave a verdict on starts nothing.
+- Follow-ups survive a daemon restart and appear in `fleet context` under `reviewFollowups`.
 - Resolving a review you asked for again before its verdict also stops the review of that push, unless an earlier verdict already had the PR followed.
 
 ### What the review worker does

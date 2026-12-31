@@ -6723,6 +6723,328 @@ fn asking_in_slack_takes_over_a_review_asked_outside_it() {
     }
 }
 
+// it: Slack adopting a running, retrying or simultaneously admitted local review merges into a
+// single Slack-anchored follow-up
+#[test]
+fn adopting_a_running_or_retrying_local_review_merges_into_a_single_slack_followup() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let now = "2026-12-22T10:00:30.000Z";
+    let local_row = fleet::storage::db::SlackReview {
+        channel: String::new(),
+        root_ts: "local-1".into(),
+        request_ts: "local-1".into(),
+        ..waiting_review_row("first", 7)
+    };
+    storage
+        .record_thread_with_slack(
+            &review_discussion("first"),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                local_row.clone(),
+            ))),
+        )
+        .unwrap();
+    storage
+        .open_review_followup(&local_row, 1_000, 2_000)
+        .unwrap();
+    let mut spent = storage.open_review_followups().unwrap().remove(0);
+    spent.runs = 3;
+    storage.save_review_followup(&spent).unwrap();
+
+    // Slack asks for the same head while the local review is running.
+    let slack = fleet::storage::db::SlackReview {
+        channel: "C9".into(),
+        root_ts: "9.0".into(),
+        request_ts: "9.1".into(),
+        ..asked_review("o/r", 7, "me")
+    };
+    assert_eq!(
+        storage
+            .hasten_slack_review_retry(&slack, now)
+            .unwrap()
+            .as_deref(),
+        Some("first")
+    );
+    let updated = storage.slack_review("first").unwrap().unwrap();
+    assert_eq!(
+        (
+            updated.channel.as_str(),
+            updated.root_ts.as_str(),
+            updated.request_ts.as_str()
+        ),
+        ("C9", "9.0", "9.1")
+    );
+    let open = storage.open_review_followups().unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(
+        (
+            open[0].channel.as_str(),
+            open[0].root_ts.as_str(),
+            open[0].request_ts.as_str(),
+            open[0].thread.as_str(),
+            open[0].runs,
+            open[0].verified_at
+        ),
+        ("C9", "9.0", "9.1", "first", 0, 1_000)
+    );
+
+    // Simultaneous admission race helper adopts a pending local review + migrates its follow-up,
+    // and is a no-op once a Slack channel is already set.
+    let second_local = fleet::storage::db::SlackReview {
+        channel: String::new(),
+        root_ts: "local-2".into(),
+        request_ts: "local-2".into(),
+        ..waiting_review_row("second", 8)
+    };
+    storage
+        .record_thread_with_slack(
+            &review_discussion("second"),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                second_local.clone(),
+            ))),
+        )
+        .unwrap();
+    storage
+        .open_review_followup(&second_local, 3_000, 4_000)
+        .unwrap();
+    assert!(
+        storage
+            .adopt_running_local_review("second", "C8", "8.0", "8.1", "o/r", 8)
+            .unwrap()
+    );
+    assert!(
+        !storage
+            .adopt_running_local_review("second", "C7", "7.0", "7.1", "o/r", 8)
+            .unwrap()
+    );
+    let pr8: Vec<_> = storage
+        .open_review_followups()
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.number == 8)
+        .collect();
+    assert_eq!(pr8.len(), 1);
+    assert_eq!(
+        (pr8[0].channel.as_str(), pr8[0].root_ts.as_str()),
+        ("C8", "8.0")
+    );
+
+    // A pending local review whose verdict is already stored (before settlement) is also adopted.
+    let stored_local = fleet::storage::db::SlackReview {
+        channel: String::new(),
+        root_ts: "local-3".into(),
+        request_ts: "local-3".into(),
+        ..waiting_review_row("third", 9)
+    };
+    storage
+        .record_thread_with_slack(
+            &review_discussion("third"),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                stored_local.clone(),
+            ))),
+        )
+        .unwrap();
+    storage
+        .set_slack_review_result(
+            "third",
+            r#"{"verdict":"changes-requested","summary":"1 finding","review_url":null}"#,
+        )
+        .unwrap();
+    storage
+        .open_review_followup(&stored_local, 5_000, 6_000)
+        .unwrap();
+    assert!(
+        storage
+            .adopt_running_local_review("third", "C6", "6.0", "6.1", "o/r", 9)
+            .unwrap()
+    );
+    let adopted_third = storage.slack_review("third").unwrap().unwrap();
+    assert_eq!(
+        (
+            adopted_third.channel.as_str(),
+            adopted_third.root_ts.as_str(),
+            adopted_third.request_ts.as_str()
+        ),
+        ("C6", "6.0", "6.1")
+    );
+    let pr9: Vec<_> = storage
+        .open_review_followups()
+        .unwrap()
+        .into_iter()
+        .filter(|f| f.number == 9)
+        .collect();
+    assert_eq!(pr9.len(), 1);
+    assert_eq!(
+        (pr9[0].channel.as_str(), pr9[0].root_ts.as_str()),
+        ("C6", "6.0")
+    );
+}
+
+// it: retention prune keeps a resolved review thread while an open follow-up points to it so
+// project-scoped context never loses its project, and prunes it once the follow-up closes
+#[test]
+fn prune_keeps_review_thread_while_its_followup_is_open() {
+    let dir = temp_dir();
+    let storage = open(&db_path(&dir));
+    let row = fleet::storage::db::SlackReview {
+        channel: String::new(),
+        root_ts: "local-1".into(),
+        request_ts: "local-1".into(),
+        ..waiting_review_row("th-kept", 7)
+    };
+    storage
+        .record_thread_with_slack(
+            &review_discussion("th-kept"),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                row.clone(),
+            ))),
+        )
+        .unwrap();
+    storage
+        .set_thread_state(
+            "th-kept",
+            fleet::storage::db::ThreadState::Working,
+            &fleet::storage::db::ThreadFields::default(),
+        )
+        .unwrap();
+    assert!(
+        storage
+            .resolve_thread(
+                "th-kept",
+                &fleet::storage::db::Resolved {
+                    resolution: fleet::storage::db::ThreadResolution::Done,
+                    head: None,
+                    kept: None,
+                },
+            )
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        storage
+            .finish_slack_review_reaction("th-kept", false, "2026-12-22T10:05:00.000Z", 0)
+            .unwrap()
+    );
+    storage.open_review_followup(&row, 1_000, 2_000).unwrap();
+
+    let future = "2099-01-01T00:00:00.000Z";
+    storage.prune(future).unwrap();
+    assert!(
+        storage.thread("th-kept").unwrap().is_some(),
+        "thread kept while follow-up is open"
+    );
+
+    let snapshot = storage.thread("th-kept").unwrap().unwrap();
+    let mut allowed = std::collections::HashSet::new();
+    allowed.insert("th-kept".to_string());
+    let report = storage
+        .prune_threads(&[snapshot], &allowed, i64::MAX, false)
+        .unwrap();
+    assert!(report.removed.is_empty());
+    assert_eq!(
+        report.retained.get("th-kept").map(String::as_str),
+        Some("open review follow-up")
+    );
+    assert!(
+        storage.thread("th-kept").unwrap().is_some(),
+        "manual thread prune protects open review follow-up"
+    );
+
+    storage
+        .close_review_followup("", "local-1", "o/r", 7, "merged or closed")
+        .unwrap();
+    storage.prune(future).unwrap();
+    assert!(
+        storage.thread("th-kept").unwrap().is_none(),
+        "thread pruned once follow-up closes"
+    );
+
+    // An undelivered local diagnostic keeps both its review and thread past retention, and once
+    // delivered its diagnostic receipt is retained for as long as the review stays open so it is
+    // never replayed after retention.
+    let diag_row = fleet::storage::db::SlackReview {
+        channel: String::new(),
+        root_ts: "local-diag".into(),
+        request_ts: "local-diag".into(),
+        ..waiting_review_row("th-diag", 11)
+    };
+    storage
+        .record_thread_with_slack(
+            &review_discussion("th-diag"),
+            Some(&fleet::storage::db::SlackStart::Review(Box::new(
+                diag_row.clone(),
+            ))),
+        )
+        .unwrap();
+    storage
+        .set_thread_state(
+            "th-diag",
+            fleet::storage::db::ThreadState::Working,
+            &fleet::storage::db::ThreadFields::default(),
+        )
+        .unwrap();
+    storage
+        .resolve_thread(
+            "th-diag",
+            &fleet::storage::db::Resolved {
+                resolution: fleet::storage::db::ThreadResolution::Done,
+                head: None,
+                kept: None,
+            },
+        )
+        .unwrap();
+    storage
+        .set_slack_review_result(
+            "th-diag",
+            r#"{"verdict":"inconclusive","summary":"lost","review_url":null}"#,
+        )
+        .unwrap();
+    storage
+        .finish_slack_review_reaction("th-diag", true, "2026-12-22T10:05:00.000Z", 0)
+        .unwrap();
+    storage.prune(future).unwrap();
+    assert_eq!(
+        storage.undelivered_local_review_diagnostics().unwrap(),
+        vec!["th-diag".to_string()],
+        "undelivered diagnostic survives retention"
+    );
+    assert!(storage.thread("th-diag").unwrap().is_some());
+
+    // Record delivery receipt and open a follow-up that keeps the review row alive: pruning must
+    // retain the diagnostic receipt so it is never replayed.
+    storage
+        .open_review_followup(&diag_row, 1_000, 2_000)
+        .unwrap();
+    storage
+        .insert_slack_post(&fleet::storage::db::NewSlackPost {
+            channel: "D0DM".into(),
+            ts: "11.1".into(),
+            kind: fleet::storage::db::SlackKind::Review,
+            item: "th-diag".into(),
+            thread: Some("th-diag".into()),
+            generation: "diagnostic".into(),
+            posted_at: "2026-12-22T10:06:00.000Z".into(),
+        })
+        .unwrap();
+    storage
+        .slack_mark_rendered(
+            "D0DM",
+            "11.1",
+            0,
+            "2026-12-22T10:06:00.000Z",
+            Some("2026-12-22T10:06:00.000Z"),
+        )
+        .unwrap();
+    storage.prune(future).unwrap();
+    assert!(
+        storage
+            .undelivered_local_review_diagnostics()
+            .unwrap()
+            .is_empty(),
+        "delivered diagnostic receipt survives retention and does not replay"
+    );
+}
+
 // it: asking again for a review that runs gives it all its attempts and time back, not to a
 // neighbor nor to a settled one
 #[test]

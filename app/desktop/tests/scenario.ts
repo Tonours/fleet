@@ -129,7 +129,7 @@ export const readAt = Date.parse(fixture.at);
 
 export function scenario(now = readAt) {
   const date = (minutes: number) => new Date(now - minutes * 60000).toISOString();
-  const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, settled: false, batch: 0 };
+  const state = { epoch: 'demo', latest: 1200, floor: 1, done: 0, offline: false, late: false, settled: false, batch: 0 };
   function page(query: Query = {}): FeedPage {
     const { latest, floor, epoch } = state;
     const reset = !!query.cursor && (query.cursor.epoch !== epoch || query.cursor.seq > latest);
@@ -269,7 +269,7 @@ export function scenario(now = readAt) {
       // A test may reshape its board in place; the next one must not inherit it.
       ...structuredClone(fixture),
       at: date(0),
-      sources: [{ name: 'GitHub', readAt: date(2), stale: false }],
+      sources: [{ name: 'GitHub', readAt: date(2), stale: state.late }],
       needsYou: { ...structuredClone(fixture.needsYou), questions: { items: q.slice(state.done), more: 0 } },
       threads: {
         items: members.map((m, i) => ({

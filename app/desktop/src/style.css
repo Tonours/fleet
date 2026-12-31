@@ -461,6 +461,16 @@
     padding-bottom: 1.5rem;
   }
   [data-part=transcript] > :not(:first-child, [data-part=room]:first-child + *) { margin-top: 1.5rem }
+  /* A message off screen is not drawn (`offscreen.ts`). Drawn or not, its box holds its margins, and the tint of a control
+     goes past its edge. */
+  [data-part=transcript] > article { display: flow-root; overflow-clip-margin: 1.5rem }
+  /* On one page the space over the first lines of a message and under the last ones of a reply is part of the one between
+     two messages. */
+  @media (width < 75rem) or (height < 30rem) {
+    [data-part=transcript] > article:not(:first-child) > :first-child { margin-top: 0 !important }
+    [data-part=transcript] > article:not(:last-child) > :last-child > .reading-copy:last-child
+      :is(ul, ol, blockquote, hr, div, section):last-child:not(.reading-copy :not(:last-child) *) { margin-bottom: 0 !important }
+  }
   [data-part=strut] { flex: none; height: 0; visibility: hidden }
   [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
@@ -1231,8 +1241,12 @@
         align-items: end;
         column-gap: 0.25rem;
         > div:not(:last-child) { flex-basis: 100% }
-        > textarea { flex: 1 1 0; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
+        > div:last-child { max-width: 100%; margin-left: auto }
+        /* With less than that for its words, they take a row of their own. */
+        > textarea { flex: 1 1 9rem; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
       }
+      /* The usual model leaves them its room, unless a key goes to it. */
+      .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
       /* Under an answer stands more than its act. What comes next is drawn there once one goes to it. */
       [data-part=ask-decision]:focus-within:has(textarea) > .acts {
         @apply pinned;

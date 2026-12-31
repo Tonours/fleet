@@ -397,17 +397,18 @@ code = true
 | `ssh` | yes | Its host in your `~/.ssh/config`. |
 | `threads` | no | How many threads it runs at once, from 1 to 64. Defaults to half its CPU threads. |
 | `code` | no | Whether it takes threads with a repo, the only ones placed today. Defaults to `true` from 8 CPU threads: a smaller machine needs it to take any. |
+| `hours` | no | When it takes starts, as `HH:MM-HH:MM` in your `timezone`, such as `02:00-18:00`. It may wrap midnight. Outside it Fleet does not even ask the machine, and a thread already there goes on. Defaults to the whole day. |
 
 Once on, `fleet thread start` picks the machine and you never name one:
 
 - Only your own plain starts can leave: a project, a slug, a task, and at most a repo, a model, an effort or a harness. A start on a branch or a PR, with a ticket in its slug, in a queue or on the project's relay stays here, like every start by an agent and every discussion.
-- The other machine needs the same project slug and a checkout of the same GitHub repository.
+- The other machine needs the same project slug and a checkout of the same GitHub repository. In a project whose `threadHarness` is Claude Code, it also needs to trust that checkout: run `claude` once in it there.
 - The least busy machine takes the start. At equal rank it stays here.
 - A thread placed on another machine starts no thread there: it does its work itself. Update Fleet on the other machines before this one, since an older version does not know this rule.
 - A machine that is down, paused, full or short of memory or disk takes nothing, and the thread starts here.
 - When the reply is lost, Fleet asks the machine what it did. It starts the thread here only once that machine can no longer start it, so a start never runs twice. A start with no thread is shown by [`fleet topo`](board.md#threads-on-another-machine).
 
-A thread on another machine shows in `fleet topo`. You read, steer, put to sleep and resolve it with the commands of any thread: `fleet context --thread`, `fleet thread steer`, `sleep`, `cost` and `resolve`. One that changes the thread is sent once. When its machine does not answer, the reply says whether it was sent. Answer its questions with `fleet` on that machine for now. Only your own commands go there, not those of an agent.
+A thread on another machine shows in `fleet topo`. You read, steer, put to sleep and resolve it with the commands of any thread: `fleet context --thread`, `fleet thread steer`, `sleep`, `cost` and `resolve`. One that changes the thread is sent once. When its machine does not answer, the reply says whether it was sent. Its questions show among yours: read and answer them with `fleet context --question` and `fleet answer-question`. Its proposals do too, even once it is over: `fleet approve`, `reject` and `settle` run them on its machine, once. Only your own commands go there, not those of an agent.
 
 Turning the balancer off places nothing more, and still follows the threads already sent.
 

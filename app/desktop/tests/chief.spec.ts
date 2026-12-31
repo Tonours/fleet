@@ -1803,7 +1803,7 @@ for (const removed of [false, true]) {
     changed = true;
     await rig.refresh();
     if (removed) {
-      await expect(card).toContainText('absente du dernier relevé');
+      await expect(card).toContainText('Cette question n’attend plus ta réponse');
       await expect(card).toContainText('Ne pas supprimer le raccourci');
       await expect(card.getByRole('button', { name: /Envoyer|Continuer/ })).toHaveCount(0);
       await card.getByRole('button', { name: 'Décision suivante' }).click();
@@ -1835,7 +1835,7 @@ for (const writing of ['decision', 'conversation']) {
       if (writing === 'conversation') await composer(page).fill('À relire');
       gone = true;
       await page.clock.fastForward(5100);
-      await expect(card).toContainText('absente du dernier relevé');
+      await expect(card).toContainText('Cette question n’attend plus ta réponse');
       const focused = writing === 'decision' ? headline(page) : composer(page);
       await expect(focused).toBeFocused();
       await expect(focused).toBeInViewport({ ratio: 1 });
@@ -1946,7 +1946,7 @@ for (const [width, height] of [[900, 650], [1280, 800], [1440, 900], [1680, 910]
     for (const removed of [true, false]) {
       gone = removed;
       await page.clock.fastForward(5100);
-      if (removed) await expect(card).toContainText('absente du dernier relevé');
+      if (removed) await expect(card).toContainText('Cette question n’attend plus ta réponse');
       else await expect(card.getByRole('textbox')).toHaveValue('Préserver les raccourcis');
       await page.clock.runFor(250);
       await expect(headline(page)).toBeFocused();

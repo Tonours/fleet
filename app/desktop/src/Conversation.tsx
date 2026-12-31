@@ -406,17 +406,17 @@ function ProfilePicker({
         else if (id) onSelect(id);
       }}
     >
-      <div data-part="profile-picker" className="min-w-0">
+      <div data-part="profile-picker" data-usual={selected?.default || undefined} className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
           className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent disabled:cursor-default disabled:opacity-50 phone:h-11"
         >
           {selected ? (
             <>
-              <span className="shrink-0 font-medium text-foreground">{providerLabel(selected.provider)}</span>
-              <span aria-hidden>·</span>
+              <span className="shrink-0 font-medium text-foreground thin:hidden">{providerLabel(selected.provider)}</span>
+              <span aria-hidden className="thin:hidden">·</span>
               <span className="truncate">{shortModelName(selected.model)}</span>
-              {selected.effort && <span className="shrink-0">{selected.effort}</span>}
+              {selected.effort && <span className="shrink-0 thin:hidden">{selected.effort}</span>}
             </>
           ) : (
             <span className="truncate">

@@ -676,6 +676,7 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
         ssh: "mini.lan".to_string(),
         threads: None,
         code: None,
+        hours: None,
     };
     let off = Balancer {
         enabled: false,
@@ -695,7 +696,7 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
     );
     assert_eq!(
         balancer(&format!(
-            "[balancer]\nenabled = true\nmin-memory-gb = 64\nmin-disk-gb = 1000\nthreads = 1\n{mini}threads = 2\ncode = false\n[[balancer.machines]]\nname = \"i7\"\nssh = \"i7\"\n"
+            "[balancer]\nenabled = true\nmin-memory-gb = 64\nmin-disk-gb = 1000\nthreads = 1\n{mini}threads = 2\ncode = false\n[[balancer.machines]]\nname = \"i7\"\nssh = \"i7\"\nhours = \"02:00-18:00\"\n"
         )),
         Balancer {
             enabled: true,
@@ -713,6 +714,7 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
                     ssh: "i7".to_string(),
                     threads: None,
                     code: None,
+                    hours: Some((120, 1080)),
                 },
             ],
         }
@@ -748,6 +750,10 @@ fn leaves_the_balancer_off_by_default_takes_its_machines_and_refuses_bad_ones_wi
         (
             format!("{mini}{mini}"),
             "fleet.toml: balancer.machines.1.name: minimarchy is already a machine",
+        ),
+        (
+            format!("{mini}hours = \"02:00-25:00\"\n"),
+            "fleet.toml: balancer.machines.0.hours: must be HH:MM-HH:MM with two different valid times",
         ),
         (
             mini.replace("minimarchy", "local"),

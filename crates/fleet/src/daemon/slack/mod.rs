@@ -791,6 +791,17 @@ impl Slack {
                 question.opened.to_string(),
             );
         }
+        for thread in self.storage.undelivered_local_review_diagnostics()? {
+            if !self.settle_local_error_sources(&thread).await? {
+                continue;
+            }
+            want(
+                SlackKind::Review,
+                thread.clone(),
+                Some(thread),
+                DIAGNOSTIC.to_string(),
+            );
+        }
         let quiet_desktop = self.storage.desktop_quiet()?;
         for proposal in self.storage.owner_proposals()? {
             if quiet_desktop && proposal.status != ProposalStatus::Unknown {

@@ -4,6 +4,7 @@ import { order } from './factory';
 import { entries } from './queue';
 import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
+import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
@@ -37,15 +38,17 @@ const proposal = (id: string) => ({
   expiresAt: new Date(now + 3_600_000).toISOString(),
 });
 
-const talk = (page: Page) =>
-  open(page, undefined, true, false, {
+type Adjust = Parameters<typeof open>[1];
+type Prepare = NonNullable<NonNullable<Parameters<typeof open>[4]>['prepare']>;
+
+const talk = (page: Page, prepare?: Prepare, adjust?: Adjust) =>
+  open(page, adjust, true, false, {
     prepare: (chat) => {
       seedMessages(chat, 6);
       chat.turns.at(-1)!.reply = reply;
+      prepare?.(chat);
     },
   });
-
-type Adjust = Parameters<typeof open>[1];
 
 const factory = (page: Page, adjust?: Adjust) =>
   open(page, adjust, true, true, {
@@ -240,11 +243,11 @@ async function line(page: Page, text = 1, adjust?: Adjust) {
 }
 
 /** Where the owner writes, and what sends it. */
-const fields: Record<string, (page: Page, text?: number, adjust?: Adjust) => Promise<[field: Locator, send: Locator]>> = {
-  async 'a message to Fleet'(page) {
-    await talk(page);
+const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepare?: Prepare) => Promise<[field: Locator, send: Locator]>> = {
+  async 'a message to Fleet'(page, _, adjust, prepare) {
+    await talk(page, prepare, adjust);
     const foot = page.locator('[data-part=composer]');
-    return [foot.getByRole('textbox'), foot.getByRole('button', { name: 'Envoyer' })];
+    return [foot.getByRole('textbox'), foot.locator('[type=submit]')];
   },
   async 'a message to an agent'(page) {
     await day(page, afternoon());
@@ -287,11 +290,11 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust) => Pro
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
-  async 'a message from the day'(page) {
-    await talk(page);
+  async 'a message from the day'(page, _, adjust, prepare) {
+    await talk(page, prepare, adjust);
     await space(page, /^Aujourd’hui/).tap();
     const foot = page.locator('#main-pane [data-part=composer]');
-    return [foot.getByRole('textbox'), foot.getByRole('button', { name: 'Envoyer', exact: true })];
+    return [foot.getByRole('textbox'), foot.locator('[type=submit]')];
   },
   async 'the reason of a refusal'(page) {
     const { list } = await requests(page);
@@ -407,6 +410,61 @@ for (const [what, phone, text] of [
 /** With this room the bars of a dialog stay in place, and only what is between them scrolls. */
 test('the keyboard of a large phone covers neither the request of a review nor its button', { tag: '@flow' }, shows('the request of a review', [large.viewport, { width: 412, height: 580 }]));
 
+/** Whether a message has room for some words, on one row with its button, and that one its place at the right of the box. */
+const row = (field: Locator) =>
+  field.evaluate((el) => {
+    const box = el.closest('form')!.getBoundingClientRect();
+    const [text, send] = [el, el.closest('form')!.querySelector('[type=submit]')!].map((part) => part.getBoundingClientRect());
+    return { words: text.width >= 144, one: text.bottom === send.bottom, right: Math.abs(box.right - 8 - send.right) < 1 };
+  });
+const picker = (page: Page) => page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
+
+for (const width of [320, 360, 390])
+  for (const what of ['a message to Fleet', 'a message from the day'])
+    test(`${what} keeps room for its words on one row, over the keyboard of a small phone, ${width} px wide`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width, height: 640 });
+      await pocket(page);
+      await bars(page);
+      const [field] = await fields[what](page);
+      await field.tap();
+      await type(page, [{ width, height: 640 }, { width, height: 300 }]);
+      await expect.poll(() => row(field)).toEqual({ words: true, one: true, right: true });
+      /** Who reads it is the usual one: it is still read, and a key brings it back. */
+      await expect.poll(() => clear(picker(page))).toBe(false);
+      await picker(page).focus();
+      await expect.poll(() => clear(picker(page))).toBe(true);
+      await expect.poll(async () => (await row(field)).words).toBe(true);
+      /** It is there too once nobody writes. */
+      await picker(page).blur();
+      await expect.poll(() => picker(page).scrollIntoViewIfNeeded().then(() => clear(picker(page)))).toBe(true);
+    });
+
+/** A reply under way has its button there too. */
+for (const [what, phone, other] of [
+  ['a message to Fleet', [{ width: 320, height: 568 }, { width: 320, height: 280 }], false],
+  ['a message to Fleet', [{ width: 320, height: 568 }, { width: 320, height: 280 }], true],
+  ['a message from the day', [{ width: 640, height: 360 }, { width: 640, height: 160 }], true],
+] as [string, Phone, boolean][])
+  test(`${what} keeps its button at the right of its box, ${phone[0].width} px wide${other ? ', and the name of another model in sight' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(phone[0]);
+    await pocket(page);
+    await bars(page);
+    const [field, send] = await fields[what](page, 1, ({ desktop }) => void (desktop.chiefStop = true), ({ state, turns }) => {
+      if (other) state.profiles!.push(syntheticProfileOption({ id: 'sol', provider: 'codex', model: 'un-modele-au-nom-tres-long', effort: 'xhigh', available: true }));
+      Object.assign(turns.at(-1)!, { state: 'pending', reply: null, finished: null });
+    });
+    if (other) {
+      await picker(page).tap();
+      await page.getByRole('option').last().tap();
+    }
+    await field.tap();
+    await type(page, phone);
+    await expect.poll(() => row(field)).toMatchObject({ words: true, right: true });
+    await expect.poll(() => clear(send)).toBe(true);
+    await expect.poll(() => clear(picker(page))).toBe(other);
+    if (other) await expect.poll(() => picker(page).getByText('un-modele').evaluate((el) => el.clientWidth)).toBeGreaterThan(24);
+  });
+
 /** A device that keeps nothing more says so beside what it has refused, and a source that is late is said under the bar. */
 for (const [what, held, phone, stale] of [
   ['the instructions of a line', 'upright', upright, false],
@@ -440,6 +498,32 @@ for (const [what, held, phone, stale] of [
     await page.setViewportSize(phone[0]);
     await expect.poll(() => clear(late)).toBe(true);
   });
+
+test('what comes over a form, and what leaves, moves neither the field nor what is written there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(upright[0]);
+  await pocket(page);
+  await bars(page);
+  const { state } = await factory(page);
+  await space(page, /^Usine/).tap();
+  await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
+  const field = page.getByRole('form', { name: 'Nouvel ordre' }).getByLabel('Résultat attendu');
+  await field.tap();
+  await type(page, upright);
+  await page.keyboard.insertText('Un mot');
+  await expect.poll(() => clear(field)).toBe(true);
+  const before = await topOf(field);
+  for (const [what, strip] of [
+    ['late', page.locator('[data-part=late] > *')],
+    ['offline', page.locator('[data-part=stopped]')],
+  ] as const)
+    for (const is of [true, false]) {
+      state[what] = is;
+      await poll(page);
+      await expect(strip.first()).toBeVisible({ visible: is });
+      await expect.poll(() => topOf(field), what).toBe(before);
+      expect(await clear(field), what).toBe(true);
+    }
+});
 
 /** By the wheel, as by a finger: a press of the test would bring into view what no hand can. */
 test('sideways, a form that opens in a dialog scrolls to its end before the keyboard does', { tag: '@flow' }, async ({ page }) => {

@@ -455,6 +455,9 @@ pub struct Machine {
     pub threads: Option<u64>,
     /// Whether it takes threads with a repo; `None` derives it from its CPUs.
     pub code: Option<bool>,
+    /// Minutes of the day, start and end, when it takes starts (it may wrap
+    /// midnight); `None` for the whole day.
+    pub hours: Option<(u16, u16)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2845,7 +2848,8 @@ fn machine(ctx: &mut Ctx, value: Option<&Value>) -> Option<Machine> {
         whole_from_one(ctx, value, 64)
     });
     let code = optional(ctx, map, "code", boolean);
-    unrecognized(ctx, map, &["name", "ssh", "threads", "code"]);
+    let hours = optional(ctx, map, "hours", quiet_window);
+    unrecognized(ctx, map, &["name", "ssh", "threads", "code", "hours"]);
     if ctx.count() != before {
         return None;
     }
@@ -2854,6 +2858,7 @@ fn machine(ctx: &mut Ctx, value: Option<&Value>) -> Option<Machine> {
         ssh: ssh?,
         threads,
         code,
+        hours,
     })
 }
 

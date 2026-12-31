@@ -18,6 +18,7 @@ import { StatusMark } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dayAndHour } from './board';
 import type { AnswerKeys } from './Decision';
+import { inView } from './inView';
 import { moving } from './motion';
 import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
@@ -123,6 +124,11 @@ function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefO
     /** The rows that the hand unfolds are there later. */
     const texts = () => [...scroller.querySelectorAll<HTMLElement>('[data-work], .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
     const place = () => scroller.getBoundingClientRect().top + rows.offsetTop;
+    /** What is written over them holds the page instead (`steady.ts`). */
+    const writes = () => {
+      const field = document.activeElement;
+      return field instanceof HTMLTextAreaElement && top.contains(field) && inView(field);
+    };
     let [at, wide, read] = [0, 0, scroller.scrollTop];
     const scrolled = () => void (read = scroller.scrollTop);
     keep.current = () => {
@@ -140,7 +146,7 @@ function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefO
       } else if (moved) {
         // A short page has nothing to scroll by.
         rows.style.minHeight = `${scroller.clientHeight}px`;
-        scroller.scrollTop += moved;
+        if (!writes()) scroller.scrollTop += moved;
       }
       at = place();
       scrolled();

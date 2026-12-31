@@ -1,5 +1,6 @@
 import { hand } from './hand';
-import { asks, clearing, inView, isPinned, rowOf } from './inView';
+import { along, asks, clearing, inView, isPinned, rowOf } from './inView';
+import { offscreen } from './offscreen';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -49,9 +50,9 @@ export function createPlace() {
   /** All the parts of the conversation, in view or not, and the height that showed. */
   let parts: Line[] = [];
   let room = 0;
-  /** The foot of the page, and how far under the top of the view the middle of what had the keyboard stood. */
+  /** The foot of the page, and what had the keyboard. */
   let field!: Line;
-  let typed = 0;
+  let written!: Line;
   /** Where the page was put or read last. A scroll that ends there is not the owner's. */
   let put = 0;
   /** Something shorter shows in its place, and the browser takes the page up to that end. */
@@ -67,6 +68,7 @@ export function createPlace() {
   const owner = hand();
   /** Keeps the page as long as it was while it changes. */
   let support!: ReturnType<typeof strut>;
+  let messages!: ReturnType<typeof offscreen>;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -84,7 +86,11 @@ export function createPlace() {
   /** The field stays at the foot of the window, unless it is too low to read between what is pinned. */
   const sticks = () => getComputedStyle(foot).position === 'sticky';
   /** The owner writes in a field that scrolls with the page. It holds the view if half of it shows, `by` further. */
-  const writes = (by = 0) => !sticks() && foot.contains(document.activeElement) && typed < by + room;
+  const writes = (by = 0) => {
+    const el = document.activeElement!;
+    const goes = foot.contains(el) ? !sticks() : !pinned && el.matches('textarea') && opening().contains(el);
+    return goes && written.under + written.height > by && written.under + written.height / 2 < by + room;
+  };
   const end = () => main.scrollHeight - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
@@ -123,9 +129,8 @@ export function createPlace() {
         ({ under }) => under < room,
       );
     field = line(foot);
-    const { under, height } = line(focused ?? foot);
-    typed = under + height / 2;
-    lines = [...(writes() ? [field] : []), ...(block ? [block] : []), ...items];
+    written = line(focused ?? foot);
+    lines = [...(writes() ? [written] : []), ...(block ? [block] : []), ...items];
     support.holds();
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(look);
@@ -238,6 +243,7 @@ export function createPlace() {
     }
     if (covered) main.scrollTop = put;
     covered = false;
+    messages.fits();
     if (follows !== 'lines' && owner.starts) {
       cancelAnimationFrame(waits);
       waits = requestAnimationFrame(hold);
@@ -248,7 +254,7 @@ export function createPlace() {
       moved();
       const by = main.scrollTop - put;
       /** The owner went there before anything changed: what stood there then holds the view. */
-      lines = writes(by) ? [field] : shown(parts, by);
+      lines = writes(by) ? [written] : shown(parts, by);
     }
     support.yields();
     const unfolds = follows !== 'request' && main.querySelector('details[open]:focus-within');
@@ -263,7 +269,8 @@ export function createPlace() {
     else if (follows !== 'lines' && !nearer && !writes() && !unfolds) reach();
     else {
       const line = lines.find(({ el }) => el.isConnected && el.getClientRects().length);
-      const to = at + (line ? top(line.el) - line.top : 0);
+      const by = line ? top(line.el) - line.top : 0;
+      const to = at + (line && line === written ? along(main, line.el, by, line.under + put - at, at) : by);
       /** Told to stay where it is, Safari ends the scroll that a key has begun. */
       if (main.scrollTop !== to) main.scrollTop = to;
     }
@@ -398,6 +405,8 @@ export function createPlace() {
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
       support = strut(main, list);
+      /** Before the observers of this place: they read the heights that it corrects. */
+      messages = offscreen(main, list);
       start();
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
@@ -418,6 +427,7 @@ export function createPlace() {
         cancelAnimationFrame(waits);
         free();
         support.remove();
+        messages.remove();
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);

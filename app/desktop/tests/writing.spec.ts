@@ -100,6 +100,16 @@ const places: Record<string, Place> = {
     act: 'Continuer',
     texts: { 'Précision (facultative)': 4096 - '[grey] Griser le bouton Exporter\n'.length },
   },
+  'an answer from the day': {
+    async reach(page) {
+      await space(page, /^Aujourd’hui/).click();
+      const card = page.locator('[data-part=day] [data-part=ask-decision]');
+      await unfold(card.getByRole('textbox'), card.locator('[data-option-other]'));
+      return card;
+    },
+    act: 'Continuer',
+    texts: { 'Autre réponse': 4096 },
+  },
   'an order': {
     start: factory,
     reach: newOrder,
@@ -328,6 +338,272 @@ for (const [name, one] of Object.entries(places).filter(([name]) => name !== 'wh
     await expect(field).toHaveValue('Avant, pendant et après.');
     await expect(field).toBeFocused();
   });
+
+/** A source is late or on time again, and the window says so over its page. */
+async function late(page: Page, { state }: Rig, is: boolean) {
+  state.late = is;
+  await poll(page);
+  await expect(page.locator('[data-part=late] > *')).toHaveCount(is ? 1 : 0);
+}
+/** Two frames later: what the browser makes up for by itself comes after the change. */
+const topOf = (part: Locator) =>
+  part.evaluate(async (el) => {
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+    return Math.round(el.getBoundingClientRect().top);
+  });
+
+/** It stays there while something comes over it, and once that has left. */
+async function stays(part: Locator, comes: (is: boolean) => Promise<void>, what?: string) {
+  const before = await topOf(part);
+  for (const is of [true, false]) {
+    await comes(is);
+    await expect.poll(() => topOf(part), what).toBe(before);
+  }
+}
+
+/** The list of requests leaves with the connection, and a dialog with nothing to scroll stays in the middle. */
+for (const [name, one] of Object.entries(places).filter(([name]) => !['why a proposal is refused', 'a correction'].includes(name)))
+  test(`${name} stays where the owner writes it when Fleet stops, in a low window`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 410 });
+    const rig = await start(page, one);
+    const place = await one.reach(page);
+    for (const text of Object.keys(one.texts)) {
+      /** By the keys, which bring the line into view. */
+      await place.getByLabel(text).click();
+      await page.keyboard.type('Un mot');
+      await stays(place.getByLabel(text), (is) => connected(page, rig, !is), text);
+    }
+  });
+
+/** With columns its question is pinned over the conversation, and nothing there scrolls under a strip. */
+for (const name of ['an answer', 'a detail beside a choice'])
+  for (const columns of [true, false])
+    test(`${name} stays where the owner writes it, ${columns ? 'over' : 'in'} the conversation`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(columns ? { width: 1280, height: 820 } : { width: 1000, height: 600 });
+      const rig = await start(page, places[name]);
+      const field = (await places[name].reach(page)).getByRole('textbox');
+      await field.fill('Un mot');
+      await stays(field, (is) => connected(page, rig, !is));
+      if (!columns) await stays(field, (is) => late(page, rig, is));
+    });
+
+test('an answer from the day stays where the owner writes it while the pointer is on the works', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const one = places['an answer from the day'];
+  const rig = await start(page, one);
+  const field = (await one.reach(page)).getByRole('textbox');
+  await field.click();
+  await page.keyboard.type('Un mot');
+  await page.locator('[data-part=works] [data-item]').first().hover();
+  await field.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await stays(field, (is) => connected(page, rig, !is));
+});
+
+test('a message to Fleet stays where the owner writes it when the line over it was empty', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const quiet: Parameters<typeof open>[1] = ({ desktop, threads, needsYou }) => {
+    desktop.agents = desktop.missions = threads.items = [];
+    needsYou.questions = { items: [], more: 0 };
+  };
+  const rig = await open(page, quiet, true, true, { prepare: (chat) => seedMessages(chat, 1) });
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await field.fill('Un mot');
+  await stays(field, (is) => connected(page, rig, !is));
+});
+
+test('a message of review stays where the owner writes it when what stops it is said between the head and the field', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const rig = await open(page, undefined, true, true);
+  const dialog = await pull(page);
+  const field = dialog.getByLabel('Message de review');
+  await unfold(field, dialog.getByText('Demander une review'));
+  await field.click();
+  await page.keyboard.type('Un mot');
+  await stays(field, (is) => connected(page, rig, !is));
+});
+
+/** How far its first line is under what is pinned over it. */
+const under = async (field: Locator, head: Locator) =>
+  (await topOf(field)) - (await head.evaluate((el) => Math.round(el.getBoundingClientRect().bottom)));
+
+/** Scrolls their page until it is that far. */
+async function put(page: Locator, field: Locator, head: Locator, to: number) {
+  await page.evaluate((el, by) => (el.scrollTop += by), (await under(field, head)) - to);
+  await expect.poll(() => under(field, head)).toBe(to);
+}
+
+/** Enough of them to be filtered, on a page longer than its window. */
+const lists: Parameters<typeof open>[1] = ({ prs }) => {
+  const [group] = prs!.groups!;
+  group.items = Array.from({ length: 14 }, (_, i) => ({ ...group.items[0], number: 300 + i }));
+  prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
+};
+
+test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 410 });
+  const rig = await open(page, lists, true, true);
+  await space(page, /^Mes PR/).click();
+  const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
+  await field.fill('a');
+  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
+  await stays(field, (is) => late(page, rig, is));
+
+  /** With columns its head is pinned, and goes down with its page. */
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const head = page.getByRole('region', { name: 'Mes PR' }).locator('[data-part=head]');
+  await put(page.getByRole('main'), field, head, 10);
+  await late(page, rig, true);
+  await expect.poll(() => under(field, head)).toBe(0);
+});
+
+test('What is beside a filter that its page cannot move does not go under its head', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const rig = await open(page, lists, true, true);
+  await space(page, /^Reviews/).click();
+  await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true }).fill('a');
+  await late(page, rig, true);
+  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('A page goes down under a strip, with its first lines, once nobody writes there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const one = places['an order'];
+  const rig = await start(page, one);
+  const field = (await one.reach(page)).getByLabel('Demande');
+  await field.fill('Un mot');
+  await field.blur();
+  await usine(page).evaluate((el) => (el.scrollTop = 0));
+  await late(page, rig, true);
+  await expect.poll(() => usine(page).evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('A strip pushes no field under what is pinned, and no line of a long one', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const one = places['an order'];
+  const rig = await start(page, one);
+  const form = await one.reach(page);
+  const field = form.getByLabel('Demande');
+  await field.fill('Une ligne\n'.repeat(12));
+  const head = usine(page).locator('[data-part=factory-head]');
+  await put(usine(page), field, head, -30);
+  await stays(field, (is) => connected(page, rig, !is));
+
+  await put(usine(page), field, head, 10);
+  await late(page, rig, true);
+  await expect.poll(() => under(field, head)).toBe(0);
+  const there = await topOf(field);
+  await late(page, rig, false);
+  await expect.poll(() => topOf(field)).toBe(there);
+});
+
+test('A strip pushes no answer under the top of its conversation', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const one = places['an answer'];
+  const rig = await start(page, one);
+  const field = (await one.reach(page)).getByRole('textbox');
+  await field.fill('Un mot');
+  seedMessages(rig.chat, 6);
+  await poll(page);
+  await expect(page.getByRole('article').filter({ hasText: 'Tour 5' })).toBeAttached();
+  const main = page.getByRole('main');
+  const under = async () => (await topOf(field)) - (await topOf(main));
+  await main.evaluate((el, by) => (el.scrollTop += by), (await under()) - 10);
+  await expect.poll(under).toBe(10);
+  await late(page, rig, true);
+  await expect.poll(under).toBe(0);
+});
+
+/** Once the answer has left the view, the works stay under the pointer, as before. */
+for (const shows of [true, false])
+  test(`${shows ? 'an answer from the day stays where the owner writes it' : 'the works stay under the pointer, far under an answer,'} when what stops it comes between them`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    const one = places['an answer from the day'];
+    await start(page, one);
+    const field = (await one.reach(page)).getByRole('textbox');
+    const work = page.locator('[data-part=works] [data-item]').first();
+    await field.click();
+    await work.hover();
+    await page.locator('[data-part=day]').evaluate((el, by) => (el.scrollTop += by), (await topOf(field)) - (shows ? 300 : -300));
+    const still = shows ? field : work;
+    const there = await topOf(still);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+      document.execCommand('insertText', false, 'Un mot');
+    });
+    await expect(unkept(page)).toHaveCount(1);
+    await expect.poll(() => topOf(still)).toBe(there);
+  });
+
+test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 410 });
+  const rig = await open(page, lists, true, true);
+  await space(page, /^Mes PR/).click();
+  await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
+  await late(page, rig, true);
+  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+});
+
+test('What the owner reads stays there too, far under what they write', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const one = places['an order'];
+  const rig = await start(page, one);
+  const form = await one.reach(page);
+  await form.getByLabel('Demande').fill('Une ligne\n'.repeat(12));
+  /** To its end, or that far from it. */
+  const down = (from = 0) => usine(page).evaluate((el, from) => (el.scrollTop = el.scrollHeight - el.clientHeight - from), from);
+  const last = form.getByLabel('À ne pas changer');
+  await down(20);
+  await stays(last, (is) => connected(page, rig, !is));
+
+  /** They go there while it is said, and the page ends higher once it no longer is. */
+  await usine(page).evaluate((el) => (el.scrollTop = 0));
+  await connected(page, rig, false);
+  await down();
+  const there = await topOf(last);
+  await connected(page, rig, true);
+  await expect.poll(() => topOf(last)).toBe(there);
+});
+
+test('What the owner reads stays there too, over what they write to an agent', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 300 });
+  const one = places['a message to an agent'];
+  const rig = await start(page, one);
+  const talk = await one.reach(page);
+  await talk.getByRole('textbox').fill('Un mot');
+  await talk.locator('[data-part=subject]').evaluate((el) => (el.scrollTop = 0));
+  await stays(talk.locator('[data-target=top]'), (is) => connected(page, rig, !is));
+});
+
+test('What the owner reads stays there too, in a dialog, over what they write and once they left it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
+  const one = places['a check'];
+  const rig = await start(page, one);
+  const dialog = await one.reach(page);
+  const [, read, field] = Object.keys(one.texts).map((text) => dialog.getByLabel(text));
+  const middle = (el: Element) => el.scrollIntoView({ block: 'center' });
+  await field.fill('Un mot');
+  for (const left of [false, true]) {
+    await field.evaluate(middle);
+    await topOf(field);
+    if (left) await field.blur();
+    await read.evaluate(middle);
+    await stays(read, (is) => connected(page, rig, !is));
+  }
+});
+
+test('What the owner reads stays there too, in the conversation under their answer', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 });
+  const one = places['an answer'];
+  const rig = await start(page, one);
+  await (await one.reach(page)).getByRole('textbox').fill('Un mot');
+  seedMessages(rig.chat, 6);
+  await poll(page);
+  const last = page.getByRole('article').filter({ hasText: 'Tour 5' });
+  await last.evaluate((el) => (el.closest('main')!.scrollTop += el.getBoundingClientRect().top - 200));
+  await stays(last, (is) => connected(page, rig, !is));
+});
 
 /** What the daemon makes of the next messages: it takes them, unless it `answers` something else first. */
 function takes({ chat }: Rig, answers: Promise<string | undefined>) {

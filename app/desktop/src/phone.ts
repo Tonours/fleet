@@ -36,24 +36,24 @@ export const actOf = (field: Element) =>
 
 /**
  * The keyboard leaves half of the screen to the app. The field being written in stays in what is left, and so does
- * the button that sends it, when there is room for both: under an answer, over as many rows as its buttons take.
- * By the second frame the page has found its own place.
+ * the button that sends it, when there is room for both: under an answer, over as many rows as its buttons take. An
+ * answer ends with its row.
  */
-export function keepFieldInView() {
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      const field = document.activeElement;
-      if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
-      const card = field.closest<HTMLElement>('[data-part=remark]');
-      if (card) return showRemark(card);
-      const act = actOf(field);
-      const acts = act?.closest<HTMLElement>('.acts');
-      if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4}px`;
-      act?.scrollIntoView({ block: 'nearest' });
-      reveal(field);
-    }),
-  );
+export function showField() {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
+  const card = field.closest<HTMLElement>('[data-part=remark]');
+  if (card) return showRemark(card);
+  const act = actOf(field);
+  const acts = act?.closest<HTMLElement>('.acts');
+  const end = (part: Element) => part.getBoundingClientRect().bottom;
+  if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4 + end(field.closest('.choice-row') ?? field) - end(field)}px`;
+  act?.scrollIntoView({ block: 'nearest' });
+  reveal(field);
 }
+
+/** By the second frame the page has found its own place. */
+export const keepFieldInView = () => void requestAnimationFrame(() => requestAnimationFrame(showField));
 
 /**
  * The focus goes on from a button that leaves to the field beside it. On a phone that would open the keyboard over

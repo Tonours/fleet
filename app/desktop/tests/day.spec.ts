@@ -4,7 +4,7 @@ import type { FullOrder, OrderPhase } from '../src/factory';
 import { beside, cause, day, every, guests, name, now, place, portal, put, renders, rule, search, subjects, type Subject } from './beside';
 import { evidence, halts, order } from './factory';
 import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
-import { about, afterWorkspaceResize, faint, finish, headline, here, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
+import { about, afterWorkspaceResize, appWindow, awake, faint, finish, headline, here, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
 import { act, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -151,6 +151,7 @@ test('Another question opens in the day, and the one that was open takes its row
   await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
   expect(await names(group(page, 'Répondre'))).toEqual(['Reparer la ci', 'Filtres de recherche']);
 
+  await awake(page);
   await lead(page).getByRole('radio').first().check();
   await work(page, 'Reparer la ci').click();
   await expect(lead(page).getByRole('heading', { name: asked })).toBeVisible();
@@ -200,7 +201,9 @@ test('Without a question, the longest wait stands at the top with what its owner
   await start(page, all(), nothing);
   await expect(title(page)).toHaveText('Trois travaux t’attendent');
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
-  await expect(lead(page).getByRole('heading', { level: 2 })).toContainText('Corriger la redirection après la connexion');
+  const named = lead(page).getByRole('heading', { level: 2 });
+  await expect(named).toContainText('Corriger la redirection après la connexion');
+  await expect(named, 'as in its row').toHaveCSS('font-size', '14px');
   await expect(lead(page)).toContainText('Il ne manque que ta fusion. 1 remarque à lire.');
   await expect(lead(page)).toContainText('Puis Garder la session ouverte au changement d’onglet et Importer les contacts');
   await expect(work(page, 'Corriger la redirection')).toHaveCount(0);
@@ -867,6 +870,7 @@ test('A question that leaves with an answer half written keeps it in sight', { t
   await poll(page);
   await expect(lead(page)).toContainText('Cette question n’attend plus ta réponse');
   await expect(lead(page)).toContainText('Brouillon conservé');
+  await awake(page);
   await lead(page).getByRole('button', { name: 'Fermer' }).click();
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
 });
@@ -969,6 +973,7 @@ test('A check that leaves under a hand opens nothing in its place', { tag: '@flo
 });
 
 test('The pointer finds the list where it is, once another question has taken its place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(appWindow);
   await start(page, all());
   const tall = await lead(page).evaluate((el) => el.clientHeight);
   await work(page, 'Droits des invites').click();

@@ -85,6 +85,34 @@ export function inOneLine(text: string, most = longest) {
   return (end > 0 ? cut.slice(0, end) : cut) + '…';
 }
 
+interface Span {
+  from: number;
+  to: number;
+}
+
+const wordsOf = (text: string) => Array.from(text.matchAll(/\S+/g), ({ 0: word, index }) => ({ word, from: index, to: index + word.length }));
+
+/**
+ * What one version of a text says differently from another, in whole words: the ones that it had, then the ones that it
+ * has. When words only came or went, one that both have goes with them. Null when they say the same.
+ */
+export function changed(before: string, now: string): { was: Span; is: Span } | null {
+  const [had, has] = [wordsOf(before), wordsOf(now)];
+  const shared = Math.min(had.length, has.length);
+  let first = 0;
+  while (first < shared && had[first].word === has[first].word) first++;
+  if (first === had.length && first === has.length) return null;
+  let last = 0;
+  while (last < shared - first && had.at(-1 - last)!.word === has.at(-1 - last)!.word) last++;
+  if (first + last === shared && first) first--;
+  else if (first + last === shared && last) last--;
+  const span = (words: typeof had): Span => {
+    const said = words.slice(first, words.length - last);
+    return { from: said[0]?.from ?? 0, to: said.at(-1)?.to ?? 0 };
+  };
+  return { was: span(had), is: span(has) };
+}
+
 /** What surrounds the question, to read under it. */
 export const restOf = ({ before, after }: Alone) =>
   [before, after].map((part) => part.trim()).filter(Boolean).join('\n\n');

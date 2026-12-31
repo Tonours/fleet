@@ -11,12 +11,24 @@ export const folded = '(width < 56.25rem), (max-height: 35rem)';
 /** The `phone` of style.css. */
 export const phone = '(width <= 32.5rem), (pointer: coarse)';
 
+const told = new Map<string, Set<() => void>>();
+
+/** All who ask for the same thing are told at once: the window is never drawn half in its new form. */
+function toldOf(query: string) {
+  const known = told.get(query);
+  if (known) return known;
+  const all = new Set<() => void>();
+  matchMedia(query).addEventListener('change', () => all.forEach((changed) => changed()));
+  told.set(query, all);
+  return all;
+}
+
 export function useMedia(query: string) {
   const subscribe = useCallback(
     (changed: () => void) => {
-      const list = matchMedia(query);
-      list.addEventListener('change', changed);
-      return () => list.removeEventListener('change', changed);
+      const all = toldOf(query);
+      all.add(changed);
+      return () => void all.delete(changed);
     },
     [query],
   );

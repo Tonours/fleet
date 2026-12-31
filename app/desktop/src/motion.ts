@@ -83,3 +83,16 @@ export function spring(from: number, to: number, speed: number, pull: number) {
   for (let ms = 16; ms < 480 && (ms < 96 || Math.abs(left(ms)) > 0.5); ms += 16) places.push(to + left(ms));
   return [...places, to];
 }
+
+/**
+ * What waited lower on the page comes up to where it is read: the eye follows it, over 24 to 140 px. It comes from under
+ * what is below it, so its own place cuts it as long as it moves.
+ */
+export function riseFrom(page: HTMLElement, from: number) {
+  const timed = moving();
+  const place = page.parentElement;
+  if (!timed || !place) return;
+  place.style.overflowY = 'clip';
+  const move = page.animate([{ opacity: 0.6, translate: `0 ${Math.min(140, Math.max(24, from))}px` }, {}], timed('pass', 'out'));
+  move.onfinish = move.oncancel = () => void place.style.removeProperty('overflow-y');
+}

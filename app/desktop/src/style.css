@@ -47,8 +47,9 @@
 @source not "../src-tauri";
 
 /* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function.
-   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code, never the ground behind them. A line
-   that a change adds or removes is the one exception: its ground is nearly grey, and its edge and its sign say which. */
+   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code. It is a ground in two places only:
+   under what changed while the owner answered, and under a line that a change adds or removes, nearly grey, whose edge
+   and sign say which. */
 :root {
   color-scheme: light dark;
   --background: #ffffff;
@@ -70,6 +71,7 @@
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --lead: #f7f7f8; /* under the work that stands open on the day */
+  --chosen: #f0f0f2; /* under the answer that is chosen */
   --band: #fafafb; /* the row of a file or of a folder in a change */
   --code-number: #6c6c76; /* the number of a line, a sign of the code */
   --added: #f1f8f4; /* a line added */
@@ -126,6 +128,7 @@
   --measure: 37.5rem; /* a line of about eighty characters */
   --alone: 60rem; /* the conversation once the second column is hidden: its tables need more than a line */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
+  --answers: 47.5rem; /* a question and its answers */
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
   /* A scroll bar that takes room stops a pinned head short of its edge: its line goes on beside it. */
   --head-line: linear-gradient(var(--border), var(--border)) 0 calc(3.5rem - 1px) / 100% 1px no-repeat;
@@ -170,6 +173,7 @@
     --press-main: rgb(0 0 0 / 0.16);
     --secondary: #222226;
     --lead: #1c1c20;
+    --chosen: #232327;
     --band: #18181b;
     --code-number: #91919c;
     --added: #12231b;
@@ -390,13 +394,74 @@
   .choice-row:where(:not(:has(textarea))) {
     @variant hover { background-color: var(--control-hover) }
   }
-  .choice-row:has(:checked) {
+  .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
+  .choice-row:is(:has(:checked), [data-on]) {
     border-color: var(--primary);
-    background-color: var(--secondary);
+    background-color: var(--chosen);
     box-shadow: inset 0 0 0 0.5px var(--primary);
   }
-  .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
+  .choice-row:has(:checked) { --muted-foreground: var(--foreground) }
   .choice-row:has([aria-invalid]:not(:focus)) { border-color: var(--destructive) }
+  .acts { margin-top: 0.75rem }
+  /* The act of a question stays at the foot of what scrolls, over the field of the message where there is one. It has the
+     room of an act that does not stay, and what goes under it fades in the room above it. On a phone it stays once there
+     is something to send. */
+  .acts[data-stays] {
+    position: sticky;
+    bottom: var(--foot, 0px);
+    z-index: 11;
+    margin: 0.5rem calc(-1 * var(--inset)) -0.625rem;
+    padding: 0.625rem var(--inset);
+    background: var(--background);
+    &::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 100%;
+      height: 0.5rem;
+      background: linear-gradient(transparent, var(--background));
+      pointer-events: none;
+    }
+    @variant phone {
+      margin-bottom: 0;
+      padding-block: 0.6875rem 0.75rem;
+      border-top: 1px solid var(--border);
+      &::before { content: none }
+      &[data-stays=false] {
+        position: static;
+        z-index: auto;
+        border-color: transparent;
+        background: none;
+      }
+    }
+    @variant thin { padding-block: 0.25rem }
+  }
+  /* A text has the room that the window leaves it over its act, and in Fleet over what waits next: `--next` is what stands
+     under that act, `--around` what is pinned over the page. */
+  [data-part=ask-decision] {
+    --next: 0px;
+    --around: var(--foot, 0px);
+    @media (min-width: 64rem) and (min-height: 30rem) { --around: calc(var(--foot) + 2rem) }
+    @variant columns { --around: calc(var(--foot) + 4.625rem) }
+    &:has([data-part=request-next]) {
+      --next: 4.125rem;
+      @variant columns { --next: 3.625rem }
+    }
+    [data-part=lead] & {
+      --next: 0px;
+      --around: 0px;
+      @variant under { --around: var(--composer, 10.75rem) }
+    }
+    :is(label, .choice-row) { scroll-margin-bottom: 4.25rem }
+    textarea {
+      --room: calc(100dvh - var(--around) - var(--next) - 10.375rem);
+      scroll-margin-bottom: var(--next);
+      @variant phone { scroll-margin-bottom: 4.25rem }
+    }
+    .choice-row textarea {
+      scroll-margin-bottom: calc(var(--next) + 0.875rem);
+      @variant phone { scroll-margin-bottom: 5.125rem }
+    }
+  }
   /*
    * One shape for every message, written or not: its words, then one row with what goes with them and the act that sends
    * them. The words hold the margins of the box, so that a press beside them finds the nearest letter.
@@ -476,15 +541,18 @@
 
 @layer utilities {
   /* A key needs a firmer ground on a grey one: what is pressed or in use, the foot of a dialog. */
-  :is([data-press], .choice-row:has(:checked), [cmdk-item][data-selected=true], [data-highlighted], [data-part=dialog-foot]) kbd {
+  :is([data-press], [cmdk-item][data-selected=true], [data-highlighted], [data-part=dialog-foot]) kbd {
     background: color-mix(in srgb, var(--foreground) 8%, transparent);
     color: var(--foreground);
   }
+  /* The key of an answer lies over its mark. */
+  .choice-row[data-press] kbd { background: color-mix(in srgb, var(--foreground) 8%, var(--control-hover)) }
   .choice-row {
     @variant hover {
-      kbd { background-color: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground) }
+      kbd { background-color: color-mix(in srgb, var(--foreground) 8%, var(--control-hover)); color: var(--foreground) }
     }
   }
+  .choice-row:is(:has(:checked), [data-on]) kbd { background: var(--primary); color: var(--primary-foreground) }
   /* A link in a sentence has no ground to shade: its line says that it is pressed. */
   :is([data-press], [data-waiting=""]):is([data-variant=link], .inline) { text-decoration-color: currentColor }
   /* One line of a list, from one edge of its column to the other. */
@@ -614,7 +682,10 @@
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* The day has a title already: a question that stands open in it is smaller. */
-  [data-part=lead] h2[tabindex] { font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em }
+  [data-part=lead] > div h2[tabindex] { font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em }
+  [data-part=opening] h2[tabindex] {
+    @variant phone { font-size: 1.375rem; line-height: 1.75rem }
+  }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
   [data-part=split]:is(
       :not(:has(:is([data-factory], [data-day]))):has([data-part=priority] [data-variant=default]),
@@ -672,6 +743,8 @@
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
     [data-part=subject] { --foot: calc(var(--subject-foot, 7rem) + 0.25rem) }
+    /* Nothing shows between the act and the field. */
+    main .acts { bottom: max(0px, var(--foot) - 0.25rem) }
     .foot { position: sticky; bottom: 0; z-index: 10 }
     /* What comes into view stops short of what is pinned over it. A control that is part of it shows already:
        its margins keep the page still. What hangs above it, or scrolls inside it, needs none, nor does what has
@@ -689,6 +762,12 @@
       main [data-part=head] { position: sticky; top: 0; z-index: 20 }
       main:has([data-part=head]) { background: var(--head-line) }
     }
+  }
+  /* Where one writes an answer the page ends over its act, for the browser too: at each key it brings the line that is
+     written into what shows. On a phone the app sees to it (`showField`). */
+  @media (width > 32.5rem) and (not (pointer: coarse)) {
+    main:has(section:not([hidden]) [data-part=ask-decision] textarea:focus) { scroll-padding-bottom: calc(var(--foot, 0px) + 4.25rem) }
+    :is([data-part=day], [data-part=workspace] [data-part=priority]):has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
   }
   /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
      The last message and the field keep their room: a longer request scrolls in its own. */
@@ -719,6 +798,15 @@
         overscroll-behavior: contain;
         scroll-padding-block: 1.5rem;
         @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
+        /* Its first words are on the line of the ones of the page beside, and it leaves the conversation its room: it is
+           lower than on the day. */
+        [data-part=request-from] { margin-top: 0.1875rem }
+        [data-part=reasons] { margin-top: 0.625rem }
+        [data-part=answers] { margin-top: 1rem }
+        .choice-row { padding-block: 0.5625rem }
+        /* What stays at its foot goes over its padding. */
+        .acts { bottom: -1rem; margin-top: 0.25rem }
+        [data-part=request-next] { margin-top: 0.5rem }
       }
       [data-part=transcript] { display: flex; flex-direction: column }
       [data-part=transcript] > :not([data-part=opening]) { position: relative }
@@ -1161,11 +1249,37 @@
    the owner does of them, then what goes on alone. */
 @layer components {
   .fact { margin: 0; font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums }
+  /* The end of a line of facts keeps to one line, the most useful first: what has no room left there is not drawn, and
+     nothing under it moves when more is said. A narrow page gives it a line of its own, where the last one comes first. */
+  [data-part=request-stands] {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    justify-content: end;
+    align-items: baseline;
+    align-self: start;
+    gap: 1.25rem 1rem;
+    max-height: 1lh;
+    white-space: nowrap;
+    clip-path: inset(-0.75rem);
+    > :last-child { min-width: 7.25rem; text-align: end }
+    @media (width <= 32.5rem) {
+      flex-basis: 100%;
+      justify-content: space-between;
+      gap: 0 1rem;
+      max-height: none;
+      white-space: normal;
+      clip-path: none;
+      > :last-child { min-width: 0; text-align: start }
+      > :not(:last-child) { order: 1 }
+    }
+  }
   :is([data-part=day], [data-part=machine]) {
     container: day / inline-size;
     --inset: var(--column);
+    --foot: -2.5rem;
     padding-block: 1.625rem 2.5rem;
-    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 0.75rem 2rem }
+    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); --foot: -2rem; padding-block: 0.75rem 2rem }
     header > .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem }
     /* The tools that a bar under a finger has no room for stand beside the hour. */
     header > .fact:has(> [data-part=tools]) { align-items: center }
@@ -1199,8 +1313,9 @@
     --accent: var(--secondary);
     > h2 { display: flex; gap: 0.75rem; margin: 0; color: var(--foreground) }
     .fact { font-weight: 400 }
-    /* What it pins over the keyboard has its ground. */
+    /* What it pins at its foot has its ground. What waits next has its line under it. */
     .acts { --background: var(--lead) }
+    [data-part=request-next] { display: none }
     > p { margin: 0.375rem 0 0.875rem; font-size: 1.125rem; line-height: 1.5625rem; font-weight: var(--font-weight-medium); letter-spacing: -0.014em; color: var(--foreground); text-wrap: balance }
   }
   [data-part=works] {
@@ -2058,6 +2173,8 @@
   /* A choice and a text show it on their box. */
   .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request, [data-part=remark]) textarea:focus-visible { outline: none }
   .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }
+  /* The hand has just picked it, or was on what a question replaced: it knows where it is. */
+  [data-pointer-focus] :is(.choice-row:has(input:focus-visible), [data-part=ask-decision] h2) { outline: none }
   :is(.choice-row, .composer-box, .field-box, [data-part=remark]):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
   /* A request has no box: its ring is as low as its line, and goes around it once the system asks for more contrast. */
   .request:has(textarea:focus-visible)::after {
@@ -2156,7 +2273,7 @@
       [role$=dialog] textarea { --room: min(4rem, 100dvh - var(--above) - 4.5rem); --over: 0.1875rem; --under: 0.1875rem }
       .composer-box textarea { --room: 3.25rem; --over: 0.875rem; --under: 0.875rem }
       /* What is pinned at the foot of the day would stop over its padding. */
-      [data-part=day] { padding-bottom: 0 }
+      [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
@@ -2175,10 +2292,9 @@
       }
       /* The usual model leaves them its room, unless a key goes to it. */
       .foot:focus-within:not(:has([data-part=profile-picker] :focus)) [data-part=profile-picker][data-usual] { @apply sr-only }
-      /* Under an answer stands more than its act. What comes next is drawn there once one goes to it. */
+      /* What is said over the button of an answer leaves it its room too, except how far the text is from its limit. */
       [data-part=ask-decision]:focus-within:has(textarea) > .acts {
-        @apply pinned;
-        > p:not(:focus-within) { @apply sr-only }
+        > :not(:first-child, :focus-within, :has([data-part=limit])), [data-part=limit] ~ * { @apply sr-only }
       }
     }
     /* A new work: a long request takes the room that the keyboard leaves, from the top of the screen to what is said over

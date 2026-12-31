@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { questionAlone, restOf } from '../src/question.ts';
+import { changed, questionAlone, restOf } from '../src/question.ts';
 
 /** What the rule finds, once it is sure that the three parts give the text back. */
 function alone(text) {
@@ -140,4 +140,28 @@ test('the longest text an agent wrote gives its question at once, and so do the 
   assert.equal(alone('?*'.repeat(3677)), null);
   assert.equal(alone('.'.repeat(7354) + 'x'), null);
   assert.ok(performance.now() - start < 100);
+});
+
+/** The words that went, and the ones that came. */
+const differs = (before, now) => {
+  const words = changed(before, now);
+  return words && [before.slice(words.was.from, words.was.to), now.slice(words.is.from, words.is.to)];
+};
+
+test('two versions of an answer differ by whole words', () => {
+  const half = 'Une demi-journée de plus, mais la panne ne revient pas.';
+  assert.deepEqual(differs(half, 'Deux jours de plus, mais la panne ne revient pas.'), ['Une demi-journée', 'Deux jours']);
+  assert.deepEqual(differs('Griser le bouton', 'Masquer le bouton'), ['Griser', 'Masquer']);
+  assert.deepEqual(differs('On garde le menu', 'On garde le menu et la barre'), ['menu', 'menu et la barre']);
+  assert.deepEqual(differs('Tout de suite, sans relire', 'Tout de suite,'), ['suite, sans relire', 'suite,']);
+  assert.deepEqual(differs('le menu', 'garder le menu'), ['le', 'garder le']);
+  assert.deepEqual(differs('oui oui', 'oui'), ['oui oui', 'oui']);
+  assert.deepEqual(differs('Une ligne\nune autre', 'Deux mots'), ['Une ligne\nune autre', 'Deux mots']);
+});
+
+test('one version without a word differs whole, and the same words do not differ', () => {
+  assert.deepEqual(differs('', 'Masquer le bouton'), ['', 'Masquer le bouton']);
+  assert.deepEqual(differs('Masquer le bouton', ''), ['Masquer le bouton', '']);
+  assert.equal(differs('Masquer le bouton', 'Masquer  le\nbouton '), null);
+  assert.equal(differs('', ''), null);
 });

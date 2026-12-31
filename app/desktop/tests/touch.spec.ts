@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every, night } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { awake, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 import { changed, codeIn, lineIn, pulls, table } from './pull';
 import { act, agent, checking, contested, lineOf, other, read, ready, sheet, works } from './sheet';
@@ -290,13 +290,6 @@ test('a long dialog and its question stay between the bars of Android', { tag: '
   for (const layer of await page.locator('[role=dialog], [role=alertdialog]').all()) await rests(layer);
 });
 
-/** Whole in the window, with nothing over it. */
-const clear = (part: Locator) =>
-  part.evaluate((el) => {
-    const { left, right, top, bottom } = el.getBoundingClientRect();
-    return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint((left + right) / 2, y)));
-  });
-
 /** Where it stands in the window, to the pixel. */
 const topOf = (part: Locator) => part.evaluate((el) => Math.round(el.getBoundingClientRect().top));
 
@@ -390,6 +383,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await draftChoices(page);
     const card = page.locator('[data-part=ask-decision]');
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
+    await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
@@ -408,6 +402,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await today(page).tap();
     const card = page.locator('[data-part=day] [data-part=ask-decision]');
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
+    await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
@@ -468,6 +463,7 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await open(page, undefined, true, true);
     const card = page.locator('[data-part=ask-decision]');
     await card.getByRole('radio').first().tap();
+    await awake(page);
     await card.getByRole('button', { name: 'Continuer' }).tap();
     await expect(card.getByRole('button', { name: 'Retour' })).toBeVisible();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
@@ -524,7 +520,11 @@ const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page:
   await pocket(page);
   await bars(page);
   const [field, send] = await fields[what](page, text);
-  await field.tap();
+  /** What scrolls to the field can bring the line of its question under the finger. */
+  await expect(async () => {
+    await field.tap();
+    await expect(field).toBeFocused({ timeout: 1000 });
+  }).toPass();
   await type(page, phone);
   await expect.poll(() => clear(field)).toBe(true);
   /** A line that has not changed has nothing to send. */
@@ -595,7 +595,7 @@ for (const [held, phone] of Object.entries({ 'upright, a larger one,': larger, s
       await type(page, phone);
       const calm = Math.floor(0.94 * most) - 1;
       await field.fill('a'.repeat(calm));
-      const says = page.locator('small', { hasText: /^Encore|de trop/ });
+      const says = page.getByText(/^Encore \d|de trop/).filter({ visible: true });
       await expect(says).toHaveCount(0);
       /** It comes with a letter that starts no line. */
       await page.keyboard.insertText('aa');
@@ -982,7 +982,7 @@ for (const [what, says, reach] of [
 for (const [what, acts] of Object.entries({
   'a free answer': (page: Page) => [
     today(page),
-    page.locator('[data-part=request-acts]').getByRole('button', { name: 'Navigation' }),
+    page.locator('[data-part=request-next]').getByRole('button', { name: 'Navigation' }),
   ],
   'a message to an agent': (page: Page) => [beside(page).getByRole('button', { name: 'Retour' })],
 }))

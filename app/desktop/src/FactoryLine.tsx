@@ -110,7 +110,7 @@ function Ends({ name, during, at, variant, off, confirm, children }: { name: str
       <p className="m-0 text-muted-foreground">{children}</p>
       <label className={`${label} mt-3`}>
         Pourquoi
-        <Textarea rows={2} excess={extra} value={reason} onChange={(e) => draft.set(e.currentTarget.value)} />
+        <Textarea className="[--rows:6]" rows={2} excess={extra} value={reason} onChange={(e) => draft.set(e.currentTarget.value)} />
       </label>
       {draft.refused() && <Unkept className="mt-3" />}
     </AlertDialog>

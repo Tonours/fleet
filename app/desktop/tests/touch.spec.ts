@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { confirm, deaf, draftChoices, find, ink, invitation, journal, lines, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 import { syntheticProfileOption } from './scenario';
 
@@ -411,7 +411,49 @@ const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page:
   await page.keyboard.insertText('. Une phrase assez longue pour prendre plusieurs lignes.'.repeat(14));
   await expect.poll(() => clear(field)).toBe(true);
   await expect.poll(() => clear(send)).toBe(true);
+  if (await field.evaluate((el) => el.matches('textarea'))) expect((await lines(field)) % 1, 'it ends on a whole line').toBe(0);
 };
+
+const tilted: Phone = [{ width: 844, height: 390 }, { width: 844, height: 180 }];
+/** Its act stands under it, or beside it. The first one is without its keyboard. */
+for (const [what, rows, phone = tilted] of [
+  ['a new order', 9, [large.viewport, large.viewport]],
+  ['the request of a review', 9, [large.viewport, large.viewport]],
+  ['a new order', 2, sideways],
+  ['a new order', 3],
+  ['a free answer', 3],
+  ['a correction', 2],
+  ['a message to Fleet', 1],
+  ['a message to an agent', 1],
+] as [string, number, Phone?][])
+  test(`where a phone leaves ${phone[1].height} px, ${what} shows ${rows} of its lines at most, and the one that is written is black`, { tag: '@flow' }, async ({ page }) => {
+    await shows(what, phone)({ page });
+    const field = page.locator('textarea:focus');
+    expect(await lines(field)).toBe(rows);
+    await field.fill('Une ligne\n'.repeat(39) + 'Une ligne');
+    for (let i = 0; i < 20; i++) await field.press('ArrowUp');
+    const { lines: seen, thread } = await ink(page, field);
+    const faded = seen.map((one) => one < 0.99);
+    expect(thread, 'it says where one is, in a single line too').toBeGreaterThan(8);
+    expect(thread).toBeLessThan(rows * 16);
+    expect(faded).toEqual(Array.from({ length: rows }, (_, i) => rows > 2 && (i === 0 || i === rows - 1)));
+  });
+
+/** Its margins are smaller over the keyboard. */
+test('a text of a dialog shows whole again once the keyboard of a phone held sideways has gone', { tag: '@flow' }, async ({ page }) => {
+  await deaf(page);
+  await page.setViewportSize(tilted[0]);
+  await pocket(page);
+  await bars(page);
+  const [field] = await fields['the request of a review'](page);
+  await field.tap();
+  await type(page, tilted);
+  await page.keyboard.insertText('Une ligne\nUne autre\nLa dernière');
+  await expect.poll(() => lines(field)).toBe(2);
+  await page.setViewportSize(tilted[0]);
+  await expect.poll(() => lines(field)).toBe(3);
+  await expect(field).not.toHaveAttribute('data-under');
+});
 
 const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
 const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];

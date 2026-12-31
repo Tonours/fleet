@@ -411,6 +411,8 @@ export function ReviewRequest({
   const body = { head: result?.head, seen: result?.seen, route: draft.route, text };
   function change(update: Partial<Draft>) {
     const next = { ...draft, ...update, edit: operationId() };
+    /** What is being prepared has the words from before. */
+    reading.current++;
     setDraft(next);
     preview(undefined);
     notify('');
@@ -520,8 +522,8 @@ export function ReviewRequest({
         inspected = { target: cmd.target, preview: r.preview, url: r.reference };
         return;
       }
+      if (cmd.action === 'preview' && ['prepared', 'invalid'].includes(r.state) && started !== reading.current) return;
       if (r.state === 'prepared' && r.proposal && r.preview) {
-        if (started !== reading.current) return;
         preview({ proposal: r.proposal, preview: r.preview, seen: cmd.seen });
         return;
       }
@@ -778,7 +780,7 @@ export function ReviewRequest({
                 className="mt-2"
                 rows={2}
                 excess={extra}
-                disabled={busy || away}
+                disabled={away}
                 value={draft.text}
                 onChange={(e) => change({ text: e.target.value })}
               />

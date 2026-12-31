@@ -1520,11 +1520,13 @@ test('A session that cannot be read says so and can be read again, and an outage
   const foot = beside(page).locator('.foot');
   await expect(foot).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
   await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Je finis ma phrase');
-  await expect(atRest(page)).toHaveAttribute('aria-disabled', 'true');
   await expect(beside(page)).toContainText('Lu au second essai.');
+  await atRest(page).click();
+  await page.keyboard.type(' sans attendre.');
   await page.keyboard.press('Enter');
-  await atRest(page).click({ force: true });
-  await expect(atRest(page)).toBeVisible();
+  await expect(live(page), 'nothing leaves').toHaveValue('Je finis ma phrase sans attendre.');
+  await expect(foot).toContainText('Discussion suspendue');
+  await chiefAtRest(page).click();
 
   rig.calls.length = 0;
   says(rig, 't0', 'La connexion est revenue.', now - 500);
@@ -1679,7 +1681,7 @@ test('An agent put to sleep while it asks has its page, and keeps it once nothin
 });
 
 for (const width of [1512, 900])
-  test(`An outage takes the field away at ${width} px, and gives it back with its text and the focus`, { tag: '@flow' }, async ({ page }) => {
+  test(`An outage leaves the field at ${width} px to go on, and says why nothing leaves`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 944 });
     const rig = await day(page, morning());
     await opens(page, 'Nora');
@@ -1688,14 +1690,33 @@ for (const width of [1512, 900])
     rig.state.offline = true;
     await poll(page);
     await expect(beside(page)).toContainText('Discussion suspendue');
-    await expect(name(page)).toBeFocused();
-    await expect(chief(page), 'both fields are at rest').toHaveCount(0);
+    await expect(live(page)).toBeFocused();
+    await expect(chief(page), 'the other field stays at rest').toHaveCount(0);
+    await expect(beside(page).getByRole('button', { name: /^Envoyer à/ })).toBeDisabled();
+    await page.keyboard.type('les ');
     rig.state.offline = false;
     await poll(page);
-    await expect(live(page)).toBeFocused();
-    await page.keyboard.type('les filtres.');
+    await expect(beside(page)).not.toContainText('Discussion suspendue');
+    await page.keyboard.type('filtres.');
     await expect(live(page)).toHaveValue('Montre-moi les filtres.');
   });
+
+test('A message to Fleet that is taken back has the next letter, even when the owner was writing to an agent', { tag: '@flow' }, async ({ page }) => {
+  const rig = await day(page, morning());
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => (q.message ? 'timeout' : handle(q));
+  await chief(page).fill('Classe le dossier.');
+  await chief(page).press('Enter');
+  await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
+  await opens(page, 'Nora');
+  await atRest(page).click();
+  await expect(live(page)).toBeFocused();
+  await page.getByRole('button', { name: 'Vérifier l’envoi' }).click();
+  await page.getByRole('button', { name: 'Reprendre le brouillon' }).click();
+  await expect(chief(page)).toBeFocused();
+  await page.keyboard.type(' Merci.');
+  await expect(chief(page)).toHaveValue('Classe le dossier. Merci.');
+});
 
 test('The field that the owner writes in stays alive when an outage ends', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, morning());
@@ -1703,9 +1724,10 @@ test('The field that the owner writes in stays alive when an outage ends', { tag
   await live(page).fill('Corrige la cause.');
   rig.state.offline = true;
   await poll(page);
-  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Corrige la cause.');
-  await page.keyboard.press('/');
+  await expect(beside(page)).toContainText('Discussion suspendue');
+  await chiefAtRest(page).click();
   await expect(chief(page)).toBeFocused();
+  await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Corrige la cause.');
   await page.keyboard.type('Fais-moi ');
   rig.state.offline = false;
   await poll(page);

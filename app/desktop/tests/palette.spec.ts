@@ -171,7 +171,7 @@ async function deferred(page: Page, rig: Rig) {
   await page.keyboard.press('Enter');
   await expect(here(page)).toHaveAccessibleName('Fleet');
   await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue(pendingMessage);
+  await expect(talk(page).locator('[data-part=message]').last()).toContainText(pendingMessage);
   await expect(talk(page).getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
   await rig.refresh();
   await rig.refresh();

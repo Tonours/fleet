@@ -28,7 +28,7 @@ export function About({
       id={id}
       inert={inert}
       data-part="about"
-      className="-mx-1.75 -mt-1.75 mb-1 flex w-[calc(100%+0.875rem)] items-center justify-between gap-2 border-b border-border pr-1.75 pl-2.75 [[data-part=drop-overlay]+&]:mt-0"
+      className="m-0 flex items-center justify-between gap-2 border-b border-border pr-1.75 pl-2.75 phone:pr-1 phone:pl-3.5"
     >
       <span className="min-w-0 py-1">
         <span className="block truncate">À propos de {about.label}</span>{' '}

@@ -769,7 +769,7 @@ for (const [width, height] of [[1680, 910], [900, 420]])
     // Safari does not put back by itself what a scroller loses.
     await page.addStyleTag({ content: '* { overflow-anchor: none }' });
     const input = detail.getByRole('textbox', { name: 'Message direct à Iris' });
-    /** Its last words and the field fit in any window. The page scrolls once its work is unfolded. */
+    /** The page scrolls once its work is unfolded, and in a low window from the fourth line. */
     for (const unfolded of [false, true]) {
       await input.fill('');
       if (unfolded) await fold(page).click();
@@ -783,7 +783,7 @@ for (const [width, height] of [[1680, 910], [900, 420]])
         await page.keyboard.type(line);
         await expect(detail.getByRole('button', { name: 'Envoyer à Iris' })).toBeInViewport({ ratio: 1 });
         /** Nothing is pinned in a low window: a page that scrolls goes up there by the line that the button needs. */
-        if (unfolded && height < 480) await expect(last).toBeInViewport({ ratio: 1 });
+        if (height < 480) await expect(last).toBeInViewport({ ratio: 1 });
         else expect(await top(), 'a line typed moves nothing that is read: there is no correction to wait for').toBe(place);
       }
     }

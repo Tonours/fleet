@@ -5,6 +5,7 @@ import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick, type Wait } from '#components/ui/button';
+import { MessageKeys, underThumb } from '#components/ui/kbd';
 import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { unsent } from './board';
@@ -35,7 +36,7 @@ function saved(key: string) {
 const threadKey = (scope: Scope, target: AgentTarget) => cachePrefix(scope) + 'agent:' + JSON.stringify(target);
 
 /** Where the owner writes to this agent, if this host lets them. */
-export const targetOf = ({ board }: Scope, ref?: AgentExactRef | null): AgentTarget | null =>
+export const targetOf = ({ board }: Scope, ref?: Pick<AgentExactRef, 'memberId' | 'generation' | 'privateRoot'> | null): AgentTarget | null =>
   ref?.privateRoot && board.desktop.agentDialogue
     ? { thread: ref.memberId, generation: ref.generation, root: ref.privateRoot }
     : null;
@@ -55,8 +56,8 @@ export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncover
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
   const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
-  const keys = new Set([...memory.keys(), ...localKeys().map((key) => key.replace(/(:about)?:draft$/, ''))]);
-  return [...keys].flatMap((key) => (key.startsWith(own) && inField(uncovered(waiting(key))).trim()) || []);
+  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next)?:draft$/, '') : [])));
+  return [...keys].flatMap((key) => [inField(uncovered(waiting(key))), draftAt<string>(key + ':next:draft').get() ?? '']).filter((words) => words.trim());
 }
 
 /** What the send button sends. Null when it is too long. */
@@ -158,16 +159,25 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
+  /** Another page can have written there since, or another window of this device, or sent. */
+  function catchUp() {
+    if (!target || busy) return;
+    const kept = waiting(key), sent = pendingOperation(receipt);
+    change(kept);
+    remember(sent);
+    if (sent !== pending) setSendingText((sent && letterOf(kept)) || '');
+  }
   if (shown !== seen) {
     see(shown);
-    /** Another window of this device can have written there since, or sent. */
-    if (shown && target && !busy) {
-      const kept = waiting(key), sent = pendingOperation(receipt);
-      change(kept);
-      remember(sent);
-      if (sent !== pending) setSendingText((sent && letterOf(kept)) || '');
-    }
+    if (shown) catchUp();
   }
+  /** A page that is kept behind another one comes back with its effects alone. */
+  const left = useRef(false);
+  const back = useEffectEvent(catchUp);
+  useLayoutEffect(() => {
+    if (left.current) back();
+    return () => void (left.current = true);
+  }, []);
   const mission = target && board.desktop.missions.find((m) =>
     m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );
@@ -568,6 +578,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
 }) {
   const { limit, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves } = dialogue;
   const still = (!!pending && !leaves) || closed || !offered;
+  const off = locked || !!pending || !ready || unsaved;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
   useItsEnd(field, proposals.at(-1));
@@ -577,7 +588,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
         {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
-      <div className="composer-box relative flex flex-wrap items-end gap-2">
+      <div className="composer-box relative">
         <About
           id={about}
           proposals={proposals}
@@ -595,7 +606,6 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           aria-label={'Message direct à ' + name}
           aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"
-          className="min-h-8 min-w-0 flex-1 [--under:0.25rem] phone:min-h-11 phone:[--under:0.625rem]"
           rows={1}
           value={written}
           readOnly={still}
@@ -611,17 +621,20 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           }}
           onChange={(e) => edit(e.target.value)}
         />
-        <Button
-          variant={ready && !pending ? 'default' : 'outline'}
-          size="icon"
-          className="phone:size-11"
-          aria-label={'Envoyer à ' + name}
-          title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
-          disabled={locked || !!pending || !ready || unsaved}
-          onClick={firstClick(() => void send(false))}
-        >
-          <ArrowUp aria-hidden className="size-4" />
-        </Button>
+        <div>
+          <MessageKeys text={written} stays={completion.takes || (off && !!written.trim())} />
+          <Button
+            variant={ready && !pending ? 'default' : 'outline'}
+            size="icon"
+            className={underThumb}
+            aria-label={'Envoyer à ' + name}
+            title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
+            disabled={off}
+            onClick={firstClick(() => void send(false))}
+          >
+            <ArrowUp aria-hidden className="size-4" />
+          </Button>
+        </div>
       </div>
     </>
   );

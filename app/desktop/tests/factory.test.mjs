@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
-import { cautionOf, detailed, flowOf, main, optionalOf, owedOf, remarksLeft, stateOf, wayBack } from '../src/flow.ts';
+import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costIn, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
+import { cautionOf, detailed, flowOf, heardOf, optionalOf, owedOf, remarksLeft, rereads, stateOf } from '../src/flow.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -316,7 +316,7 @@ test('what sent an earlier version back says nothing of the one that was pushed 
   const now = detailed(pushed, read);
   assert.equal(marks(now), 'done now next next next');
   assert.equal(word(now), 'Complète la PR');
-  assert.deepEqual(wayBack(flowOf(now), 'Claude'), { words: 'Un défaut renvoie au code', from: 'reviewing', on: false });
+  assert.equal(flowOf(now).from, undefined);
   assert.equal(marks(detailed({ ...pushed, pr: read.pr }, read)), 'done now again bad next', 'the version that was read');
   // An older daemon does not say the commit: an order that moved since can propose another one.
   const older = { ...read, pr: { number: 7 }, movedAt: 1 };
@@ -331,6 +331,33 @@ test('what sent an earlier version back says nothing of the one that was pushed 
   assert.deepEqual(detailed({ evidence: [{ name: 'plan.ready', state: 'missing' }], pr: null, movedAt: 2 }, { evidence: [plan], pr: null, movedAt: 1 }).evidence, [plan]);
 });
 
+test('what its owner expects waits for a review, has its word, or has none', () => {
+  const heard = (phase, own) => heardOf(order(phase, { expectations: [{ name: 'expected', text: 'Un total', state: 'unchecked', place: null }], ...own }));
+  const logic = (state, why) => [{ name: 'review.logic', state, why }];
+  assert.equal(heard('checking', { evidence: logic('missing') }), 'next');
+  assert.equal(heard('reviewing', { evidence: logic('waiting', 'round 1 runs') }), 'next');
+  assert.equal(heard('checking', { evidence: logic('missing', 'the change moved since the last logic review: it starts again') }), 'next', 'it read another version');
+  for (const [what, evidence] of Object.entries({ given: logic('given'), refused: [refused], contested: [answered()] })) assert.equal(heard('reviewing', { evidence }), 'read', what);
+  const settle = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again';
+  assert.equal(heard('reviewing', { who: 'owner', hold: settle, action: settle, evidence: logic('missing') }), 'read', 'as a list tells it');
+  assert.equal(heard('checking', { evidence: logic('missing'), expectations: [{ name: 'expected', text: 'Un total', state: 'shown', place: 'a.ts:1' }] }), 'read');
+  // An older reading of the PR says nothing of the version of now.
+  assert.equal(heard('ready', { stale: true, evidence: logic('unread') }), 'again');
+  assert.equal(heard('reviewing', { stale: true, evidence: [answered()] }), 'again');
+  assert.equal(heard('checking', { stale: true, evidence: logic('missing') }), 'next');
+  assert.equal(heard('delivered', { closedAt: 1, evidence: logic('given') }), 'read');
+  assert.equal(heard('delivered', { closedAt: 1, evidence: logic('waiting') }), 'never');
+  assert.equal(heard('abandoned', { closedAt: 1, evidence: logic('given') }), 'never');
+});
+
+test('a step that was given on a PR that Fleet reads again is not told as done', () => {
+  const again = (evidence) => flowOf(order('ready', { who: 'fleet', action: 'reads the PR again after its start', evidence })).steps.filter(rereads).map(({ phase }) => phase);
+  const given = (...names) => names.map((name) => ({ name, state: 'given' }));
+  const unread = (...names) => names.map((name) => ({ name, state: 'unread' }));
+  assert.deepEqual(again([...given('plan.ready'), ...unread('checks.local', 'checks.required', 'review.logic')]), ['building', 'checking', 'reviewing']);
+  assert.deepEqual(again(given('plan.ready', 'checks.local', 'checks.required', 'review.logic')), []);
+});
+
 test('the reviews are over once nothing but the word of its owner is left of them', () => {
   const owed = (...others) => owedOf(order('checking', { who: 'github', action: 'checks.required: Tests runs', evidence: [{ name: 'checks.required', state: 'waiting', why: 'Tests runs' }, ...others] }));
   assert.equal(owed({ name: 'review.logic', state: 'given' }), 'nothing');
@@ -340,13 +367,12 @@ test('the reviews are over once nothing but the word of its owner is left of the
   assert.equal(owed(answered(), { name: 'review.threat', state: 'waiting', why: 'round 2 starts once the checks pass' }), 'review');
 });
 
-test('a change that is refused is back at the code, and the step that refused it is read first', () => {
+test('a change that is refused is back at the code, and the step that refused it says so', () => {
   const review = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
   assert.equal(marks(review), 'done now again bad next');
-  assert.equal(main(flowOf(review)), 'reviewing');
+  assert.equal(flowOf(review).from, 'reviewing');
   assert.equal(word(review), 'Corrige un défaut');
   assert.equal(told(review)[0], 'La relecture a trouvé 3 points bloquants. Claude les corrige.');
-  assert.deepEqual(wayBack(flowOf(review), 'Claude'), { words: 'Tour 2 : 3 points bloquants, renvoyé à Claude', from: 'reviewing', on: true });
   const checks = order('checking', { evidence: [{ name: 'checks.required', state: 'missing', why: 'Tests failed' }], action: 'checks.required: Tests failed' });
   assert.equal(marks(checks), 'done now bad next next');
   assert.equal(word(checks), 'Répare un échec');
@@ -491,7 +517,7 @@ test('a list, which gives no why, still tells which step sent the change back', 
   const whole = order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, refused], action: `review.logic: ${refused.why}` });
   const row = { ...whole, evidence: whole.evidence.map(({ name, state }) => ({ name, state })) };
   assert.equal(marks(row), marks(whole));
-  assert.deepEqual(wayBack(flowOf(row), 'Claude'), wayBack(flowOf(whole), 'Claude'));
+  assert.equal(flowOf(row).from, 'reviewing');
   const asleep = { ...row, action: `sleeps until Fleet wakes it for ${row.action}; its PR was not read: timeout` };
   assert.equal(marks(asleep), marks(whole));
   // Its own reading has every why, also when the agent asks something. A piece that moved since keeps its new state.
@@ -562,11 +588,10 @@ test('what a review left is one of four things, the same in the list, the senten
 test('an order to arbitrate waits at the review, and counts what both reviews object to', () => {
   const both = contested(3, [answered(), answered('threat', 2)]);
   assert.equal(marks(both), 'done done done mine next');
-  assert.equal(main(flowOf(both)), 'reviewing');
+  assert.equal(flowOf(both).from, undefined);
   assert.equal(word(both), '3 objections');
   assert.equal(told(both)[0], 'Seul son agent a répondu à 3 objections graves.');
   assert.equal(say(answered('threat', 2).why), 'Le tour 2 de la relecture de sécurité a 2 objections graves, et seul son agent y a répondu');
-  assert.deepEqual(wayBack(flowOf(both), 'Claude'), { words: 'Tour 2, réponse à vérifier', from: 'reviewing', on: false });
   assert.equal(marks(listed(both)), marks(both), 'a list, which gives no why');
   assert.equal(word(listed(both)), word(both), 'a list, which gives no why');
   const aside = { ...both, who: 'nobody', hold: null, suspended: 'Plus tard.', action: 'suspended' };
@@ -610,14 +635,20 @@ test('the list says when Fleet reads the PR again, and not that a review goes on
   assert.equal(says('ready', 'takes https://github.com/acme/web/pull/7 out of draft'), 'Fleet s’en occupe');
 });
 
-test('the cost of an order says when more was used', () => {
-  const says = (total, whole = true) => costOf({ cost: { total, steps: {}, whole } })?.replace(/\s/g, ' ');
-  assert.equal(says(1), '1 jeton');
-  assert.equal(says(348_600), '349 000 jetons');
-  assert.equal(says(999_600), '1 M de jetons');
-  assert.equal(says(2_430_000, false), 'au moins 2,4 M de jetons');
-  assert.equal(says(0, false), undefined);
-  assert.equal(costOf({}), undefined);
+test('the cost of an order says when more was used, and of a step whether it used none', () => {
+  const plain = (text) => text.replace(/\s/g, ' ');
+  const says = (total, whole = true) => plain(costOf({ cost: { total, steps: {}, whole } }));
+  assert.equal(says(812), '812');
+  assert.equal(says(1_240_300), '1 240 300');
+  assert.equal(says(2_430_000, false), 'au moins 2 430 000');
+  assert.equal(says(0, false), 'pas encore comptés');
+  assert.equal(costOf({}), 'pas encore comptés');
+  const step = (cost, phase) => plain(costIn({ cost }, phase));
+  const cost = { total: 1_598_000, steps: { building: 1_240_000 }, whole: true };
+  assert.equal(step(cost, 'building'), '1 240 000');
+  assert.equal(step(cost, 'checking'), 'aucun');
+  assert.equal(step({ ...cost, whole: false }, 'checking'), 'non compté', 'nobody knows');
+  assert.equal(step({ ...cost, total: 0 }, 'building'), '', 'nothing is counted yet');
 });
 
 test('a study says what it read, and that the rest is unknown', () => {

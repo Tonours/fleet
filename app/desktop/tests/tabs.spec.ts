@@ -1,9 +1,10 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder, OrderPhase } from '../src/factory';
-import { beside, day, every, guests, name, now, portal, search, subjects } from './beside';
+import { beside, day, every, guests, list as third, name, night, now, portal, search, subjects } from './beside';
 import { blocks, evidence, order } from './factory';
 import { bars, enlarge, goBack, pocket, small, unfit } from './phone';
-import { choose, find, here as lit, otherViews, places as bar, poll, source, visit } from './rig';
+import { choose, find, here as lit, otherViews, places as bar, poll, shapes, source, visit } from './rig';
+import { act, agent, look, other, part, sheet, step, steps, title } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -20,6 +21,8 @@ const start = (page: Page, orders: FullOrder[], { prepare, subjects = [], ...set
 const one = (id: string, phase: OrderPhase, title: string, own: Partial<FullOrder> = {}) => order(id, phase, now, { title, project: 'portail', ...own });
 const pull = (number: number) => ({ number, url: `https://github.com/atelier/portail/pull/${number}`, weakened: [] });
 const stalled = 'its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry <id>`';
+/** One that waits for its owner to start it again. */
+const halted: Partial<FullOrder> = { who: 'owner', action: stalled, hold: stalled, acts: ['retry'] };
 
 const pane = (page: Page) => page.getByRole('region', { name: 'Aujourd’hui', exact: true });
 const row = (page: Page, words: string) => pane(page).locator('[data-item]').filter({ hasText: words });
@@ -200,7 +203,7 @@ test.describe('bar', () => {
     await expect(lit(page)).toHaveText('Aujourd’hui4 pour toi');
     await row(page, 'Thème sombre').click();
     await expect(lit(page)).toHaveText('Thème sombreÉcrit le code');
-    await expect(inUsine(page).getByRole('article', { name: 'Thème sombre' })).toBeVisible();
+    await expect(sheet(page).getByRole('article', { name: 'Thème sombre' })).toBeVisible();
 
     await place(page, 'Aujourd’hui').click();
     await expect(lit(page)).toHaveText('Aujourd’hui4 pour toi');
@@ -210,9 +213,9 @@ test.describe('bar', () => {
 
     await place(page, 'Garder la session').click();
     await expect(lit(page)).toHaveText('Garder la sessionEn relecture');
-    await expect(inUsine(page).getByRole('article', { name: 'Garder la session' })).toBeVisible();
+    await expect(sheet(page).getByRole('article', { name: 'Garder la session' })).toBeVisible();
     await place(page, 'Thème sombre').click();
-    await expect(inUsine(page).getByRole('article', { name: 'Thème sombre' })).toBeVisible();
+    await expect(sheet(page).getByRole('article', { name: 'Thème sombre' })).toBeVisible();
     // Opened again from the day, it has the tab that it had.
     await place(page, 'Aujourd’hui').click();
     await hold(page, 'Garder la session');
@@ -381,7 +384,7 @@ test.describe('bar', () => {
     const before = await there();
     const snapshot = holdRequest('snapshot');
     await choose(page, 'macbook-work');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
+    await expect(page.getByRole('heading', { level: 1, name: 'Connexion à macbook-work…' })).toBeVisible();
     expect(await there()).toBe(before);
     snapshot.pass();
     await expect.poll(() => names(page)).toEqual(['Filtres de recherche']);
@@ -462,17 +465,23 @@ test.describe('bar', () => {
     expect(await names(page)).toEqual(['Thème sombre', 'Garder la session']);
   });
 
-  test('The keys that go over the orders of Usine take none in hand', { tag: '@flow' }, async ({ page }) => {
+  test('The keys that go over the orders of Usine take none in hand, the one that opens them does', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
     await hold(page, 'Garder la session');
-    await place(page, 'Garder la session').click();
-    await inUsine(page).locator('[data-item][aria-current]').focus();
+    await visit(page, 'Usine');
+    const rows = inUsine(page).locator('[data-order] [data-item]');
+    await expect(rows.first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
-    await expect(inUsine(page).getByRole('article', { name: 'Garder la session' })).toBeHidden();
+    await page.keyboard.press('j');
+    await expect(rows.nth(2)).toBeFocused();
     await expect(lit(page)).toContainText('Usine');
     expect(await names(page)).toEqual(['Garder la session']);
+    await inUsine(page).locator('[data-order=csv] [data-item]').press('ArrowRight');
+    await expect(title(page)).toHaveText('Exporter les factures en CSV');
+    await expect(lit(page)).toContainText('Exporter les factures en CSV');
+    expect(await names(page)).toEqual(['Garder la session', 'Exporter les factures en CSV']);
     await place(page, 'Garder la session').click();
-    await expect(inUsine(page).getByRole('article', { name: 'Garder la session' })).toBeVisible();
+    await expect(title(page)).toHaveText('Garder la session');
     await expect(lit(page)).toContainText('Garder la session');
   });
 
@@ -480,13 +489,44 @@ test.describe('bar', () => {
     await start(page, several());
     await hold(page, 'Thème sombre');
     await row(page, 'Garder la session').click();
-    const step = (name: string) => inUsine(page).getByRole('tab', { name: new RegExp(`^${name}`) });
-    await expect(step('Relecture')).toHaveAttribute('aria-selected', 'true');
-    await step('Plan').click();
+    await expect(step(page, 'Changement')).toHaveAttribute('aria-current', 'true');
+    await step(page, 'Contrôles').click();
+    await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
     await place(page, 'Thème sombre').click();
-    await expect(step('Code')).toHaveAttribute('aria-selected', 'true');
+    await expect(step(page, 'Changement')).toHaveAttribute('aria-current', 'true');
     await place(page, 'Garder la session').click();
-    await expect(step('Plan')).toHaveAttribute('aria-selected', 'true');
+    await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
+  });
+
+  test('The part that one reads of an order waits while one reads its agent', { tag: '@flow' }, async ({ page }) => {
+    const [dark, ...others] = several();
+    await start(page, [{ ...dark, threadId: search.id }, ...others], { subjects: [{ ...search }] });
+    await hold(page, 'Garder la session');
+    await row(page, 'Thème sombre').click();
+    const checks = step(page, 'Contrôles');
+    await checks.click();
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await page.keyboard.press('Escape');
+    await expect(checks).toHaveAttribute('aria-current', 'true');
+    await place(page, 'Garder la session').click();
+    await expect(checks).not.toHaveAttribute('aria-current');
+    await place(page, 'Thème sombre').click();
+    await expect(checks).toHaveAttribute('aria-current', 'true');
+  });
+
+  test('Two works that one launches before the next reading both start', { tag: '@flow' }, async ({ page }) => {
+    const { holdRequest } = await start(page, several());
+    holdRequest('orders');
+    const asked = ['Relire le guide', 'Traduire la page'];
+    for (const asks of asked) {
+      await bar(page).getByRole('button', { name: 'Nouveau travail' }).click();
+      const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
+      await form.getByLabel('Demande').fill(asks);
+      await form.getByRole('button', { name: 'Lancer sur portail' }).click();
+      await expect(lit(page)).toHaveText(`${asks}Démarre`);
+    }
+    for (const asks of asked) await expect(place(page, asks)).toHaveText(`${asks}Démarre`);
   });
 
   test('An order that one launches is in hand at once, under its name', { tag: '@flow' }, async ({ page }) => {
@@ -502,12 +542,13 @@ test.describe('bar', () => {
     await expect(lit(page).locator('svg')).toHaveCSS('animation-name', 'none');
     expect(await names(page)).toEqual(['Thème sombre', 'Relire le guide de mise en route']);
     orders.pass();
-    await expect(inUsine(page).getByRole('article', { name: 'Relire le guide de mise en route' })).toBeFocused();
+    await expect(title(page)).toHaveText('Relire le guide de mise en route');
+    await expect(title(page)).toBeFocused();
     chat.factory.orders = several();
     await expect(place(page, 'Relire le guide')).toContainText('Introuvable');
   });
 
-  for (const [elsewhere, there] of [['another view', 'Relire le guide de mise en route'], ['another order', 'Garder la session']] as const)
+  for (const elsewhere of ['another view', 'another order'] as const)
     test(`An order that starts once one reads ${elsewhere} is in hand, and takes nobody away`, { tag: '@flow' }, async ({ page }) => {
       const { holdRequest } = await start(page, several());
       await hold(page, 'Thème sombre');
@@ -520,15 +561,16 @@ test.describe('bar', () => {
       if (elsewhere === 'another view') await visit(page, 'Mes PR');
       else {
         await inUsine(page).getByRole('button', { name: 'En cours' }).click();
-        await inUsine(page).locator('[data-item]').filter({ hasText: there }).click();
+        await look(page, 'Garder la session');
       }
-      const reads = elsewhere === 'another view' ? 'Mes PR' : 'Usine';
+      const reads = elsewhere === 'another view' ? 'Mes PR' : 'Garder la session';
       act.pass();
       await expect(place(page, 'Relire le guide')).toBeVisible();
-      expect(await names(page)).toEqual(['Thème sombre', 'Relire le guide de mise en route']);
+      expect(await names(page)).toEqual(['Thème sombre', ...(elsewhere === 'another view' ? [] : [reads]), 'Relire le guide de mise en route']);
       await expect(lit(page)).toContainText(reads);
-      if (reads !== 'Usine') await visit(page, 'Usine');
-      await expect(inUsine(page).getByRole('article')).toHaveAccessibleName(there);
+      if (elsewhere === 'another order') return expect(title(page)).toHaveText(reads);
+      await visit(page, 'Usine');
+      await expect(inUsine(page).locator('[data-item]').filter({ hasText: 'Relire le guide de mise en route' })).toBeVisible();
     });
 
   /** Launches a work, and opens its order from the day before its launch is confirmed. Returns what confirms it. */
@@ -561,24 +603,25 @@ test.describe('bar', () => {
 
   test('An order that one reads before its launch is confirmed stays on its step', { tag: '@flow' }, async ({ page }) => {
     const confirm = await unconfirmed(page);
-    const plan = inUsine(page).getByRole('tab', { name: /^Plan/ });
-    await plan.click();
+    await step(page, 'Contrôles').click();
+    await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
     await confirm();
+    await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Relire le guide').click();
-    await expect(plan).toHaveAttribute('aria-selected', 'true');
+    await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
   });
 
   test('An agent and its order are one work, whichever of their pages one opens', { tag: '@flow' }, async ({ page }) => {
     await start(page, [one('dark', 'building', 'Thème sombre', { threadId: search.id })], { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await row(page, 'Thème sombre').click();
     await expect(lit(page)).toContainText('Thème sombre');
-    await inUsine(page).getByRole('button', { name: 'Voir son travail' }).click();
+    await (await other(page, 'Voir son travail')).click();
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Thème sombre');
     expect(await names(page)).toEqual(['Thème sombre']);
     await page.keyboard.press('Escape');
-    await expect(inUsine(page)).toBeVisible();
+    await expect(sheet(page)).toBeVisible();
     await expect(lit(page)).toContainText('Thème sombre');
   });
 
@@ -627,8 +670,13 @@ test.describe('bar', () => {
 });
 
 test.describe('place', () => {
-  const article = (page: Page, name: string) => inUsine(page).getByRole('article', { name });
-  /** Orders whose page is longer than the window. */
+  const article = (page: Page, name: string) => sheet(page).getByRole('article', { name });
+  /** The sheet of this order shows, and its title has the keyboard. */
+  async function shows(page: Page, name: string) {
+    await expect(title(page)).toHaveText(name);
+    await expect(title(page)).toBeFocused();
+  }
+  /** Orders whose sheet is longer than the window. */
   const long = () => several().map((order): FullOrder => ({
     ...order, facts: Array.from({ length: 40 }, (_, i) => ({ kind: 'phase', by: 'daemon', at: now - (60 - i) * 60_000, phase: 'building' })),
   }));
@@ -641,6 +689,11 @@ test.describe('place', () => {
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       return el.scrollTop;
     }, top);
+  /** The Chief said this before the window opened. */
+  const said = (reply: string): Setup['prepare'] => ({ turns }) => void turns.push({
+    ...{ seq: 1, operation: 'said', conversation: 'global', previous: 0, recipient: 'chief-of-staff', profileIdentity: null },
+    ...{ message: 'Où en est le thème ?', sent: now - 60_000, state: 'answered' as const, reply, finished: now - 50_000 },
+  });
 
   test('Half a sentence to an agent comes back with its caret, from another work, the day and a view', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
@@ -722,36 +775,40 @@ test.describe('place', () => {
     await kept(page, [{ id: old.id, name: 'Retirer l’ancien menu' }]);
     const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
     const { chat } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
-    const usine = inUsine(page);
     await place(page, 'Retirer l’ancien menu').click();
-    /** What tells it comes into view with what can be done, and is all that shows of an order. */
+    /** What tells it comes under the name of its work with what can be done, and is all that shows of an order. */
     const missing = async () => {
-      await expect(usine.getByRole('article')).toHaveAccessibleName('Ordre introuvable');
-      await expect(usine.getByRole('article')).toContainText('Introuvable à la dernière lecture');
-      await expect(usine.getByRole('article')).toBeFocused();
-      for (const act of ['Lire à nouveau', 'Chercher dans les travaux finis']) await expect(usine.getByRole('button', { name: act })).toBeInViewport({ ratio: 1 });
+      await shows(page, 'Retirer l’ancien menu');
+      await expect(sheet(page).getByRole('article')).toHaveAccessibleName('Ordre introuvable');
+      await expect(sheet(page).getByRole('article')).toContainText('Introuvable à la dernière lecture');
+      for (const act of ['Lire à nouveau', 'Chercher dans les travaux finis']) await expect(sheet(page).getByRole('button', { name: act })).toBeInViewport({ ratio: 1 });
+      await expect(inUsine(page)).toBeHidden();
+      await expect(page.getByRole('textbox', { name: 'Message à Fleet' }), 'nor the Chief beside it').toBeHidden();
     };
     await missing();
     await expect(lit(page)).toHaveText('Retirer l’ancien menuIntrouvable');
-    await expect(usine.locator('[data-order]')).toHaveCount(4);
-    await expect(usine.locator('[data-item][aria-current=true]')).toHaveCount(0);
+    await visit(page, 'Usine');
+    await expect(inUsine(page).locator('[data-order]')).toHaveCount(4);
+    await expect(sheet(page)).toHaveCount(0);
 
-    await usine.locator('[data-order=csv] [data-item]').click();
-    await expect(usine.getByRole('article')).toHaveAccessibleName('Exporter les factures en CSV');
+    await look(page, 'Exporter les factures en CSV');
+    await expect(sheet(page).getByRole('article')).toHaveAccessibleName('Exporter les factures en CSV');
     await place(page, 'Retirer l’ancien menu').click();
     await missing();
     await place(page, 'Aujourd’hui').click();
+    await expect(pane(page)).toBeVisible();
+    await expect(place(page, 'Retirer l’ancien menu')).toHaveText('Retirer l’ancien menuIntrouvable');
     await place(page, 'Retirer l’ancien menu').click();
     await missing();
     chat.factory.lost = undefined;
-    await usine.getByRole('button', { name: 'Lire à nouveau' }).click();
+    await sheet(page).getByRole('button', { name: 'Lire à nouveau' }).click();
     await expect(article(page, 'Retirer l’ancien menu')).toBeVisible();
     await expect(lit(page)).toHaveText('Retirer l’ancien menuAbandonné');
 
     chat.factory.lost = old.id;
     await page.reload();
     await place(page, 'Retirer l’ancien menu').click();
-    await usine.getByRole('button', { name: 'Fermer l’onglet' }).click();
+    await sheet(page).getByRole('button', { name: 'Fermer l’onglet' }).click();
     await expect(pane(page)).toBeVisible();
     expect(await names(page)).toEqual([]);
   });
@@ -779,26 +836,83 @@ test.describe('place', () => {
     await kept(page, [{ id: 'oabcdefgh1', name: 'Retirer l’ancien menu' }]);
     await start(page, [], { prepare: ({ factory }) => void (factory.lost = 'oabcdefgh1') });
     await place(page, 'Retirer l’ancien menu').click();
-    await expect(inUsine(page).getByRole('article')).toHaveAccessibleName('Ordre introuvable');
-    await expect(inUsine(page).getByRole('article')).toBeFocused();
-    await inUsine(page).getByRole('button', { name: 'Fermer l’onglet' }).click();
+    await expect(sheet(page).getByRole('article')).toHaveAccessibleName('Ordre introuvable');
+    await shows(page, 'Retirer l’ancien menu');
+    await sheet(page).getByRole('button', { name: 'Fermer l’onglet' }).click();
     await expect(pane(page)).toBeVisible();
     expect(await names(page)).toEqual([]);
   });
 
   test('An order that nothing reads any more shows as it was, without what one could do of it', { tag: '@flow' }, async ({ page }) => {
     const [dark, ...others] = several();
-    const { chat } = await start(page, [{ ...dark, acts: ['suspend'] }, ...others]);
-    const suspend = article(page, 'Thème sombre').getByRole('button', { name: 'Suspendre…' });
+    const { chat, holdRequest } = await start(page, [{ ...dark, acts: ['suspend'] }, ...others]);
+    const suspend = page.getByRole('menuitem', { name: 'Suspendre…' });
     await row(page, 'Thème sombre').click();
-    await expect(suspend).toBeVisible();
+    await expect(await other(page, 'Suspendre…')).toBeVisible();
+    await page.keyboard.press('Escape');
     await place(page, 'Aujourd’hui').click();
     Object.assign(chat.factory, { orders: others, lost: dark.id });
     await expect(place(page, 'Thème sombre')).toContainText('Introuvable');
     await place(page, 'Thème sombre').click();
-    await expect(inUsine(page)).toContainText('L’ordre dark n’a pas pu être lu');
+    await expect(sheet(page)).toContainText('L’ordre dark n’a pas pu être lu');
     await expect(article(page, 'Thème sombre')).toBeVisible();
+    await expect(await other(page, 'Temps et jetons')).toBeVisible();
     await expect(suspend).toHaveCount(0);
+
+    // Its owner comes back to it from another one: nothing is known of it until it is read again.
+    await page.keyboard.press('Escape');
+    await look(page, 'Exporter les factures en CSV');
+    await expect(article(page, 'Exporter les factures en CSV')).toBeVisible();
+    const again = holdRequest('orders');
+    await place(page, 'Thème sombre').click();
+    await expect.poll(again.waiting).toBe(true);
+    await expect(article(page, 'Thème sombre')).toBeVisible();
+    await expect(await other(page, 'Temps et jetons')).toBeVisible();
+    await expect(suspend).toHaveCount(0);
+    Object.assign(chat.factory, { orders: [{ ...dark, acts: ['suspend'] }, ...others], lost: undefined });
+    again.pass();
+    await expect(suspend).toBeVisible();
+  });
+
+  test('An order that waited for its merge offers it again only once it is read again', { tag: '@flow' }, async ({ page }) => {
+    const ready = merge(239);
+    const others = several().slice(1);
+    await kept(page, [{ id: ready.id, name: ready.title! }]);
+    const { chat } = await start(page, [ready, ...others]);
+    const merges = act(page).getByRole('link', { name: 'Fusionner #239' });
+    await place(page, 'Notifications par mail').click();
+    await expect(merges).toBeVisible();
+    await place(page, 'Aujourd’hui').click();
+    Object.assign(chat.factory, { orders: others, lost: ready.id });
+    await expect(place(page, 'Notifications par mail')).toContainText('Introuvable');
+    await place(page, 'Notifications par mail').click();
+    await expect(sheet(page)).toContainText('L’ordre mail n’a pas pu être lu');
+    await expect(act(page).getByRole('link', { name: 'Ouvrir #239' })).toBeVisible();
+    await expect(merges).toHaveCount(0);
+    Object.assign(chat.factory, { orders: [ready, ...others], lost: undefined });
+    await expect(merges).toBeVisible();
+  });
+
+  test('An order that leaves the list while one reads it offers nothing more until it is read again', { tag: '@flow' }, async ({ page }) => {
+    const ready = merge(239);
+    const others = several().slice(1);
+    await kept(page, [{ id: ready.id, name: ready.title! }]);
+    const { chat } = await start(page, [ready, ...others]);
+    const merges = act(page).getByRole('link', { name: 'Fusionner #239' });
+    await place(page, 'Notifications par mail').click();
+    await expect(merges).toBeVisible();
+    // It was merged, and so many ended after it that the list has it no more.
+    const { size } = chat.factory;
+    Object.assign(chat.factory, {
+      slow: ready.id,
+      orders: [...others, ...Array.from({ length: size }, (_, i) => one(`past-${i}`, 'delivered', `Livraison ${i}`)), { ...one('mail', 'delivered', ready.title!), pr: ready.pr }],
+    });
+    await expect(place(page, 'Notifications par mail')).toContainText('Introuvable');
+    await expect(article(page, 'Notifications par mail')).toBeVisible();
+    await expect(merges).toHaveCount(0);
+    chat.factory.slow = undefined;
+    await expect(place(page, 'Notifications par mail')).toContainText('Fusionné');
+    await expect(merges).toHaveCount(0);
   });
 
   test('A thread that two agents hold leads to neither of them', { tag: '@flow' }, async ({ page }) => {
@@ -824,7 +938,7 @@ test.describe('place', () => {
     await page.setViewportSize({ width: 1440, height: 560 });
     const { chat } = await start(page, long());
     await hold(page, 'Thème sombre', 'Garder la session', 'Importer les contacts');
-    const box = inUsine(page);
+    const box = sheet(page);
     const older = (name: string) => article(page, name).locator('summary', { hasText: 'Plus ancien' });
     await place(page, 'Thème sombre').click();
     await older('Thème sombre').click();
@@ -832,11 +946,11 @@ test.describe('place', () => {
     const dark = await stands(article(page, 'Thème sombre'));
 
     await place(page, 'Garder la session').click();
-    await expect(article(page, 'Garder la session')).toBeFocused();
+    await shows(page, 'Garder la session');
     await expect(older('Garder la session')).toBeVisible();
     await expect(article(page, 'Garder la session').locator('details[open]')).toHaveCount(0);
-    const step = article(page, 'Garder la session').getByRole('tab', { name: /^Contrôles/ });
-    await step.focus();
+    const checks = step(page, 'Contrôles');
+    await checks.focus();
     await reads(box, 260);
     const session = await stands(article(page, 'Garder la session'));
     expect(session).not.toBe(dark);
@@ -846,12 +960,12 @@ test.describe('place', () => {
     await expect(article(page, 'Thème sombre').locator('details[open]')).toHaveCount(1);
     expect(await stands(article(page, 'Thème sombre'))).toBe(dark);
 
-    // The list over them is longer by now: their own lines stay where they were.
+    // The list that they come from is longer by now: their own lines stay where they were.
     chat.factory.orders = [one('new', 'planning', 'Lire les traces'), one('other', 'planning', 'Relire le guide'), ...long()];
-    await expect(inUsine(page).locator('[data-order]')).toHaveCount(6);
+    await expect(page.locator('[data-part=factory] [data-order]')).toHaveCount(6);
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Garder la session').click();
-    await expect(step).toBeFocused();
+    await expect(checks).toBeFocused();
     expect(await stands(article(page, 'Garder la session'))).toBe(session);
   });
 
@@ -863,7 +977,7 @@ test.describe('place', () => {
     await place(page, 'Thème sombre').click();
     const older = article(page, 'Thème sombre').locator('summary', { hasText: 'Plus ancien' });
     await older.click();
-    await reads(inUsine(page), 420);
+    await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
     for (const { id, title } of others) {
       await place(page, title!).click();
@@ -880,28 +994,32 @@ test.describe('place', () => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await start(page, long());
     await row(page, 'Thème sombre').click();
-    const step = article(page, 'Thème sombre').getByRole('tab', { name: /^Contrôles/ });
-    await step.focus();
-    await reads(inUsine(page), 420);
+    const checks = step(page, 'Contrôles');
+    await checks.focus();
+    await reads(sheet(page), 420);
     const at = await stands(article(page, 'Thème sombre'));
-    await inUsine(page).locator('[data-order=csv] [data-item]').dispatchEvent('click');
-    await expect(lit(page)).toContainText('Usine');
+    await look(page, 'Exporter les factures en CSV');
+    await shows(page, 'Exporter les factures en CSV');
     await place(page, 'Thème sombre').click();
-    await expect(step).toBeFocused();
+    await expect(article(page, 'Thème sombre')).toBeVisible();
+    await expect(checks).toBeFocused();
     expect(await stands(article(page, 'Thème sombre'))).toBe(at);
   });
 
-  test('An order keeps the keyboard where one left it, whatever one presses beside it in Usine', { tag: '@flow' }, async ({ page }) => {
+  test('An order keeps the keyboard where one left it, whatever one presses in Usine meanwhile', { tag: '@flow' }, async ({ page }) => {
     await start(page, several());
     await row(page, 'Thème sombre').click();
-    const step = article(page, 'Thème sombre').getByRole('tab', { name: /^Contrôles/ });
     const button = (name: string) => inUsine(page).getByRole('button', { name, exact: true });
     for (const [what, press] of [['a view', button('Lignes')], ['a new work', button('Nouveau travail')], ['another order', inUsine(page).locator('[data-order=csv] [data-item]')]] as const) {
-      await step.focus();
+      await expect(title(page), what).toHaveText('Thème sombre');
+      await step(page, 'Contrôles').focus();
+      await visit(page, 'Usine');
+      if (what === 'another order') await button('En cours').click();
       await press.click();
       await expect(lit(page), what).not.toContainText('Thème sombre');
       await place(page, 'Thème sombre').click();
-      await expect(step, what).toBeFocused();
+      await expect(article(page, 'Thème sombre'), what).toBeVisible();
+      await expect(step(page, 'Contrôles'), what).toBeFocused();
     }
   });
 
@@ -909,78 +1027,106 @@ test.describe('place', () => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await start(page, long());
     await row(page, 'Thème sombre').click();
-    await expect(article(page, 'Thème sombre')).toBeFocused();
+    await shows(page, 'Thème sombre');
     const first = await stands(article(page, 'Thème sombre'));
-    await reads(inUsine(page), 420);
+    await reads(sheet(page), 420);
     await expect.poll(() => stands(article(page, 'Thème sombre'))).toBeLessThan(first);
     await cross(page, 'Thème sombre').click();
     await expect(pane(page)).toBeVisible();
     await row(page, 'Thème sombre').click();
-    await expect(article(page, 'Thème sombre')).toBeFocused();
+    await shows(page, 'Thème sombre');
     await expect.poll(() => stands(article(page, 'Thème sombre'))).toBe(first);
   });
 
   test('A control that has left meanwhile leaves the keyboard to its page, and not to another one', { tag: '@flow' }, async ({ page }) => {
-    const { chat } = await start(page, several().map((order) => ({ ...order, acts: ['suspend'] })));
-    await hold(page, 'Thème sombre', 'Garder la session');
-    const halt = article(page, 'Thème sombre').getByRole('button', { name: 'Suspendre' });
-    await place(page, 'Thème sombre').click();
-    await halt.focus();
+    const { chat } = await start(page, several().map((order) => ({ ...order, ...halted })));
+    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    await visit(page, 'Usine');
+    await look(page, 'Garder la session');
+    await look(page, 'Thème sombre');
+    await expect(title(page)).toHaveText('Thème sombre');
+    await restarts.focus();
     await place(page, 'Garder la session').click();
+    await shows(page, 'Garder la session');
     chat.factory.orders = chat.factory.orders.map((order) => (order.id === 'dark' ? one('dark', 'reviewing', 'Thème sombre', { movedAt: now + 1 }) : order));
     await expect(place(page, 'Thème sombre')).toContainText('Complète la PR');
     await place(page, 'Thème sombre').click();
-    await expect(article(page, 'Thème sombre')).toBeFocused();
-    await expect(halt).toHaveCount(0);
+    await shows(page, 'Thème sombre');
+    await expect(restarts).toHaveCount(0);
   });
 
-  for (const [from, day] of [['another place', true], ['beside its order', false]] as const)
-    test(`A link that names a step leads to it from the first line, pressed from ${from}`, { tag: '@flow' }, async ({ page }) => {
+  for (const from of ['Aujourd’hui', 'Usine'] as const)
+    test(`A link that names a step leads to it, wherever one left its order, pressed from ${from}`, { tag: '@flow' }, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 560 });
-      await start(page, long(), {
-        prepare: ({ turns }) => turns.push({
-          ...{ seq: 1, operation: 'said', conversation: 'global', previous: 0, recipient: 'chief-of-staff', profileIdentity: null },
-          ...{ message: 'Où en est le thème ?', sent: now - 60_000, state: 'answered' as const, reply: 'Regarde `dark:checking`.', finished: now - 50_000 },
-        }),
-      });
+      await start(page, long(), { prepare: said('Regarde `dark:checking`.') });
       await row(page, 'Thème sombre').click();
-      await reads(inUsine(page), 420);
-      if (day) await place(page, 'Aujourd’hui').click();
+      await reads(sheet(page), 9999);
+      await visit(page, from);
       await page.getByRole('link', { name: 'Ouvrir l’ordre Thème sombre, Contrôles' }).click();
-      await expect(article(page, 'Thème sombre')).toBeFocused();
-      await expect(article(page, 'Thème sombre').getByRole('tab', { name: /^Contrôles/ })).toHaveAttribute('aria-selected', 'true');
-      await expect(article(page, 'Thème sombre').getByRole('heading', { level: 2 })).toBeInViewport({ ratio: 1 });
+      await expect(title(page)).toHaveText('Thème sombre');
+      await expect(step(page, 'Contrôles')).toHaveAttribute('aria-current', 'true');
+      const head = part(page, 'Contrôles').getByRole('heading', { level: 2 });
+      await expect(head).toBeFocused();
+      await expect(head).toBeInViewport({ ratio: 1 });
     });
+
+  test('A link pressed beside the list leaves nothing of the conversation, and its order has the keyboard once it is read', { tag: '@flow' }, async ({ page }) => {
+    const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu', { closedAt: now - 9e6 });
+    const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
+    const { holdRequest } = await start(page, [...several(), ...recent, old], {
+      prepare(chat) {
+        chat.factory.size = 5;
+        said('Regarde `oabcdefgh1`.')!(chat);
+      },
+    });
+    const link = page.getByRole('link', { name: 'Ouvrir l’ordre oabcdefgh1' });
+    await visit(page, 'Usine');
+    await expect(link).toBeVisible();
+    const orders = holdRequest('orders');
+    await link.click();
+    await expect(inUsine(page)).toContainText('Lecture de l’ordre…');
+    await expect(link).toBeHidden();
+    // The day has the conversation too: pressed again there, it leads to the same order.
+    await place(page, 'Aujourd’hui').click();
+    await link.click();
+    orders.pass();
+    await shows(page, 'Retirer l’ancien menu');
+    await expect(link).toBeHidden();
+  });
 
   test('An order that one opens shows from its first line, however many there are over it', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await kept(page, [{ id: 'csv', name: 'Exporter les factures en CSV' }, { id: 'dark', name: 'Thème sombre' }]);
     await start(page, [...Array.from({ length: 24 }, (_, i) => one(`w${i}`, 'building', `Travail ${i}`)), ...long()]);
     const shown = async (name: string) => {
-      await expect(article(page, name)).toBeFocused();
-      const [head, first, steps] = [inUsine(page).getByRole('heading', { level: 1 }), article(page, name).getByRole('heading', { level: 2 }), article(page, name).getByRole('tablist')];
-      for (const part of [first, steps]) await expect(part).toBeInViewport({ ratio: 1 });
-      expect((await first.boundingBox())!.y).toBeGreaterThan((await head.boundingBox())!.y + 20);
+      await shows(page, name);
+      for (const part of [title(page), sheet(page).getByRole('navigation', { name: 'Dans ce travail' })]) await expect(part).toBeInViewport({ ratio: 1 });
+      expect(await sheet(page).evaluate((el) => el.scrollTop)).toBe(0);
     };
     await place(page, 'Exporter les factures').click();
     await shown('Exporter les factures en CSV');
     // One that comes in the place of another starts from its first line too, not from the line of the other.
-    await reads(inUsine(page), 9999);
+    expect(await reads(sheet(page), 9999)).toBeGreaterThan(0);
     await place(page, 'Thème sombre').click();
     await shown('Thème sombre');
   });
 
-  test('What one writes to the Chief beside an order keeps the keyboard when one comes back', { tag: '@flow' }, async ({ page }) => {
-    await start(page, several());
+  test('Half a sentence to the agent of an order comes back with its caret, from another work, the day and a view', { tag: '@flow' }, async ({ page }) => {
+    await start(page, several().map((order) => (order.id === 'dark' ? { ...order, threadId: search.id } : order)), { subjects: [{ ...search }] });
     await hold(page, 'Garder la session');
     await row(page, 'Thème sombre').click();
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = agent(page).getByRole('textbox');
     await field.fill('Et le mode sombre des graphiques ?');
-    await place(page, 'Garder la session').click();
-    await expect(article(page, 'Garder la session')).toBeFocused();
-    await place(page, 'Thème sombre').click();
-    await expect(field).toBeFocused();
-    await expect(field).toHaveValue('Et le mode sombre des graphiques ?');
+    await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(3, 10));
+    for (const elsewhere of ['Garder la session', 'Aujourd’hui', 'Usine'] as const) {
+      if (elsewhere === 'Usine') await visit(page, elsewhere);
+      else await place(page, elsewhere).click();
+      await expect(article(page, 'Thème sombre'), elsewhere).toHaveCount(0);
+      await place(page, 'Thème sombre').click();
+      await expect(field, elsewhere).toBeFocused();
+      await expect(field, elsewhere).toHaveValue('Et le mode sombre des graphiques ?');
+      expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]), elsewhere).toEqual([3, 10]);
+    }
   });
 
   /** Two pull requests of the owner and two of others, longer than the window. */
@@ -1154,17 +1300,15 @@ test.describe('place', () => {
   });
 
   test('The row of the work itself is a part of it, and has the keyboard again', { tag: '@flow' }, async ({ page }) => {
-    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'dark', name: 'Thème sombre' }]);
+    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
     await start(page, several(), pulls);
-    const order = (id: string) => inUsine(page).locator(`[data-order=${id}] [data-item]`);
-    for (const [name, own, other] of [['Affiner les droits', pullRow(page, 'ffiner les droits'), pullRow(page, 'artager un lien')], ['Thème sombre', order('dark'), order('csv')]] as const) {
-      await place(page, name).click();
-      await own.focus();
-      await other.click();
-      await expect(lit(page), name).not.toContainText(name);
-      await place(page, name).click();
-      await expect(own, name).toBeFocused();
-    }
+    const own = pullRow(page, 'ffiner les droits');
+    await place(page, 'Affiner les droits').click();
+    await own.focus();
+    await pullRow(page, 'artager un lien').click();
+    await expect(lit(page)).not.toContainText('Affiner les droits');
+    await place(page, 'Affiner les droits').click();
+    await expect(own).toBeFocused();
   });
 
   test('An order that takes the pull request of another tab is one work with it, where one reads it', { tag: '@flow' }, async ({ page }) => {
@@ -1195,6 +1339,30 @@ test.describe('place', () => {
     await expect(detail).toContainText('PR 241');
     await place(page, 'Notifications par mail').click();
     await expect(detail).toContainText('PR 241');
+  });
+
+  test('The pull request that an order takes while one is elsewhere unfolds in its row of one list', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 560 });
+    const { chat } = await start(page, [merge(239)], {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        board.desktop.personalDetail = false;
+        const [group] = board.prs!.groups!;
+        group.items.splice(1, 0, ...Array.from({ length: 30 }, (_, i) => ({ ...group.items[0], number: 300 + i, title: `feat(liens): partager la page ${i}` })));
+      },
+    });
+    await find(page, 'Affiner les droits');
+    await expect(lit(page)).toContainText('Notifications par mail');
+    expect(await reads(page.getByRole('main'), 400)).toBe(400);
+    await place(page, 'Aujourd’hui').click();
+    chat.factory.orders = [one('mail', 'building', 'Notifications par mail', { pr: pull(241) })];
+    await expect(place(page, 'Notifications par mail')).toContainText('Écrit le code');
+    await place(page, 'Notifications par mail').click();
+    const own = page.locator('details[data-target$="#241"]');
+    await expect(own).toHaveAttribute('open');
+    await expect(own.locator('summary')).toBeFocused();
+    await expect(own.locator('summary')).toBeInViewport({ ratio: 1 });
   });
 
   test('The key of a pull request leads to it before the other views are even drawn', { tag: '@flow' }, async ({ page }) => {
@@ -1238,6 +1406,59 @@ test.describe('place', () => {
     await expect(detail).toContainText('PR 241');
   });
 
+  test('A pull request in hand that this reading has not had yet is on its way, and gone once the reading is whole', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: 'personal:atelier/portail#250', name: 'Ranger les filtres', to: 'pull' }]);
+    let [read, gives] = [2, false];
+    await start(page, several(), {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        const { items } = board.prs!.groups![0];
+        if (gives) items.push({ ...items[0], number: 250, title: 'feat(filtres): ranger les filtres' });
+        Object.assign(board.prs!, { total: 3, read });
+      },
+    });
+    const missing = page.locator('[data-part=missing-pull]');
+    const absent = page.getByText('Absent du dernier relevé');
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await place(page, 'Ranger les filtres').click();
+    await expect(missing).toHaveText('atelier/portail #250 sera lue au prochain relevé de GitHub.');
+    await expect(absent).toHaveCount(0);
+    await expect(detail).toHaveCount(0);
+    read = 3;
+    await poll(page);
+    await expect(missing).toContainText('atelier/portail #250 est absente du dernier relevé.');
+    gives = true;
+    await poll(page);
+    await expect(detail).toContainText('PR 250');
+    await expect(missing).toHaveCount(0);
+  });
+
+  test('A pull request that one read, and that a partial reading left out, says it once on the way from the search', { tag: '@flow' }, async ({ page }) => {
+    let partial = false;
+    await start(page, several(), {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        if (!partial) return;
+        board.prs!.groups![0].items.shift();
+        board.prs!.read = 1;
+      },
+    });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await find(page, 'Affiner les droits');
+    await expect(detail).toContainText('PR 239');
+    await place(page, 'Aujourd’hui').click();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'Rechercher' });
+    await search.getByRole('searchbox').fill('Affiner');
+    partial = true;
+    await poll(page);
+    await search.getByRole('option', { name: 'Affiner les droits' }).click();
+    await expect(detail).toContainText('PR absente du relevé partiel');
+    await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
+  });
+
   test('A review that nobody asks any more is over, not lost', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [[17, 'Corriger les exemples'], [19, 'Ranger les images'], [20, 'Traduire le menu']].map(([number, name]) => ({ id: `reviews:atelier/docs#${number}`, name: String(name), to: 'pull' as const })));
     let asked = true;
@@ -1261,6 +1482,38 @@ test.describe('place', () => {
     await expect(lit(page)).toHaveText('Corriger les exemplesRelue');
   });
 
+  /** The review of `atelier/docs #42` is in the older attempts only, which « Reviews » reads when it is asked to. */
+  const older: Setup = {
+    ...pulls,
+    adjust(board) {
+      pulls.adjust!(board);
+      const { history } = board.desktop;
+      board.desktop.watch = [];
+      history.next = { epoch: history.epoch, at: '2026-11-01T08:00:00.000Z', id: 'last' };
+    },
+  };
+  const readsOlder = (page: Page) => page.getByRole('button', { name: 'Charger les anciens essais' }).click();
+
+  test('A review that one opens from the older ones is over, not lost', { tag: '@flow' }, async ({ page }) => {
+    const { state } = await start(page, several(), older);
+    state.settled = true;
+    await visit(page, 'Reviews');
+    await readsOlder(page);
+    await expect(pullRow(page, 'atelier/docs #42')).toBeVisible();
+    await find(page, 'atelier/docs #42');
+    await expect(lit(page)).toHaveText('atelier/docs#42Relue');
+  });
+
+  test('A review in hand is over as soon as the older ones are read, whatever one opens or does not', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: 'reviews:atelier/docs#42', name: 'Corriger les liens', to: 'pull' }]);
+    const { state } = await start(page, several(), older);
+    state.settled = true;
+    await visit(page, 'Reviews');
+    await expect(place(page, 'Corriger les liens')).toHaveText('Corriger les liensIntrouvable');
+    await readsOlder(page);
+    await expect(place(page, 'Corriger les liens')).toHaveText('Corriger les liensRelue');
+  });
+
   /** An older daemon gives no detail: one list holds them all, and a pull request unfolds in its row. */
   test('A pull request of one list finds its row where one left it, whatever another one unfolded over it', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'personal:atelier/portail#241', name: 'Partager un lien', to: 'pull' }]);
@@ -1281,6 +1534,52 @@ test.describe('place', () => {
     await expect(over).not.toHaveAttribute('open');
     await expect(own).toHaveAttribute('open');
     expect((await own.boundingBox())!.y).toBe(at);
+  });
+
+  test('A pull request of one list is still unfolded once GitHub says something else of it', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'personal:atelier/portail#241', name: 'Partager un lien', to: 'pull' }]);
+    let fact = 'Changes requested';
+    await start(page, several(), {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        board.desktop.personalDetail = false;
+        board.prs!.groups![0].items[1].fact = fact;
+      },
+    });
+    const [over, own] = [239, 241].map((number) => page.locator(`details[data-target$="#${number}"]`));
+    await place(page, 'Affiner les droits').click();
+    await expect(over).toHaveAttribute('open');
+    await place(page, 'Partager un lien').click();
+    await expect(own).toHaveAttribute('open');
+    const says = await own.locator('summary').textContent();
+    await place(page, 'Affiner les droits').click();
+    await expect(own).not.toHaveAttribute('open');
+    fact = 'Approved';
+    await poll(page);
+    await expect(own.locator('summary')).not.toHaveText(says!);
+    await place(page, 'Partager un lien').click();
+    await expect(own).toHaveAttribute('open');
+  });
+
+  test('A pull request of one list keeps the keyboard where one left it, whatever one filters over it', { tag: '@flow' }, async ({ page }) => {
+    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
+    await start(page, several(), {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        board.desktop.personalDetail = false;
+        const [group] = board.prs!.groups!;
+        group.items.push(...Array.from({ length: 5 }, (_, i) => ({ ...group.items[0], number: 250 + i, title: `feat(liens): partager la page ${i}` })));
+      },
+    });
+    const own = page.locator('details[data-target$="#239"] summary');
+    await place(page, 'Affiner les droits').click();
+    await expect(own).toBeFocused();
+    await page.getByRole('searchbox', { name: 'Filtrer mes PR' }).fill('affiner');
+    await place(page, 'Aujourd’hui').click();
+    await place(page, 'Affiner les droits').click();
+    await expect(own).toBeFocused();
   });
 
   test('Two reviews of one view keep each their lines, what one unfolded and what had the keyboard', { tag: '@flow' }, async ({ page }) => {
@@ -1413,6 +1712,38 @@ test.describe('place', () => {
     await expect(beside(page)).toContainText('Pas encore envoyé :Pense aussi au tri par date.');
   });
 
+  test('What one wrote to an agent while a message left is told in words once that agent has left', { tag: '@flow' }, async ({ page }) => {
+    const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
+    await row(page, 'Filtres de recherche').click();
+    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
+    await place(page, 'Aujourd’hui').click();
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((key) => key.includes(':agent:') && key.endsWith(':draft'))!;
+      localStorage.setItem(key.replace(/:draft$/, ':next:draft'), JSON.stringify('Et par auteur.'));
+    });
+    subjects.pop();
+    await page.reload();
+    await place(page, 'Filtres de recherche').click();
+    await expect(beside(page).locator('section', { hasText: 'Pas encore envoyé :' }).locator('p')).toHaveText(['Pense aussi au tri par date.', 'Et par auteur.']);
+  });
+
+  for (const [where, listed] of [['the list of every subject', every], ['what moved since', third]] as const)
+    test(`An agent keeps the keyboard where one left it, whatever one presses in ${where}`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 2560, height: 1200 });
+      await day(page, night());
+      await find(page, 'Nora');
+      await expect(name(page)).toHaveText('Nora');
+      const write = beside(page).getByRole('button', { name: 'Écrire à l’agent…' });
+      const names = await listed(page);
+      await write.focus();
+      await names.getByRole('button', { name: /Maud|Factures en double/ }).first().click();
+      await expect(name(page)).toHaveText('Maud');
+      await place(page, 'Filtres de recherche').click();
+      await expect(name(page)).toHaveText('Nora');
+      await expect(write).toBeFocused();
+    });
+
   test('An agent that is back does not cover the list that one reads meanwhile', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
     const { subjects } = await start(page, several(), { subjects: [{ ...portal, state: 'working' }] });
@@ -1445,7 +1776,7 @@ test.describe('place', () => {
   });
 
   test('A button that can no longer be pressed leaves the keyboard to its page', { tag: '@flow' }, async ({ page }) => {
-    const { state } = await start(page, several(), {
+    const { state } = await start(page, several().map((order) => (order.id === 'session' ? { ...order, ...halted } : order)), {
       ...pulls,
       subjects: [{ ...search }],
       prepare(chat) {
@@ -1460,10 +1791,10 @@ test.describe('place', () => {
     await beside(page).locator('[data-target=fold]').click();
     const before = beside(page).getByRole('button', { name: 'Messages précédents' });
     await before.focus();
-    await place(page, 'Aujourd’hui').click();
-    await row(page, 'Garder la session').click();
-    const gives = inUsine(page).getByRole('button', { name: 'Abandonner…' });
-    await gives.focus();
+    await visit(page, 'Usine');
+    await look(page, 'Garder la session');
+    const restarts = act(page).getByRole('button', { name: 'Relancer' });
+    await restarts.focus();
     await visit(page, 'Mes PR');
     await pullRow(page, 'Partager un lien').click();
     await again.focus();
@@ -1488,8 +1819,8 @@ test.describe('place', () => {
     await expect(before).toHaveJSProperty('disabled', true);
     await expect(name(page)).toBeFocused();
     await place(page, 'Garder la session').click();
-    await expect(gives).toHaveJSProperty('disabled', true);
-    await expect(article(page, 'Garder la session')).toBeFocused();
+    await expect(restarts).toHaveJSProperty('disabled', true);
+    await shows(page, 'Garder la session');
   });
 
   test('An older order that its owner follows from a link has its name and what became of it', { tag: '@flow' }, async ({ page }) => {
@@ -1501,7 +1832,7 @@ test.describe('place', () => {
     await page.reload();
     await expect(place(page, old.id)).toHaveText(`${old.id}Introuvable`);
     await place(page, old.id).click();
-    await expect(article(page, 'Retirer l’ancien menu')).toBeFocused();
+    await shows(page, 'Retirer l’ancien menu');
     await expect(lit(page)).toHaveText('Retirer l’ancien menuAbandonné');
     await place(page, 'Aujourd’hui').click();
     await expect(place(page, 'Retirer l’ancien menu')).toHaveText('Retirer l’ancien menuAbandonné');
@@ -1528,7 +1859,8 @@ test.describe('keys', () => {
     await field(page).fill('Une phrase');
     await page.keyboard.press('Alt+2');
     await expect(lit(page)).toContainText('Garder la session');
-    await expect(inUsine(page).getByRole('article', { name: 'Garder la session' })).toBeFocused();
+    await expect(title(page)).toHaveText('Garder la session');
+    await expect(title(page)).toBeFocused();
     await page.keyboard.press('Alt+1');
     await expect(lit(page)).toContainText('Thème sombre');
     await page.keyboard.press('Alt+9');
@@ -1603,12 +1935,23 @@ test.describe('keys', () => {
     await page.keyboard.press('n');
     await expect(lit(page)).toHaveText('Nouveau travailpas encore lancé');
     await expect(inUsine(page).getByLabel('Demande')).toBeFocused();
-    // The steps of an order have the arrows once one is among them.
+    // From a step of an order too: Tab goes over the steps.
     await place(page, 'Thème sombre').click();
-    await inUsine(page).getByRole('tab', { selected: true }).focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(inUsine(page).getByRole('tab', { name: /^Plan/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(lit(page)).toContainText('Thème sombre');
+    await steps(page).nth(1).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(lit(page)).toContainText('Garder la session');
+    await expect(title(page)).toBeFocused();
+  });
+
+  test('N writes a new work while the first orders are still read', { tag: '@flow' }, async ({ page }) => {
+    const { holdRequest } = await start(page, several());
+    const orders = holdRequest('orders');
+    await page.reload();
+    await expect(place(page, 'Aujourd’hui')).toContainText('lecture…');
+    await page.keyboard.press('n');
+    await expect(inUsine(page)).toContainText('Lecture des ordres…');
+    orders.pass();
+    await expect(inUsine(page).getByRole('form', { name: 'Nouveau travail' }).getByLabel('Demande')).toBeFocused();
   });
 
   test('What one scrolls sideways with the keyboard keeps its arrows', { tag: '@flow' }, async ({ page }) => {
@@ -1668,7 +2011,7 @@ test.describe('thumb', () => {
     await page.setViewportSize(size);
     await pocket(page);
     await bars(page);
-    await kept(page, orders.map(({ id, title }) => ({ id, name: title! })));
+    await kept(page, orders.map(({ id, title }) => ({ id, name: title! })), 'atelier/local');
     const rig = await start(page, orders);
     await expect(place(page, 'Aujourd’hui')).toContainText('pour toi');
     await page.evaluate(() => document.fonts.ready);
@@ -1706,6 +2049,7 @@ test.describe('thumb', () => {
       const fine = { over: [], outside: [], small: [], under: 24, height: bare };
       await expect.poll(() => stands(page)).toEqual({ ...fine, holds: ['Aujourd’hui', ...shown, 'Nouveau travail'] });
       expect(await unfit(page)).toEqual([]);
+      expect(await shapes(page)).toEqual([]);
       expect((await pane(page).boundingBox())!.y, 'nothing is left of the bar over the page').toBe(32);
       await visit(page, 'Mes PR');
       await expect.poll(async () => (await stands(page)).holds).toContain('Fermer, revenir à la journée');
@@ -1726,7 +2070,8 @@ test.describe('thumb', () => {
     await list(page).getByRole('button', { name: /^Notifications par mail/ }).tap();
     await expect(list(page)).toHaveCount(0);
     await expect(lit(page)).toHaveText('Notifications par mailPrêt à fusionner');
-    await expect(inUsine(page).getByRole('article', { name: 'Notifications par mail' })).toBeFocused();
+    await expect(title(page)).toHaveText('Notifications par mail');
+    await expect(title(page)).toBeFocused();
     await expect(others(page)).toHaveText('5 autresouverts');
     await place(page, 'Aujourd’hui').tap();
     await expect(place(page, 'Notifications par mail')).toBeVisible();

@@ -37,8 +37,8 @@ const groupsOf = (all: InBar[]): Group[] => [
           'Usine',
           [
             [['↑', '↓'], 'Ordre précédent, suivant'],
-            [['←', '→'], 'Étape précédente, suivante'],
-            [['Échap'], 'Revenir à l’ordre, puis à Aujourd’hui'],
+            [['→'], 'Ouvrir l’ordre'],
+            [['Échap'], 'Revenir à la liste, puis à Aujourd’hui'],
           ],
         ],
       ] satisfies Group[])

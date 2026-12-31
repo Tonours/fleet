@@ -107,13 +107,25 @@ export function owedOf(order: OrderRow): 'nothing' | 'review' | 'decision' | 'un
  * An agent that answers in words alone hands the same commit over again, and its reviews are judged anew.
  */
 const versionOf = ({ pr, movedAt, tally }: OrderRow) => pr && `${pr.head ?? movedAt} ${tally.versions}`;
+export const sameVersion = (one: OrderRow, other: OrderRow) => versionOf(one) === versionOf(other);
 
 /**
  * The line of an order with the why of each piece, from its own reading. A piece that moved since keeps its new state, and
  * what was said of an earlier version says nothing of this one.
  */
 export const detailed = (row: OrderRow, full?: OrderRow): OrderRow =>
-  full && versionOf(full) === versionOf(row) ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
+  full && sameVersion(full, row) ? { ...row, evidence: row.evidence.map((piece) => full.evidence.find(({ name, state }) => name === piece.name && state === piece.state) ?? piece) } : row;
+
+/** What the reviews answered on what the owner expects: nothing yet, their word, one that Fleet reads again, or no answer. */
+export type Heard = 'next' | 'read' | 'again' | 'never';
+export function heardOf(order: OrderRow): Heard {
+  // The daemon says nothing more of an order that was given up.
+  if (order.phase === 'abandoned') return 'never';
+  const logic = evidenceOf(order).find(({ name }) => name === 'review.logic');
+  const answered = order.expectations?.some(({ state }) => state !== 'unchecked') || objections(order) > 0;
+  if (!answered && !(logic && (logic.state === 'unread' || isGiven(logic) || isContested(logic) || fails(logic)))) return order.closedAt === null ? 'next' : 'never';
+  return order.stale ? 'again' : 'read';
+}
 
 export function flowOf(order: OrderRow): Flow {
   const evidence = evidenceOf(order);
@@ -146,8 +158,8 @@ export function flowOf(order: OrderRow): Flow {
   return { at, from, steps: steps.map((step, i) => ({ ...step, mark: mark(step, i) })) };
 }
 
-/** The step to read first: the one that sent the change back, or where it is. */
-export const main = ({ at, from }: Flow): StepPhase => from ?? line[Math.min(at, line.length - 1)].phase;
+/** It was given, and Fleet reads the PR that it was given on once more. */
+export const rereads = ({ mark, pieces }: Step) => mark === 'done' && pieces.some(({ state }) => state === 'unread');
 
 export const markSays: Record<Mark, string> = {
   done: 'fait',
@@ -160,7 +172,7 @@ export const markSays: Record<Mark, string> = {
 };
 
 /** The last review that has something to say: its round, and what it found blocking. */
-export function round({ steps }: Flow): { n: number; blocking: number } | undefined {
+function round({ steps }: Flow): { n: number; blocking: number } | undefined {
   const found = steps[3].pieces.flatMap(({ why = '' }) => {
     const said = /^round (\d+) (?:runs|of the \w+ review has (\d+) blocking)/.exec(why);
     return said ? [{ n: Number(said[1]), blocking: Number(said[2] ?? 0) }] : [];
@@ -329,14 +341,4 @@ export function stateOf(order: OrderRow, by: string): State {
   if (at === 0) return { ...(/^its agent writes/.test(order.action) ? better(`${by} écrit le plan.`) : goes), word: 'Écrit le plan' };
   if (order.phase === 'building') return { ...(/^its agent builds/.test(order.action) ? better(`${by} écrit le code.`) : goes), word: 'Écrit le code' };
   return { ...goes, word: 'Complète la PR' };
-}
-
-/** The words on the way back from a step to the code, and whether the change is on it now. */
-export function wayBack(flow: Flow, by: string): { words: string; from: 'checking' | 'reviewing'; on: boolean } {
-  const { at, from, steps } = flow;
-  const last = round(flow);
-  if (from === 'checking') return { words: 'Contrôles à réparer', from, on: true };
-  if (from) return { words: `Tour ${last?.n ?? 1} : ${points(last?.blocking ?? 1)}, renvoyé à ${by === 'Son agent' ? 'son agent' : by}`, from, on: true };
-  const then = steps[3].pieces.some(isContested) ? 'réponse à vérifier' : 'après correction';
-  return { words: at === 3 && last && last.n > 1 ? `Tour ${last.n}, ${then}` : 'Un défaut renvoie au code', from: 'reviewing', on: false };
 }

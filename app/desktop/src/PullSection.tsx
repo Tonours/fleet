@@ -11,7 +11,7 @@ import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
 import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
-import { FileChanges, NextFiles, type Came } from './PullFiles';
+import { FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
@@ -69,6 +69,7 @@ function KnownPull({
   known,
   opens,
   active,
+  holder,
   held,
   came,
 }: {
@@ -77,6 +78,7 @@ function KnownPull({
   known: NonNullable<SeenPull['known']>;
   opens: number;
   active: boolean;
+  holder?: Holder;
   held: RefObject<HTMLElement | null>;
   came: RefObject<Came>;
 }) {
@@ -165,10 +167,12 @@ function KnownPull({
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
-      <div className="px-(--inset) pt-1 pb-4 text-base wrap-anywhere text-muted-foreground *:max-w-(--line)">
-        <p title={known.title} className="m-0 text-base font-medium text-foreground first-letter:uppercase">
-          {pullHeading(known.title).subject}
-        </p>
+      <div className={cn('px-(--inset) text-base wrap-anywhere text-muted-foreground *:max-w-(--line) empty:hidden', holder ? 'pb-3' : 'pt-1 pb-4')}>
+        {!holder && (
+          <p title={known.title} className="m-0 text-base font-medium text-foreground first-letter:uppercase">
+            {pullHeading(known.title).subject}
+          </p>
+        )}
         {problem ? (
           <p role="status" className="m-0 text-base">
             {problem === 'changed' ? (
@@ -193,21 +197,23 @@ function KnownPull({
             )}
           </p>
         ) : detail ? (
-          <p className="appear m-0 text-base">
-            {checksLine(detail.checks, when).map((part, i) =>
-              typeof part === 'string' ? (
-                part
-              ) : (
-                <Quoted key={i}>
-                  <WebLink
-                    href={part.url ?? undefined}
-                    text={part.name}
-                    label={`Ouvrir le contrôle ${part.name} dans le navigateur`}
-                  />
-                </Quoted>
-              ),
-            )}
-          </p>
+          !holder && (
+            <p className="appear m-0 text-base">
+              {checksLine(detail.checks, when).map((part, i) =>
+                typeof part === 'string' ? (
+                  part
+                ) : (
+                  <Quoted key={i}>
+                    <WebLink
+                      href={part.url ?? undefined}
+                      text={part.name}
+                      label={`Ouvrir le contrôle ${part.name} dans le navigateur`}
+                    />
+                  </Quoted>
+                ),
+              )}
+            </p>
+          )
         ) : (
           reading && (
             <p role="status" className="m-0 text-base">
@@ -230,10 +236,11 @@ function KnownPull({
           active={active}
           came={came}
           next={next}
+          holder={holder}
         />
       )}
       {counted && shown.length < counted.changed && (
-        <div className={cn('flex items-center gap-3 px-(--inset) pt-4', !shown.length && 'border-t')}>
+        <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
           {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">
               Lecture des fichiers…
@@ -271,6 +278,7 @@ function KnownPull({
  * The PR of an agent, under its words: its state, its checks in one sentence, its files with their
  * changes. `opens` is how many files are unfolded at first, `title` is the one of the page. One line
  * and its link remain when the snapshot does not give the last commit, or when the daemon does not read a PR.
+ * In a `holder` only its files show, or what keeps them from being read.
  */
 export function PullSection({
   scope,
@@ -278,12 +286,14 @@ export function PullSection({
   opens,
   active,
   title,
+  holder,
 }: {
   scope: Scope;
   pull: SeenPull;
   opens: number;
   active: boolean;
   title: RefObject<HTMLElement | null>;
+  holder?: Holder;
 }) {
   const heading = useId();
   const { item, activate, failure } = useWebLink(pull.url);
@@ -312,7 +322,7 @@ export function PullSection({
     <section
       ref={watch}
       data-part="agent-pull"
-      aria-labelledby={heading}
+      aria-labelledby={holder ? undefined : heading}
       onFocus={({ target }) => {
         held.current = target;
       }}
@@ -322,29 +332,31 @@ export function PullSection({
         held.current = null;
         came.current.keys = undefined;
       }}
-      className="-mx-(--inset) border-t pb-6"
+      className={cn('-mx-(--inset)', !holder && 'border-t pb-6')}
     >
-      <div className="flex items-center gap-3 px-(--inset) pt-4">
-        <h3 id={heading} className="m-0 shrink-0 text-base font-semibold">
-          PR {pull.number}
-        </h3>
-        <p className="m-0 flex min-w-0 items-center gap-2 text-sm">
-          <Dot tone={pull.tone} />
-          {pull.state}
-        </p>
-        {item && (
-          <Button
-            variant="ghost"
-            role="link"
-            aria-label={`Ouvrir la PR ${pull.number} sur GitHub`}
-            className="-my-1 -mr-3 ml-auto shrink-0 phone:min-h-11"
-            onClick={activate}
-          >
-            GitHub
-            <ArrowUpRight aria-hidden className="size-4" />
-          </Button>
-        )}
-      </div>
+      {!holder && (
+        <div className="flex items-center gap-3 px-(--inset) pt-4">
+          <h3 id={heading} className="m-0 shrink-0 text-base font-semibold">
+            PR {pull.number}
+          </h3>
+          <p className="m-0 flex min-w-0 items-center gap-2 text-sm">
+            <Dot tone={pull.tone} />
+            {pull.state}
+          </p>
+          {item && (
+            <Button
+              variant="ghost"
+              role="link"
+              aria-label={`Ouvrir la PR ${pull.number} sur GitHub`}
+              className="-my-1 -mr-3 ml-auto shrink-0 phone:min-h-11"
+              onClick={activate}
+            >
+              GitHub
+              <ArrowUpRight aria-hidden className="size-4" />
+            </Button>
+          )}
+        </div>
+      )}
       {failure && <div className="px-(--inset) pt-1">{failure}</div>}
       {known && scope.board.desktop.personalDetail && (
         <KnownPull
@@ -354,6 +366,7 @@ export function PullSection({
           known={known}
           opens={opens}
           active={active}
+          holder={holder}
           held={held}
           came={came}
         />

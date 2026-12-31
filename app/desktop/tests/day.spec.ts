@@ -5,6 +5,7 @@ import { beside, cause, day, every, guests, name, now, place, portal, put, rende
 import { evidence, halts, order } from './factory';
 import { enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
 import { about, afterWorkspaceResize, faint, finish, headline, here, moves, offered, poll, raw, request, scrolls, seedMessages, shapes, source, still, stopped, tinted, today, unmarked, viewSays, visit, type View } from './rig';
+import { act, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -15,7 +16,8 @@ const group = (page: Page, name: string) => pane(page).getByRole('region', { nam
 /** A row, by the words that it holds. */
 const work = (page: Page, words: string | RegExp) => pane(page).locator('[data-item]').filter({ hasText: words });
 const factory = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
-const chosen = (page: Page) => factory(page).locator('[data-item][aria-current=true]');
+/** The order whose sheet shows. */
+const chosen = (page: Page) => sheet(page).getByRole('heading', { level: 1 });
 /** The names of the rows, in their order. One that has left is between brackets. */
 const names = (within: Locator) =>
   within.locator('[data-work]').evaluateAll((rows) =>
@@ -116,7 +118,7 @@ test('A row opens the page of its work, and leaving that page gives it back', { 
   const opens: [string, () => Promise<void>][] = [
     ['Importer les contacts', async () => {
       await expect(chosen(page)).toHaveText(/Importer les contacts/);
-      await expect(factory(page).getByRole('heading', { level: 2, name: /réveillé 3 fois sans rien apporter de nouveau/ })).toBeVisible();
+      await expect(act(page)).toContainText(/réveillé 3 fois sans rien apporter de nouveau/);
     }],
     ['Navigation au clavier', () => expect(name(page)).toHaveText('Navigation au clavier')],
     ['Affiner les droits', () => expect(page.locator('main :focus')).toContainText('affiner les droits')],
@@ -128,11 +130,13 @@ test('A row opens the page of its work, and leaving that page gives it back', { 
     await expect(here(page)).toHaveText(new RegExp(`^${words}`));
     await shows();
     await expect(pane(page)).toBeHidden();
-    // One press closes what a page has opened, the next one leaves it.
-    await expect(async () => {
-      await page.keyboard.press('Escape');
-      await expect(pane(page)).toBeVisible({ timeout: 100 });
-    }).toPass();
+    // The sheet of an order is left at once. Elsewhere, one press closes what a page has opened, the next one leaves it.
+    if (await sheet(page).count()) await page.keyboard.press('Escape');
+    else
+      await expect(async () => {
+        await page.keyboard.press('Escape');
+        await expect(pane(page)).toBeVisible({ timeout: 100 });
+      }).toPass();
     await expect(work(page, words)).toBeFocused();
   }
   await expect(title(page)).toHaveText('Neuf travaux t’attendent, dont trois questions');
@@ -205,7 +209,7 @@ test('Without a question, the longest wait stands at the top with what its owner
   await expect(chosen(page)).toHaveText(/Corriger la redirection/);
   await page.keyboard.press('0');
   await lead(page).getByRole('button', { name: 'Lire et fusionner' }).click();
-  await expect(factory(page).getByRole('heading', { level: 2, name: 'Il ne manque que ta fusion.' })).toBeVisible();
+  await expect(act(page)).toContainText('Il ne manque que ta fusion.');
 });
 
 test('An outage comes before all, and holds the works that start again by themselves', { tag: '@flow' }, async ({ page }) => {
@@ -224,7 +228,7 @@ test('An outage comes before all, and holds the works that start again by themse
   await expect(lead(page)).toContainText('Deux agents ont besoin de la même règle avant de continuer.');
   await expect(title(page)).toHaveText('Une panne et huit travaux t’attendent');
   await work(page, 'Thème sombre').click();
-  await expect(factory(page).getByRole('heading', { level: 2, name: 'Cet ordre attend la commande de Fleet.' })).toBeVisible();
+  await expect(act(page)).toContainText('Cet ordre attend la commande de Fleet.');
 
   chat.factory.orders = [session(), contacts(), invoices(), theme(), starting()];
   await visit(page, 'Aujourd’hui');

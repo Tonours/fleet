@@ -135,10 +135,10 @@ export function Personal({
   const [drawn, draw] = useState<readonly { key: number; tab?: string; pr: (typeof rows)[number] }[]>([]);
   const chosen = prs?.groups?.flatMap(group => group.items).find(row => identity(row) === picked);
   const known = [...drawn.map(({ pr }) => pr), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
-  // An incomplete poll cannot establish that the selected PR has left the list.
-  const missing = !prs || (prs.read < prs.total && !chosen && known);
   /** One that a tab leads to can have left before this list ever had it. */
   const led = !!picked && jump?.pull === picked;
+  // An incomplete poll cannot establish that the selected PR has left the list.
+  const missing = !prs || (prs.read < prs.total && !chosen && (known || led));
   const removed = !missing && !chosen && (known || led);
   const selected = missing ? (known ?? (led ? undefined : last)) : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
@@ -303,12 +303,12 @@ export function Personal({
           <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
             {known ? `${known.repo} #${known.number}` : picked.replace('#', ' #')} est absente du dernier relevé. Sélectionne une autre PR dans la liste.
           </p>
-        ) : !selected && (prs ? (
-          <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
-        ) : led && (
+        ) : !selected && (missing && led ? (
           <p data-part="missing-pull" role="status" tabIndex={-1} className="mx-(--inset) my-6 self-start text-sm wrap-anywhere">
             {picked.replace('#', ' #')} sera lue au prochain relevé de GitHub.
           </p>
+        ) : prs && (
+          <p className="px-(--inset) py-6">Aucune PR dans cette sélection.</p>
         ))}
         {kept.map(({ key, pr }) => (
           <PersonalDetail

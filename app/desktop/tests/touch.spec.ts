@@ -1,9 +1,10 @@
 import { expect, test, type Locator, type Page, type ViewportSize } from '@playwright/test';
-import { afternoon, beside, day, every } from './beside';
+import { afternoon, beside, day, every, night } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, deaf, draftChoices, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
+import { confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
+import { act, agent, checking, contested, other, read, ready } from './sheet';
 import { syntheticProfileOption } from './scenario';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -147,6 +148,28 @@ for (const [held, viewport] of [
       await fits(page, 'new order');
     });
 
+    for (const text of [1, 2])
+      test(`fits its pages and a finger: the sheet of an order${text > 1 ? ', with larger text' : ''}`, { tag: '@flow' }, async ({ page }) => {
+        const { chat } = await read(page, ready());
+        if (text > 1) await enlarge(page, text);
+        await fits(page, 'sheet');
+        const merge = act(page).getByRole('link', { name: 'Fusionner #241' });
+        await expect.poll(() => merge.evaluate((el) => innerHeight - 24 - el.getBoundingClientRect().bottom), 'over the bar of gestures').toBeGreaterThanOrEqual(0);
+        await expect(merge).toBeInViewport({ ratio: 1 });
+        await act(page).getByRole('button', { name: 'Prêt à fusionner' }).tap();
+        await fits(page, 'what its act stands on');
+        await expect(merge).toBeInViewport({ ratio: 1 });
+        await act(page).getByRole('button', { name: /^Écrire à son agent/ }).tap();
+        await fits(page, 'its talk');
+        await agent(page).getByRole('button', { name: 'Fermer l’échange' }).tap();
+        await (await other(page, 'Temps et jetons')).tap();
+        await fits(page, 'its time');
+        await page.getByRole('dialog').getByRole('button', { name: 'Fermer' }).tap();
+        chat.factory.orders = [contested({ movedAt: Date.now() })];
+        await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeInViewport({ ratio: 1 });
+        await fits(page, 'an objection');
+      });
+
     test('fits its pages and a finger: an image that waits to be sent', { tag: '@flow' }, async ({ page }) => {
       await talk(page);
       await page.locator('input[type=file]').setInputFiles({
@@ -282,6 +305,24 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await day(page, afternoon());
     await every(page);
     await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
+    return [beside(page).getByRole('textbox'), beside(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  async 'a message to the agent of an order'(page) {
+    await read(page, checking());
+    return [agent(page).getByRole('textbox'), agent(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  /** Its act has the foot until its owner writes. */
+  async 'a message to the agent of an order to merge'(page) {
+    await read(page, ready());
+    await act(page).getByRole('button', { name: /^Écrire à son agent/ }).tap();
+    return [agent(page).getByRole('textbox'), agent(page).getByRole('button', { name: 'Envoyer' })];
+  },
+  /** What it is about stands over its words. */
+  async 'a message about a decision'(page) {
+    await day(page, night());
+    await page.getByRole('button', { name: /^\S+ questions$/ }).filter({ visible: true }).tap();
+    const decided = page.getByRole('complementary', { name: 'Tranché pour toi' }).getByRole('listitem');
+    await decided.filter({ hasText: 'Je garde les filtres' }).getByRole('button', { name: 'Revenir dessus' }).tap();
     return [beside(page).getByRole('textbox'), beside(page).getByRole('button', { name: 'Envoyer' })];
   },
   async 'a free answer'(page, _, adjust) {
@@ -530,12 +571,85 @@ for (const [what, phone, text] of [
 /** With this room the bars of a dialog stay in place, and only what is between them scrolls. */
 test('the keyboard of a large phone covers neither the request of a review nor its button', { tag: '@flow' }, shows('the request of a review', [large.viewport, { width: 412, height: 580 }]));
 
+/** How high the box of a message is, where its act stands from its right end and its foot, and what shows of it. */
+const shape = (box: Locator) =>
+  box.evaluate((el) => {
+    const act = el.lastElementChild!.lastElementChild!;
+    const [all, one] = [el, act].map((part) => part.getBoundingClientRect());
+    const { backgroundClip, borderLeftColor } = getComputedStyle(act);
+    return {
+      high: Math.round(all.height),
+      act: [all.right - one.right, all.bottom - one.bottom, one.width, one.height].map(Math.round),
+      shows: [backgroundClip, borderLeftColor, act.clientWidth, act.clientHeight],
+    };
+  });
+/** The one of the drawing: its words, then a row as high as a finger, whose act shows 4 px less on each side. */
+const drawn = { high: 83, act: [5, 3, 44, 44], shows: ['padding-box', 'rgba(0, 0, 0, 0)', 36, 36] };
+
+for (const what of ['a message to Fleet', 'a message to an agent'])
+  test(`under a finger ${what} has one shape, empty, touched and written in, and names no key`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(larger[0]);
+    await pocket(page);
+    await bars(page);
+    const [field, send] = await fields[what](page);
+    const box = field.locator('xpath=..');
+    expect(await shape(box)).toEqual(drawn);
+    await field.tap();
+    await type(page, larger);
+    await expect.poll(() => shape(box)).toEqual(drawn);
+    await page.keyboard.insertText('i'.repeat(60));
+    await expect(send).toBeEnabled();
+    expect(await shape(box)).toEqual(drawn);
+    await expect(box.locator('.lucide-corner-down-left').filter({ visible: true })).toHaveCount(0);
+  });
+
+test('under a finger the act of a message keeps its shape while an answer that is ready goes before it', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(larger[0]);
+  await pocket(page);
+  await open(page, undefined, true, true);
+  const box = page.locator('[data-part=composer] .composer-box');
+  await box.getByRole('textbox').fill('Un mot');
+  expect(await filled(page)).toEqual(['Envoyer']);
+  await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
+  await expect.poll(() => filled(page)).not.toContain('Envoyer');
+  expect(await shape(box)).toEqual(drawn);
+});
+
+/** A tablet shows the page of an agent beside the message to Fleet: its box waits for a press there. */
+test('under a finger the box of an agent has one shape, closed and open', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 1024 });
+  await pocket(page);
+  await day(page, afternoon());
+  await every(page);
+  await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
+  const box = beside(page).locator('.composer-box');
+  await expect(box.getByRole('textbox')).toHaveCount(0);
+  expect(await shape(box)).toEqual(drawn);
+  await box.tap();
+  await expect(box.getByRole('textbox')).toBeFocused();
+  expect(await shape(box)).toEqual(drawn);
+});
+
+/** On one row with its button, or not, a message keeps over it what it is about. */
+for (const phone of [lower, tilted, larger])
+  test(`over the keyboard of a phone, ${phone[1].width} by ${phone[1].height} px, what a message is about stays in its box, with its cross`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(phone[0]);
+    await pocket(page);
+    await bars(page);
+    const [field] = await fields['a message about a decision'](page);
+    await field.tap();
+    await type(page, phone);
+    const about = beside(page).locator('.composer-box [data-part=about]');
+    await expect.poll(() => clear(about.getByRole('button'))).toBe(true);
+    expect(await about.evaluate((el: HTMLElement) => el.parentElement!.clientWidth - el.offsetWidth), 'from one edge to the other').toBe(0);
+  });
+
 /** Whether a message has room for some words, on one row with its button, and that one its place at the right of the box. */
 const row = (field: Locator) =>
   field.evaluate((el) => {
     const box = el.closest('form')!.getBoundingClientRect();
     const [text, send] = [el, el.closest('form')!.querySelector('[type=submit]')!].map((part) => part.getBoundingClientRect());
-    return { words: text.width >= 144, one: text.bottom === send.bottom, right: Math.abs(box.right - 8 - send.right) < 1 };
+    return { words: text.width >= 144, one: text.top <= send.top && text.bottom >= send.bottom, right: Math.abs(box.right - 5 - send.right) < 1 };
   });
 const picker = (page: Page) => page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
 

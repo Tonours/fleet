@@ -126,7 +126,8 @@ export const unfit = (page: Page) =>
       );
     const controls = shown(top, 'button, a, summary, input, select, textarea, [role=option], [role^=menuitem]');
     const small = controls.filter((el) => {
-      const { width, height } = (el.closest('label, .order-row') ?? el).getBoundingClientRect();
+      /** A press anywhere in the box of a message writes there. */
+      const { width, height } = (el.closest('label, .order-row') || (el.matches('textarea') && el.closest('.composer-box')) || el).getBoundingClientRect();
       return Math.min(width, height) < 43.5 && !el.matches('[data-part=door], [data-part=web-link]');
     });
     const fields = shown(document, 'input:not([type=checkbox], [type=radio]), select, textarea');

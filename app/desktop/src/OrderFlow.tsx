@@ -380,6 +380,7 @@ interface Props {
   /** Opens the terminal of its agent. */
   work?: () => void;
   acts?: ReactNode;
+  outcome?: ReactNode;
   /** Back to the line of the order. */
   up: () => void;
   /** A link leads to one of its steps. */
@@ -388,7 +389,7 @@ interface Props {
 }
 
 /** One order: where it is, what comes next, its way in five steps, and what the chosen step has to show. */
-export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, up, aim, talk }: Props) {
+export function OrderFlow({ order, full, member, by, now, skew, offline, work, acts, outcome, up, aim, talk }: Props) {
   const flow = flowOf(order);
   const [head, then] = tell(order, flow, by);
   const [first] = useState(head);
@@ -480,6 +481,7 @@ export function OrderFlow({ order, full, member, by, now, skew, offline, work, a
         </StatusLabel>
       )}
 
+      {outcome}
       <div className="order-way" data-from={way.from} data-on={way.on || undefined}>
         {/* Once all is given nothing goes back. */}
         {at < 4 && order.closedAt === null && (

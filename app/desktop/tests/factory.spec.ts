@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { evidence, order, plain, type factoryPeer } from './factory';
 import { open } from './rig';
+import { learningStudy, outcome, after as observed } from './factory-learning';
 import type { FullOrder, Improvement } from '../src/factory';
 import type { Member, Reading } from '../src/desktop';
 
@@ -1342,4 +1343,196 @@ test('A draft that an order already carries leads to it', { tag: '@flow' }, asyn
   await answered(page, written, [order('o1', 'building', now, { title: 'Ouvrir le menu au clavier', slug: 'menu-clavier' })]);
   await expect(draft(page).getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
   await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
+});
+
+const learned = (peer: Factory) => {
+  peer.learning = true;
+  peer.study = learningStudy(now);
+};
+const studyPage = (page: Page) => view(page).getByRole('article', { name: 'Analyse des traces' });
+const proposals = (page: Page) => studyPage(page).getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
+const decision = (page: Page, title: string) => studyPage(page).getByRole('region', { name: 'Déjà décidées' }).locator('details').filter({ hasText: title }).first();
+
+async function fits(page: Page) {
+  const clipped = await view(page).evaluate((area) => {
+    const rect = area.getBoundingClientRect();
+    const outside = [...area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code')]
+      .filter(el => el.getClientRects().length && (el.getBoundingClientRect().right > rect.right + 1 || el.getBoundingClientRect().left < rect.left - 1));
+    return outside.map(el => el.outerHTML.slice(0, 100));
+  });
+  expect(clipped).toEqual([]);
+}
+
+test('Factory learning keeps an edited brief on refusal, attaches the selected proof and records a dismissal', { tag: '@flow' }, async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const { chat } = await factory(page, [], learned);
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const study = studyPage(page);
+  const first = proposals(page).first();
+  await expect(proposals(page)).toHaveCount(3);
+  await expect(proposals(page).last().getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await study.getByText(/^Mesures sur/).click();
+  await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('causes encore inconnues');
+  await expect(study.getByRole('region', { name: 'Récurrences' })).toContainText('web, api');
+  await study.getByText(/^Mesures sur/).click();
+  await first.getByText(/^Référence ·/).first().click();
+  await first.getByText(/Essai synthétique ·/).click();
+  await expect(first).toContainText('2 échecs corrigés');
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const draft = first.getByLabel('Demande à l’agent');
+  const message = 'Preserve every case. ' + 'x'.repeat(250);
+  await draft.fill(message);
+  await first.getByRole('checkbox').check();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(page);
+  }
+  chat.factory.refusal = 'the observations changed, repeat the experiment';
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(first.getByRole('alert')).toContainText('Relance l’essai');
+  await expect(draft).toHaveValue(message);
+  chat.factory.refusal = undefined;
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(proposals(page)).toHaveCount(2);
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-1', revision: 1, change: { kind: 'launch', request: message, includeReport: true } });
+  await first.getByRole('button', { name: /Écarter/ }).click();
+  await expect(first.getByRole('button', { name: 'Confirmer le classement' })).toBeDisabled();
+  await first.getByLabel('Motif de la décision').selectOption('later');
+  await first.getByRole('button', { name: 'Confirmer le classement' }).click();
+  await expect(proposals(page)).toHaveCount(1);
+  const kept = decision(page, 'Conserver les exemples de saisie');
+  await kept.locator('summary').first().click();
+  await expect(kept).toContainText('À revoir plus tard');
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-2', revision: 1, change: { kind: 'dismiss', reason: 'later' } });
+  expect(errors).toEqual([]);
+});
+
+test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [], learned);
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const item = decision(page, 'Préserver les cas limites');
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  await expect(item.locator('summary').first()).toBeFocused();
+  await expect(item).toContainText('Agent archivé');
+  await item.getByRole('button', { name: 'Confirmer la mise en service' }).click();
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
+  chat.factory.study!.improvements.at(-1)!.learning!.comparison!.after = observed;
+  await page.clock.runFor(21000);
+  await item.getByText(/^Après activation/).click();
+  await expect(item).toContainText('0 sur 2');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await item.getByRole('button', { name: 'Dresser le bilan' }).click();
+  await item.getByLabel('Effet constaté').selectOption('harmed');
+  await item.getByLabel('Ton constat').fill('La règle a ralenti la revue.');
+  const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
+  await expect(save).toBeDisabled();
+  await item.getByRole('button', { name: 'o7', exact: true }).click();
+  await fits(page);
+  await save.click();
+  await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
+  await item.getByRole('button', { name: 'Revoir le bilan' }).click();
+  await expect(item.getByLabel('Ton constat')).toHaveValue('La règle a ralenti la revue.');
+  await item.getByLabel('Effet constaté').selectOption('inconclusive');
+  await item.getByLabel('Identifiants des ordres témoins').fill('');
+  await item.getByLabel('Ton constat').fill('Un autre changement a modifié la durée.');
+  await save.click();
+  await expect(item.getByText(/Examine un retour en arrière/)).toHaveCount(0);
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'learn', revision: 3, change: { kind: 'verdict', verdict: 'inconclusive', orders: [] } });
+});
+
+test('Factory learning disables stale and offline actions without losing the text', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat, state } = await factory(page, [], learned);
+  await enter(page);
+  await show(page, /^Améliorer/);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  await first.getByLabel('Demande à l’agent').fill('Conserver la saisie');
+  chat.factory.study!.improvements[0].learning!.revision++;
+  await page.clock.runFor(21000);
+  await expect(first.getByRole('alert')).toContainText('Ce suivi a changé');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(first.getByLabel('Demande à l’agent')).toHaveValue('Conserver la saisie');
+  await first.getByRole('button', { name: 'Annuler' }).click();
+  state.offline = true;
+  await page.clock.runFor(61000);
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(first.getByRole('button', { name: /Écarter/ })).toBeDisabled();
+  expect(chat.factory.acted).toEqual([]);
+});
+
+test('Factory learning records an incident, its cause and a later PR without inferring an outcome', { tag: '@flow' }, async ({ page }) => {
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat } = await factory(page, [prior], (peer) => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  const review = view(page).getByRole('region', { name: 'Après la livraison' });
+  await expect(review).toContainText('Effet inconnu');
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('escaped');
+  await review.getByLabel('Cause principale').selectOption('plan');
+  await expect(review.getByLabel('PR de suivi')).toHaveValue('');
+  await review.getByRole('button', { name: '#15' }).click();
+  chat.factory.refusal = 'the assessment changed, read it again before deciding';
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('alert')).toContainText('Le suivi a changé');
+  await expect(review.getByLabel('PR de suivi')).toHaveValue('15');
+  chat.factory.refusal = undefined;
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 0, change: { kind: 'outcome', outcome: 'escaped', cause: 'plan', pr: 15 } });
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('clear');
+  await expect(review.getByLabel('PR de suivi')).toHaveCount(0);
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Aucun incident constaté');
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 1, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
+});
+
+test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {
+  const old = order('o1', 'abandoned', now, { learning: { ...outcome, outcome: 'abandoned', restart: 'o2', restartSource: 'request' } });
+  const { chat } = await factory(page, [old], peer => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  const review = view(page).getByRole('region', { name: 'Après l’abandon' });
+  await expect(review).toContainText('Reprise possible');
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await expect(review.getByLabel('Résultat observé')).toHaveCount(0);
+  await expect(review.getByLabel('Ordre de reprise')).toHaveValue('');
+  await review.getByLabel('Ordre de reprise').fill('o3');
+  await review.getByLabel('Cause principale').selectOption('base');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Reprise confirmée');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ change: { kind: 'outcome', outcome: 'unknown', cause: 'base', restart: 'o3' } });
+});
+
+test('Factory learning keeps blocked work visible and retiring a rule goes through the normal diff', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [merge], peer => {
+    peer.learning = true;
+    const label = 'Keep the regression example.';
+    peer.lines.web = { revision: 'r1', workflow: { ...plain, guidance: [label] } };
+    peer.health = {
+      capacity: { guidance: { used: 1, max: 1 } }, limit: 50, sample: 10,
+      rules: [{ label, field: 'guidance', exposures: 10, since: now - 7 * 86400000, lastUsed: now - 1000, eligible: 10, recurrences: 0, lastHit: null, suggestion: 'retire' }],
+      blocked: [{ id: 'check:lint', kind: 'check', value: 'lint', of: 10, orders: ['export', 'menu'] }],
+    };
+  });
+  await edit(page);
+  const line = editor(page);
+  await expect(line.getByRole('region', { name: 'Propositions en attente de place' })).toContainText('lint');
+  await line.getByText(/^Suivi des règles/).click();
+  await expect(line).toContainText('0 sur 10');
+  await line.getByRole('button', { name: 'Retirer du brouillon' }).click();
+  await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
+  await line.getByRole('button', { name: /Revoir le changement/ }).click();
+  await expect(line.getByLabel('Changements')).toContainText('Keep the regression example.');
+  expect(chat.factory.lines.web.revision).toBe('r1');
+  await line.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(line.getByRole('status')).toContainText('Enregistré');
+  expect(chat.factory.lines.web.workflow.guidance).toEqual([]);
 });

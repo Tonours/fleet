@@ -39,7 +39,7 @@ export function order(id: string, phase: OrderPhase, now: number, own: Partial<F
 }
 
 /** A list has no why, as in the daemon. */
-const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, ...row }: FullOrder): OrderRow => ({
+const row = ({ steps, reviews, answer, missingAtMerge, facts, earlier, learning, ...row }: FullOrder): OrderRow => ({
   ...row,
   evidence: row.evidence.map(({ name, state }) => ({ name, state })),
 });
@@ -69,6 +69,8 @@ export function factoryPeer(now: number) {
     lessons: [] as Lesson[],
     effects: [] as Effect[],
     study: undefined as Study | undefined,
+    learning: false,
+    health: undefined as ProjectLine['health'],
     /** Why the next act or line is refused. */
     refusal: undefined as string | undefined,
     /** What was asked of the lines, and whether the daemon is from before `task`, which it then refuses. */
@@ -78,7 +80,7 @@ export function factoryPeer(now: number) {
     line,
     act,
   };
-  const mark = () => JSON.stringify(peer.orders);
+  const mark = () => JSON.stringify(peer.learning ? [peer.orders, peer.study] : peer.orders);
   async function handle(q: Request) {
     peer.calls.push(q);
     // In real time: the clock of the window can be held.
@@ -96,6 +98,7 @@ export function factoryPeer(now: number) {
     return {
       version: 1, at, ...(peer.follows && { mark: mark() }), projects: peer.projects, ...(peer.expects && { expectations: true }), lessons: peer.lessons.length ? { [peer.projects[0]]: peer.lessons.length } : {},
       ...(!from && peer.study && { study: peer.study }),
+      ...(peer.learning && { learning: true }),
       open: from ? [] : peer.orders.filter(({ closedAt }) => closedAt === null).map(row),
       closed: shown.map(row),
       next: from + shown.length < closed.length ? shown.at(-1)!.id : null,
@@ -117,6 +120,7 @@ export function factoryPeer(now: number) {
     return {
       version: 1, project: q.project, file: `/config/workflows/${q.project}.json`, revision: now.revision,
       problem: now.problem ?? null, refused, workflow: now.workflow,
+      health: peer.health,
       lessons: peer.lessons.filter(({ id }) => !now.workflow.dismissed.includes(id)), effects: peer.effects, families: ['anthropic', 'openai', 'zai'],
       named: [...keep, ...now.workflow.keep].filter((name) => q.task?.includes(`${name}/`)),
       recipe: {
@@ -131,6 +135,48 @@ export function factoryPeer(now: number) {
     if (peer.failure) return peer.failure;
     peer.acted.push(q);
     if (peer.refusal) return { version: 1, order: null, refused: peer.refusal };
+    if (q.act === 'learn') {
+      const { id, change, revision } = q;
+      const row = peer.orders.find((order) => order.id === id);
+      const item = peer.study?.improvements.find((one) => one.id === id);
+      const previous = change.kind === 'outcome' ? row?.learning : item?.learning;
+      if (!peer.learning || previous?.revision !== revision) {
+        return { version: 1, order: null, refused: 'the assessment changed, read it again before deciding' };
+      }
+      if (change.kind === 'outcome' && row?.learning) {
+        row.learning = {
+          ...row.learning, revision: revision + 1, at: now, source: 'owner', cause: change.cause,
+          outcome: row.phase === 'abandoned' ? 'abandoned' : change.outcome, pr: change.pr ?? null,
+          restart: change.restart ?? null, restartSource: change.restart ? 'owner' : null,
+        };
+      } else if (item?.learning) {
+        const progress = item.learning;
+        progress.revision++;
+        if (change.kind === 'launch') {
+          item.state = 'started';
+          item.work = `fait-${id}`;
+          progress.stage = 'working';
+          progress.workKind = 'order';
+          progress.edited = !!change.request;
+          progress.reportIncluded = !!change.includeReport;
+          peer.orders = [order(item.work, 'planning', now), ...peer.orders];
+          return { version: 1, order: item.work, refused: null };
+        } else if (change.kind === 'dismiss') {
+          item.state = 'dismissed';
+          progress.stage = 'dismissed';
+          progress.reason = change.reason;
+        } else if (change.kind === 'activate') {
+          progress.stage = 'observing';
+          progress.activatedAt = now;
+        } else if (change.kind === 'verdict') {
+          progress.stage = 'evaluated';
+          progress.verdict = { value: change.verdict, finding: change.finding, orders: change.orders };
+          progress.rollback = change.verdict === 'harmed';
+          progress.judgedAt = now;
+        }
+      }
+      return { version: 1, order: id, refused: null };
+    }
     if (q.act === 'start') {
       const kept = peer.orders.find(({ slug, project, phase }) => slug === q.slug && project === q.project && phase !== 'abandoned');
       if (kept) return { version: 1, order: kept.id, refused: null };

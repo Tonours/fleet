@@ -13,6 +13,7 @@ import { Acts, LineEditor, NewOrder } from './FactoryLine';
 import { Studied } from './FactoryStudy';
 import { asks, detailed, doing, flowOf, markSays, optionalOf, remarksLeft, tell, type StepPhase } from './flow';
 import { Marks, OrderFlow, PullButton, Since } from './OrderFlow';
+import { OrderOutcome } from './OrderOutcome';
 import { useOrder, type Orders } from './useOrders';
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
@@ -289,6 +290,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
           key={row.id}
           order={row}
           full={read?.order}
+          outcome={acts && page.learning && row.closedAt !== null && read?.order.learning && (
+            <OrderOutcome scope={scope} order={row} record={read.order.learning} offline={offline || !!lost} acted={orders.act} />
+          )}
           member={memberOf(row)}
           by={byOf(row)}
           now={now}

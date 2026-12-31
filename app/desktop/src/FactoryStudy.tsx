@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useRef } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -44,7 +44,7 @@ function Read({ run }: { run: StudyRun }) {
           {run.reader && ` Lecteur ${run.reader.slice(0, 10)}.`}
         </p>
       )}
-      {!!run.refused && <p className="m-0 text-muted-foreground">{run.refused} pistes écartées à la validation.</p>}
+      {!!run.refused && <p className="m-0 text-muted-foreground">{run.refused === 1 ? 'Une piste écartée' : `${run.refused} pistes écartées`} à la validation.</p>}
       {!!run.partial && (
         <p className="m-0 text-muted-foreground">
           Traces incomplètes pour {ordersOf(run.partial)}. Certaines sessions sont absentes, trop longues ou impossibles à attribuer.
@@ -85,6 +85,14 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
   const decided = study.improvements.filter(({ state }) => state !== 'open')
     .sort((a, b) => Number(awaitsReview(b.learning)) - Number(awaitsReview(a.learning)));
   const due = decided.filter((one) => awaitsReview(one.learning)).length;
+  const firstDecision = useRef<HTMLDivElement>(null);
+  const review = () => {
+    const first = firstDecision.current?.querySelector('details');
+    if (!first) return;
+    first.open = true;
+    first.querySelector('summary')?.focus({ preventScroll: true });
+    first.scrollIntoView({ block: 'center' });
+  };
   const state = (run: StudyRun | null) => studyState({ ...study, last: run }, (at) => dated('à', at, now));
   return (
     <article aria-label="Analyse des traces" className="grid content-start gap-6">
@@ -114,7 +122,10 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
       {offline && learning && <StatusLabel tone="muted">Hors ligne. Les décisions sont indisponibles.</StatusLabel>}
       {study.diagnostics && <Observations sample={study.diagnostics} />}
       {due > 0 && (
-        <StatusLabel tone="attention">{due === 1 ? 'Une amélioration attend' : `${due} améliorations attendent`} ta confirmation ou ton bilan dans « Déjà décidées ».</StatusLabel>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm/5">
+          <StatusLabel tone="attention">{due === 1 ? 'Une amélioration attend' : `${due} améliorations attendent`} ta confirmation ou ton bilan.</StatusLabel>
+          <Button variant="outline" onClick={review}>Voir le suivi</Button>
+        </div>
       )}
       {waiting.length > 0 && (
         <section aria-label="Propositions" className="grid gap-3">
@@ -161,7 +172,7 @@ export function Studied({ scope, study, learning, now, offline, acted, opens, go
       {decided.length > 0 && (
         <section aria-label="Déjà décidées" className="grid gap-1">
           <h4 className="m-0 text-sm/5 font-medium">Déjà décidées</h4>
-          <div>
+          <div ref={firstDecision}>
             {decided.map((one) => {
               const progress = one.learning;
               const work = progress?.pruned || progress?.stage === 'unknown' ? null : one.work;

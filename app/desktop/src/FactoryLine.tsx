@@ -12,6 +12,7 @@ import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { expectationNames, line as stations, pieceName, type OrderRow } from './factory';
 import { objections } from './flow';
+import { RuleHistory } from './FactoryRules';
 import {
   adds,
   cameOf,
@@ -539,6 +540,15 @@ export function LineEditor({ scope, project, offline }: { scope: Scope; project:
         {said?.tone === 'good' && <StatusLabel tone="success">{said.text}</StatusLabel>}
       </div>
       {said?.tone === 'bad' && !moved && <Problem>{said.text}</Problem>}
+      {step === 'edit' && read.health && (
+        <RuleHistory
+          health={read.health}
+          now={scope.board.at}
+          guidance={now.guidance}
+          disabled={offline || busy || moved}
+          remove={(label) => change({ guidance: draft.guidance.split('\n').filter((s) => s.trim() !== label).join('\n') })}
+        />
+      )}
       {step === 'edit' && lessons.length > 0 && (
         <section aria-label="Propositions" className="grid gap-4">
           <h4 className="m-0 text-sm/5 font-medium">Ce que montrent les derniers ordres</h4>

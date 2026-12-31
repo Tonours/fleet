@@ -16,13 +16,18 @@ function Reading({ sample, metric }: { sample: Sample; metric: Metric }) {
 
 function Totals({ sample }: { sample: Sample }) {
   const { elapsed, cost } = sample;
+  const counts = [
+    ['Versions remises', sample.submissions], ['Relectures', sample.reviews],
+    ['Relances', sample.retries], ['Contestations', sample.contested], ['Questions consignées', sample.questions],
+  ];
   return (
     <p className="m-0 text-sm/5 text-muted-foreground">
-      {sample.submissions} versions remises · {sample.reviews} relectures · {sample.retries} relances · {sample.contested} contestations.
-      {' '}{sample.questions} questions consignées. {sample.unruled} ordres sans contrôle obligatoire établi.
+      {counts.map(([name, count]) => `${name} (${count})`).join(' · ')}.
+      {sample.unruled > 0 && ` ${ordersOf(sample.unruled)} sans contrôle obligatoire établi.`}
       {' '}{elapsed.known > 0 && `Durée cumulée de ${span(elapsed.ms)} pour ${ordersOf(elapsed.known)}. `}
       {cost.whole > 0 && `${number(cost.tokens)} jetons hors cache pour ${ordersOf(cost.whole)}. `}
-      {!!(cost.partial + cost.missing) && `Coût incomplet pour ${ordersOf(cost.partial)}, absent pour ${ordersOf(cost.missing)}.`}
+      {cost.partial > 0 && `Coût incomplet pour ${ordersOf(cost.partial)}. `}
+      {cost.missing > 0 && `Coût absent pour ${ordersOf(cost.missing)}.`}
     </p>
   );
 }
@@ -42,9 +47,9 @@ export function Observations({ sample }: { sample: Diagnostics }) {
   if (!sample.orders) return null;
   const why = labels(sample.causes, causes);
   return (
-    <Disclosure summary={`Mesures sur ${ordersOf(sample.orders)} terminés${sample.truncated ? ' · historique limité' : ''}`}>
+    <Disclosure summary={`Mesures sur ${ordersOf(sample.orders)} terminé${sample.orders > 1 ? 's' : ''}${sample.truncated ? ' · historique limité' : ''}`}>
       <div className="grid min-w-0 gap-4 text-sm/5">
-        <p className="m-0">{labels(sample.outcomes, { ...outcomes, abandoned: 'Abandon' })}. {sample.restarted} reprises après abandon.</p>
+        <p className="m-0">{labels(sample.outcomes, { ...outcomes, abandoned: 'Abandon' })} · Reprises après abandon ({sample.restarted})</p>
         {why && <p className="m-0">Causes attribuées · {why}</p>}
         {sample.recurring.length > 0 && (
           <section aria-label="Récurrences">
@@ -71,7 +76,7 @@ export function Observations({ sample }: { sample: Diagnostics }) {
         {pilot.orders > 0 && (
           <section aria-label="Pilote des plans">
             <h4 className="m-0 text-sm font-medium">Pilote des plans</h4>
-            <p className="m-0">{pilot.planned} plans sur {ordersOf(pilot.orders)} · {pilot.failures} échecs attribués au plan · {pilot.unknown} causes à déterminer.</p>
+            <p className="m-0">Plans ({pilot.planned} sur {pilot.orders}) · Échecs attribués au plan ({pilot.failures}) · Causes à déterminer ({pilot.unknown})</p>
             <p className="m-0 text-muted-foreground">{pilotText[pilot.decision]}</p>
           </section>
         )}
@@ -92,7 +97,7 @@ export function Comparison({ one }: { one: Improvement }) {
       <p className="m-0 font-medium">{remedy && `${remedies[remedy]} · `}{metrics[metric]}</p>
       <Disclosure summary={after ? `Après activation · ${after.orders}/${horizon} ordres évaluables` : `Référence · ${ordersOf(before.orders)} avant l’analyse`}>
         <p className="text-muted-foreground">
-          {ordersOf(trigger)} à l’origine du constat et le travail de correction sont exclus.
+          Sont exclus du calcul le travail de correction et les ordres à l’origine du constat ({trigger}).
           {' '}Même projet et même dépôt, jusqu’à {horizon} ordres évaluables de chaque côté.
         </p>
         <table className="w-full table-fixed text-left">
@@ -106,7 +111,10 @@ export function Comparison({ one }: { one: Improvement }) {
           <tbody>
             {rows.map((key) => (
               <tr key={key} className="border-t border-border align-top">
-                <th scope="row" className="py-1 pr-1 font-normal">{metrics[key]}</th>
+                <th scope="row" className="py-1 pr-1 font-normal">
+                  {metrics[key]}
+                  {guardrails.includes(key) && key !== metric && <span className="block text-xs text-muted-foreground">À préserver</span>}
+                </th>
                 <td className="py-1"><Reading metric={key} sample={before} /></td>
                 {after && <td className="py-1"><Reading metric={key} sample={after} /></td>}
               </tr>
@@ -175,7 +183,7 @@ export function Experiment({ one, now }: { one: Improvement; now: string }) {
         <>
           <p>Dans le terminal propriétaire, exporte le cas puis suis le guide des essais d’Établi. Seul un lancement avec configuration appelle les modèles.</p>
           <code className="block select-all wrap-anywhere">fleet order study --experiment {one.id} &gt; {one.id}.json</code>
-          <p className="text-muted-foreground">L’essai reproduit le type d’incident avec des données fictives. Ni la demande ni les traces ne sortent du projet.</p>
+          <p className="text-muted-foreground">L’essai reproduit le type d’incident avec des données fictives. L’export exclut la demande et les traces.</p>
         </>
       )}
     </Disclosure>

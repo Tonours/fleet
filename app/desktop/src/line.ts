@@ -38,6 +38,24 @@ export interface Effect extends Trouble {
   after: { seen: number; of: number };
 }
 
+export interface RuleHealth {
+  sample: number;
+  limit: number;
+  capacity: Record<string, { used: number; max: number }>;
+  blocked: Omit<Lesson, 'add'>[];
+  rules: {
+    field: string;
+    label: string;
+    exposures: number;
+    since: number | null;
+    lastUsed: number | null;
+    lastHit: number | null;
+    eligible: number;
+    recurrences: number;
+    suggestion: 'retire' | 'consolidate' | 'promote' | null;
+  }[];
+}
+
 export interface ProjectLine {
   version: 1;
   project: string;
@@ -53,6 +71,7 @@ export interface ProjectLine {
   families: string[];
   lessons: Lesson[];
   effects: Effect[];
+  health?: RuleHealth;
   /** The reserved names that the `task` asked about writes as a path. */
   named: string[];
 }
@@ -112,7 +131,7 @@ const troubles: Record<string, (value: string) => string> = {
 export const troubleOf = ({ kind, value, id }: Trouble) => troubles[kind]?.(value ?? '') ?? id;
 
 const orders = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
-export const seenIn = ({ orders: names, of }: Lesson) => `${names.length} des ${of} derniers ordres : ${names.join(', ')}`;
+export const seenIn = ({ orders: names, of }: Pick<Lesson, 'orders' | 'of'>) => `${names.length} des ${of} derniers ordres : ${names.join(', ')}`;
 /** Counts, not a rate: so few orders make none. */
 export const cameOf = ({ before, after }: Effect) =>
   `avant, ${before.of ? `${before.seen} sur ${orders(before.of)}` : 'aucun ordre terminé'} ; depuis, ${after.of ? `${after.seen} sur ${orders(after.of)}` : 'aucun ordre terminé'}`;

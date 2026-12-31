@@ -231,7 +231,8 @@ export function studyState({ last, improvements }: Study, at: (ms: number) => st
     return `L’analyse a échoué${date}${why ? ` : ${why.replace(/\.$/, '')}` : ''}.`;
   }
   const none = improvements.some(({ study }) => !study || study === last.id) ? '' : ' Rien à proposer.';
-  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${last.model ? `, par ${last.model}` : ''}.${none}`;
+  const model = last.effectiveModel ?? (last.requestedModel ? undefined : last.model);
+  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${model ? `, par ${model}` : ''}.${none}`;
 }
 
 const toolNames: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', unknown: 'inconnu' };

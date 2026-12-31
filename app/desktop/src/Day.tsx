@@ -18,7 +18,7 @@ import { StatusMark } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { dayAndHour } from './board';
 import type { AnswerKeys } from './Decision';
-import { inView } from './inView';
+import { clearing, inView, leads } from './inView';
 import { moving } from './motion';
 import { Since } from './OrderFlow';
 import { usePoll } from './pollClock';
@@ -127,7 +127,7 @@ function useStill(held: boolean, page: RefObject<HTMLElement | null>, over: RefO
     /** What is written over them holds the page instead (`steady.ts`). */
     const writes = () => {
       const field = document.activeElement;
-      return field instanceof HTMLTextAreaElement && top.contains(field) && inView(field);
+      return field instanceof HTMLTextAreaElement && top.contains(field) && inView(field) && leads(field, clearing(scroller).bottom);
     };
     let [at, wide, read] = [0, 0, scroller.scrollTop];
     const scrolled = () => void (read = scroller.scrollTop);

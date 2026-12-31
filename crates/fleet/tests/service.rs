@@ -276,6 +276,7 @@ impl Machine {
             render_plist(&Definition {
                 label: &self.options.label,
                 root: &self.options.root,
+                working_dir: &self.options.data_dir,
                 log: &log,
                 env: &[],
             }),
@@ -480,7 +481,10 @@ fn writes_a_starter_config_and_agents_on_a_fresh_machine_then_the_plist_and_boot
         let path_dirs = [text(&m.root.path().join("nodebin")), text(&m.bin)];
         for part in [
             "<key>ProgramArguments</key>\n  <array>\n    <string>/opt/fleet &amp; co/bin/fleet-daemon</string>\n  </array>".to_string(),
-            "<key>WorkingDirectory</key><string>/opt/fleet &amp; co</string>".to_string(),
+            format!(
+                "<key>WorkingDirectory</key><string>{}</string>",
+                text(&m.options.data_dir)
+            ),
             format!(
                 "<key>PATH</key><string>{}:/usr/bin:/bin:/usr/sbin:/sbin</string>",
                 path_dirs.join(":")
@@ -1373,11 +1377,13 @@ fn escapes_xml_in_every_plist_string() {
     let plist = render_plist(&Definition {
         label: "l<'>",
         root: Path::new("/r\""),
+        working_dir: Path::new("/d'w"),
         log: Path::new("/l&"),
         env: &env,
     });
     assert!(plist.contains("<string>l&lt;&apos;&gt;</string>"));
     assert!(plist.contains("<string>/r&quot;/bin/fleet-daemon</string>"));
+    assert!(plist.contains("<key>WorkingDirectory</key><string>/d&apos;w</string>"));
     assert!(plist.contains("<string>/l&amp;</string>"));
     assert!(plist.contains("<key>A</key><string>&lt;b&gt;</string>"));
 }
@@ -3331,11 +3337,12 @@ fn a_systemd_setup_starts_the_unit_it_wrote_and_enables_it_once_it_answers() {
         setup(&m.options).await.expect("setup");
         let log = text(&m.home.join(".local/state/fleet/daemon.log"));
         let root = text(&m.options.root);
+        let data = text(&m.options.data_dir);
         let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", text(&m.bin));
         let unit = read(&m.plist);
         for line in [
             format!("ExecStart=\"{root}/bin/fleet-daemon\""),
-            format!("WorkingDirectory={root}/"),
+            format!("WorkingDirectory={data}/"),
             format!("StandardOutput=append:{log}"),
             format!("StandardError=append:{log}"),
             format!(
@@ -3972,5 +3979,116 @@ fn a_systemd_watchdog_that_cannot_start_leaves_the_daemon_running_and_no_unit() 
         m.unflag("fail-start");
         activate(&m.options, false).await.expect("retry");
         assert!(m.plist.with_file_name(WATCHDOG_UNIT).exists());
+    });
+}
+
+#[test]
+fn setup_resolves_relative_config_and_data_dirs_to_absolute_paths_in_the_service_unit() {
+    run(async {
+        let mut m = default_machine();
+        let cwd = std::env::current_dir().expect("cwd");
+        let relative = |target: &Path| {
+            let mut rel = PathBuf::new();
+            for _ in cwd.components().skip(1) {
+                rel.push("..");
+            }
+            for part in target.components().skip(1) {
+                rel.push(part);
+            }
+            assert!(!rel.is_absolute());
+            rel
+        };
+        let rel_config = relative(&m.options.config_dir);
+        let rel_data = relative(&m.options.data_dir);
+        let expected_config = m.options.config_dir.clone();
+        let expected_data = m.options.data_dir.clone();
+        assert!(!expected_config.to_string_lossy().contains(".."));
+        assert!(!expected_data.to_string_lossy().contains(".."));
+
+        let from_env = fleet::service::setup::service_options(
+            HashMap::from([
+                (
+                    "FLEET_CONFIG_DIR".into(),
+                    rel_config.to_string_lossy().into_owned(),
+                ),
+                (
+                    "FLEET_DATA_DIR".into(),
+                    rel_data.to_string_lossy().into_owned(),
+                ),
+            ]),
+            Rc::new(|_| {}),
+        );
+        assert_eq!(from_env.config_dir, expected_config);
+        assert_eq!(from_env.data_dir, expected_data);
+
+        m.options.config_dir = rel_config;
+        m.options.data_dir = rel_data;
+        activate(&m.options, true).await.expect("activate");
+        let plist = fs::read_to_string(&m.plist).expect("plist");
+        assert!(
+            plist.contains(&format!(
+                "<key>WorkingDirectory</key><string>{}</string>",
+                expected_data.display()
+            )),
+            "{plist}"
+        );
+        assert!(
+            plist.contains(&format!(
+                "<key>FLEET_CONFIG_DIR</key><string>{}</string>",
+                expected_config.display()
+            )),
+            "{plist}"
+        );
+        assert!(
+            plist.contains(&format!(
+                "<key>FLEET_DATA_DIR</key><string>{}</string>",
+                expected_data.display()
+            )),
+            "{plist}"
+        );
+
+        let mut sm = systemd_machine();
+        let sm_expected_data = sm.options.data_dir.clone();
+        let sm_expected_config = sm.options.config_dir.clone();
+        sm.options.config_dir = relative(&sm_expected_config);
+        sm.options.data_dir = relative(&sm_expected_data);
+        activate(&sm.options, true).await.expect("systemd activate");
+        let unit = fs::read_to_string(&sm.plist).expect("systemd unit");
+        assert!(
+            unit.contains(&format!("WorkingDirectory={}", sm_expected_data.display())),
+            "{unit}"
+        );
+        assert!(
+            !unit
+                .lines()
+                .find(|line| line.starts_with("WorkingDirectory="))
+                .expect("WorkingDirectory")
+                .contains(".."),
+            "{unit}"
+        );
+
+        let real_parent = m.home.join("real-parent");
+        let real_sub = real_parent.join("sub");
+        let real_target = real_parent.join("fleet-data");
+        fs::create_dir_all(&real_sub).expect("real_sub");
+        let symlink_holder = m.home.join("holder");
+        fs::create_dir_all(&symlink_holder).expect("holder");
+        let link = symlink_holder.join("run");
+        std::os::unix::fs::symlink(&real_sub, &link).expect("symlink");
+        let through_symlink = link.join("..").join("fleet-data");
+        let from_symlink = fleet::service::setup::service_options(
+            HashMap::from([(
+                "FLEET_DATA_DIR".into(),
+                through_symlink.to_string_lossy().into_owned(),
+            )]),
+            Rc::new(|_| {}),
+        );
+        let expected_symlink = fs::canonicalize(&real_parent)
+            .expect("canon parent")
+            .join("fleet-data");
+        assert_eq!(from_symlink.data_dir, expected_symlink);
+        assert_ne!(from_symlink.data_dir, symlink_holder.join("fleet-data"));
+        assert!(!from_symlink.data_dir.to_string_lossy().contains(".."));
+        let _ = real_target;
     });
 }

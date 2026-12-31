@@ -60,16 +60,40 @@ fn agent_path(config: &FleetConfig, node: Option<&Path>) -> String {
     dirs.join(":")
 }
 
+pub(super) fn resolved(path: &Path) -> PathBuf {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if !abs
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return abs;
+    }
+    let mut normalized = PathBuf::new();
+    for part in abs.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if let Ok(canon) = fs::canonicalize(&normalized) {
+                    normalized = canon;
+                }
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    normalized
+}
+
 fn job_environment(options: &ServiceOptions, path: String) -> Vec<(String, String)> {
     let mut env = vec![
         ("PATH".to_string(), path),
         (
             "FLEET_CONFIG_DIR".to_string(),
-            options.config_dir.to_string_lossy().into_owned(),
+            resolved(&options.config_dir).to_string_lossy().into_owned(),
         ),
         (
             "FLEET_DATA_DIR".to_string(),
-            options.data_dir.to_string_lossy().into_owned(),
+            resolved(&options.data_dir).to_string_lossy().into_owned(),
         ),
     ];
     if let Manager::Systemd(_) = options.manager {
@@ -643,7 +667,8 @@ pub(super) async fn setup_agent(
             options.say("no agent files written (claude not found)");
         }
     }
-    for dir in [&where_.agents, &where_.logs] {
+    let working_dir = resolved(&options.data_dir);
+    for dir in [&where_.agents, &where_.logs, &working_dir] {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o755)
@@ -670,6 +695,7 @@ pub(super) async fn setup_agent(
     let input = Definition {
         label: &options.label,
         root: &options.root,
+        working_dir: &working_dir,
         log: &where_.log,
         env: &env,
     };
@@ -887,7 +913,8 @@ pub(super) async fn sync_watchdog(
     if service.loaded {
         stop(&job).await?;
     }
-    for dir in [&where_.agents, &where_.logs] {
+    let working_dir = resolved(&options.data_dir);
+    for dir in [&where_.agents, &where_.logs, &working_dir] {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o755)

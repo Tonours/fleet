@@ -7358,3 +7358,45 @@ fn an_etabli_without_the_script_studies_nothing_and_says_so() {
         assert!(why(made.call(json!({"act": "run"})).await).contains("update it"));
     });
 }
+
+#[test]
+fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_orders() {
+    run(async {
+        let made = Reviewed::new().await;
+        let env = &made.line.env;
+        let thread = made.line.thread().id;
+        env.storage
+            .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+
+        let key = format!("{thread}:checks-failed:opt123");
+        let failed = NewWake {
+            head: None,
+            key: key.clone(),
+            rule: WakeRuleName::ChecksFailed,
+            event: "checks failed on opt123: optional-bot".into(),
+            cause: Some("optional-bot".into()),
+            question_id: None,
+            session_id: None,
+        };
+        env.storage
+            .record_wakes(&thread, &[failed])
+            .expect("recorded");
+        for _ in 0..500 {
+            env.threads.woken(&thread);
+            if env.storage.wake(&key).expect("read").is_none() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            env.storage.wake(&key).expect("read").is_none(),
+            "ChecksFailed wake is dropped for an open order"
+        );
+        assert_eq!(
+            made.line.thread().state,
+            ThreadState::Sleeping,
+            "an optional check failure does not wake an active order directly"
+        );
+    });
+}

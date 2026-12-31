@@ -138,20 +138,16 @@ impl Threads {
                     continue;
                 }
             }
-            // Only failed checks wake the agent of an order, and none does while its
-            // owner put it aside, or while it can run no command: what still fails is
-            // said once it can go on.
+            // Orders drive their own PR checks and reviews via `orders/drive.rs`:
+            // PR review comments, passed checks, and failed checks (including optional
+            // external bots) never wake an order thread directly.
             let of_order = match wake.rule {
                 WakeRuleName::ReviewCommented
                 | WakeRuleName::ChecksPassed
                 | WakeRuleName::ChecksFailed => self.storage.open_order_of(id)?,
                 _ => None,
             };
-            if let Some(order) = of_order
-                && (wake.rule != WakeRuleName::ChecksFailed
-                    || aside
-                    || drive::refused(&self.storage.order_facts(&order.id)?).is_some())
-            {
+            if of_order.is_some() {
                 self.storage.drop_wake(&wake.key)?;
                 continue;
             }

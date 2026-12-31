@@ -1045,7 +1045,7 @@ fn wakes_a_sleeping_thread_once_when_its_draft_prs_checks_pass() {
 }
 
 #[test]
-fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
+fn the_agent_of_an_order_is_not_woken_directly_by_pr_feedback_or_checks_failed() {
     run(async {
         let t = setup();
         t.sleeping();
@@ -1093,7 +1093,8 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         assert!(t.woken().is_empty(), "{:?}", t.woken());
         assert_eq!(t.pending_count(), 0);
         t.gh.set(&with("FAILURE"));
-        // Nobody wakes for them while every command of the agent is refused.
+        // Open orders leave failed checks to `orders/drive.rs` so optional bots
+        // never wake the agent directly through PR feedback wakes.
         common::orders::note(&database, "o1", "lost");
         common::orders::note(&database, "o1", "review");
         t.pr_sweep().await;
@@ -1101,8 +1102,8 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         assert_eq!(t.pending_count(), 0);
         common::orders::note(&database, "o1", "back");
         t.pr_sweep().await;
-        assert_eq!(t.woken(), vec!["thread t1 woken: checks-failed"]);
-        assert!(t.text(0).contains(": build"), "{}", t.text(0));
+        assert!(t.woken().is_empty(), "{:?}", t.woken());
+        assert_eq!(t.pending_count(), 0);
     });
 }
 

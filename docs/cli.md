@@ -389,7 +389,7 @@ The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, r
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 
-On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. It is woken by failed checks, by name, never by a review or a comment. You merge on GitHub.
+On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. Direct PR wakes (reviews, comments, passed or failed checks) are suppressed; Fleet wakes the agent only through the order's own loop when required evidence is missing or fails. You merge on GitHub.
 
 About once a minute, the daemon reads the PRs of the order's branches on GitHub and works out how far the order is. No agent moves it.
 
@@ -412,7 +412,7 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 
 When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes of rest, then 9, then 27, whether its thread sleeps or not. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
 
-Before a wake, Fleet runs its own command as the guard of each agent does. When it does not answer within 10 seconds, because a security tool removed it for example, every command of the agent is refused and no wake can help. The order is then held, `hold` names the file that is gone, and you are told once. Until it is back, a failed check wakes nobody either. A base that moved holds nothing, since Fleet brings it in without the agent, unless GitHub refuses it. Fleet tries again at each look: put the file back, and the order goes on by itself. Its agent gets one more wake, even after its three.
+Before a wake, Fleet runs its own command as the guard of each agent does. When it does not answer within 10 seconds, because a security tool removed it for example, every command of the agent is refused and no wake can help. The order is then held, `hold` names the file that is gone, and you are told once. Until it is back, nothing wakes the agent. A base that moved holds nothing, since Fleet brings it in without the agent, unless GitHub refuses it. Fleet tries again at each look: put the file back, and the order goes on by itself. Its agent gets one more wake, even after its three.
 
 Fleet does the last steps itself. When only the base moved, it updates the branch on GitHub, once per commit; if that conflicts, the agent is woken to merge it. Once the order is `ready`, it takes the PR out of draft and tells you, as for any PR that is ready for review. An order held for you is told the same way, with the reason, until it goes on.
 

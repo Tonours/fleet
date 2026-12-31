@@ -278,7 +278,7 @@ export function endOf(body: string) {
     .trim()
     .split(/(?<=[.?!…]) +|\s*\n\s*/);
   let end = sentences.pop()!;
-  while (sentences.length && sentences.at(-1)!.length + end.length < 80) end = `${sentences.pop()} ${end}`;
+  while (sentences.length && sentences.at(-1)!.length + end.length < 104) end = `${sentences.pop()} ${end}`;
   return sentences.length ? `… ${end}` : end;
 }
 

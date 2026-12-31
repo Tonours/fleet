@@ -2173,6 +2173,19 @@
     grid-template: repeat(4, auto) minmax(0, 1fr) auto auto / minmax(0, 1fr);
     /* It shows whole, over what its page keeps for what is pinned at its top. */
     scroll-margin-top: calc(-1 * var(--climb));
+    > [data-part=rising-edge] {
+      position: absolute;
+      inset: -1px -1px auto;
+      height: var(--radius-card);
+      z-index: 2;
+      visibility: hidden;
+      pointer-events: none;
+      border: inherit;
+      border-bottom: none;
+      border-radius: var(--radius-card) var(--radius-card) 0 0;
+      background: inherit;
+    }
+    &:has(textarea:focus-visible) > [data-part=rising-edge] { border-color: var(--ring); border-width: 2px }
     > textarea { --rows: 999; --room: 100%; grid-row: 5; align-self: end }
     > small { grid-row: 6 }
     > :last-child { grid-row: 7 }

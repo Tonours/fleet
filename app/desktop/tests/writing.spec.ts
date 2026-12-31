@@ -1364,16 +1364,18 @@ test('a large message rises from the foot and gets out of the way of a control b
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await expand(box).evaluate((el: HTMLButtonElement) => {
     el.click();
-    for (const move of el.closest('.foot')!.getAnimations()) move.pause();
+    for (const move of document.getAnimations()) if (!(move instanceof CSSAnimation)) move.pause();
   });
   const foot = page.locator('[data-part=composer]');
+  await expect(page.locator('[data-part=opening] [data-part=ask-decision]').first()).toBeVisible();
+  await expect(box.locator('[data-part=rising-edge]')).toBeVisible();
   await expect.poll(() => foot.evaluate((el) =>
     el.getAnimations().some(({ effect }) => {
       const frames = (effect as KeyframeEffect).getKeyframes();
       return frames[0].clipPath === 'inset(0px)' && String(frames.at(-1)?.clipPath).includes('-');
     }),
   )).toBe(true);
-  await foot.evaluate((el) => el.getAnimations().forEach((move) => move.finish()));
+  await page.evaluate(() => document.getAnimations().forEach((move) => { if (move.effect!.getComputedTiming().endTime !== Infinity) move.finish(); }));
   await expect.poll(() => foot.evaluate((el) => getComputedStyle(el.closest('.scroller')!).overflowY)).toBe('hidden');
   await previous.focus();
   await expect(reduce(box)).toBeHidden();

@@ -6,7 +6,7 @@ import { useBack } from './back';
 import { composing } from './dialogue';
 import { heed } from './drag';
 import { showLine } from './growth';
-import { inView } from './inView';
+import { inView, isPinned } from './inView';
 import { moving } from './motion';
 import { host } from './phone';
 import { endOf } from './writing';
@@ -48,6 +48,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     if (on === large) return;
     const el = field.current!;
     const foot = el.closest<HTMLElement>('.foot')!;
+    const box = el.closest<HTMLElement>('.composer-box')!;
+    const top = box.getBoundingClientRect().top;
     const { scrollTop, selectionEnd, clientWidth, value } = el;
     const end = scrollTop + el.clientHeight;
     if (on) place.current = { top: scrollTop, at: selectionEnd, width: clientWidth, value };
@@ -60,7 +62,21 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     el.scrollTop = end - el.clientHeight;
     if (!on) return showLine(el);
     const timed = moving();
-    if (timed) foot.animate([{ clipPath: 'inset(0)' }, { clipPath: `inset(calc(-1 * ${foot.style.getPropertyValue('--climb')}) 0 0)` }], timed('settle', 'out'));
+    if (!timed || !box.hasAttribute('data-larger')) return;
+    const time = timed('settle', 'out');
+    const up = top - box.getBoundingClientRect().top;
+    foot.animate([{ clipPath: 'inset(0)' }, { clipPath: `inset(calc(-1 * ${foot.style.getPropertyValue('--climb')}) 0 0)` }], time);
+    /** The border travels with the cut. What it covers stays in sight until the edge reaches it. */
+    const edge = (at: number) => ({ clipPath: `inset(${at - 1}px -1px -1px round var(--radius-card))` });
+    box.animate([edge(up), edge(0)], time);
+    box.querySelector('[data-part=rising-edge]')?.animate([
+      { translate: `0 ${up}px`, visibility: 'visible' },
+      { translate: '0 0', visibility: 'visible' },
+    ], time);
+    const opening = foot.closest('.scroller')?.querySelector('[data-part=opening]');
+    if (opening && isPinned(opening))
+      for (const part of opening.querySelectorAll(':scope > :not([data-part=head])'))
+        part.animate([{ visibility: 'visible' }, { visibility: 'visible' }], time);
   }
   useBack(large, () => turn(false));
 
@@ -117,6 +133,7 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     /** Over the words: the grip of a phone, and the end of what one answers. */
     top: (
       <>
+        {large && <span aria-hidden data-part="rising-edge" />}
         {(large || long.test(text)) && (
           <span
             aria-hidden

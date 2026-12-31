@@ -386,9 +386,9 @@ test('what is too long starts at its first letter, in a text that is counted wit
 test('what one answers is told by its last sentences, without their marks', () => {
   assert.equal(endOf('Fait.'), 'Fait.');
   assert.equal(endOf('Les trois points sont faits.\n\nJ’ai gardé `les filtres` dans **l’adresse**.'), 'Les trois points sont faits. J’ai gardé les filtres dans l’adresse.');
-  const long = 'Une phrase de quarante lettres, à peu près. ';
+  const long = 'Une phrase qui remplit une ligne de plus de cinquante lettres. ';
   assert.equal(endOf(long.repeat(9)), `… ${long.trim()}`);
-  assert.equal(endOf('Oui. '.repeat(40)), `… ${'Oui. '.repeat(16).trim()}`);
+  assert.equal(endOf('Oui. '.repeat(40)), `… ${'Oui. '.repeat(21).trim()}`);
   assert.equal(endOf(`${long}Et ${'a'.repeat(300)}.`), `… Et ${'a'.repeat(300)}.`, 'the last one is whole, however long');
   assert.equal(endOf('# Reste\n\n- le tri\n- [les filtres](https://exemple.fr/a_b)\n\n```ts\nconst a = 1;\n```\n'), 'Reste le tri les filtres');
   assert.equal(endOf('```\nnpm test\n```'), '');

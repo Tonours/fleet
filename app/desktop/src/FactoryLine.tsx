@@ -198,6 +198,8 @@ export function useActs({ scope, order, listed, offline, lost, acted }: { scope:
   /** Somebody else did it meanwhile. */
   if (asked === 'suspend' && !can('suspend')) ask(undefined);
   const contested = objections(row) > 0;
+  /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
+  const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
   const stop = stops.find(({ act }) => waits && of(act).act);
   const during = (act: string, word: string) => ({ disabled: off, waiting: of(act).busy && word, wait: of(act).wait });
   const ends = (act: (typeof stops)[number]['act']) => ({
@@ -216,7 +218,7 @@ export function useActs({ scope, order, listed, offline, lost, acted }: { scope:
       <Button key={stop.act} ref={stopping} variant="outline" {...during(stop.act, stop.during)}>
         {stop.name}…
       </Button>
-    ) : goes && row.hold?.includes('`fleet order retry ') ? (
+    ) : stuck ? (
       <Button key={contested ? 'verify' : 'retry'} variant="default" aria-describedby={contested ? id : undefined} atOnce {...during('retry', contested ? 'Demande…' : 'Relance…')} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined)}>
         {contested ? 'Faire vérifier' : 'Relancer'}
       </Button>
@@ -226,7 +228,7 @@ export function useActs({ scope, order, listed, offline, lost, acted }: { scope:
       </Button>
     ) : undefined,
     /** What the first of them does. */
-    says: goes && contested ? <span id={id}>Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.</span> : undefined,
+    says: stuck && contested ? <span id={id}>Faire vérifier lance une relecture de plus, sur la version actuelle, par un autre modèle que celui de son agent.</span> : undefined,
     tools: stops.filter(({ act }) => (act === 'abandon' ? goes : can(act))).map(({ act, name }) => ({ label: `${name}…`, open: () => ask(act), disabled: off })),
     asks: goes && (
       <>

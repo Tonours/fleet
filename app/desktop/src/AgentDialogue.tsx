@@ -158,16 +158,25 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
+  /** Another page can have written there since, or another window of this device, or sent. */
+  function catchUp() {
+    if (!target || busy) return;
+    const kept = waiting(key), sent = pendingOperation(receipt);
+    change(kept);
+    remember(sent);
+    if (sent !== pending) setSendingText((sent && letterOf(kept)) || '');
+  }
   if (shown !== seen) {
     see(shown);
-    /** Another window of this device can have written there since, or sent. */
-    if (shown && target && !busy) {
-      const kept = waiting(key), sent = pendingOperation(receipt);
-      change(kept);
-      remember(sent);
-      if (sent !== pending) setSendingText((sent && letterOf(kept)) || '');
-    }
+    if (shown) catchUp();
   }
+  /** A page that is kept behind another one comes back with its effects alone. */
+  const left = useRef(false);
+  const back = useEffectEvent(catchUp);
+  useLayoutEffect(() => {
+    if (left.current) back();
+    return () => void (left.current = true);
+  }, []);
   const mission = target && board.desktop.missions.find((m) =>
     m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );

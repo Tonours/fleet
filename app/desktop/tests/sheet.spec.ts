@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder } from '../src/factory';
-import { news, now, says } from './beside';
+import { beside, news, now, says } from './beside';
 import { evidence, said } from './factory';
 import { act, agent, checking, contested, lineOf, merged, other, part, passed, pr, read, ready, rereading, reviewing, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
 import { enlarge, goBack, pocket } from './phone';
 import { changed } from './pull';
-import { caretAt, here, places, poll, scrolls, source, today, visit } from './rig';
+import { caretAt, find, here, places, poll, scrolls, source, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -297,6 +297,21 @@ test('The question that puts an order aside leaves once another one did it', { t
   chat.factory.orders = [ready({ movedAt: Date.now(), who: 'nobody', suspended: 'Plus tard.', action: 'suspended, `fleet order resume redirection` takes it up again: Plus tard.', acts: ['resume'] })];
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(act(page).getByRole('button', { name: 'Reprendre' })).toBeVisible();
+});
+
+test('What held an order is offered to its owner only while it is theirs to lift, and one that is put aside is taken up again', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await read(page, contested());
+  await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeVisible();
+  chat.factory.orders = [contested({ movedAt: Date.now(), who: 'fleet', action: 'reads the PR again after its start', stale: true })];
+  await expect(agent(page)).toContainText('Relit la PR');
+  await expect(act(page).getByRole('button')).toHaveCount(0);
+  await expect(act(page)).not.toContainText('Faire vérifier');
+
+  const broken = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry redirection`';
+  chat.factory.orders = [reviewing({ movedAt: Date.now() + 1, who: 'owner', hold: broken, action: broken })];
+  await expect(act(page).getByRole('button')).toHaveText(['Relancer']);
+  chat.factory.orders = [reviewing({ movedAt: Date.now() + 2, who: 'nobody', hold: broken, suspended: 'Plus tard.', action: 'suspended, `fleet order resume redirection` takes it up again: Plus tard.', acts: ['resume'] })];
+  await expect(act(page).getByRole('button')).toHaveText(['Reprendre']);
 });
 
 test('An act that waits shows over the talk where its page is small, then leaves the focus to it', { tag: '@flow' }, async ({ page }) => {
@@ -628,6 +643,25 @@ for (const [width, height] of [[1440, 640], [800, 640]])
     expect(files(), 'they were not read again').toBe(read);
   });
 
+test('What one wrote to an agent from its own page meanwhile is on its sheet, which writes nothing over it', { tag: '@flow' }, async ({ page }) => {
+  await read(page, ready());
+  await field(page).fill('Garde le tri');
+  await up(page);
+  await find(page, 'Iris');
+  const own = beside(page).getByRole('textbox', { name: 'Message direct à Iris' });
+  await beside(page).getByRole('button', { name: /Garde le tri$/ }).click();
+  await expect(own).toHaveValue('Garde le tri');
+  await own.fill('Garde aussi le filtre');
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await expect(field(page)).toHaveValue('Garde aussi le filtre');
+  await caretAt(field(page), 5);
+  await today(page).click();
+  await inHand(page, 'Corriger la redirection').click();
+  await expect(field(page)).toHaveValue('Garde aussi le filtre');
+  expect(await field(page).evaluate((el: HTMLTextAreaElement) => el.selectionStart), 'what did not change keeps its caret').toBe(5);
+});
+
 for (const reducedMotion of ['no-preference', 'reduce'] as const)
   test(`A check that is given and a review that objects are drawn in their place${reducedMotion === 'reduce' ? ', at once with less motion' : ''}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
@@ -691,6 +725,19 @@ test('A part that is asked for at the end of its page stays in place while anoth
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 1 })];
   await expect.poll(place).toBeLessThan(here);
   await expect(current(page)).toHaveText(/^Relecture/);
+});
+
+test('A column shorter than the window keeps its lines together', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await read(page, reviewing({ threadId: undefined, pr: null }));
+  const course = part(page, 'Parcours');
+  await expect(course.getByRole('listitem').first()).toBeVisible();
+  /** The most that two of its lines are apart. */
+  const apart = () => course.evaluate((el) => {
+    const lines = [...el.querySelectorAll('h2, h3, li')].map((one) => one.getBoundingClientRect());
+    return Math.max(...lines.slice(1).map(({ top }, i) => top - lines[i].bottom));
+  });
+  await expect.poll(apart).toBeLessThan(32);
 });
 
 test('The widest window gives a sheet all its room, that of the third column too', { tag: '@flow' }, async ({ page }) => {

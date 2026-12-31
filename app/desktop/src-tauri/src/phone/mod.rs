@@ -226,9 +226,6 @@ impl Shared {
     /// Ends once it is dead, after which the next session opens another one.
     pub(crate) async fn lost(self) {
         link::silent(&self.0).await;
-        if let Ok(here) = phone() {
-            here.everyday.forget(&self.0).await;
-        }
     }
 }
 

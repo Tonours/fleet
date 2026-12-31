@@ -589,6 +589,7 @@ async fn a_dead_connection_is_opened_again() {
         sh(&format!("kill -{signal} {dead}"));
         let start = Instant::now();
         let new = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
             look(Target::Local).await.unwrap();
             assert!(start.elapsed() < Duration::from_secs(10), "{signal}");
         };

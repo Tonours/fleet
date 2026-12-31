@@ -301,14 +301,6 @@ impl Everyday {
         Ok((run(link.clone(), command).await?, link))
     }
 
-    /// Another connection takes the place of `dead`, unless one has.
-    pub(super) async fn forget(&self, dead: &Arc<Link>) {
-        let mut shared = self.0.lock().await;
-        if std::ptr::eq(shared.link.as_ptr(), Arc::as_ptr(dead)) {
-            shared.link = Weak::new();
-        }
-    }
-
     /// The shared connection, or a new one in the place of a dead one. Whoever
     /// waited for an attempt that failed shares its failure: their own would take
     /// as long.
@@ -323,6 +315,7 @@ impl Everyday {
         if let Some(link) = shared.link.upgrade()
             && shared.host.as_ref() == Some(host)
             && !link.is_closed()
+            && !link.dead.load(Ordering::Relaxed)
             && !dead.is_some_and(|dead| Arc::ptr_eq(dead, &link))
         {
             return Ok(link);

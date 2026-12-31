@@ -4,6 +4,8 @@ import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
 import { choose, headline, menu, poll, recall, request, scrolls, seedMessages, source } from './rig';
+import { halts, order } from './factory';
+import { enlarge, pocket, small } from './phone';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -156,7 +158,11 @@ for (const size of ['phone', 'two'] as const)
     const rig = await day(page, {
       ...afternoon(),
       asks: [cause, rule, place, { ...place, id: 'colour', of: 't5' }],
-      prepare: (chat) => Object.assign(chat.state, { decided }),
+      prepare(chat) {
+        Object.assign(chat.state, { decided });
+        /** With one more space, the bar takes two lines on a phone. */
+        chat.factory.enabled = true;
+      },
     });
     const starts = async (label: string) => {
       const pane = page.getByRole('complementary', { name: label });
@@ -182,6 +188,47 @@ for (const size of ['phone', 'two'] as const)
     await expect(subjects(page).getByText(/^Connexion interrompue/)).toBeVisible();
     await starts('Tous les sujets');
   });
+
+test.describe('on a phone', () => {
+  test.use(small);
+  for (const text of [1, 2])
+    test(`A page starts under its head, and the conversation keeps its place under a bar of several lines, text × ${text}`, { tag: '@flow' }, async ({ page }) => {
+      await pocket(page);
+      await day(page, {
+        ...morning(),
+        prepare(chat) {
+          seedMessages(chat, 12);
+          chat.factory.enabled = true;
+        },
+      });
+      if (text > 1) await enlarge(page, text);
+      const place = () => page.locator('main').evaluate((el) => [el.scrollTop, el.getBoundingClientRect().top, el.clientHeight]);
+      const gap = () => beside(page).evaluate((el) => el.getBoundingClientRect().top - el.querySelector('[data-part=head]')!.getBoundingClientRect().bottom);
+      for (const up of [600, 0]) {
+        await transcript(page).evaluate((el, up) => (el.scrollTop = el.scrollHeight - el.clientHeight - up), up);
+        const before = await place();
+        await opens(page, 'Filtres de recherche');
+        await expect.poll(gap).toBeCloseTo(0, 0);
+        await expect.poll(place).toEqual(before);
+        await back(page).tap();
+        await expect(beside(page)).toHaveCount(0);
+        await expect.poll(place).toEqual(before);
+      }
+    });
+
+  test('Nothing of the covered bar is over a line that comes above the page', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, {
+      ...morning(),
+      prepare: ({ factory }) => void Object.assign(factory, { enabled: true, orders: [order('droits', 'building', now, halts())] }),
+    });
+    await opens(page, 'Filtres de recherche');
+    const line = page.locator('#notices').getByText('La commande de Fleet ne se lance plus');
+    await line.tap({ position: { x: 4, y: 2 } });
+    await line.getByRole('button', { name: 'Voir ce qui bloque' }).tap();
+    await expect(page.getByRole('region', { name: 'Usine', exact: true })).toContainText('1 ordre attend la commande de Fleet');
+  });
+});
 
 test('The three columns start on one line, and no sign ends a line of a list alone', { tag: '@flow' }, async ({ page }) => {
   await resize(page, 'three');

@@ -51,6 +51,20 @@ test('A command acts at once and leaves the field empty', { tag: '@flow' }, asyn
   expect(rig.sent()).toEqual([]);
 });
 
+test('What is written before the question of a command is drawn sends nothing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  await composer(page).pressSequentially('/new');
+  await expect(list(page)).toBeVisible();
+  /** A busy window is long to draw. */
+  await page.evaluate(() => void (window.requestAnimationFrame = () => 0));
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Suite');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('alertdialog', { name: 'Nouvelle conversation ?' })).toBeVisible();
+  await page.waitForTimeout(300);
+  expect(rig.sent()).toEqual([]);
+});
+
 test('A whole name leaves with Enter, and Escape closes the list alone', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
   await composer(page).pressSequentially('/pr');

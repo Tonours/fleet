@@ -111,6 +111,20 @@ test('T25 · sharing captures names who will see them', { tag: '@flow' }, async 
   expect(peer.flags.shared).toBe(1);
 });
 
+test('A question keeps the keyboard, whatever the dialog under it asks for', { tag: '@flow' }, async ({ page }) => {
+  const { dialog } = await result(page);
+  await dialog.getByText('Voir les captures').click();
+  await dialog.getByText('Préparer le partage des captures').click();
+  await dialog.getByRole('button', { name: 'Partager ces deux captures' }).click();
+  const no = question(page).getByRole('button', { name: 'Annuler' });
+  await expect(no).toBeFocused();
+  /** As it does once a late answer has changed it. */
+  await dialog.locator('h1').evaluate((title: HTMLElement) => title.focus());
+  await expect(no).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('button', { name: 'Partager ces deux captures' })).toBeFocused();
+});
+
 test('T25 · a double click asks, it never answers', { tag: '@flow' }, async ({ page }) => {
   const { send, peer } = await invitation(page);
   await send.dblclick();

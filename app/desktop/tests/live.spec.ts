@@ -124,3 +124,31 @@ test('while the link is down the page is asked again and again, and its alert le
   await expect(last(page)).toContainText('De retour', { timeout: 1500 });
   await expect(page.getByText(/Lecture à vérifier/)).toHaveCount(0);
 });
+
+test('a message that waits reads the turn it follows, and the page once this turn is over', { tag: '@flow' }, async ({ page }) => {
+  const rig = await writing(page);
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Fais la CI');
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).press('Enter');
+  await expect(page.getByRole('region', { name: 'Messages en file' })).toBeVisible();
+  await expect.poll(() => rig.read().at(-1)).toBe('op2');
+  await page.waitForTimeout(500);
+  const from = rig.calls.length;
+  await page.waitForTimeout(2500);
+  expect(rig.read(from)).not.toContain('page');
+  expect(rig.calls.some((q) => q.message)).toBe(false);
+  rig.change(answered('Tout est au vert.'));
+  await expect.poll(() => rig.chat.turns.at(-1)?.message).toBe('Fais la CI');
+});
+
+test('a message that waits stays when another turn came after the one it follows', { tag: '@flow' }, async ({ page }) => {
+  const rig = await writing(page);
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Fais la CI');
+  await page.getByRole('textbox', { name: 'Message à Fleet' }).press('Enter');
+  const queue = page.getByRole('region', { name: 'Messages en file' });
+  await expect(queue).toBeVisible();
+  await page.waitForTimeout(500);
+  rig.change(answered('Tout est au vert.'));
+  seedMessages(rig.chat, 4);
+  await expect(queue).toContainText('La conversation a changé');
+  expect(rig.chat.turns.some((turn) => turn.message === 'Fais la CI')).toBe(false);
+});

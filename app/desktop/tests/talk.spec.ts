@@ -174,10 +174,11 @@ test('an owner who goes up slowly while a reply is written stays there, until th
   expect(await climb(main, reply, [0])).toEqual({ by: -28, left: 0 });
 });
 
-test('a key that leads up while a reply is written goes all its way', { tag: '@flow' }, async ({ page }) => {
-  await full(page);
-  expect(await lift(page.getByRole('main'), reply, [0, 1, 9, 30, 60])).toEqual({ by: 100, left: 100 + 5 * 28 });
-});
+for (const busy of [0, 600])
+  test(`a key that leads up while a reply is written goes all its way${busy ? ', in a busy window' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await full(page);
+    expect(await lift(page.getByRole('main'), reply, [0, 1, 9, 30, 60], { busy })).toEqual({ by: 100, left: 100 + 5 * 28 });
+  });
 
 test('a key that leads up another box does not leave the reply', { tag: '@flow' }, async ({ page }) => {
   await full(page);

@@ -1,5 +1,6 @@
 # Stands for `fleet phone enroll` and `fleet phone bridge` in phone.rs: `$1` is
 # the key that opened the session. Without a reply to give, it cuts the connection.
+# With `late`, it takes that many seconds for each.
 cd "$(dirname "$0")" || exit 1
 
 if [ "$1" = enroll ]; then
@@ -32,6 +33,7 @@ fi
 
 while line=$(head -n 1) && [ -n "$line" ]; do
   printf '%s %s %s %s\n' "$PPID" "$1" "$SSH_ORIGINAL_COMMAND" "$line" >> requests
+  if [ -f late ]; then sleep "$(cat late)"; fi
   ask=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)","method":"\([^"]*\)".*/\1 \2/p')
   method=${ask#* }
   reply=replies/$SSH_ORIGINAL_COMMAND/$method

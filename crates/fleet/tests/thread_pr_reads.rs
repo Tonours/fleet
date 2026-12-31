@@ -101,6 +101,15 @@ fn setup_quiet(quiet_pr_ms: u64) -> T {
 }
 
 impl T {
+    /// A new daemon on the same database.
+    fn restart(&mut self) {
+        let gh = self.gh.binary.to_string_lossy().into_owned();
+        self.env.threads = (self.env.restart)(&|deps| {
+            deps.gh = Some(gh.clone());
+            deps.quiet_pr_ms = Some(0);
+        });
+    }
+
     async fn sweep(&self) {
         self.env.threads.pr_sweep().await.expect("sweep");
     }
@@ -199,6 +208,228 @@ fn a_thread_is_read_alone_first() {
         t.github(&[1, 2, 3].map(|number| pull(number, "SUCCESS")));
         t.sweep().await;
         assert_eq!(t.kinds(), ["pr list", "pr list", "pr view"]);
+    });
+}
+
+/// Every thread was read by a daemon that then stopped.
+async fn setup_restarted() -> T {
+    let mut t = setup().await;
+    t.restart();
+    t
+}
+
+#[test]
+fn the_first_sweep_after_a_start_asks_for_every_pr_at_once() {
+    run(async {
+        let t = setup_restarted().await;
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "api graphql"]);
+    });
+}
+
+/// The stored read is all the new daemon knows of these PRs.
+#[test]
+fn what_changed_while_fleet_was_down_is_read_alone() {
+    run(async {
+        for (field, value) in [
+            ("headRefOid", json!(format!("{:040x}", 99))),
+            ("reviewDecision", json!("APPROVED")),
+            ("state", json!("CLOSED")),
+            ("isDraft", json!(true)),
+            (
+                "statusCheckRollup",
+                json!([{"name": "test", "status": "IN_PROGRESS", "conclusion": ""}]),
+            ),
+        ] {
+            let t = setup_restarted().await;
+            let mut changed = pull(2, "SUCCESS");
+            changed[field] = value;
+            t.github(&[pull(1, "SUCCESS"), changed, pull(3, "SUCCESS")]);
+            t.sweep().await;
+            assert_eq!(t.kinds(), ["api graphql", "pr list"], "{field}");
+            assert_eq!(t.gh.calls()[1]["argv"][3], "feat/2", "{field}");
+        }
+    });
+}
+
+#[test]
+fn a_pr_merged_while_fleet_was_down_ends_its_thread() {
+    run(async {
+        let t = setup_restarted().await;
+        let mut merged = pull(2, "SUCCESS");
+        merged["state"] = json!("MERGED");
+        t.github(&[pull(1, "SUCCESS"), merged, pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.env.thread("t2").state, ThreadState::Resolved);
+        for id in ["t1", "t3"] {
+            assert_eq!(t.env.thread(id).state, ThreadState::Sleeping);
+        }
+    });
+}
+
+#[test]
+fn a_check_that_failed_while_fleet_was_down_wakes_its_thread() {
+    run(async {
+        let t = setup_restarted().await;
+        t.github(&[pull(1, "SUCCESS"), pull(2, "FAILURE"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t2").as_deref(), Some("checks failed"));
+        let woken = |id: &str| {
+            let told = format!("{id} woken");
+            t.env.log().iter().any(|line| line.contains(&told))
+        };
+        assert!(woken("t2") && !woken("t1") && !woken("t3"));
+    });
+}
+
+#[test]
+fn a_review_that_came_while_fleet_was_down_wakes_its_thread() {
+    run(async {
+        let t = setup_restarted().await;
+        t.github(&[pull(1, "SUCCESS"), reviewed(2), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list", "api graphql"]);
+        assert!(t.env.log().iter().any(|line| line.contains("t2 woken")));
+    });
+}
+
+/// The shared answer lacks what the wake needs, and `t1` goes before the others.
+#[test]
+fn a_wake_left_by_the_last_daemon_is_read_alone_first() {
+    run(async {
+        let t = setup_restarted().await;
+        let wake = fleet::storage::db::NewWake {
+            head: None,
+            key: "t1:left".into(),
+            rule: fleet::storage::db::WakeRuleName::Resumed,
+            event: "left".into(),
+            cause: None,
+            question_id: None,
+            session_id: None,
+        };
+        t.env.storage.record_wakes("t1", &[wake]).expect("a wake");
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["pr list", "api graphql"]);
+    });
+}
+
+/// A check that fails under the same wait as one stopped by hand opens an incident.
+#[test]
+fn a_failure_behind_the_same_wait_is_read_alone_after_a_start() {
+    run(async {
+        let mut t = setup().await;
+        let cancelled = [1, 2, 3].map(|number| pull(number, "CANCELLED"));
+        t.github(&cancelled);
+        t.sweep().await;
+        t.sweep().await;
+        t.env.session("s2", "t2", "worker");
+        let working = fleet::storage::db::ThreadFields {
+            session_id: Some("s2".into()),
+            error: None,
+        };
+        t.env
+            .storage
+            .set_thread_state("t2", ThreadState::Working, &working)
+            .expect("working");
+        t.restart();
+        t.gh.forget_calls();
+        t.github(&[
+            pull(1, "CANCELLED"),
+            pull(2, "FAILURE"),
+            pull(3, "CANCELLED"),
+        ]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+    });
+}
+
+/// Without the state of the draft, which an awake thread does not ask for, its
+/// last wait still holds.
+#[test]
+fn a_draft_of_an_awake_thread_is_shared_after_a_start() {
+    run(async {
+        let mut t = setup().await;
+        let draft = [1, 2, 3].map(|number| {
+            let mut draft = pull(number, "SUCCESS");
+            draft["isDraft"] = json!(true);
+            draft["statusCheckRollup"] = json!([]);
+            draft
+        });
+        t.github(&draft);
+        t.sweep().await;
+        assert_eq!(t.waiting("t2").as_deref(), Some("draft"));
+        t.env.session("s2", "t2", "worker");
+        let working = fleet::storage::db::ThreadFields {
+            session_id: Some("s2".into()),
+            error: None,
+        };
+        t.env
+            .storage
+            .set_thread_state("t2", ThreadState::Working, &working)
+            .expect("working");
+        t.restart();
+        t.gh.forget_calls();
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        assert_eq!(t.waiting("t2").as_deref(), Some("draft"));
+    });
+}
+
+#[test]
+fn a_bad_pr_leaves_the_others_shared_after_a_start() {
+    run(async {
+        let t = setup_restarted().await;
+        t.github(&[pull(1, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql", "pr list"]);
+    });
+}
+
+/// The connection drops while GitHub answers: this is no outage, so each PR is
+/// read alone, once.
+#[test]
+fn a_call_cut_after_a_start_is_replaced_by_the_reads_it_stood_for() {
+    run(async {
+        for said in [
+            "Post \"https://api.github.com/graphql\": unexpected EOF",
+            "Post \"https://api.github.com/graphql\": read tcp: connection reset by peer",
+        ] {
+            let t = setup_restarted().await;
+            let prs = [pull(1, "FAILURE"), pull(2, "SUCCESS"), pull(3, "SUCCESS")];
+            t.gh.set(&json!({ "prs": prs, "graphql": { "stderr": said } }));
+            t.sweep().await;
+            assert_eq!(t.kinds(), ["api graphql", "pr list", "pr list", "pr view"]);
+            assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+        }
+    });
+}
+
+#[test]
+fn an_offline_start_costs_one_call_and_the_next_sweep_catches_up() {
+    run(async {
+        let t = setup_restarted().await;
+        t.gh.set(&json!({ "prs": [], "graphql": { "stderr": OFFLINE } }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        t.github(&[pull(1, "FAILURE"), pull(2, "SUCCESS"), pull(3, "SUCCESS")]);
+        t.sweep().await;
+        assert_eq!(t.kinds()[1..], ["api graphql", "pr list"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("checks failed"));
+    });
+}
+
+#[test]
+fn a_rate_limited_start_asks_once() {
+    run(async {
+        let t = setup_restarted().await;
+        t.gh.set(&json!({ "prs": [], "graphql": { "stderr": "API rate limit exceeded" } }));
+        t.sweep().await;
+        assert_eq!(t.kinds(), ["api graphql"]);
+        assert_eq!(t.waiting("t1").as_deref(), Some("awaiting review"));
     });
 }
 

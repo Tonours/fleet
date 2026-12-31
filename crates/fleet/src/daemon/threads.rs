@@ -60,6 +60,7 @@ use crate::harness::kinds::{
 };
 use crate::harness::run::{
     READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
+    read_command_up_to,
 };
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
@@ -1083,6 +1084,8 @@ const REVIEW_KEPT: &str = "review checkout kept: ";
 const CLEANUP_FAILED: &str = "cleanup failed: ";
 const DISCARD_OWNER_ONLY: &str =
     "thread resolve --discard refused: only the owner or the interlocutor can discard";
+/// The most of the index list one cleanup holds: about a million files.
+const INDEX_LIST_BYTES: usize = 64 * READ_COMMAND_BYTES;
 const INDEX_HIDES: &str = "worktree kept: Git index hides local files";
 
 fn file_stamp(path: &str) -> Option<(u64, u64, u64, i64, i64, i64, i64)> {
@@ -2470,8 +2473,9 @@ pub struct Threads {
     quiet_pr_ms: i64,
     busy_wait_ms: u64,
     pr_reads: RefCell<HashMap<String, i64>>,
-    /// What the last read of a thread alone answered.
-    read_alone: RefCell<HashMap<String, GhPr>>,
+    /// The answer each later one is compared with, first the last read of the
+    /// thread alone, or the first answer that confirmed what the database holds.
+    last_answer: RefCell<HashMap<String, GhPr>>,
     sleep_after_ms: i64,
     start_grace_ms: i64,
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
@@ -2692,7 +2696,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
             as i64,
         busy_wait_ms: deps.busy_wait_ms.unwrap_or(BUSY_WAIT_MS),
         pr_reads: RefCell::new(HashMap::new()),
-        read_alone: RefCell::new(HashMap::new()),
+        last_answer: RefCell::new(HashMap::new()),
         sleep_after_ms: deps.sleep_after_ms.map_or(SLEEP_AFTER_MS, |ms| ms as i64),
         start_grace_ms: deps.start_grace_ms.map_or(START_GRACE_MS, |ms| ms as i64),
         start_failures: RefCell::new(HashMap::new()),

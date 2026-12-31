@@ -1,10 +1,51 @@
 use super::pulls::PrReading;
 use super::*;
+use crate::storage::db::CiChecks;
 
 enum BreakerEvent {
     Clear(String),
     Hold(String),
     Trip(String),
+}
+
+/// How the database names the PR in what it keeps of its checks.
+pub(super) fn ci_key(pr: &GhPr) -> Option<String> {
+    let (number, repo) = pr_ref(&pr.url)?;
+    let repo = repo?;
+    (number == pr.number).then(|| format!("{repo}#{number}"))
+}
+
+pub(super) fn ci_checks(pr: &GhPr) -> CiChecks {
+    if !failed_where(pr, |why| why != "CANCELLED").is_empty() {
+        CiChecks::Failed
+    } else if waiting_of(pr).as_deref() == Some("checks running") {
+        CiChecks::Running
+    } else if pr.status_check_rollup.as_ref().is_some_and(|checks| {
+        !checks.is_empty()
+            && checks.iter().all(|c| {
+                c.state.as_deref() == Some("SUCCESS")
+                    || matches!(
+                        c.conclusion.as_deref(),
+                        Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
+                    )
+            })
+    }) {
+        CiChecks::Passed
+    } else {
+        CiChecks::Unknown
+    }
+}
+
+/// What the PR waits for. A read that did not ask whether it is a draft keeps
+/// what the thread knew.
+pub(super) fn waiting_after(known: Option<&ThreadPr>, found: &GhPr) -> Option<String> {
+    let waiting = waiting_of(found);
+    let was_draft =
+        known.is_some_and(|pr| pr.number == found.number && pr.waiting.as_deref() == Some("draft"));
+    if found.is_draft.is_none() && was_draft && waiting.as_deref() == Some("awaiting review") {
+        return Some("draft".to_string());
+    }
+    waiting
 }
 
 impl Threads {
@@ -335,34 +376,14 @@ impl Threads {
         }) {
             return Ok(false);
         }
-        use crate::storage::db::CiChecks;
         let observed = found.as_ref().and_then(|pr| {
-            let (number, repo) = pr_ref(&pr.url)?;
-            let repo = repo?;
-            if number != pr.number
-                || !matches!(pr.head_ref_oid.len(), 40 | 64)
+            let key = ci_key(pr)?;
+            if !matches!(pr.head_ref_oid.len(), 40 | 64)
                 || !pr.head_ref_oid.bytes().all(|b| b.is_ascii_hexdigit())
             {
                 return None;
             }
-            let checks = if !failed_where(pr, |why| why != "CANCELLED").is_empty() {
-                CiChecks::Failed
-            } else if waiting_of(pr).as_deref() == Some("checks running") {
-                CiChecks::Running
-            } else if pr.status_check_rollup.as_ref().is_some_and(|checks| {
-                !checks.is_empty()
-                    && checks.iter().all(|c| {
-                        c.state.as_deref() == Some("SUCCESS")
-                            || matches!(
-                                c.conclusion.as_deref(),
-                                Some("SUCCESS" | "NEUTRAL" | "SKIPPED")
-                            )
-                    })
-            }) {
-                CiChecks::Passed
-            } else {
-                CiChecks::Unknown
-            };
+            let checks = ci_checks(pr);
             let successes: Vec<_> = pr
                 .status_check_rollup
                 .iter()
@@ -384,7 +405,7 @@ impl Threads {
                 })
                 .collect();
             Some((
-                format!("{repo}#{number}"),
+                key,
                 pr.head_ref_oid.as_str(),
                 checks,
                 crate::storage::db::CiResults {
@@ -407,18 +428,7 @@ impl Threads {
                 number: found.number,
                 url: found.url.clone(),
                 state: found.state,
-                waiting: if found.is_draft.is_none()
-                    && thread.pr.as_ref().map(|pr| pr.number) == Some(found.number)
-                    && thread
-                        .pr
-                        .as_ref()
-                        .is_some_and(|pr| pr.waiting.as_deref() == Some("draft"))
-                    && waiting_of(found).as_deref() == Some("awaiting review")
-                {
-                    Some("draft".to_string())
-                } else {
-                    waiting_of(found)
-                },
+                waiting: waiting_after(thread.pr.as_ref(), found),
             });
             if thread.pr != pr {
                 self.storage.set_thread_pr(&thread.id, pr.as_ref())?;

@@ -1,0 +1,320 @@
+import { expect, test, type Page } from '@playwright/test';
+import type { FullOrder, OrderFact, Piece } from '../src/factory';
+import { now } from './beside';
+import { evidence, order } from './factory';
+import { enlarge, pocket, small, unfit } from './phone';
+import { act, agent, other, part, passed, pr, read, sheet, step, stepsAre, title, worker } from './sheet';
+
+test.use({ timezoneId: 'Europe/Paris' });
+
+const minute = 60_000;
+const ago = (minutes: number) => now - minutes * minute;
+const fact = (kind: string, minutes: number, own: Partial<OrderFact> = {}): OrderFact => ({ kind, by: 'daemon', at: ago(minutes), ...own });
+/** An order that waits for its owner to free it, for forty minutes. */
+const held = (says: string, own: Partial<FullOrder> = {}, by: 'hold' | 'action' = 'hold') =>
+  order('redirection', 'checking', now, {
+    title: 'Corriger la redirection après la connexion', project: 'portail', threadId: worker.id, createdAt: ago(26 * 60),
+    who: 'owner', hold: by === 'hold' ? says : null, action: says, waitsSince: ago(40), pr: { ...pr, checks: passed('build', 'types', 'tests') }, ...own,
+  });
+const lacks = (all: Record<string, string>) =>
+  evidence(Object.fromEntries(Object.entries(all).map(([name, why]): [string, Omit<Piece, 'name'>] => [name, { state: 'missing', why }])));
+const stopped = 'its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry redirection`';
+const wakes = [fact('submit', 150), fact('wake', 90), fact('wake', 80), fact('wake', 53), fact('stalled', 40)];
+/** Its checks fail, and its agent brings nothing new. */
+const stalled = (own: Partial<FullOrder> = {}) =>
+  held(stopped, { evidence: lacks({ 'checks.required': 'tests failed' }), pr: { ...pr, checks: [...passed('build', 'types'), { name: 'tests', state: 'failed' }] }, facts: wakes, ...own });
+/** Nobody could review it: the tool that does is signed out. */
+const unread = () =>
+  held('the logic review failed 2 times: REVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in. Mend it, then `fleet order retry redirection`', {
+    phase: 'reviewing', evidence: lacks({ 'review.logic': 'round 1 has not run' }),
+    facts: [fact('submit', 90), fact('review_end', 57, { axis: 'logic', round: 1, status: 'void' }), fact('review_end', 41, { axis: 'logic', round: 1, status: 'void' })],
+  });
+const reserved = () =>
+  held(stopped, { evidence: [{ name: 'paths.reserved', state: 'missing', why: 'it changes config/routes.yml, which no order may: put it back as it is on main' }, ...evidence()], facts: wakes });
+
+/** Its agent takes a message, and this window can show its terminal. */
+const hears = { adjust: ({ desktop }: { desktop: object }) => void Object.assign(desktop, { jump: true }) };
+const ways = (page: Page) => sheet(page).getByRole('list', { name: 'Façons de repartir' }).locator('> li');
+const way = (page: Page, name: string) => ways(page).filter({ has: page.getByRole('heading', { name, exact: true }) });
+const names = (page: Page) => ways(page).getByRole('heading');
+const hint = (page: Page) => way(page, 'Donner un indice et relancer').getByRole('textbox');
+const relaunch = (page: Page) => way(page, 'Donner un indice et relancer').getByRole('button');
+const top = (page: Page) => sheet(page).evaluate((el) => el.scrollTop);
+type Rig = Awaited<ReturnType<typeof read>>;
+const letters = ({ calls }: Rig) => calls.flatMap((call) => (call['agent-message']?.message === undefined ? [] : [call['agent-message'].message]));
+
+test('A work that is held says why, where that was read and when, then its ways out, the likeliest first', { tag: '@flow' }, async ({ page }) => {
+  await read(page, stalled(), hears);
+  await expect(title(page)).toBeFocused();
+  await expect(sheet(page).locator('[data-part=name] > p')).toHaveText('Bloquédepuis 08:05, après trois réveils');
+  await stepsAre(page).toEqual(['Ce qui bloque', 'Reprendre, à toi', 'Changement, 3 à lire, arrêté ici', 'Contrôles, renvoyé', 'Relecture, à venir']);
+  const cause = part(page, 'Un contrôle échoue encore');
+  await expect(cause).toContainText('tests');
+  await expect(cause).toContainText('Fleet a réveillé Claude trois fois, la dernière fois à 07:52, et rien de nouveau n’est venu.');
+  await expect(cause.getByRole('link')).toHaveText('Lu sur GitHub à 08:05');
+  await expect(agent(page)).toContainText('Bloqué : un contrôle échoue encore');
+  await expect(sheet(page).getByRole('status').first()).toHaveText('Corriger la redirection après la connexion : Un contrôle échoue encore.');
+
+  await expect(part(page, 'Trois façons de repartir')).toBeVisible();
+  await expect(names(page)).toHaveText(['Donner un indice et relancer', 'Prendre la main', 'Laisser tomber']);
+  await expect(ways(page).getByRole('button')).toHaveText([/^Relancer/, 'Ouvrir son terminal', 'Abandonner…']);
+  await expect(ways(page).locator('[data-variant=default]'), 'the likeliest alone is filled').toHaveText(/^Relancer/);
+  await expect(act(page), 'nothing says it twice').toHaveCount(0);
+  await expect(sheet(page)).not.toContainText(/its agent|fleet order/);
+
+  await step(page, 'Reprendre').click();
+  await expect(part(page, 'Trois façons de repartir').getByRole('heading', { level: 2 })).toBeFocused();
+});
+
+test('A hint reaches the agent, then the work starts again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  const words = 'Le test attend une adresse entière.\nRegarde login.spec.ts.';
+  await hint(page).fill(words);
+  const message = rig.holdRequest('agent-message');
+  const retry = rig.holdRequest('order');
+  await hint(page).press('Control+Enter');
+  await expect.poll(message.waiting).toBe(true);
+  await expect(relaunch(page)).toHaveText(/Relance…/);
+  await expect(relaunch(page)).toHaveAttribute('data-waiting', 'late');
+  expect(retry.waiting(), 'its agent has the hint first').toBe(false);
+  message.pass();
+  await expect.poll(retry.waiting).toBe(true);
+  await expect(way(page, 'Donner un indice et relancer').getByRole('status')).toContainText('Fleet relance son agent. Tu peux aller ailleurs.');
+  await expect(hint(page), 'what left stays as it left').toHaveAttribute('readonly', '');
+  retry.pass();
+
+  await expect(ways(page)).toHaveCount(0);
+  await expect(title(page)).toBeFocused();
+  expect(await top(page)).toBe(0);
+  await expect(sheet(page).locator('[data-part=name] > p')).toHaveText(/^Repartià \d\d:\d\d$/);
+  await stepsAre(page).toEqual(expect.arrayContaining(['Fusion, à venir']));
+  expect(letters(rig)).toEqual([words]);
+  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+
+  rig.chat.factory.orders = [stalled({ movedAt: now + minute })];
+  await expect(hint(page), 'the next one starts empty').toHaveValue('');
+});
+
+test('A hint that did not leave stays, and one that arrived never leaves twice', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  const line = way(page, 'Donner un indice et relancer').getByRole('alert');
+  await hint(page).fill('Regarde login.spec.ts.');
+  const refused = rig.holdRequest('agent-message');
+  await relaunch(page).click();
+  await expect.poll(refused.waiting).toBe(true);
+  refused.release('rejected');
+  await expect(line).toHaveText('Pas parti : Fleet l’a refusé. Ton indice reste ici.');
+  await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  expect(rig.chat.factory.acted, 'nothing is started again without it').toEqual([]);
+
+  const retry = rig.holdRequest('order');
+  await relaunch(page).click();
+  await expect.poll(retry.waiting).toBe(true);
+  retry.release('rejected');
+  await expect(line).toHaveText('Pas parti : Fleet l’a refusé. Ton indice est arrivé, il ne partira pas deux fois.');
+  await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  await relaunch(page).click();
+  await expect(ways(page)).toHaveCount(0);
+  expect(letters(rig)).toHaveLength(2);
+  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+});
+
+test('Without a word the work starts again as it is, and a hint too long waits', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  await hint(page).fill('a'.repeat(4097));
+  await expect(relaunch(page)).toHaveText(/^Indice trop long/);
+  await expect(relaunch(page)).toBeDisabled();
+  await expect(way(page, 'Donner un indice et relancer')).toContainText('1 caractère de trop, 4 096 au plus');
+  await hint(page).fill('');
+  await relaunch(page).click();
+  await expect(ways(page)).toHaveCount(0);
+  expect(letters(rig)).toEqual([]);
+  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+});
+
+test('A work that goes on by itself leaves to its owner what they were writing', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  await hint(page).pressSequentially('Regarde ');
+  rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
+  const written = way(page, 'Ton indice n’est pas parti');
+  await expect(written).toBeVisible();
+  await expect(written.getByRole('textbox')).toBeFocused();
+  await page.keyboard.type('login.');
+  await expect(written.getByRole('textbox')).toHaveValue('Regarde login.');
+  await expect(sheet(page).locator('[data-step=held]')).toHaveCount(0);
+  await written.getByRole('button', { name: 'Envoyer' }).click();
+  await expect(ways(page)).toHaveCount(0);
+  expect(letters(rig)).toEqual(['Regarde login.']);
+  expect(rig.chat.factory.acted).toEqual([]);
+});
+
+test('A command is written whole, is copied, and its act checks that it worked', { tag: '@flow' }, async ({ page }) => {
+  const copied: string[] = [];
+  await page.exposeFunction('copied', (text: string) => void copied.push(text));
+  await page.addInitScript(() => {
+    const { copied } = window as unknown as { copied: (text: string) => Promise<void> };
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copied } });
+  });
+  const rig = await read(page, reserved(), hears);
+  await expect(part(page, 'Il lui faut un fichier réservé')).toContainText('config/routes.yml');
+  await expect(names(page)).toHaveText(['Donner ton accord pour ce fichier', 'Faire sans', 'Continuer sans Fleet']);
+  const first = way(page, 'Donner ton accord pour ce fichier');
+  await expect(first.locator('pre')).toHaveText('fleet order retry redirection --allow config/routes.yml');
+  const copy = first.getByRole('button', { name: 'Copier' });
+  const wide = await copy.evaluate((el) => el.getBoundingClientRect().width);
+  await copy.click();
+  await expect(first.getByRole('button', { name: 'Copié' })).toBeVisible();
+  expect(await first.getByRole('button', { name: 'Copié' }).evaluate((el) => el.getBoundingClientRect().width)).toBe(wide);
+  expect(copied).toEqual(['fleet order retry redirection --allow config/routes.yml']);
+
+  await first.getByRole('button', { name: 'Vérifier' }).click();
+  await expect(first).toContainText('Rien n’a changé à 08:45.');
+  rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
+  await first.getByRole('button', { name: 'Vérifier' }).click();
+  await expect(ways(page)).toHaveCount(0);
+  expect(rig.chat.factory.acted).toEqual([]);
+});
+
+test('A review that nobody could do says what stopped each try, and how to sign in again', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, unread(), hears);
+  const cause = part(page, 'La relecture n’a pas pu se faire, deux fois');
+  await expect(cause.getByRole('listitem')).toHaveText(['Essai 1sans résultat, à 07:48', 'Essai 2sans résultat, à 08:04']);
+  await expect(cause).toContainText('Au dernier essai, Codex n’était plus connecté sur ce poste.');
+  await expect(names(page)).toHaveText(['Reconnecter Codex, puis relancer', 'La relire toi-même', 'Laisser tomber']);
+  await expect(ways(page).first().locator('pre')).toHaveText('codex login');
+  await ways(page).first().getByRole('button', { name: 'Relancer la relecture' }).click();
+  await expect(ways(page)).toHaveCount(0);
+  expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+});
+
+test('A work is given up from its ways out: a question says what that does, and nothing leaves before its act', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, reserved(), hears);
+  const last = way(page, 'Continuer sans Fleet').getByRole('button');
+  await last.click();
+  const ask = page.getByRole('alertdialog', { name: 'Continuer sans Fleet ?' });
+  await expect(ask).toContainText('Son agent, sa branche et sa PR restent.');
+  await expect(ask.getByLabel('Pourquoi')).toHaveValue('Il lui faut config/routes.yml, qui est réservé.');
+  await ask.getByLabel('Pourquoi').fill('Je finis à la main.');
+  await page.keyboard.press('Escape');
+  await expect(ask).toHaveCount(0);
+  await expect(last).toBeFocused();
+  expect(rig.chat.factory.acted).toEqual([]);
+
+  await last.click();
+  await expect(ask.getByLabel('Pourquoi'), 'what was written is still there').toHaveValue('Je finis à la main.');
+  const sent = rig.holdRequest('order');
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await expect.poll(sent.waiting).toBe(true);
+  await expect(last).toHaveText(/Abandon…/);
+  await expect(act(page), 'it waits where it was pressed').toHaveCount(0);
+  sent.release('rejected');
+  await expect(way(page, 'Continuer sans Fleet').getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await last.click();
+  await expect(ask.getByLabel('Pourquoi')).toHaveValue('Je finis à la main.');
+  await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await expect(act(page)).toContainText('Cet ordre est abandonné');
+  await expect(ways(page)).toHaveCount(0);
+  expect(rig.chat.factory.acted).toEqual([{ act: 'abandon', id: 'redirection', reason: 'Je finis à la main.' }]);
+});
+
+test('A suspension of a held work waits in its foot, and leaves it its ways out', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled({ acts: ['suspend'] }), hears);
+  await (await other(page, 'Suspendre…')).click();
+  const ask = page.getByRole('alertdialog', { name: 'Suspendre ce travail ?' });
+  await ask.getByLabel('Pourquoi').fill('Après jeudi');
+  const sent = rig.holdRequest('order');
+  await ask.getByRole('button', { name: 'Suspendre' }).click();
+  await expect.poll(sent.waiting).toBe(true);
+  await expect(act(page).getByRole('button', { name: 'Suspension…' })).toBeVisible();
+  await expect(relaunch(page)).toBeDisabled();
+  sent.release('rejected');
+  await expect(act(page).getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+  await expect(relaunch(page)).toBeEnabled();
+});
+
+const others = 'Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on';
+for (const [name, one, cause, all] of [
+  ['its PR is closed', held('PR #241 is closed: reopen it or abandon the order'), 'Sa PR a été fermée sans être fusionnée', ['La rouvrir > Ouvrir la PR', 'Laisser tomber > Abandonner…']],
+  [
+    'two PRs come from its folder', held(`2 open PRs come from its folder: #241 (fleet/a), #252 (fleet/b). Only #241 carries the order. ${others}`),
+    'Deux PR ouvertes viennent de son dossier', ['Fermer la #252, sans la fusionner > Ouvrir la #252', 'Garder ce qu’elle contient > Nouveau travail'],
+  ],
+  [
+    'no check ran', held('no check ran on PR #241 and main requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts', { pr: { ...pr, checks: [] } }),
+    'Aucun contrôle n’a tourné', ['Sortir la PR du brouillon > Ouvrir la PR', 'Lancer un contrôle à la main > Ouvrir les contrôles'],
+  ],
+  [
+    'its agent is gone', held('its thread is gone: `fleet order abandon <id> --reason <text>`, then start it again', { threadId: undefined }, 'action'),
+    'Son agent n’existe plus', ['L’abandonner, puis recommencer > Abandonner…', 'Finir sans lui > Ouvrir la PR'],
+  ],
+  ['its agent waits in its terminal', held('its agent is blocked: look at the pane of web-1', {}, 'action'), 'Il attend dans son terminal', ['Lui répondre dans son terminal > Ouvrir son terminal', 'Laisser tomber > Abandonner…']],
+  ['Fleet is paused', held('Fleet is paused: `fleet resume` starts its agent', {}, 'action'), 'Fleet est en pause', ['Reprendre Fleet > Copier, Vérifier']],
+] as const)
+  test(`A work says what holds it when ${name}, and what its owner can do from there`, { tag: '@flow' }, async ({ page }) => {
+    await read(page, one, hears);
+    await expect(part(page, cause)).toBeVisible();
+    await expect(part(page, cause)).toContainText(/(?:Lu sur GitHub|Vu par Fleet|Dit par Fleet) à 08:05/);
+    await expect
+      .poll(() => ways(page).evaluateAll((rows) => rows.map((row) => `${row.querySelector('h3')!.textContent} > ${[...row.querySelectorAll('button')].map((one) => one.textContent).join(', ')}`)))
+      .toEqual(all);
+  });
+
+test('What holds a work can come while its page is read: it takes no press at first', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled({ who: 'agent', hold: null, action: 'its agent builds the change' }), hears);
+  await expect(ways(page)).toHaveCount(0);
+  await page.evaluate(() => {
+    new MutationObserver((_, seen) => {
+      const button = [...document.querySelectorAll<HTMLElement>('.order-way [data-variant]')].find((one) => one.textContent === 'Abandonner…');
+      if (!button) return;
+      seen.disconnect();
+      const { x, y } = button.getBoundingClientRect();
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y }));
+      button.dataset.pressed = '';
+    }).observe(document.body, { subtree: true, childList: true });
+  });
+  rig.chat.factory.orders = [stalled({ movedAt: now })];
+  await expect(sheet(page).locator('[data-pressed]')).toHaveCount(1);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await way(page, 'Laisser tomber').getByRole('button').click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+});
+
+test.describe('on a phone', () => {
+  test.use({ ...small, colorScheme: 'light' });
+
+  test('Its foot leads to the ways out, and each of them is under a thumb', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, stalled(), hears);
+    const choose = act(page).getByRole('button', { name: 'Choisir comment repartir' });
+    await expect(choose).toHaveAttribute('data-variant', 'default');
+    await expect(part(page, 'Un contrôle échoue encore')).toBeInViewport();
+    await expect(names(page)).toHaveText(['Donner un indice et relancer', 'Prendre la main', 'Laisser tomber']);
+    await expect(way(page, 'Prendre la main'), 'no phone opens a terminal of the computer').toContainText('pas depuis un téléphone');
+    await expect(way(page, 'Prendre la main').getByRole('button')).toHaveCount(0);
+    await choose.click();
+    await expect(part(page, 'Trois façons de repartir').getByRole('heading', { level: 2 })).toBeFocused();
+    await expect(hint(page)).toBeInViewport();
+    await expect(choose, 'one act is filled at a time').toHaveAttribute('data-variant', 'outline');
+    expect(await unfit(page)).toEqual([]);
+    await expect(relaunch(page).locator('kbd'), 'no key is shown to a finger').toBeHidden();
+    await hint(page).fill('Regarde login.spec.ts.');
+    await relaunch(page).click();
+    await expect(ways(page)).toHaveCount(0);
+    await expect(title(page)).toBeFocused();
+    expect(await top(page)).toBe(0);
+  });
+
+  test('A command slides, and what copies it stays in sight', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, reserved(), hears);
+    const first = way(page, 'Donner ton accord pour ce fichier');
+    const command = first.locator('pre');
+    await command.scrollIntoViewIfNeeded();
+    expect(await command.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
+    expect(await unfit(page)).toEqual([]);
+    await enlarge(page, 1.5);
+    await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
+    expect(await sheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  });
+});

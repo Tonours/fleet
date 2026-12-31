@@ -554,6 +554,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               answer={answer(row.threadId)}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(row.threadId)}
+              start={own ? () => show('new') : undefined}
               up={back}
               aim={came}
               arrived={arrived}

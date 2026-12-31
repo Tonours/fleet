@@ -104,7 +104,7 @@ test('an order waits under what its owner does of it, or goes on', () => {
   });
   const { own, now: says } = cases.find(({ word }) => word === 'Deux objections');
   assert.deepEqual(waits({ ...own, phase: 'reviewing' }), { Fusionner: [`Ordre a: ${says}`] });
-  assert.deepEqual(waits(mine('PR #7 is closed: reopen it or abandon the order')), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
+  assert.deepEqual(waits(mine('PR #7 is closed: reopen it or abandon the order')), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'] });
   assert.deepEqual(waits({ who: 'github', action: 'checks.required: 2 of 3 still run', phase: 'checking' }), { 'Sans toi': ['Ordre a: Contrôles'] });
 });
 
@@ -397,8 +397,8 @@ test('it is also one work with the order that goes on with the PR', () => {
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], members: [old], groups })), { Fusionner: ['PR 5: Approuvée'], 'Sans toi': ['Ordre a: Écrit le code'] });
   // What the order itself waits for goes first.
   const closed = order('a', mine('PR #7 is closed: reopen it or abandon the order', { pr }));
-  assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: La PR #7 est fermée.'] });
-  assert.deepEqual(reads(read({ ...other, orders: [closed] })), { Débloquer: ['Ordre a: La PR #7 est fermée.'], ...review });
+  assert.deepEqual(reads(read({ orders: [closed], requests })), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'] });
+  assert.deepEqual(reads(read({ ...other, orders: [closed] })), { Débloquer: ['Ordre a: Sa PR a été fermée sans être fusionnée.'], ...review });
   assert.deepEqual(reads(read({ orders: [order('a', { pr })], requests, needs: { questions: [ask('q', 't-a')] } })), { Répondre: ['Ordre a: On garde q ?'] });
 });
 
@@ -486,7 +486,7 @@ test('under a hand every row keeps its place, and says what became of its work',
     ['ask:unknown:u1', 'free', '', true],
   ]);
   assert.deepEqual(rows(held.going), [
-    ['t-d', undefined, 'La PR #100 est fermée.', true],
+    ['t-d', undefined, 'Sa PR a été fermée sans être fusionnée.', true],
     ['t-e', undefined, 'Terminé', true],
   ]);
   assert.deepEqual(rows(held.halted), [

@@ -1,8 +1,8 @@
 import { ChevronLeft, Ellipsis } from 'lucide-react';
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
-import { Button } from '#components/ui/button';
+import { Button, useFalls } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { useBack } from './back';
 import { dated } from './board';
@@ -12,10 +12,12 @@ import { composing } from './dialogue';
 import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
 import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
+import { blocks } from './holds';
+import { Choose, heldBy, Holding } from './Holds';
 import { Act, actOf, adrift, Margin } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
-import { rise } from './motion';
+import { moving, rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
@@ -26,8 +28,11 @@ import type { ChatReference } from './writing';
 /** What Fleet reads once more is no longer sure. */
 const again = { look: 'muted', says: 'à relire par Fleet' } as const;
 const looks: Record<Mark, Look> = { done: 'success', now: 'running', mine: 'attention', bad: 'destructive', again: 'muted', next: 'next', stopped: 'resting' };
-/** A step as it shows and as it is said. */
-const stateIn = (step: Step): { look: Look; says: string } => (rereads(step) ? again : { look: looks[step.mark], says: markSays[step.mark] });
+/** A step as it shows and as it is said. What is held has its own part, where its owner has something to do. */
+const stateIn = (step: Step, held: boolean): { look: Look; says: string } => {
+  const mark = held && step.mark === 'mine' ? 'stopped' : step.mark;
+  return rereads(step) ? again : { look: looks[mark], says: markSays[mark] };
+};
 
 /** What the row of the steps has past its right edge fades there. */
 const fade = (row: HTMLElement) => row.toggleAttribute('data-more', row.scrollWidth - row.scrollLeft - row.clientWidth > 1);
@@ -242,6 +247,8 @@ interface Props {
   blocked?: () => void;
   /** Opens the page of its agent. */
   work?: () => void;
+  /** Opens the page of a new one. */
+  start?: () => void;
   /** Back to the page of its space that led to it, when one did. */
   up?: () => void;
   /** The link that led to it, to one of its steps when it names one. */
@@ -256,7 +263,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, recalled, answer, blocked, work, up, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, recalled, answer, blocked, work, start, up, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -273,6 +280,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
+  const { cause } = state;
+  const holds = cause && heldBy(cause, { scope, order, full, member, by, now, start });
+  const falls = useFalls(cause?.kind);
 
   const flow = flowOf(order);
   const [plan, code, checks, review, merge] = flow.steps;
@@ -292,20 +302,33 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const stand = expected && standOf(expected, heard);
   const counted = objected ? `${objected} ${objected > 1 ? 'objections' : 'objection'}` : order.remarks ? remarksOf(order.remarks) : undefined;
   const parts: Entry[] = [
-    ...(!started ? [{ id: plan.phase, name: plan.name, ...stateIn(plan) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
+    ...(cause
+      ? [
+          { id: 'held' as const, name: 'Ce qui bloque', look: cause.kind === 'paused' ? ('resting' as const) : ('destructive' as const), says: '' },
+          { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
+        ]
+      : []),
+    ...(!started ? [{ id: plan.phase, name: plan.name, ...stateIn(plan, !!cause) }] : stand ? [{ id: 'result' as const, name: 'Résultat', ...(heard === 'again' ? again : { look: stand[0], says: stand[1] }) }] : []),
     {
-      ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code) },
+      ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code, !!cause) },
       ...(unread !== undefined && { count: unread ? `${figure(unread)} à lire` : 'tout lu' }),
       ...(unread && code.mark === 'done' && !rereads(code) && { look: 'read' }),
     },
-    { id: checks.phase, name: checks.name, ...stateIn(checks) },
-    { id: review.phase, name: review.name, count: counted, ...stateIn(review), ...(review.mark === 'mine' && objected > 0 && { look: 'warning' }) },
-    { id: merge.phase, name: merge.name, ...stateIn(merge) },
+    { id: checks.phase, name: checks.name, ...stateIn(checks, !!cause) },
+    { id: review.phase, name: review.name, count: counted, ...stateIn(review, !!cause), ...(review.mark === 'mine' && objected > 0 && { look: 'warning' }) },
+    ...(cause ? [] : [{ id: merge.phase, name: merge.name, ...stateIn(merge, false) }]),
   ];
 
   function go(step: Place) {
     /** The talk covers the page in one column, and the act wherever the foot has one line. */
     if (whole && (step === 'ready' ? folds : !sided)) flushSync(() => open(false));
+    /** What is left to its owner is what holds it: the top of the page says it. */
+    if (cause && step === 'ready') {
+      still.toTop();
+      contents.current!.ask('held');
+      box.current!.querySelector<HTMLElement>('[data-step=held] h2')!.focus({ preventScroll: true });
+      return;
+    }
     if (step === 'ready') {
       flushSync(() => tell(true));
       contents.current!.ask(step);
@@ -350,12 +373,35 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     if (adrift()) heading.current!.focus({ preventScroll: true });
   };
   useBack(shown && whole, close);
+
+  /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
+  const freed = useRef(false);
+  const leaves = useCallback((el: HTMLElement | null) => () => void (freed.current = !!el?.contains(document.activeElement)), []);
+  const held = useRef(cause?.kind);
+  useLayoutEffect(() => {
+    if (held.current === cause?.kind) return;
+    held.current = cause?.kind;
+    if (freed.current) {
+      still.toTop();
+      heading.current!.focus({ preventScroll: true });
+    }
+    freed.current = false;
+    const timed = shown ? moving() : undefined;
+    if (timed) box.current!.querySelector(cause ? '.order-held' : '.order-body')!.animate([{ opacity: 0.3, translate: '0 8px' }, {}], timed('settle', 'out'));
+  }, [cause?.kind]);
   const chief = talk && ((words?: Partial<ChatReference>) => {
     const one = parts.find(({ id }) => id === contents.current!.at);
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = actOf({ order, state, acts, recalled, answer, blocked });
+  /** What stops it is asked from its menu: it waits in the foot, unless one of the ways out has it. */
+  const apart = !cause || ((acts.waits || !!acts.problem) && !holds!.ways.some(({ does }) => (does?.act === 'hint' ? 'retry' : does?.act) === acts.about));
+  const button = apart && (!cause || acts.waits) ? actOf({ order, state, acts, recalled, answer, blocked }) : undefined;
+  const chooses = !apart && folds;
+  const write = member && (() => {
+    flushSync(() => talking(true));
+    onToField(field.current);
+  });
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
@@ -369,6 +415,13 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   }
 
   const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
+  const last = full?.facts.at(-1);
+  /** Since when it is held, or since when it goes on again, takes the place of its version. */
+  const stands = cause && blocks(cause)
+    ? { word: 'Bloqué', says: [order.waitsSince && dated('depuis', order.waitsSince, now), holds!.after].filter(Boolean).join(', ') }
+    : !cause && !closed && last?.kind === 'retry' && last.at !== null
+      ? { word: 'Reparti', says: dated('à', last.at, now) }
+      : undefined;
   return (
     <section
       ref={box}
@@ -414,13 +467,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             <div data-part="name">
               <h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1>
               <p>
-                {tally.versions > 0 && <b>Version {tally.versions}</b>}
-                {tally.versions > 0 ? arrivedAt && <span>arrivée {dated('à', arrivedAt, now)}</span> : !pr && !closed && <span>pas encore de version</span>}
+                {stands ? <b>{stands.word}</b> : tally.versions > 0 && <b>Version {tally.versions}</b>}
+                {stands ? stands.says && <span>{stands.says}</span> : tally.versions > 0 ? arrivedAt && <span>arrivée {dated('à', arrivedAt, now)}</span> : !pr && !closed && <span>pas encore de version</span>}
               </p>
             </div>
             {children}
           </header>
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
+          {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go, falls }} />}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
@@ -459,29 +513,29 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           chief={chief}
           onSent={onSent}
           folds={folds}
-          acts={!!button}
-          told={acts.waits || !!acts.problem}
+          acts={!!button || chooses}
+          told={apart && (acts.waits || !!acts.problem)}
           field={field}
           head={pinned.who}
           foot={pinned.foot}
           toEnd={() => !sided && still.toEnd()}
         >
-          <Act
-            order={order}
-            state={state}
-            acts={acts}
-            missing={order.phase === 'delivered' ? full?.missingAtMerge : undefined}
-            button={button}
-            offline={offline}
-            folds={folds}
-            open={told}
-            unfold={tell}
-            read={() => go('reviewing')}
-            write={member && (() => {
-              flushSync(() => talking(true));
-              onToField(field.current);
-            })}
-          />
+          {chooses && <Choose box={box} go={() => go('ways')} write={write} />}
+          {apart && (
+            <Act
+              order={order}
+              state={state}
+              acts={acts}
+              missing={order.phase === 'delivered' ? full?.missingAtMerge : undefined}
+              button={button}
+              offline={offline}
+              folds={folds}
+              open={told}
+              unfold={tell}
+              read={() => go('reviewing')}
+              write={write}
+            />
+          )}
         </Margin>
       </article>
       <p role="status" className="sr-only">

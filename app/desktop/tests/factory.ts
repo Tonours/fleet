@@ -57,6 +57,11 @@ const behind = { state: 'missing' as const, why: 'main moved: merge it into the 
 const tests = { state: 'missing' as const, why: 'the threat review lists 2 attack tests: keep them in the suite, and say so with `--tests` at each `fleet order submit`' };
 const unarchived = { state: 'missing' as const, why: 'the plan is not archived with `fleet order archive <path>`' };
 const reserved = { name: 'paths.reserved', state: 'missing' as const, why: 'it changes docs/a.md, which no order may: put it back as it is on main' };
+/** Its agent was woken in vain for what lacks. */
+export const stops = (others?: Record<string, Omit<Piece, 'name'>>) => ({
+  ...holds('its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry <id>`'),
+  evidence: evidence(others),
+});
 /** Until it is read again, all that its PR had given is only what an earlier daemon read. */
 export const unread = (reviews: Record<string, Omit<Piece, 'name'>> = {}) =>
   evidence(reviews).map((piece) => (piece.state === 'given' && !piece.name.startsWith('plan.') ? { name: piece.name, state: 'unread' as const } : piece));
@@ -100,49 +105,52 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
     own: { ...waits(`merge ${url} on GitHub; look first at its optional checks that failed: visual`), pr: { ...pull, optional: { failed: ['visual'], more: 0, running: false, whole: true } } },
     word: 'Prêt, à regarder', act: 'Fusionner', mark: 'warning', now: 'Il ne manque que ta fusion.',
   },
-  { phases: pr, own: holds('PR #7 is closed: reopen it or abandon the order'), word: 'PR fermée', act: 'Débloquer', mark: 'destructive', now: 'La PR #7 est fermée.' },
+  { phases: pr, own: holds('PR #7 is closed: reopen it or abandon the order'), word: 'PR fermée', act: 'Débloquer', mark: 'destructive', now: 'Sa PR a été fermée sans être fusionnée.' },
   {
     phases: pr,
     own: holds('2 open PRs come from its folder: #7 (fleet/a), #9 (fleet/b). Only #7 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on'),
-    word: 'Deux PR ouvertes', act: 'Débloquer', mark: 'destructive', now: '2 PR ouvertes viennent de son dossier.',
+    word: 'Deux PR ouvertes', act: 'Débloquer', mark: 'destructive', now: 'Deux PR ouvertes viennent de son dossier.',
   },
-  { phases: pr, own: holds('its branch has 3 open PRs: keep one'), word: '3 PR ouvertes', act: 'Débloquer', mark: 'destructive', now: 'Sa branche a 3 PR ouvertes.' },
+  { phases: pr, own: holds('its branch has 3 open PRs: keep one'), word: 'Trois PR ouvertes', act: 'Débloquer', mark: 'destructive', now: 'Trois PR ouvertes viennent de sa branche.' },
   {
     phases: ['checking'],
     own: holds('no check ran on PR #7 and main requires none, so nothing proves the change. You need no administrator rights: take the PR out of draft if its CI skips drafts, start a workflow on its branch, or add one to main and merge main into the branch. The order goes on by itself once a check reports'),
-    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'Aucun contrôle n’a tourné sur la PR #7, et main n’en exige aucun.',
+    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'Aucun contrôle n’a tourné.',
   },
   {
     phases: ['checking'], own: holds('main requires no status check, so nothing proves the change: add a rule on GitHub'),
-    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'main n’exige aucun contrôle, rien ne prouve donc le changement.',
+    word: 'Sans contrôle', act: 'Débloquer', mark: 'destructive', now: 'Sa base n’exige aucun contrôle.',
   },
   {
     phases: pr, own: holds('the logic review failed 2 times: no login. Mend it, then `fleet order retry <id>`'),
-    word: 'Relecture en panne', act: 'Débloquer', mark: 'destructive', now: 'La relecture de la logique a échoué 2 fois : no login.',
+    word: 'Relecture en panne', act: 'Débloquer', mark: 'destructive', now: 'La relecture n’a pas pu se faire, deux fois.',
   },
   {
-    phases: work,
-    own: {
-      ...holds('its agent was woken 3 times and brought nothing new: look at its thread, then `fleet order retry <id>`'),
-      evidence: evidence({ 'checks.required': { state: 'missing', why: 'Tests failed' } }),
-    },
-    word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Son agent a été réveillé 3 fois sans rien apporter de nouveau.',
+    phases: ['reviewing'], own: holds('the change still moves after 5 logic reviews. Mend it, then `fleet order retry <id>`'),
+    word: 'Bouge encore', act: 'Débloquer', mark: 'destructive', now: 'Cinq relectures, et le changement bouge encore.',
   },
+  { phases: ['planning'], own: stops({ 'plan.ready': { state: 'missing', why: 'no READY plan was handed over with `fleet order plan <path>`' } }), word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Son plan n’arrive pas.' },
+  { phases: ['building'], own: stops({ 'checks.required': { state: 'missing', why: 'the branch has no PR' } }), word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Sa PR n’arrive pas.' },
+  {
+    phases: pr, own: { ...stops({ 'checks.required': { state: 'missing', why: 'Tests failed' } }), pr: { ...pull, checks: [{ name: 'Tests', state: 'failed' }] } },
+    word: 'Bloqué', act: 'Débloquer', mark: 'destructive', now: 'Un contrôle échoue encore.',
+  },
+  { phases: pr, own: { ...stops(), pr: pull, evidence: [reserved, ...evidence()] }, word: 'Fichier réservé', act: 'Débloquer', mark: 'destructive', now: 'Il lui faut un fichier réservé.' },
   { phases: work, own: halts(), word: 'À l’arrêt', mark: 'muted', now: 'Cet ordre attend la commande de Fleet.' },
   { phases: work, own: waits('its thread is gone: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent n’existe plus.' },
-  { phases: work, own: waits('its thread is resolved: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son travail a été clos.' },
+  { phases: work, own: waits('its thread is resolved: `fleet order abandon <id> --reason <text>`, then start it again'), word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Le fil de son agent a été clos.' },
   {
-    phases: work, own: waits('its thread failed: `fleet thread resolve <id>`, `fleet order abandon <id> --reason <text>`, then start it again'),
-    word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent est en échec.',
+    phases: work, own: waits('its thread failed: `fleet thread resolve web-1`, `fleet order abandon <id> --reason <text>`, then start it again'),
+    word: 'Agent perdu', act: 'Débloquer', mark: 'destructive', now: 'Son agent s’est arrêté sur un échec.',
   },
-  { phases: work, own: waits('its agent is blocked: look at the pane of web-1'), word: 'Au terminal', act: 'Débloquer', mark: 'destructive', now: 'Son agent est bloqué.' },
+  { phases: work, own: waits('its agent is blocked: look at the pane of web-1'), word: 'Au terminal', act: 'Débloquer', mark: 'destructive', now: 'Il attend dans son terminal.' },
   { phases: work, own: waits('Fleet is paused: `fleet resume` starts its agent'), word: 'En pause', mark: 'resting', now: 'Fleet est en pause.' },
   {
     phases: pr, own: waits('Fleet is paused: `fleet resume` wakes its agent for checks.required: CI requires no status check, lint failed'),
     word: 'En pause', mark: 'resting', now: 'Fleet est en pause.',
   },
   { phases: ['admitted', ...work], own: waits('its agent is starting; if this lasts, look for a dialog in the pane of web-1'), word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
-  { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'a sentence of a newer daemon.' },
+  { phases: work, own: holds('a sentence of a newer daemon'), word: 'À débloquer', act: 'Débloquer', mark: 'destructive', now: 'Fleet l’a arrêté, sans que cette fenêtre sache pourquoi.' },
   { phases: ['admitted', 'planning'], own: { who: 'fleet', action: 'starts its agent' }, word: 'Démarre', mark: 'running', now: 'Son agent démarre.' },
   { phases: ['checking'], own: { who: 'github', action: 'checks.required: Tests runs' }, word: 'Contrôles', mark: 'resting', now: 'GitHub vérifie le changement.' },
   { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },

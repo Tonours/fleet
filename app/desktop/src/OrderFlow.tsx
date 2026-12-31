@@ -102,7 +102,7 @@ const toneOf = (piece: Piece, mark: Mark): Look =>
   fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
-function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
+export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
   return (
     <li>
       <Sigil tone={tone} />
@@ -114,7 +114,7 @@ function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; say
 }
 
 /** A part of the page of an order, where one of its steps leads. What it holds can say more itself in the `slot` beside its title. */
-function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>
@@ -127,8 +127,8 @@ function Part({ step, name, says, slot, children }: { step?: Place; name: string
     </section>
   );
 }
-/** What a step leads to: what the owner asked to see, or what one of the five steps of an order gives. */
-export type Place = 'result' | StepPhase;
+/** What a step leads to: what holds the order and the ways out, what the owner asked to see, or what one of its five steps gives. */
+export type Place = 'held' | 'ways' | 'result' | StepPhase;
 
 const stands: Record<Expectation['state'], [Look, string]> = { shown: ['success', 'montré'], contradicted: ['destructive', 'contredit'], unchecked: ['warning', 'non vérifié'] };
 const unheard: Record<Exclude<Heard, 'read'>, [Look, string]> = { next: ['next', 'à venir'], again: ['muted', 'à relire'], never: ['muted', 'sans réponse'] };

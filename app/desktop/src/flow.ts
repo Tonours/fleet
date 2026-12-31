@@ -4,6 +4,7 @@
  */
 import type { Tone } from '#components/status-label';
 import { contestedIn, fails, isContested, isGiven, isHalted, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { causeOf, type Cause } from './holds.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -218,22 +219,12 @@ export interface State {
   /** The same in a sentence, then what comes next. */
   now: string;
   then: string;
+  /** What holds it until its owner does something. */
+  cause?: Cause;
 }
 
 /** A count that stays short however far it goes. */
 const few = (n: number, one: string, many: string) => `${['', 'Une', 'Deux'][n] ?? (n < 100 ? n : 'Des')} ${n > 1 ? many : one}`;
-
-/** What holds an order, by how the daemon says it. Its owner frees it, but for the last two: they do nothing of the order itself. */
-const stops: [RegExp, Partial<State>][] = [
-  [/^PR #\d+ is closed: /, { word: 'PR fermée' }],
-  [/^no check ran on PR |^\S+ requires no status check, so /, { word: 'Sans contrôle' }],
-  [/^the .+\. Mend it, then `fleet order retry /s, { word: 'Relecture en panne' }],
-  [/^its agent was woken /, { word: 'Bloqué' }],
-  [/^its thread (?:is gone|is resolved|failed): /, { word: 'Agent perdu' }],
-  [/^its agent is blocked: /, { word: 'Au terminal' }],
-  [/^Fleet is paused: /, { word: 'En pause', mark: 'resting', act: undefined }],
-  [/^its agent is starting; /, { word: 'Démarre', mark: 'running', act: undefined }],
-];
 
 /** The end of the way, once no review nor decision is left. A branch that takes its base in is checked again. */
 function endOf(order: OrderRow, agent: string): string {
@@ -306,9 +297,9 @@ export function stateOf(order: OrderRow, by: string): State {
     }
     const left = objections(order);
     if (left) return { word: few(left, 'objection', 'objections'), mark: 'attention', act: 'Trancher', now, then: `${more} ${weak}`.trim() };
-    const pulls = Number(/^(?:its branch has )?(\d+) open PRs/.exec(order.action)?.[1] ?? 0);
-    const stop = pulls ? { word: few(pulls, 'PR ouverte', 'PR ouvertes') } : stops.find(([says]) => says.test(order.action))?.[1];
-    return { word: 'À débloquer', mark: 'destructive', act: 'Débloquer', now, then: more, ...stop };
+    const cause = causeOf(order);
+    if (!cause) return { word: 'Démarre', mark: 'running', now, then: more };
+    return { word: cause.word, ...(cause.kind === 'paused' ? { mark: 'resting' } : { mark: 'destructive', act: 'Débloquer' }), now: `${cause.title}.`, then: '', cause };
   }
 
   const flow = flowOf(order);

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
 import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costIn, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { cautionOf, detailed, flowOf, heardOf, optionalOf, owedOf, remarksLeft, rereads, stateOf } from '../src/flow.ts';
+import { causeOf } from '../src/holds.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
 const daemon = (file) => readFileSync(new URL('../../../crates/fleet/src/daemon/' + file, import.meta.url), 'utf8');
@@ -16,6 +17,8 @@ const part = (file, from, to) => {
   assert.ok(end > start, `« ${to} » has left ${file}`);
   return source.slice(start, end);
 };
+/** It has a cause that this window knows. */
+const holds = (text) => causeOf({ hold: text, action: text, evidence: [], pr: null })?.kind !== 'unknown';
 /** The sentences of a Rust source: its texts with a space. A line that ends with a backslash goes on. */
 const sentences = (source) =>
   [...source.replace(/^\s*\/\/.*$/gm, '').matchAll(/"((?:[^"\\]|\\.)*)"/gs)]
@@ -50,7 +53,7 @@ test('every sentence of the daemon about an order has its French words', () => {
   assert.ok(seen.length > 35, String(seen.length));
   const left = seen
     .map((text) => (/^(?:failed|was skipped|is among|has not run|runs)/.test(text) ? `build ${text}` : filled(text)))
-    .filter((text) => say(text) === text);
+    .filter((text) => say(text) === text && ![text, `${text}. Mend it, then \`fleet order retry <id>\``].some(holds));
   assert.deepEqual(left, []);
 });
 
@@ -119,14 +122,9 @@ test('a sentence inside another one is said in French too', () => {
     'En veille. Fleet le réveillera pour ceci : contrôles de GitHub : build, test en échec',
   );
   assert.equal(
-    say('the threat review failed 2 times: no space left. Mend it, then `fleet order retry web-1`'),
-    'La relecture de sécurité a échoué 2 fois : no space left. Corrige la cause, puis relance les relectures',
-  );
-  assert.equal(
     say('its agent writes the plan; its PR was not read: gh: HTTP 502'),
     'Écrit le plan. Sa PR n’a pas pu être lue : gh: HTTP 502',
   );
-  assert.match(say('its agent was woken once and brought nothing new: look at its thread, then `fleet order retry x`'), /réveillé une fois/);
   const english = (why) => halts(why).hold;
   const refused = (why) => say(english(why));
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
@@ -175,14 +173,6 @@ test('an order that waits for Fleet’s own command is stopped where its agent i
   );
 });
 
-test('the open PRs that hold an order are named, with the one that carries it', () => {
-  assert.equal(
-    say('2 open PRs come from its folder: #12 (fleet/a), #15 (fleet/b). Only #12 carries the order. Close any other on GitHub without merging it, since its merge would end the order. Its work can open again from a branch that this folder was never on'),
-    '2 PR ouvertes viennent de son dossier. Les voici : #12 (fleet/a), #15 (fleet/b). L’ordre ne porte que la #12. Ferme toute autre PR sur GitHub sans la fusionner, car sa fusion terminerait l’ordre. Son travail peut repartir d’une branche que ce dossier n’a jamais eue',
-  );
-  assert.equal(say('its branch has 2 open PRs: keep one'), 'Sa branche a 2 PR ouvertes. Gardes-en une seule');
-});
-
 test('a piece that failed is told from one that is only to come', () => {
   const piece = (why, state = 'missing') => ({ name: 'checks.required', state, why });
   assert.ok(fails(piece('build failed')));
@@ -224,14 +214,15 @@ test('each thing that the daemon says of an order has one word, one mark, one ac
       const one = whole('web-1', phase, 0, own);
       const name = `${phase}: ${one.action}`;
       const { now: said, then, ...state } = stateOf(one, 'Claude');
-      assert.deepEqual({ act: undefined, ...state, now: said }, { act: undefined, ...says, now }, name);
+      const { cause, ...told } = state;
+      assert.deepEqual({ act: undefined, ...told, now: said }, { act: undefined, ...says, now }, name);
       assert.doesNotMatch(state.word, /\d{3}/, name);
       if (next) assert.equal(then, next, name);
       assert.deepEqual(stateOf(row(one), 'Claude'), { ...state, now, then: listed ?? then }, `${name}, in a list, which gives no why`);
       if (one.who === 'nobody') continue;
       const mine = one.who === 'owner';
       assert.equal(/Tu n’as rien à faire\.$/.test(then), !mine, `${name}: ${then}`);
-      if (mine) assert.deepEqual(stateOf({ ...one, evidence: failed }, 'Claude'), { ...state, now, then }, `${name}, after a failure`);
+      if (mine && !['stalled', 'reserved'].includes(cause?.kind)) assert.deepEqual(stateOf({ ...one, evidence: failed }, 'Claude'), { ...state, now, then }, `${name}, after a failure`);
     }
 });
 
@@ -374,9 +365,7 @@ test('a change that is refused is back at the code, and the step that refused it
   assert.equal(marks(order('reviewing', { evidence: [{ name: 'checks.required', state: 'given' }, { name: 'plan.archived', state: 'missing', why: 'the plan is not archived with `x`' }] })), 'done now done next next');
 });
 
-test('what waits for the owner is one sentence, then what to do', () => {
-  const stuck = order('reviewing', { who: 'owner', action: 'the logic review failed 2 times: no login. Mend it, then `fleet order retry x`' });
-  assert.deepEqual(told(stuck), ['La relecture de la logique a échoué 2 fois : no login.', 'Corrige la cause, puis relance les relectures.']);
+test('what goes on is one sentence, then what comes next and that its owner has nothing to do', () => {
   assert.match(told(order('building'), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
 });
 
@@ -444,8 +433,6 @@ test('an order whose base requires no check says that its proof is weaker', () =
     { phase: 'reviewing', who: 'fleet', action: 'reads the PR again after its start', hold },
   ])
     assert.match(cautionOf(order('ready', { ...other, caution, pr })), /change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
-  // An older daemon holds every order of such a branch.
-  assert.match(say('main requires no status check, so nothing proves the change: add a rule on GitHub'), /^main n’exige aucun contrôle/);
 });
 
 test('of what waits for the owner the oldest comes first, and the others stay in their order', () => {
@@ -553,7 +540,7 @@ test('what a review left is one of four things, the same in the list, the senten
     ],
     [
       'no reviewer', order('reviewing', { who: 'owner', action: `${failed}. Mend it, then \`fleet order retry web-1\``, evidence: review('missing', failed) }),
-      'Relecture en panne', 'La relecture de la logique a échoué 2 fois : no login.', /^Corrige la cause/, 'La relecture de la logique a échoué 2 fois : no login',
+      'Relecture en panne', 'La relecture n’a pas pu se faire, deux fois.', /^$/, 'La relecture de la logique a échoué 2 fois : no login',
       { ...ended(2), status: 'void' }, 'Relecture de la logique sans résultat, tour 2',
     ],
     [

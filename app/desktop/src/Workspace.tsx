@@ -1037,7 +1037,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       go(space, false, true, tab);
       setTrail(behind.slice(0, -1));
     }
-  }, 'base');
+  }, sheeted ? 'base' : false);
   /** The button that brings the column back takes the place of the one that hid it. */
   function hideColumn() {
     flushSync(pages.hide);

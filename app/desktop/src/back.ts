@@ -79,7 +79,7 @@ export function useBack(open: number | boolean, back: () => void, over: boolean 
     if (!own.current) return;
     own.current.steps = Number(open);
     settle();
-  }, [open]);
+  }, [open, over]);
 }
 
 /** The same, from inside what covers the page and is only drawn while it is open. */

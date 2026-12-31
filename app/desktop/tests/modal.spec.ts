@@ -182,19 +182,22 @@ test('The picture of a menu keeps the lines that it had, whatever its choice cha
   await expect(left(page).locator('svg')).toHaveCount(1);
 });
 
-test('The list of profiles leaves a picture too, chosen or not, and the keyboard is back on its button', { tag: '@flow' }, async ({ page }) => {
+test('The list of profiles leaves a picture too, and the keyboard goes to the message once one is chosen', { tag: '@flow' }, async ({ page }) => {
   await hold(page);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open(page, undefined, true, true);
   const button = page.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
   const list = page.getByRole('listbox', { name: 'Profils Fleet' });
-  for (const close of [() => page.keyboard.press('Escape'), () => list.getByRole('option').first().click()]) {
+  for (const [close, next] of [
+    [() => page.keyboard.press('Escape'), button],
+    [() => list.getByRole('option').first().click(), page.getByRole('textbox', { name: 'Message à Fleet' })],
+  ] as const) {
     await button.click();
     await expect(list).toBeVisible();
     const lines = await list.innerText();
     await close();
     await expect(list).toHaveCount(0);
-    await expect(button).toBeFocused();
+    await expect(next).toBeFocused();
     await expect(left(page)).toHaveCount(1);
     expect(await left(page).innerText()).toBe(lines);
     await letGo(page);

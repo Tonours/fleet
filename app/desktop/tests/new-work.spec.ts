@@ -109,16 +109,21 @@ test('A sentence that names no project, or two, is asked about, and starts nothi
   await expect(act(page)).toHaveAccessibleName('Choisir le projet');
   await page.keyboard.press('Control+Enter');
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
+  expect(chat.factory.acted).toEqual([]);
   await request(page).fill('Trier la liste de web et de api');
   await expect(form(page)).toContainText('ta phrase nomme web et api');
   await act(page).click();
   await expect(project(page)).toBeFocused();
+  await expect(project(page)).toHaveValue('');
   expect(chat.factory.acted).toEqual([]);
-  /** Its list is open: the keys go there until it closes. */
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
+  /** Close the native picker before choosing by value so it cannot take the next shortcut. */
+  await project(page).blur();
+  await project(page).selectOption('web');
+  await expect(project(page)).toHaveValue('web');
   await expect(act(page)).toHaveAccessibleName('Lancer sur web');
-  await page.keyboard.press('Control+Enter');
+  expect(chat.factory.acted).toEqual([]);
+  await project(page).press('Control+Enter');
   await expect.poll(() => chat.factory.acted).toMatchObject([{ act: 'start', project: 'web' }]);
 });
 

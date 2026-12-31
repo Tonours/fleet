@@ -687,7 +687,7 @@ test('An order names the other work on its files, and says when it could not rea
     order('alone', 'building', now, { title: 'Garder le menu ouvert', action: 'its agent builds the change', overlaps: [] }),
   ]);
   await enter(page);
-  const others = sheet(page).getByRole('region', { name: 'Travaux voisins' });
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
   await look(page, 'Arrondir la TVA');
   await expect(others.getByRole('listitem')).toHaveText([
     'Refaire la TVA · web/tax · PR #8 : src/tax.ts, src/total.ts et 3 de plus',
@@ -700,7 +700,7 @@ test('An order names the other work on its files, and says when it could not rea
   await expect(others).toHaveText('Fleet n’a pas pu lire tous les autres travaux du dépôt.');
 
   await look(page, 'Garder le menu ouvert');
-  await expect(title(page)).toHaveText('Garder le menu ouvert');
+  await expect(act(page)).toContainText('Son agent écrit le code.');
   await expect(others).toHaveCount(0);
 });
 
@@ -713,13 +713,13 @@ test('Other work that is over leaves an order that cannot be read again', { tag:
   const { chat } = await factory(page, [crossed]);
   await enter(page);
   await look(page, 'Arrondir la TVA');
-  const others = sheet(page).getByRole('region', { name: 'Travaux voisins' });
+  const others = part(page, 'Changement').getByRole('region', { name: 'Travaux voisins' });
   await expect(others.getByRole('listitem')).toHaveText(['Refaire la TVA · PR #8 : src/tax.ts']);
 
   chat.factory.lost = crossed.id;
   chat.factory.orders = [{ ...crossed, overlaps: [] }];
   await page.clock.runFor(41_000);
-  await expect(sheet(page)).toContainText('datent de');
+  await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
   await expect(others).toHaveCount(0);
 
   chat.factory.orders = [{ ...crossed, overlaps: null, overlapsUnknown: ['the open PRs of the repository'] }];

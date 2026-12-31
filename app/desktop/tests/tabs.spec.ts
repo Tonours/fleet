@@ -384,6 +384,8 @@ test.describe('bar', () => {
     const before = await there();
     const snapshot = holdRequest('snapshot');
     await choose(page, 'macbook-work');
+    // The menu closes before it acts. Until then the day still shows, with a title more than one.
+    await expect(source(page)).toHaveAccessibleName('Machine : macbook-work, connexion en cours');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connexion à macbook-work…');
     expect(await there()).toBe(before);
     snapshot.pass();

@@ -243,16 +243,40 @@ export const Plan = ({ step }: { step: Step }) => (
   </Part>
 );
 
+/** The other live work on the files of an order. */
+function Crossings({ works, more, unknown }: NonNullable<ReturnType<typeof crossingsOf>>) {
+  return (
+    <section aria-label="Travaux voisins" className="max-w-(--line) text-pretty text-muted-foreground">
+      {works.length > 0 && (
+        <>
+          <p className="m-0 text-foreground">D’autres travaux changent les mêmes fichiers. Cela ne retient rien.</p>
+          <ul className="m-0 mt-1 grid list-none gap-1 p-0">
+            {works.map(({ name, files }) => (
+              <li key={name} className="break-words">
+                <span className="font-medium text-foreground">{name}</span> : {files}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {more && <p className="mt-1 mb-0">{more}</p>}
+      {unknown && <p className="mt-1 mb-0">{unknown}</p>}
+    </section>
+  );
+}
+
 /** The files of the version, as `children`, which count themselves in the `slot`, and the commit that they are of. What it still owes comes over them. */
-export function Change({ step, order, head, slot, children }: Shown & { head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Change({ step, order, crossed, head, slot, children }: Shown & { crossed: OrderRow; head?: string; slot: Ref<HTMLDivElement>; children?: ReactNode }) {
   const { pr } = order;
   const owed = step.pieces.filter((piece) => !isGiven(piece));
+  const crossings = crossingsOf(crossed);
   /** Its agent pushed since, or Fleet did not see it yet. While a version is being written, that goes without saying. */
   const apart = step.mark === 'done' && head && pr?.head && head !== pr.head;
   return (
     <Part step="building" name={pr || order.tally.versions > 0 ? 'Changement' : step.name} says={children || (pr && step.mark === 'done') ? undefined : said(step)} slot={slot}>
       {pr && <Proofs pieces={owed} mark={step.mark} />}
       {apart && <p className="m-0">Ces fichiers sont ceux de {shortRevision(head, [pr.head])}. Les contrôles et la relecture portent sur {shortRevision(pr.head!, [head])}.</p>}
+      {crossings && <Crossings {...crossings} />}
       {children ?? (pr && <p className="m-0"><WebLink href={`${pr.url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${pr.number} sur GitHub`} /></p>)}
     </Part>
   );
@@ -455,30 +479,6 @@ function Journal({ order, now }: { order: FullOrder; now: string }) {
           {order.earlier > 0 && <p className="text-muted-foreground">Le début du journal n’est pas affiché.</p>}
         </Disclosure>
       )}
-    </section>
-  );
-}
-
-/** The other live work on the files of an order. It holds nothing back. */
-export function Neighbours({ order }: { order: OrderRow }) {
-  const crossings = crossingsOf(order);
-  if (!crossings) return null;
-  return (
-    <section aria-label="Travaux voisins" className="mt-3 max-w-[75ch] text-pretty text-muted-foreground">
-      {crossings.works.length > 0 && (
-        <>
-          <p className="m-0 text-foreground">D’autres travaux changent les mêmes fichiers. Cela ne retient rien.</p>
-          <ul className="m-0 mt-1 grid list-none gap-1 p-0">
-            {crossings.works.map(({ name, files }) => (
-              <li key={name} className="break-words">
-                <span className="font-medium text-foreground">{name}</span> : {files}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {crossings.more && <p className="mt-1 mb-0">{crossings.more}</p>}
-      {crossings.unknown && <p className="mt-1 mb-0">{crossings.unknown}</p>}
     </section>
   );
 }

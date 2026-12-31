@@ -14,7 +14,7 @@ import { useActs } from './FactoryLine';
 import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
 import { Act, actOf, adrift, Margin } from './Margin';
 import { beside, folded, useMedia } from './media';
-import { Change, Checks, Course, Neighbours, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
+import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
 import { rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
@@ -411,13 +411,12 @@ export function Sheet({ scope, order, full, crossed, listing, state, member, by,
               </p>
             </div>
             {children}
-            <Neighbours order={crossed} />
           </header>
           <Steps ref={contents} row={steps} box={box} all={parts} go={go} />
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {!started ? <Plan step={plan} /> : expected && <Result all={expected} heard={heard} />}
-              <Change step={code} order={order} head={known?.head} slot={hold}>
+              <Change step={code} order={order} crossed={crossed} head={known?.head} slot={hold}>
                 {known && (
                   <PullSection
                     scope={scope}

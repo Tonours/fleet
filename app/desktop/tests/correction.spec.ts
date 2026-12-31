@@ -155,6 +155,9 @@ for (const [width, height] of sizes)
     await holds(field(page), 'Finalement, ');
     await expect(line(page)).toHaveText('À propos de ' + address);
     await expect(field(page)).toHaveAccessibleDescription(new RegExp('^À propos de ' + address.replace('?', '\\?')));
+    await field(page).blur();
+    await line(page).getByText('À propos de').click();
+    await expect(field(page), 'the line is in the box of the field').toBeFocused();
     await cross(line(page)).click();
     await expect(line(page)).toHaveCount(0);
     await holds(field(page), 'Où en es-tu ?');

@@ -530,7 +530,8 @@ test(
     // Selecting a Pi profile sends its id and fingerprint from its effective pi/<provider> identity.
     await trigger.click();
     await page.getByRole('listbox', { name: 'Profils Fleet' }).getByRole('option', { name: /zai\/glm-5\.3/ }).click();
-    await composer(page).fill('Vérifie avec Pi');
+    await expect(composer(page), 'the next letter is for the message').toBeFocused();
+    await page.keyboard.type('Vérifie avec Pi');
     await composer(page).press('Enter');
     await expect.poll(() => sentMessages.at(-1)).toEqual({
       profile: 'coordinator-glm',
@@ -856,7 +857,7 @@ test(
     await page.keyboard.press('Enter');
     const menu = page.getByRole('listbox', { name: 'Profils Fleet' });
     await menu.getByRole('option', { name: /Revenir au profil par défaut/ }).click();
-    await expect(trigger).toBeFocused();
+    await expect(composer(page)).toBeFocused();
     await expect(trigger).toContainText('Claude');
     const storedTargets = await page.evaluate(() => ({
       local: localStorage.getItem('fleet:dialogue:local:profile'),

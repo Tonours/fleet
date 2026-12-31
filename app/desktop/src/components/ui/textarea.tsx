@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { cn } from '#lib/utils';
 import { grow } from '../../growth';
 import { host } from '../../phone';
@@ -37,7 +37,13 @@ export function Field({
   useLayoutEffect(() => {
     const el = field.current!;
     // Not by React: it writes each text in the document too, and every letter would style the whole page again.
-    if (el.value !== value) el.value = value;
+    if (el.value !== value) {
+      const { value: theirs, selectionStart: start, selectionEnd: end } = el;
+      const before = value.endsWith(theirs) && value.length - theirs.length;
+      el.value = value;
+      // What comes back before their text leaves them where they were in it.
+      if (before) el.setSelectionRange(start + before, end + before);
+    }
     const taller = grow(el, !!last.current && value.startsWith(last.current));
     last.current = value;
     // A line typed can push the button of a message below the fold, or the end of a text: they come back. The app also
@@ -54,6 +60,18 @@ export function Field({
     el.setSelectionRange(start, end);
     el.scrollTop = top;
     return () => void left.set(el.value, [el.selectionStart, el.selectionEnd, el.scrollTop]);
+  }, []);
+  // The box of a message is larger than its field: pressed anywhere but on what acts, it is written in.
+  useEffect(() => {
+    const el = field.current!;
+    const box = el.closest<HTMLElement>('.composer-box');
+    const press = (e: MouseEvent) => {
+      if ((e.target as Element).closest('textarea, button, a, input, [role=listbox]')) return;
+      e.preventDefault();
+      el.focus({ preventScroll: true });
+    };
+    box?.addEventListener('mousedown', press);
+    return () => box?.removeEventListener('mousedown', press);
   }, []);
   return (
     <>

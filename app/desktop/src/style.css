@@ -313,6 +313,7 @@
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   /* One shape for every field: its text, then its tools on a line of their own. */
   .composer-box {
+    cursor: text;
     padding: 0.4375rem;
     border: 1px solid var(--input);
     border-radius: var(--radius-card);

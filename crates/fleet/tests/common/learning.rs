@@ -1688,6 +1688,48 @@ fn diagnostics_follow_closing_events_across_clock_changes_and_late_costs() {
 }
 
 #[test]
+fn expectation_evidence_comes_from_the_last_complete_logic_review() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let review = |state: &str| {
+            let mut end = json!({"axis":"logic","status":"complete","findings":[],
+                "expectations":{"expected":{"state":"shown"}}});
+            if !state.is_empty() {
+                end["expectations"]["mustNotChange"] = json!({"state":state});
+            }
+            ("review_end", end)
+        };
+        for (slug, first, last) in [
+            ("unchecked", "shown", "unchecked"),
+            ("missing", "shown", ""),
+            ("fixed", "contradicted", "shown"),
+            ("broken", "shown", "contradicted"),
+        ] {
+            let facts = [
+                (
+                    "phase",
+                    json!({"expected":"works","mustNotChange":"still works"}),
+                ),
+                review(first),
+                review(last),
+                ("review_end", json!({"axis":"logic","status":"failed"})),
+                (
+                    "review_end",
+                    json!({"axis":"threat","status":"complete","findings":[]}),
+                ),
+            ];
+            closed(&made.env, &made.repo, slug, None, &facts);
+        }
+        let diagnostics = made.call(json!({})).await.unwrap();
+        let metrics = &diagnostics["diagnostics"]["metrics"];
+        assert_eq!(metrics["expectation"]["eligible"], 2);
+        assert_eq!(metrics["expectation"]["affected"], 1);
+        assert_eq!(metrics["expectation"]["unknown"], 2);
+        assert_eq!(metrics["review"]["eligible"], 4);
+    });
+}
+
+#[test]
 fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_only() {
     run(async {
         let made = Studied::new(0, true, None);

@@ -105,9 +105,10 @@ impl Reading {
                     .or_insert(u64::from(high));
             }
             if metric == Metric::Review && !expectations.is_empty() {
+                // Only the last complete Logic review establishes the current expectations.
                 let state = |key: &String| &end["expectations"][key]["state"];
-                contradicted |= expectations.keys().any(|key| state(key) == "contradicted");
-                checked |= expectations.keys().all(|key| state(key) == "shown");
+                contradicted = expectations.keys().any(|key| state(key) == "contradicted");
+                checked = expectations.keys().all(|key| state(key) == "shown");
             }
         }
         self.signal(Metric::Expectation, checked || contradicted, contradicted);

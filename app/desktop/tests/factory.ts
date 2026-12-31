@@ -338,6 +338,7 @@ export function factoryPeer(now: number) {
   // The daemon records the last admitted order. A pre-activated fixture
   // without this boundary uses the same timestamp fallback as an older DB.
   const atActivation = new WeakMap<Improvement, Set<string>>();
+  const launchedOrders = new WeakMap<Improvement, Pick<FullOrder, 'id' | 'project' | 'createdAt'>>();
   const peer = {
     now,
     enabled: false,
@@ -404,12 +405,21 @@ export function factoryPeer(now: number) {
     return { ...saved, restart: match?.id ?? null, restartSource: match ? 'request' : null };
   }
   function progressOf(item: Improvement, progress: Progress): Progress {
-    if (item.state !== 'started' || progress.workKind !== 'thread' || progress.pruned) return progress;
+    if (item.state !== 'started') return progress;
+    const decided = progress.verdict ? 'evaluated' : progress.activatedAt != null ? 'observing' : undefined;
+    if (progress.workKind === 'order') {
+      const launch = launchedOrders.get(item);
+      const work = peer.orders.find(o => o.id === item.work && o.project === item.target &&
+        (!launch || (launch.id === o.id && launch.project === o.project && launch.createdAt === o.createdAt)));
+      const stage = !work ? 'unknown' : work.phase === 'delivered' ? 'merged' : work.phase === 'abandoned' ? 'abandoned' : 'working';
+      return { ...progress, stage: decided ?? stage, pr: work?.pr?.number ?? null, canVerify: false };
+    }
+    if (progress.workKind !== 'thread' || progress.pruned) return progress;
     const thread = peer.threads.find(t => t.id === item.work && t.project === item.target &&
       (!progress.workGeneration || t.generation === progress.workGeneration));
     // Older fixtures can provide a study reading without a live board.
     if (!thread && !progress.workGeneration) return progress;
-    const stage = progress.verdict ? 'evaluated' : progress.activatedAt != null ? 'observing' : thread ? threadStage(thread) : 'unknown';
+    const stage = decided ?? (thread ? threadStage(thread) : 'unknown');
     const pr = thread?.pr;
     const canVerify = stage === 'unknown' && thread?.pr?.state === 'OPEN' && !!memberPull(thread);
     return { ...progress, stage, pr: pr?.number ?? null, canVerify };
@@ -549,7 +559,9 @@ export function factoryPeer(now: number) {
           progress.edited = (change.request ?? item.request).trim() !== item.request.trim();
           progress.reportIncluded = !!change.includeReport;
           if (progress.workKind === 'order') {
-            peer.orders.unshift(order(item.work, 'planning', now, { project: item.target }));
+            const work = order(item.work, 'planning', now, { project: item.target });
+            launchedOrders.set(item, { id: work.id, project: work.project, createdAt: work.createdAt });
+            peer.orders.unshift(work);
           } else {
             progress.workGeneration = `gen-${item.work}`;
             peer.threads.unshift({

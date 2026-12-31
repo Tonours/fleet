@@ -2073,15 +2073,39 @@ const studyPage = (page: Page) => view(page).getByRole('article', { name: 'Analy
 const proposals = (page: Page) => studyPage(page).getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
 const decision = (page: Page, title: string) => studyPage(page).getByRole('region', { name: 'Déjà décidées' }).locator('details').filter({ hasText: title }).first();
 
-async function fits(page: Page) {
-  const clipped = await view(page).evaluate((area) => {
-    const rect = area.getBoundingClientRect();
-    const outside = [...area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code')]
-      .filter(el => el.getClientRects().length && (el.getBoundingClientRect().right > rect.right + 1 || el.getBoundingClientRect().left < rect.left - 1));
+function clippedControls(page: Page) {
+  return view(page).evaluate((area) => {
+    const controls = area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code');
+    const outside = [area, ...controls].filter(el => {
+      if (!el.getClientRects().length) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.left < -1 || rect.right > window.innerWidth + 1) return true;
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        if (box !== area && getComputedStyle(box).overflowX === 'visible') continue;
+        const left = box.getBoundingClientRect().left + box.clientLeft;
+        if (rect.left < left - 1 || rect.right > left + box.clientWidth + 1) return true;
+      }
+      return false;
+    });
     return outside.map(el => el.outerHTML.slice(0, 100));
   });
-  expect(clipped).toEqual([]);
 }
+
+async function fits(page: Page) {
+  expect(await clippedControls(page)).toEqual([]);
+}
+
+test('Factory learning detects a clipped control inside the factory or beyond the viewport', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setContent(`<section aria-label="Usine" style="width: 500px">
+    <button style="margin-left: 400px">Outside</button>
+    <div style="width: 30px; overflow: hidden"><button style="width: 80px">Clipped</button></div>
+    <button>Visible</button>
+  </section>`);
+  expect(await clippedControls(page)).toEqual([
+    expect.stringContaining('<section'), expect.stringContaining('>Outside<'), expect.stringContaining('>Clipped<'),
+  ]);
+});
 
 test('Factory learning shows the plan pilot before the first order closes', { tag: '@flow' }, async ({ page }) => {
   await factory(page, [reading], (peer) => {
@@ -2271,6 +2295,39 @@ test('Factory learning hides a reused thread from the study details when the boa
   const kept = decision(page, 'Préserver les cas limites');
   await kept.locator('summary').first().click();
   await expect(kept.getByRole('button', { name: /Voir son agent/ })).toHaveCount(0);
+});
+
+test('Factory learning follows the launched order through delivery or abandonment', { tag: '@component' }, async () => {
+  for (const phase of ['delivered', 'abandoned'] as const) {
+    const peer = factoryPeer(now);
+    learned(peer);
+    const item = peer.study!.improvements[0];
+    const act = (change: LearningChange) => peer.act({ act: 'learn', id: item.id, revision: item.learning!.revision, change });
+    const read = async () => ((await peer.handle({})) as OrderPage).study!.improvements[0].learning!;
+    expect(act({ kind: 'launch' })).toMatchObject({ refused: null });
+    const work = peer.orders[0];
+    expect(await read()).toMatchObject({ stage: 'working', pr: null, workKind: 'order' });
+    expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+
+    const closed = { ...work, phase, closedAt: now, pr: pull };
+    for (const other of [undefined, { ...closed, project: 'api' }, { ...closed, createdAt: work.createdAt + 1 }]) {
+      peer.orders = other ? [other] : [];
+      expect(await read()).toMatchObject({ stage: 'unknown', pr: null, canVerify: false });
+      expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+    }
+
+    peer.orders = [closed];
+    if (phase === 'abandoned') {
+      expect(await read()).toMatchObject({ stage: 'abandoned', pr: 7 });
+      expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+      continue;
+    }
+    expect(await read()).toMatchObject({ stage: 'merged', pr: 7 });
+    expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+    expect(await read()).toMatchObject({ stage: 'observing', pr: 7 });
+    expect(act({ kind: 'verdict', verdict: 'inconclusive', orders: [], finding: 'No later orders.' })).toMatchObject({ refused: null });
+    expect(await read()).toMatchObject({ stage: 'evaluated', pr: 7 });
+  }
 });
 
 test('Factory learning wakes a waiting page when only the launched thread changes', { tag: '@component' }, async () => {

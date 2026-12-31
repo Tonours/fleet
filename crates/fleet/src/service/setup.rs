@@ -468,13 +468,49 @@ fn copy_tree(source: &Path, target: &Path, skip: &Path) -> Outcome<()> {
         .map_err(|error| fs_fail(&error, "copyfile", source))
 }
 
+/// Copies from `source` what `target` no longer has: a cleaner or a security tool can take a file away from a copy
+/// whose commit stays the same. What is still there is left as it is. `scratch` is always a folder, as `prune` expects.
+fn mend(options: &ServiceOptions, source: &Path, target: &Path, scratch: &Path) -> Outcome<()> {
+    let git = options.root.join(".git");
+    let folder = |path: &Path| fs::symlink_metadata(path).map(|meta| meta.is_dir());
+    match folder(target) {
+        Ok(kept) => {
+            if !kept || !folder(source).map_err(|error| fs_fail(&error, "lstat", source))? {
+                return Ok(());
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir(scratch).map_err(|error| fs_fail(&error, "mkdir", scratch))?;
+            let staged = scratch.join("lost");
+            let put = copy_tree(source, &staged, &git).and_then(|()| {
+                fs::rename(&staged, target).map_err(|error| fs_fail(&error, "rename", target))
+            });
+            let _ = fs::remove_dir_all(scratch);
+            put?;
+            options.say(&format!("put back {}", target.display()));
+            return Ok(());
+        }
+        Err(error) => return Err(fs_fail(&error, "lstat", target)),
+    }
+    for entry in fs::read_dir(source).map_err(|error| fs_fail(&error, "scandir", source))? {
+        let entry = entry.map_err(|error| fs_fail(&error, "scandir", source))?;
+        let path = entry.path();
+        if path != git {
+            mend(options, &path, &target.join(entry.file_name()), scratch)?;
+        }
+    }
+    Ok(())
+}
+
 async fn snapshot(options: &ServiceOptions, apps: &Path) -> Outcome<String> {
     let sha = commit_of(options).await?;
     let real = apps.join(&sha);
-    if !real.exists() {
-        let temp = apps.join(format!(".tmp-{}", std::process::id()));
+    let temp = apps.join(format!(".tmp-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    if real.exists() {
+        mend(options, &options.root, &real, &temp)?;
+    } else {
         let git = options.root.join(".git");
-        let _ = fs::remove_dir_all(&temp);
         copy_tree(&options.root, &temp, &git)?;
         match fs::rename(&temp, &real) {
             Ok(()) => options.say(&format!(

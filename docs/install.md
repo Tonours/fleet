@@ -182,7 +182,7 @@ With the plugin, run the action `fleet: update`:
 herdr plugin action invoke fleet-update --plugin fleet
 ```
 
-It runs `herdr plugin update fleet --yes`, then activates the new version, which restarts the daemon on it. An update herdr reports as unchanged restarts nothing.
+It runs `herdr plugin update fleet --yes`, then activates the new version, which restarts the daemon on it. An update herdr reports as unchanged restarts nothing. From the installed plugin, it puts back a file that the copy in `<data dir>/app` has lost.
 
 Each update fetches the published binaries or builds from source, as at install. If the build fails, herdr keeps the installed version. Read the build error, fix the local requirement and retry.
 

@@ -50,9 +50,11 @@ const taken = (at: Element) =>
 /** Keeps the horizontal fade and the measured height of each unfolded diff. */
 function watchDiff(lines: HTMLPreElement) {
   const block = lines.parentElement!;
+  const pane = lines.closest('.scroller');
   const skips = CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', '1px');
   let measured: DOMRectReadOnly | undefined;
   let keep = 0;
+  let drawnForJump = false;
   const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
   const sizes = new ResizeObserver((changed) => {
     const box = changed.find(({ target }) => target === block)?.contentRect;
@@ -64,7 +66,7 @@ function watchDiff(lines: HTMLPreElement) {
     /** Let every block's observer read before any block starts skipping. */
     keep = requestAnimationFrame(() => {
       block.style.containIntrinsicBlockSize = `${box.height}px`;
-      block.style.contentVisibility = 'auto';
+      if (!drawnForJump) block.style.contentVisibility = 'auto';
     });
   });
   const measure = () => {
@@ -74,9 +76,24 @@ function watchDiff(lines: HTMLPreElement) {
     sizes.unobserve(block);
     sizes.observe(block);
   };
+  /** After a jump the engine can leave a newly visible block blank until the next frame. */
+  const show = () => {
+    const view = pane!.getBoundingClientRect();
+    const { top, bottom } = block.getBoundingClientRect();
+    if (bottom > view.top && top < view.bottom) {
+      if (lines.checkVisibility?.({ contentVisibilityAuto: true }) === false) {
+        drawnForJump = true;
+        block.style.contentVisibility = '';
+      }
+    } else if (drawnForJump) {
+      drawnForJump = false;
+      if (measured) block.style.contentVisibility = 'auto';
+    }
+  };
   if (skips) {
     sizes.observe(block);
     document.fonts.addEventListener('loadingdone', measure);
+    pane?.addEventListener('scroll', show, { passive: true });
   } else sizes.observe(lines);
   sizes.observe(lines.firstElementChild!);
   lines.addEventListener('scroll', read, { passive: true });
@@ -86,6 +103,7 @@ function watchDiff(lines: HTMLPreElement) {
     if (skips) {
       cancelAnimationFrame(keep);
       document.fonts.removeEventListener('loadingdone', measure);
+      pane?.removeEventListener('scroll', show);
       block.style.contentVisibility = '';
       block.style.containIntrinsicBlockSize = '';
     }

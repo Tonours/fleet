@@ -1286,13 +1286,16 @@ async function diffPositions(page: Page, skipped?: boolean) {
       pane.scrollTop += row - pane.getBoundingClientRect().top - 100 + (index === 2 ? height / 2 : 0);
       const top = pane.scrollTop;
       const frames = [];
+      const paints = [];
       for (let i = 0; i < 4; i++) {
         await new Promise((done) => requestAnimationFrame(done));
         frames.push(pane.scrollTop - top);
+        paints.push(block.querySelector('code')!.checkVisibility({ contentVisibilityAuto: true }));
       }
-      return frames;
+      return { frames, paints };
     }, index);
-    expect(positions).toEqual([0, 0, 0, 0]);
+    expect(positions.frames).toEqual([0, 0, 0, 0]);
+    if (skipped) expect(positions.paints).toEqual([true, true, true, true]);
     if (skipped) await expect.poll(invisible).toEqual(index === 2 ? [true, false] : [false, true]);
     expect(await geometry()).toEqual(before);
   }

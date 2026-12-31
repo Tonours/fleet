@@ -3,7 +3,7 @@ import { beside, day, morning } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { confirm, find, hide, invitation, journal, menu, open, request, result, seedMessages, source, tool } from './rig';
-import { pocket, small } from './phone';
+import { heard, pocket, small } from './phone';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -341,7 +341,13 @@ test.describe('a phone', () => {
     await expect.poll(next.waiting).toBe(true);
     next.release(last);
     await expect(dialog.locator('button[data-waiting]')).toHaveCount(0);
+    /** It fails once the good reading is there: that one stays. */
+    const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
+    await heard(page, 'snapshot', read + 1);
+    await expect(dialog.getByText('Connecté', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(source(page)).toHaveAccessibleName(/^Source Fleet : atelier, (?!hors connexion)/);
   });
 
   test('back from sleep, Fleet reads again at once and says how old the rest is', { tag: '@flow' }, async ({ page }) => {

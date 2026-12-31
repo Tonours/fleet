@@ -29,7 +29,7 @@ export async function pocket(page: Page, commands: Commands = {}) {
       set(value: typeof internals) {
         internals = {
           async invoke(name, query) {
-            if (!name.startsWith('phone_')) return value.invoke(name, query);
+            if (!name.startsWith('phone_')) return value.invoke(name, query).finally(() => performance.mark(name));
             const reply = await native.pocket(name, query);
             performance.mark(name);
             if ('failure' in reply) throw reply.failure;

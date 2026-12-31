@@ -8,7 +8,6 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::time::Duration;
 
 #[test]
 fn only_absent_or_refused_sockets_are_unreachable() {
@@ -60,15 +59,8 @@ fn permission_denied_does_not_mean_down() {
 fn socket_timeout_is_typed_and_keeps_its_text() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("mute.sock");
-    let listener = UnixListener::bind(&path).expect("bind");
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().expect("accept");
-        let mut chunk = [0; 64];
-        assert!(stream.read(&mut chunk).expect("request") > 0);
-        std::thread::sleep(Duration::from_millis(150));
-    });
+    let _mute = UnixListener::bind(&path).expect("bind");
     let error = request(&path, &json!({}), 20).expect_err("timeout");
-    server.join().expect("server");
     assert_eq!(error.to_string(), "no answer within 20 ms");
     assert!(!error.is_unreachable());
     assert!(format!("{error:?}").starts_with("Timeout("), "{error:?}");

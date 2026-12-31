@@ -7,7 +7,9 @@ import { large, pocket } from './phone';
 import { faint, find, focusMark, headline, inSight, poll, request, seedMessages, shapes, tinted, unmarked, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
-test.beforeEach(({ page }) => page.clock.install({ time: now }));
+test.beforeEach(({ page }, info) => {
+  if (!info.tags.includes('@diff-layout')) return page.clock.install({ time: now });
+});
 
 const sizes = { one: { width: 390, height: 844 }, two: { width: 1512, height: 944 }, three: { width: 2560, height: 1440 } };
 
@@ -1302,7 +1304,7 @@ async function diffPositions(page: Page, skipped?: boolean) {
 }
 
 for (const size of ['two', 'one'] as const) {
-  test(`Uneven changes keep their places while scrolling in a ${size}-column window`, { tag: ['@flow', '@diff'] }, async ({ page, browserName }) => {
+  test(`Uneven changes keep their places while scrolling in a ${size}-column window`, { tag: ['@flow', '@diff', '@diff-layout'] }, async ({ page, browserName }) => {
     await start(page, size, uneven());
     if (size === 'one') await opens(page, 'Iris');
     await expect(rows(page)).toHaveCount(3);
@@ -1329,6 +1331,25 @@ for (const size of ['two', 'one'] as const) {
     }
   });
 }
+
+test('Offscreen diffs resize with the text at the same width', { tag: ['@flow', '@diff', '@diff-layout'] }, async ({ page, browserName }) => {
+  await start(page, 'two', uneven());
+  await expect(rows(page)).toHaveCount(3);
+  await unfoldAll(page);
+  const last = code(page, 'c.ts');
+  if (browserName === 'chromium') {
+    await expect.poll(() => last.evaluate((pre) => pre.checkVisibility({ contentVisibilityAuto: true }))).toBe(false);
+  }
+  const box = () => last.evaluate((pre) => {
+    const { width, height } = pre.parentElement!.getBoundingClientRect();
+    return { width, height };
+  });
+  const before = await box();
+  await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
+  await expect.poll(async () => (await box()).height).toBeGreaterThan(before.height * 1.2);
+  expect((await box()).width).toBe(before.width);
+  await diffPositions(page, browserName === 'chromium' ? true : undefined);
+});
 
 test('Uneven changes keep their places on a phone, and a tap reads one file at a time', { tag: ['@flow', '@diff'] }, async ({ browser, browserName }) => {
   const context = await browser.newContext({ ...large, reducedMotion: 'reduce' });
@@ -1428,8 +1449,7 @@ test('L marks the file whose last line shows, before the next one that shows who
   };
   await words(page).evaluate((el, by) => (el.scrollTop += by), (await left()) - 24);
   await expect.poll(left, 'its last line, and what is under it').toBe(24);
-  /** The paint clip of a diff can take a fraction of a CSS pixel. */
-  await expect(code(page, 'b.ts')).toBeInViewport({ ratio: 0.999 });
+  await expect(code(page, 'b.ts')).toBeInViewport({ ratio: 1 });
   await page.keyboard.press('l');
   await expect(readOnes(page)).toHaveText([/a\.ts/]);
 });

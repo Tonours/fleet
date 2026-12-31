@@ -47,6 +47,67 @@ const taken = (at: Element) =>
   !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
   (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
 
+type DiffPosition = (view: DOMRectReadOnly) => (() => void) | undefined;
+const diffPanes = new WeakMap<Element, { positions: Set<DiffPosition>; scroll: () => void }>();
+
+/** Read the positions of all diffs in a pane before changing any of them. */
+function followsDiffs(pane: Element, position: DiffPosition) {
+  let watching = diffPanes.get(pane);
+  if (!watching) {
+    const positions = new Set<DiffPosition>();
+    const scroll = () => {
+      const view = pane.getBoundingClientRect();
+      const writes = [...positions].map((read) => read(view));
+      for (const apply of writes) apply?.();
+    };
+    watching = { positions, scroll };
+    diffPanes.set(pane, watching);
+    pane.addEventListener('scroll', scroll, { passive: true });
+  }
+  const { positions, scroll } = watching;
+  positions.add(position);
+  return () => {
+    positions.delete(position);
+    if (positions.size) return;
+    pane.removeEventListener('scroll', scroll);
+    diffPanes.delete(pane);
+  };
+}
+
+let diffText: { measures: Set<() => void>; remove: () => void } | undefined;
+
+/** A rem can change with the width fixed. Re-read the code and its scrollbar at that size. */
+function followsDiffText(measure: () => void) {
+  if (!diffText) {
+    const measures = new Set<() => void>();
+    const again = () => { for (const read of measures) read(); };
+    const probe = document.createElement('span');
+    probe.ariaHidden = 'true';
+    probe.style.cssText = 'position:fixed;width:0;height:1rem;visibility:hidden';
+    document.body.append(probe);
+    let height = 0;
+    const sizes = new ResizeObserver(([{ contentRect }]) => {
+      if (height && contentRect.height !== height) again();
+      height = contentRect.height;
+    });
+    sizes.observe(probe);
+    document.fonts.addEventListener('loadingdone', again);
+    diffText = { measures, remove: () => {
+      document.fonts.removeEventListener('loadingdone', again);
+      sizes.disconnect();
+      probe.remove();
+    } };
+  }
+  const { measures, remove } = diffText;
+  measures.add(measure);
+  return () => {
+    measures.delete(measure);
+    if (measures.size) return;
+    remove();
+    diffText = undefined;
+  };
+}
+
 /** Keeps the horizontal fade and the measured height of each unfolded diff. */
 function watchDiff(lines: HTMLPreElement) {
   const block = lines.parentElement!;
@@ -54,7 +115,7 @@ function watchDiff(lines: HTMLPreElement) {
   const skips = CSS.supports('content-visibility', 'auto') && CSS.supports('contain-intrinsic-block-size', '1px');
   let measured: DOMRectReadOnly | undefined;
   let keep = 0;
-  let drawnForJump = false;
+  let visibility = '';
   const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
   const sizes = new ResizeObserver((changed) => {
     const box = changed.find(({ target }) => target === block)?.contentRect;
@@ -65,36 +126,30 @@ function watchDiff(lines: HTMLPreElement) {
     cancelAnimationFrame(keep);
     /** Let every block's observer read before any block starts skipping. */
     keep = requestAnimationFrame(() => {
+      keep = 0;
       block.style.containIntrinsicBlockSize = `${box.height}px`;
-      if (!drawnForJump) block.style.contentVisibility = 'auto';
+      block.style.contentVisibility = visibility;
     });
+    if (pane) show(pane.getBoundingClientRect());
   });
   const measure = () => {
     cancelAnimationFrame(keep);
+    keep = 0;
     measured = undefined;
     block.style.contentVisibility = '';
     sizes.unobserve(block);
     sizes.observe(block);
   };
-  /** After a jump the engine can leave a newly visible block blank until the next frame. */
-  const show = () => {
-    const view = pane!.getBoundingClientRect();
+  /** Keep visible lines drawn for the next paint and for a key that reads their position before then. */
+  const show: DiffPosition = (view) => {
+    if (!measured) return;
     const { top, bottom } = block.getBoundingClientRect();
-    if (bottom > view.top && top < view.bottom) {
-      if (lines.checkVisibility?.({ contentVisibilityAuto: true }) === false) {
-        drawnForJump = true;
-        block.style.contentVisibility = '';
-      }
-    } else if (drawnForJump) {
-      drawnForJump = false;
-      if (measured) block.style.contentVisibility = 'auto';
-    }
+    visibility = bottom <= view.top || top >= view.bottom ? 'auto' : '';
+    if (!keep && block.style.contentVisibility !== visibility) return () => { block.style.contentVisibility = visibility; };
   };
-  if (skips) {
-    sizes.observe(block);
-    document.fonts.addEventListener('loadingdone', measure);
-    pane?.addEventListener('scroll', show, { passive: true });
-  } else sizes.observe(lines);
+  const stopText = skips ? followsDiffText(measure) : undefined;
+  const stopScroll = skips && pane ? followsDiffs(pane, show) : undefined;
+  sizes.observe(skips ? block : lines);
   sizes.observe(lines.firstElementChild!);
   lines.addEventListener('scroll', read, { passive: true });
   return () => {
@@ -102,8 +157,8 @@ function watchDiff(lines: HTMLPreElement) {
     lines.removeEventListener('scroll', read);
     if (skips) {
       cancelAnimationFrame(keep);
-      document.fonts.removeEventListener('loadingdone', measure);
-      pane?.removeEventListener('scroll', show);
+      stopText?.();
+      stopScroll?.();
       block.style.contentVisibility = '';
       block.style.containIntrinsicBlockSize = '';
     }

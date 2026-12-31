@@ -206,7 +206,7 @@ function Question({
       if (!target) return;
       e.preventDefault();
       e.stopPropagation();
-      broughtBack(target);
+      if (broughtBack(target) === 'covered') return;
       if (idx === ordered.length) return openField(true);
       toggleOption(ordered[idx].option.key);
       target.focus();
@@ -697,7 +697,7 @@ const answerable = (q: Prompt) => q.status === 'open' && q.canReview !== false;
 /** One question, which waits for no answer any more. */
 const over = ({ successor, questions }: Detail) => questions.length === 1 && !successor && !answerable(questions[0]);
 /** The owner chose or wrote something. */
-const prepared = (draft?: Draft) => !!draft?.answers.some(({ keys, text }) => keys.length || text?.trim());
+const prepared = (draft?: Pick<Draft, 'answers'>) => !!draft?.answers.some(({ keys, text }) => keys.length || text?.trim());
 /** An answer left, and no reply came. */
 const doubt = 'Réception à vérifier. Aucun renvoi automatique.';
 
@@ -828,8 +828,29 @@ function Renewed({
   );
 }
 
-/** An answer that came from elsewhere. */
-const answerOf = ({ id, answer }: Prompt): Answer => ({ id, keys: answer?.key ? [answer.key] : [], text: answer?.text });
+/** Multiple choices arrive as successive [key] labels, including their line breaks, followed by the owner's note. */
+function answerOf({ id, answer, mode, options, max }: Prompt): Answer {
+  if (mode !== 'multiple' || !answer?.text) return { id, keys: answer?.key ? [answer.key] : [], text: answer?.text };
+  const keys: string[] = [];
+  let text = answer.text;
+  while (text && keys.length < (max ?? options.length)) {
+    const choice = options.find(({ key, label }) => {
+      const line = `[${key}] ${label}`;
+      return !keys.includes(key) && (text === line || text.startsWith(line + '\n'));
+    });
+    if (!choice) break;
+    keys.push(choice.key);
+    text = text.slice(`[${choice.key}] ${choice.label}`.length + 1);
+  }
+  return { id, keys, text };
+}
+
+/** A wording change clears the current answer. Its old choices belong to the old labels. */
+function preparedFor(q: Prompt, draft: Draft) {
+  const current = earlier(q, { questions: draft.detail.questions, answers: draft.answers });
+  const old = earlier(q, draft.previous);
+  return (current && had(current.before, current.answer)) || (old && had(old.before, old.answer)) || '';
+}
 
 /** A question that waits for no answer any more: who answered it, or that its agent took it back. */
 function Ended({ q, at, said }: { q: Prompt; at: string; said: string }) {
@@ -1095,7 +1116,7 @@ export function Decision({
         setProblem('Fleet n’a rien reçu. Recharge la question, puis envoie ta réponse à nouveau.');
       } else if (result.state === 'conflict') {
         /** It leaves with the reading that no longer has it. What the owner prepared for it, or opened besides, stays with what became of it. */
-        if (quiet && item && over(result) && view && !prepared(draft)) return;
+        if (quiet && item && over(result) && view && !prepared(draft) && !prepared(draft?.previous)) return;
         if (conflict?.revision !== result.revision) keepFocusInCard(false);
         setEditingFromReview(false);
         setConflict(result);
@@ -1407,7 +1428,7 @@ export function Decision({
                 pictured={!!current && pictured(current)}
                 told={
                   ended ? (
-                    <Ended q={ended} at={poll.at} said={draft ? had(draft.detail.questions[0], draft.answers[0]) : ''} />
+                    <Ended q={ended} at={poll.at} said={draft ? preparedFor(ended, draft) : ''} />
                   ) : left && unsure ? (
                     <News warns title="Ta réponse est peut-être arrivée">
                       Tu as répondu {new Intl.ListFormat('fr').format(partsOf(left.detail.questions[0], left.answers[0]))}, mais Fleet n’a

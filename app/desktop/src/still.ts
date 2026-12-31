@@ -39,7 +39,9 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
       const at = document.activeElement;
-      const field = at instanceof HTMLTextAreaElement && el.contains(at) ? at.closest<HTMLElement>('[data-target]') : null;
+      const own = at instanceof HTMLTextAreaElement && el.contains(at) ? at.closest<HTMLElement>('[data-target], [data-level]') : null;
+      /** What stands in a margin goes with the row that it is level with. */
+      const field = own?.dataset.level ? candidates.find((row) => row.dataset.target === own.dataset.level) : own;
       const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
       const wanted = reads?.();
       const first = field ?? ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0]);

@@ -198,7 +198,7 @@ function KnownPull({
     const now = card(was.id);
     if (!now || !was.still()) return;
     now.closest('.scroller')!.scrollTop += now.getBoundingClientRect().top - was.top;
-    if (document.activeElement === title.current) lineOf(now)?.focus({ preventScroll: true });
+    if (document.activeElement === title.current) (now.matches('[data-line]') ? now : lineOf(now))?.focus({ preventScroll: true });
   }, [shown]);
   const pressed = useRef<HTMLElement>(null);
   /** The keyboard goes on from the first file that came, one still to read if there is one, unless the owner went elsewhere meanwhile. */
@@ -310,6 +310,7 @@ function KnownPull({
           head={known.head}
           desk={desk}
           corrects={corrects}
+          margin={holder?.margin}
         />
       )}
       {counted && shown.length < counted.changed && (

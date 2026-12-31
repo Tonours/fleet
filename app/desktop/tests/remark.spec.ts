@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
-import { changed, many, opens, pulls, table } from './pull';
+import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
 import { poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -21,12 +21,10 @@ async function start(page: Page, pull = written(), size = { width: 1512, height:
 }
 
 const section = (page: Page) => beside(page).locator('[data-part=agent-pull]');
-const code = (page: Page, path = 'src/rates.ts') => section(page).getByRole('group', { name: 'Changements de ' + path });
-/** A line by its number after the change, or by the one it had before when the change took it away. */
-const line = (page: Page, number: number, path?: string) =>
-  code(page, path).locator('[data-part=code-line]:not([data-sign="-"])').filter({ has: page.locator('[data-part=number] > :nth-child(2)').getByText(String(number), { exact: true }) });
-const taken = (page: Page, number: number, path?: string) =>
-  code(page, path).locator('[data-part=code-line][data-sign="-"]').filter({ has: page.locator('[data-part=number] > :first-child').getByText(String(number), { exact: true }) });
+const code = (page: Page, path?: string) => codeIn(section(page), path);
+const line = (page: Page, number: number, path?: string) => lineIn(code(page, path), number);
+/** A line that the change took away, by the number it had. */
+const taken = (page: Page, number: number, path?: string) => lineIn(code(page, path), number, true);
 const field = (page: Page, n: number) => boxes(page).getByRole('textbox', { name: new RegExp(`^Correction ${n},`) });
 const boxes = (page: Page) => section(page).locator('[data-part=remark]');
 const box = (page: Page, n: number) => boxes(page).filter({ has: page.getByRole('textbox', { name: new RegExp(`^Correction ${n},`) }) });

@@ -29,7 +29,7 @@ export function broughtBack(target: HTMLElement) {
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */
 export function clearing(main: HTMLElement) {
   let { top, bottom } = main.getBoundingClientRect();
-  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .foot')) {
+  for (const part of main.querySelectorAll<HTMLElement>('[data-part=head], [data-part=factory-head], .order-steps, .order-who, .foot')) {
     if (!part.getClientRects().length || getComputedStyle(part).position !== 'sticky') continue;
     const box = part.getBoundingClientRect();
     if (part.matches('.foot')) bottom = Math.min(bottom, box.top);
@@ -50,8 +50,10 @@ export function showLine(line: HTMLElement) {
   brings(line.closest<HTMLElement>('.scroller')!, top - 2 * height, bottom + 2 * height);
 }
 
-/** The line that a correction is about: it stands over it. */
+/** The line that a correction is about: it stands over it, or is level with it. */
 export function lineOf(card: Element) {
+  const level = card.getAttribute('data-level');
+  if (level) return card.closest('.scroller')!.querySelector<HTMLElement>(`[data-line][data-target="${CSS.escape(level)}"]`) ?? undefined;
   let over = card.previousElementSibling;
   while (over?.matches('[data-part=remark]')) over = over.previousElementSibling;
   return over instanceof HTMLElement && over.matches('[data-line]') ? over : undefined;
@@ -64,6 +66,13 @@ export function lineOf(card: Element) {
 export function showRemark(card: HTMLElement) {
   const page = card.closest<HTMLElement>('.scroller')!;
   const { top, bottom } = clearing(page);
+  const beside = card.matches('[data-level]') && lineOf(card)?.getBoundingClientRect();
+  /** In the margin the foot covers no line, and the box goes up over it as far as it can. */
+  if (beside) {
+    page.scrollTop += Math.min(beside.top - top, Math.max(0, beside.bottom - page.getBoundingClientRect().bottom));
+    const { top: first, bottom: last } = card.getBoundingClientRect();
+    return brings(page, first, last + 12);
+  }
   const box = card.getBoundingClientRect();
   const last = box.bottom + (bottom < page.getBoundingClientRect().bottom ? 24 : 12);
   const first = [lineOf(card)?.getBoundingClientRect().top ?? box.top, box.top].find((start) => last - start <= bottom - top);

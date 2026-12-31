@@ -25,6 +25,7 @@ import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
 import { inView, lineOf, showLine } from './inView';
+import { levels } from './level';
 import { behindModal } from './modal';
 import {
   byFolder,
@@ -90,6 +91,8 @@ interface Corrects {
   desk: Desk;
   /** Whether what they write can leave: without that, no line is a way to it. */
   corrects: boolean;
+  /** The margin where it stands, level with its line. Without one it is under it. */
+  margin?: HTMLElement | null;
 }
 
 type Version = { file: string; version: string };
@@ -99,8 +102,11 @@ type Version = { file: string; version: string };
  */
 export type Came = { hand?: Version; keys?: Version; led?: Version };
 
+/** What holds the place of these corrections on the page, when it is their line. */
+const targetOf = (here: readonly Correction[]) => (here.length ? 'remark:' + here[0].id : undefined);
+
 /** One line, with the numbers of what is asked there. One that can be corrected takes the focus. */
-const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = []) =>
+const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = [], target?: string) =>
   'same' in line ? (
     <span key={i} data-part="same">
       <span>
@@ -113,6 +119,7 @@ const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, he
       data-part="code-line"
       data-sign={line.sign?.trim() || undefined}
       data-line={isLine(line) ? i : undefined}
+      data-target={target}
       data-corrected={here.length ? '' : undefined}
       tabIndex={corrects && isLine(line) ? -1 : undefined}
     >
@@ -138,7 +145,7 @@ const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, he
  * A snapshot draws the page again every few seconds, and the changes of a commit stay the same. A correction draws its line
  * alone, and its box under it.
  */
-const Lines = memo(function Lines({ path, patch, head, desk, corrects }: { path: string; patch: string } & Corrects) {
+const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }: { path: string; patch: string } & Corrects) {
   const lines = useMemo(() => patchLines(patch), [patch]);
   const all = useMemo(() => lines.map((line, i) => drawn(path, corrects, line, i)), [path, lines, corrects]);
   const own = desk.useFile(path, head);
@@ -152,9 +159,59 @@ const Lines = memo(function Lines({ path, patch, head, desk, corrects }: { path:
   }, [lines, own]);
   return all.flatMap((line, i) => {
     const here = under.get(i);
-    return here ? [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)] : line;
+    if (!here) return line;
+    return margin
+      ? drawn(path, corrects, lines[i], i, here, targetOf(here))
+      : [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)];
   });
 });
+
+/** Puts each box of a margin level with its line, over the foot of the page and under the words that stand at its top. */
+function setLevels(margin: HTMLElement) {
+  if (!margin.getClientRects().length) return;
+  const { top, height } = margin.getBoundingClientRect();
+  const [words, foot] = ['.order-notes > div', '.foot'].map((part) => margin.parentElement!.querySelector<HTMLElement>(part)!);
+  const all = [...margin.children].map((room) => {
+    const card = room.firstElementChild as HTMLElement;
+    const figure = card.firstElementChild as HTMLElement;
+    const line = lineOf(card)!.getBoundingClientRect();
+    return { at: line.top + (line.height - figure.offsetHeight) / 2 - figure.offsetTop - top, end: line.bottom - top, height: card.offsetHeight };
+  });
+  const gap = 12;
+  const covered = foot.offsetHeight + gap;
+  levels(all, words.getBoundingClientRect().bottom - top + gap, covered, gap, height - covered).forEach(({ from, room, raise }, i) => {
+    const { style } = margin.children[i] as HTMLElement;
+    style.top = `${from}px`;
+    style.height = `${room}px`;
+    style.setProperty('--over', `${covered + raise}px`);
+  });
+}
+
+/** The corrections of these files, in the margin of the page: the files are unfolded, and their lines are there. */
+function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: HTMLElement } & Pick<Corrects, 'head' | 'desk'>) {
+  const own = desk.useAll(head);
+  const all = files.flatMap(({ path, patch }) => {
+    const lines = patchLines(patch ?? '');
+    const here = own.filter(({ file }) => file === path).map((one) => ({ one, at: foundAt(lines, one) ?? -1 }));
+    return here.filter(({ at }) => at >= 0).sort((a, b) => a.at - b.at).map(({ one, at }) => ({ one, target: targetOf(here.filter((other) => other.at === at).map(({ one }) => one)) }));
+  });
+  useLayoutEffect(() => {
+    const place = () => setLevels(margin);
+    place();
+    const sizes = new ResizeObserver(place);
+    const beside = margin.parentElement!.querySelectorAll('.order-notes > div, .foot');
+    for (const part of [margin, ...beside, ...margin.querySelectorAll('[data-part=remark]')]) sizes.observe(part);
+    return () => sizes.disconnect();
+  });
+  return createPortal(
+    all.map(({ one, target }) => (
+      <span key={one.id}>
+        <Remark desk={desk} one={one} level={target} />
+      </span>
+    )),
+    margin,
+  );
+}
 
 /** The corrections of these files, while they are folded. */
 function Asked({ files, head, desk }: { files: ChangedFile[] } & Pick<Corrects, 'head' | 'desk'>) {
@@ -284,6 +341,8 @@ export interface Holder {
   said: HTMLElement | null;
   /** How many are left to read, once some are there. */
   left: (files?: number) => void;
+  /** Where the corrections of their lines stand, level with them, when it has the room beside. */
+  margin: HTMLElement | null;
 }
 
 /**
@@ -308,6 +367,7 @@ export function FileChanges({
   head,
   desk,
   corrects,
+  margin,
 }: {
   /** The pull request: a file of another one with the same changes is another file to read. */
   id: string;
@@ -438,10 +498,9 @@ export function FileChanges({
       if (was && was.id !== one.id) desk.leave(was);
       desk.open.set(one);
     });
-    line.closest('.scroller')!.scrollTop += line.getBoundingClientRect().top - top;
-    let card = line.nextElementSibling;
-    while (card && !card.querySelector('textarea')) card = card.nextElementSibling;
-    writeIn(card as HTMLElement);
+    const page = line.closest('.scroller')!;
+    page.scrollTop += line.getBoundingClientRect().top - top;
+    writeIn(page.querySelector<HTMLElement>(`[data-remark="${one.id}"]`)!);
   }
 
   /** From one line that changed to the next, in the files that are unfolded. */
@@ -463,7 +522,7 @@ export function FileChanges({
     const line = target.closest<HTMLElement>('[data-line]') ?? lineOf(target.closest('[data-part=remark]') ?? target);
     /** As a hand does: a page that follows its end stops there too. */
     if (letter === 'c' && line) line.click();
-    else step(target, letter === 'k');
+    else step((target.closest('[data-level]') && line) || target, letter === 'k');
   };
 
   const mark = (file: ChangedFile) => {
@@ -521,7 +580,7 @@ export function FileChanges({
           <div className="lines">
             <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
               <code>
-                <Lines path={path} patch={patch} head={head} desk={desk} corrects={corrects} />
+                <Lines path={path} patch={patch} head={head} desk={desk} corrects={corrects} margin={margin} />
               </code>
             </pre>
           </div>
@@ -570,7 +629,7 @@ export function FileChanges({
         ref={list}
         aria-label="Fichiers changés"
         onFocus={({ target }) => {
-          const row = target.closest<HTMLElement>('[data-row]')!.dataset.row;
+          const row = target.closest<HTMLElement>('[data-row]')?.dataset.row;
           const file = own.find(({ path }) => path === row);
           came.current.keys = file && now(file);
         }}
@@ -627,6 +686,14 @@ export function FileChanges({
             </Fold>
           );
         })}
+        {margin && (
+          <Levels
+            files={groups.filter((group) => group.folder === undefined || open.has(folderRow(group))).flatMap(({ files }) => files).filter(({ path }) => open.has(path))}
+            head={head}
+            desk={desk}
+            margin={margin}
+          />
+        )}
       </ul>
     </section>
   );

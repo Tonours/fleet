@@ -24,7 +24,7 @@ const seen = (parts: NodeListOf<HTMLElement>) => [...parts].find((part) => part.
  * where it was left. On a phone it is only read again: the keyboard comes once a finger touches its words.
  */
 function leadTo({ id, file }: Correction, pull: Pull) {
-  const card = () => seen(document.querySelectorAll(`[data-target="remark:${id}"]`));
+  const card = () => seen(document.querySelectorAll(`[data-remark="${id}"]`));
   const change = seen(document.querySelectorAll(`[data-part=agent-pull][data-pull="${CSS.escape(identity(pull))}"]`));
   for (const row of rowsOf(file).reverse()) {
     if (card()) break;
@@ -39,12 +39,14 @@ function leadTo({ id, file }: Correction, pull: Pull) {
 }
 
 /** The corrections that an agent has not heard: each one is a press away, and one act sends them all with the word over it. */
-export function SendBack({ dialogue, name, act, word, off, leave }: {
+export function SendBack({ dialogue, name, act, word, held, off, leave }: {
   dialogue: Dialogue;
   name: string;
   act: RefObject<HTMLButtonElement | null>;
   /** To the word that goes with them. */
   word: () => void;
+  /** They hold a merge that is ready. */
+  held?: boolean;
   /** Nothing leaves for now. */
   off: boolean;
   /** They have left, and what had the focus here with them. */
@@ -131,7 +133,9 @@ export function SendBack({ dialogue, name, act, word, off, leave }: {
           <p className={cn('m-0 min-h-10 min-w-0 flex-[1_1_15rem] text-sm/5 text-pretty text-muted-foreground @lg:min-h-0', !behind && 'phone:hidden')}>
             {behind
               ? 'Un nouveau commit est là. Il s’affiche quand tu quittes ta correction.'
-              : `${name} ${many ? 'les' : 'la'} lit ${later ? 'à la fin de son tour' : 'tout de suite'}, puis les contrôles repartent à son prochain commit.`}
+              : held
+                ? `Pour fusionner sans attendre, retire-${many ? 'les' : 'la'}.`
+                : `${name} ${many ? 'les' : 'la'} lit ${later ? 'à la fin de son tour' : 'tout de suite'}, puis les contrôles repartent à son prochain commit.`}
           </p>
         </WaitingLine>
       </div>

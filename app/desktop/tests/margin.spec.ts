@@ -1,0 +1,178 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { changed, codeIn, lineIn, table } from './pull';
+import { poll, visit } from './rig';
+import { agent, lineOf, pr, ready, reviewing, sheet, worker, works } from './sheet';
+
+test.use({ timezoneId: 'Europe/Paris' });
+
+const line = (page: Page, number: number) => lineIn(codeIn(sheet(page)), number);
+const boxes = (page: Page) => sheet(page).locator('[data-part=remark]');
+const field = (page: Page, n: number) => boxes(page).getByRole('textbox', { name: new RegExp(`^Correction ${n},`) });
+const box = (page: Page, n: number) => boxes(page).filter({ has: page.getByRole('textbox', { name: new RegExp(`^Correction ${n},`) }) });
+const figure = (on: Locator) => on.locator('[data-part=figure]');
+const foot = (page: Page) => agent(page).locator('.foot');
+const act = (page: Page, name: string) => foot(page).getByRole('button', { name, exact: true });
+const merge = (page: Page) => agent(page).getByRole('link', { name: 'Fusionner #241' });
+const place = async (part: Locator) => (await part.boundingBox())!;
+const top = async (part: Locator) => (await place(part)).y;
+const bottom = async (part: Locator) => {
+  const { y, height } = await place(part);
+  return y + height;
+};
+/** How far a box is from its line, by the middle of their numbers. */
+const off = async (page: Page, n: number, number: number) => {
+  const [one, other] = await Promise.all([figure(box(page, n)), line(page, number).locator('[data-part=number]')].map(place));
+  return Math.abs(one.y + one.height / 2 - other.y - other.height / 2);
+};
+/** Puts a line so many pixels under the top of its page. */
+const puts = (on: Locator, under: number) =>
+  on.evaluate((line, under) => {
+    const page = line.closest('.scroller')!;
+    page.scrollTop += line.getBoundingClientRect().top - page.getBoundingClientRect().top - under;
+  }, under);
+
+/** The sheet of an order whose change has lines to correct. */
+async function start(page: Page, one = ready(), size = { width: 1440, height: 900 }, more?: Parameters<typeof works>[2]) {
+  await page.setViewportSize(size);
+  const rig = await works(page, [one], more);
+  rig.pull.files = [table(), changed('src/241.ts'), changed('ci.yml')];
+  await visit(page, 'Usine');
+  await lineOf(page, one.id).click();
+  await expect(sheet(page).locator('[data-row="src/rates.ts"]')).toBeVisible();
+  return rig;
+}
+/** Writes a correction on this line, and stays in it. */
+async function corrects(page: Page, number: number, words: string, n = 1) {
+  await line(page, number).click();
+  await expect(field(page, n)).toBeFocused();
+  await page.keyboard.type(words);
+}
+
+test('On the sheet of an order a correction stands in the margin, level with its line, and nothing of the code moves', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await puts(line(page, 9), 300);
+  const lines = () => Promise.all([9, 10].map((number) => place(line(page, number))));
+  const before = await lines();
+  await corrects(page, 9, 'Garde le jour.');
+  await expect(field(page, 1)).toHaveAccessibleName('Correction 1, src/rates.ts, ligne 9');
+  expect(await lines()).toEqual(before);
+  expect(await off(page, 1, 9)).toBeLessThan(2);
+  const [margin, card] = [await place(agent(page)), await place(box(page, 1))];
+  expect(card.x).toBeGreaterThan(margin.x);
+  expect(card.x + card.width).toBeLessThan(margin.x + margin.width);
+  await expect(figure(line(page, 9))).toHaveText('1');
+  await page.keyboard.press('Escape');
+  await expect(line(page, 9)).toBeFocused();
+  await page.keyboard.press('c');
+  await expect(field(page, 1)).toBeFocused();
+});
+
+test('A line at the foot of the page has its box over what sends it, then level with it as the page goes', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await puts(line(page, 60), (await place(sheet(page))).height - 40);
+  const before = await top(line(page, 60));
+  await corrects(page, 60, 'Compte la nuit.');
+  expect(await top(line(page, 60))).toBeCloseTo(before, 0);
+  await expect.poll(async () => (await top(foot(page))) - (await bottom(box(page, 1)))).toBeCloseTo(12, 0);
+  await expect(box(page, 1)).toBeInViewport({ ratio: 1 });
+  await line(page, 60).hover();
+  await page.mouse.wheel(0, 420);
+  await expect.poll(() => off(page, 1, 60)).toBeLessThan(2);
+  await page.mouse.wheel(0, -420);
+  await expect.poll(async () => (await top(foot(page))) - (await bottom(box(page, 1)))).toBeCloseTo(12, 0);
+});
+
+test('Two boxes never cover each other, however long one gets', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await puts(line(page, 9), 200);
+  await corrects(page, 11, 'Deux.');
+  await corrects(page, 9, 'Un.', 2);
+  const room = async () => (await top(box(page, 1))) - (await bottom(box(page, 2)));
+  await expect.poll(room).toBeCloseTo(12, 0);
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Enter');
+  await page.keyboard.type('Encore.');
+  await expect.poll(room).toBeCloseTo(12, 0);
+  expect(await off(page, 2, 9)).toBeLessThan(2);
+  await expect(field(page, 2)).toBeFocused();
+});
+
+test('A box stands under the words of the agent, and comes with its line where they are longer than the page', { tag: '@flow' }, async ({ page }) => {
+  await start(page, ready(), undefined, { subjects: [{ ...worker, said: Array.from({ length: 24 }, (_, i) => `Ligne ${i} de ce que je t’explique.`).join('\n\n') }] });
+  await line(page, 9).click();
+  await expect(field(page, 1)).toBeFocused();
+  const words = agent(page).getByRole('region', { name: 'Ce que dit Iris' }).locator('> div');
+  expect((await top(box(page, 1))) - (await bottom(words))).toBeGreaterThanOrEqual(12);
+  for (const part of [box(page, 1), line(page, 9).locator('[data-part=number]')]) await expect(part).toBeInViewport({ ratio: 1 });
+});
+
+test('Without a margin a box is under its line: in one column, or while the whole talk takes its place', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  const under = async () => (await top(box(page, 1))) - (await bottom(line(page, 9)));
+  expect(await under()).toBeLessThan(0);
+  await agent(page).getByRole('button', { name: 'Échange' }).click();
+  await expect.poll(under).toBeCloseTo(8, 0);
+  await expect(field(page, 1)).toHaveValue('Garde le jour.');
+  await agent(page).getByRole('button', { name: 'Fermer l’échange' }).click();
+  await expect.poll(() => off(page, 1, 9)).toBeLessThan(2);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect.poll(under).toBeCloseTo(8, 0);
+});
+
+test('A page that turns round while one writes keeps the box, the words and the caret', { tag: '@flow' }, async ({ page }) => {
+  await start(page, ready(), { width: 390, height: 844 });
+  await sheet(page).locator('[data-row="src/rates.ts"] > details > summary').click();
+  await corrects(page, 9, 'Garde le jour.');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowLeft');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => off(page, 1, 9)).toBeLessThan(2);
+  await expect(field(page, 1)).toBeFocused();
+  await page.keyboard.type('bon ');
+  await expect(field(page, 1)).toHaveValue('Garde le bon jour.');
+});
+
+test('While corrections wait the merge is not offered, and what sends them stands in its place', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page);
+  await expect(merge(page)).toBeVisible();
+  await corrects(page, 9, 'Garde le jour.');
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
+  await expect(merge(page)).toHaveCount(0);
+  await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-la.');
+  await corrects(page, 11, 'Et la nuit.', 2);
+  await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-les.');
+  for (const n of [1, 2]) await sheet(page).getByRole('button', { name: `Retirer la correction ${n}` }).click();
+  await expect(merge(page)).toBeVisible();
+  await expect(foot(page).getByRole('textbox')).toHaveAttribute('placeholder', 'Écrire à l’agent…');
+
+  await corrects(page, 9, 'Garde le jour.');
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(() => chat.direct.map(({ message }) => message)).toEqual([expect.stringContaining('Garde le jour.')]);
+  await expect(boxes(page)).toContainText('Envoyée à l’agent');
+  await expect(merge(page)).toBeVisible();
+});
+
+test('A small page has what sends the corrections in the place of its act', { tag: '@flow' }, async ({ page }) => {
+  await start(page, reviewing({ who: 'owner', phase: 'ready', action: `merge ${pr.url} on GitHub` }), { width: 800, height: 900 });
+  await expect(foot(page).locator('[data-part=act]')).toBeVisible();
+  await corrects(page, 9, 'Garde le jour.');
+  await expect(act(page, 'Renvoyer 1 correction')).toBeVisible();
+  await expect(foot(page).locator('[data-part=act]')).toBeHidden();
+  await expect(agent(page)).not.toHaveAttribute('data-talk');
+});
+
+test('A new commit leaves the box where it is on the sheet, then its line has it again', { tag: '@flow' }, async ({ page }) => {
+  const { pull } = await start(page);
+  await puts(line(page, 9), 300);
+  await corrects(page, 9, 'Garde le jo');
+  const before = await place(box(page, 1));
+  pull.head = '3'.repeat(40);
+  pull.files = [table({ start: 10 }), changed('src/241.ts'), changed('ci.yml')];
+  await poll(page);
+  await expect(foot(page)).toContainText('Un nouveau commit est là.');
+  await page.keyboard.type('ur.');
+  expect(await place(box(page, 1))).toEqual(before);
+  await page.keyboard.press('Escape');
+  await expect(field(page, 1)).toHaveAccessibleName('Correction 1, src/rates.ts, ligne 13');
+  await expect.poll(() => off(page, 1, 13)).toBeLessThan(2);
+  await expect(field(page, 1)).toHaveValue('Garde le jour.');
+});

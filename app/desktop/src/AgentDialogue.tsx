@@ -699,7 +699,7 @@ export const atRest = (waits: Dialogue['waits']) =>
   !waits.length ? 'Écrire à l’agent…' : waits.length > 1 ? 'Un mot avec tes corrections…' : 'Un mot avec ta correction…';
 
 /** The live field of an agent, and what stops the owner above it. */
-export function AgentField({ dialogue, name, field, stopped, line, write }: {
+export function AgentField({ dialogue, name, field, stopped, line, held, write }: {
   dialogue: Dialogue;
   name: string;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -707,6 +707,8 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
   stopped?: string;
   /** Said after what stops the owner. */
   line?: ReactNode;
+  /** The corrections hold a merge that is ready. */
+  held?: boolean;
   /** The owner writes here from now on. */
   write: () => void;
 }) {
@@ -785,6 +787,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           dialogue={dialogue}
           name={name}
           act={act}
+          held={held}
           word={() => field.current?.focus({ preventScroll: true })}
           off={!!stopped || locked || !!pending || unsaved}
           leave={() => onToField(field.current)}

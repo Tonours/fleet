@@ -1704,6 +1704,7 @@
 
   .order-margin {
     @variant beside {
+      position: relative;
       /* The ground of the bar. */
       --background: var(--surface-subtle);
       --secondary: var(--rail);
@@ -1720,6 +1721,13 @@
       [data-talk] & { position: sticky; top: 0; align-self: start; height: 100cqh }
     }
     @variant under { display: contents }
+  }
+  /* What is said of a line stands level with it, and over the foot while the line is lower than that. */
+  [data-part=levels] {
+    display: none;
+    @variant beside { display: block; position: absolute; inset: 0 var(--inset); pointer-events: none; [data-talk] & { display: none } }
+    > span { position: absolute; inset-inline: 0; display: flex; flex-direction: column; justify-content: flex-end }
+    [data-part=remark] { position: sticky; bottom: var(--over); pointer-events: auto }
   }
   .order-who {
     > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: 1.5rem }

@@ -7,12 +7,13 @@ import { Dialog } from '#components/ui/dialog';
 import { useBack } from './back';
 import { dated } from './board';
 import type { DiscussionAction } from './Conversation';
-import type { Member, Scope } from './desktop';
+import { useLeftToSend } from './corrections';
+import { hears, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
 import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
-import { Act, actOf, adrift, Margin } from './Margin';
+import { Act, actOf, addressOf, adrift, Margin } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
 import { rise } from './motion';
@@ -260,6 +261,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [told, tell] = useState(false);
   const [spent, show] = useState(false);
   const [slot, hold] = useState<HTMLElement | null>(null);
+  const [levels, level] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
@@ -277,6 +279,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   /** Its agent can have the PR of another work. */
   const pull = seen?.url.toLowerCase() === pr?.url.toLowerCase() ? seen : undefined;
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
+  /** The merge is not offered while the owner has corrections that did not leave. */
+  const waits = useLeftToSend(scope, pr?.url);
+  const held = waits > 0 && state.act === 'Fusionner' && !recalled;
   const title = order.title || order.slug;
   const heard = heardOf(order);
   const stand = expected && standOf(expected, heard);
@@ -345,7 +350,13 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     const step = one ? `, ${one.name}` : '';
     talk.open({ label: title + step, canonical: `order:${order.id} « ${title.replace(/\s+/g, ' ')} » (${order.project})${step}`, ...words });
   });
-  const button = actOf({ order, state, acts, recalled, answer, blocked });
+  const button = held ? (
+    <p key="held" className="fact">
+      Pour fusionner sans attendre, retire {waits > 1 ? 'tes corrections' : 'ta correction'}.
+    </p>
+  ) : (
+    actOf({ order, state, acts, recalled, answer, blocked })
+  );
 
   function key(e: KeyboardEvent<HTMLElement>) {
     if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || !e.currentTarget.contains(e.target as Node)) return;
@@ -421,9 +432,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                     pull={pull!}
                     opens={sided ? Infinity : 0}
                     active={shown && (sided || !whole)}
-                    corrects={false}
+                    corrects={!!member && hears(member) && !!addressOf(scope, member) && !!scope.board.desktop.agentSend}
                     title={heading}
-                    holder={{ said: slot, left: count }}
+                    holder={{ said: slot, left: count, margin: sided && !whole ? levels : null }}
                   />
                 )}
               </Change>
@@ -441,6 +452,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           order={order}
           state={state}
           member={member}
+          pull={pull}
+          held={held}
           by={by}
           skew={skew}
           offline={offline}
@@ -455,6 +468,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={who}
           foot={foot}
+          levels={level}
           toEnd={() => !sided && still.toEnd()}
         >
           <Act

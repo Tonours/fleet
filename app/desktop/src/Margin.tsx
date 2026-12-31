@@ -16,6 +16,7 @@ import type { OrderActs } from './FactoryLine';
 import { Markdown } from './Markdown';
 import { moving } from './motion';
 import { Live, PullButton, Sigil, Since } from './OrderFlow';
+import type { Pull } from './proofs';
 import { Ring } from './Ring';
 import { useStill } from './still';
 import { AtRest, Clamped, Notice, Said } from './Subject';
@@ -24,6 +25,10 @@ import type { ChatReference } from './writing';
 
 /** What had the focus is gone from the page, or hidden in it. */
 export const adrift = () => document.activeElement === document.body || !document.activeElement?.getClientRects().length;
+
+/** Where a message to it goes, when it has a thread of its own. */
+export const addressOf = (scope: Scope, member?: Member) =>
+  targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
 
 /** Its agent, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
 function doing({ phase, who, tally: { ms } }: OrderRow, { act, mark, word }: State, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
@@ -46,6 +51,10 @@ interface Props {
   state: State;
   /** Its agent, when Fleet sees it. */
   member?: Member;
+  /** Its pull request, whose corrections leave from the field. */
+  pull?: Pull | null;
+  /** They hold a merge that is ready. */
+  held: boolean;
   by: string;
   skew: number;
   offline: boolean;
@@ -67,6 +76,8 @@ interface Props {
   /** What stays at its top and at its bottom, for who measures them. */
   head: Ref<HTMLElement>;
   foot: Ref<HTMLDivElement>;
+  /** Where what is said of a line stands, level with it. */
+  levels: Ref<HTMLDivElement>;
   /** Where its talk goes on: at its end, on the page that a phone gives it. */
   toEnd: () => void;
   /** What is left to its owner. */
@@ -74,10 +85,10 @@ interface Props {
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, state, member, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, toEnd, children }: Props) {
+export function Margin({ scope, title, order, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, toEnd, children }: Props) {
   const notes = useRef<HTMLDivElement>(null);
   const still = useStill(notes);
-  const target = targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
+  const target = addressOf(scope, member);
   const open = order.closedAt === null;
   const late = open && offline;
   const { mark, word, gave } = late ? { mark: 'muted' as const, word: `${scope.lost ?? 'Hors connexion'}, état ${dated('de', scope.board.at, scope.board.at)}` } : doing(order, state, member);
@@ -102,11 +113,14 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
         </p>
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
+      <div ref={levels} data-part="levels" />
       <Talk
         key={JSON.stringify(target)}
         scope={scope}
         target={target}
         member={member}
+        pull={pull}
+        held={held}
         name={by}
         late={late}
         shown={shown}
@@ -133,7 +147,7 @@ export function Margin({ scope, title, order, state, member, by, skew, offline, 
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, children }: {
+function Talk({ scope, target, member, pull, held, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, field, foot, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
@@ -141,16 +155,16 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
   hold: () => void;
-} & Pick<Props, 'member' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'children'>) {
+} & Pick<Props, 'member' | 'pull' | 'held' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'toEnd' | 'field' | 'foot' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
   const reads = shown && !stopped && !!target;
   const live = shown && !!target && !finished;
   const dialogue = useAgentDialogue({
-    scope, target, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
+    scope, target, pull, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
   });
-  const { entries, earlier, kept, take, pending, call, written, ready } = dialogue;
+  const { entries, earlier, kept, take, pending, call, written, ready, waits } = dialogue;
   const focus = () => notes.current?.focus({ preventScroll: true });
   const letters = useRef(written);
   useLayoutEffect(() => {
@@ -181,8 +195,10 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
 
   const last = entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
   const since = entries.filter(({ kind, time, until }) => kind === 'mine' && (until ?? time) > (last?.time ?? -Infinity));
+  /** The act that sends the corrections goes with the field. */
+  const back = live && waits.length > 0;
   /** A small foot has room for one of them. */
-  const hides = whole ? !told && 'act' : acts && !written && !pending && 'field';
+  const hides = whole ? !told && 'act' : back ? 'act' : acts && !written && !pending && 'field';
   return (
     <>
       <div
@@ -220,10 +236,10 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
         ref={foot}
         className="foot order-foot"
         data-hides={(folds && hides) || undefined}
-        data-ready={(ready && !pending) || undefined}
+        data-ready={((ready || back) && !pending) || undefined}
       >
         {live ? (
-          <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} write={() => folds && acts && talk(true)} />
+          <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} held={held} write={() => folds && acts && !back && talk(true)} />
         ) : (
           target && finished && (pending || kept || chief) && (
             <>
@@ -252,7 +268,7 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
             </>
           )
         )}
-        {children}
+        {!(back && held) && children}
       </div>
     </>
   );

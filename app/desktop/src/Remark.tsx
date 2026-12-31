@@ -65,15 +65,25 @@ export const Figure = ({ n }: { n: number }) => (
 export const placeOf = ({ file, line }: Correction) => `${file}, ligne ${numberOf(line)}${line.now === undefined ? ' retirée' : ''}`;
 
 /**
- * A correction, under its line. It is a field at rest too: a press puts the caret where it falls, and nothing changes
- * height when one leaves. It has no act: this device keeps each letter, and what sends them all is at the foot of the page.
- * On its way it can only be read, and once it has left it is no field any more.
+ * A correction, under its line, or in the margin where it is level with it. It is a field at rest too: a press puts the
+ * caret where it falls, and nothing changes height when one leaves. It has no act: this device keeps each letter, and what
+ * sends them all is at the foot of the page. On its way it can only be read, and once it has left it is no field any more.
  */
-export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Correction }) {
+export const Remark = memo(function Remark({ desk, one, level }: {
+  desk: Desk;
+  one: Correction;
+  /** The `data-target` of its line, in a margin. */
+  level?: string;
+}) {
   const words = desk.useWords(one.id);
   const leaves = desk.useLeaves(one.id);
   const card = useRef<HTMLSpanElement>(null);
   const { id, n, sent } = one;
+  const place = { 'data-remark': id, ...(level ? { 'data-level': level } : { 'data-target': 'remark:' + id }) };
+  /** From under its line to the margin, or back, it keeps the caret: a phone has turned round while one writes. */
+  useLayoutEffect(() => {
+    if (desk.open.get()?.id === id && document.activeElement === document.body) card.current!.querySelector('textarea')?.focus({ preventScroll: true });
+  }, []);
   /** Its field has left under the keyboard, which goes on from its line. */
   useLayoutEffect(() => {
     if (!sent || desk.open.get()?.id !== id) return;
@@ -82,7 +92,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
   }, [sent]);
   if (sent)
     return (
-      <span ref={card} data-part="remark" data-target={'remark:' + id} data-sent>
+      <span ref={card} data-part="remark" {...place} data-sent>
         <Figure n={n} />
         <span data-part="words">
           <span className="sr-only">
@@ -102,7 +112,7 @@ export const Remark = memo(function Remark({ desk, one }: { desk: Desk; one: Cor
     <span
       ref={card}
       data-part="remark"
-      data-target={'remark:' + id}
+      {...place}
       onMouseDown={(e) => {
         if ((e.target as Element).closest('textarea, button')) return;
         e.preventDefault();

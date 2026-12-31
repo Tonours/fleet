@@ -376,6 +376,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
     (work, names, more) => `${say(work)}. Contrôles facultatifs en échec : ${names}${more ? ` et ${more} de plus` : ''}`,
   ],
   [
+    /^(.+); includes (\d+) Chief-approved waivers?$/s,
+    (work, n) => `${say(work)}. Comprend ${plural(n, 'dérogation approuvée par le Chief', 'dérogations approuvées par le Chief')}`,
+  ],
+  [
     /^merge (\S+) on GitHub(?:; look first at (.+))?$/s,
     (_, tests) => `Fusionne la PR sur GitHub${tests ? `. Regarde d’abord ${tests}` : ''}`,
   ],

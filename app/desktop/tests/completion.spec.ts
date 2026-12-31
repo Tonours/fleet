@@ -82,6 +82,13 @@ test('Undo and redo lead back to each name that was completed', { tag: '@flow' }
   await expect(composer(page)).toHaveValue('/plan-implement xet /pla');
 });
 
+test('An undo that leads to the words of before a completion by another way leaves the caret where it was', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await composer(page).pressSequentially('/pla');
+  for (const keys of ['Tab', 'ControlOrMeta+z', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'x', 'ControlOrMeta+z', 'y']) await page.keyboard.press(keys);
+  await expect(composer(page)).toHaveValue('/ypla');
+});
+
 test('A name that goes to the next line of a full field stays in sight', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const field = composer(page);
@@ -156,6 +163,59 @@ test('A whole name leaves with Enter, and Escape closes the list alone', { tag: 
   await expect.poll(rig.sent).toEqual(['/pr']);
   await composer(page).pressSequentially('un chemin /Users/pr');
   await expect(list(page)).toHaveCount(0);
+});
+
+/** The daemon can be on another machine: a name typed at once would leave as it is. */
+test('The first name of a field waits for no answer', { tag: '@flow' }, async ({ page }) => {
+  const rig = await start(page);
+  const held = rig.holdRequest('skills');
+  await composer(page).pressSequentially('voir /pla');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('voir /plan-implement ');
+  expect(held.calls(), 'read again at each name').toBe(1);
+});
+
+test('Names that never come leave Enter to the text, and late ones never hide those read since', { tag: '@flow' }, async ({ page }) => {
+  let able = false;
+  const rig = await open(page, (board) => { board.desktop.skills = able; }, true, true);
+  const calls = journal(rig.chat);
+  const opening = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(opening.waiting).toBe(true);
+  await composer(page).pressSequentially('/pla');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls.flatMap((c) => c.message?.message ?? [])).toEqual(['/pla']);
+
+  const since = rig.holdRequest('skills');
+  await composer(page).pressSequentially('puis /pla');
+  await expect.poll(since.waiting).toBe(true);
+  since.pass();
+  await expect(active(page)).toContainText('/plan-implement');
+  opening.release({ version: 1, skills: { claude: [] } });
+  await composer(page).pressSequentially('n-');
+  await page.keyboard.press('Tab');
+  await expect(composer(page)).toHaveValue('puis /plan-implement ');
+});
+
+test('What a daemon said late, before another took its place, hides none of the names of that one', { tag: '@flow' }, async ({ page }) => {
+  let able = false;
+  const rig = await open(page, (board) => { board.desktop.skills = able; }, true, true);
+  const late = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(late.waiting).toBe(true);
+  able = false;
+  await rig.refresh();
+  const since = rig.holdRequest('skills');
+  able = true;
+  await rig.refresh();
+  await expect.poll(since.waiting).toBe(true);
+  late.release({ version: 1, skills: { claude: [] } });
+  since.pass();
+  rig.holdRequest('skills');
+  await composer(page).pressSequentially('/pla');
+  await expect(active(page)).toContainText('/plan-implement');
 });
 
 test('An older daemon offers the commands alone, and is asked for nothing', { tag: '@component' }, async ({ page }) => {

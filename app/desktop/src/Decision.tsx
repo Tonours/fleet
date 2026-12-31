@@ -1,8 +1,7 @@
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
-import { QuestionHeading } from './Titles';
 import { OptionPreview, pictured, previewHeight, useOptionImages } from './OptionPreview';
-import { compareQuestions, dateLabel, unsent } from './board';
+import { dated, unsent } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
   useContext,
@@ -16,26 +15,31 @@ import {
   type Ref,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { Acts, Asked, Beside, Go, Lead, prose } from '#components/request';
+import { Acts, Asked, Beside, Go, Lead, News, onward } from '#components/request';
 import { StatusLabel } from '#components/status-label';
-import { Button, firstClick, type Wait } from '#components/ui/button';
-import { Dialog } from '#components/ui/dialog';
+import { Button, firstClick, useLate, type Wait } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
-import { Field } from '#components/ui/textarea';
+import { Field, Textarea } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
+import { useArrival } from './arrival';
 import { composing, exchange, operationId } from './dialogue';
-import { bringBack, broughtBack, holds, questionsOf } from './inView';
+import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
+import { host, showField } from './phone';
 import { presses } from './presses';
+import { changed, inOneLine } from './question';
 import { takeFirstDecision } from './firstDecision';
 import { singleKeys, useSingleKeys } from './singleKeys';
+import { questionLabel } from './Titles';
 import { agentOf, type Waiting } from './waiting';
 import { until } from './waiting-line';
 import {
   compare,
   compatibleImages,
   display,
+  draftOf,
   limitOf,
+  linesOf,
   nature,
   peek,
   ready,
@@ -54,7 +58,7 @@ import type { Scope } from './desktop';
 import type { Limit } from './writing';
 import { distinctNames, wholeName } from './names';
 
-const title = 'm-0 text-base/6 font-semibold @max-[20rem]:text-sm/5 whitespace-pre-wrap text-foreground';
+const title = 'm-0 text-base/6 font-semibold whitespace-pre-wrap text-foreground';
 const note = 'm-0 text-sm whitespace-pre-wrap text-muted-foreground';
 const limit = 'm-0 text-sm/5 whitespace-pre-wrap text-muted-foreground';
 const card = 'grid gap-1 rounded-lg border border-border p-3';
@@ -74,23 +78,25 @@ function orderedOptions(q: Prompt, images: ReturnType<typeof useOptionImages>) {
   return [...preferred, ...entries.filter((entry) => entry.option.key !== q.recommended)];
 }
 
-/** One line of the answers: its mark at the left, its words, its key at the right. */
+/** One answer: its mark at the left, or its key while the keys act, then its words. */
 const row =
-  'choice-row grid w-full grid-cols-[1rem_minmax(0,1fr)_auto] items-start gap-x-3 px-3 py-2 text-left phone:py-2.75 text-base text-foreground short:py-1.75';
+  'choice-row grid w-full grid-cols-[1.25rem_minmax(0,1fr)] gap-x-3 py-3 pr-4 pl-3 text-left text-sm text-foreground [@media(height<52rem)]:py-2.25 phone:py-3.5';
 
-/** The key of a choice, shown while it acts. */
-function ChoiceKey({ children }: { children: ReactNode }) {
+/** What shows while the keys of the answers act: their digits, and what is said of them. */
+function useKeys() {
   const letters = useSingleKeys();
+  return cn(
+    'invisible group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
+    letters &&
+      'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
+  );
+}
+
+/** The key of a choice stands in the place of its mark. */
+function ChoiceKey({ children }: { children: ReactNode }) {
+  const acts = useKeys();
   return (
-    <Kbd
-      aria-hidden
-      data-part="choice-key"
-      className={cn(
-        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
-        letters &&
-          'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
-      )}
-    >
+    <Kbd aria-hidden data-part="choice-key" className={cn('pointer-events-none col-start-1 row-start-1 size-5 px-0 tabular-nums', acts)}>
       {children}
     </Kbd>
   );
@@ -99,29 +105,40 @@ function ChoiceKey({ children }: { children: ReactNode }) {
 /** The free answer is a choice too. Its mark is the one of the others, on a line that is no radio. */
 function Mark({ on }: { on: boolean }) {
   return (
-    <svg aria-hidden viewBox="0 0 16 16" className={cn('my-1 size-4', on ? 'text-primary' : 'text-input')}>
-      <circle cx="8" cy="8" r={on ? 5.5 : 7.5} strokeWidth={on ? 5 : 1} fill="none" stroke="currentColor" />
+    <svg aria-hidden viewBox="0 0 20 20" className={cn('col-start-1 row-start-1 size-5', on ? 'text-primary' : 'text-input')}>
+      <circle cx="10" cy="10" r={on ? 7 : 9.25} strokeWidth={on ? 6 : 1.5} fill="none" stroke="currentColor" />
     </svg>
   );
 }
 
 function Question({
   q,
+  before,
   answer,
   room,
   change,
+  writing,
+  write,
   frozen,
+  left,
   label,
   onSubmitShortcut,
   keyHandlerRef,
 }: {
   q: Prompt;
+  /** What it was when the owner answered it: the words that changed since are marked. */
+  before?: Prompt;
   answer: Answer;
   /** Where the answer stands to its limits. */
-  room: Limit;
+  room?: Limit;
   change: (a: Answer) => void;
+  /** The owner opened the text, which can still be empty. */
+  writing: boolean;
+  write: (on: boolean) => void;
   /** Nothing changes while the answer is on its way. */
   frozen?: boolean;
+  /** Its answer has left, from here or from elsewhere: no other one is to choose, and there is nothing to add. */
+  left?: boolean;
   /** The id of the heading that asks. */
   label?: string;
   onSubmitShortcut?: () => void;
@@ -135,17 +152,18 @@ function Question({
   const advised = q.options.some((o) => o.key === q.recommended);
   const field = useRef<HTMLTextAreaElement>(null);
   const groupRef = useRef<HTMLDivElement>(null);
-  const [writing, write] = useState(!!answer.text);
   const refocus = useRef<'field' | 'line'>(undefined);
   const kind = nature(q, answer);
+  /** The text goes with a choice. It is the answer itself without one: it has one place for each, and keeps its words. */
   const added = kind === 'Précision';
   const open = writing || !!answer.text || !ordered.length;
 
   useLayoutEffect(() => {
     if (refocus.current === 'field') field.current?.focus();
-    if (refocus.current === 'line') groupRef.current?.querySelector<HTMLElement>('[data-option-other]')?.focus();
+    if (refocus.current === 'line')
+      groupRef.current?.parentElement?.querySelector<HTMLElement>(added ? '[data-option-more]' : '[data-option-other]')?.focus();
     refocus.current = undefined;
-  }, [open]);
+  }, [open, added]);
 
   function toggleOption(key: string) {
     if (frozen) return;
@@ -157,11 +175,14 @@ function Question({
     });
   }
 
-  function openField() {
+  /** `free` is the row « Autre réponse »: the choice leaves, and its text becomes the answer again. */
+  function openField(free: boolean) {
     if (frozen) return;
-    if (open) return field.current?.focus();
+    const moves = free && added && !multiple;
+    if (open && !moves) return field.current?.focus();
     refocus.current = 'field';
     write(true);
+    if (moves) change({ ...answer, keys: [] });
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLElement>) {
@@ -177,9 +198,7 @@ function Question({
     )
       return;
     if (!(e.target instanceof HTMLElement) || !ordered.length) return;
-    const lines = [
-      ...(groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]') ?? []),
-    ];
+    const lines = [...(groupRef.current?.querySelectorAll<HTMLElement>('input[data-option-input], button[data-option-other]') ?? [])];
 
     if (/^[1-9]$/.test(e.key)) {
       const idx = Number(e.key) - 1;
@@ -188,7 +207,7 @@ function Question({
       e.preventDefault();
       e.stopPropagation();
       broughtBack(target);
-      if (idx === ordered.length) return openField();
+      if (idx === ordered.length) return openField(true);
       toggleOption(ordered[idx].option.key);
       target.focus();
       return;
@@ -225,72 +244,87 @@ function Question({
 
   const maxChoices = q.max ?? q.options.length;
   const overMax = multiple && answer.keys.length > maxChoices;
-  const sign = added ? <Plus aria-hidden className="my-1 size-4 text-muted-foreground" /> : <Mark on={open} />;
+  const text = (Text: typeof Field, className: string) => (
+    <Text
+      ref={field}
+      aria-label={added ? undefined : kind}
+      placeholder={added ? undefined : ordered.length ? 'Écris-la avec tes mots' : 'Écris ta réponse'}
+      limit={room}
+      rows={1}
+      readOnly={frozen}
+      className={className}
+      value={answer.text ?? ''}
+      onFocus={() => write(true)}
+      onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || composing(e.nativeEvent) || answer.text || !ordered.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        refocus.current = 'line';
+        write(false);
+      }}
+    />
+  );
+  /** Its box is the row of the answer. */
+  const bare = 'block w-[calc(100%+0.5rem)] pr-2 text-base text-foreground [--over:0px] [--under:0px]';
+  const digit = !frozen && ordered.length < 9 && ordered.length + 1;
+  const beside = (words: string) => (
+    <>
+      <span className="[word-spacing:0.375rem]"> </span>
+      <span className="whitespace-nowrap text-muted-foreground">{words}</span>
+    </>
+  );
+  const done = beside('Réponse donnée');
 
-  const free = open ? (
-    <div data-part="option-other" className={cn(row, ordered.length ? 'grid-cols-[1rem_minmax(0,1fr)]' : 'grid-cols-1')}>
-      {ordered.length > 0 && sign}
-      <label className="min-w-0 cursor-text scroll-my-3 pointer-coarse:-my-2.75 pointer-coarse:py-2.75">
-        {added && <span className="block text-sm/6">Précision (facultative)</span>}
-        <Field
-          ref={field}
-          aria-label={added ? 'Précision (facultative)' : kind}
-          placeholder={added ? undefined : 'Ta réponse…'}
-          limit={room}
-          rows={1}
-          readOnly={frozen}
-          className="block w-[calc(100%+0.5rem)] pr-2 text-base text-foreground disabled:opacity-50 [--over:0px] [--under:0px] [--rows:6]"
-          value={answer.text ?? ''}
-          onFocus={() => write(true)}
-          onChange={(e) => change({ ...answer, text: e.currentTarget.value })}
-          onKeyDown={(e) => {
-            if (e.key !== 'Escape' || composing(e.nativeEvent) || answer.text || !ordered.length) return;
-            e.preventDefault();
-            e.stopPropagation();
-            refocus.current = 'line';
-            write(false);
-          }}
-        />
-      </label>
-      {added && !multiple && (
-        <Button
-          variant="ghost"
-          aria-disabled={frozen}
-          className="col-start-2 -ml-3.25 justify-self-start"
-          onClick={() => {
-            if (frozen) return;
-            change({ ...answer, keys: [] });
-            field.current?.focus();
-          }}
-        >
-          Reprendre ta réponse
-        </Button>
-      )}
-    </div>
+  const free = !ordered.length ? (
+    <label data-part="option-other" className={cn(row, 'cursor-text grid-cols-1')}>
+      {q.answer && <span>{done}</span>}
+      {text(Field, bare)}
+    </label>
+  ) : multiple ? undefined : open && !added ? (
+    <label data-part="option-other" data-on="" className={cn(row, 'cursor-text')}>
+      <Mark on />
+      <span className="col-start-2 row-start-1 min-w-0">
+        <span className="font-medium">Autre réponse</span>
+        {q.answer && done}
+        {text(Field, bare)}
+      </span>
+      {digit && <ChoiceKey>{digit}</ChoiceKey>}
+    </label>
   ) : (
     <button
       type="button"
       data-option-other=""
       data-part="option-other"
       aria-disabled={frozen}
-      className={cn(row, 'cursor-pointer')}
-      onClick={openField}
+      aria-label="Autre réponse"
+      className={cn(row, 'cursor-pointer', left && 'bg-transparent')}
+      onClick={() => openField(true)}
     >
-      {sign}
-      <span className="font-medium">{added ? 'Ajouter une précision' : 'Autre réponse'}</span>
-      {ordered.length < 9 && <ChoiceKey>{ordered.length + 1}</ChoiceKey>}
+      <Mark on={false} />
+      <span className="col-start-2 row-start-1 min-w-0">
+        <span className="block font-medium">Autre réponse</span>
+        <span className="block text-muted-foreground columns:in-data-[part=priority]:hidden">Écris-la avec tes mots</span>
+      </span>
+      {digit && <ChoiceKey>{digit}</ChoiceKey>}
     </button>
   );
 
   return (
-    <div className="mt-4 grid gap-2">
+    /* The line of the act says where the text stands to its limits: it can be taller than the window. */
+    <div data-part="answers" className="mt-5.5 grid gap-2 phone:mt-4.5 [&_small]:hidden">
+      {q.comparison && (
+        <Disclosure className="mb-2 max-w-(--answers) border-0" summary={<><span>Comparer les options</span> et leurs contraintes</>}>
+          <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{q.comparison}</p>
+        </Disclosure>
+      )}
       {advice && !advised && (
-        <p data-part="recommendation-note" className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">
+        <p data-part="recommendation-note" className="m-0 max-w-(--answers) text-sm/5 whitespace-pre-wrap text-foreground">
           <strong>Recommandation · {advice}</strong>
           {q.reason ? <span className="text-muted-foreground"> — {q.reason}</span> : ''}
         </p>
       )}
-      {!advice && q.reason && <p className={limit}>Raison · {q.reason}</p>}
+      {!advice && q.reason && <p className={cn(limit, 'max-w-(--answers)')}>Raison · {q.reason}</p>}
       {multiple && (
         <p
           className={cn(
@@ -312,14 +346,15 @@ function Question({
           aria-labelledby={label}
           className={cn(
             'grid',
-            images !== undefined ? 'grid-cols-1 gap-4 min-[64rem]:grid-cols-2' : 'gap-2',
+            images !== undefined ? 'grid-cols-1 gap-4 min-[64rem]:grid-cols-2' : 'max-w-(--answers) gap-2',
             frozen && 'pointer-events-none',
           )}
         >
           {ordered.map(({ option: o, image }, index) => {
             const checked = answer.keys.includes(o.key);
             const recommended = o.key === q.recommended;
-            const [first, ...others] = o.label.split('\n');
+            const [first, ...others] = linesOf(o.label);
+            const old = before && linesOf(before.options.find(({ key }) => key === o.key)?.label ?? '');
             return (
               <div key={o.key} className="min-w-0">
                 {images === null && <div aria-hidden className={previewHeight} />}
@@ -327,7 +362,7 @@ function Question({
                 {/* A click leaves the keyboard on the answer. Safari would not, nor any browser after a second one. */}
                 <label
                   data-part="option"
-                  className={cn(row, 'cursor-pointer', image && 'rounded-t-none')}
+                  className={cn(row, 'cursor-pointer', image && 'rounded-t-none', left && !checked && 'bg-transparent')}
                   onClick={(e) => e.currentTarget.control?.focus({ preventScroll: true })}
                 >
                   <input
@@ -338,8 +373,8 @@ function Question({
                     data-enter={multiple || checked ? '' : undefined}
                     aria-disabled={frozen}
                     className={cn(
-                      'peer col-start-1 row-start-1 m-0 my-1 size-4 cursor-pointer appearance-none border border-input bg-transparent checked:border-primary',
-                      multiple ? 'rounded-xs checked:bg-primary' : 'rounded-full checked:border-[5px]',
+                      'peer col-start-1 row-start-1 m-0 size-5 cursor-pointer appearance-none border-[1.5px] border-input bg-transparent checked:border-primary',
+                      multiple ? 'rounded-xs checked:bg-primary' : 'rounded-full checked:border-[6px]',
                     )}
                     checked={checked}
                     onChange={() => toggleOption(o.key)}
@@ -348,47 +383,73 @@ function Question({
                     <Check
                       aria-hidden
                       strokeWidth={3}
-                      className="pointer-events-none invisible col-start-1 row-start-1 my-1 size-4 p-0.5 text-primary-foreground peer-checked:visible"
+                      className="pointer-events-none invisible col-start-1 row-start-1 size-5 p-0.75 text-primary-foreground peer-checked:visible"
                     />
                   )}
-                  <span className="min-w-0 wrap-anywhere">
-                    <span className="font-medium whitespace-pre-wrap">{first}</span>
-                    {recommended && (
-                      <>
-                        <span className="[word-spacing:0.25rem]"> </span>
-                        <span className="text-sm whitespace-nowrap text-muted-foreground">Conseillé</span>
-                      </>
-                    )}
+                  <span className="col-start-2 row-start-1 min-w-0 wrap-anywhere">
+                    <span className="font-medium whitespace-pre-wrap">
+                      <Marked now={first} was={old?.[0]} />
+                    </span>
+                    {q.answer && checked ? done : recommended && beside('Conseillé')}
                     {others.length > 0 && (
-                      <span className="block text-sm whitespace-pre-wrap text-muted-foreground">{others.join('\n')}</span>
+                      <span className="block whitespace-pre-wrap text-muted-foreground">
+                        <Marked now={others.join('\n')} was={old && old.slice(1).join('\n')} />
+                      </span>
                     )}
                     {recommended && q.reason && (
-                      <span data-part="recommendation-reason" className="block text-sm whitespace-pre-wrap text-muted-foreground">
+                      <span data-part="recommendation-reason" className="block whitespace-pre-wrap text-muted-foreground">
                         {q.reason}
                       </span>
                     )}
                   </span>
-                  {index < 9 && <ChoiceKey>{index + 1}</ChoiceKey>}
+                  {!frozen && index < 9 && <ChoiceKey>{index + 1}</ChoiceKey>}
                 </label>
               </div>
             );
           })}
-          <div className={images !== undefined ? 'min-[64rem]:col-span-2' : undefined}>{free}</div>
+          {free && <div className={images !== undefined ? 'min-[64rem]:col-span-2' : undefined}>{free}</div>}
         </div>
       ) : (
-        free
+        <div className="max-w-(--answers)">{free}</div>
       )}
-      {!open && room.past && (
-        <p role="status" className="m-0 text-sm/5 text-destructive">
-          {room.says}
-        </p>
-      )}
-      {q.comparison && (
-        <Disclosure className="border-0" summary={<><span>Comparer les options</span> et leurs contraintes</>}>
-          <p className="m-0 text-sm/5 whitespace-pre-wrap text-foreground">{q.comparison}</p>
-        </Disclosure>
+      {ordered.length > 0 && (!left || (added && open)) && (
+        /* Its room is there before it: choosing an answer moves nothing under it. */
+        <div data-part="adds" className={cn('max-w-(--answers)', !(added && open) && '-mb-1.5 min-h-8 phone:min-h-11')}>
+          {added &&
+            (open ? (
+              <label className="mt-1 block text-sm/5 text-muted-foreground">
+                {q.answer ? 'Précision' : 'Précision, lue avec ta réponse'}
+                {text(Textarea, 'mt-1.5 text-base [--over:0.5rem] [--under:0.5rem]')}
+              </label>
+            ) : (
+              <Button
+                variant="ghost"
+                data-option-more=""
+                aria-disabled={frozen}
+                className="-ml-3"
+                onClick={() => openField(false)}
+              >
+                <Plus aria-hidden className="size-4" />
+                Ajouter une précision
+              </Button>
+            ))}
+        </div>
       )}
     </div>
+  );
+}
+
+/** The words of an answer that are not the ones that the owner had read. */
+function Marked({ now, was }: { now: string; was?: string }) {
+  const words = was === undefined ? undefined : changed(was, now);
+  if (!words) return now;
+  const { from, to } = words.is;
+  return (
+    <>
+      {now.slice(0, from)}
+      <ins className="rounded-xs bg-(--warning-wash) box-decoration-clone px-0.75 py-px text-foreground no-underline">{now.slice(from, to)}</ins>
+      {now.slice(to)}
+    </>
   );
 }
 
@@ -438,7 +499,7 @@ function Compared({ row: { label, before, now }, typed }: { row: Change; typed?:
       {given && now && (
         <p className={limit}>
           Réponse enregistrée{now.by ? ' · ' + now.by : ''} ·{' '}
-          {display(now, { id: now.id, keys: given.key ? [given.key] : [], text: given.text })}
+          {display(now, answerOf(now))}
         </p>
       )}
       {text && <p className={limit}>Ancienne saisie · {text}</p>}
@@ -470,27 +531,24 @@ function Conflict({
   view,
   old,
   open,
-  headingLevel = 'h1',
-  headingRef,
+  heading,
 }: {
   view: Detail;
   old?: Draft['previous'];
   open: (id: string) => unknown;
-  headingLevel?: 'h1' | 'h2';
-  headingRef?: Ref<HTMLHeadingElement>;
+  heading: Ref<HTMLHeadingElement>;
 }) {
-  const Heading = headingLevel;
   return (
     <>
       {changedBanner}
-      <Heading ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={title}>
+      <h2 ref={heading} tabIndex={-1} className={title}>
         Envoi suspendu
-      </Heading>
+      </h2>
       {view.questions.length === 0 && <p className={limit}>Cette décision n’est plus disponible.</p>}
       <Changes now={view.questions} old={old} />
       {!view.successor &&
         view.questions
-          .filter((q) => q.status === 'open' && q.canReview !== false)
+          .filter(answerable)
           .map((q) => (
             <div key={q.id}>
               <Button variant="outline" className="text-left wrap-anywhere" during="Ouverture…" onClick={() => open(q.id)}>
@@ -498,37 +556,6 @@ function Conflict({
               </Button>
             </div>
           ))}
-    </>
-  );
-}
-
-function Confirmation({
-  receipt,
-  headingLevel = 'h1',
-  headingRef,
-}: {
-  receipt: Receipt;
-  headingLevel?: 'h1' | 'h2';
-  headingRef?: Ref<HTMLHeadingElement>;
-}) {
-  const Heading = headingLevel;
-  return (
-    <>
-      <Heading ref={headingRef} tabIndex={headingRef ? -1 : undefined} role="status" className={title}>
-        Réponses enregistrées
-      </Heading>
-      {receipt.recipients.map((r) => (
-        <p key={r.thread} className={limit}>
-          {r.label ?? 'Agent'} ·{' '}
-          {
-            {
-              delivered: 'Réponses transmises',
-              pending: 'En attente de transmission',
-              unreachable: 'Agent indisponible',
-            }[r.state]
-          }
-        </p>
-      ))}
     </>
   );
 }
@@ -574,15 +601,277 @@ function Offline({ lost, sent, draft }: { lost: string; sent: boolean; draft?: D
   );
 }
 
-export interface DeskReturn {
-  id: string;
-  draft?: Draft;
-  conflict?: Detail;
-  refused: string;
+/** What a text says beside the act. On a phone it comes over it: the act keeps the thumb. */
+const aside = 'm-0 min-w-0 text-sm/5 text-muted-foreground phone:order-first phone:basis-full';
+
+/** What the keys do to a question, while they act. */
+function KeysOf({ q: { options, mode } }: { q: Prompt }) {
+  const acts = useKeys();
+  const several = mode === 'multiple';
+  const last = Math.min(9, options.length + (several ? 0 : 1));
+  return (
+    <p className={cn(aside, acts, 'in-data-brief:hidden')}>
+      {several
+        ? `Une touche de 1 à ${last} pour cocher ou décocher.`
+        : last === 2
+          ? 'Touche 1 ou 2, puis Entrée.'
+          : `Une touche de 1 à ${last}, puis Entrée.`}
+    </p>
+  );
+}
+
+/**
+ * Beside the act: what keeps the answer here, then the question once its title is out of sight, which a press brings back.
+ * Without either, what is left to know. On a phone these lines come over the act: what is being written goes up by as
+ * much, and a finger on the question leaves the keyboard there, or it would go with it before it is pressed.
+ */
+function Hint({
+  card,
+  question,
+  stops,
+  children,
+}: {
+  card: RefObject<HTMLElement | null>;
+  question: string;
+  stops: ReactNode[];
+  children?: ReactNode;
+}) {
+  const [away, setAway] = useState(false);
+  const writes = useRef(false);
+  useLayoutEffect(() => {
+    const request = card.current!;
+    const look = () => {
+      if (!request.getClientRects().length) return;
+      const [field, acts] = [document.activeElement, request.querySelector('.acts')];
+      writes.current =
+        !!host && !!acts && field instanceof HTMLTextAreaElement && request.contains(field) &&
+        field.getBoundingClientRect().bottom <= acts.getBoundingClientRect().top;
+      setAway(!asks(request));
+    };
+    const scrolled = ({ target }: Event) => {
+      if (target instanceof Node && target.contains(request)) look();
+    };
+    look();
+    const sizes = new ResizeObserver(look);
+    sizes.observe(request);
+    addEventListener('resize', look);
+    addEventListener('scroll', scrolled, { capture: true, passive: true });
+    return () => {
+      sizes.disconnect();
+      removeEventListener('resize', look);
+      removeEventListener('scroll', scrolled, true);
+    };
+  }, [card]);
+  useLayoutEffect(() => {
+    if (writes.current) showField();
+  }, [away, stops.length]);
+  const again = away && (
+    <Button
+      variant="link"
+      data-part="asked-again"
+      onMouseDown={(e) => {
+        if (host) e.preventDefault();
+      }}
+      onClick={() => {
+        bringBack(card.current!);
+        card.current!.querySelector('h2')?.focus({ preventScroll: true });
+      }}
+      className={cn(
+        'min-w-0 flex-1 basis-32 justify-start border-0 p-0 text-left text-foreground no-underline hover:underline phone:in-data-[stays=false]:hidden thin:hidden',
+        !stops.length && 'phone:order-first phone:basis-full',
+      )}
+    >
+      <span className="truncate phone:line-clamp-2 phone:whitespace-normal">{question}</span>
+    </Button>
+  );
+  if (!stops.length) return again || children;
+  return (
+    <div className="-my-3.5 grid min-w-0 flex-1 basis-52 phone:order-first phone:my-0 phone:basis-full phone:gap-1">
+      {stops}
+      {again}
+    </div>
+  );
+}
+
+const answerable = (q: Prompt) => q.status === 'open' && q.canReview !== false;
+/** One question, which waits for no answer any more. */
+const over = ({ successor, questions }: Detail) => questions.length === 1 && !successor && !answerable(questions[0]);
+/** The owner chose or wrote something. */
+const prepared = (draft?: Draft) => !!draft?.answers.some(({ keys, text }) => keys.length || text?.trim());
+/** An answer left, and no reply came. */
+const doubt = 'Réception à vérifier. Aucun renvoi automatique.';
+
+/** Where a question stands among those that wait, or in the decision that it came with. The reading can leave others out. */
+function standing(next: Waiting[], leftOut: number, step: number, count: number, reviewing: boolean) {
+  if (count > 1) return reviewing ? `Relecture · ${count} questions` : `Question ${step + 1} sur ${count}, envoyées ensemble`;
+  const all = next.filter(({ question }) => question).length + leftOut + 1;
+  return all > 1 ? `Question 1 sur ${all}` : 'La seule question';
+}
+
+/** Each choice of an answer, by its first line. */
+const choicesOf = (q: Prompt, { keys }: Answer) =>
+  keys.flatMap((key) => q.options.filter((o) => o.key === key).map(({ label }) => linesOf(label)[0]));
+
+/** What the act says: the answer that it sends, else what is missing. */
+function sends(q: Prompt, a: Answer, tooLong: boolean, writing: boolean) {
+  if (tooLong) return a.text?.trim() && nature(q, a) === 'Précision' ? 'Précision trop longue' : 'Réponse trop longue';
+  const [few, many] = [q.min ?? 1, q.max ?? q.options.length];
+  if (q.mode === 'multiple' && (a.keys.length < few || a.keys.length > many))
+    return few === many ? `Choisis ${few} réponses` : `Choisis entre ${few} et ${many} réponses`;
+  if (a.keys.length > 1) return `Envoyer les ${a.keys.length} réponses`;
+  if (a.keys.length) return `Envoyer «\u00a0${choicesOf(q, a)[0]}\u00a0»`;
+  if (a.text?.trim()) return 'Envoyer ma réponse';
+  return writing || !q.options.length ? 'Écris ta réponse' : 'Choisis une réponse';
+}
+
+/** The answers are being read, which is only said when it lasts. */
+function Reads({ busy }: { busy: boolean }) {
+  const late = useLate(busy);
+  return (
+    <p role="status" className={cn(limit, 'mt-4 min-h-5')}>
+      {busy ? late && 'Lecture en cours…' : 'Décision en attente de chargement.'}
+    </p>
+  );
+}
+
+const quoted = (text: string) => `«\u00a0${inOneLine(text)}\u00a0»`;
+
+/** All that an answer says, each part between its quotes. */
+const partsOf = (q: Prompt, a: Answer) => [...choicesOf(q, a), ...(a.text?.trim() ? [a.text] : [])].map(quoted);
+
+/** What a question was when the owner answered it, and what they had answered. */
+interface Earlier {
+  before: Prompt;
+  answer: Answer;
+}
+
+/** A decision is told with every question that it took over: only its own id says what was answered to this one. */
+function earlier(q?: Prompt, previous?: Draft['previous']): Earlier | undefined {
+  const at = q && previous ? previous.questions.findIndex(({ id }) => id === q.id) : -1;
+  return at < 0 ? undefined : { before: previous!.questions[at], answer: previous!.answers[at] };
+}
+
+/** What the owner had answered, in a sentence. */
+function had(q: Prompt, a: Answer) {
+  const chosen = choicesOf(q, a);
+  const parts = [
+    ...(chosen.length ? [`choisi ${new Intl.ListFormat('fr').format(chosen.map(quoted))}`] : []),
+    ...(a.text?.trim() ? [`écrit ${quoted(a.text)}`] : []),
+  ];
+  return parts.length ? `Tu avais ${parts.join(', et ')}. ` : '';
+}
+
+/** What reads otherwise than when the owner answered: the words of their answer first. */
+function reworded({ before, answer }: Earlier, q: Prompt) {
+  const label = (one: Prompt, key: string) => one.options.find((o) => o.key === key)?.label;
+  const keys = [...new Set([...answer.keys, ...before.options.map(({ key }) => key)])];
+  return [...keys.map((key) => [label(before, key), label(q, key)]), [before.text, q.text]].flatMap(([was, is]) => {
+    const words = was && is && changed(was, is);
+    return words ? [{ was: was.slice(words.was.from, words.was.to), is: is.slice(words.is.from, words.is.to) }] : [];
+  });
+}
+
+/** Whether one text reads otherwise, and nothing else changed: the notice says it, unless it has to cut it. */
+function toldWhole(was: Earlier, q: Prompt) {
+  const wordless = (one: Prompt) => ({ ...one, text: '', options: one.options.map((o) => ({ ...o, label: '' })) });
+  const texts = reworded(was, q);
+  return (
+    texts.length === 1 &&
+    Object.values(texts[0]).every((words) => inOneLine(words) === inOneLine(words, Infinity)) &&
+    compare([wordless(was.before)], [wordless(q)])[0].label === 'Inchangée'
+  );
+}
+
+/** The words that the owner had read, against the ones of now. */
+function Renewed({
+  q,
+  was,
+  chosen,
+  take,
+}: {
+  q: Prompt;
+  was: Earlier;
+  chosen: boolean;
+  /** Puts back what they had written. */
+  take: (text: string) => void;
+}) {
+  const { before, answer } = was;
+  const said = had(before, answer);
+  const gone = answer.keys.length > 0 && !answer.keys.some((key) => q.options.some((o) => o.key === key));
+  const [first] = reworded(was, q);
+  return (
+    <News
+      warns
+      title={said ? 'Ta réponse n’est pas partie\u00a0: la question a changé pendant que tu lisais' : 'La question a changé pendant que tu lisais'}
+    >
+      {said}
+      {gone ? (
+        'Cette réponse n’est plus proposée. '
+      ) : (
+        first && (
+          <>
+            Il était écrit «{'\u00a0'}<del className="text-muted-foreground">{inOneLine(first.was)}</del>{'\u00a0'}», c’est maintenant «{'\u00a0'}
+            <ins className="font-medium no-underline">{inOneLine(first.is)}</ins>{'\u00a0'}».{' '}
+          </>
+        )
+      )}
+      {!chosen && (q.options.length ? 'Choisis à nouveau.' : 'Réponds à nouveau.')}
+      {!chosen && answer.text?.trim() && (
+        <>
+          {' '}
+          <Button variant="link" className="border-0 p-0 text-foreground" onClick={() => take(answer.text!)}>
+            Reprendre mon texte
+          </Button>
+        </>
+      )}
+    </News>
+  );
+}
+
+/** An answer that came from elsewhere. */
+const answerOf = ({ id, answer }: Prompt): Answer => ({ id, keys: answer?.key ? [answer.key] : [], text: answer?.text });
+
+/** A question that waits for no answer any more: who answered it, or that its agent took it back. */
+function Ended({ q, at, said }: { q: Prompt; at: string; said: string }) {
+  const { answer, by, status } = q;
+  const who =
+    by === 'owner'
+      ? 'Tu y as'
+      : by === 'interlocutor'
+        ? 'Le Chief y a'
+        : by?.startsWith('thread:')
+          ? 'Son coordinateur y a'
+          : `${by ? 'Un spécialiste' : 'Quelqu’un'} y a`;
+  return (
+    <News
+      title={
+        answer
+          ? `${who} déjà répondu ${dated('à', answer.at, at)}`
+          : `L’agent ${status === 'withdrawn' ? 'a retiré sa question' : 'n’attend plus ta réponse'}`
+      }
+    >
+      {answer && (
+        <>
+          La réponse est{' '}
+          <strong className="font-medium text-foreground">
+            {partsOf(q, answerOf(q)).join(', ')}
+          </strong>
+          .{' '}
+        </>
+      )}
+      {said}
+      Rien n’est parti d’ici, et tu n’as plus rien à faire.
+    </News>
+  );
 }
 
 interface Props {
-  returned?: DeskReturn;
+  /** What the question reads until it is read here. */
+  words: string;
+  /** It takes the place of another one: the hand and the Enter key that were on that one do nothing here. */
+  comes?: boolean;
+  /** What became of the answer before it, in two words. */
+  told?: string;
   onConflict?: (id: string) => void;
   onDismiss?: () => void;
   /** The question that shows, or the first one when they show together, and the name of its agent. Null when none can be read. */
@@ -592,6 +881,7 @@ interface Props {
    * `sent` is false when the receipt was found again.
    */
   onAnswered?: (receipt: Receipt, draft: Draft | undefined, sent: boolean) => void;
+  refresh?: () => void;
   /** The id of what is asked. */
   headingId?: string;
   keys?: AnswerKeys;
@@ -607,9 +897,6 @@ interface Props {
   open: (id: string, detail?: Detail) => void;
   initialDetail?: Detail;
 }
-type Presentation =
-  | { inline: string; close?: never; refresh?: () => void }
-  | { inline?: undefined; close: (state: DeskReturn, next?: string) => void; refresh: () => void };
 
 export function Decision({
   memory,
@@ -617,28 +904,28 @@ export function Decision({
   id,
   open: show,
   initialDetail,
-  close,
+  words,
+  comes,
+  told,
   refresh,
-  inline,
   idle,
-  returned,
   onConflict,
   onDismiss,
   onAsk,
   onAnswered,
   headingId,
   keys,
-  next: coming,
+  next: coming = [],
   reach,
   openAll,
-}: Props & Presentation) {
+}: Props) {
   const subjects = useContext(ThreadLinks);
   const cardRef = useRef<HTMLDivElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const heading = useRef<HTMLElement>(null);
-  const inlineHeading = useRef<HTMLHeadingElement>(null);
-  const moveFocus = useRef(false);
-  const picked = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** The title takes the keyboard, or only when what had it has left. */
+  const moveFocus = useRef<boolean | 'left'>(false);
+  /** What comes in sight once an answer has changed: its row, or the text that the owner took back. */
+  const picked = useRef<'row' | 'text' | false>(false);
   /** The questions that showed at a press of the button, or came back with it, since an answer changed. */
   const reread = useRef<{ answers: Answer[]; questions: Set<Element> }>(undefined);
   const [editingFromReview, setEditingFromReview] = useState(false);
@@ -659,16 +946,19 @@ export function Decision({
   const key = slot(scope, id);
   const pending = key + ':pending';
   const cache = key + ':draft';
-  // Both inline AskDecisionCard and modal dialog own pending recovery for their decision id.
   const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  /** The answer that had left before this window opened, as this device kept it. */
+  const [kept] = useState(() => (operation ? peek(scope, id, memory) : undefined));
   const [inFlight, setInFlight] = useState(false);
   const [wait, tell] = useState<Wait>();
   const [refused, setRefused] = useState('');
+  /** The text box that the owner opened, which can still be empty. */
+  const [writes, setWrites] = useState<string>();
   const view = draft?.detail;
   const context = conflict ?? view;
   const linked = context?.questions ?? [];
   /** What this decision asks for, and what waits after it: two agents never read the same. */
-  const agents = [...linked.map(agentOf), ...(coming ?? []).map(({ agent }) => agent)];
+  const agents = [...linked.map(agentOf), ...coming.map(({ agent }) => agent)];
   const nameOf = distinctNames(agents.flatMap((agent) => agent || []), scope.board);
   const named = (agent?: string) => (agent ? nameOf(agent) : 'Un agent');
   const waiting = [
@@ -679,32 +969,18 @@ export function Decision({
   const reviewing = step === count;
   const from = (!conflict && view?.questions[step ?? 0]) || context?.questions[0];
   const unreadable = !from && !!problem;
-  const items = scope.board.needsYou.questions.items;
-  const asker = from ?? items.find((q) => q.id === id);
+  const item = scope.board.needsYou.questions.items.find((q) => q.id === id);
+  const asker = from ?? item;
   const agent = asker && agentOf(asker);
   const name = named(agent);
   useLayoutEffect(() => onAsk?.(unreadable ? null : from, name), [from, unreadable, name]);
-  const previousProject = view?.questions[0]?.project;
-  const next =
-    receipt && !scope.disabled && !items.some((q) => q.id === id)
-      ? [...items].sort(compareQuestions).find((q) => q.actionable && q.id)
-      : undefined;
-
-  const other =
-    next &&
-    items
-      .filter((q) => q.actionable && q.id && q.project === previousProject)
-      .sort(compareQuestions)[0];
-  const tied = other && (other.priority ?? 2) === (next?.priority ?? 2);
 
   function open(nextId: string) {
-    if (close) close({ id, draft, conflict, refused }, nextId);
-    else if (conflict) return press(nextId);
-    else show(nextId);
+    if (conflict) return press(nextId);
+    show(nextId);
   }
 
   function keepFocusInCard(allowBody = false) {
-    if (inline === undefined) return;
     const active = document.activeElement;
     if (cardRef.current?.contains(active) || (allowBody && (!active || active === document.body))) {
       moveFocus.current = true;
@@ -713,7 +989,6 @@ export function Decision({
 
   function save(d: Draft) {
     if (
-      inline !== undefined &&
       draft &&
       (draft.step !== d.step || draft.checkedRevision !== d.checkedRevision)
     ) {
@@ -729,6 +1004,9 @@ export function Decision({
       d = { ...d, checkedRevision: d.detail.revision };
     }
     setDraft(d);
+    keep(d);
+  }
+  function keep(d: Draft) {
     try {
       localStore.setItem(
         cache,
@@ -763,9 +1041,18 @@ export function Decision({
     asked.end();
   }
   const press = (follow?: string) => Promise.race([load(follow), asked.wait()]);
-  /** One that comes with a poll is quiet: what shows stays as it is until the reply. One that the owner asks for takes its place. */
+  /** This question is still before the owner, and the keyboard is on nothing else. */
+  function attends() {
+    const [card, at] = [cardRef.current, document.activeElement];
+    return !!card?.getClientRects().length && isRead(card) && (at === document.body || card.contains(at));
+  }
+  /**
+   * One that nobody asked for is quiet: what shows stays as it is until the reply, and another decision comes only before
+   * who is still on this one. One that the owner asks for takes its place, unless it leads back here: this one is then
+   * read again. Says whether what it read shows.
+   */
   async function load(follow?: string, quiet = false) {
-    if (idle || (quiet && loading.current) || sending.current || scope.disabled) return;
+    if (idle || (quiet && loading.current) || sending.current || scope.disabled) return false;
     const request = ++reading.current;
     loading.current = true;
     if (!quiet || !context) setBusy(true);
@@ -782,9 +1069,11 @@ export function Decision({
           target.id !== follow ||
           (target.state === 'open' && !target.questions.length)
         ) throw new Error('Unexpected successor');
+        if (quiet && !attends()) return false;
+        if (target.successor === id) return load();
         setProblem('');
         show(follow, target);
-        return;
+        return true;
       }
       const result = !op && verified
         ? verified
@@ -797,27 +1086,29 @@ export function Decision({
       if (result.state === 'committed') confirm(result);
       else if (result.state === 'absent' && op) {
         forget(op);
-        setProblem('Aucun envoi enregistré. Recharge le brouillon pour le relire.');
+        setProblem('Fleet n’a rien reçu. Recharge la question, puis envoie ta réponse à nouveau.');
       } else if (result.state === 'conflict') {
-        keepFocusInCard(false);
+        /** It leaves with the reading that no longer has it. What the owner prepared for it, or opened besides, stays with what became of it. */
+        if (quiet && item && over(result) && view && !prepared(draft)) return;
+        if (conflict?.revision !== result.revision) keepFocusInCard(false);
         setEditingFromReview(false);
         setConflict(result);
         onConflict?.(id);
       } else if (result.state === 'open') {
         setConflict(undefined);
-        const current = returned?.id === id && returned.draft ? returned.draft.detail : view;
-        if (result.revision !== current?.revision) {
+        if (result.revision !== view?.revision) {
           // Preserve the decoded comparison and its open zoom across a change in timing alone.
-          if (current && JSON.stringify(current.questions) === JSON.stringify(result.questions))
-            result.questions = current.questions;
-          const restored = resume(scope, result, memory);
-          // Browsing decisions is read-only until the owner actually edits one.
-          if (inline !== undefined) {
-            setDraft(restored);
-            setUnsaved(memory.has(id));
-          } else save(restored);
+          if (view && JSON.stringify(view.questions) === JSON.stringify(result.questions))
+            result.questions = view.questions;
+          const resumed = resume(scope, result, memory);
+          if (!moveFocus.current && cardRef.current?.contains(document.activeElement)) moveFocus.current = 'left';
+          setDraft(resumed);
+          // Browsing decisions is read-only until the owner actually edits one, or finds here what they wrote for the one before.
+          if (prepared(resumed) && !draftOf(scope, id, memory)) keep(resumed);
+          else setUnsaved(memory.has(id));
         }
       }
+      return true;
     } catch {
       if (live.current && request === reading.current)
         setProblem(
@@ -840,40 +1131,23 @@ export function Decision({
     };
   }, []);
   useLayoutEffect(() => {
-    if (idle) {
-      // Cancel in-flight reads on tab switch, never an active send().
-      dropReading();
-      if (!sending.current) setBusy(false);
-    }
-    if (returned?.id !== id || (!returned.draft && !returned.conflict)) return;
-    const latest = returned.draft;
-    if (latest) {
-      setDraft(view?.revision === latest.detail.revision ? { ...latest, detail: view } : latest);
-      setUnsaved(memory.has(id));
-      setProblem('');
-    }
-    setConflict(returned.conflict);
-    setRefused(returned.refused);
-  }, [idle, returned]);
+    if (!idle) return;
+    // Cancel in-flight reads on tab switch, never an active send().
+    dropReading();
+    if (!sending.current) setBusy(false);
+  }, [idle]);
   const poll = usePoll(!idle);
   useLayoutEffect(() => {
     if (!receipt || receipt.recipients.some((r) => r.state === 'pending')) void load(undefined, true);
   }, [scope.board, poll, scope.disabled, idle]);
+  const arriving = useArrival(cardRef, conflict?.revision ?? (view && (count === 1 ? view.questions[0].seen : '')), !!comes);
   useLayoutEffect(() => {
-    if (body.current) body.current.scrollTop = 0;
-    heading.current?.focus();
-    if (moveFocus.current) {
-      inlineHeading.current?.focus();
-      moveFocus.current = false;
-    }
-  }, [step, draft?.checkedRevision, conflict?.revision, receipt?.operation]);
-  useLayoutEffect(() => {
-    if (!moveFocus.current) return;
-    (inline === undefined ? heading : inlineHeading).current?.focus();
+    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) heading.current?.focus();
     moveFocus.current = false;
-  }, [refused, problem]);
+  }, [view, step, draft?.checkedRevision, conflict?.revision, receipt?.operation, refused, problem]);
   useLayoutEffect(() => {
-    if (picked.current && cardRef.current) bringBack(cardRef.current, true);
+    if (picked.current === 'text') cardRef.current?.querySelector('textarea')?.focus();
+    else if (picked.current && cardRef.current) revealPick(cardRef.current);
     picked.current = false;
   }, [draft?.answers]);
 
@@ -893,21 +1167,17 @@ export function Decision({
     };
     const next = look().find((question) => holds(request) || !questions.has(question));
     if (!next) return false;
-    bringBack(request, false, next);
+    bringBack(request, next);
     questions.add(next);
     look();
     return true;
   }
   async function send() {
-    const canSendInlineSingle =
-      inline !== undefined &&
-      draft &&
-      count === 1 &&
-      !reviewing &&
-      !(draft.previous && draft.checkedRevision !== draft.detail.revision);
+    const alone =
+      draft && count === 1 && !reviewing && !(draft.previous && draft.checkedRevision !== draft.detail.revision);
     if (
       !draft ||
-      (!reviewing && !canSendInlineSingle) ||
+      (!reviewing && !alone) ||
       busy ||
       sending.current ||
       scope.board.paused ||
@@ -920,7 +1190,7 @@ export function Decision({
       return;
     const first = unready(draft);
     if (first >= 0) return save({ ...draft, step: first });
-    if (inline !== undefined && cardRef.current && recalls(cardRef.current, draft.answers)) return;
+    if (cardRef.current && recalls(cardRef.current, draft.answers)) return;
     const op = operationId();
     try {
       localStore.setItem(pending, op);
@@ -930,7 +1200,7 @@ export function Decision({
     }
     setProblem('');
     setRefused('');
-    const held = inline === undefined || !!cardRef.current?.contains(document.activeElement);
+    const held = !!cardRef.current?.contains(document.activeElement);
     dropReading();
     setOperation(op);
     sending.current = true;
@@ -964,12 +1234,18 @@ export function Decision({
           ((response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
             JSON.stringify(response.waiting) !== JSON.stringify(draft.detail.waiting ?? []));
         setRefused(
-          changed ? 'Envoi non effectué. Le contexte a changé. Relis tes réponses.' : 'Envoi non effectué.',
+          `${count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`,
         );
         keepFocusInCard(true);
         setEditingFromReview(false);
-        setConflict(response);
-        onConflict?.(id);
+        /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
+        const now = count === 1 && (response.successor ?? response.questions.find(answerable)?.id);
+        sending.current = false;
+        if (!now || !(await (now === id ? load() : load(now, true)))) {
+          if (!live.current) return;
+          setConflict(response);
+          onConflict?.(id);
+        }
         refresh?.();
       }
     } catch (error) {
@@ -980,7 +1256,7 @@ export function Decision({
       if (kept || error === 'rejected') {
         forget(op);
         setRefused(kept ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
-      } else setProblem('Réception à vérifier. Aucun renvoi automatique.');
+      } else setProblem(doubt);
     } finally {
       sending.current = false;
       if (live.current) {
@@ -990,162 +1266,221 @@ export function Decision({
     }
   }
 
-  function advanceInline() {
+  function advance() {
     if (!draft || !view) return;
-    if (count === 1) {
-      void send();
-    } else {
-      save({ ...draft, step: draft.step + 1 });
-    }
+    if (count === 1) void send();
+    else save({ ...draft, step: draft.step + 1 });
   }
 
-  const question = draft && view && !reviewing && (
-    <Question
-      key={view.questions[draft.step].id + view.questions[draft.step].seen + ':' + draft.step}
-      q={view.questions[draft.step]}
-      answer={draft.answers[draft.step]}
-      frozen={inFlight}
-      label={headingId}
-      room={limitOf(draft, draft.step)}
-      onSubmitShortcut={inline !== undefined && ready(draft, draft.step) ? advanceInline : undefined}
-      keyHandlerRef={keys}
-      change={(a) => {
-        setRefused('');
-        picked.current = a.keys !== draft.answers[draft.step].keys;
-        const answers = draft.answers.slice();
-        answers[draft.step] = a;
-        const edits = draft.edits?.slice() ?? draft.answers.map(() => 0);
-        edits[draft.step] = Math.max(Date.now(), edits[draft.step] + 1);
-        save({ ...draft, answers, edits });
-      }}
-    />
+  if (receipt) return null;
+  const hasChanges = !!(draft?.previous && draft.checkedRevision !== view?.revision);
+  /** The one question of this decision, as long as it waits for its answer. */
+  const lone = !conflict && count === 1 ? view!.questions[0] : undefined;
+  const was = earlier(lone, draft?.previous);
+  /** It has other words since the owner chose, so nothing is chosen any more: to choose again is to check it. */
+  const renewed = !!was && hasChanges && !prepared(draft);
+  /** What left, and has had no reply. */
+  const left = operation && !inFlight && !scope.lost && !conflict ? (draft ?? (problem ? kept : undefined)) : undefined;
+  const unsure = left?.detail.questions.length === 1;
+  /** It waits for no answer any more. */
+  const ended = conflict && over(conflict) ? conflict.questions[0] : undefined;
+  const goOn = ended && onDismiss && (coming[0] && reach ? reach(coming[0]) : onDismiss);
+  const asking = unsure ? left : !conflict && (!hasChanges || renewed) && (!operation || inFlight) ? draft : undefined;
+  const current = asking && !reviewing ? asking.detail.questions[asking.step] : undefined;
+  const given = current && asking!.answers[asking!.step];
+  const answered = !!current && ready(asking!, asking!.step);
+  const allReady = !!asking && unready(asking) < 0;
+  const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
+  const text = (count === 1 ? from?.text : current?.text) ?? words;
+  /** The text box of this question, and of no other one. */
+  const box = current && `${current.id}${current.seen}:${asking!.step}`;
+  const room = current && limitOf(asking!, asking!.step);
+  const others = waiting.filter((one) => one !== name);
+  const line = { next: coming, reach, openAll, wait };
+  const stay = reviewing ? 'tes réponses restent ici.' : 'ta réponse reste ici.';
+  const reasons = [
+    scope.lost && view && !operation && `${scope.lost}\u00a0: ${stay}`,
+    scope.board.paused && `Fleet est en pause\u00a0: ${stay}`,
+    unsaved && 'Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.',
+    !(unsure && problem === doubt) && problem,
+    !renewed && refused,
+  ].flatMap((stop) =>
+    stop && !ended ? (
+      <StatusLabel key={stop} as="p" tone="warning" role="status" className="m-0 pl-[calc(1.1em+0.5rem)] -indent-[calc(1.1em+0.5rem)] text-sm/5">
+        {stop}
+      </StatusLabel>
+    ) : (
+      []
+    ),
   );
-
+  const stops = room?.says
+    ? [
+        <p key="limit" data-part="limit" className={cn('m-0 text-sm/5', room.past ? 'text-destructive' : 'text-muted-foreground')}>
+          {room.says}
+        </p>,
+        ...reasons,
+      ]
+    : reasons;
+  const size = count || (item?.members?.length ?? 1);
+  /** One that was opened from the whole list can be one of those that the reading leaves out. */
+  const leftOut = Math.max(0, scope.board.needsYou.questions.more - (initialDetail && !item ? 1 : 0));
+  const lead = {
+    name,
+    whole: agent && wholeName(agent, scope.board),
+    ...(from && subjects?.(from.thread)),
+    heading,
+    headingId,
+    over: !!ended,
+    enters: !!goOn,
+    stands: (told || !ended) && (
+      <>
+        {told && (
+          <span className={cn('inline-flex items-baseline gap-1.5 text-foreground', size > 1 && 'order-1')}>
+            <Check aria-hidden className="size-3.5 self-center" />
+            {told}{' '}
+          </span>
+        )}
+        {!ended && <span className="in-data-brief:hidden">{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
+      </>
+    ),
+    aside: initialDetail && onDismiss && (
+      <Button variant="ghost" onClick={onDismiss}>
+        Fermer
+      </Button>
+    ),
+  };
+  function reply(a: Answer) {
+    if (!asking || !given) return;
+    setRefused('');
+    picked.current = a.keys !== given.keys && 'row';
+    const answers = asking.answers.slice();
+    answers[asking.step] = a;
+    const edits = asking.edits?.slice() ?? asking.answers.map(() => 0);
+    edits[asking.step] = Math.max(Date.now(), edits[asking.step] + 1);
+    save({ ...asking, answers, edits });
+  }
   const retryButton = (problem || operation) && !inFlight && !scope.disabled && (
-    <Button variant="outline" disabled={busy} during={operation ? 'Vérification…' : 'Lecture…'} onClick={() => press()}>
+    <Button variant="outline" disabled={busy} during={operation ? 'Lecture du reçu…' : 'Lecture…'} onClick={() => press()}>
       {operation ? 'Vérifier l’envoi' : 'Recharger'}
     </Button>
   );
 
-  if (inline !== undefined) {
-    if (receipt) return null;
-    const hasChanges = !!(draft?.previous && draft.checkedRevision !== view?.revision);
-    const asking = !conflict && !hasChanges && (!operation || inFlight) ? draft : undefined;
-    const current = asking && !reviewing ? asking.detail.questions[asking.step] : undefined;
-    const answered = !!current && ready(asking!, asking!.step);
-    const allReady = !!asking && unready(asking) < 0;
-    const sendable = !busy && !scope.disabled && !scope.board.paused && !problem;
-    const lead = {
-      name,
-      whole: agent && wholeName(agent, scope.board),
-      ...(from && subjects?.(from.thread)),
-      heading: inlineHeading,
-      headingId,
-      aside: initialDetail && onDismiss && (
-        <Button variant="ghost" onClick={onDismiss}>
-          Fermer
-        </Button>
-      ),
-    };
-    const others = waiting.filter((one) => one !== name);
-    const notices = [
-      scope.lost && view && !operation && `${scope.lost} · Envoi suspendu`,
-      scope.board.paused && 'Fleet en pause · Envoi suspendu',
-      unsaved && 'Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.',
-      problem,
-      refused,
-    ].flatMap((notice) => notice || []);
-    /** Over the button, not over the answer: coming and leaving, it would move what the owner writes. */
-    const under = !!current && !!view;
-    const stops = notices.length > 0 && (
-      <div className="mt-3 grid gap-2 first:mt-0">
-        {notices.map((notice) => (
-          <StatusLabel key={notice} as="p" tone="warning" role="status" className="m-0 text-sm/5">
-            {notice}
-          </StatusLabel>
-        ))}
-      </div>
-    );
-    return (
-      <div
-        ref={cardRef}
-        data-part="ask-decision"
-        aria-busy={busy}
-        onKeyDown={(e) => {
-          // A preview dialog bubbles through this card too. Only the heading and
-          // actual answer controls may handle choice keys.
-          if (!current || !(e.target instanceof HTMLElement)) return;
-          const asked = e.target === inlineHeading.current && (e.key.length !== 1 || singleKeys());
-          if (asked || e.target.matches('input[data-option-input], button[data-option-other]')) keys?.current?.(e);
-        }}
-      >
-        {!conflict &&
-          (asking && reviewing ? (
+  return (
+    <div
+      ref={cardRef}
+      data-part="ask-decision"
+      aria-busy={busy}
+      className="flex min-h-[inherit] flex-col"
+      {...arriving}
+      onKeyDown={(e) => {
+        if (goOn && e.key === 'Enter' && e.target === heading.current && !e.repeat && !composing(e.nativeEvent)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return goOn();
+        }
+        // A preview dialog bubbles through this card too. Only the heading and
+        // actual answer controls may handle choice keys.
+        if (!current || !(e.target instanceof HTMLElement)) return;
+        const title = e.target === heading.current && (e.key.length !== 1 || singleKeys());
+        if (title || e.target.matches('input[data-option-input], button[data-option-other]')) keys?.current?.(e);
+      }}
+    >
+      <div className="grow">
+        <div data-part="asking">
+          {asking && reviewing ? (
             <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
           ) : (
-            <Asked
-              {...lead}
-              text={(count === 1 ? from?.text : current?.text) ?? inline}
-              until={view?.deadline}
-              at={poll.at}
-              pictured={!!current && pictured(current)}
-            >
-              {current && (view?.cost || others.length > 0) && (
-                <div data-part="decision-context">
-                  {view?.cost && <p className={prose}>{view.cost}</p>}
-                  {others.length > 0 && (
-                    <p className={prose}>
-                      {new Intl.ListFormat('fr').format(others)}{' '}
-                      {others.length === 1 ? 'attend aussi ta réponse.' : 'attendent aussi ta réponse.'}
-                    </p>
-                  )}
-                </div>
-              )}
-            </Asked>
-          ))}
-        {!under && stops}
-
-        {conflict ? (
-          <div className="grid gap-3">
-            <Conflict
-              headingLevel="h2"
-              headingRef={inlineHeading}
-              view={conflict}
-              old={draft && { questions: draft.detail.questions, answers: draft.answers }}
-              open={(target) => (target === id ? press() : open(target))}
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              {retryButton}
-              {conflict.successor && (
-                <Button variant="default" disabled={busy || scope.disabled} during="Ouverture…" onClick={() => open(conflict.successor!)}>
-                  Ouvrir la version actuelle
-                </Button>
-              )}
-              {onDismiss && (
-                <Button variant="outline" onClick={onDismiss}>
-                  Fermer
-                </Button>
-              )}
+            (!conflict || ended) && (
+              <Asked
+                {...lead}
+                text={text}
+                project={asker?.project}
+                since={scope.lost || ended ? undefined : item?.createdAt}
+                until={view?.deadline}
+                at={poll.at}
+                pictured={!!current && pictured(current)}
+                told={
+                  ended ? (
+                    <Ended q={ended} at={poll.at} said={draft ? had(draft.detail.questions[0], draft.answers[0]) : ''} />
+                  ) : left && unsure ? (
+                    <News warns title="Ta réponse est peut-être arrivée">
+                      Tu as répondu {new Intl.ListFormat('fr').format(partsOf(left.detail.questions[0], left.answers[0]))}, mais Fleet n’a
+                      pas confirmé l’avoir reçu. Rien ne sera renvoyé tout seul.
+                    </News>
+                  ) : (
+                    asking &&
+                    was && (
+                      <Renewed
+                        q={lone!}
+                        was={was}
+                        chosen={prepared(asking)}
+                        take={(text) => {
+                          reply({ ...asking.answers[0], text });
+                          picked.current = 'text';
+                        }}
+                      />
+                    )
+                  )
+                }
+              >
+                {current && (view?.cost || others.length > 0) && (
+                  <div data-part="decision-context" className="grid gap-2">
+                    {view?.cost && <p className={limit}>{view.cost}</p>}
+                    {others.length > 0 && (
+                      <p className={limit}>
+                        {new Intl.ListFormat('fr').format(others)}{' '}
+                        {others.length === 1 ? 'attend aussi ta réponse.' : 'attendent aussi ta réponse.'}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </Asked>
+            )
+          )}
+          {!current && stops.length > 0 && <div className="mt-3 grid gap-2 first:mt-0">{stops}</div>}
+          {ended ? (
+            ended.answer && (
+              <Question q={ended} answer={answerOf(ended)} change={() => {}} writing={false} write={() => {}} frozen left label={headingId} />
+            )
+          ) : conflict ? (
+            <div className="grid gap-3">
+              <Conflict
+                heading={heading}
+                view={conflict}
+                old={draft && { questions: draft.detail.questions, answers: draft.answers }}
+                open={(target) => (target === id ? press() : open(target))}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                {retryButton}
+                {conflict.successor && (
+                  <Button variant="default" disabled={busy || scope.disabled} during="Ouverture…" onClick={() => open(conflict.successor!)}>
+                    Ouvrir la version actuelle
+                  </Button>
+                )}
+                {onDismiss && (
+                  <Button variant="outline" onClick={onDismiss}>
+                    Fermer
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        ) : scope.lost && (operation || !view) && !inFlight ? (
-          <div className="mt-4 grid gap-3">
-            <Offline lost={scope.lost} sent={!!operation} draft={peek(scope, id, memory)} />
-          </div>
-        ) : hasChanges && draft && view && !operation ? (
-          <div className="mt-4 grid gap-3">
-            {changedBanner}
-            <Changes now={view.questions} old={draft.previous} />
-            <div className="flex flex-wrap items-center gap-2">
-              {retryButton}
-              <Button variant="default" onClick={() => save({ ...draft, checkedRevision: view.revision })}>
-                Vérifier et continuer
-              </Button>
+          ) : scope.lost && (operation || !view) && !inFlight ? (
+            <div className="mt-4 grid gap-3">
+              <Offline lost={scope.lost} sent={!!operation} draft={peek(scope, id, memory)} />
             </div>
-          </div>
-        ) : asking && reviewing ? (
-          <>
-            <div className="mt-4 grid gap-2">
+          ) : hasChanges && !renewed && draft && view && !operation ? (
+            <div className="mt-4 grid gap-3">
+              {changedBanner}
+              <Changes now={view.questions} old={draft.previous} />
+              <div className="flex flex-wrap items-center gap-2">
+                {retryButton}
+                <Button variant="default" onClick={() => save({ ...draft, checkedRevision: view.revision })}>
+                  Vérifier et continuer
+                </Button>
+              </div>
+            </div>
+          ) : asking && reviewing ? (
+            <div className="mt-4 grid max-w-(--answers) gap-2">
               {asking.detail.questions.map((q, i) => (
                 <section key={q.id} className={card}>
                   <h3 data-part="request-text" className="m-0 text-sm/5 font-medium whitespace-pre-wrap">
@@ -1168,266 +1503,124 @@ export function Decision({
                 </section>
               ))}
             </div>
-            <Acts step={`Relecture · ${count} questions`} next={coming} reach={reach} openAll={openAll} wait={wait}>
-              <Go able={sendable} waiting={inFlight && 'Envoi…'} wait={wait} onClick={firstClick(() => void send())}>
-                {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
-              </Go>
-              {retryButton}
-              <Button
-                variant="ghost"
-                disabled={inFlight}
-                onClick={() => save({ ...asking, step: Math.max(0, count - 1) })}
-              >
-                Retour
-              </Button>
-            </Acts>
-          </>
-        ) : current && asking ? (
-          <>
-            {asking.previous && (
-              <Disclosure summary="Voir les changements" className="mt-3">
-                <Changes now={asking.detail.questions} old={asking.previous} />
-              </Disclosure>
-            )}
-            {question}
-            {under && stops}
-            <Acts
-              step={count > 1 ? `Question ${asking.step + 1} sur ${count}` : undefined}
-              next={coming}
-              reach={reach}
-              openAll={openAll}
-              wait={wait}
-            >
-              {count === 1 ? (
-                <Go
-                  able={answered && sendable}
-                  disabled={!answered}
-                  waiting={inFlight && 'Envoi…'}
-                  wait={wait}
-                  aria-label="Envoyer la réponse"
-                  onClick={firstClick(() => void send())}
-                >
-                  Envoyer
-                </Go>
-              ) : (
-                <Go able={answered} disabled={!answered} onClick={() => save({ ...asking, step: asking.step + 1 })}>
-                  {asking.step + 1 === count ? 'Relire' : 'Continuer'}
-                </Go>
-              )}
-              {retryButton}
-              {asking.step < count - 1 && (editingFromReview || allReady) && (
-                <Button variant="outline" disabled={!allReady} onClick={() => save({ ...asking, step: count })}>
-                  Revenir à la relecture
-                </Button>
-              )}
-              {asking.step > 0 && (
-                <Button variant="ghost" onClick={() => save({ ...asking, step: asking.step - 1 })}>
-                  Retour
-                </Button>
-              )}
-            </Acts>
-          </>
-        ) : (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <p role="status" className={limit}>
-              {operation && (busy || !problem)
-                ? 'Vérification de l’envoi…'
-                : problem
-                  ? ''
-                  : busy
-                    ? 'Lecture en cours…'
-                    : 'Décision en attente de chargement.'}
-            </p>
-            {retryButton}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  const primary = receipt
-    ? next && (
-        <Button variant="default" onClick={() => open(next.id!)}>
-          Décision suivante
-        </Button>
-      )
-    : conflict
-      ? conflict.successor && (
-          <Button variant="default" disabled={busy || scope.disabled} onClick={() => open(conflict.successor!)}>
-            Ouvrir la version actuelle
-          </Button>
-        )
-      : !operation &&
-        draft &&
-        view &&
-        (reviewing ? (
-          <Button
-            variant="default"
-            waiting={inFlight && 'Envoi…'}
-            aria-disabled={busy || scope.disabled || scope.board.paused || !!problem}
-            onClick={firstClick(() => void send())}
-          >
-            {count === 1 ? 'Envoyer la réponse' : 'Envoyer les ' + count + ' réponses'}
-          </Button>
-        ) : (
-          <>
-            {draft.step > 0 && (
-              <Button
-                variant="ghost"
-                className="mr-auto"
-                onClick={() => save({ ...draft, step: draft.step - 1 })}
-              >
-                Retour
-              </Button>
-            )}
-            <Button
-              variant="default"
-              disabled={!ready(draft, draft.step)}
-              onClick={() => save({ ...draft, step: draft.step + 1 })}
-            >
-              {draft.step === count - 1 ? 'Relire' : 'Continuer'}
-            </Button>
-          </>
-        ));
-
-  return (
-    <Dialog
-      label="Décision"
-      dismiss={receipt || conflict ? 'Fermer' : 'Plus tard'}
-      close={() => close({ id, draft, conflict, refused })}
-      focus={heading}
-      body={body}
-      className="h-[min(88vh-var(--above)-var(--below),38rem)] max-h-none w-[min(94vw,34rem)]"
-      header={
-        <strong
-          ref={heading}
-          tabIndex={-1}
-          aria-live="polite"
-          className="block text-sm font-semibold outline-none"
-        >
-          {view?.title ?? 'Décision'}
-          {draft &&
-            !conflict &&
-            !receipt &&
-            (reviewing ? ' · Relecture' : ' · ' + (draft.step + 1) + '/' + count)}
-        </strong>
-      }
-      footer={
-        (primary || retryButton) && (
-          <>
-            {retryButton}
-            {primary}
-          </>
-        )
-      }
-    >
-      <div className="grid gap-4">
-        {scope.lost && view && !operation && (
-          <StatusLabel as="p" tone="warning" role="status">
-            {scope.lost} · Envoi suspendu
-          </StatusLabel>
-        )}
-        {scope.board.paused && (
-          <StatusLabel as="p" tone="warning" role="status">
-            Fleet en pause · Envoi suspendu
-          </StatusLabel>
-        )}
-        {unsaved && !receipt && (
-          <StatusLabel as="p" tone="warning" role="status">
-            Brouillon non enregistré. Garde cette fenêtre ouverte. Le brouillon sera perdu en changeant de
-            source ou de base, ou si le tableau devient inaccessible.
-          </StatusLabel>
-        )}
-        {problem && (
-          <StatusLabel as="p" tone="warning" role="status">
-            {problem}
-          </StatusLabel>
-        )}
-        {refused && (
-          <StatusLabel as="p" tone="warning" role="status">
-            {refused}
-          </StatusLabel>
-        )}
-        {!receipt && !operation && context && (waiting.length > 0 || context.deadline != null) && (
-          <p className={note}>
-            {waiting.length > 0 && <>En attente · {waiting.join(', ')} </>}
-            {context.deadline != null && <>Échéance · {dateLabel(context.deadline, poll.at)}</>}
-          </p>
-        )}
-        {receipt ? (
-          <>
-            <Confirmation receipt={receipt} />
-            {previousProject && next?.project && next.project !== previousProject && (
-              <p>
-                {next.project} passe en premier{' '}
-                {!other
-                  ? 'selon l’ordre des demandes visibles.'
-                  : tied
-                    ? next.createdAt && other.createdAt && next.createdAt !== other.createdAt
-                      ? 'car sa demande est plus ancienne à priorité égale.'
-                      : 'selon l’ordre des demandes de même priorité.'
-                    : next.priorityReason === 'deadline'
-                      ? 'en raison de son échéance.'
-                      : next.priorityReason === 'blocked'
-                        ? 'pour débloquer un agent.'
-                        : 'car sa demande a une priorité supérieure.'}
-              </p>
-            )}
-          </>
-        ) : conflict ? (
-          <Conflict
-            view={conflict}
-            old={draft && { questions: draft.detail.questions, answers: draft.answers }}
-            open={(target) => (target === id ? press() : open(target))}
-          />
-        ) : scope.lost && (operation || !view) ? (
-          <Offline lost={scope.lost} sent={!!operation} draft={peek(scope, id, memory)} />
-        ) : operation ? (
-          <p className={note}>Vérification de l’envoi…</p>
-        ) : draft && view ? (
-          <>
-            {draft.previous && (
-              <>
-                {changedBanner}
-                <Disclosure summary="Voir les changements">
-                  <Changes now={view.questions} old={draft.previous} />
+          ) : current && asking && given ? (
+            <>
+              {asking.previous && !(was && asking.previous.questions.length === 1 && toldWhole(was, current)) && (
+                <Disclosure summary="Voir les changements" className="mt-3 max-w-(--answers) border-0">
+                  <Changes now={asking.detail.questions} old={asking.previous} />
                 </Disclosure>
-              </>
-            )}
-            {view.cost && <p className={note}>{view.cost}</p>}
-            {reviewing ? (
-              <>
-                <h1 className={title}>Relis tes réponses</h1>
-                {view.questions.map((q, i) => (
-                  <section key={q.id} className={card}>
-                    <h3 className="m-0 text-sm/5 font-medium whitespace-pre-wrap">{q.text}</h3>
-                    <Response q={q} answer={draft.answers[i]} />
-                    <div className="mt-1">
-                      <Button
-                        variant="outline"
-                        aria-label={'Modifier la réponse ' + (i + 1)}
-                        onClick={() => save({ ...draft, step: i })}
-                      >
-                        Modifier
-                      </Button>
-                    </div>
-                  </section>
-                ))}
-              </>
-            ) : (
-              <>
-                <p className={note}>
-                  {view.questions[draft.step].project} · {view.questions[draft.step].asker}
+              )}
+              <Question
+                key={box}
+                q={current}
+                before={earlier(current, asking.previous)?.before}
+                answer={given}
+                frozen={inFlight || unsure}
+                left={unsure}
+                label={headingId}
+                room={room}
+                writing={writes === box}
+                write={(on) => setWrites(on ? box : undefined)}
+                onSubmitShortcut={answered ? advance : undefined}
+                keyHandlerRef={keys}
+                change={reply}
+              />
+            </>
+          ) : operation || problem ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {operation && (busy || !problem) && (
+                <p role="status" className={limit}>
+                  Vérification de l’envoi…
                 </p>
-                <QuestionHeading text={view.questions[draft.step].text} compact />
-                {question}
-              </>
-            )}
-          </>
-        ) : (
-          busy && <p className={note}>Lecture en cours…</p>
-        )}
+              )}
+              {retryButton}
+            </div>
+          ) : (
+            <Reads busy={busy} />
+          )}
+        </div>
       </div>
-    </Dialog>
+      {ended ? (
+        /* The act names the first of them. */
+        <Acts stays {...line} next={reach ? coming.slice(1) : coming}>
+          {goOn && (
+            <Go able quiet onClick={goOn}>
+              {onward(reach && coming[0])}
+            </Go>
+          )}
+        </Acts>
+      ) : asking && reviewing ? (
+        <Acts {...line}>
+          <Go able={sendable} waiting={inFlight && 'Envoi…'} wait={wait} onClick={firstClick(() => void send())}>
+            {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
+          </Go>
+          {retryButton}
+          <Button variant="ghost" disabled={inFlight} onClick={() => save({ ...asking, step: Math.max(0, count - 1) })}>
+            Retour
+          </Button>
+        </Acts>
+      ) : unsure ? (
+        <Acts
+          stays
+          hint={
+            <Hint card={cardRef} question={questionLabel(text, scope.board)} stops={stops}>
+              <p className={aside}>Fleet relit son reçu. Tu ne risques pas de répondre deux fois.</p>
+            </Hint>
+          }
+          {...line}
+        >
+          <Go able={!scope.disabled} disabled={busy || scope.disabled} during="Lecture du reçu…" onClick={() => press()}>
+            Vérifier l’envoi
+          </Go>
+        </Acts>
+      ) : current && asking && given ? (
+        <Acts
+          stays={answered || writes === box || !!given.text || !current.options.length}
+          hint={
+            <Hint card={cardRef} question={questionLabel(text, scope.board)} stops={stops}>
+              {answered ? <p className={cn(aside, 'phone:hidden')}>Tu peux encore changer.</p> : current.options.length > 0 && <KeysOf q={current} />}
+            </Hint>
+          }
+          {...line}
+        >
+          {count === 1 ? (
+            <Go
+              able={answered && !room?.past && sendable}
+              disabled={!answered}
+              waiting={inFlight && 'Envoi…'}
+              wait={wait}
+              className="overflow-hidden"
+              onClick={firstClick(() => void send())}
+            >
+              <span className="truncate">{sends(current, given, !!room?.past, writes === box)}</span>
+            </Go>
+          ) : (
+            <Go able={answered} disabled={!answered} onClick={() => save({ ...asking, step: asking.step + 1 })}>
+              {asking.step + 1 === count ? 'Relire' : 'Continuer'}
+            </Go>
+          )}
+          {retryButton}
+          {asking.step < count - 1 && (editingFromReview || allReady) && (
+            <Button variant="outline" disabled={!allReady} onClick={() => save({ ...asking, step: count })}>
+              Revenir à la relecture
+            </Button>
+          )}
+          {asking.step > 0 && (
+            <Button variant="ghost" onClick={() => save({ ...asking, step: asking.step - 1 })}>
+              Retour
+            </Button>
+          )}
+        </Acts>
+      ) : (
+        /** The act keeps its place while the answers are read. */
+        !view && !conflict && !operation && !problem && !scope.lost && (
+          <Acts stays={false} {...line}>
+            <Go able={false} disabled>
+              {item?.options?.length === 0 ? 'Écris ta réponse' : 'Choisis une réponse'}
+            </Go>
+          </Acts>
+        )
+      )}
+    </div>
   );
 }

@@ -132,7 +132,7 @@ export function Button({
   const late = said || (!!word && !!atOnce && !checks);
   const row = size === 'row';
   const act = checks ? (
-    <span className="grid w-full justify-items-center">
+    <span className="grid w-full grid-cols-1 justify-items-center">
       <span aria-hidden className="invisible col-start-1 row-start-1 inline-flex items-center justify-center gap-2">
         {children}
       </span>

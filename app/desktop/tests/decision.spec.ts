@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Detail, Prompt } from '../src/decisions';
-import { appWindow, draftChoices, journal, open, reviewChoices, secondClick, visit } from './rig';
+import { appWindow, awake, draftChoices, journal, open, precision, reviewChoices, secondClick, sends, visit } from './rig';
 
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 /** The questions answered since the app opened. They stay in the conversation. */
@@ -29,7 +29,7 @@ test('T28 · a loaded inline decision stays editable offline', { tag: '@flow' },
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
 
   rig.state.offline = true;
-  await expect(card(page).getByText('Hors connexion · Envoi suspendu')).toBeVisible({ timeout: 8000 });
+  await expect(card(page).getByText('Hors connexion : ta réponse reste ici.')).toBeVisible({ timeout: 8000 });
   await card(page).getByRole('radio', { name: /Griser/ }).check();
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
   await card(page).getByRole('textbox').fill('Même présentation');
@@ -61,7 +61,8 @@ test('Picking a choice does not move the button under the answers', { tag: '@flo
     next.evaluate((el) => el.getBoundingClientRect().y - el.closest('[data-part=ask-decision]')!.getBoundingClientRect().y);
   await expect(first).toBeVisible();
   for (const width of [340, 360, 390, 524, 540, 1512]) {
-    await page.setViewportSize({ width, height: 900 });
+    // High enough for the button to stand under the answers, and not at the foot of the page.
+    await page.setViewportSize({ width, height: 1600 });
     // The draft would come back with its choice already picked.
     await page.evaluate(() => localStorage.clear());
     await page.reload();
@@ -83,7 +84,7 @@ test('A card gives the cause of a reading that failed, which is not always the c
   ]) {
     rig.options.failure = failure;
     await rig.refresh();
-    await expect(card(page).getByText(`${cause} · Envoi suspendu`)).toBeVisible();
+    await expect(card(page).getByText(`${cause} : ta réponse reste ici.`)).toBeVisible();
   }
 });
 
@@ -131,7 +132,7 @@ test(
     await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
     await card(page).getByRole('radio', { name: /Masquer/ }).check();
     const disc = (i: number) => option.nth(i).locator('input').evaluate((el) => getComputedStyle(el).borderTopWidth);
-    expect([await disc(0), await disc(1)]).toEqual(['1px', '5px']);
+    expect([await disc(0), await disc(1)]).toEqual(['1px', '6px']);
     const look = (i: number) =>
       option.nth(i).evaluate((el) => {
         const s = getComputedStyle(el);
@@ -150,13 +151,12 @@ test('T20 · a choice is taken back before a word is written, and a precision st
   await page.setViewportSize(appWindow);
   await open(page, undefined, true, true);
   const next = card(page).getByRole('button', { name: 'Continuer' });
-  const precision = card(page).getByRole('textbox', { name: 'Précision (facultative)' });
-  const back = card(page).getByRole('button', { name: 'Reprendre ta réponse' });
+  const added = card(page).getByRole('textbox', { name: precision });
+  const other = card(page).getByRole('button', { name: 'Autre réponse' });
   await card(page).getByRole('radio', { name: /Griser/ }).check();
-  await expect(back).toHaveCount(0);
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
-  await expect(precision).toBeFocused();
-  await back.click();
+  await expect(added).toBeFocused();
+  await other.click();
   await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(card(page).getByRole('textbox', { name: 'Autre réponse' })).toBeFocused();
   await expect(next).toBeDisabled();
@@ -167,10 +167,10 @@ test('T20 · a choice is taken back before a word is written, and a precision st
   await next.click();
   await card(page).getByRole('checkbox', { name: 'Dossiers' }).check();
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
-  await expect(precision).toBeFocused();
-  await expect(back).toHaveCount(0);
+  await expect(added).toBeFocused();
+  await expect(other).toHaveCount(0);
   await card(page).getByRole('checkbox', { name: 'Contacts' }).check();
-  await expect(precision).toBeVisible();
+  await expect(added).toBeVisible();
 });
 
 test('T20 · every kind of answer keeps its nature and its payload inline', { tag: '@flow' }, async ({ page }) => {
@@ -188,9 +188,9 @@ test('T20 · every kind of answer keeps its nature and its payload inline', { ta
   await expect(next).toBeEnabled();
 
   await card(page).getByRole('radio', { name: /Griser/ }).check();
-  await expect(card(page).getByRole('textbox', { name: 'Précision (facultative)' })).toHaveValue('Selon le rôle');
+  await expect(card(page).getByRole('textbox', { name: precision })).toHaveValue('Selon le rôle');
 
-  await card(page).getByRole('button', { name: 'Reprendre ta réponse' }).click();
+  await card(page).getByRole('button', { name: 'Autre réponse' }).click();
   await expect(card(page).getByRole('radio', { checked: true })).toHaveCount(0);
   await next.click();
   const textField = card(page).getByRole('textbox', { name: 'Ta réponse' });
@@ -204,7 +204,7 @@ test('T20 · every kind of answer keeps its nature and its payload inline', { ta
 
   // Step 3 (multiple): precision alone never satisfies `min`.
   await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
-  const multNote = card(page).getByRole('textbox', { name: 'Précision (facultative)' });
+  const multNote = card(page).getByRole('textbox', { name: precision });
   await multNote.fill('Sauf les archives');
   await expect(next).toBeDisabled();
   await card(page).getByRole('checkbox', { name: 'Dossiers' }).check();
@@ -216,7 +216,7 @@ test('T20 · every kind of answer keeps its nature and its payload inline', { ta
   const natures = card(page).locator('section small');
   await expect(natures).toHaveText(['Autre réponse', 'Ta réponse', 'Précision']);
   await card(page).getByRole('button', { name: 'Modifier la réponse 3' }).click();
-  await card(page).getByRole('textbox', { name: 'Précision (facultative)' }).fill('   ');
+  await card(page).getByRole('textbox', { name: precision }).fill('   ');
   await next.click();
   await expect(natures).toHaveText(['Autre réponse', 'Ta réponse']);
   await footer(page).dblclick();
@@ -274,11 +274,12 @@ test('Answers that leave for one agent say how much is too long, and wait', { ta
   await next.click();
   const second = card(page).getByRole('textbox', { name: 'Ta réponse' });
   await second.fill('b'.repeat(4000));
-  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses')).toBeVisible();
+  const says = card(page).locator('[data-part=limit]');
+  await expect(says).toHaveText('299 caractères de trop avec tes autres réponses');
   await expect(next).toBeDisabled();
   await card(page).getByRole('button', { name: 'Retour' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText('299 caractères de trop avec tes autres réponses'), 'either can give way').toBeVisible();
+  await expect(says, 'either can give way').toHaveText('299 caractères de trop avec tes autres réponses');
   await next.click();
   await second.fill('b'.repeat(4000 - 299));
   await next.click();
@@ -314,7 +315,7 @@ test('Answers kept from before, too long to leave together, say so when they are
   await page.reload();
   await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect(card(page).getByText('Question 1 sur 3')).toBeVisible();
-  await expect(card(page).getByText(/^\d+ caractères de trop avec tes autres réponses$/)).toBeVisible();
+  await expect(card(page).locator('[data-part=limit]')).toHaveText(/^\d+ caractères de trop avec tes autres réponses$/);
   expect(rig.chat.decisions.calls).toEqual([]);
 });
 
@@ -425,6 +426,7 @@ test('An off-list successor is read by exact ID and never replaced by another de
   await rig.refresh();
   const follow = card(page).getByRole('button', { name: 'Ouvrir la version actuelle' });
   await expect(follow).toBeVisible();
+  await awake(page);
   const delayed = rig.holdRequest('decision');
   await follow.click();
   await expect.poll(delayed.waiting).toBe(true);
@@ -566,7 +568,7 @@ test('the button shows Enter only while Enter sends', { tag: '@flow' }, async ({
   await expect(enter).toBeHidden();
   paused = true;
   await rig.refresh();
-  await expect(c.getByRole('button', { name: 'Envoyer la réponse' })).toHaveAttribute('aria-disabled', 'true');
+  await expect(c.getByRole('button', { name: sends })).toHaveAttribute('aria-disabled', 'true');
   await c.getByRole('radio').first().focus();
   await expect(enter).toBeHidden();
   await page.keyboard.press('Enter');
@@ -687,8 +689,9 @@ test(
     await page.keyboard.press('ArrowUp');
     await expect(radios.nth(1)).toBeFocused();
 
+    // The row after the choices takes this one back: a free answer goes without a choice.
     await page.keyboard.press('3');
-    const custom = c.getByRole('textbox', { name: 'Précision (facultative)' });
+    const custom = c.getByRole('textbox', { name: 'Autre réponse' });
     await expect(custom).toBeFocused();
     await custom.type('Selon le rôle');
     await page.keyboard.press('Enter');
@@ -696,9 +699,10 @@ test(
     await expect(custom).toHaveValue('Selon le rôle\navec trace');
     expect(rig.chat.decisions.calls).toEqual([]);
 
-    // Pick option 2 (`Griser`) and advance to Q2 with Enter on the radio.
+    // Pick option 2 (`Griser`), which takes the text with it, and advance to Q2 with Enter on the radio.
     await radios.nth(1).focus();
     await page.keyboard.press('2');
+    await expect(c.getByRole('textbox', { name: precision })).toHaveValue('Selon le rôle\navec trace');
     await page.keyboard.press('Enter');
     await expect(c.getByText('Question 2 sur 3')).toBeVisible();
 
@@ -707,7 +711,7 @@ test(
     await q2Box.focus();
     await q2Box.fill('Demander la permission au responsable');
     rig.state.offline = true;
-    const offlineNotice = c.getByText('Hors connexion · Envoi suspendu');
+    const offlineNotice = c.getByText('Hors connexion : ta réponse reste ici.');
     await expect(offlineNotice).toBeVisible({ timeout: 10000 });
     expect(await offlineNotice.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(14);
     await expect(q2Box).toBeFocused();
@@ -778,7 +782,11 @@ test(
     conflictRefresh.release(rig.chat.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
     await page.waitForTimeout(150);
     await expect(openCurrent).toBeFocused();
+    await awake(page);
     await page.keyboard.press('Enter');
+    // It takes the place of the one that was refused: a press meant for that one does nothing here.
+    await expect(c.getByRole('button', { name: 'Vérifier et continuer' })).toBeVisible();
+    await awake(page);
     await c.getByRole('button', { name: 'Vérifier et continuer' }).click();
     await page.keyboard.press('1');
     await c.getByRole('button', { name: 'Revenir à la relecture' }).click();

@@ -27,6 +27,8 @@ const now = Date.parse('2026-12-15T09:00:00Z');
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 2560, height: 1440 } });
 
+/** Who asks, and since when. */
+const from = (page: Page) => request(page).locator('[data-part=request-from]');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
 const details = (page: Page) => page.getByRole('dialog', { name: 'État et liens' });
 const pulls = (page: Page) => page.locator('[data-part=personal-desk]');
@@ -182,7 +184,7 @@ test('A name is short where it is read, and whole in its tooltip and in « Déta
   await day(page, fleet, (chat) => {
     chat.decisions.flags.context = { deadline: now + 26 * 3_600_000 };
   });
-  await expect(request(page)).toContainText('Export csv te demande, avant le 16 déc., 12:00\u00a0:');
+  await expect(from(page)).toHaveText(/^Export csv MCP .*, à répondre avant le 16 déc\., 12:00/);
   await expect(request(page).getByText('Export csv', { exact: true })).toHaveAttribute('title', 'Export csv · PRD-1234');
   await expect(name(page)).toHaveAttribute('title', 'Export csv · PRD-1234 · web');
   await every(page);
@@ -208,7 +210,7 @@ test('Two agents that would read the same have their whole names, although one a
     const mission = b.desktop.missions[3];
     mission.name = mission.members[0].slug = 'prd-7-export-csv';
   });
-  await expect(request(page)).toContainText('Export csv · PRD-1234 te demande\u00a0:');
+  await expect(from(page)).toHaveText(/^Export csv · PRD-1234 MCP /);
   await expect(name(page)).toHaveText('Export csv · PRD-1234');
   await every(page);
   for (const [agent, does] of [['Export csv · PRD-1234', 'attend ta décision'], ['Export csv · PRD-7', 'en cours']])
@@ -249,7 +251,7 @@ test('Two agents that would read the same are told apart when they wait for one 
     Object.assign(chat.decisions.item, { asker: 'web/prd-7-interface', thread: 't9' });
     chat.decisions.flags.context = { waiting: ['t0'], cost: 'Les deux écrans suivront.' };
   });
-  await expect(request(page)).toContainText('Interface · PRD-7 te demande\u00a0:');
+  await expect(from(page)).toHaveText(/^Interface · PRD-7 MCP /);
   await expect(request(page)).toContainText('Interface attend aussi ta réponse.');
   await expect(name(page)).toHaveText('Interface · PRD-7');
 });
@@ -446,8 +448,9 @@ test('An alert of Fleet has the short name of its agent, in the request, in the 
     second.asker = 'web/prd-77-keep-the-filters-of-the-list-on-return';
   }, true, true, { now });
   const title = 'Activité de l’agent à vérifier';
-  await expect(request(page)).toContainText('Export csv, à vérifier\u00a0:' + title);
-  await expect(request(page).locator('[data-part=request-acts]')).toContainText(/Ensuite\u00a0: Keep the filters of the list on…$/);
+  await expect(from(page)).toHaveText(/^Export csv, à vérifier MCP /);
+  await expect(request(page).getByRole('heading', { level: 2 })).toHaveText(title);
+  await expect(request(page).locator('[data-part=request-next]')).toHaveText(/Ensuite\s: Keep the filters of the list on…$/);
 
   await look(page, 'watchdog');
   const found = palette(page).getByRole('group', { name: 'Décisions' }).getByRole('option').first();
@@ -483,7 +486,7 @@ test('A decision that does not say who asks is told as the one of an agent, befo
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(error.message));
   await day(page, fleet, (chat) => void Object.assign(chat.decisions.item, { asker: null }));
-  await expect(request(page)).toContainText('Un agent te demande');
+  await expect(from(page)).toHaveText(/^Un agent MCP /);
   await expect(request(page)).not.toContainText('Export csv');
   await (await reviewChoices(page)).getByRole('button', { name: /^Envoyer/ }).click();
   await expect(page.locator('[data-part=answered]').filter({ hasText: 'Griser le bouton Exporter' })).toContainText('Un agent te demande\u00a0: ');
@@ -626,6 +629,7 @@ for (const [what, board] of [['named by the daemon', busy], ['of the other tests
       await expect(waits).toHaveCount(0);
       await expect(request(page).getByText(/^(Décision en attente de chargement\.|Lecture en cours…)$/), line).toHaveCount(0);
       expect.soft(await raw(page), line).toEqual([]);
+      await expect(page.locator('[data-part=ask-decision]:not([data-awake])')).toHaveCount(0);
       await others.click();
     }
   });
@@ -676,20 +680,23 @@ for (const colorScheme of ['light', 'dark'] as const)
       // The longest state: it failed, it is silent, and GitHub is late.
       Object.assign(b.desktop.missions[2].members[0], { base: '#77 · Checks failed', work: announced('tests', 'Relire la page') });
     });
+    const soft = expect.configure({ soft: true });
     const measure = async (screen: string) => {
       for (const width of [390, 1512, 2560]) {
         await page.setViewportSize({ width, height: 944 });
         const where = `${screen} · ${width} px`;
-        expect.soft(await faint(page, 'texts'), where).toEqual([]);
-        expect.soft(await shapes(page), where).toEqual([]);
-        expect.soft(await tinted(page), where).toEqual([]);
-        expect.soft((await filled(page)).length, where).toBeLessThanOrEqual(1);
-        expect.soft(await unmarked(page), where).toEqual([]);
-        expect.soft(
-          await page.evaluate(() =>
-            [document.documentElement, document.querySelector('main')!].some((el) => el.scrollWidth > el.clientWidth)),
-          where,
-        ).toBe(false);
+        // The page takes its new width in its own time.
+        await soft.poll(() => faint(page, 'texts'), where).toEqual([]);
+        for (const check of [shapes, tinted, unmarked]) await soft.poll(() => check(page), where).toEqual([]);
+        await soft.poll(async () => (await filled(page)).length, where).toBeLessThanOrEqual(1);
+        await soft
+          .poll(
+            () =>
+              page.evaluate(() =>
+                [document.documentElement, document.querySelector('main')!].some((el) => el.scrollWidth > el.clientWidth)),
+            where,
+          )
+          .toBe(false);
       }
     };
     await measure('Fleet');
@@ -703,18 +710,19 @@ for (const colorScheme of ['light', 'dark'] as const)
     const cut = (words: Locator) => words.evaluate((el) => el.scrollWidth > el.clientWidth);
     for (const width of [2560, 1280, 900]) {
       await page.setViewportSize({ width, height: 944 });
-      for (const words of [name(page), state(page)]) expect(await cut(words), `${width} px`).toBe(false);
+      for (const words of [name(page), state(page)]) await expect.poll(() => cut(words), `${width} px`).toBe(false);
     }
     /** The bar of a phone names both facts. The end of the second one is in « Détails ». */
     await page.setViewportSize({ width: 390, height: 844 });
-    expect(await cut(name(page))).toBe(false);
-    const named = await state(page).evaluate((el) => {
-      const range = document.createRange();
-      range.setStart(el.firstChild!, 0);
-      range.setEnd(el.firstChild!, el.textContent!.indexOf(' depuis'));
-      return el.getBoundingClientRect().right - range.getBoundingClientRect().right;
-    });
-    expect(named).toBeGreaterThan(0);
+    await expect.poll(() => cut(name(page))).toBe(false);
+    const named = () =>
+      state(page).evaluate((el) => {
+        const range = document.createRange();
+        range.setStart(el.firstChild!, 0);
+        range.setEnd(el.firstChild!, el.textContent!.indexOf(' depuis'));
+        return el.getBoundingClientRect().right - range.getBoundingClientRect().right;
+      });
+    await expect.poll(named).toBeGreaterThan(0);
     await page.setViewportSize({ width: 2560, height: 1440 });
     await page.getByRole('main').focus();
     await page.keyboard.press('p');

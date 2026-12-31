@@ -248,7 +248,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     const its = pullOf(order) ?? (agent && memberPull(agent));
     if (its) pulls.add(prOf(its));
     const review = reviewOf(its);
-    const { word, mark, act } = stateOf(order, 'Son agent');
+    const { word, mark, act, quiet, now } = stateOf(order, 'Son agent', agent);
     const work = {
       key: thread, name: order.title || slug, project, pull: pr?.number, pr: its ? prOf(its) : undefined,
       order: id, thread: thread.startsWith('order:') ? undefined : thread, at: flowOf(order).at, word, leads: { to: 'order', id } as const,
@@ -270,6 +270,7 @@ export function dayOf({ board, agents, waits, orders, past = [] }: Read): Day {
     else if (review) day.waits.push({ ...work, ...review, key: work.key, name: work.name, whole: undefined });
     else if (settled) day.going.push({ ...work, mark: 'running', says: settled, word: known.has(question) ? 'Reprend' : settled });
     else if (calls && !read.has(thread)) day.waits.push({ ...work, ...calling(agent), says: memberState(agent, board).text });
+    else if (quiet) day.waits.push({ ...work, ...ofState.Débloquer, mark, says: now, since: Date.parse(quiet), asks: [] });
     // Its owner put it aside: it neither waits for them nor goes on.
     else day[typeof order.suspended === 'string' ? 'aside' : 'going'].push({ ...work, mark, says: word });
   }

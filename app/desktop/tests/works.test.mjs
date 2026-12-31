@@ -647,3 +647,11 @@ test('what is over or put aside is in no row, and says so to who still has it in
     ['c', 'Abandonné', 0],
   ]);
 });
+
+test('a silent agent brings its order to the owner once, unless it was put aside', () => {
+  const members = [agent('t-a', { activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } })];
+  const day = read({ members, orders: [order('a')] });
+  assert.deepEqual(day.waits.map(({ gesture, mark, since, leads }) => [gesture, mark, since, leads]), [['free', 'attention', ago(14), { to: 'order', id: 'a' }]]);
+  assert.deepEqual(day.going, []);
+  assert.deepEqual(read({ members, orders: [order('a', { who: 'nobody', suspended: 'Demain' })] }).waits, []);
+});

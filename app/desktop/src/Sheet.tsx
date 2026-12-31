@@ -476,7 +476,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
             {children}
           </header>
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
-          {!closed && order.who === 'agent' && !cause && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
+          {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go, falls }} />}
           <div className="order-body" data-wide={wide || undefined}>
             <div>

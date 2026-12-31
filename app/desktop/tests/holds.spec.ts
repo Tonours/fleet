@@ -122,6 +122,32 @@ test('A hint that did not leave stays, and one that arrived never leaves twice',
   expect(rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
+test('A lost hint reply is checked before retrying the order', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  rig.chat.state.failAck = true;
+  await hint(page).fill('Regarde login.spec.ts.');
+  await relaunch(page).click();
+  await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
+  await expect.poll(() => letters(rig)).toEqual(['Regarde login.spec.ts.']);
+  await expect(ways(page)).toHaveCount(0);
+});
+
+test('A paused agent keeps the hint here', { tag: '@flow' }, async ({ page }) => {
+  await read(page, stalled(), { adjust: (board) => void (board.paused = true) });
+  await hint(page).fill('À reprendre');
+  await expect(relaunch(page)).toBeDisabled();
+});
+
+test('A cleared proposal leaves no empty message when the order moves', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, reserved(), hears);
+  const field = way(page, 'Faire sans').getByRole('textbox');
+  await expect(field).toHaveValue(/^Remets/);
+  await field.fill('  ');
+  rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
+  await expect(sheet(page).locator('[data-step=held]')).toHaveCount(0);
+  await expect(ways(page)).toHaveCount(0);
+});
+
 test('Without a word the work starts again as it is, and a hint too long waits', { tag: '@flow' }, async ({ page }) => {
   const rig = await read(page, stalled(), hears);
   await hint(page).fill('a'.repeat(4097));
@@ -145,7 +171,12 @@ test('A work that goes on by itself leaves to its owner what they were writing',
   await page.keyboard.type('login.');
   await expect(written.getByRole('textbox')).toHaveValue('Regarde login.');
   await expect(sheet(page).locator('[data-step=held]')).toHaveCount(0);
+  const sent = rig.holdRequest('agent-message');
   await written.getByRole('button', { name: 'Envoyer' }).click();
+  await expect.poll(sent.waiting).toBe(true);
+  await expect(written.getByRole('textbox')).toHaveAttribute('readonly', '');
+  await expect(written.getByRole('button', { name: 'Retirer' })).toBeDisabled();
+  sent.pass();
   await expect(ways(page)).toHaveCount(0);
   expect(letters(rig)).toEqual(['Regarde login.']);
   expect(rig.chat.factory.acted).toEqual([]);
@@ -172,7 +203,12 @@ test('A command is written whole, is copied, and its act checks that it worked',
   expect(copied).toEqual(['fleet order retry redirection --allow config/routes.yml']);
 
   await first.getByRole('button', { name: 'Vérifier' }).click();
-  await expect(first).toContainText('Rien n’a changé à 08:45.');
+  await expect(first).toContainText('Ordre relu à 08:45.');
+  const updated = reserved();
+  updated.evidence[0].why = updated.evidence[0].why!.replace('config/routes.yml', 'config/users.yml');
+  rig.chat.factory.orders = [updated];
+  await first.getByRole('button', { name: 'Vérifier' }).click();
+  await expect(first.locator('pre')).toContainText('config/users.yml');
   rig.chat.factory.orders = [stalled({ who: 'agent', hold: null, action: 'its agent builds the change', movedAt: now })];
   await first.getByRole('button', { name: 'Vérifier' }).click();
   await expect(ways(page)).toHaveCount(0);
@@ -310,8 +346,17 @@ test.describe('on a phone', () => {
     const first = way(page, 'Donner ton accord pour ce fichier');
     const command = first.locator('pre');
     await command.scrollIntoViewIfNeeded();
-    expect(await command.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    await expect(first.getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
+    await expect(command).toHaveAttribute('data-after');
+    await expect(command).not.toHaveCSS('mask-image', 'none');
+    await command.evaluate((el) => el.scrollLeft = el.scrollWidth);
+    await expect(command).toHaveAttribute('data-before');
+    await expect(command).not.toHaveAttribute('data-after');
+    const copy = first.getByRole('button', { name: 'Copier' });
+    await expect(copy).toBeInViewport({ ratio: 1 });
+    await expect.poll(async () => {
+      const verify = await first.getByRole('button', { name: 'Vérifier' }).boundingBox();
+      return Math.abs((await copy.boundingBox())!.y - verify!.y);
+    }).toBeLessThan(2);
     expect(await unfit(page)).toEqual([]);
     await enlarge(page, 1.5);
     await command.scrollIntoViewIfNeeded();
@@ -340,6 +385,23 @@ test('A silent agent can be nudged once, with a visible message and without an o
   await expect(stop).toContainText('Message envoyé');
   await expect.poll(() => rig.calls.flatMap((call) => call['agent-message']?.message ?? [])).toEqual([message]);
   expect(rig.chat.factory.acted).toEqual([]);
+});
+
+test('A later silence does not inherit a failed nudge', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const activity = { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true };
+  const rig = await day(page, { subjects: [{ id: 't0', project: 'portail', slug: 'importer-les-contacts', agent: 'Iris', activity }] });
+  await find(page, 'Iris');
+  const stop = page.getByRole('region', { name: /Plus rien ne bouge depuis/ });
+  const call = rig.holdRequest('agent-message');
+  await stop.getByRole('button', { name: 'Relancer' }).click();
+  await expect.poll(call.waiting).toBe(true);
+  call.release('rejected');
+  await expect(stop).toContainText('Envoi non confirmé');
+  activity.at = new Date(ago(11)).toISOString();
+  await rig.refresh();
+  await expect(stop).toContainText('depuis 11 min');
+  await expect(stop).not.toContainText('Envoi non confirmé');
 });
 
 test('An unknown effect gives the exact commands to check it and settle it, never a second send', { tag: '@flow' }, async ({ page }) => {
@@ -375,3 +437,30 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const)
       .toEqual(reducedMotion === 'reduce' ? [] : ['0.3']);
     await expect(title(page)).toBeFocused();
   });
+
+test('A silent agent on an order has a way out on the sheet and a terminal on the desk', { tag: '@flow' }, async ({ page }) => {
+  await read(page, stalled({ who: 'agent', action: 'its agent builds the change', hold: null }), {
+    ...hears, subjects: [{ ...worker, activity: { tool: 'Bash', at: new Date(ago(14)).toISOString(), stalled: true } }],
+  });
+  const quiet = sheet(page).getByRole('region', { name: 'Plus rien ne bouge depuis 14 min' });
+  await expect(quiet.getByRole('button', { name: 'Relancer' })).toBeVisible();
+  await expect(quiet.getByRole('button', { name: 'Ouvrir son terminal' })).toBeVisible();
+  await expect(sheet(page)).not.toContainText('Tu n’as rien à faire.');
+});
+
+test.describe('a phone held sideways', () => {
+  test.use({ ...small, viewport: { width: 844, height: 390 } });
+  test('The ways out and the exchange are both one tap away', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await read(page, reserved(), hears);
+    await expect(sheet(page)).not.toContainText('de atelier');
+    await expect(way(page, 'Donner ton accord pour ce fichier').getByRole('heading')).toBeInViewport({ ratio: 1 });
+    await act(page).getByRole('button', { name: 'Choisir comment repartir' }).tap();
+    await expect(way(page, 'Donner ton accord pour ce fichier').getByRole('button', { name: 'Copier' })).toBeInViewport({ ratio: 1 });
+    await act(page).getByRole('button', { name: /Écrire à son agent/ }).tap();
+    const field = agent(page).getByRole('textbox');
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await field.tap();
+    await expect(field).toBeFocused();
+  });
+});

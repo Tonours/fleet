@@ -122,14 +122,15 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, ro
     for (const watcher of watchers) watcher();
   };
   /** Whether it is done, for sure. What goes `before` it leaves with it, and says what is still there when either fails. */
-  async function send(act: Act, says = goesOn[act.act], before?: { call: () => Promise<unknown>; stays: () => string }) {
+  async function send(act: Act, says = goesOn[act.act], before?: { call: (told: (wait?: Wait) => void) => Promise<void>; stays: () => string }) {
     const { wait, done: did } = left(key, listed);
     if (wait || did) return false;
-    const leaves = () => exchange(scope, 'order', act);
+    const told = (wait?: Wait) => wait && set({ act, row, wait });
     try {
-      const { order, refused } = await until(before ? before.call().then(leaves) : leaves(), {
+      if (before) await before.call(told);
+      const { order, refused } = await until(exchange(scope, 'order', act), {
         says,
-        told: (wait) => wait && set({ act, row, wait }),
+        told,
         certain: (error) => certain.includes(String(error)),
         async receipt(since) {
           const read = await exchange(scope, 'orders', row ? { order: row.id } : {});

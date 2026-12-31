@@ -342,7 +342,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           {/* One array for both: an order that goes from one part to the other keeps the focus on its name. */}
           {[...lines.map((one) => {
             const flow = flowOf(one);
-            const { word, mark } = stateOf(one, byOf(one));
+            const { word, mark } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
             const reach = mine && asks(one) ? answer(one.threadId) : undefined;
             const optional = optionalOf(one);
@@ -543,7 +543,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               order={row}
               full={read?.order}
               listing={listing!}
-              state={stateOf(row, byOf(row))}
+              state={stateOf(row, byOf(row), memberOf(row))}
               member={memberOf(row)}
               by={byOf(row)}
               now={now}

@@ -120,10 +120,11 @@ test('a PR that could not be read again says so after what was read of it', () =
 });
 
 test('a reserved file is named, with the command that opens it whole, whatever its name', () => {
-  const holds = (path, around) => page(mine(stall, 'building', { pr: null, evidence: [{ name: 'paths.reserved', state: 'missing', why: `it changes ${path}, which no order may: put it back as it is on main. When the request cannot do without it, ask` }, ...evidence()] }), around);
+  const holds = (path, around, base = 'main') => page(mine(stall, 'building', { pr: null, evidence: [{ name: 'paths.reserved', state: 'missing', why: `it changes ${path}, which no order may: put it back as it is on ${base}. When the request cannot do without it, ask` }, ...evidence()] }), around);
   const plain = holds('src/auth/invite.ts');
   assert.equal(plain.place, 'src/auth/invite.ts');
   assert.equal(plain.ways[0].command, 'fleet order retry a --allow src/auth/invite.ts');
+  assert.match(holds('test', undefined, 'release/1.2').ways[1].does.proposes, /release\/1\.2,/);
   assert.equal(plain.ways[1].does.proposes, 'Remets src/auth/invite.ts comme il est sur main, et trouve une solution qui n’y touche pas.');
   assert.equal(plain.ways[2].does.reason, 'Il lui faut src/auth/invite.ts, qui est réservé.');
   assert.equal(holds('docs/l\'été $(rm) `x`.md').ways[0].command, 'fleet order retry a --allow \'docs/l\'\\\'\'été $(rm) `x`.md\'');
@@ -147,7 +148,7 @@ test('what stopped a review is told from its words alone, and no tool is named f
     [`${gone}stream closed`, 'Codex s’est arrêté sans rien rendre, avec ces mots :', 'stream closed', /^Une fois la cause réparée/],
     ['REVIEWER_UNAVAILABLE: cannot start claude: ENOENT', 'Claude ne s’est pas lancé sur serveur :', 'cannot start claude: ENOENT', /^Une fois la cause réparée/],
     ['REVIEWER_TIMEOUT: claude was stopped after 1500 s', 'Claude n’avait pas fini au bout de 25 minutes.', undefined, 'Elle a le même temps pour finir.'],
-    ['REVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: 401 Unauthorized', 'Pi n’était plus connecté sur serveur.', undefined, 'Reconnecte d’abord Pi, dans un terminal de serveur.'],
+    ['REVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: 401 Unauthorized', 'Pi n’était plus connecté sur serveur.', undefined, 'Reconnecte d’abord Pi, dans un terminal sur serveur.'],
     ['its report has no verdict', 'elle s’est arrêtée avec ces mots :', 'its report has no verdict', /^Une fois la cause réparée/],
     ['no reason given', 'personne n’a dit pourquoi.', undefined, /^Une fois la cause réparée/],
   ]) {

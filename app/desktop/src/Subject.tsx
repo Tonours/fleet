@@ -695,8 +695,7 @@ export const Subject = memo(
         >
           <div className="flex min-h-full flex-col">
             {!finished && !asked && (
-              <Silent scope={scope} member={member} offline={!!stopped} onSent={onSent}
-                jump={board.desktop.jump && session && !small && !roster.offline ? () => jump(session) : undefined} />
+              <Silent scope={scope} member={member} offline={roster.stale} onSent={onSent} />
             )}
             <Exchange
               key={JSON.stringify(target)}

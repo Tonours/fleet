@@ -4,7 +4,8 @@
  */
 import type { Tone } from '#components/status-label';
 import { contestedIn, fails, isContested, isGiven, isHalted, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
-import { causeOf, type Cause } from './holds.ts';
+import type { Member } from './desktop';
+import { causeOf, silentSince, type Cause } from './holds.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -221,6 +222,8 @@ export interface State {
   then: string;
   /** What holds it until its owner does something. */
   cause?: Cause;
+  /** The last sign of an agent that is still working, past ten minutes. */
+  quiet?: string;
 }
 
 /** A count that stays short however far it goes. */
@@ -269,7 +272,7 @@ function nextOf(order: OrderRow, { at, from, steps }: Flow, agent: string, decis
 }
 
 /** The state of an order, `by` its agent. Who acts next comes before what sent the change back. */
-export function stateOf(order: OrderRow, by: string): State {
+export function stateOf(order: OrderRow, by: string, member?: Member): State {
   if (order.phase === 'delivered') return { word: 'Fusionné', mark: 'success', now: 'Cet ordre est fusionné.', then: 'Fleet s’arrête là et ne déploie rien.' };
   if (order.closedAt !== null)
     return { word: 'Abandonné', mark: 'muted', now: 'Cet ordre est abandonné.', then: 'Fleet ne le suit plus. Sa branche et sa PR sont restées comme elles étaient.' };
@@ -281,6 +284,8 @@ export function stateOf(order: OrderRow, by: string): State {
     const back = why ? `Sa PR n’a pas pu être lue non plus : ${why}. Il repartira seul une fois les deux revenues.` : 'Il repartira seul avec elle.';
     return { word: 'À l’arrêt', mark: 'muted', now: 'Cet ordre attend la commande de Fleet.', then: `Elle ne se lance plus. ${back}` };
   }
+  const quiet = order.who === 'agent' && silentSince(member);
+  if (quiet) return { quiet, word: 'Sans activité', mark: 'attention', now: 'Son agent ne donne plus de signe.', then: 'Vérifie son terminal.' };
   const [first, ...rest] = say(order.action).split(/\. (?=[A-ZÀ-Ý])/);
   const now = `${first}.`;
   const more = rest.length ? `${rest.join('. ')}.` : '';

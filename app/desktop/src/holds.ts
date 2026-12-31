@@ -2,10 +2,15 @@
  * What holds an order until its owner does something: one cause, where it was read and when, then the ways out, the
  * likeliest first. The daemon says it in one sentence, written for a terminal, and this file alone reads that sentence.
  */
+import type { Member } from './desktop';
 import type { StepPhase } from './flow';
 import { isContested, isGiven, objectionsOf, pieceName, say, type FullOrder, type OrderRow, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import { inWords } from './waiting.ts';
+
+/** Only a working agent whose last sign Fleet dates needs a nudge. A blocked terminal needs an answer there. */
+export const silentSince = (member?: Member) =>
+  member?.activity?.stalled && member.state === 'working' && member.pane?.state !== 'blocked' ? member.activity.at : undefined;
 
 type Kind = 'stalled' | 'reserved' | 'unread' | 'moving' | 'closed' | 'several' | 'unchecked' | 'unruled' | 'lost' | 'terminal' | 'paused' | 'unknown';
 
@@ -214,7 +219,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
   const tells = (...sentences: (string | false | undefined)[]) =>
     [...sentences, unread && `Fleet n’a pas pu relire sa PR depuis : ${unread}.`].filter(Boolean).join(' ');
 
-  const there = `Dans un terminal de ${host} :`;
+  const there = `Dans un terminal sur ${host} :`;
   const typed = (name: string, command: string): Way => ({ name, says: there, command, does: { act: 'look' } });
   const drops: Way = acts
     ? { name: 'Laisser tomber', says: pr ? 'La branche et la PR restent comme elles sont.' : 'Sa branche reste comme elle est.', does: { act: 'abandon', label: 'Abandonner…' } }
@@ -258,13 +263,12 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
       };
     }
     case 'reserved': {
-      const [, path, base] = /^it changes (.+), which no order may: put it back as it is on ([^\s.]+)/.exec(lacks[0]?.why ?? '') ?? [];
+      const [, path, base] = /^it changes (.+), which no order may: put it back as it is on (\S+?)(?:\. |\.?$)/.exec(lacks[0]?.why ?? '') ?? [];
       return {
         place: path,
-        why: tells(`${by} l’a changé, et aucun travail n’y touche sans ton accord. Rien n’est relu tant qu’il y est.`, vain),
+        why: tells(`${by} l’a changé. Sans ton accord, ce fichier doit rester intact. La relecture attend.`),
         proofs: [],
         seen: { says: seen('Vu par Fleet', 'stalled') },
-        after,
         ways: some(
           { ...typed('Donner ton accord pour ce fichier', path ? `fleet order retry ${id} --allow ${quoted(path)}` : ''), says: `Une relecture de sécurité s’ajoute alors à chaque version. ${there}` },
           acts && writes
@@ -294,7 +298,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
       const retry = { act: 'retry', label, says: 'Fleet relance la relecture. Tu peux aller ailleurs.' } as const;
       const signs = over === 'signed out' ? tool!.signs : undefined;
       const first = {
-        'signed out': `Reconnecte d’abord ${tool?.name}, dans un terminal de ${host}.`,
+        'signed out': `Reconnecte d’abord ${tool?.name}, dans un terminal sur ${host}.`,
         spent: `Quand la limite de ${tool?.name} est levée.`,
         slow: 'Elle a le même temps pour finir.',
         '': 'Une fois la cause réparée. Le même relecteur est demandé d’abord.',
@@ -386,7 +390,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
         seen: { says: seen('Vu par Fleet') },
         ways: some(
           acts
-            ? { name, says: frees ? `${freed} Clos d’abord son fil, dans un terminal de ${host} :` : freed, command: frees, does: { act: 'abandon', label: 'Abandonner…', reason: `${cause.title}.` } }
+            ? { name, says: frees ? `${freed} Clos d’abord son fil, dans un terminal sur ${host} :` : freed, command: frees, does: { act: 'abandon', label: 'Abandonner…', reason: `${cause.title}.` } }
             : typed(name, [frees, `fleet order abandon ${id} --reason 'Son agent est perdu'`].filter(Boolean).join(' && ')),
           reads && { ...reads, name: 'Finir sans lui' },
         ),

@@ -1,7 +1,7 @@
 import { ArrowUpRight, CornerDownLeft, MessageSquare } from 'lucide-react';
 import { useEffect, useId, useState, type MouseEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Command } from '#components/command';
-import { Button, useFalls } from '#components/ui/button';
+import { Button, useFalls, useFollowed, type Wait } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
 import { matches, targetOf } from './AgentDialogue';
 import { dated, hostOf, inSentence } from './board';
@@ -11,10 +11,10 @@ import { draftAt, Unkept } from './draft';
 import { silence } from './facts';
 import type { FullOrder, OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
-import { holdOf, sentence, waysOut, type Cause, type Does, type Hold, type Way } from './holds';
+import { holdOf, silentSince, waysOut, type Cause, type Does, type Hold, type Way } from './holds';
 import { Fact, Part, type Place } from './OrderFlow';
 import { host } from './phone';
-import { WaitingLine, whyNot } from './waiting-line';
+import { until, WaitingLine, whyNot } from './waiting-line';
 import { useWebLink } from './WebLink';
 import { limited } from './writing';
 
@@ -75,6 +75,16 @@ function Seen({ says, url, open }: { says: string; url?: string; open?: () => vo
   );
 }
 
+async function showTerminal(scope: Scope, session: string, tell: (result: { says?: string; problem?: string }) => void) {
+  tell({});
+  try {
+    await exchange(scope, 'jump', { session });
+    tell({ says: `Son terminal est affiché dans herdr${scope.target === 'local' ? '' : `, sur ${scope.target}`}.` });
+  } catch (error) {
+    tell({ problem: error === 'rejected' ? 'Cet agent n’a pas de terminal ouvert.' : 'Son terminal n’a pas pu être affiché.' });
+  }
+}
+
 interface Row extends Held {
   way: Way;
   /** The likeliest: its act is the one that is filled. */
@@ -94,19 +104,10 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
     tell({});
     try {
       const found = await exchange(scope, 'orders', { order: order.id });
-      if ('order' in found && sentence(found.order) === sentence(order)) tell({ says: `Rien n’a changé ${dated('à', found.at, now)}.` });
-      else acted();
+      tell({ says: `Ordre relu ${dated('à', found.at, now)}.` });
+      acted();
     } catch (error) {
       tell({ problem: `${whyNot(error)}.` });
-    }
-  }
-  async function jump(session: string) {
-    tell({});
-    try {
-      await exchange(scope, 'jump', { session });
-      tell({ says: `Son terminal est affiché dans herdr${scope.target === 'local' ? '' : `, sur ${scope.target}`}.` });
-    } catch (error) {
-      tell({ problem: error === 'rejected' ? 'Cet agent n’a pas de terminal ouvert.' : 'Son terminal n’a pas pu être affiché.' });
     }
   }
   const acting = (does?: Does): ReactNode => {
@@ -132,7 +133,7 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
         );
       case 'jump':
         return (
-          <Button {...look} disabled={offline} onClick={() => jump(member!.session!)}>
+          <Button {...look} disabled={offline} onClick={() => showTerminal(scope, member!.session!, tell)}>
             Ouvrir son terminal
           </Button>
         );
@@ -167,19 +168,26 @@ function Out({ scope, order, member, acts, offline, now, start, acted, way: { na
 const nudge = 'Où en es-tu ? Reprends le travail si tu peux.';
 
 /** A running agent cannot be retried. The same silence gets the same message, even after a lost reply. */
-export function Silent({ scope, member, offline, onSent, jump }: Pick<Held, 'scope' | 'member' | 'offline' | 'onSent'> & { jump?: () => Promise<void> }) {
+export function Silent(props: Pick<Held, 'scope' | 'member' | 'offline' | 'onSent'>) {
+  const { member } = props;
+  const at = silentSince(member);
+  const falls = useFalls(at);
+  if (!at || !member) return null;
+  return <Quiet key={JSON.stringify([member.id, member.generation, at])} {...props} member={member} at={at} falls={falls} />;
+}
+
+function Quiet({ scope, member, at, falls, offline, onSent }: Pick<Held, 'scope' | 'offline' | 'onSent'> & { member: Member; at: string; falls: (e: MouseEvent) => boolean }) {
   const title = useId();
   const target = agentOf(scope, member);
-  const at = member?.activity?.stalled && member.state === 'working' && member.pane?.state !== 'blocked' ? member.activity.at : undefined;
-  const falls = useFalls(at);
   const kept = draftAt<{ at: string; operation: string; sent?: boolean }>(`${cachePrefix(scope)}agent:${JSON.stringify(target)}:wake:draft`);
   const last = kept.use();
   const [problem, fail] = useState('');
-  if (!at || !member) return null;
+  const [terminal, tell] = useState<{ says?: string; problem?: string }>({});
+  const jump = host === undefined && scope.board.desktop.jump && member.session;
   const sent = last?.at === at && last.sent;
   const name = silence(member.activity, scope.board.at).replace('Sans activité', 'Plus rien ne bouge');
   async function wake() {
-    if (!target || !at || sent) return;
+    if (!target || sent) return;
     const operation = last?.at === at ? last.operation : operationId();
     kept.set({ at, operation });
     fail('');
@@ -198,9 +206,10 @@ export function Silent({ scope, member, offline, onSent, jump }: Pick<Held, 'sco
       <p>Une commande prend peut-être du temps. Vérifie son terminal sur {hostOf(scope.target)}.</p>
       {target && <p>Relancer lui envoie ce message : « {nudge} »</p>}
       <div className="flex flex-wrap gap-2">
-        {target && <Button variant="default" className="phone:min-h-11" disabled={offline || !!sent} atOnce during="Relance…" onClick={wake}>Relancer</Button>}
-        {jump && <Button variant="outline" className="phone:min-h-11" disabled={offline} onClick={jump}>Ouvrir son terminal</Button>}
+        {target && <Button variant="default" className="phone:min-h-11" disabled={offline || scope.disabled || scope.board.paused || !!sent} atOnce during="Relance…" onClick={wake}>Relancer</Button>}
+        {jump && <Button variant="outline" className="phone:min-h-11" disabled={offline} onClick={() => showTerminal(scope, jump, tell)}>Ouvrir son terminal</Button>}
       </div>
+      <p role="status" className="empty:hidden">{terminal.says ?? terminal.problem}</p>
       <p role="status" className="empty:hidden">{sent ? 'Message envoyé. Fleet attend un signe de son agent.' : problem}</p>
     </section>
   );
@@ -211,6 +220,8 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
   const id = useId();
   const kept = hintAt(scope, order);
   const hint = kept.use();
+  const [sending, follow] = useFollowed();
+  const [wait, tell] = useState<Wait>();
   const [problem, fail] = useState('');
   const { tip = '', proposes = '', says: goesOn = '' } = does?.act === 'hint' ? does : {};
   const text = hint?.text ?? proposes;
@@ -221,11 +232,20 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
   const own = acts.about === 'retry' ? acts : undefined;
 
   /** The same words are always the same message: its agent never has them twice. */
-  async function deliver() {
+  async function deliver(told: (wait?: Wait) => void) {
     const { operation = operationId(), sent } = kept.get() ?? {};
     if (sent) return;
     kept.set({ text, operation });
-    const { message } = await exchange(scope, 'agent-message', { target: target!, epoch: scope.board.desktop.feed.cursor.epoch, operation, message: words });
+    const request = { target: target!, epoch: scope.board.desktop.feed.cursor.epoch, operation };
+    const { message } = await until(exchange(scope, 'agent-message', { ...request, message: words }), {
+      says: 'Fleet transmet ton indice. Tu peux aller ailleurs.',
+      told,
+      certain: (error) => error === 'rejected' || error === 'refused',
+      async receipt() {
+        const found = await exchange(scope, 'agent-message', request);
+        return found.message ? found : undefined;
+      },
+    });
     if (!message || !matches(target!, message) || message.operation !== operation || message.message !== words) throw new Error();
     kept.set({ text, operation, sent: true });
     onSent();
@@ -238,13 +258,14 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
   async function send() {
     fail('');
     try {
-      await deliver();
+      await deliver(tell);
       drop();
     } catch (error) {
       fail(`Pas parti : ${inSentence(whyNot(error))}. Ton indice reste ici.`);
     }
   }
-  const said = offline ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
+  const paused = scope.board.paused || scope.disabled;
+  const said = paused ? 'Fleet est en pause. Ton indice reste ici.' : offline ? `${scope.lost ?? 'Hors connexion'} : ton indice reste ici.` : hint?.sent ? 'Il a déjà ton indice, qui ne partira pas deux fois.' : late ? says : tip;
   const press = acts.during('retry', 'Relance…');
   const label = limit.past ? 'Indice trop long' : late ? 'Envoyer' : 'Relancer';
   return (
@@ -256,30 +277,30 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
             rows={2}
             aria-labelledby={id}
             aria-describedby={`${id}said`}
-            readOnly={acts.waits}
+            readOnly={acts.waits || sending}
             limit={limit}
             value={text}
             onChange={(e) => {
               const { value } = e.currentTarget;
-              kept.set(value || proposes ? { text: value } : null);
+              kept.set(value || proposes || late ? { text: value } : null);
             }}
           />
           {kept.refused() && <Unkept />}
         </div>
-        <WaitingLine wait={own?.wait} problem={late ? problem : own?.problem}>
+        <WaitingLine wait={late ? wait : own?.wait} problem={late ? problem : own?.problem}>
           <p id={`${id}said`}>{said}</p>
         </WaitingLine>
         {late ? (
           <div data-part="late">
-            <Button variant="ghost" onClick={drop}>
+            <Button variant="ghost" disabled={sending} onClick={drop}>
               Retirer
             </Button>
-            <Button type="submit" variant="outline" disabled={press.disabled || !!limit.past || !target} during="Envoi…" onClick={send}>
+            <Button type="submit" variant="outline" disabled={press.disabled || paused || !words || !!limit.past || !target} wait={wait} waiting={sending && 'Envoi…'} onClick={() => follow(send())}>
               {label}
             </Button>
           </div>
         ) : (
-          <Button type="submit" variant={main ? 'default' : 'outline'} atOnce {...press} disabled={press.disabled || !!limit.past} onClick={relaunch}>
+          <Button type="submit" variant={main ? 'default' : 'outline'} atOnce {...press} disabled={press.disabled || paused || !!limit.past} onClick={relaunch}>
             {label}
             <kbd aria-hidden className="inline-flex items-center gap-1 font-sans font-normal opacity-70 phone:hidden">
               {command}
@@ -312,10 +333,13 @@ export function Holding({ ref, cause, hold, go, falls, ...all }: Held & {
   const kept = hintAt(scope, order);
   const hint = kept.use();
   const unsent = !cause && !!hint && !acts.waits && order.who !== 'nobody';
+  const [writing, write] = useState(false);
+  const left = unsent && !hint.sent && (!!hint.text.trim() || writing);
   useEffect(() => {
-    if (unsent && hint.sent) kept.set(null);
-  }, [unsent && hint.sent]);
-  const ways = hold?.ways ?? (unsent && !hint.sent ? [late] : []);
+    write(left);
+    if (unsent && !left) kept.set(null);
+  }, [unsent, left]);
+  const ways = hold?.ways ?? (left ? [late] : []);
   if (!ways.length) return null;
   return (
     <div ref={ref} className="order-held" onClickCapture={(e) => falls(e) && e.stopPropagation()}>

@@ -58,6 +58,13 @@ fn improvement_row(row: &Row<'_>) -> rusqlite::Result<Improvement> {
     })
 }
 
+/// Fleet keeps closed orders and never reopens them. This count advances
+/// once per closure, even when two writes share a timestamp.
+fn closed_order_count(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.prepare_cached("SELECT count(*) FROM factory_orders WHERE closed_at IS NOT NULL")?
+        .query_row([], |row| row.get(0))
+}
+
 impl Storage {
     /// Closed orders with new evidence, including corrections to a previous study.
     pub fn unstudied_orders(&self, limit: usize) -> Result<Vec<String>, StorageError> {
@@ -85,9 +92,12 @@ impl Storage {
     }
 
     /// Corrections can reorder the next batch without a single order closing.
-    /// Check all closures against the end of the study, independently of either batch.
+    /// Only failures recorded by older daemons need the timestamp comparison.
     pub(crate) fn order_closed_after(&self, study: &Study) -> Result<bool, StorageError> {
         self.with("check for an order closed after the study", |conn| {
+            if let Some(before) = study.body["closedOrders"].as_i64() {
+                return Ok(closed_order_count(conn)? > before);
+            }
             exists(
                 conn,
                 "SELECT 1 FROM factory_orders WHERE closed_at > ?",
@@ -178,22 +188,30 @@ impl Storage {
     ) -> Result<bool, StorageError> {
         self.with("end study", |conn| {
             transaction(conn, true, || {
-            let ended = execute(
-                conn,
-                "UPDATE factory_studies SET status = ?, body = ?, ended_at = ? WHERE seq = ? AND status = 'running'",
-                params![status, js_stringify(body), now(), seq],
-            )?;
-            if ended == 0 {
-                return Ok(false);
-            }
-            for (at, one) in improvements.iter().enumerate() {
-                execute(
+                let body = if let (StudyStatus::Failed, Value::Object(fields)) = (&status, body) {
+                    let mut failure = fields.clone();
+                    failure.insert("closedOrders".into(), json!(closed_order_count(conn)?));
+                    js_stringify(&Value::Object(failure))
+                } else {
+                    js_stringify(body)
+                };
+                let ended = execute(
                     conn,
-                    "INSERT INTO factory_improvements (id, study, body) VALUES (?, ?, ?)",
-                    params![format!("i{seq}-{}", at + 1), seq, js_stringify(one)],
+                    "UPDATE factory_studies SET status = ?, body = ?, ended_at = ?
+                     WHERE seq = ? AND status = 'running'",
+                    params![status, body, now(), seq],
                 )?;
-            }
-            Ok(true)
+                if ended == 0 {
+                    return Ok(false);
+                }
+                for (at, one) in improvements.iter().enumerate() {
+                    execute(
+                        conn,
+                        "INSERT INTO factory_improvements (id, study, body) VALUES (?, ?, ?)",
+                        params![format!("i{seq}-{}", at + 1), seq, js_stringify(one)],
+                    )?;
+                }
+                Ok(true)
             })
         })
     }

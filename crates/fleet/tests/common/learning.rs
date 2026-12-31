@@ -1535,16 +1535,76 @@ fn a_failed_study_of_one_older_order_still_waits_after_nine_corrections() {
 }
 
 #[test]
-fn a_failed_study_ignores_orders_closed_at_or_before_its_end() {
+fn a_failed_study_distinguishes_closures_on_either_side_of_the_same_millisecond() {
     run(async {
         let made = Studied::new(10, true, None);
         let failed = made.sweep().await;
         assert_eq!(failed["last"]["status"], "failed");
+        let end = iso_string(failed["last"]["endedAt"].as_i64().unwrap());
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET closed_at = ? WHERE id = 'o-n0'",
+                [&end],
+            )
+            .unwrap();
+        made.sweep().await;
+        assert_eq!(made.runs(), 1, "the first closure preceded the failure");
+        dated(&made, &made.repo, "after", &end, &[]);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2, "the second closure followed it");
+        made.sweep().await;
+        assert_eq!(made.runs(), 2, "one closure pays for one retry");
+    });
+}
+
+#[test]
+fn a_failed_study_retries_after_the_clock_moves_back() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let failed = made.sweep().await;
         let end = failed["last"]["endedAt"].as_i64().unwrap();
-        dated(&made, &made.repo, "during", &iso_string(end - 1), &[]);
-        dated(&made, &made.repo, "same", &iso_string(end), &[]);
+        dated(&made, &made.repo, "after", &iso_string(end - 1_000), &[]);
+        made.sweep().await;
+        assert_eq!(made.runs(), 2);
+    });
+}
+
+#[test]
+fn a_failed_study_includes_orders_closed_before_restart_recovery() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let storage = &made.env.storage;
+        let batch = storage.unstudied_orders(10).unwrap();
+        storage.begin_study(&batch).unwrap().unwrap();
+        dated(&made, &made.repo, "during", &iso_string(now_ms()), &[]);
+        skew_clock(-60_000);
+        let recovered = made.sweep().await;
+        assert_eq!(recovered["last"]["reason"], "Fleet stopped while it ran");
+        made.sweep().await;
+        assert_eq!(made.runs(), 0, "the order closed before recovery");
+        dated(&made, &made.repo, "later", &iso_string(now_ms()), &[]);
         made.sweep().await;
         assert_eq!(made.runs(), 1);
+        made.sweep().await;
+        assert_eq!(made.runs(), 1, "the old timestamp cannot force a retry");
+    });
+}
+
+#[test]
+fn a_failed_study_from_an_older_daemon_waits_for_a_later_closure() {
+    run(async {
+        let made = Studied::new(10, true, None);
+        let failed = made.sweep().await;
+        db(&made.env)
+            .execute(
+                "UPDATE factory_studies SET body = json_object('reason', 'legacy')",
+                [],
+            )
+            .unwrap();
+        correct_outcome(&made, "o-n0").await;
+        made.sweep().await;
+        assert_eq!(made.runs(), 1);
+        let end = failed["last"]["endedAt"].as_i64().unwrap();
         dated(&made, &made.repo, "after", &iso_string(end + 1), &[]);
         made.sweep().await;
         assert_eq!(made.runs(), 2);

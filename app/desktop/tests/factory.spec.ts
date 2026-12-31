@@ -1833,7 +1833,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
 
 test('A view that is no longer there gives way to the orders', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await factory(page, [reading], (peer) => { peer.follows = true; });
-  await edit(page);
+  await expect(await writing(page)).toBeVisible();
   chat.factory.projects = [];
   chat.factory.orders = [{ ...reading, movedAt: now }];
   await expect(rows(page)).toHaveText([/Exporter/]);

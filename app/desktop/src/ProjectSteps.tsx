@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
 import { Notice } from '#components/undo';
@@ -19,6 +19,7 @@ import {
   changes,
   compared,
   drafted,
+  lineChanged,
   mistakes,
   opens,
   refusal,
@@ -34,11 +35,13 @@ import {
   type ProjectLine,
 } from './line';
 import { moving } from './motion';
+import { onToField } from './phone';
 import { until, WaitingLine, whyNot } from './waiting-line';
 import { inOne, limited } from './writing';
 
 type Typed = { revision: string | null; draft: Draft };
 type Step = Draft['steps'][number];
+type Removal = { at: number; step: Step };
 type Part = keyof typeof rows;
 interface Editor {
   kept: ReturnType<typeof draftAt<Typed>>;
@@ -55,22 +58,26 @@ function keyOf(step: Step) {
 
 function Instructions({ kept, current, change }: Editor) {
   const text = kept.useOf(() => current().guidance);
+  const hint = useId();
   return (
     <label className="grid gap-1">
       Consignes pour l’agent
-      <Textarea rows={3} value={text} limit={ruled(text)} onChange={(e) => change({ guidance: e.currentTarget.value })} />
-      <span className="fact">Une par ligne. Il les lit avec la demande.</span>
+      <Textarea aria-describedby={hint} rows={3} value={text} limit={ruled(text)} onChange={(e) => change({ guidance: e.currentTarget.value })} />
+      <span id={hint} className="fact">
+        Une par ligne. Il les lit avec la demande.
+      </span>
     </label>
   );
 }
 
-function Extra({ kept, current, change, removed }: Editor & { removed: (restore: () => void) => void }) {
+function Extra({ kept, current, change, removed }: Editor & { removed: (one: Removal) => void }) {
   const steps = kept.useOf(() => current().steps);
-  const box = useRef<HTMLFieldSetElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const remove = (at: number) => {
     const group = box.current!;
-    const items = [...group.querySelectorAll<HTMLElement>('[data-step]')];
+    const items = [...group.querySelectorAll<HTMLElement>(':scope > :not([inert])')];
     const timed = moving();
+    const height = group.offsetHeight;
     const before = items.map((el) => el.offsetTop);
     if (timed) {
       const ghost = items[at].cloneNode(true) as HTMLElement;
@@ -78,78 +85,90 @@ function Extra({ kept, current, change, removed }: Editor & { removed: (restore:
       ghost.removeAttribute('data-step');
       Object.assign(ghost.style, { position: 'absolute', top: before[at] + 'px', width: '100%' });
       group.append(ghost);
-      const fade = ghost.animate([{}, { opacity: 0 }], timed('leave', 'in'));
+      const fade = ghost.animate([{}, { opacity: 0 }], { ...timed('leave', 'in'), fill: 'forwards' });
       fade.onfinish = fade.oncancel = () => ghost.remove();
     }
     flushSync(() => {
       change({ steps: steps.filter((_, i) => i !== at) });
-      removed(() => change({ steps: [...current().steps.slice(0, at), steps[at], ...current().steps.slice(at)] }));
+      removed({ at, step: steps[at] });
     });
-    if (timed)
-      items.slice(at + 1).forEach((el, i) => el.animate([{ translate: '0 ' + (before[at + i + 1] - el.offsetTop) + 'px' }, {}], timed('settle', 'out')));
+    if (timed) {
+      group.animate([{ height: height + 'px' }, { height: group.offsetHeight + 'px' }], timed('settle', 'out'));
+      items
+        .slice(at + 1)
+        .forEach((el, i) => el.animate([{ translate: '0 ' + (before[at + i + 1] - el.offsetTop) + 'px' }, { translate: '0 0' }], timed('settle', 'out')));
+    }
     group.querySelector<HTMLButtonElement>(':scope > button')?.focus({ preventScroll: true });
   };
   return (
-    <fieldset ref={box} className="relative m-0 grid min-w-0 gap-3 border-0 p-0">
+    <fieldset className="m-0 min-w-0 border-0 p-0">
       <legend className="mb-1 p-0">Étapes en plus</legend>
-      {steps.map((one, i) => {
-        const set = (part: Partial<Step>) => {
-          const updated = { ...one, ...part };
-          keys.set(updated, keyOf(one));
-          change({ steps: steps.map((step, index) => (i === index ? updated : step)) });
-        };
-        return (
-          <div data-step key={keyOf(one)} className="grid gap-2 @xl:grid-cols-[10rem_minmax(0,1fr)_auto]">
-            <Input
-              {...verbatim}
-              aria-label={`Nom de l’étape ${i + 1}`}
-              placeholder="journal"
-              value={one.name}
-              onChange={(e) => set({ name: e.currentTarget.value })}
-            />
-            <div>
-              <Textarea
-                rows={1}
-                aria-label={`Ce que demande l’étape ${i + 1}`}
-                placeholder="Ajoute une ligne à CHANGELOG.md"
-                value={one.ask}
-                limit={limited(inOne(one.ask), { characters: 300 })}
-                onChange={(e) => set({ ask: e.currentTarget.value })}
+      <div ref={box} className="relative grid content-start gap-3">
+        {steps.map((one, i) => {
+          const set = (part: Partial<Step>) => {
+            const updated = { ...one, ...part };
+            keys.set(updated, keyOf(one));
+            change({ steps: steps.map((step, index) => (i === index ? updated : step)) });
+          };
+          return (
+            <div data-step key={keyOf(one)} className="grid gap-2 @xl:grid-cols-[10rem_minmax(0,1fr)_auto]">
+              <Input
+                {...verbatim}
+                aria-label={`Nom de l’étape ${i + 1}`}
+                placeholder="journal"
+                value={one.name}
+                onChange={(e) => set({ name: e.currentTarget.value })}
               />
+              <div>
+                <Textarea
+                  rows={1}
+                  aria-label={`Ce que demande l’étape ${i + 1}`}
+                  placeholder="Ajoute une ligne à CHANGELOG.md"
+                  value={one.ask}
+                  limit={limited(inOne(one.ask), { characters: 300 })}
+                  onChange={(e) => set({ ask: e.currentTarget.value })}
+                />
+              </div>
+              <Button variant="ghost" className="justify-self-start" aria-label={`Retirer l’étape ${i + 1}`} onClick={() => remove(i)}>
+                Retirer
+              </Button>
             </div>
-            <Button variant="ghost" className="justify-self-start" aria-label={`Retirer l’étape ${i + 1}`} onClick={() => remove(i)}>
-              Retirer
-            </Button>
-          </div>
-        );
-      })}
-      {steps.length < 5 && (
-        <Button variant="outline" className="justify-self-start" onClick={() => change({ steps: [...steps, { name: '', ask: '' }] })}>
-          Ajouter une étape
-        </Button>
-      )}
-      <p className="fact">L’agent dit ce qu’il en a fait à chaque version qu’il remet. Fleet ne le vérifie pas.</p>
+          );
+        })}
+        {steps.length < 5 && (
+          <Button variant="outline" className="justify-self-start" onClick={() => change({ steps: [...steps, { name: '', ask: '' }] })}>
+            Ajouter une étape
+          </Button>
+        )}
+        <p className="fact">L’agent dit ce qu’il en a fait à chaque version qu’il remet. Fleet ne le vérifie pas.</p>
+      </div>
     </fieldset>
   );
 }
 
-function Reserved({ kept, current, change }: Editor) {
+function Reserved({ kept, current, change, read }: Editor & { read: ProjectLine }) {
+  const hint = useId();
   const keep = kept.useOf(() => current().keep);
+  const open = opens({ ...read, workflow: written(current(), []) });
   return (
     <label className="grid gap-1">
       Fichiers et dossiers réservés
-      <Textarea {...verbatim} rows={2} value={keep} onChange={(e) => change({ keep: e.currentTarget.value })} />
-      <span className="fact">Un nom par ligne, en plus de ceux d’Etabli.</span>
+      <Textarea {...verbatim} aria-describedby={hint} rows={2} value={keep} onChange={(e) => change({ keep: e.currentTarget.value })} />
+      <span id={hint} className="fact">
+        Un nom par ligne. Un travail qui y touche s’arrête. Etabli réserve déjà {read.recipe.keep.join(', ')}.
+        {!!open.length &&
+          ` Il ouvre ${new Intl.ListFormat('fr').format(open)}, avec une relecture de sécurité à chaque version : écris ce nom ici pour le fermer.`}
+      </span>
     </label>
   );
 }
 
-function Row({ title, was, now = was, act, children }: { title: string; was: string[]; now?: string[]; act?: ReactNode; children?: ReactNode }) {
+function Row({ title, was, now = was, act, children }: { title?: string; was: string[]; now?: string[]; act?: ReactNode; children?: ReactNode }) {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <div className="font-medium">{title}</div>
+          {title && <div className="font-medium">{title}</div>}
           {!children &&
             compared(was, now).map(({ text, is }, i) =>
               is === 'gone' ? (
@@ -157,7 +176,7 @@ function Row({ title, was, now = was, act, children }: { title: string; was: str
                   {text}
                 </del>
               ) : (
-                <span key={i} className={is === 'new' ? 'block' : 'block text-muted-foreground'}>
+                <span key={i} className={!title ? 'block font-medium' : is === 'new' ? 'block' : 'block text-muted-foreground'}>
                   {text}
                 </span>
               ),
@@ -185,12 +204,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const [pending, wait] = useState<{ id?: string; wait: Wait }>();
   const [review, compare] = useState(false);
   const [opened, open] = useState<Part[]>([]);
-  const [undo, offer] = useState<() => void>();
-  const removed = (restore: () => void) =>
-    offer(() => () => {
-      offer(undefined);
-      restore();
-    });
+  const [undo, offer] = useState<Removal>();
   const form = useRef<HTMLFormElement>(null);
   const alert = useRef<HTMLParagraphElement>(null);
   const saved = read && drafted(read.workflow);
@@ -217,6 +231,11 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     };
   }, [offline, read]);
   const count = kept.useOf(() => (read ? changes(read.workflow, workflow(), read.recipe.wakes).length : 0));
+  kept.useOf(() => {
+    if (!read) return '';
+    const { reviewers, wakes, threatAlways } = current();
+    return JSON.stringify([reviewers, wakes, threatAlways]);
+  });
   const invalid = kept.useOf(() => !!read && !!mistakes(workflow()).length);
   const moved = kept.useOf((typed) => !!typed && typed.revision !== read?.revision);
   const refused = kept.useOf(() => kept.refused());
@@ -244,6 +263,18 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     compare(false);
     tell(undefined);
     fail(undefined);
+  };
+  const restore = () => {
+    if (!undo) return;
+    const steps = [...current().steps];
+    steps.splice(undo.at, 0, undo.step);
+    flushSync(() => {
+      change({ steps });
+      offer(undefined);
+    });
+    const field = form.current?.querySelectorAll<HTMLInputElement>('[data-step] input')[undo.at];
+    form.current?.focus({ preventScroll: true });
+    onToField(field ?? null);
   };
   const editor = { kept, current, change };
   const add = ({ add }: Lesson) => {
@@ -331,8 +362,15 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     </ToolMenu>
   );
   const only = (step: Part) => ({ was: rows[step](was, recipe), now: rows[step](now, recipe) });
-  const warning =
-    moved && count && !reviewing ? 'Rien n’est enregistré. Ces étapes ont changé depuis ton brouillon. Relis la comparaison avec la version actuelle.' : error;
+  const stale = moved && count && !reviewing;
+  const warning = stale
+    ? [
+        error === lineChanged + '.' ? 'Rien n’est enregistré.' : error,
+        'Ces étapes ont changé depuis ton brouillon. Relis la comparaison avec la version actuelle.',
+      ]
+        .filter(Boolean)
+        .join(' ')
+    : error;
   const evidence = recipe.evidence.some(({ name }) => name === 'base.current') ? recipe.evidence : [...recipe.evidence, { name: 'base.current', when: null }];
   const n = Math.max(1, count);
   const drop = () => {
@@ -356,6 +394,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           if (e.defaultPrevented || composing(e.nativeEvent)) return;
           if (e.key === 'Escape' && (opened.length || reviewing)) {
             e.preventDefault();
+            if (reviewing && pending) return;
             compare(false);
             open([]);
             form.current?.focus({ preventScroll: true });
@@ -368,6 +407,11 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         <section className="project-section">
           <h2>Étapes</h2>
           <div>
+            {warning && (
+              <p ref={alert} role="alert" className="my-2 text-destructive">
+                {warning}
+              </p>
+            )}
             {read.problem && (
               <p role="alert">
                 Aucun travail ne part. {read.file} est illisible. Enregistre ces étapes pour le remplacer. {read.problem}
@@ -382,7 +426,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                   {opened.includes('code') && (
                     <div className="@container grid gap-4 pt-2">
                       <Instructions {...editor} />
-                      <Extra {...editor} removed={removed} />
+                      <Extra {...editor} removed={offer} />
                     </div>
                   )}
                 </Row>
@@ -441,7 +485,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                 />
               </li>
             </ol>
-            <Disclosure summary="Un projet peut en demander plus que Fleet, jamais moins.">
+            <Disclosure className="border-0 [&>summary]:text-muted-foreground" summary="Un projet peut en demander plus que Fleet, jamais moins.">
               <p>Les travaux en cours gardent leurs étapes. La relecture revient toujours à une autre famille de modèles.</p>
               <ul>
                 {evidence.map(({ name, when }) => (
@@ -459,26 +503,23 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         <section className="project-section">
           <h2>Réservé</h2>
           <div>
-            <Row title="Fichiers et dossiers" {...only('keep')} act={!reviewing && button('keep', 'Réservé')}>
-              {opened.includes('keep') && <Reserved {...editor} />}
+            <Row {...only('keep')} act={!reviewing && button('keep', 'Réservé')}>
+              {opened.includes('keep') && <Reserved {...editor} read={read} />}
             </Row>
-            <p className="m-0 text-muted-foreground">
-              Aucun travail n’y touche, même si la demande l’autorise.
-              {!!openNames.length &&
-                ` Exception pour ${new Intl.ListFormat('fr').format(openNames)}, avec une relecture de sécurité à chaque version. Ajoute ce nom pour le réserver.`}
-            </p>
+            {!opened.includes('keep') && (
+              <p className="m-0 text-muted-foreground">
+                Aucun travail n’y touche, même si la demande l’autorise.
+                {!!openNames.length &&
+                  ` Exception pour ${new Intl.ListFormat('fr').format(openNames)}, avec une relecture de sécurité à chaque version. Ajoute ce nom pour le réserver.`}
+              </p>
+            )}
           </div>
         </section>
         <Problems {...editor} shown={opened.includes('code')} read={read} />
-        {warning && (
-          <p ref={alert} role="alert" className="my-2 text-destructive">
-            {warning}
-          </p>
-        )}
         {sent && <p role="status">{sent}</p>}
         <div data-part="sends" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-background empty:hidden">
           {undo && !enough && (
-            <Notice undo={undo} forget={() => offer(undefined)}>
+            <Notice key={keyOf(undo.step)} undo={restore} forget={() => offer(undefined)}>
               Étape retirée
             </Notice>
           )}
@@ -503,7 +544,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                   Continuer à modifier
                 </Button>
               )}
-              <Button variant="ghost" className="half:px-1" disabled={!!pending} onClick={drop}>
+              <Button variant="ghost" className="phone:px-1" disabled={!!pending} onClick={drop}>
                 {moved ? 'Repartir de la version actuelle' : 'Annuler tout'}
               </Button>
 
@@ -524,27 +565,29 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
                     <div className="min-w-[min(100%,16rem)] flex-1">
                       <div className="font-medium">{adds(one)}</div>
                       <div className="text-muted-foreground">{troubleOf(one)}</div>
-                      <div>{seenIn(one)}</div>
+                      <div className="fact">{seenIn(one)}</div>
                     </div>
-                    {added(one) ? (
-                      <Button variant="outline" onClick={() => form.current?.focus()}>
-                        Revoir
-                      </Button>
-                    ) : (
-                      <>
-                        <Button variant="outline" onClick={() => add(one)}>
-                          Ajouter
+                    <div className="flex flex-wrap gap-2">
+                      {added(one) ? (
+                        <Button variant="outline" onClick={() => form.current?.focus()}>
+                          Revoir
                         </Button>
-                        <Button
-                          variant="ghost"
-                          disabled={offline || !!pending}
-                          wait={pending?.id === one.id ? pending.wait : undefined}
-                          onClick={() => save(read, one)}
-                        >
-                          Écarter
-                        </Button>
-                      </>
-                    )}
+                      ) : (
+                        <>
+                          <Button variant="outline" onClick={() => add(one)}>
+                            Ajouter
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            disabled={offline || !!pending}
+                            wait={pending?.id === one.id ? pending.wait : undefined}
+                            onClick={() => save(read, one)}
+                          >
+                            Écarter
+                          </Button>
+                        </>
+                      )}
+                    </div>
                     {pending?.id === one.id && <WaitingLine wait={pending.wait} />}
                   </li>
                 ))}

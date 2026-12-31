@@ -72,6 +72,7 @@ test('Removing a step and undoing it preserves its neighbours and their edits', 
   await expect(project.getByLabel('Nom de l’étape 1')).toHaveValue('guide');
   await project.getByLabel('Nom de l’étape 1').fill('manuel');
   await project.getByRole('button', { name: 'Annuler', exact: true }).click();
+  await expect(project.getByLabel('Nom de l’étape 1')).toBeFocused();
   await expect(project.getByLabel('Nom de l’étape 1')).toHaveValue('journal');
   await expect(project.getByLabel('Nom de l’étape 2')).toHaveValue('manuel');
   await project.getByLabel('Retirer l’étape 2').click();
@@ -115,6 +116,7 @@ test('A step fades where it was and the next one slides into place', { tag: '@fl
           .getAnimations({ subtree: true })
           .flatMap(({ effect }) => {
             if (!(effect instanceof KeyframeEffect)) return [];
+            if (!(effect.target instanceof HTMLElement) || !effect.target.matches('[data-step], [inert]')) return [];
             const [from, to] = effect.getKeyframes();
             if (to.opacity === '0') return ['fade'];
             return from.translate && to.translate && from.translate !== to.translate ? ['slide'] : [];
@@ -163,4 +165,52 @@ test('Dismissing a lesson never rebases a draft over unseen edits', { tag: '@flo
   await project.getByRole('button', { name: 'Revoir les 2 changements' }).click();
   await expect(project.locator('del').filter({ hasText: 'db' })).toBeVisible();
   await expect(project.getByLabel('Changements')).toContainText('Utilise npm.');
+});
+
+test('A second change to the same setting is shown before review', { tag: '@flow' }, async ({ page }) => {
+  const { project } = await start(page);
+  for (const index of [0, 1]) {
+    await project.getByLabel('Changer · Arrêt').click();
+    const choice = page.getByRole('menuitemradio').nth(index);
+    const words = await choice.innerText();
+    await choice.click();
+    await expect(project.getByRole('list', { name: 'Étapes' })).toContainText(words);
+  }
+});
+
+test('A pending save keeps the comparison and takes only one press', { tag: '@flow' }, async ({ page }) => {
+  const { project, holdRequest, chat } = await start(page);
+  await project.getByLabel('Changer · Arrêt').click();
+  await page.getByRole('menuitemradio').first().click();
+  await project.getByRole('button', { name: /^Revoir/ }).click();
+  const held = holdRequest('line');
+  await project.getByRole('button', { name: /^Enregistrer/ }).click();
+  await expect.poll(held.calls).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(project.getByLabel('Changements')).toBeVisible();
+  await page.keyboard.press('Control+Enter');
+  held.release(chat.factory.line({ project: 'web', workflow: { ...plain, wakes: 1 } }));
+  await expect(project.getByText(/^Enregistré/)).toBeVisible();
+  await expect.poll(held.calls).toBe(1);
+});
+
+test('Review shows when a project repeats a name already reserved by Fleet', { tag: '@flow' }, async ({ page }) => {
+  const { project } = await start(page);
+  await project.getByLabel('Changer · Réservé').click();
+  await project.getByLabel('Fichiers et dossiers réservés').fill('scripts');
+  await project.getByRole('button', { name: /^Revoir/ }).click();
+  await expect(project.getByLabel('Changements')).toContainText('.github, scripts');
+  await expect(project.getByLabel('Changements')).toContainText('Par le projet : scripts');
+});
+
+test('A study can still be started when the last project has left', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, projects: [], orders: [], study: { every: 10, unread: 2, last: null, improvements: [] } });
+    },
+  });
+  await visit(page, 'Usine');
+  await page.getByRole('button', { name: 'Analyser maintenant' }).click();
+  await expect(page.getByText('Analyse de 2 ordres en cours')).toBeVisible();
 });

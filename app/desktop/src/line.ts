@@ -243,12 +243,16 @@ export const rows = {
     return asked.length ? asked : ['Par l’agent, sans consigne de ta part'];
   },
   review({ threatAlways, reviewers }: Workflow, { evidence }: ProjectLine['recipe']) {
-    const always = threatAlways || evidence.some(({ name, when }) => name === 'review.threat' && !when);
+    const required = evidence.some(({ name, when }) => name === 'review.threat' && !when);
     const first = reviewers.length ? `, ${reviewers.join(', puis ')} d’abord` : '';
-    return [`Par un autre modèle${first}, deux tours au plus. Avec une relecture de sécurité ${always ? 'à chaque changement' : 'quand le changement le demande'}`];
+    return [`Par un autre modèle${first}, deux tours au plus. Avec une relecture de sécurité ${threatAlways ? 'à chaque changement' : required ? 'à chaque changement, imposée par Etabli' : 'quand le changement le demande'}`];
   },
   stop: ({ wakes }: Workflow, recipe: ProjectLine['recipe']) => [`T’appelle ${calls(wakes ?? recipe.wakes)}`],
-  keep: ({ keep }: Workflow, recipe: ProjectLine['recipe']) => [[...new Set([...recipe.keep, ...keep])].join(', ') || 'Aucun nom'],
+  keep({ keep }: Workflow, recipe: ProjectLine['recipe']) {
+    const names = [...new Set([...recipe.keep, ...keep])];
+    const repeated = keep.filter((name) => recipe.keep.includes(name));
+    return [names.join(', ') || 'Aucun nom', ...(repeated.length ? ['Par le projet : ' + repeated.join(', ')] : [])];
+  },
 } satisfies Record<string, (line: Workflow, recipe: ProjectLine['recipe']) => string[]>;
 
 /** A sentence that stays, one that a change takes away, or one that it brings. */
@@ -293,6 +297,8 @@ export function slugOf(task: string): string {
 }
 
 /** The daemon's refusals of an act or of a line, in words of the owner. */
+export const lineChanged = 'Ces étapes ont changé entre-temps';
+
 const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^thread start refused: \S+ is (?:already a live|held by resolved) thread/, () => 'Un agent porte déjà ce nom. Choisis-en un autre'],
   [/^order \S+ is recorded, but its thread did not start: (.+); see `[^`]+`$/s, (why) => `L’ordre est enregistré, mais son agent n’a pas démarré : ${why}. Tu peux l’abandonner depuis la liste`],
@@ -315,7 +321,7 @@ const refusals: [RegExp, (...values: string[]) => string][] = [
   [/^order study refused: no improvement \S+ waits for you$/, () => 'Cette proposition est déjà décidée'],
   [/^order study refused: no project holds (.+) any more$/, (project) => `Fleet n’a plus de projet pour ${project}`],
   [/^order study refused: \S+ is starting$/, () => 'Cette proposition démarre déjà'],
-  [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => 'Ces étapes ont changé entre-temps'],
+  [/^order workflow refused: (?:the line of .+ changed since .+)$/, () => lineChanged],
 ];
 
 export function refusal(text: string): string {

@@ -55,12 +55,13 @@ export function Project({ open, closed, back, more, by, children, study, ...prop
   const walk = useRows(page);
   const hand = useHand(project);
   const writing = useHand(project);
+  const [waiting, hold] = useState(false);
   const ids = open.map(({ id }) => id);
   const [last, keep] = useState(ids);
   if (!hand.on && last.join() !== ids.join()) keep(ids);
   const rows = hand.on ? [...last.flatMap((id) => open.find((row) => row.id === id) ?? []), ...open.filter(({ id }) => !last.includes(id))] : open;
   useStill(hand.on, page, over, list);
-  useStill(writing.on, page, list, under);
+  useStill(writing.on || waiting, page, list, under);
   useMoves(list, ghosts, new Set(ids));
   useLayoutEffect(() => {
     title.current?.focus({ preventScroll: true });
@@ -102,7 +103,7 @@ export function Project({ open, closed, back, more, by, children, study, ...prop
         <div inert ref={ghosts} className="pointer-events-none absolute inset-0" />
       </section>
       <div ref={under} {...writing.list}>
-        <ProjectSteps {...{ project, scope, offline }}>{study && <ProjectLearnt {...props} study={study} />}</ProjectSteps>
+        <ProjectSteps {...{ project, scope, offline }}>{study && <ProjectLearnt {...props} study={study} hold={hold} />}</ProjectSteps>
         <section className="project-section">
           <h2>Finis</h2>
           <div>

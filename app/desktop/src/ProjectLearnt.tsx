@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useLayoutEffect, useState } from 'react';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
@@ -69,13 +69,30 @@ function Reason({ one, study }: { one: Improvement; study: Study }) {
 }
 
 /** What a model found in the traces of the last orders. It proposes, and only the owner starts one. */
-export function ProjectLearnt({ project, scope, study: read, now, offline, acted, started, opens, going, agent }: StudyProps) {
+export function ProjectLearnt({
+  project,
+  scope,
+  study: read,
+  now,
+  offline,
+  acted,
+  started,
+  opens,
+  going,
+  agent,
+  hold,
+}: StudyProps & { hold?: (waiting: boolean) => void }) {
   const { wait, send, of } = useAct(scope, (work, act) => {
     acted();
     const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
     if (one && isOrder(work)) started(work, titleOf(one.request) || one.title);
   });
   const off = offline || !!wait;
+  useLayoutEffect(() => {
+    if (!wait || !hold) return;
+    hold(true);
+    return () => hold(false);
+  }, [!!wait, hold]);
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */
   const [study, show] = useState(read);
   if (!wait && study !== read) show(read);
@@ -90,7 +107,8 @@ export function ProjectLearnt({ project, scope, study: read, now, offline, acted
       <header className="grid gap-1.5">
         <h3 className="m-0 text-lg/6 font-semibold">Analyse des traces</h3>
         <p className="m-0 text-sm/5 text-muted-foreground">
-          Tous les {every} ordres terminés, tous projets confondus, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne part sans toi.
+          Tous les {every} ordres terminés, tous projets confondus, un modèle relit ce que les agents ont fait et propose trois améliorations au plus. Rien ne
+          part sans toi.
         </p>
       </header>
       <div className="grid justify-items-start gap-2 text-sm/5">
@@ -131,7 +149,14 @@ export function ProjectLearnt({ project, scope, study: read, now, offline, acted
                       <p className="m-0 max-w-[70ch] whitespace-pre-line text-foreground">{one.cause}</p>
                       <Reason one={one} study={study} />
                       <div className="mt-1 flex flex-wrap items-start gap-2">
-                        <Button variant="default" disabled={off} atOnce during="Lancement…" wait={of('improve', one.id).wait} onClick={() => send({ act: 'improve', id: one.id })}>
+                        <Button
+                          variant="default"
+                          disabled={off}
+                          atOnce
+                          during="Lancement…"
+                          wait={of('improve', one.id).wait}
+                          onClick={() => send({ act: 'improve', id: one.id })}
+                        >
                           Lancer sur {one.target}
                         </Button>
                         <Button variant="ghost" disabled={off} wait={of('dismiss', one.id).wait} onClick={() => send({ act: 'dismiss', id: one.id })}>

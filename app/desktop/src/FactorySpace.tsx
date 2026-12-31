@@ -12,6 +12,7 @@ import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, rank
 import { Improvements } from './FactoryImproving';
 import { OutagePage, OutageRow } from './FactoryOutage';
 import { Project } from './Project';
+import { ProjectLearnt } from './ProjectLearnt';
 import { asks, detailed, flowOf, markSays, optionalOf, remarksLeft, stateOf, type Step, type StepPhase } from './flow';
 import { NewWork, useLaunch } from './NewWork';
 import { Marks, PullButton, Since } from './OrderFlow';
@@ -289,6 +290,12 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     <Improvements all={improving} board={scope.board} skew={skew} offline={offline} answer={answer} work={work} />
   );
 
+  const inProject = {
+    scope, offline, now, acted: orders.act, agent: work,
+    started: (id: string, name: string) => started(id, name, true),
+    going: improving.map(({ one }) => one.id),
+    opens: (id: string) => [...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined,
+  };
   let body: ReactNode = null;
   if (awaited) body = <p className="appear my-6 text-muted-foreground [animation-delay:300ms] [animation-fill-mode:backwards]">{offline ? `L’ordre ${older} sera lu au prochain relevé.` : 'Lecture de l’ordre…'}</p>;
   else if (page && listed && !had.length && improvements)
@@ -520,15 +527,17 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           {!page && !orders.failure && <p className="my-6 text-muted-foreground">Lecture des ordres…</p>}
           {failed}
         </div>
-        <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>{body}</div>
+        <div className={cn('pb-10', !listed && 'max-w-[44rem] pt-6')}>
+          {body}
+          {!projects.length && studied && view === 'open' && <ProjectLearnt {...inProject} project="" study={studied} />}
+        </div>
       </section>
       {line && acts && (
         <Activity mode={project ? 'visible' : 'hidden'}>
-          <Project key={line} project={line} scope={scope} offline={offline} now={now} back={fromProject} study={studied}
+          <Project key={line} {...inProject} project={line} back={fromProject} study={studied}
             open={open.filter((one) => one.project === line)} closed={past.rows.filter((one) => one.project === line)}
-            more={past.next ? () => { setLine(undefined); show('closed'); } : undefined}
-            by={byOf} acted={orders.act} started={(id, name) => started(id, name, true)}
-            going={improving.map(({ one }) => one.id)} agent={work} opens={(id) => [...open, ...past.rows].some((one) => one.id === id) ? () => opens(id) : undefined}>
+            more={past.next ? () => { flushSync(() => { setLine(undefined); show('closed'); }); toFirst(); } : undefined}
+            by={byOf}>
             {failed}
           </Project>
         </Activity>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { moving } from '../motion';
 import { Button } from './ui/button';
 
@@ -9,6 +9,7 @@ export function Notice({ children, undo, forget }: { children: ReactNode; undo: 
     const timed = moving();
     if (timed) box.current!.animate([{ opacity: 0, translate: '0 8px' }, {}], timed('settle', 'out'));
   }, []);
+  const restore = useEffectEvent(undo);
   useEffect(() => {
     const el = box.current!;
     let left = 6000;
@@ -33,7 +34,7 @@ export function Notice({ children, undo, forget }: { children: ReactNode; undo: 
       )
         return;
       e.preventDefault();
-      undo();
+      if (!e.repeat) restore();
     };
     const events = ['pointerenter', 'pointerleave', 'focusin', 'focusout'];
     for (const event of events) el.addEventListener(event, run);
@@ -44,7 +45,7 @@ export function Notice({ children, undo, forget }: { children: ReactNode; undo: 
       for (const event of events) el.removeEventListener(event, run);
       document.removeEventListener('keydown', key);
     };
-  }, [undo]);
+  }, []);
   return (
     <div ref={box} role="status" className="flex flex-wrap items-center gap-2 text-sm/5">
       {children}

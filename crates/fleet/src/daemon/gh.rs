@@ -100,9 +100,9 @@ fn limited(error: &str) -> Option<bool> {
     (secondary || lower.contains("api rate limit")).then_some(secondary)
 }
 
-/// The limit behind the error of `gh api -i`, with the headers it printed.
+/// The limit behind the error of `gh api -i`, with the headers it printed. A time to
+/// wait is one, whatever the words that come with it.
 pub fn limit(error: &str, headers: &str) -> Option<Limit> {
-    let secondary = limited(error)?;
     let number = |name: &str| {
         headers.lines().find_map(|line| {
             let (known, value) = line.split_once(':')?;
@@ -110,6 +110,10 @@ pub fn limit(error: &str, headers: &str) -> Option<Limit> {
             value.trim().parse::<i64>().ok().filter(|_| same)
         })
     };
+    let said = said(error);
+    let slowed =
+        said.contains("HTTP 429") || (said.contains("HTTP 403") && number("retry-after").is_some());
+    let secondary = limited(error).or(slowed.then_some(true))?;
     let after = number("retry-after")
         .map(|seconds| now_ms().saturating_add(seconds.max(0).saturating_mul(1000)));
     let used_up = number("x-ratelimit-remaining") == Some(0);
@@ -133,10 +137,17 @@ pub fn headed(printed: &str) -> (&str, &str) {
     })
 }
 
-/// Whether GitHub refused the login itself.
-pub fn signed_out(error: &str) -> bool {
-    let said = error.split_once('\n').map_or(error, |(_, said)| said);
-    said.contains("HTTP 401") || said.contains("gh auth login")
+/// What gh said, without the command that asked.
+fn said(error: &str) -> &str {
+    error.split_once('\n').map_or(error, |(_, said)| said)
+}
+
+/// Whether GitHub refused the login, or what it may read, in an error that is no
+/// limit. A plan that lacks a feature refuses nobody.
+pub fn denied(error: &str) -> bool {
+    let said = said(error);
+    let forbidden = said.contains("HTTP 403") && !said.contains("Upgrade to GitHub");
+    forbidden || said.contains("HTTP 401") || said.contains("gh auth login")
 }
 
 pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<String, String> {
@@ -158,7 +169,7 @@ pub fn checked(read: Result<String, String>, log: impl Fn(&str)) -> Result<Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{Limit, headed, in_orgs, limit, signed_out, transient, unreachable};
+    use super::{Limit, denied, headed, in_orgs, limit, transient, unreachable};
 
     #[test]
     fn a_limit_ends_when_the_headers_of_github_say() {
@@ -182,6 +193,13 @@ mod tests {
             limit("gh failed: x\ngh: Bad credentials (HTTP 401)", headers),
             None
         );
+        for (said, headers) in [
+            ("gh: Slow down (HTTP 403)", "retry-after: 60"),
+            ("gh: Too many requests (HTTP 429)", ""),
+        ] {
+            let told = limit(&format!("gh failed: x\n{said}"), headers);
+            assert!(told.is_some_and(|told| told.secondary), "{said}");
+        }
         assert_eq!(headed("{}"), ("", "{}"));
     }
 
@@ -198,13 +216,24 @@ mod tests {
 
     #[test]
     fn a_refused_login_is_read_from_what_gh_says() {
-        assert!(signed_out("gh failed: x\ngh: Bad credentials (HTTP 401)"));
-        assert!(signed_out(
-            "gh failed: x\nTo get started, run:  gh auth login"
-        ));
-        assert!(!signed_out(
-            "gh failed: gh api HTTP 401\ngh: Not Found (HTTP 404)"
-        ));
+        for said in [
+            "gh: Bad credentials (HTTP 401)",
+            "To get started, run:  gh auth login",
+            "gh: Resource protected by organization SAML enforcement. (HTTP 403)",
+            "gh: Resource not accessible by personal access token (HTTP 403)",
+        ] {
+            assert!(denied(&format!("gh failed: x\n{said}")), "{said}");
+        }
+        for said in [
+            "gh: Not Found (HTTP 404)",
+            "gh: HTTP 502",
+            "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)",
+        ] {
+            assert!(
+                !denied(&format!("gh failed: gh api HTTP 401\n{said}")),
+                "{said}"
+            );
+        }
     }
 
     #[test]

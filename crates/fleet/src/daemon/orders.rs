@@ -335,6 +335,9 @@ pub struct Orders {
     turns: Cell<u64>,
     /// When GitHub can be asked again.
     limits: limits::Limits,
+    /// How many submissions agents made, and the last one on record for each order.
+    said: Cell<u64>,
+    last_said: RefCell<HashMap<String, u64>>,
     /// For each order with no PR yet, the branch it starts from when it requires no check.
     bases: RefCell<HashMap<String, String>>,
     /// When this daemon started.
@@ -366,6 +369,9 @@ impl Orders {
             git: tools.git,
             log: tools.log,
             stopping: tools.stopping,
+            limits: limits::Limits::open(tools.data.join("github-limits.json")),
+            said: Cell::default(),
+            last_said: RefCell::default(),
             // The reviewer and git run in other folders.
             data: std::path::absolute(&tools.data).unwrap_or(tools.data),
             lines: tools.lines,
@@ -373,7 +379,6 @@ impl Orders {
             troubles: RefCell::default(),
             looks: RefCell::default(),
             turns: Cell::default(),
-            limits: limits::Limits::default(),
             bases: RefCell::default(),
             born: now_ms(),
             finished: RefCell::default(),
@@ -664,7 +669,7 @@ impl Orders {
     async fn look_at(&self, order: &Order) -> Result<bool, Look> {
         let facts = self.storage.order_facts(&order.id)?;
         let asked = asked_with(&order.recipe, &facts).map_err(Look::Unread)?;
-        let pull = self
+        let (pull, _) = self
             .look(order, &asked.floors)
             .await
             .map_err(|unread| Look::Unread(unread.why))?;
@@ -1040,6 +1045,16 @@ impl Orders {
         kept: Option<&OrderFact>,
     ) -> CallResult<Value> {
         let refused = |why: String| CallError::refused(format!("order submit refused: {why}"));
+        // The words of the last call count, whichever is read first.
+        let turn = self.said.get() + 1;
+        if kept.is_none() {
+            self.said.set(turn);
+        }
+        let on_record = |order: &str| {
+            if kept.is_none() {
+                self.last_said.borrow_mut().insert(order.into(), turn);
+            }
+        };
         let fields = record(params)?;
         let known: Vec<&str> = SAID.into_iter().chain(["steps"]).collect();
         only(&fields, &known, "order-submit")?;
@@ -1092,6 +1107,8 @@ impl Orders {
                 if let Some(why) = pending::outdated(kept, &facts) {
                     return Err(refused(why));
                 }
+            } else if self.last_said.borrow().get(&order.id) > Some(&turn) {
+                return Err(refused("a later submission took its place".into()));
             }
             let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
             if review::any(&facts) && body["findings"].is_null() {
@@ -1102,6 +1119,21 @@ impl Orders {
             let looked = self.look(&order, &asked.floors).await;
             // After the read, which left time for an edit.
             let here = self.pushed(&thread.dir).await;
+            let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
+            let looked = match looked {
+                // Last, with nothing to wait for before it is on record: the PR can have
+                // moved since the first of several calls, or while its words were kept.
+                Ok((Some(pull), rest))
+                    if (rest || kept.is_some()) && pull.state == "OPEN" && is_here(&pull) =>
+                {
+                    match self.stands(&order, &pull).await {
+                        Ok(true) => Ok(Some(pull)),
+                        Ok(false) => continue,
+                        Err(unread) => Err(unread),
+                    }
+                }
+                looked => looked.map(|(pull, _)| pull),
+            };
             let pull = match looked {
                 Ok(pull) => pull,
                 Err(unread) => {
@@ -1116,6 +1148,7 @@ impl Orders {
                     }
                     let said = (&json!(fields), here.as_str());
                     if self.keep(&order, &facts, said, (&unread, limit), kept)? {
+                        on_record(&order.id);
                         return self.status(thread);
                     }
                     continue;
@@ -1161,6 +1194,7 @@ impl Orders {
             if !step {
                 continue;
             }
+            on_record(&order.id);
             let order = self.known(&order.id)?;
             return match self.settle(&order, &asked, Some(pull)) {
                 Ok(held) => {

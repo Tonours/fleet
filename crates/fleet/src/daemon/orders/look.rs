@@ -33,6 +33,8 @@ const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:Strin
 pub(super) const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
+/// Where a PR stands, and nothing more.
+const STANDS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft baseRefName headRefOid}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
 /// takes them for all there is.
 const QUIET_MS: i64 = 60_000;
@@ -167,6 +169,14 @@ pub struct Pull {
 }
 
 impl Pull {
+    /// Whether `told`, in the shape of GraphQL, is this PR at the same place.
+    pub(super) fn is(&self, told: &Value) -> bool {
+        told["state"] == *self.state
+            && told["isDraft"] == self.draft
+            && told["baseRefName"] == *self.base
+            && told["headRefOid"] == *self.head
+    }
+
     /// As its order keeps it. Where the owner `merges`, or merged, its optional
     /// checks are told as unread until a look gives them. Anywhere else they go:
     /// a read that differs by them alone would drop a wake that is on its way. When
@@ -193,11 +203,17 @@ pub struct Unread {
     pub why: String,
     /// Set when time alone mends it: GitHub limits the calls.
     pub wait: Option<Limit>,
+    /// Whether it is an answer, which no other read would change.
+    pub sure: bool,
 }
 
 impl From<String> for Unread {
     fn from(why: String) -> Self {
-        Self { why, wait: None }
+        Self {
+            why,
+            wait: None,
+            sure: false,
+        }
     }
 }
 
@@ -211,8 +227,16 @@ impl Unread {
     /// What another try can bring, at a time that nobody gave.
     pub fn later(why: String) -> Self {
         Self {
-            why,
             wait: Some(Limit::default()),
+            ..why.into()
+        }
+    }
+
+    /// What GitHub said for good.
+    pub fn sure(why: String) -> Self {
+        Self {
+            sure: true,
+            ..why.into()
         }
     }
 
@@ -226,11 +250,11 @@ impl Unread {
         words.join(" ").chars().take(SAID_CHARS).collect()
     }
 
-    /// A fact that REST did not give: GraphQL can, once its limit ends. A login that
-    /// GitHub refuses stays refused.
+    /// A fact that REST did not give: GraphQL can, once its limit ends. What GitHub
+    /// denies to this login stays refused.
     pub(super) fn or_later(self) -> Self {
         match self.wait {
-            None if !gh::signed_out(&self.why) => Self::later(self.why),
+            None if !self.sure && !gh::denied(&self.why) => Self::later(self.why),
             _ => self,
         }
     }
@@ -255,6 +279,7 @@ impl Unread {
                 "GitHub limits the calls to its GraphQL API ({limit}), and its REST API does not say all that is needed ({lack})"
             ),
             wait: Some(graph.or(other)),
+            sure: false,
         }
     }
 }
@@ -266,6 +291,36 @@ struct Told {
     base: Option<Value>,
     /// Whether a check still runs, when the base requires none.
     running: bool,
+    /// Whether REST said it, whose calls each tell of their own moment.
+    rest: bool,
+}
+
+/// What `graph` says, or what `rest` does while GitHub limits GraphQL alone.
+async fn either<T>(
+    graph: Result<T, Unread>,
+    rest: impl Future<Output = Result<T, Unread>>,
+) -> Result<T, Unread> {
+    match graph {
+        Err(limited) if limited.wait.is_some_and(|wait| wait.secondary) => Err(limited.alone()),
+        Err(limited) if limited.wait.is_some() => {
+            rest.await.map_err(|rest| limited.and(rest.or_later()))
+        }
+        told => told,
+    }
+}
+
+/// Why a PR that is not open is not read: a try that comes later would find no more of
+/// it that a submission can be of.
+fn ended_pr(pr: &Value, unread: Unread) -> Unread {
+    if pr["state"] == "OPEN" || unread.wait.is_none() {
+        return unread;
+    }
+    let state = pr["state"].as_str().unwrap_or_default().to_lowercase();
+    let number = &pr["number"];
+    Unread::sure(format!(
+        "PR #{number} is {state}, open the draft PR of this branch first ({})",
+        unread.said()
+    ))
 }
 
 /// One entry of the answer, before git is asked.
@@ -1042,9 +1097,13 @@ impl Orders {
         let answer = gh::checked(answer, |line| (self.log)(line));
         let answer = answer.map_err(|why| Unread {
             wait: gh::limit(&why, gh::headed(&printed).0),
-            why,
+            ..why.into()
         });
-        let answer = answer.inspect_err(|unread| self.limits.note(api, unread))?;
+        let answer = answer.inspect_err(|unread| {
+            if let Err(error) = self.limits.note(api, unread) {
+                (self.log)(&format!("orders: the limit of GitHub is not kept: {error}"));
+            }
+        })?;
         serde_json::from_str(gh::headed(&answer).1).map_err(|error| error.to_string().into())
     }
 
@@ -1168,6 +1227,7 @@ impl Orders {
             found,
             base: Some(base),
             running,
+            rest: false,
         })
     }
 
@@ -1201,8 +1261,21 @@ impl Orders {
                 // No PR is an answer of its own: this one is only for the status.
                 base: rest.base(&rest.main).await.ok(),
                 running: false,
+                rest: true,
             }));
         };
+        let read = self.rest_pr(rest, order, lists, &pr).await;
+        read.map_err(|unread| ended_pr(&pr, unread))
+    }
+
+    /// The rest of what is needed of `pr`, none when it moved meanwhile.
+    async fn rest_pr(
+        &self,
+        rest: &Rest<'_>,
+        order: &Order,
+        mut lists: Lists,
+        pr: &Value,
+    ) -> Result<Option<Told>, Unread> {
         // An open PR may not be the one that speaks: another branch is not read.
         if pr["state"] != "MERGED"
             && let Some(why) = lists.unread.take()
@@ -1236,11 +1309,12 @@ impl Orders {
             found,
             base: None,
             running,
+            rest: true,
         }))
     }
 
-    /// The order's PR as it stands, none when its branches have none.
-    pub(super) async fn look(&self, order: &Order, floors: &Reach) -> Result<Option<Pull>, Unread> {
+    /// The command that asks GitHub, and the repository of an order there.
+    async fn place(&self, order: &Order) -> Result<(&str, String), Unread> {
         let gh = self.gh.as_deref().ok_or("no [binaries] gh in fleet.toml")?;
         let repo = &order.repo;
         let origin = self.git(repo, &["remote", "get-url", "origin"]).await?;
@@ -1248,24 +1322,52 @@ impl Orders {
             .captures(origin.trim())
             .ok_or_else(|| format!("{repo} has no GitHub origin"))?[1]
             .to_string();
-        let told = match self.graph(gh, order, &slug).await {
-            Err(limited) if limited.wait.is_some_and(|wait| wait.secondary) => Err(limited.alone()),
-            Err(limited) if limited.wait.is_some() => self
-                .rest(gh, order, &slug)
-                .await
-                .map_err(|rest| limited.and(rest.or_later())),
-            told => told,
-        };
+        Ok((gh, slug))
+    }
+
+    /// Whether the open PR that was read is as it was, in one call: git took its time
+    /// since GitHub answered.
+    pub(super) async fn stands(&self, order: &Order, pull: &Pull) -> Result<bool, Unread> {
+        let (gh, slug) = self.place(order).await?;
+        let branch = order.branch.as_deref().unwrap_or_default();
+        let (owner, name) = slug.split_once('/').unwrap_or_default();
+        let fields = [
+            format!("number={}", pull.number),
+            format!("owner={owner}"),
+            format!("name={name}"),
+        ];
+        let [number, owner, name] = &fields;
+        let fields = ["-F", number, "-f", owner, "-f", name];
+        let told = self.ask(gh, STANDS, &fields).await;
+        let told = told.and_then(|answer| {
+            let now = &answer["data"]["repository"]["pullRequest"];
+            text(&now["headRefOid"])?;
+            Ok(pull.is(now))
+        });
+        either(told, Rest::stands(self, gh, &slug, (branch, pull))).await
+    }
+
+    /// The order's PR as it stands, none when its branches have none, and whether it
+    /// took REST to read it.
+    pub(super) async fn look(
+        &self,
+        order: &Order,
+        floors: &Reach,
+    ) -> Result<(Option<Pull>, bool), Unread> {
+        let repo = &order.repo;
+        let (gh, slug) = self.place(order).await?;
+        let told = self.graph(gh, order, &slug).await;
         let Told {
             found,
             base,
             running,
-        } = told?;
+            rest,
+        } = either(told, self.rest(gh, order, &slug)).await?;
         let Some(Read { mut pull, onto, .. }) = found else {
             if let Some(base) = base {
                 self.starts_from(&order.id, &base);
             }
-            return Ok(None);
+            return Ok((None, rest));
         };
         let seen = super::seen(order);
         if pull.unruled.is_some() {
@@ -1328,7 +1430,7 @@ impl Orders {
         if pull.unruled.is_some() {
             pull.weakened.extend(ci(&raw));
         }
-        Ok(Some(pull))
+        Ok((Some(pull), rest))
     }
 }
 

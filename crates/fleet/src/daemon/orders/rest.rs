@@ -3,7 +3,7 @@
 //! read both. What REST leaves out is an error: nothing is taken as read.
 
 use super::Orders;
-use super::look::{MORE_PAGES, PAGE, Unread};
+use super::look::{MORE_PAGES, PAGE, Pull, Unread};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -185,7 +185,13 @@ impl<'a> Rest<'a> {
             main: String::new(),
             admin: false,
         };
-        let repo = rest.get("").await?;
+        let repo = rest.get("").await.map_err(|unread| {
+            // It is gone, or this login may not see it: GraphQL has no other answer.
+            if unread.why.contains("(HTTP 404)") {
+                return Unread::sure(unread.why);
+            }
+            unread
+        })?;
         let word = |value: &Value| value.as_str().map(str::to_string);
         let named = word(&repo["full_name"]).zip(word(&repo["owner"]["login"]));
         let named = named.zip(word(&repo["default_branch"]));
@@ -224,6 +230,20 @@ impl<'a> Rest<'a> {
             return Err(lacks(&read));
         }
         Ok(found)
+    }
+
+    /// Whether the open PR that was read is as it was.
+    pub async fn stands(
+        orders: &Orders,
+        gh: &str,
+        slug: &str,
+        (branch, pull): (&str, &Pull),
+    ) -> Result<bool, Unread> {
+        let path = format!("repos/{slug}/pulls/{}", pull.number);
+        let told = orders.api(gh, vec![path]).await;
+        let told = told.map_err(Unread::or_later)?;
+        let now = pr(&told, branch).ok_or_else(|| lacks("PR"))?;
+        Ok(pull.is(&now))
     }
 
     /// The PRs of a branch, the newest first, without their bases and their checks.

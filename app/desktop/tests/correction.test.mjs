@@ -241,6 +241,13 @@ test('a line is found again where it is, in the changes where it was written on'
   for (const [index, line] of lines.entries()) if ('text' in line && (line.now ?? line.was)) assert.equal(foundAt(lines, on(index)), index);
 });
 
+test('a brace that has nothing around it is found where it was written on, and nowhere else', () => {
+  const alone = patchLines('@@ -11 +12 @@\n-  }\n+}');
+  const index = alone.findIndex((line) => line.now === 12);
+  assert.equal(foundAt(alone, on(index, {}, alone)), index);
+  assert.equal(foundAt(patchLines('@@ -11 +13 @@\n-  }\n+}'), on(index, {}, alone)), undefined);
+});
+
 test('a line that moved is found by its text, and among others with the same one by the lines around it', () => {
   const moved = patch.replace('@@ -6,6 +6,7 @@', '@@ -6,6 +16,7 @@').replace('@@ -40,3 +41,3 @@', '@@ -40,3 +51,3 @@');
   assert.equal(goes(at(8), moved), 18);

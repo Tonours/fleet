@@ -931,42 +931,55 @@
 }
 
 /* The lines of a change. They slide sideways, never the page: what counts them stays at the left, and they fade at the
-   right where they go on. */
+   right where they go on. What the owner writes under one keeps its place too, over what fades. */
 @layer components {
   .lines {
     /* The room of the numbers and of the sign. Where the margin of the page is wider, the code starts under the name of
        its file. */
     --numbers: 6.5rem;
     --code: max(var(--inset) + 1.5rem, var(--numbers));
+    /* The end of the column, for what is said there of a line. */
+    --end: var(--inset);
+    @variant phone { --end: 0.75rem }
     position: relative;
+    isolation: isolate;
     border-top: 1px solid var(--border);
     /* What stays at the left would cover the ring of what slides. */
     > pre:focus-visible { outline: none }
     &:has(> pre:focus-visible)::after {
       content: "";
       position: absolute;
+      z-index: 3;
       inset: 0;
       outline: 2px solid var(--ring);
       outline-offset: -2px;
       pointer-events: none;
     }
+    &:has(> pre[data-after])::before {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      inset: 0 0 0 auto;
+      width: 4rem;
+      background: linear-gradient(to left, var(--background), transparent);
+      pointer-events: none;
+    }
     > pre {
-      isolation: isolate;
       overflow-x: auto;
       overscroll-behavior-x: contain;
       margin: 0;
       font: 0.875rem/1.25rem var(--font-mono);
       tab-size: 2;
-      &[data-after] { mask: linear-gradient(to left, transparent, #000 4rem) }
     }
     code { display: block; width: max-content; min-width: 100%; padding-block: 0.25rem }
-    code > span { display: block; background: var(--background) }
+    code > span:where(:not([data-part=remark])) { display: block; background: var(--background) }
     [data-part=same] > span { position: sticky; left: 0; display: inline-block; padding: 0.25rem var(--inset) 0.25rem var(--code); font-family: var(--font-sans); color: var(--muted-foreground) }
     [data-part=code-line] { min-height: 1.25rem; padding-right: 0.5rem }
     [data-sign="+"] { background: var(--added); --edge: var(--added-edge) }
     [data-sign="-"] { background: var(--removed); --edge: var(--removed-edge) }
     [data-part=number] {
       position: sticky;
+      z-index: 1;
       left: 0;
       display: inline-grid;
       grid-template-columns: 2.5rem 2.5rem 1.5rem;
@@ -976,11 +989,46 @@
       color: var(--code-number);
       text-align: right;
       user-select: none;
-      > :last-child { text-align: center }
+      > :nth-child(3) { text-align: center }
     }
     [data-sign] > [data-part=number] { box-shadow: inset 2px 0 var(--edge) }
-    [data-sign="+"] > [data-part=number] > :last-child { color: var(--success) }
-    [data-sign="-"] > [data-part=number] > :last-child { color: var(--destructive) }
+    [data-sign="+"] > [data-part=number] > :nth-child(3) { color: var(--success) }
+    [data-sign="-"] > [data-part=number] > :nth-child(3) { color: var(--destructive) }
+    /* A press on a line writes under it. The line of the keyboard has its ring as wide as the column, however long its code. */
+    [data-line][tabindex] {
+      cursor: pointer;
+      outline: none;
+      &:not([data-corrected]) > [data-part=number]::after {
+        content: "";
+        position: absolute;
+        left: calc(100cqi - var(--end) - 1.25rem);
+        width: 1.25rem;
+        height: 1.25rem;
+        border-radius: 50%;
+        background:
+          linear-gradient(var(--primary-foreground) 0 0) 50% / 0.5rem 1.5px no-repeat,
+          linear-gradient(var(--primary-foreground) 0 0) 50% / 1.5px 0.5rem no-repeat,
+          var(--primary);
+        opacity: 0;
+      }
+      &:focus-visible > [data-part=number]::before {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 100cqi;
+        border-radius: 0.25rem;
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+        pointer-events: none;
+      }
+      &:focus-visible > [data-part=number]::after { opacity: 1 }
+      @variant hover { > [data-part=number]::after { opacity: 1 } }
+    }
+    [data-corrected] {
+      background-color: var(--secondary);
+      > [data-part=number] { box-shadow: inset 2px 0 var(--primary) }
+    }
+    [data-part=number] > [data-part=figures] { position: absolute; left: calc(100cqi - var(--end)); translate: -100% }
     /* One number is enough in a narrow column: the one of after, or of before for a line that left. */
     @container (width < 48rem) {
       --numbers: 4rem;
@@ -992,6 +1040,61 @@
     [data-code=type] { color: var(--code-type) }
     [data-code=sign] { color: var(--code-number) }
     [data-code=note] { color: var(--muted-foreground) }
+  }
+  [data-part=figures] { display: inline-flex; gap: 0.25rem }
+  [data-part=figure] {
+    display: grid;
+    place-items: center;
+    flex: none;
+    min-width: 1.6em;
+    height: 1.6em;
+    border-radius: 1em;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font: var(--font-weight-medium) 0.78125rem/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  /* Its words start where the code does. What stands around them leaves them the ground of the card, where a press writes too. */
+  [data-part=remark] {
+    --rows: 10;
+    @variant phone { --rows: 7 }
+    --pad: 0.5625rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    border: 1px solid var(--control-edge);
+    border-radius: var(--radius-card);
+    background: var(--popover);
+    font: 0.875rem/1.25rem var(--font-sans);
+    white-space: normal;
+    cursor: text;
+    user-select: none;
+    @media (prefers-color-scheme: dark) { background: var(--band) }
+    > [data-part=figure] {
+      margin: var(--pad) 0.625rem 0 0.75rem;
+      @media (pointer: coarse) { margin-top: calc(var(--pad) + 0.125rem) }
+    }
+    > textarea {
+      --over: var(--pad);
+      --under: var(--pad);
+      display: block;
+      width: 100%;
+      min-width: 0;
+      min-height: calc(2lh + var(--edges));
+      padding: var(--over) 0.5rem var(--under) 0;
+      /* With the edge of its card, 12 px from what covers the page. */
+      scroll-margin-bottom: 0.8125rem;
+      user-select: text;
+    }
+    > small { grid-column: 2; padding-bottom: var(--pad) }
+    .lines & {
+      position: sticky;
+      z-index: 2;
+      left: calc(var(--code) - 2.6875rem);
+      width: calc(100cqi - var(--code) + 2.6875rem - var(--end));
+      max-width: 46rem;
+      margin: 0.5rem 0 0.625rem calc(var(--code) - 2.6875rem);
+    }
   }
 }
 
@@ -1874,9 +1977,9 @@
   /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
   :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
   /* A choice and a text show it on their box. */
-  .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request) textarea:focus-visible { outline: none }
+  .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request, [data-part=remark]) textarea:focus-visible { outline: none }
   .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }
-  :is(.choice-row, .composer-box, .field-box):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
+  :is(.choice-row, .composer-box, .field-box, [data-part=remark]):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
   /* A request has no box: its ring is as low as its line, and goes around it once the system asks for more contrast. */
   .request:has(textarea:focus-visible)::after {
     content: "";

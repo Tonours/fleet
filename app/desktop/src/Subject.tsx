@@ -728,6 +728,7 @@ export const Subject = memo(
                   pull={pull}
                   opens={one ? 0 : three ? Infinity : 1}
                   active={shows && (!walked || stayed)}
+                  corrects={writable && !!board.desktop.agentSend && !!item?.hears}
                   title={title}
                 />
               )}

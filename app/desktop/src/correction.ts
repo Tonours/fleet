@@ -133,7 +133,9 @@ const likely = (lines: readonly (Line | Same)[], { line, near }: Correction) =>
   lines.flatMap((one, index) => {
     if (!isLine(one) || side(one) !== side(line) || !alike(one.text, line.text)) return [];
     const now = nearOf(lines, index);
-    return [{ index, near: near.filter((code, i) => code !== null && alike(code, now[i])).length, away: Math.abs(numberOf(one) - numberOf(line)) }];
+    const away = Math.abs(numberOf(one) - numberOf(line));
+    const still = !away && near.every((code, i) => alike(code, now[i]));
+    return [{ index, near: near.filter((code, i) => code !== null && alike(code, now[i])).length, away, still }];
   });
 
 /**
@@ -144,7 +146,7 @@ export function foundAt(lines: readonly (Line | Same)[], one: Correction) {
   const [first, second] = likely(lines, one).sort((a, b) => b.near - a.near || a.away - b.away);
   if (!first) return;
   const says = one.line.text.replace(/[^\p{L}\p{N}]/gu, '').length > 5;
-  return first.near || (says && !second) ? first.index : undefined;
+  return first.near || first.still || (says && !second) ? first.index : undefined;
 }
 
 /** What a commit made of a line that was corrected. What nothing proves is not known. */

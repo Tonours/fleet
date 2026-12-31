@@ -20,6 +20,30 @@ export const changed = (path: string, more: Partial<ChangedFile> = {}, words = p
   ...more,
 });
 
+/**
+ * A file with changes to correct: a function, a line wider than any column, then a table higher than a window. `start` is
+ * where the function begins, and `total` what the changes make of its total.
+ */
+export const table = ({ path = 'src/rates.ts', start = 6, total = 'sum(all)' } = {}) => {
+  const days = Array.from({ length: 30 }, (_, i) => (i % 5 === 2 ? [`-  day${i}: rate(${i}),`, `+  day${i}: rate(${i}, day),`] : [`   day${i}: rate(${i}),`]));
+  return changed(path, {
+    patch: [
+      `@@ -6,6 +${start},8 @@ import { rate } from './rate';`,
+      ' export function rates(day: string) {',
+      '   const [all, setAll] = useRates(day);',
+      '-  const total = all.length;',
+      `+  const total = ${total};`,
+      '+  const next = { ...all, total };',
+      '   if (!total) {',
+      '     return null;',
+      '   }',
+      `+  // ${'Ce que la table montre pour ce jour, avec son total. '.repeat(4)}`,
+      `@@ -40,30 +${start + 36},30 @@ const table = {`,
+      ...days.flat(),
+    ].join('\n'),
+  });
+};
+
 /** As many files, whose changes hold these words. */
 export const many = (count: number, words: string) =>
   Array.from({ length: count }, (_, i) => changed(`src/file-${i}.ts`, {}, words));

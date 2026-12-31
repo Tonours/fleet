@@ -4,6 +4,7 @@ import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
+import { correctionsOf } from './corrections';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
 import { filesRead } from './filesRead';
@@ -70,6 +71,7 @@ function KnownPull({
   opens,
   active,
   holder,
+  corrects,
   held,
   came,
 }: {
@@ -79,6 +81,7 @@ function KnownPull({
   opens: number;
   active: boolean;
   holder?: Holder;
+  corrects: boolean;
   held: RefObject<HTMLElement | null>;
   came: RefObject<Came>;
 }) {
@@ -237,6 +240,9 @@ function KnownPull({
           came={came}
           next={next}
           holder={holder}
+          head={known.head}
+          desk={correctionsOf(scope, pull)}
+          corrects={corrects}
         />
       )}
       {counted && shown.length < counted.changed && (
@@ -285,6 +291,7 @@ export function PullSection({
   pull,
   opens,
   active,
+  corrects,
   title,
   holder,
 }: {
@@ -292,6 +299,8 @@ export function PullSection({
   pull: SeenPull;
   opens: number;
   active: boolean;
+  /** What the owner writes on its lines can leave for its agent. */
+  corrects: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
 }) {
@@ -367,6 +376,7 @@ export function PullSection({
           opens={opens}
           active={active}
           holder={holder}
+          corrects={corrects}
           held={held}
           came={came}
         />

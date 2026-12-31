@@ -38,6 +38,38 @@ export function clearing(main: HTMLElement) {
   return { top, bottom };
 }
 
+/** Brings what stands from `first` to `last` on the screen into what shows of its page, which goes no further than that. */
+function brings(page: HTMLElement, first: number, last: number) {
+  const { top, bottom } = clearing(page);
+  page.scrollTop += Math.min(first - top, Math.max(0, last - bottom));
+}
+
+/** A line of code that a key goes to shows with two others over it and under it. */
+export function showLine(line: HTMLElement) {
+  const { top, bottom, height } = line.getBoundingClientRect();
+  brings(line.closest<HTMLElement>('.scroller')!, top - 2 * height, bottom + 2 * height);
+}
+
+/** The line that a correction is about: it stands over it. */
+export function lineOf(card: Element) {
+  let over = card.previousElementSibling;
+  while (over?.matches('[data-part=remark]')) over = over.previousElementSibling;
+  return over instanceof HTMLElement && over.matches('[data-line]') ? over : undefined;
+}
+
+/**
+ * The box of a correction shows whole with its line, 12 px over what is pinned at the foot. With no room for both it is the
+ * box, and its end in a page that is lower yet.
+ */
+export function showRemark(card: HTMLElement) {
+  const page = card.closest<HTMLElement>('.scroller')!;
+  const { top, bottom } = clearing(page);
+  const box = card.getBoundingClientRect();
+  const last = box.bottom + 12;
+  const first = [lineOf(card)?.getBoundingClientRect().top ?? box.top, box.top].find((start) => last - start <= bottom - top);
+  brings(page, first ?? last - bottom + top, last);
+}
+
 /**
  * How much further than `from` its page goes for a field to stay where it was on the screen, `by` lower on that page as
  * it now is. Its first line, which stood `under` what is pinned, still shows if it did.

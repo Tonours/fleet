@@ -1,4 +1,4 @@
-import { reveal } from './inView.ts';
+import { reveal, showRemark } from './inView.ts';
 
 /** What Fleet runs on: null on a computer. A phone reads Fleet through the computer that it is paired with. */
 export type Status = { paired: false } | { paired: true; name: string } | null;
@@ -43,6 +43,8 @@ export function keepFieldInView() {
     requestAnimationFrame(() => {
       const field = document.activeElement;
       if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
+      const card = field.closest<HTMLElement>('[data-part=remark]');
+      if (card) return showRemark(card);
       const act = actOf(field);
       const acts = act?.closest<HTMLElement>('.acts');
       if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4}px`;

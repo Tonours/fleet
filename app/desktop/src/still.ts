@@ -118,7 +118,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       read();
     };
     const press = ({ target }: Event) => {
-      if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
+      if ((target as Element).closest('button, summary, a, [data-line]') && follows.current) follows.current = false;
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);

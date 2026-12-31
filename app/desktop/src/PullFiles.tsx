@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type ComponentProps,
+  type KeyboardEvent as Pressed,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -19,9 +20,11 @@ import { Button, firstClick } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { codeParts } from './code';
+import { foundAt, isLine, type Correction } from './correction';
+import type { Desk } from './corrections';
 import { composing } from './dialogue';
 import { filesRead, markRead, useFilesRead } from './filesRead';
-import { inView } from './inView';
+import { inView, lineOf, showLine } from './inView';
 import { behindModal } from './modal';
 import {
   byFolder,
@@ -37,7 +40,11 @@ import {
   versionOf,
   type ChangedFile,
   type Group,
+  type Line,
+  type Same,
 } from './pull';
+import { host } from './phone';
+import { Figure, Remark, writeIn } from './Remark';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { named } from './useWalk';
 import { WebLink } from './WebLink';
@@ -76,6 +83,15 @@ function shows(file: HTMLElement | null) {
   });
 }
 
+/** What the owner writes on the lines of a pull request. */
+interface Corrects {
+  /** The commit that is read. */
+  head: string;
+  desk: Desk;
+  /** Whether what they write can leave: without that, no line is a way to it. */
+  corrects: boolean;
+}
+
 type Version = { file: string; version: string };
 /**
  * The file that the hand is on, by its button, and the one that the keyboard is in, each in the version that was there
@@ -83,29 +99,79 @@ type Version = { file: string; version: string };
  */
 export type Came = { hand?: Version; keys?: Version; led?: Version };
 
-/** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
-const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
-  patchLines(patch).map((line, i) =>
-    'same' in line ? (
-      <span key={i} data-part="same">
-        <span>
-          {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
-        </span>
+/** One line, with the numbers of what is asked there. One that can be corrected takes the focus. */
+const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = []) =>
+  'same' in line ? (
+    <span key={i} data-part="same">
+      <span>
+        {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
       </span>
-    ) : (
-      <span key={i} data-part="code-line" data-sign={line.sign?.trim() || undefined}>
-        <span data-part="number">
-          <span>{line.was}</span>
-          <span>{line.now}</span>
-          <span>{line.sign === '-' ? '−' : line.sign}</span>
-        </span>
-        {line.sign
-          ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
-          : line.text}
+    </span>
+  ) : (
+    <span
+      key={i}
+      data-part="code-line"
+      data-sign={line.sign?.trim() || undefined}
+      data-line={isLine(line) ? i : undefined}
+      data-corrected={here.length ? '' : undefined}
+      tabIndex={corrects && isLine(line) ? -1 : undefined}
+    >
+      <span data-part="number">
+        <span>{line.was}</span>
+        <span>{line.now}</span>
+        <span>{line.sign === '-' ? '−' : line.sign}</span>
+        {here.length > 0 && (
+          <span data-part="figures">
+            {here.map(({ id, n }) => (
+              <Figure key={id} n={n} />
+            ))}
+          </span>
+        )}
       </span>
-    ),
-  ),
-);
+      {line.sign
+        ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
+        : line.text}
+    </span>
+  );
+
+/**
+ * A snapshot draws the page again every few seconds, and the changes of a commit stay the same. A correction draws its line
+ * alone, and its box under it.
+ */
+const Lines = memo(function Lines({ path, patch, head, desk, corrects }: { path: string; patch: string } & Corrects) {
+  const lines = useMemo(() => patchLines(patch), [patch]);
+  const all = useMemo(() => lines.map((line, i) => drawn(path, corrects, line, i)), [path, lines, corrects]);
+  const own = desk.useFile(path, head);
+  const under = useMemo(() => {
+    const found = new Map<number, Correction[]>();
+    for (const one of own) {
+      const at = foundAt(lines, one);
+      if (at !== undefined) found.set(at, [...(found.get(at) ?? []), one]);
+    }
+    return found;
+  }, [lines, own]);
+  return all.flatMap((line, i) => {
+    const here = under.get(i);
+    return here ? [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)] : line;
+  });
+});
+
+/** The corrections of these files, while they are folded. */
+function Asked({ files, head, desk }: { files: ChangedFile[] } & Pick<Corrects, 'head' | 'desk'>) {
+  const all = desk.useAll(head).filter(({ file }) => files.some(({ path }) => path === file));
+  return (
+    all.length > 0 && (
+      <span data-part="figures">
+        <span className="sr-only">
+          {all.length} correction{all.length > 1 && 's'}
+        </span>
+        {all.map(({ id, n }) => (
+          <Figure key={id} n={n} />
+        ))}
+      </span>
+    )
+  );
+}
 
 /** Lines added, then removed. A total says when lines are missing, or files (`all`). Images have none. */
 function Size({ files, all = true, className }: { files: ChangedFile[]; all?: boolean; className?: string }) {
@@ -145,7 +211,8 @@ function Fold({ row, open, fold, head, state, inside, children }: {
   children: ReactNode;
 }) {
   return (
-    <li data-row={row} className={cn('border-t', !inside && 'appear')}>
+    /** A file holds the page at its place. The row of a folder holds those of its files: it says nothing of theirs. */
+    <li data-row={row} data-target={row.endsWith('/') ? undefined : 'file:' + row} className={cn('border-t', !inside && 'appear')}>
       <details
         open={open}
         /** The keyboard folds it in the page itself. */
@@ -238,6 +305,9 @@ export function FileChanges({
   next,
   holder,
   ref,
+  head,
+  desk,
+  corrects,
 }: {
   /** The pull request: a file of another one with the same changes is another file to read. */
   id: string;
@@ -260,7 +330,7 @@ export function FileChanges({
   next?: RefObject<HTMLElement | null>;
   holder?: Holder;
   ref?: Ref<HTMLElement>;
-}) {
+} & Corrects) {
   const heading = useId();
   const letters = useSingleKeys();
   const read = useFilesRead();
@@ -354,6 +424,48 @@ export function FileChanges({
     return () => document.removeEventListener('keydown', key);
   }, []);
 
+  /**
+   * Opens the box of this line, to write there at once. The line stays under the hand, whatever leaves over it. The press
+   * that lets go of a text, or that takes a word, does only that.
+   */
+  const pressed = useRef(false);
+  function correct(line: HTMLElement) {
+    const { path, patch } = files.find((file) => at(file.path)?.contains(line))!;
+    const one = desk.on(path, patchLines(patch!), Number(line.dataset.line), head);
+    const was = desk.open.get();
+    const { top } = line.getBoundingClientRect();
+    flushSync(() => {
+      if (was && was.id !== one.id) desk.leave(was);
+      desk.open.set(one);
+    });
+    line.closest('.scroller')!.scrollTop += line.getBoundingClientRect().top - top;
+    let card = line.nextElementSibling;
+    while (card && !card.querySelector('textarea')) card = card.nextElementSibling;
+    writeIn(card as HTMLElement);
+  }
+
+  /** From one line that changed to the next, in the files that are unfolded. */
+  function step(from: Element, back: boolean) {
+    const way = back ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+    const all = [...list.current!.querySelectorAll<HTMLElement>('[data-line][data-sign]')].filter((line) => from.compareDocumentPosition(line) & way);
+    const line = all.at(back ? -1 : 0);
+    if (!line) return;
+    line.focus({ preventScroll: true });
+    showLine(line);
+  }
+
+  const letter = (e: Pressed) => {
+    const { target, key, altKey, ctrlKey, metaKey, nativeEvent } = e;
+    const letter = key.toLowerCase();
+    if (!corrects || !/^[jkc]$/.test(letter) || altKey || ctrlKey || metaKey || !singleKeys()) return;
+    if (composing(nativeEvent) || behindModal(nativeEvent) || !(target instanceof Element) || taken(target)) return;
+    e.preventDefault();
+    const line = target.closest<HTMLElement>('[data-line]') ?? lineOf(target.closest('[data-part=remark]') ?? target);
+    /** As a hand does: a page that follows its end stops there too. */
+    if (letter === 'c' && line) line.click();
+    else step(target, letter === 'k');
+  };
+
   const mark = (file: ChangedFile) => {
     const done = isRead(file);
     const words = done ? 'Remettre à lire' : 'Marquer lu';
@@ -400,6 +512,7 @@ export function FileChanges({
               {path.slice(base)}
             </Name>
             {lineCount(file) ? <Size files={[file]} /> : <span>{partly(file)}</span>}
+            {!open.has(path) && <Asked files={[file]} head={head} desk={desk} />}
           </>
         }
         state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
@@ -408,7 +521,7 @@ export function FileChanges({
           <div className="lines">
             <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
               <code>
-                <Lines path={path} patch={patch} />
+                <Lines path={path} patch={patch} head={head} desk={desk} corrects={corrects} />
               </code>
             </pre>
           </div>
@@ -464,6 +577,17 @@ export function FileChanges({
         onPointerMove={() => {
           came.current.led = undefined;
         }}
+        onMouseDown={(e) => {
+          const { isCollapsed, anchorNode } = getSelection()!;
+          pressed.current = isCollapsed || !list.current!.contains(anchorNode);
+          /** The keyboard of a phone would go, then come back for another box. */
+          if (host && (e.target as Element).closest('[data-line]')) e.preventDefault();
+        }}
+        onClick={({ target, detail }) => {
+          const line = (target as Element).closest<HTMLElement>('[data-line]');
+          if (corrects && line && (!detail || (detail === 1 && pressed.current && getSelection()!.isCollapsed))) correct(line);
+        }}
+        onKeyDown={letter}
         className="m-0 list-none border-b p-0"
       >
         {groups.map((group) => {
@@ -484,6 +608,7 @@ export function FileChanges({
                     {figure(length)} fichier{length > 1 && 's'}
                   </span>
                   <Size files={group.files} all={all} />
+                  {!open.has(name) && <Asked files={group.files} head={head} desk={desk} />}
                 </>
               }
               state={<State left={rest.length > 0}>{group.made ? 'ne se relisent pas' : rest.length ? figure(rest.length) + ' à lire' : 'lu'}</State>}

@@ -421,6 +421,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                     pull={pull!}
                     opens={sided ? Infinity : 0}
                     active={shown && (sided || !whole)}
+                    corrects={false}
                     title={heading}
                     holder={{ said: slot, left: count }}
                   />

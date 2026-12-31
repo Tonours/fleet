@@ -164,7 +164,7 @@ interface Position {
 const placeOf = (space: Space, tab?: string) => (tab ? `${space}/${tab}` : space);
 
 /** What scrolls sideways keeps the arrows that move it. */
-const slides = (el: HTMLElement) => el.matches('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
+const slides = (el: HTMLElement) => !!el.closest('pre') || (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX));
 
 const READABLE_BLOCK_SELECTOR = 'h1, h2, h3, h4, p, li, pre, blockquote, [data-part=web-link]';
 

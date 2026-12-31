@@ -49,6 +49,7 @@ export async function day(
     adjust,
     prepare,
     dist,
+    today,
   }: {
     subjects: Subject[];
     asks?: Ask[];
@@ -58,6 +59,8 @@ export async function day(
     adjust?: (board: Reading) => void;
     prepare?: Prepare;
     dist?: string;
+    /** Stays on the day, as `open` does. */
+    today?: boolean;
   },
 ) {
   let receipts = new Map<string, Receipt>();
@@ -150,6 +153,7 @@ export async function day(
     {
       now,
       dist,
+      today,
       prepare(chat) {
         receipts = chat.decisions.receipts;
         chat.decisions.adapt = (board) => Object.assign(board, { desktop: { ...board.desktop, decisions: true } });

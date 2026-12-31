@@ -204,7 +204,7 @@ fn graphql(state: &Value, prs: &[Value], argv: &[String]) -> Result<Reply, Reply
         if let Some(stderr) = state["graphql"]["stderr"].as_str() {
             return Err(refused(stderr));
         }
-        return Ok(together(prs, &asked));
+        return Ok(together(prs, &asked, &state["gone"]));
     }
     if let Some(stderr) = state["trust"]["stderr"].as_str() {
         return Err(refused(stderr));
@@ -276,24 +276,34 @@ fn unresolved(data: &Value, paths: &[Value]) -> Reply {
 }
 
 /// GitHub's answer about several PRs.
-fn together(prs: &[Value], asked: &[&str]) -> Reply {
+fn together(prs: &[Value], asked: &[&str], gone: &Value) -> Reply {
     let mut data = json!({});
     let mut missing = Vec::new();
     for text in asked {
         let alias = text.split(':').next().expect("an alias");
+        if quoted(text, "name").is_some_and(|name| *gone == name) {
+            data[alias] = Value::Null;
+            missing.push(json!([alias]));
+            continue;
+        }
         let number = text
             .split_once("pullRequest(number: ")
-            .and_then(|(_, rest)| rest.split(')').next())
-            .expect("a number");
+            .and_then(|(_, rest)| rest.split(')').next());
+        let states = text
+            .split_once("states: [")
+            .and_then(|(_, rest)| rest.split(']').next())
+            .unwrap_or("");
+        let siblings = prs
+            .iter()
+            .filter(|pr| pr["headRefName"].as_str() == quoted(text, "headRefName"))
+            .filter(|pr| states.contains(pr["state"].as_str().expect("a state")));
+        data[alias] = json!({ "pullRequests": page(siblings.cloned().collect()) });
+        let Some(number) = number else { continue };
         let url = format!(
             "https://github.com/{}/{}/pull/{number}",
             quoted(text, "owner").expect("an owner"),
             quoted(text, "name").expect("a name"),
         );
-        let siblings = prs
-            .iter()
-            .filter(|pr| pr["headRefName"].as_str() == quoted(text, "headRefName"));
-        data[alias] = json!({ "pullRequests": page(siblings.cloned().collect()) });
         let same = |pr: &&Value| {
             let held = pr["url"].as_str().expect("the url of a pull request");
             held.eq_ignore_ascii_case(&url)

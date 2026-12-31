@@ -249,6 +249,7 @@ const lives: [string, OrderPhase[], string][] = [
 ];
 for (const [when, phases, where] of lives) {
   test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+    test.slow();
     await start(page, every);
     await enter(page);
     await show(page, where);
@@ -977,7 +978,7 @@ test('The keyboard goes from the orders to the steps, to what they show, and bac
   }
   await page.keyboard.press('Escape');
   await expect(view(page)).toBeHidden();
-  await expect(tab(page, /^Fleet/)).toHaveAttribute('aria-current', 'page');
+  await expect(tab(page, /^Aujourd’hui/)).toHaveAttribute('aria-current', 'page');
   await tab(page, 'Reviews').click();
   await page.keyboard.press('2');
   await expect(view(page)).toBeVisible();

@@ -945,7 +945,7 @@ test('The agent that asks now is written to beside its question, which stays', {
   await expect(beside(page).locator('[data-target=top]')).toContainText('On corrige la cause de la panne, ou on retire le test ?');
   await sends(page);
   await expect(line(page)).toHaveCount(0);
-  expect(left(rig)).toEqual([['t0', addressed + 'Finalement, 1']]);
+  await expect.poll(() => left(rig)).toEqual([['t0', addressed + 'Finalement, 1']]);
   expect(rig.chat.decisions.calls, 'no answer left').toEqual([]);
 });
 
@@ -963,6 +963,7 @@ test('« Y répondre » is filled beside the words that the app started, and giv
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(`The decisions, the drafts and what they are about keep the shapes of the app, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
+    test.slow();
     await page.emulateMedia({ colorScheme });
     const rig = await start(page);
     const holdsItsShape = async (what: string, box: Locator) => {

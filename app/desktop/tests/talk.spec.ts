@@ -1002,7 +1002,8 @@ test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) =>
   }
   await trigger.click();
   await dialog.getByRole('button', { name: 'Arrêter le suivi' }).dblclick();
-  expect(stops()).toEqual([{ kind: 'stop', conversation: 'thread:t1' }]);
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(stops).toEqual([{ kind: 'stop', conversation: 'thread:t1' }]);
 });
 
 test('a lost mission and a failed one are told apart', { tag: '@component' }, async ({ page }) => {

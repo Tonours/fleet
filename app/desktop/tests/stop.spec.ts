@@ -60,6 +60,7 @@ const ends: [string, (page: Page, rig: Answering) => Promise<() => Promise<unkno
   ['the reply stops', async (page, rig) => {
     const held = rig.holdRequest('stop');
     await page.keyboard.press('Control+.');
+    await expect.poll(held.waiting).toBe(true);
     return async () => {
       held.pass();
       await expect(last(page)).toContainText('Réponse arrêtée.');

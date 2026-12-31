@@ -26,13 +26,14 @@ impl PrReading {
     }
 }
 
-/// A PR GitHub can be asked by its number, without a checkout.
+/// What GitHub can be asked without a checkout.
 pub(super) struct KnownPr {
     pub(super) branch: String,
     /// Where `gh` would look for the branch, None for a PR assigned by its address.
     pub(super) checkout: Option<String>,
     repo: String,
-    number: i64,
+    /// None for a branch that had no PR.
+    number: Option<i64>,
 }
 
 /// The repository `gh` chooses, from what `git remote -v` and the
@@ -98,9 +99,30 @@ impl Threads {
                 branch,
                 checkout,
                 repo,
-                number,
+                number: Some(number),
             }),
             _ => None,
+        }))
+    }
+
+    /// The branch of a thread without a PR, None when only a read from the
+    /// checkout can tell which branch and repository to ask for.
+    pub(super) async fn bare_branch(&self, thread: &ThreadRecord) -> CallResult<Option<KnownPr>> {
+        let Some(branch) = thread.branch.clone() else {
+            return Ok(None);
+        };
+        if thread.pr.is_some()
+            || self.storage.thread_pr_target(&thread.id)?.is_some()
+            || self.head_branch(&thread.dir).await.as_ref() != Some(&branch)
+        {
+            return Ok(None);
+        }
+        let repo = self.followed_from(&thread.dir).await;
+        Ok(repo.map(|repo| KnownPr {
+            branch,
+            checkout: Some(thread.dir.clone()),
+            repo,
+            number: None,
         }))
     }
 
@@ -113,22 +135,27 @@ impl Threads {
         // Git applies its own `insteadOf` rules to the addresses it lists here, and
         // `gh` takes the Git of the `PATH`, whose settings can differ from Fleet's.
         let remotes = ["-C", checkout, "remote", "-v"];
-        let remotes = self.git_with("git", &remotes).await.ok()?;
         // Without this setting Git answers nothing and fails.
         let resolved = ["-C", checkout, "config", "--get-regexp", r"\.gh-resolved$"];
-        let resolved = self.git_with("git", &resolved).await.unwrap_or_default();
-        only_repository(&remotes, &resolved)
+        let (remotes, resolved) = tokio::join!(
+            self.git_with("git", &remotes),
+            self.git_with("git", &resolved)
+        );
+        only_repository(&remotes.ok()?, &resolved.unwrap_or_default())
     }
 
     /// Whether `gh`, run in the checkout, would still look for the PR's branch
-    /// in the PR's repository.
+    /// in the PR's repository. Without a PR, a checkout on another branch can
+    /// have one there.
     pub(super) async fn still_followed(&self, pull: &KnownPr) -> bool {
         let Some(checkout) = &pull.checkout else {
             return true;
         };
-        self.followed_from(checkout)
-            .await
-            .is_some_and(|repo| repo.eq_ignore_ascii_case(&pull.repo))
+        let on_branch = async {
+            pull.number.is_some() || self.head_branch(checkout).await.as_ref() == Some(&pull.branch)
+        };
+        let (on_branch, repo) = tokio::join!(on_branch, self.followed_from(checkout));
+        on_branch && repo.is_some_and(|repo| repo.eq_ignore_ascii_case(&pull.repo))
     }
 
     pub(super) async fn ask_alone(
@@ -160,15 +187,16 @@ impl Threads {
         }
     }
 
-    /// The open PRs of `group`, None for one this answer does not settle: it
-    /// is then asked alone. A PR that is no longer open is one of these, since
-    /// it ends its thread and could be reopened before the turn of the thread.
+    /// The open PRs of `group`, or that a branch still has none, open or not.
+    /// None for a thread this answer does not settle: it is then asked alone.
+    /// A PR that is no longer open is one of these, since it ends its thread
+    /// and could be reopened before the turn of the thread.
     pub(super) async fn ask_together(
         &self,
         group: &[(ThreadRecord, KnownPr)],
         readings: &[PrReading],
         gh: &str,
-    ) -> Result<Vec<Option<GhPr>>, String> {
+    ) -> Result<Vec<Option<Option<GhPr>>>, String> {
         let asked = group.iter().zip(readings).enumerate();
         let selections: Vec<String> = asked
             .map(|(index, ((_, known), reading))| selection(index, known, reading))
@@ -203,10 +231,13 @@ impl Threads {
                     return None;
                 }
                 let repository = &answer["data"][alias];
+                let Some(number) = known.number else {
+                    return (repository["pullRequests"]["totalCount"] == 0).then_some(None);
+                };
                 let pr = as_gh_prints(&repository["pullRequest"], reading.awake_now)?;
                 let found = match &reading.target {
                     Some(url) => assigned_pr(&pr, url, &known.branch),
-                    None if newest_on_branch(&repository["pullRequests"])? == known.number => {
+                    None if newest_on_branch(&repository["pullRequests"])? == number => {
                         thread_pr(&json!([pr]).to_string())
                     }
                     None => return None,
@@ -217,6 +248,7 @@ impl Threads {
                     .flatten()
                     .filter(|pr| pr.state == PrState::Open)
                     .filter(|pr| checks(pr).iter().all(GhCheck::has_observation))
+                    .map(Some)
             })
             .collect())
     }
@@ -232,6 +264,12 @@ fn gh_cwd(thread: &ThreadRecord) -> String {
 
 fn selection(index: usize, known: &KnownPr, reading: &PrReading) -> String {
     let (owner, name) = known.repo.split_once('/').unwrap_or_default();
+    let (owner, name, branch) = (json!(owner), json!(name), json!(known.branch));
+    let Some(number) = known.number else {
+        return format!(
+            "t{index}: repository(owner: {owner}, name: {name}) {{ pullRequests(headRefName: {branch}, states: [OPEN, CLOSED, MERGED], first: 1) {{ totalCount }} }}"
+        );
+    };
     let wake = if reading.awake_now {
         String::new()
     } else {
@@ -243,15 +281,11 @@ fn selection(index: usize, known: &KnownPr, reading: &PrReading) -> String {
         String::new()
     } else {
         format!(
-            "pullRequests(headRefName: {}, states: [OPEN, CLOSED, MERGED], first: {PAGE}) {{ totalCount nodes {{ number isCrossRepository }} }}",
-            json!(known.branch)
+            "pullRequests(headRefName: {branch}, states: [OPEN, CLOSED, MERGED], first: {PAGE}) {{ totalCount nodes {{ number isCrossRepository }} }}"
         )
     };
     format!(
-        "t{index}: repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ number url state headRefOid headRefName isCrossRepository reviewDecision {wake} commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: {PAGE}) {{ totalCount nodes {{ ... on CheckRun {{ name status conclusion completedAt }} ... on StatusContext {{ context state }} }} }} }} }} }} }} }} {siblings} }}",
-        json!(owner),
-        json!(name),
-        known.number,
+        "t{index}: repository(owner: {owner}, name: {name}) {{ pullRequest(number: {number}) {{ number url state headRefOid headRefName isCrossRepository reviewDecision {wake} commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: {PAGE}) {{ totalCount nodes {{ ... on CheckRun {{ name status conclusion completedAt }} ... on StatusContext {{ context state }} }} }} }} }} }} }} }} {siblings} }}"
     )
 }
 

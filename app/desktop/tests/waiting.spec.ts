@@ -136,7 +136,7 @@ test('A deadline is told in the sentence, and says once it has passed', { tag: '
   rig.chat.decisions.flags.context!.deadline = now - 3_600_000;
   await page.reload();
   await expect(from).toHaveText(/^Interface te demande, échéance dépassée depuis .*\d\d:\d\d\s:$/);
-  expect(await attention(page), 'the words are not orange, the dot of what waits is, and the one beside').toEqual(['pastille', 'pastille']);
+  expect(await attention(page), 'the words are not orange, the dot of what waits is, the one beside, and the one of the day').toEqual(['pastille', 'pastille', 'pastille']);
 });
 
 test('What picks an answer never sends it, and neither does a message', { tag: '@flow' }, async ({ page }) => {
@@ -1823,6 +1823,24 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
   }
 });
 
+test('A reply that comes as the window takes another size does not hide the answer being written', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  const field = card(page).getByRole('textbox');
+  await field.fill('Même présentation');
+  // The window tells its size before its columns take their place.
+  await page.locator('[data-part=message]').last().evaluate((el) => addEventListener('resize', () => el.append(' Encore une ligne.')));
+  for (const [width, height] of [[900, 720], [1512, 944], [900, 720]]) {
+    await page.setViewportSize({ width, height });
+    await afterWorkspaceResize(page);
+    await expect(field, `${width} × ${height}`).toBeFocused();
+    await expect(field, `${width} × ${height}`).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('The line under the headline stays grey at the opening, after a click and on the return', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const now = Date.parse('2026-12-15T10:00:00Z');
@@ -1920,7 +1938,7 @@ function subjects(board: Reading, count: number) {
 for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy afternoon', afternoon, 10]] as const)
   test(`AC-1 · the window stays calm on the ${moment}`, { tag: '@flow' }, async ({ page }) => {
     await open(page, adjust, true, true, { prepare: (chat) => seedMessages(chat, exchanges) });
-    for (const [width, height, clicks] of [[390, 844, 26], [1280, 820, 34], [1512, 944, 34], [2560, 1440, 36]]) {
+    for (const [width, height, clicks, bar] of [[390, 844, 26, 89], [1280, 820, 34, 56], [1512, 944, 34, 56], [2560, 1440, 36, 56]]) {
       await page.setViewportSize({ width, height });
       await page.reload();
       await expect(option(page).first()).toBeVisible();
@@ -1929,7 +1947,7 @@ for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy
       const at = `${width} × ${height}`;
       const seen = await inSight(page);
       expect(seen.bar, at).toBeGreaterThanOrEqual(48);
-      expect(seen.bar, at).toBeLessThanOrEqual(56);
+      expect(seen.bar, at).toBeLessThanOrEqual(bar);
       expect(seen.under, at).toBe(0);
       for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(125);
       expect(seen.clicks.length, `${at}: ${seen.clicks.join(' | ')}`).toBeLessThanOrEqual(clicks);

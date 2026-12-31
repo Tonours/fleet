@@ -20,21 +20,25 @@ use common::temp_dir;
 use fleet::config::schema::{Balancer, Machine as Declared, ProjectSpec};
 use fleet::daemon::asks::thread_of_ref;
 use fleet::daemon::dispatch::{Dispatcher, DispatcherDeps, Pace};
-use fleet::daemon::machine::{Machine, READ, SETTLE, START};
-use fleet::daemon::socket::CallResult;
+use fleet::daemon::machine::{CALL, Machine, READ, SETTLE, START};
+use fleet::daemon::relay::relay_methods;
+use fleet::daemon::socket::{Access, CallContext, CallError, CallResult, Method, Methods};
 use fleet::daemon::threads::cost::Cost;
 use fleet::harness::transcripts::{Budget, Homes};
+use fleet::peer::caller::Caller;
 use fleet::storage::db::{DispatchState, NewThread, Storage, ThreadFields, ThreadState};
+#[cfg(target_os = "linux")]
+use machines::{installed, request};
 use machines::{machine, web};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-#[cfg(target_os = "linux")]
-use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+#[cfg(target_os = "linux")]
+use support::git;
 use support::{Env, as_session, owner, params, project_with, setup};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -58,6 +62,8 @@ enum Link {
     Garble,
     /// Each receipt names another thread, which is over.
     Stray,
+    /// A start runs, then answers an error.
+    FailReply,
 }
 
 /// The machine `mini`, served on a socket.
@@ -150,10 +156,11 @@ async fn serve(mini: Rc<Mini>, stream: UnixStream) {
                 sleep(Duration::from_millis(5)).await;
             }
             let answer = mini.here.start(Some(params)).await;
-            if link == Link::LoseReply {
-                return;
+            match link {
+                Link::LoseReply => return,
+                Link::FailReply => Err(CallError::other("database is locked")),
+                _ => answer,
             }
-            answer
         }
         READ => {
             if let Some(hook) = mini.on_read.borrow().as_ref() {
@@ -449,6 +456,23 @@ fn starts_here_what_the_machine_refuses_or_shows_why_neither_did() {
     });
 }
 
+// it: starts here at once a start that never left
+#[test]
+fn starts_here_at_once_a_start_that_never_left() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        let socket = PathBuf::from(&world.mini.env.dir).join("mini.sock");
+        let gone: Box<dyn Fn()> = Box::new(move || fs::remove_file(&socket).unwrap());
+        world.mini.on_read.replace(Some(gone));
+        let started = start(&balancer, &[]).await.unwrap();
+        assert_eq!(started["outcome"], "started");
+        assert_eq!((world.threads(), world.open()), ((1, 0), vec![]));
+        assert_eq!(world.failed(), [""; 0]);
+        assert_eq!(*world.mini.asked.borrow(), [READ], "no question after it");
+    });
+}
+
 // it: finds the thread again when its reply is lost, failed or slow to start included
 #[test]
 fn finds_the_thread_again_when_its_reply_is_lost_failed_or_slow_to_start_included() {
@@ -463,10 +487,19 @@ fn finds_the_thread_again_when_its_reply_is_lost_failed_or_slow_to_start_include
         assert_eq!(started["session"], json!(there.session_id));
         assert_eq!(started["dir"], json!(there.dir));
 
+        world.mini.link.set(Link::FailReply);
+        let slug = [("slug", json!("unlucky"))];
+        let started = start(&world.balancer(with_room(9)), &slug).await.unwrap();
+        let there = world.mini.env.thread(started["thread"].as_str().unwrap());
+        assert_eq!(there.slug, "unlucky");
+        assert_eq!(world.threads(), (0, 2));
+        world.mini.link.set(Link::LoseReply);
+        let balancer = world.balancer(with_room(9));
+
         world.mini.env.panes.start_with.set("failed");
         let failed = why(start(&balancer, &[("slug", json!("failed"))]).await);
         assert!(failed.contains("herdr server is not running"), "{failed}");
-        assert_eq!(world.threads(), (0, 2));
+        assert_eq!(world.threads(), (0, 3));
 
         world.mini.env.panes.start_with.set("started");
         let gate = fleet::daemon::tasks::spawn_tracked(std::future::pending());
@@ -484,8 +517,8 @@ fn finds_the_thread_again_when_its_reply_is_lost_failed_or_slow_to_start_include
         );
         let slow = start(&hub, &[("slug", json!("slow"))]).await.unwrap();
         assert_eq!(slow["outcome"], "pending", "{slow}");
-        assert_eq!(world.threads(), (0, 3));
-        assert_eq!(world.open(), [DispatchState::Started; 3]);
+        assert_eq!(world.threads(), (0, 4));
+        assert_eq!(world.open(), [DispatchState::Started; 4]);
     });
 }
 
@@ -666,6 +699,53 @@ fn counts_a_start_still_on_its_way_even_one_that_lands_during_the_next_reading()
     });
 }
 
+// it: relays a call of the owner alone, and sends nothing that its client would not wait for
+#[test]
+fn relays_a_call_of_the_owner_alone_and_sends_nothing_that_its_client_would_not_wait_for() {
+    run(async {
+        let world = World::new();
+        let balancer = world.balancer(full());
+        start(&balancer, &[]).await.unwrap();
+        let mut methods = Methods::new();
+        for name in ["thread-steer", "thread-stop"] {
+            let method = Method {
+                access: Access::Owner,
+                handler: Rc::new(|_, _| Box::pin(async { Ok(json!("here")) })),
+            };
+            methods.insert(name.into(), method);
+        }
+        relay_methods(&mut methods, &world.hub.storage, &balancer);
+        let call = async |method: &str, thread: &str, caller: Caller, late: u64| {
+            let context = CallContext {
+                caller: Rc::new(move || caller.clone()),
+                signal: Rc::default(),
+                late: false,
+                since: Instant::now() - Duration::from_secs(late),
+            };
+            let asked = json!({ "id": thread, "request": "Go on." });
+            (methods[method].handler)(Some(asked), context).await
+        };
+        let asked = || world.mini.asked.borrow().len();
+        let before = asked();
+        let unknown = Caller::Unknown { reason: "".into() };
+        for (method, thread, caller) in [
+            ("thread-steer", "fix-login", as_session("chief")),
+            ("thread-steer", "fix-login", unknown),
+            ("thread-steer", "other", owner()),
+            ("thread-stop", "fix-login", owner()),
+        ] {
+            let answer = call(method, thread, caller, 0).await;
+            assert_eq!(answer.unwrap(), "here", "{method} {thread}");
+        }
+        let slow = why(call("thread-steer", "fix-login", owner(), 9).await);
+        assert!(slow.contains("nothing was sent"), "{slow}");
+        assert_eq!(asked(), before);
+        let _ = call("thread-steer", "fix-login", owner(), 0).await;
+        assert_eq!(asked(), before + 1);
+        assert_eq!(world.mini.asked.borrow()[before], CALL);
+    });
+}
+
 // it: says that a thread is on another machine rather than unknown, or an older one of that name
 #[test]
 fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_of_that_name() {
@@ -747,106 +827,225 @@ fn says_that_a_thread_is_on_another_machine_rather_than_unknown_or_an_older_one_
     });
 }
 
-/// A project `p1` and a real daemon's configuration, on its own fake herdr.
+/// A hub and the machine `mini`, each with a real daemon to start. The
+/// stand-in for ssh notes each call, and obeys the files `off`, `lose` and `say`.
 #[cfg(target_os = "linux")]
-fn installed(
-    root: &Path,
-    herdr: &platform::FakeHerdr,
-    more: &str,
-    repo: &str,
-) -> common::support::Setup {
-    use common::{FleetFixture, files, project_file_default, write_fleet};
-    let project = root.join("p1");
-    fs::create_dir_all(&project).unwrap();
-    common::support::Setup::with_fleet(write_fleet(FleetFixture {
-        toml: Some(format!(
-            "timezone = \"Europe/Paris\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\n{more}",
-            platform::node_path(),
-            fixtures::bound_herdr(&herdr.binary, &herdr.dir),
-            platform::install_fake_harness(root),
-        )),
-        agents: None,
-        projects: files(&[(
-            "p1.md",
-            &project_file_default(&format!(
-                "goal: First\ndir: {}\nrepos:\n  - {repo}\nthreadHarness:\n  kind: claude",
-                project.display()
-            )),
-        )]),
-    }))
+struct Pair {
+    root: tempfile::TempDir,
+    _herdrs: [platform::FakeHerdr; 2],
+    hub: common::support::Setup,
+    mini: common::support::Setup,
+}
+
+#[cfg(target_os = "linux")]
+impl Pair {
+    fn new() -> Self {
+        let root = temp_dir();
+        let herdrs = [platform::fake_herdr(), platform::fake_herdr()];
+        let [here, there] = ["here", "there"].map(|name| root.path().join(name));
+        let balancer = "[balancer]\nenabled = true\nthreads = 1\nmin-memory-gb = 1\nmin-disk-gb = 1\n[[balancer.machines]]\nname = \"mini\"\nssh = \"mini\"\nthreads = 4\ncode = true\n";
+        let hub = installed(&here, &herdrs[0], balancer, &web().0.repos[0]);
+        let mini = installed(&there, &herdrs[1], "", &web().0.repos[0]);
+        Self {
+            root,
+            _herdrs: herdrs,
+            hub,
+            mini,
+        }
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    /// The daemon of `mini`, then the hub that reaches it.
+    async fn start(&self) -> [fleet::daemon::daemon::Daemon; 2] {
+        use fleet::daemon::daemon::start_daemon;
+        let mut options = self.mini.options();
+        options.proc = Some(machines::proc(&self.file("there")));
+        let there = start_daemon(options).await.unwrap();
+        let script = format!(
+            "#!/bin/sh\necho x >> '{}'\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; read -r asked; cat '{say}'; exit 0; }}\nexec '{fleet}' machine serve\n",
+            self.file("calls").display(),
+            self.file("off").display(),
+            there.socket_path.display(),
+            self.file("lose").display(),
+            say = self.file("say").display(),
+            fleet = env!("CARGO_BIN_EXE_fleet"),
+        );
+        fs::write(self.file("ssh"), script).unwrap();
+        fs::set_permissions(self.file("ssh"), fs::Permissions::from_mode(0o755)).unwrap();
+        let mut options = self.hub.options();
+        options.ssh = Some(self.file("ssh"));
+        options.proc = Some(machines::proc(&self.file("here")));
+        [there, start_daemon(options).await.unwrap()]
+    }
+
+    fn calls(&self) -> usize {
+        fs::read_to_string(self.file("calls")).map_or(0, |calls| calls.lines().count())
+    }
+
+    fn storage(setup: &common::support::Setup) -> Storage {
+        common::database::open_storage(setup.data_dir().join("fleet.sqlite")).unwrap()
+    }
+}
+
+/// Starts `one` here, then `two`, which leaves for `mini`.
+#[cfg(target_os = "linux")]
+async fn start_one_here_and_one_there(hub: &std::path::Path) {
+    let stays = params(&[("slug", json!("one")), ("done", json!("it works"))]);
+    let leaves = params(&[("slug", json!("two"))]);
+    for start in [stays, leaves] {
+        let reply = request(hub, "thread-start", start).await;
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
 }
 
 // it: places a start between two daemons, and finds it again after both restart
 #[cfg(target_os = "linux")]
 #[test]
 fn places_a_start_between_two_daemons_and_finds_it_again_after_both_restart() {
-    use fleet::daemon::daemon::start_daemon;
     run(async {
-        let (hub_root, mini_root) = (temp_dir(), temp_dir());
-        let (hub_herdr, mini_herdr) = (platform::fake_herdr(), platform::fake_herdr());
-        let ((here_project, _), (there_project, _)) = (web(), web());
-        let mini = installed(mini_root.path(), &mini_herdr, "", &there_project.repos[0]);
-        let hub = installed(
-            hub_root.path(),
-            &hub_herdr,
-            "[balancer]\nenabled = true\nthreads = 1\nmin-memory-gb = 1\nmin-disk-gb = 1\n[[balancer.machines]]\nname = \"mini\"\nssh = \"mini\"\nthreads = 4\ncode = true\n",
-            &here_project.repos[0],
-        );
-        let mini_options = || {
-            let mut options = mini.options();
-            options.proc = Some(machines::proc(mini_root.path()));
-            options
-        };
-        let there = start_daemon(mini_options()).await.unwrap();
-        let ssh = mini_root.path().join("ssh");
-        let script = format!(
-            "#!/bin/sh\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
-            there.socket_path.display(),
-            env!("CARGO_BIN_EXE_fleet"),
-        );
-        fs::write(&ssh, script).unwrap();
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
-        let options = || {
-            let mut options = hub.options();
-            options.ssh = Some(ssh.clone());
-            options.proc = Some(machines::proc(hub_root.path()));
-            options
-        };
-        let ask = async |socket: PathBuf, method: &str, params: Value| {
-            let body = json!({ "method": method, "params": params });
-            let reply =
-                tokio::task::spawn_blocking(move || fleet::client::request(&socket, &body, 30_000));
-            let reply = reply.await.unwrap().unwrap();
-            assert_eq!(reply["ok"], true, "{reply}");
-            reply["result"].clone()
-        };
-        let here = start_daemon(options()).await.unwrap();
-        let stays = params(&[("slug", json!("one")), ("done", json!("it works"))]);
-        let leaves = params(&[("slug", json!("two"))]);
-        for start in [stays, leaves] {
-            ask(here.socket_path.clone(), "thread-start", start).await;
-        }
+        let pair = Pair::new();
+        let [there, here] = pair.start().await;
+        start_one_here_and_one_there(&here.socket_path).await;
         here.stop().await.unwrap();
         there.stop().await.unwrap();
 
-        let there = start_daemon(mini_options()).await.unwrap();
-        let here = start_daemon(options()).await.unwrap();
+        let [there, here] = pair.start().await;
         let slugs = |setup: &common::support::Setup| {
-            let path = setup.data_dir().join("fleet.sqlite");
-            let live = common::database::open_storage(path).unwrap();
-            let live = live.live_threads(None, 9).unwrap().items;
+            let live = Pair::storage(setup).live_threads(None, 9).unwrap().items;
             live.into_iter()
                 .map(|thread| thread.slug)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            (slugs(&hub), slugs(&mini)),
+            (slugs(&pair.hub), slugs(&pair.mini)),
             (vec!["one".into()], vec!["two".into()])
         );
-        let board = ask(here.socket_path.clone(), "board", json!({})).await;
+        let board = request(&here.socket_path, "board", json!({})).await;
+        assert_eq!(board["ok"], true, "{board}");
+        let board = &board["result"];
         assert_eq!(board["elsewhere"][0]["slug"], "two", "{board}");
         assert_eq!(board["elsewhere"][0]["stale"], false);
         assert_eq!(board.get("lostStarts"), None);
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+    });
+}
+
+// it: drives a thread on another machine from the command line as one of here
+#[cfg(target_os = "linux")]
+#[test]
+fn drives_a_thread_on_another_machine_from_the_command_line_as_one_of_here() {
+    run(async {
+        let pair = Pair::new();
+        let [there, here] = pair.start().await;
+        start_one_here_and_one_there(&here.socket_path).await;
+        let (hub, mini) = (Pair::storage(&pair.hub), Pair::storage(&pair.mini));
+        let id = mini.live_threads(None, 9).unwrap().items[0].id.clone();
+        let cli = async |args: &[&str]| {
+            let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_fleet"))
+                .args(args)
+                .env("FLEET_SOCKET", &here.socket_path)
+                .env_remove("FLEET_SESSION_ID")
+                .output()
+                .await
+                .unwrap();
+            let said = [output.stdout, output.stderr].concat();
+            let said = String::from_utf8(said).unwrap();
+            assert!(!said.contains("mini"), "names no machine: {said}");
+            (output.status.success(), said)
+        };
+        let events = |storage: &Storage| storage.recent_source_events(20).unwrap().len();
+        let steer =
+            async |thread: &str| cli(&["thread", "steer", thread, "--request", "Go on."]).await;
+
+        let before = pair.calls();
+        assert!(steer("one").await.0);
+        assert!(cli(&["context", "--thread", "one"]).await.0);
+        assert_eq!(pair.calls(), before, "a thread of here asks nobody");
+        assert_eq!((events(&hub), events(&mini)), (1, 0));
+
+        for (at, name) in [id.as_str(), "two", "p1/two"].into_iter().enumerate() {
+            let (ok, said) = steer(name).await;
+            assert!(ok, "{said}");
+            assert_eq!((events(&hub), events(&mini)), (1, at + 1));
+        }
+        let (ok, said) = cli(&["context", "--thread", "two"]).await;
+        assert!(ok && said.contains(&id), "{said}");
+        let (ok, said) = cli(&["thread", "cost", &id]).await;
+        assert!(ok, "{said}");
+        assert_eq!(pair.calls(), before + 5, "one call for each");
+
+        fs::write(pair.file("off"), "").unwrap();
+        let (ok, said) = steer("two").await;
+        assert!(!ok && said.contains("nothing was sent"), "{said}");
+        fs::remove_file(pair.file("off")).unwrap();
+        assert_eq!((events(&hub), events(&mini)), (1, 3));
+
+        fs::write(pair.file("lose"), "").unwrap();
+        let (ok, said) = steer("two").await;
+        assert!(!ok && said.contains("not confirmed"), "{said}");
+        fs::remove_file(pair.file("lose")).unwrap();
+        assert_eq!((events(&hub), events(&mini)), (1, 4), "sent once");
+
+        let before = pair.calls();
+        for (at, (code, told)) in [
+            ("unavailable", "nothing was done"),
+            ("storage", "the disk is full"),
+            ("refused", "the disk is full"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let error = json!({ "ok": false, "code": code, "error": "the disk is full" });
+            fs::write(pair.file("say"), format!("{error}\n")).unwrap();
+            let (ok, said) = steer("two").await;
+            assert!(!ok && said.contains(told), "{code}: {said}");
+            assert_eq!(pair.calls(), before + at + 1, "{code}: asked once");
+        }
+        fs::remove_file(pair.file("say")).unwrap();
+        assert_eq!((events(&hub), events(&mini)), (1, 4));
+
+        let asks = pair.mini.data_dir().join("fleet.sqlite");
+        let asks = rusqlite::Connection::open(asks).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let (ok, said) = cli(&["thread", "sleep", "two"]).await;
+            if ok {
+                break;
+            }
+            let waits = said.contains("is busy") || said.contains("just given an ask");
+            assert!(waits && Instant::now() < end, "{said}");
+            let long_ago =
+                "UPDATE asks SET typed_at = '2026-01-01T00:00:00.000Z' WHERE typed_at > ''";
+            asks.execute(long_ago, []).unwrap();
+            sleep(Duration::from_millis(100)).await;
+        }
+        let slept = mini.thread(&id).unwrap().unwrap().state;
+        assert_eq!(slept, ThreadState::Sleeping);
+
+        let work = mini.thread(&id).unwrap().unwrap().dir;
+        git(&work, &["commit", "--allow-empty", "-m", "not pushed"]);
+        let (ok, said) = cli(&["thread", "resolve", "two", "--no-report"]).await;
+        assert!(ok, "{said}");
+        let over = mini.thread(&id).unwrap().unwrap();
+        assert_eq!(over.state, ThreadState::Resolved);
+        assert!(over.kept.is_some(), "its commit is not pushed");
+        assert_eq!(hub.open_dispatches().unwrap().len(), 1, "its slug is held");
+        let again = params(&[("slug", json!("two"))]);
+        let again = request(&here.socket_path, "thread-start", again).await;
+        assert_eq!(again["ok"], false, "{again}");
+        let (ok, said) = cli(&["thread", "resolve", "two", "--discard"]).await;
+        assert!(ok, "{said}");
+        assert_eq!(mini.thread(&id).unwrap().unwrap().kept, None);
+        assert_eq!(hub.open_dispatches().unwrap(), [], "its slug is free");
+
+        let (ok, said) = steer(&id).await;
+        assert!(!ok && said.contains("is over on another machine"), "{said}");
+        assert_eq!((events(&hub), events(&mini)), (1, 4));
+        assert_eq!(hub.live_threads(None, 9).unwrap().total, 1);
         here.stop().await.unwrap();
         there.stop().await.unwrap();
     });

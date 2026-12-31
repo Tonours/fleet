@@ -7,7 +7,7 @@ mod platform;
 mod support;
 
 use common::gh::{FakeGh, fake_gh};
-use common::support::{Setup, run};
+use common::support::{Setup, Turns, run};
 use common::{FleetFixture, files, project_file_default, temp_dir, write_fleet};
 use fleet::board::model::Snapshot;
 use fleet::board::render::{need_entries, render_board};
@@ -503,6 +503,32 @@ fn keeps_a_closed_threads_worktree_with_changes_on_the_board_then_removes_it_on_
         assert!(!Path::new(&t.dir).exists());
         assert!(t.branches().contains(BRANCH));
         assert!(t.t.storage.kept_threads(10).expect("kept").items.is_empty());
+    });
+}
+
+#[test]
+fn waits_for_its_turn_to_remove_a_worktree_and_its_branch() {
+    run(async {
+        for gone in [false, true] {
+            let turns = Turns::new(Path::new(&support::keep_dir()));
+            let t = setup(Some(turns.git()), true);
+            if gone {
+                fs::remove_dir_all(&t.dir).expect("rm");
+            }
+            t.merged();
+            turns
+                .during(&t.repo, async {
+                    t.t.threads.pr_sweep().await.expect("sweep");
+                })
+                .await;
+            assert_eq!(
+                t.last(),
+                format!(
+                    "thread t1 resolved: PR #7 merged; worktree removed; branch {BRANCH} deleted"
+                )
+            );
+            turns.assert_alone(&["worktree remove", "branch -D"]);
+        }
     });
 }
 

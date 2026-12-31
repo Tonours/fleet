@@ -16,6 +16,9 @@ private const val TEST = 2
 private const val AT = "at"
 private const val IDS = "ids"
 
+/** Fleet opens because its owner tapped a notification. */
+const val TAPPED = "com.tonours.fleet.desktop.TAPPED"
+
 private class Host(val phone: String, val name: String)
 
 /** The computer that this phone is paired with. The Rust side writes this file. */
@@ -82,7 +85,7 @@ object Alerts {
   }
 
   private fun notification(context: Context, host: Host, text: String, rings: Boolean): Notification {
-    val fleet = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val fleet = Intent(TAPPED, null, context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     return Notification.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_alert)
       .setContentTitle("Fleet · ${host.name}")

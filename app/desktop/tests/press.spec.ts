@@ -233,8 +233,8 @@ test('The figures of the answers stay while one is pressed', { tag: '@flow' }, a
   await open(page, personal, true, true);
   const figures = page.locator('[data-part=choice-key]:visible');
   await headline(page).focus();
+  await expect(figures.nth(1)).toBeVisible();
   const all = await figures.count();
-  expect(all).toBeGreaterThan(1);
   await page.locator('.choice-row').first().hover();
   await page.mouse.down();
   await expect(page.locator('.choice-row').first()).toHaveAttribute('data-press');

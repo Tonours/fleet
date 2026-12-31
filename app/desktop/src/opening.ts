@@ -23,7 +23,7 @@ export function headline({
   answered?: boolean;
   committed?: readonly string[];
   error?: Failure | null;
-}): { text: string; leftOut: string | null } {
+}): { text: string; leftOut: string | null; complete: boolean } {
   const { questions, verifications, omitted } = present(board, options);
   const complete = ['fresh', 'idle'].includes(sourceFreshness(board, options).kind);
   const text =
@@ -35,6 +35,7 @@ export function headline({
     leftOut: left
       ? `${capital(some(left, 'demande'))} ${left > 1 ? 'ne sont' : 'n’est'} pas dans ce relevé.`
       : null,
+    complete,
   };
 }
 

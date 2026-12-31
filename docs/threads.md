@@ -227,7 +227,7 @@ A coordinator can also ask one of its own workers something with `fleet ask thre
 
 ![Animated diagram: a queue with cap 1 starts task 1 while task 2 waits; with hold off, task 1 sleeping on its PR frees the slot so task 2 starts at once; with fleet queue hold pool on, task 2 sleeping keeps its slot held while task 3 waits until task 2 resolves.](../assets/docs/queue-hold.gif)
 
-`fleet thread start ... --queue <name>` records the start instead of running it, and replies `{ queued, queue, ahead }`: the item's id (`q` then 9 characters), its queue, and how many items of that queue wait before it. No thread exists yet. The daemon starts the items of each queue first in, first out, at the end of each thread sweep.
+`fleet thread start ... --queue <name>` records the start instead of running it, and replies `{ queued, queue, ahead }`: the item's id (`q` then 9 characters), its queue, and how many items of that queue wait before it. No thread exists yet. The daemon starts the items of each queue first in, first out: at once when a start is queued, when a thread that holds a slot ends or sleeps, and when `fleet queue max` or `hold` changes, and at the end of each thread sweep (10 s) for the rest. Those that fit in the free slots start side by side, in one queue and across queues, so a slow agent holds none of the others. In one repository the worktrees are made and removed one at a time, and the starts that wait for its base share one fetch. No start waits while a cleanup asks origin. An item waits for a start in progress on its ticket, or on its branch in the same repo, also when that one began during the item's checks.
 
 - A queue name is 1 to 64 characters, a letter or digit then letters, digits, `.`, `_` or `-`. A queue exists as long as it has items; nothing creates it.
 - A project's `queue` key ([Configuration](configuration.md#projects)) queues its starts without `--queue`: a start with no `--queue` and no `--pr` goes to that queue and replies like one, with no way to start it directly.
@@ -324,14 +324,15 @@ The key is read when the verdict is applied, so it also covers a relay started b
 
 With `[binaries] gh`, the daemon reads the threads' PRs every 60 s (every 5 minutes for a quiet sleeping thread, never while paused), with the daemon's own `gh` login. The thread's PR is the newest one from the same repository; forks are ignored.
 
-To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. After a start, the last read is the one the database holds. A PR with a new commit, wait, failed check, decision or review gets its own read in the same pass, and only that read wakes, sleeps or ends a thread.
+To save API calls, the open PRs it already knows are checked together, up to 40 per `gh api graphql` call. That call only confirms that a PR has not changed since its thread last read it. After a start, the last read is the one the database holds. For a thread without a PR, it only confirms that its branch still has none. A branch that has one, open or not, and a PR with a new commit, wait, failed check, decision or review get their own read in the same pass, and only that read wakes, sleeps or ends a thread.
 
 These get their own read every time (`gh pr list --head <branch>`, or `gh pr view` for an assigned PR):
 
-- a thread whose PR was never read, or with no known open PR;
+- a thread whose PR was never read, or whose known PR is closed or merged;
+- a thread without a PR whose worktree is on another branch than the recorded one;
 - a thread idle long enough to sleep, or with a wake or a review to follow;
 - a PR the shared call cannot answer;
-- a branch followed in a checkout that no longer points at the PR's repository;
+- a branch followed in a checkout that no longer points at the PR's repository, or that has remotes on several repositories;
 - a PR followed by its branch when the daemon's environment sets `GH_REPO` or `GH_HOST`, or when a remote of the checkout is on another host (`ssh.github.com` included).
 
 A group that fails halves the size of the next ones, which doubles again after ten passes without a failure. When GitHub is out of reach, the group's one call counts as the read of each of its PRs, and the next pass reads them again.

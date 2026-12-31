@@ -315,6 +315,7 @@ impl Threads {
         let Some(done) = done else {
             return Ok(None);
         };
+        self.queue_wake.notify_one();
         self.forget(id)?;
         let by = match cause {
             ThreadResolution::Owner => "by the owner".to_string(),

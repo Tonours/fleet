@@ -4,6 +4,7 @@ mod common;
 
 use common::database::open_storage;
 use common::temp_dir;
+use fleet::daemon::asks::thread_of_ref;
 use fleet::storage::db::{
     DispatchRecord, DispatchState, NewDispatch, NewThread, Storage, ThreadFields, ThreadKind,
     ThreadState,
@@ -321,4 +322,110 @@ fn holds_the_slug_for_the_thread_of_the_receipt_not_for_another_one_on_that_slug
         .record_dispatched_thread(&thread("t3", "c"), "d1")
         .unwrap_err();
     assert!(error.message().contains("already settled"), "{error}");
+}
+
+// it: finds the one thread that a reference names, here or on another machine, or says why not
+#[test]
+fn finds_the_one_thread_that_a_reference_names_here_or_on_another_machine_or_says_why_not() {
+    let dir = temp_dir();
+    let path = dir.path().join("fleet.sqlite");
+    let storage = open(&path);
+    let sent = |id: &str, project: &str, slug: &str| {
+        let new = NewDispatch {
+            project: project.to_string(),
+            ..dispatch(id, slug)
+        };
+        storage.record_dispatch(&new).unwrap();
+    };
+    let started = |id: &str, thread: &str| {
+        assert!(
+            storage
+                .dispatch_started(id, thread, ThreadState::Working, None)
+                .unwrap()
+        );
+    };
+    let here = |id: &str, project: &str, slug: &str| {
+        let new = NewThread {
+            project: project.to_string(),
+            ..thread(id, slug)
+        };
+        storage.record_thread(&new).unwrap();
+    };
+    here("t1", "p1", "local");
+    sent("d1", "p1", "far");
+    started("d1", "r1");
+    sent("d2", "p1", "both");
+    started("d2", "r2");
+    sent("d3", "p2", "both");
+    started("d3", "r3");
+    sent("d4", "p1", "split");
+    started("d4", "r4");
+    here("t2", "p2", "split");
+    sent("d5", "p1", "late");
+    sent("d6", "p1", "done");
+    started("d6", "r6");
+    assert!(storage.close_dispatch("d6").unwrap());
+    here("t3", "p1", "r6");
+    here("t4", "p1", "r1");
+    sent("d7", "p1", "t1");
+    started("d7", "r7");
+    sent("d8", "p1", "twin-a");
+    started("d8", "r8");
+    let second = NewDispatch {
+        machine: "mac".to_string(),
+        ssh: "mac".to_string(),
+        fleet: "f2".to_string(),
+        ..dispatch("d9", "twin-b")
+    };
+    storage.record_dispatch(&second).unwrap();
+    started("d9", "r8");
+    sent("d11", "p2", "r1");
+    started("d11", "r11");
+    sent("d10", "p1", "back");
+    storage
+        .record_taken_over_thread(&thread("t5", "back"), "d10")
+        .unwrap();
+    raw(&path, "DELETE FROM threads WHERE id = 't5'");
+    here("t6", "p1", "t5");
+
+    for (reference, found) in [
+        ("t1", "t1"),
+        ("local", "t1"),
+        ("p1/local", "t1"),
+        ("p2/split", "t2"),
+        ("p1/r6", "t3"),
+        ("p1/r1", "t4"),
+        ("t5", "t6"),
+    ] {
+        let thread = thread_of_ref(&storage, reference);
+        assert_eq!(thread.unwrap().id, found, "{reference}");
+    }
+    for (reference, why) in [
+        ("r1", "p1/far is on another machine"),
+        ("far", "p1/far is on another machine"),
+        ("p2/r1", "p2/r1 is on another machine"),
+        ("p1/both", "p1/both is on another machine"),
+        ("p2/both", "p2/both is on another machine"),
+        ("p1/split", "p1/split is on another machine"),
+        ("p1/t1", "p1/t1 is on another machine"),
+        ("late", "p1/late is still starting on another machine"),
+        ("r6", "p1/done is over on another machine"),
+        ("done", "unknown thread done"),
+        ("p2/far", "unknown thread p2/far"),
+        (
+            "both",
+            "thread both is ambiguous: p1/both on another machine, p2/both on another machine",
+        ),
+        (
+            "split",
+            "thread split is ambiguous: p2/split (t2), p1/split on another machine",
+        ),
+        (
+            "r8",
+            "thread r8 is ambiguous: p1/twin-a on another machine, p1/twin-b on another machine",
+        ),
+    ] {
+        let error = thread_of_ref(&storage, reference).unwrap_err();
+        assert!(error.message().starts_with(why), "{reference}: {error}");
+    }
 }

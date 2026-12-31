@@ -105,12 +105,10 @@ export const recall = (page: Page) => page.locator('[data-part=recall]');
 /** What the text in the field is about, when the app proposed it. */
 export const about = (page: Page) => page.locator('[data-part=composer] [data-part=about]');
 
-/** The dot of one space, in the bar. */
-export const dot = (page: Page, space: 'Fleet' | 'Mes PR' | 'Reviews') =>
-  page
-    .getByRole('navigation', { name: 'Espaces' })
-    .getByRole('button', { name: space, exact: true })
-    .locator('[data-part=dot]');
+/** One space, in the bar. The day says how many works wait there after its name. */
+export const tab = (page: Page, space: 'Aujourd’hui' | 'Fleet' | 'Mes PR' | 'Reviews') =>
+  page.getByRole('navigation', { name: 'Espaces' }).getByRole('button', { name: new RegExp(`^${space}`) });
+export const dot = (...space: Parameters<typeof tab>) => tab(...space).locator('[data-part=dot]');
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
 // Wait for one real delivery after the app's existing resize observers.
@@ -279,6 +277,8 @@ export async function open(
     prepare,
     snapshotMs = 0,
     drawn = true,
+    read = true,
+    today = false,
   }: {
     dist?: string;
     now?: number;
@@ -291,6 +291,10 @@ export async function open(
     snapshotMs?: number;
     /** False for a page that has no board to draw yet. */
     drawn?: boolean;
+    /** False for a conversation whose first reading is held. */
+    read?: boolean;
+    /** Stays on the day, where the window opens. Without it the test is about Fleet, and goes there at each opening. */
+    today?: boolean;
   } = {},
 ) {
   const chat = dialogue(now ?? readAt, { eligible });
@@ -426,8 +430,20 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
+  // Before the first frame, as a press of the pointer: the day never shows, and no key gave the focus.
+  if (!today)
+    await page.addInitScript(() =>
+      new MutationObserver((_, bar) => {
+        const fleet = [...document.querySelectorAll('header nav button')].find((button) => button.querySelector('span')?.textContent === 'Fleet');
+        if (!fleet) return;
+        bar.disconnect();
+        fleet.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      }).observe(document, { childList: true, subtree: true }),
+    );
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  /** What a test adds from here on is news: the conversation was read once. */
+  if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
   const refresh = async () => {
     await tool(page, /^Actualiser/);
@@ -948,12 +964,13 @@ function marks(page: Page, asked: boolean) {
 /**
  * What breaks the shapes of the app: texts of 14, 16 and 24 px, corners of 9 px for a card, 8 px for a control, 6 px
  * for what sits inside and 5 px for a key, a round mark, and a shadow under what floats over the page, nowhere else:
- * a hairline has one of 2 px at most. A large screen has them all one eighth larger.
+ * a hairline has one of 2 px at most. The day has a size for its facts, one for what stands open, and one for its title
+ * on a phone. A large screen has them all one eighth larger.
  */
 export function shapes(page: Page) {
   return page.evaluate(() => {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    const sizes = [14, 16, 24].map((size) => size * root + 'px');
+    const sizes = (el: Element) => [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -988,7 +1005,7 @@ export function shapes(page: Page) {
             return Math.abs(x) > (el.matches('.bleed') ? 12 * root : 1) || Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
-          ...(writes(el) && !sizes.includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
+          ...(writes(el) && !sizes(el).includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),
           ...(corner ? [name + ' · coin ' + corner] : []),
           ...(cast && !el.matches(floating) ? [name + ' · ombre'] : []),
         ];

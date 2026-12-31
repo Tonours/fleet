@@ -37,6 +37,7 @@ use super::exchange::{
     bounded, input_guard, owner_or_chief, reads_input, rename_after_reset, reset_block,
     reset_guard, reset_of,
 };
+use super::git_turns;
 use super::jobs::{Jobs, valid_resource};
 use super::orders::drive;
 use super::panes::{
@@ -2503,6 +2504,8 @@ pub struct Threads {
     sized: RefCell<HashMap<String, i64>>,
     turned: RefCell<HashMap<String, i64>>,
     starting_tickets: RefCell<HashMap<String, Vec<String>>>,
+    /// The branch each start in flight was asked, with its `turns::shared`.
+    starting_branches: RefCell<HashMap<String, (std::path::PathBuf, String)>>,
     /// The threads whose agent this daemon starts now.
     launches: RefCell<HashSet<String>>,
     asked: RefCell<HashMap<String, Asked>>,
@@ -2519,8 +2522,11 @@ pub struct Threads {
     worker_logs: Seen,
     sweeping: RefCell<Option<Done>>,
     pr_sweeping: RefCell<Option<Done>>,
-    /// A queue pass is in flight; `QueuePass` clears it when the pass ends.
-    queue_running: Cell<bool>,
+    /// Held by the one queue pass that admits queued starts.
+    queue_turn: tokio::sync::Mutex<()>,
+    /// Told when a start is queued or a slot is freed; `queue_loop` answers it.
+    queue_wake: tokio::sync::Notify,
+    queue_loop: RefCell<Option<JoinHandle<()>>>,
     /// Per queue, the item last logged as held by its coordinator's cap.
     queue_logs: Seen,
     timer: RefCell<Option<JoinHandle<()>>>,
@@ -2557,23 +2563,6 @@ enum StartMode {
     PrEvent(Box<crate::storage::db::SpecialistStart>),
     Dispatch(String),
     TakeOver(String),
-}
-
-/// Marks a queue pass in flight for as long as it lives, so an early return,
-/// a cancelled task or a panic never leaves the flag set.
-struct QueuePass(Rc<Threads>);
-
-impl QueuePass {
-    fn new(threads: &Rc<Threads>) -> Self {
-        threads.queue_running.set(true);
-        Self(Rc::clone(threads))
-    }
-}
-
-impl Drop for QueuePass {
-    fn drop(&mut self) {
-        self.0.queue_running.set(false);
-    }
 }
 
 /// A live thread's stored kind follows its profile as `fleet.toml` now has
@@ -2729,6 +2718,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         sized: RefCell::new(HashMap::new()),
         turned: RefCell::new(HashMap::new()),
         starting_tickets: RefCell::new(HashMap::new()),
+        starting_branches: RefCell::default(),
         launches: RefCell::new(HashSet::new()),
         asked: RefCell::new(asked),
         question_changes: RefCell::new(HashMap::new()),
@@ -2740,7 +2730,9 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
         worker_logs: RefCell::new(HashMap::new()),
         sweeping: RefCell::new(None),
         pr_sweeping: RefCell::new(None),
-        queue_running: Cell::new(false),
+        queue_turn: tokio::sync::Mutex::default(),
+        queue_wake: tokio::sync::Notify::new(),
+        queue_loop: RefCell::new(None),
         queue_logs: RefCell::default(),
         timer: RefCell::new(None),
         pr_timer: RefCell::new(None),
@@ -2941,6 +2933,7 @@ impl Threads {
         ) {
             return storage.into();
         }
+        self.queue_wake.notify_one();
         self.log(&format!("thread {id} failed: {error}"));
         ThreadError::Failed(format!("thread {id} failed: {error}"))
     }
@@ -3256,6 +3249,17 @@ impl Threads {
                 }
             },
         )));
+        let this = Rc::clone(self);
+        *self.queue_loop.borrow_mut() = Some(tokio::task::spawn_local(named_loop(
+            "threads_queue",
+            async move {
+                loop {
+                    this.queue_wake.notified().await;
+                    drop(this.queue_turn.lock().await);
+                    this.queue_tick();
+                }
+            },
+        )));
         let Some(gh) = self.gh.clone() else {
             self.log("threads: no [binaries] gh: thread PRs are not read and threads do not sleep");
             return;
@@ -3281,6 +3285,9 @@ impl Threads {
         }
         if let Some(timer) = self.pr_timer.borrow_mut().take() {
             timer.abort();
+        }
+        if let Some(queue_loop) = self.queue_loop.borrow_mut().take() {
+            queue_loop.abort();
         }
         let sweeping = self.sweeping.borrow().clone();
         if let Some(done) = sweeping {

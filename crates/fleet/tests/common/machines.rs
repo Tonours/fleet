@@ -1,9 +1,15 @@
 //! A Fleet as another machine sees it, for the tests of `[balancer]`.
 
 use crate::common::git_path;
+#[cfg(target_os = "linux")]
+use crate::common::{FleetFixture, files, project_file_default, support::Setup, write_fleet};
 use crate::support::{Env, git, project_with, repos};
+#[cfg(target_os = "linux")]
+use crate::{fixtures, platform};
 use fleet::config::schema::ProjectSpec;
 use fleet::daemon::machine::Machine;
+#[cfg(target_os = "linux")]
+use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -44,4 +50,36 @@ pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
         &proc,
         Path::new(&env.dir),
     )
+}
+
+/// A project `p1` and a real daemon's configuration, on its own fake herdr.
+#[cfg(target_os = "linux")]
+pub fn installed(root: &Path, herdr: &platform::FakeHerdr, more: &str, repo: &str) -> Setup {
+    let project = root.join("p1");
+    fs::create_dir_all(&project).unwrap();
+    Setup::with_fleet(write_fleet(FleetFixture {
+        toml: Some(format!(
+            "timezone = \"Europe/Paris\"\n[binaries]\nnode = {:?}\nherdr = {:?}\nclaude = {:?}\n{more}",
+            platform::node_path(),
+            fixtures::bound_herdr(&herdr.binary, &herdr.dir),
+            platform::install_fake_harness(root),
+        )),
+        agents: None,
+        projects: files(&[(
+            "p1.md",
+            &project_file_default(&format!(
+                "goal: First\ndir: {}\nrepos:\n  - {repo}\nthreadHarness:\n  kind: claude",
+                project.display()
+            )),
+        )]),
+    }))
+}
+
+/// The reply of the daemon on `socket`, an error included.
+#[cfg(target_os = "linux")]
+pub async fn request(socket: &Path, method: &str, params: Value) -> Value {
+    let body = json!({ "method": method, "params": params });
+    let socket = socket.to_path_buf();
+    let reply = tokio::task::spawn_blocking(move || fleet::client::request(&socket, &body, 30_000));
+    reply.await.unwrap().unwrap()
 }

@@ -65,7 +65,9 @@ const visible = '[data-part=workspace] > section:not([hidden]) ';
 
 /** Last resort for focus: the title of the visible space. */
 export function focusTitle() {
-  const title = document.querySelector<HTMLElement>(visible + 'h1');
+  const title = ['[data-part=day] h1', visible + 'h1']
+    .flatMap((titles) => [...document.querySelectorAll<HTMLElement>(titles)])
+    .find((title) => title.getClientRects().length);
   if (title) title.tabIndex = -1;
   title?.focus();
 }
@@ -92,8 +94,7 @@ export function holdFocus() {
           direction: opener.selectionDirection ?? undefined,
         }
       : null;
-  const desk = opener?.closest('[data-part=inline-decision], [data-action=decide]')?.closest('main');
-  const top = desk && opener?.getBoundingClientRect().top;
+  const top = opener?.closest('[data-part=ask-decision]') && opener.getBoundingClientRect().top;
   const row = opener?.closest('details')?.querySelector('summary');
   const pull = opener?.closest('[data-pull]')?.getAttribute('data-pull');
   // The opener can leave the page in the same update as the dialog.
@@ -115,9 +116,8 @@ export function holdFocus() {
           el.getClientRects().length &&
           (!modalOpen() || el.closest(layers))
         ) {
-          // A deferred answer can change the height above its opener. Restore once.
-          if (el === opener && desk && top != null)
-            desk.scrollTop += el.getBoundingClientRect().top - top;
+          // What stands over a question can have changed height since.
+          if (el === opener && top != null && el.getBoundingClientRect().top !== top) el.scrollIntoView({ block: 'nearest' });
           el.focus({ preventScroll: true });
           if (document.activeElement === el) {
             if (

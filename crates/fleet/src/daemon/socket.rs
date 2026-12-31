@@ -21,7 +21,7 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{UnixListener, UnixStream};
@@ -74,13 +74,20 @@ pub enum CallError {
     Storage(StorageError),
     /// `RangeError`.
     Range(String),
+    /// The error of the Fleet on another machine, with its code. It says
+    /// nothing of this one, a storage failure included.
+    Remote {
+        code: String,
+        message: String,
+    },
     /// Any other `Error` (`TypeError`, plain `Error`): only the message matters.
     Other(String),
 }
 
 impl CallError {
-    fn code(&self) -> &'static str {
+    fn code(&self) -> &str {
         match self {
+            Self::Remote { code, .. } => code,
             Self::Refused(_) => "refused",
             Self::ScheduleLayout => "schedule_layout",
             Self::ScheduleConflict => "schedule_conflict",
@@ -96,6 +103,7 @@ impl CallError {
             Self::Refused(message)
             | Self::Range(message)
             | Self::Other(message)
+            | Self::Remote { message, .. }
             | Self::Producer(_, message) => message,
             Self::Storage(error) => error.message(),
             Self::ScheduleLayout => {
@@ -154,6 +162,8 @@ pub struct CallContext {
     /// The process scan was late, so an unknown caller may be a known one
     /// that could not be identified yet.
     pub late: bool,
+    /// When the request came in: its client counts from then.
+    pub since: Instant,
 }
 
 impl CallContext {
@@ -441,7 +451,7 @@ fn js_string(value: Option<&Value>) -> String {
     }
 }
 
-fn response(id: Option<&Value>, outcome: Result<Value, (&'static str, String)>) -> Value {
+fn response(id: Option<&Value>, outcome: Result<Value, (&str, String)>) -> Value {
     let mut map = Map::new();
     if let Some(id) = id {
         map.insert("id".to_string(), id.clone());
@@ -576,6 +586,7 @@ impl Inner {
         connection: Connection,
         signal: Rc<AbortSignal>,
     ) -> Value {
+        let since = Instant::now();
         let object = match message {
             Value::Object(map) => Some(map),
             Value::Array(_) => None,
@@ -725,6 +736,7 @@ impl Inner {
             caller,
             signal: Rc::clone(&signal),
             late,
+            since,
         };
         let reply = match guarded(method_name, &entry.handler, params, context).await {
             Ok(result) => response(id, Ok(result)),

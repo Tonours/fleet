@@ -8,7 +8,7 @@ mod support;
 
 use common::gh::{FakeGh, fake_gh};
 use common::git_path;
-use common::support::run;
+use common::support::{Turns, run};
 use fleet::daemon::orders::{OrderTools, Orders, started_thread};
 use fleet::daemon::panes::PaneStatus;
 use fleet::daemon::socket::CallError;
@@ -3422,6 +3422,25 @@ fn a_review_settles_an_objection_whatever_the_size_of_the_repository() {
         made.reports("logic", Some(&report(&[], rows)));
         assert_eq!(made.retry().await["phase"], "ready");
         assert_eq!(made.read("logic"), 3);
+    });
+}
+
+#[test]
+fn a_review_waits_for_its_turn_to_make_and_remove_its_checkout() {
+    run(async {
+        let made = Reviewed::new().await;
+        let turns = Turns::new(Path::new(&made.line.env.dir));
+        let made = Reviewed {
+            orders: made.line.orders(),
+            ..made
+        };
+        made.reports("logic", Some(&report(&[], "")));
+        made.reports("threat", Some(&report(&[], "")));
+        let shown = turns
+            .during(&made.line.made.clone, made.answer("none"))
+            .await;
+        assert_eq!(shown["phase"], "ready");
+        turns.assert_alone(&["worktree add", "worktree remove"]);
     });
 }
 

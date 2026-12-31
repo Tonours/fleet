@@ -279,6 +279,7 @@ impl Threads {
             ThreadState::Sleeping,
             &ThreadFields::default(),
         )?;
+        self.queue_wake.notify_one();
         self.log(line);
         if thread.repo.is_none() || self.worktree_policy(thread).sleep_caches.is_empty() {
             self.end_asleep(&thread.id, &session.id).await?;

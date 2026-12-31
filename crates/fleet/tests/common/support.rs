@@ -377,3 +377,71 @@ pub async fn raw_exchange(socket: &Path, payload: String) -> String {
     .await
     .expect("join exchange")
 }
+
+/// Takes the turn of a repository's worktrees over and over, and has its `git`
+/// write down the commands that change them and run meanwhile.
+pub struct Turns {
+    folder: PathBuf,
+}
+
+impl Turns {
+    /// Puts that `git` in `folder`.
+    pub fn new(folder: &Path) -> Self {
+        let text = format!(
+            r#"#!/bin/sh
+case " $* " in
+*" worktree add "* | *" worktree remove "* | *" worktree prune "* | *" branch -D "*)
+	echo "$*" >> '{folder}/ran'
+	for look in 1 2 3; do
+		sleep 0.01
+		[ -e '{folder}/taken' ] && echo "$*" >> '{folder}/beside' && break
+	done
+	;;
+esac
+exec '{git}' "$@"
+"#,
+            folder = folder.display(),
+            git = super::git_path()
+        );
+        let git = folder.join("git");
+        fs::write(&git, text).expect("write git");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&git, mode).expect("make git executable");
+        Self {
+            folder: folder.to_path_buf(),
+        }
+    }
+
+    pub fn git(&self) -> String {
+        self.folder.join("git").display().to_string()
+    }
+
+    /// Runs `work` while the turn of `repo` is taken and given back.
+    pub async fn during<T>(&self, repo: &str, work: impl Future<Output = T>) -> T {
+        let taken = self.folder.join("taken");
+        let taking = async {
+            loop {
+                let turn = fleet::daemon::git_turns::worktrees(repo).await;
+                fs::write(&taken, "").expect("take the turn");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                fs::remove_file(&taken).expect("give the turn back");
+                drop(turn);
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            done = work => done,
+            () = taking => unreachable!(),
+        }
+    }
+
+    /// Checks that each of these commands ran, and none beside another turn.
+    pub fn assert_alone(&self, commands: &[&str]) {
+        let beside = fs::read_to_string(self.folder.join("beside")).unwrap_or_default();
+        assert_eq!(beside, "", "beside another turn");
+        let ran = fs::read_to_string(self.folder.join("ran")).expect("git ran");
+        for command in commands {
+            assert!(ran.contains(command), "{command} not in {ran}");
+        }
+    }
+}

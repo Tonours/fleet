@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 process.env.TZ = 'Europe/Paris';
-const { dated, dateLabel, dayLabel, lasted, momentLabel } = await import('../src/board.ts');
+const { dated, dateLabel, dayAndHour, dayLabel, lasted, momentLabel } = await import('../src/board.ts');
 // A Monday.
 const now = '2026-08-03T10:00:00Z';
 /** The label for a reader who has the day of the snapshot. */
@@ -119,6 +119,15 @@ test('a chosen moment is read back with its timezone, clock changes included', (
     assert.equal(momentLabel(value), expected, value);
 });
 
+test('the head of the day has its name, its date and its hour, in local time', () => {
+  for (const [value, expected] of [
+    ['2026-08-03T10:00:00Z', 'Lundi 3 août, 12:00'],
+    ['2026-07-31T22:05:00Z', 'Samedi 1er août, 00:05'],
+    ['garbage', 'Date inconnue'],
+  ])
+    assert.equal(dayAndHour(value), expected, value);
+});
+
 test('weekday and date agree after a timezone change', () => {
   const value = '2026-03-10T23:30:00Z';
   const zone = process.env.TZ;
@@ -126,7 +135,9 @@ test('weekday and date agree after a timezone change', () => {
     process.env.TZ = 'Europe/Paris';
     assert.equal(dayLabel(value, now), 'mercredi 11 mars');
     assert.equal(label(value, '2026-03-13T12:00:00Z'), 'mercredi, 00:30');
+    assert.equal(dayAndHour('2026-07-31T23:00:00Z'), 'Samedi 1er août, 01:00');
     process.env.TZ = 'America/New_York';
+    assert.equal(dayAndHour('2026-07-31T23:00:00Z'), 'Vendredi 31 juillet, 19:00');
     assert.equal(dayLabel(value, now), 'mardi 10 mars');
     assert.equal(label(value, '2026-03-13T12:00:00Z'), 'mardi, 19:30');
   } finally {

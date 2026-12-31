@@ -7,7 +7,7 @@ import { setSingleKeys, useSingleKeys } from './singleKeys';
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<Space, string> = { chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
+const letters: Record<Space, string> = { day: 'A', chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
 
 const groupsOf = (all: Space[]): Group[] => [
   [
@@ -28,7 +28,7 @@ const groupsOf = (all: Space[]): Group[] => [
           [
             [['↑', '↓'], 'Ordre précédent, suivant'],
             [['←', '→'], 'Étape précédente, suivante'],
-            [['Échap'], 'Revenir à l’ordre, puis à Fleet'],
+            [['Échap'], 'Revenir à l’ordre, puis à Aujourd’hui'],
           ],
         ],
       ] satisfies Group[])

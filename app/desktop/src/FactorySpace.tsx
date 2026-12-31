@@ -32,6 +32,8 @@ function badge(proposals: number, decisions = 0) {
 export interface Aim {
   id?: string;
   step?: StepPhase;
+  /** To the page that writes a new one. */
+  create?: boolean;
 }
 
 interface Props {
@@ -84,7 +86,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
     setFollowed(aim);
     setCame(aim);
     if (aim) {
-      setView(past.rows.some(({ id }) => id === aim.id) ? 'closed' : 'open');
+      setView(aim.create ? 'new' : past.rows.some(({ id }) => id === aim.id) ? 'closed' : 'open');
       pick(aim.id);
     }
   }

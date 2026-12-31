@@ -23,7 +23,7 @@ import {
   subjects,
   texts,
 } from './beside';
-import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, scrolls, seedMessages, shapes, tinted, unmarked } from './rig';
+import { afterWorkspaceResize, faint, filled, headline, inSight, poll, request, scrolls, seedMessages, shapes, tab, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1512, height: 944 } });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -541,7 +541,7 @@ test('An agent that asks again has the words of its new question beside it, from
   await page.keyboard.press('r');
   rig.asks.push({ ...rule, id: 'away', of: 't0', text: again, minutes: 0 });
   await poll(page);
-  await expect(page.locator('nav').getByRole('button', { name: /^Fleet/ })).toHaveAccessibleDescription('Décisions en attente');
+  await expect(page.locator('[data-part=waiting-news]')).toHaveText('Une décision t’attend.');
   await page.keyboard.press('f');
   await expect(texts(page)).toHaveText([again]);
   expect((await scroll(column)).top, 'another space hid the page').toBe(0);
@@ -1121,7 +1121,7 @@ test('A message leaves before the thread of its agent is read, and stays in the 
   await expect(live(page)).toHaveValue('Corrige la cause.');
   await page.keyboard.press('Enter');
   await expect(live(page)).toHaveValue('');
-  expect(rig.chat.direct.map(({ thread, message }) => [thread, message])).toEqual([['t0', 'Corrige la cause.']]);
+  await expect.poll(() => rig.chat.direct.map(({ thread, message }) => [thread, message])).toEqual([['t0', 'Corrige la cause.']]);
 });
 
 test('A text that this device refuses to keep stays in the field of its agent', { tag: '@flow' }, async ({ page }) => {
@@ -1222,6 +1222,8 @@ test('Escape leaves one thing at a time, and keeps what was picked and written',
   await expect(subjects(page), 'the list was opened before').toHaveCount(0);
   await name(page).focus();
   await page.keyboard.press('Escape');
+  await expect(tab(page, 'Aujourd’hui'), 'nothing is left to close').toHaveAttribute('aria-current', 'page');
+  await page.keyboard.press('f');
   await expect(name(page), 'the subject at rest cannot be closed').toHaveText('Reparer la ci');
   await expect(choice(page, 1)).toBeChecked();
   await opens(page, 'Nora');
@@ -1361,6 +1363,21 @@ test('What was read keeps its place when the focus comes as its column takes ano
   });
   await afterWorkspaceResize(page);
   expect(Math.abs((await top()) - before), 'less than a line').toBeLessThan(24);
+});
+
+test('What was read keeps its place when a reply comes as the window takes another size', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await day(page, { ...morning(), asks: [], prepare: (chat) => seedMessages(chat, 40) });
+  const read = page.locator('[data-part=message]').filter({ hasText: 'Tour 26' });
+  await expect(read).toBeAttached();
+  await scrolls(page.getByRole('main'), 700);
+  await expect(read).toBeInViewport();
+  await page.locator('[data-part=message]').last().evaluate((el) => addEventListener('resize', () => el.append(' Encore une ligne.')));
+  for (const width of [900, 1512, 900]) {
+    await page.setViewportSize({ width, height: 944 });
+    await afterWorkspaceResize(page);
+    await expect(read, `${width} px`).toBeInViewport();
+  }
 });
 
 test('The session at rest is read once, then when it moved, and the one that is opened every 2 s', { tag: '@flow' }, async ({ page }) => {
@@ -1970,6 +1987,9 @@ for (const [what, dialogue] of [['has nothing to sum up', true], ['has no conver
     await all.getByRole('button', { name: /^Nora/ }).click();
     await expect(name(page)).toHaveText('Nora');
     for (let i = 0; i < 2; i++) await page.keyboard.press('Escape');
+    /** The second one has nothing left to close: it goes to the day. */
+    await expect(tab(page, 'Aujourd’hui')).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('f');
     await expect(name(page)).toHaveText('Reparer la ci');
     await expect(all).toBeVisible();
 

@@ -4,6 +4,8 @@ import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 interface Layer {
   steps: number;
   back: () => void;
+  /** It covers the page: a dialog, a menu. */
+  over: boolean;
 }
 
 /** The one opened last is at the end: it closes first. */
@@ -52,14 +54,17 @@ export function listenToBack() {
   settle();
 }
 
+/** Closes all that covers the page, for what leads elsewhere without a press on the page. */
+export const uncover = () => layers.filter(({ over }) => over).reverse().forEach(({ back }) => back());
+
 /** While something is open, the back button of the phone goes back in it before it leaves the app. */
-export function useBack(open: number | boolean, back: () => void) {
+export function useBack(open: number | boolean, back: () => void, over = false) {
   const leave = useEffectEvent(back);
   const own = useRef<Layer>(undefined);
   const shown = !!open;
   useLayoutEffect(() => {
     if (!shown) return;
-    const layer = { steps: 0, back: () => leave() };
+    const layer = { steps: 0, back: () => leave(), over };
     own.current = layer;
     layers.push(layer);
     return () => {
@@ -75,8 +80,8 @@ export function useBack(open: number | boolean, back: () => void) {
   }, [open]);
 }
 
-/** The same, from inside what is only drawn while it is open. */
+/** The same, from inside what covers the page and is only drawn while it is open. */
 export function Back({ close }: { close: () => void }) {
-  useBack(true, close);
+  useBack(true, close, true);
   return null;
 }

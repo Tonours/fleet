@@ -9,7 +9,7 @@ struct Shared {
     known: KnownPr,
     reading: PrReading,
     /// The error is GitHub out of reach, which says the same of the whole group.
-    answer: Result<GhPr, String>,
+    answer: Result<Option<GhPr>, String>,
     started: i64,
     answered: Instant,
 }
@@ -109,8 +109,12 @@ impl Threads {
         Ok(known)
     }
 
-    /// The PR of a thread that only has to hear whether that PR changed.
+    /// The PR of a thread that only has to hear whether that PR changed, or
+    /// the branch of one that has none.
     async fn shareable(&self, thread: &ThreadRecord) -> CallResult<Option<KnownPr>> {
+        let Some(known) = self.known_pr(thread)? else {
+            return self.bare_branch(thread).await;
+        };
         let last = self.last_answer.borrow().get(&thread.id).cloned();
         if last.is_none() && self.storage.last_ci_read(&thread.id)?.is_none() {
             return Ok(None);
@@ -118,11 +122,7 @@ impl Threads {
         if self.acts_on(&self.pr_reading(thread)?, last.as_ref())? {
             return Ok(None);
         }
-        let known = self.known_pr(thread)?;
-        Ok(match known {
-            Some(known) if self.still_followed(&known).await => Some(known),
-            _ => None,
-        })
+        Ok(self.still_followed(&known).await.then_some(known))
     }
 
     fn reads_stopped(&self) -> CallResult<bool> {
@@ -195,7 +195,7 @@ impl Threads {
             started,
             ..
         } = shared;
-        if let Ok(pr) = &answer {
+        if let Ok(Some(pr)) = &answer {
             let last = self.last_answer.borrow().get(&thread.id).cloned();
             let confirms = match last {
                 Some(last) => same_answer(&last, pr),
@@ -220,9 +220,9 @@ impl Threads {
         }
         self.held(&thread.id, async {
             let unreachable = answer.is_err();
-            let confirmed = answer.as_ref().ok().cloned();
+            let confirmed = answer.as_ref().ok().cloned().flatten();
             let settled = self
-                .settle_pr(thread, &known.branch, gh, reading, answer.map(Some), true)
+                .settle_pr(thread, &known.branch, gh, reading, answer, true)
                 .await?;
             if settled {
                 self.note_read(&thread.id, started);
@@ -404,7 +404,7 @@ impl Threads {
         Ok(head)
     }
 
-    async fn head_branch(&self, dir: &str) -> Option<String> {
+    pub(super) async fn head_branch(&self, dir: &str) -> Option<String> {
         let head = self
             .git(&["-C", dir, "symbolic-ref", "--quiet", "--short", "HEAD"])
             .await

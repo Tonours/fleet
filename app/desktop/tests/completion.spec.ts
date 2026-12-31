@@ -172,7 +172,7 @@ test('The first name of a field waits for no answer', { tag: '@flow' }, async ({
   await composer(page).pressSequentially('voir /pla');
   await page.keyboard.press('Tab');
   await expect(composer(page)).toHaveValue('voir /plan-implement ');
-  expect(held.calls(), 'read again at each name').toBe(1);
+  await expect.poll(held.calls, 'read again at each name').toBe(1);
 });
 
 test('Names that never come leave Enter to the text, and late ones never hide those read since', { tag: '@flow' }, async ({ page }) => {

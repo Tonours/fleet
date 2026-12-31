@@ -1,4 +1,15 @@
+use super::super::tasks::spawn_tracked;
 use super::*;
+use futures_util::stream::{FuturesUnordered, StreamExt};
+use std::future::Future;
+use std::task::Poll;
+
+/// Where the start of a queued item stands once its thread row is written, or
+/// once it ended without one.
+enum Admission {
+    InFlight(Done),
+    Ended(TResult<()>),
+}
 
 impl Threads {
     pub async fn start_routed(
@@ -136,6 +147,7 @@ impl Threads {
             created_by,
             parent: parent.map(|parent| parent.id),
         })?;
+        self.queue_wake.notify_one();
         self.log(&format!(
             "queue {queue}: queued start {id} recorded for {project} ({slug}), {ahead} ahead"
         ));
@@ -188,18 +200,41 @@ impl Threads {
     }
 
     /// Starts the queued starts whose queue has a free slot, oldest first,
-    /// queue by queue in name order. One pass at a time, none while halted
-    /// or paused; an item stays `queued` until its thread row is written.
+    /// queue by queue in name order, none while halted or paused. The starts
+    /// that fit run side by side, and each one that ends makes the pass look
+    /// at the queues again. An item stays `queued` until its thread row is
+    /// written.
     pub async fn queue_pass(self: &Rc<Self>) -> CallResult<()> {
-        if self.queue_running.get() || self.halted() || self.storage.paused()? {
+        let mut turn = self.queue_turn.lock().await;
+        if self.halted() || self.storage.paused()? {
             return Ok(());
         }
-        let _pass = QueuePass::new(self);
         for item in self.storage.queue_waiting()? {
             if let Err(why) = self.replayed(&item)? {
                 self.end_item(&item, QueuedStartState::Cancelled, &why)?;
             }
         }
+        let mut held = HashSet::new();
+        let mut starts = FuturesUnordered::new();
+        loop {
+            for start in self.fill_queues(&mut held).await? {
+                starts.push(async move { start.wait().await });
+            }
+            drop(turn);
+            if starts.next().await.is_none() {
+                return Ok(());
+            }
+            turn = self.queue_turn.lock().await;
+        }
+    }
+
+    /// Admits what fits in the free slots and returns the starts still in
+    /// flight. Only the holder of `queue_turn` calls it, and it writes the
+    /// thread row of an item before it looks at the next one, so the counts of
+    /// slots and of open threads always hold every start made so far. `held`
+    /// keeps the items a mission holds, which let the next one pass.
+    async fn fill_queues(self: &Rc<Self>, held: &mut HashSet<String>) -> CallResult<Vec<Done>> {
+        let mut starts = Vec::new();
         let mut queues: Vec<String> = self
             .storage
             .queue_waiting()?
@@ -208,10 +243,9 @@ impl Threads {
             .collect();
         queues.dedup();
         for queue in queues {
-            let mut held = std::collections::HashSet::new();
             loop {
                 if self.halted() || self.storage.paused()? {
-                    return Ok(());
+                    return Ok(starts);
                 }
                 if self.storage.queue_busy(&queue)? >= self.storage.queue_cap(&queue)? {
                     break;
@@ -247,6 +281,9 @@ impl Threads {
                     );
                     break;
                 }
+                if self.waits_for_a_start(&item)? {
+                    break;
+                }
                 self.queue_logs.borrow_mut().remove(&queue);
                 let fields = match record(Some(&item.params)) {
                     Ok(fields) => fields,
@@ -255,21 +292,14 @@ impl Threads {
                         continue;
                     }
                 };
-                let error = match self
-                    .start_as(
-                        item.created_by.clone(),
-                        parent,
-                        fields,
-                        None,
-                        StartMode::Item(item.id.clone()),
-                        None,
-                        None,
-                    )
-                    .await
-                {
-                    Ok(_) => continue,
-                    Err(error) if error.is_storage() => return Err(error.into()),
-                    Err(error) => error,
+                let error = match self.admit_item(&item, parent, fields).await {
+                    Admission::InFlight(start) => {
+                        starts.push(start);
+                        continue;
+                    }
+                    Admission::Ended(Ok(())) => continue,
+                    Admission::Ended(Err(error)) if error.is_storage() => return Err(error.into()),
+                    Admission::Ended(Err(error)) => error,
                 };
                 if error.message() == MISSION_HELD {
                     held.insert(item.id);
@@ -282,17 +312,108 @@ impl Threads {
 
                 match self.replayed(&item)? {
                     Err(why) => self.end_item(&item, QueuedStartState::Cancelled, &why)?,
+                    Ok(_) if self.waits_for_a_start(&item)? => break,
                     Ok(_) => self.end_item(&item, QueuedStartState::Failed, error.message())?,
                 }
             }
         }
-        Ok(())
+        Ok(starts)
+    }
+
+    /// Runs the start of `item` until its thread row is written, then leaves
+    /// the rest, its worktree and its agent, to a task of its own.
+    async fn admit_item(
+        self: &Rc<Self>,
+        item: &QueuedStart,
+        parent: Option<ThreadRecord>,
+        fields: super::super::asks::Params,
+    ) -> Admission {
+        let admitted = Rc::new(Cell::new(false));
+        let mut start = Box::pin({
+            let (this, admitted) = (Rc::clone(self), Rc::clone(&admitted));
+            let (id, created_by) = (item.id.clone(), item.created_by.clone());
+            async move {
+                this.start_as(
+                    created_by,
+                    parent,
+                    fields,
+                    None,
+                    StartMode::Item(id),
+                    Some(&|_: &str| {
+                        admitted.set(true);
+                        Ok(())
+                    }),
+                    None,
+                )
+                .await
+                .map(|_| ())
+            }
+        });
+        let ended = std::future::poll_fn(|context| match start.as_mut().poll(context) {
+            Poll::Ready(ended) => Poll::Ready(Some(ended)),
+            Poll::Pending if admitted.get() => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        })
+        .await;
+        if let Some(ended) = ended {
+            return Admission::Ended(ended);
+        }
+        let this = Rc::clone(self);
+        Admission::InFlight(spawn_tracked(async move {
+            if let Err(error) = start.await
+                && error.is_storage()
+            {
+                this.report(&error.into());
+            }
+        }))
+    }
+
+    /// Whether a start in flight takes what `item` needs, its ticket or its
+    /// branch in the same repository. `item` waits: it is refused with the name
+    /// of that thread once it has it, or starts if that thread fails. A direct
+    /// start can take it during the checks of `item`, so the question comes again
+    /// before its row is written.
+    pub(super) fn waits_for_a_start(&self, item: &QueuedStart) -> CallResult<bool> {
+        let branch = item.params["branch"].as_str();
+        let tickets = self.tickets(branch, &item.slug);
+        let starting = self.starting_tickets.borrow();
+        if starting
+            .values()
+            .flatten()
+            .any(|ticket| tickets.contains(ticket))
+            && item.parent.is_none()
+            && item.params["discussion"] != true
+        {
+            return Ok(true);
+        }
+        let Some(branch) = branch else {
+            return Ok(false);
+        };
+        let wanted = match item.params["repo"].as_str() {
+            Some(repo) => Some(repo.to_string()),
+            None => self
+                .projects
+                .get(&item.project)
+                .and_then(|project| project.repos.first().cloned()),
+        }
+        .map(|repo| (git_turns::shared(&repo), branch.to_string()));
+        for (id, held) in self.starting_branches.borrow().iter() {
+            if wanted.as_ref() == Some(held)
+                && self
+                    .storage
+                    .thread(id)?
+                    .is_some_and(|thread| thread.branch.is_none())
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Runs a queue pass beside the sweep, so a start waiting on its pane
     /// never holds it; a daemon stop waits for it.
     pub(super) fn queue_tick(self: &Rc<Self>) {
-        if self.queue_running.get() || self.halted() {
+        if self.queue_turn.try_lock().is_err() || self.halted() {
             return;
         }
         let this = Rc::clone(self);
@@ -391,6 +512,7 @@ impl Threads {
             ));
         };
         self.storage.set_queue_cap(&queue, max, &set_by)?;
+        self.queue_wake.notify_one();
         self.log(&format!("queue {queue}: max {max}, set by {set_by}"));
         Ok(json!({ "queue": queue, "max": max }))
     }
@@ -414,6 +536,7 @@ impl Threads {
             return Err(CallError::Range("hold must be true or false".into()));
         };
         self.storage.set_queue_hold(&queue, hold, &set_by)?;
+        self.queue_wake.notify_one();
         let state = if hold { "on" } else { "off" };
         self.log(&format!("queue {queue}: hold {state}, set by {set_by}"));
         Ok(json!({ "queue": queue, "hold": hold }))

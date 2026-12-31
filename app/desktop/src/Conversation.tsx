@@ -128,6 +128,10 @@ type Props = {
   place: Place;
   /** What waits for the owner. It stays at the top with columns, and is one of the messages on one page. */
   opening: ReactNode;
+  /** It stays there beside the day too, in a window of any height. */
+  pinned?: boolean;
+  /** Its field shows alone, under the day: it writes after the last messages, and says itself what it lacks. */
+  alone?: boolean;
   /** On one page the opening comes after the answers given by then, and what was said. A new one brings it to the end. */
   raised: { answers: number };
   /** What the owner answered since the window opened. */
@@ -867,6 +871,8 @@ export function Conversation({
   settle,
   place,
   opening,
+  pinned,
+  alone,
   raised,
   given,
   onRead,
@@ -1864,7 +1870,28 @@ export function Conversation({
     return () => mq.removeEventListener('change', sync);
   }, []);
   const paging = page?.loadedBefore !== before.at(-1);
-  const wide = useMedia(columns);
+  const wide = useMedia(columns) || pinned;
+  if (alone && before.length) setBefore([]);
+  const failed = error && (
+    <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
+      {error}{' '}
+      <Button
+        variant="outline"
+        during="Lecture…"
+        onClick={() => {
+          reload((v) => v + 1);
+          return asked.wait();
+        }}
+      >
+        Recharger
+      </Button>
+    </StatusLabel>
+  );
+  const unkept = (storageIssue || next.refused()) && (
+    <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
+      Stockage local indisponible. Le brouillon ne sera pas conservé.
+    </StatusLabel>
+  );
   const subjects = useContext(ThreadLinks);
   /** An active silence stays in reach even once nothing is followed. */
   const tracked =
@@ -2131,26 +2158,8 @@ export function Conversation({
               <Exchange turn={{ ...leaving, state: 'pending', finished: null, reply: null }} at={poll.at} leaves={uncertain ? 'À vérifier' : 'Envoi…'} />
             </article>
           ),
-          error && (
-            <StatusLabel key="error" as="p" tone="warning" role="alert" className="m-0">
-              {error}{' '}
-              <Button
-                variant="outline"
-                during="Lecture…"
-                onClick={() => {
-                  reload((v) => v + 1);
-                  return asked.wait();
-                }}
-              >
-                Recharger
-              </Button>
-            </StatusLabel>
-          ),
-          (storageIssue || next.refused()) && (
-            <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
-              Stockage local indisponible. Le brouillon ne sera pas conservé.
-            </StatusLabel>
-          ),
+          failed,
+          unkept,
           !page && !error && (
             <p key="reading" aria-live="off" className="m-0">
               {disabled ? 'Dialogue indisponible pour le moment.' : 'Lecture de la conversation…'}
@@ -2178,6 +2187,12 @@ export function Conversation({
           {halted || calls || (!queued && atWork)}
           {!calls && queued}
         </FootLine>
+        {alone && (
+          <div className="mb-2 grid gap-2 empty:hidden">
+            {(!page || paging) && failed}
+            {unkept}
+          </div>
+        )}
         {feedback && (
           <StatusLabel as="p" tone="warning" role="alert" className="mt-0 mb-2">
             {feedback}

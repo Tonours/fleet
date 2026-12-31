@@ -4,7 +4,7 @@ mod common;
 
 use common::support::run;
 use common::temp_dir;
-use fleet::daemon::machine_link::{REMOTE, SSH_OPTIONS, call};
+use fleet::daemon::machine_link::{LinkError, MAX_REPLY, REMOTE, SSH_OPTIONS, call};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::fs;
@@ -123,25 +123,76 @@ fn says_why_there_is_no_result_and_asks_once() {
         let dir = temp_dir();
         let error = json!({"ok": false, "code": "forbidden", "error": "not here"});
         daemon(dir.path(), Some(error));
-        assert_eq!(ask(&served(dir.path()), LIMIT).await, "mini: not here");
+        let answered = LinkError::Answered {
+            code: "forbidden".into(),
+            message: "not here".into(),
+        };
+        assert_eq!(ask(&served(dir.path()), LIMIT).await, answered);
 
         let dir = temp_dir();
         let asked = daemon(dir.path(), None);
         let cut = ask(&served(dir.path()), LIMIT).await;
-        assert!(cut.starts_with("mini: "), "{cut}");
+        assert!(matches!(cut, LinkError::Unknown(_)), "{cut:?}");
         assert_eq!(asked.borrow().len(), 1);
 
         let dir = temp_dir();
         let none = ask(&served(dir.path()), LIMIT).await;
-        assert!(none.contains("cannot reach the daemon"), "{none:?}");
+        assert!(matches!(none, LinkError::NotSent(_)), "{none:?}");
+        assert!(none.to_string().contains("cannot reach the daemon"));
+
+        let missing = ask(&dir.path().join("none"), LIMIT).await;
+        assert!(matches!(missing, LinkError::NotSent(_)), "{missing:?}");
 
         let down = ssh(dir.path(), "echo 'No route to host' >&2; exit 255");
-        assert_eq!(ask(&down, LIMIT).await, "mini: No route to host");
+        let route = LinkError::NotSent("No route to host".into());
+        assert_eq!(ask(&down, LIMIT).await, route);
 
-        let silent = ssh(dir.path(), "exec sleep 30");
-        let from = Instant::now();
-        let late = ask(&silent, Duration::from_millis(300)).await;
-        assert!(late.contains("no reply to machine-start"), "{late:?}");
-        assert!(from.elapsed() < Duration::from_secs(10));
+        let garbled = ssh(dir.path(), "echo ready; read -r asked; echo '{'");
+        let garbled = ask(&garbled, LIMIT).await;
+        assert!(matches!(garbled, LinkError::Unknown(_)), "{garbled:?}");
+
+        for reply in [r#"{"ok":true}"#, "{}", r#"{"ok":false}"#] {
+            let half = ssh(
+                dir.path(),
+                &format!("echo ready; read -r asked; echo '{reply}'"),
+            );
+            let half = ask(&half, LIMIT).await;
+            assert_eq!(half, LinkError::Unknown("unexpected reply".into()));
+        }
+        let empty = "echo ready; read -r asked; echo '{\"ok\":true,\"result\":null}'";
+        let empty = ssh(dir.path(), empty);
+        let empty = call(&empty, "mini", "machine-start", json!({}), LIMIT).await;
+        assert_eq!(empty, Ok(Value::Null));
+
+        let loud = "head -c 300000 /dev/zero | tr '\\0' x >&2\necho 'too late' >&2\necho ready\nread -r asked\necho '{\"ok\":true,\"result\":7}'";
+        let loud = ssh(dir.path(), loud);
+        let loud = call(&loud, "mini", "machine-start", json!({}), LIMIT).await;
+        assert_eq!(loud, Ok(json!(7)), "a full pipe of warnings");
+
+        let (open, close) = (r#"{"ok":true,"result":""#, r#""}"#);
+        for (over, kept) in [(0, true), (1, false)] {
+            let text = MAX_REPLY as usize - open.len() - close.len() - 1 + over;
+            let long = format!(
+                "echo ready\nread -r asked\nprintf '%s' '{open}'\nhead -c {text} /dev/zero | tr '\\0' x\necho '{close}'"
+            );
+            let long = ssh(dir.path(), &long);
+            let long = call(&long, "mini", "machine-start", json!({}), LIMIT).await;
+            let size = long.ok().and_then(|long| long.as_str().map(str::len));
+            assert_eq!(size, kept.then_some(text), "the longest reply");
+        }
+
+        let stuck = ssh(dir.path(), "echo 'waiting for a key' >&2\nexec sleep 30");
+        let stuck = ask(&stuck, Duration::from_millis(1500)).await;
+        let why = "no reply to machine-start in 1 s: waiting for a key";
+        assert_eq!(stuck, LinkError::NotSent(why.into()));
+
+        for (body, sent) in [("", false), ("echo ready\n", true)] {
+            let silent = ssh(dir.path(), &format!("{body}exec sleep 30"));
+            let from = Instant::now();
+            let late = ask(&silent, Duration::from_millis(1500)).await;
+            assert_eq!(matches!(late, LinkError::Unknown(_)), sent, "{late:?}");
+            assert_eq!(late.to_string(), "no reply to machine-start in 1 s");
+            assert!(from.elapsed() < Duration::from_secs(10));
+        }
     });
 }

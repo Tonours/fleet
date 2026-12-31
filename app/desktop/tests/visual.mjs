@@ -22,7 +22,7 @@ if ((await readdir(out)).length) throw new Error('The evidence directory must be
 await loadPrototype();
 
 // Historical five-space transition pins preserved for replaying older commits only.
-// The five-space -> three-space contract uses explicit manifests, never new SHA exceptions.
+// A change of the bar uses explicit manifests, never new SHA exceptions.
 const tree = (sha) => git('rev-parse', sha + '^{tree}');
 const legacy = {
   redesign:

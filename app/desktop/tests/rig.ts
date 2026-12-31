@@ -159,6 +159,8 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await toTools(page);
     await otherViews(page).click();
     await viewOf(page, view).click();
+    /** It leaves a frame later, and keeps the focus and its keys until then when the view was there already. */
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
 }

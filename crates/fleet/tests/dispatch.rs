@@ -571,6 +571,36 @@ fn keeps_here_a_start_on_a_branch_that_is_here_or_that_a_thread_here_is_about_to
         assert_eq!(world.threads(), (1, 0));
         assert_eq!(*world.mini.asked.borrow(), [""; 0]);
 
+        let world = World::new();
+        let storage = &world.hub.storage;
+        storage
+            .record_thread(&NewThread {
+                id: "t0".to_string(),
+                project: "p2".to_string(),
+                slug: "other-clone".to_string(),
+                repo: Some("/another/clone".to_string()),
+                dir: "/d/t0".to_string(),
+                task: "do it".to_string(),
+                created_by: "owner".to_string(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        storage.set_thread_branch("t0", BRANCH).unwrap();
+        start(&world.balancer(full()), &on_branch("one"))
+            .await
+            .unwrap();
+        assert_eq!(
+            *world.mini.asked.borrow(),
+            [""; 0],
+            "on it in another clone"
+        );
+
         let world = Rc::new(World::new());
         let taking = Rc::downgrade(&world);
         let took = Cell::new(false);

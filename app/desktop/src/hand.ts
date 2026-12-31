@@ -1,5 +1,7 @@
 /** Two steps of one scroll are closer than this, and so are a key and the first one it makes. */
 const pause = 150;
+/** A key makes its first step within so many frames, however long a busy window is to draw them. */
+const frames = 4;
 /** No scroll goes on by itself for longer. */
 const longest = 3000;
 /** A busy window gets the steps of a scroll this late: a key pressed meanwhile can come first. */
@@ -33,8 +35,10 @@ export function hand() {
   let moved = -Infinity;
   /** How far it last went with nothing told since. Safari can move it a moment before it tells of the wheel. */
   let ahead = 0;
-  /** When they last pressed a key that leads up. */
+  /** When they last pressed a key that leads up, and the frames in which its first step can still come. */
   let pressed = -Infinity;
+  let due = 0;
+  let next = 0;
   let sent = -Infinity;
   /** The page was scrolling when they sent something, and they did nothing since. */
   let still = false;
@@ -63,6 +67,9 @@ export function hand() {
     rose = deltaY < 0 ? told : -Infinity;
     if (deltaY > 0) risen = Math.min(0, risen);
   };
+  const draws = () => {
+    if (--due) next = requestAnimationFrame(draws);
+  };
   const press = (act: Event) => {
     const key = act instanceof KeyboardEvent ? act.key : '';
     const writes = act.target instanceof Element && !!act.target.closest('input, textarea, select');
@@ -70,13 +77,18 @@ export function hand() {
     acts();
     const up = rises.includes(key);
     pressed = up ? performance.now() : -Infinity;
-    if (up) rose = pressed;
+    cancelAnimationFrame(next);
+    due = up ? frames : 0;
+    if (up) {
+      rose = pressed;
+      next = requestAnimationFrame(draws);
+    }
     risen = up ? 0 : Math.min(0, risen);
     ahead = 0;
   };
   const rests = () => still && performance.now() - sent < longest;
   /** One press says it: the first step that the page makes then is enough. */
-  const keyed = () => performance.now() - pressed < pause;
+  const keyed = () => due > 0 || performance.now() - pressed < pause;
 
   return {
     acts,
@@ -113,7 +125,8 @@ export function hand() {
     },
     /** They are on their way up. */
     get climbs() {
-      return !rests() && recent(rose) && recent(moved) && risen >= (keyed() ? 1 : climb);
+      const key = keyed();
+      return !rests() && (key || recent(rose)) && recent(moved) && risen >= (key ? 1 : climb);
     },
     /** An act anywhere can lead `box` somewhere: a link in another column, a shortcut. */
     attach(box: HTMLElement) {

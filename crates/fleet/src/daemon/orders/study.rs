@@ -202,21 +202,6 @@ impl Place {
             .filter(|(binding, _)| one.body["binding"] == *binding)
     }
 
-    fn matches(&self, one: &Improvement) -> bool {
-        self.matching(one).is_some()
-    }
-
-    fn recognizes(&self, one: &Improvement, record: &Learning) -> bool {
-        let launch = record.get("launch");
-        let Some(repo) = launch["legacyRepo"].as_str() else {
-            return self.matches(one);
-        };
-        one.state == ImprovementState::Started
-            && repo == self.repo
-            && Launch::checkout(&self.project.slug, repo, "project")
-                .is_some_and(|(key, _)| one.body["binding"] == key)
-    }
-
     fn route(&self) -> &'static str {
         if self.rules {
             "etabli"
@@ -557,11 +542,8 @@ impl Orders {
         let mut from = BTreeSet::new();
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
-            let place = self.target(&one)?;
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
-            let bound = place
-                .as_ref()
-                .is_some_and(|place| place.recognizes(&one, &record));
+            let route = self.bound_route(&one, &record)?;
             let mut progress = self.progress(&one, &record, &mut readings)?;
             let after = &progress["comparison"]["after"];
             let ids: BTreeSet<_> = [
@@ -576,11 +558,11 @@ impl Orders {
             if !ids.is_empty() {
                 progress["witnesses"] = self.storage.order_labels(&ids)?;
             }
-            progress["bound"] = json!(bound);
+            progress["bound"] = json!(route.is_some());
             progress["route"] = if one.state == ImprovementState::Started {
                 record.get("launch")["route"].clone()
             } else {
-                json!(place.filter(|_| bound).map(|p| p.route()))
+                json!(route)
             };
             let mut body = one.body;
             if let Some(fields) = body.as_object_mut() {
@@ -656,15 +638,44 @@ impl Orders {
             })
     }
 
-    pub(super) fn bound_route(&self, one: &Improvement) -> CallResult<Option<&'static str>> {
-        Ok(self
-            .target(one)?
-            .filter(|p| p.matches(one))
-            .map(|p| p.route()))
-    }
-
-    pub(super) fn still_bound(&self, one: &Improvement, record: &Learning) -> CallResult<bool> {
-        Ok(self.target(one)?.is_some_and(|p| p.recognizes(one, record)))
+    pub(super) fn bound_route<'a>(
+        &self,
+        one: &Improvement,
+        record: &'a Learning,
+    ) -> CallResult<Option<&'a str>> {
+        if one.state != ImprovementState::Started {
+            return Ok(self
+                .target(one)?
+                .filter(|p| p.matching(one).is_some())
+                .map(|p| p.route()));
+        }
+        // The work itself can add or remove a Fleet manifest. Check that the
+        // owner still holds the checkout in its role at admission, even if a
+        // new study would no longer offer it as a shared target.
+        let launch = record.get("launch");
+        let projects = self.projects.snapshot();
+        let Some(project) = projects
+            .iter()
+            .find(|p| one.body["target"] == p.slug && launch["project"] == p.slug)
+        else {
+            return Ok(None);
+        };
+        let legacy = launch["legacyRepo"].as_str();
+        let route = match (legacy, launch["route"].as_str()) {
+            (Some(_), None) => "project",
+            (None, Some(route @ ("order" | "thread" | "fleet" | "etabli")))
+                if launch["binding"] == one.body["binding"] =>
+            {
+                route
+            }
+            _ => return Ok(None),
+        };
+        let held = project.repos.iter().any(|repo| {
+            legacy.is_none_or(|old| old == repo)
+                && Launch::checkout(&project.slug, repo, route)
+                    .is_some_and(|(key, _)| one.body["binding"] == key)
+        });
+        Ok(held.then_some(route))
     }
 
     fn target(&self, one: &Improvement) -> CallResult<Option<Place>> {

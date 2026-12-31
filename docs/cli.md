@@ -507,8 +507,10 @@ A missing or changed checkout prevents activation.
 
 The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli
-targets. A shared proposal must refer to the same checkout. Changing how a
-project takes work leaves the identity of already delivered work intact.
+targets. A shared proposal must refer to the same checkout. An open proposal
+requires the route it was offered. Once work starts, Fleet uses the route
+recorded at launch, even if the change adds or removes the Fleet manifest.
+The project must still hold the original checkout for activation.
 The reader sees whether the owner edited a brief before launch. The verdict
 applies to the work as launched. A new verdict brings the proposal back to
 the top of recent decisions.

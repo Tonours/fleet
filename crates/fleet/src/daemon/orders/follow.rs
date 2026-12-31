@@ -252,7 +252,7 @@ impl Orders {
                 json!({"value":f.verdict,"finding":f.finding.trim(),"orders":f.orders}),
             )
         } else {
-            if record.at("activate").is_some() || !self.still_bound(&one, &record)? {
+            if record.at("activate").is_some() || self.bound_route(&one, &record)?.is_none() {
                 return Err(CallError::refused(
                     "only a merged change on the original target can be activated once",
                 ));
@@ -265,7 +265,7 @@ impl Orders {
                         "the original pull request could not be confirmed as merged",
                     ));
                 }
-                if !self.still_bound(&one, &record)? || self.work(&one, &record)? != work {
+                if self.bound_route(&one, &record)?.is_none() || self.work(&one, &record)? != work {
                     return Err(changed());
                 }
                 proof["confirmed"] = json!({"repo":repo,"number":number});

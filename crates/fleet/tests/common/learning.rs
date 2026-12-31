@@ -943,6 +943,42 @@ fn a_partially_unread_diff_keeps_known_test_losses_without_proving_a_clean_chang
 }
 
 #[test]
+fn stalls_without_wake_facts_count_once_per_order_in_diagnostics_and_cases() {
+    run(async {
+        let made = Studied::new(0, true, Some(&[measured("stall")]));
+        for slug in ["n0", "n1"] {
+            closed(
+                &made.env,
+                &made.repo,
+                slug,
+                None,
+                &[("stalled", json!({})), ("stalled", json!({}))],
+            );
+        }
+        closed(&made.env, &made.repo, "woke", None, &[("wake", json!({}))]);
+        closed(&made.env, &made.repo, "unknown", None, &[]);
+        let page = made.call(json!({})).await.unwrap();
+        let diag = &page["diagnostics"];
+        let stall = &diag["metrics"]["stall"];
+        assert_eq!(stall["eligible"], 3);
+        assert_eq!(stall["unknown"], 1);
+        assert_eq!(stall["affected"], 2);
+        assert_eq!(
+            diag["recurring"],
+            json!([{"metric":"stall","affected":2,"projects":["p1"]}])
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let case = made
+            .call(json!({"act":"experiment","id":"i1-1"}))
+            .await
+            .unwrap();
+        assert_eq!(case["signals"]["eligible"], 3);
+        assert_eq!(case["signals"]["affected"], 2);
+    });
+}
+
+#[test]
 fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_only() {
     run(async {
         let made = Studied::new(0, true, None);
@@ -2235,6 +2271,95 @@ fn clipping_the_digest_preserves_validated_counts_and_a_partial_reread_cannot_er
         let next = made.settled().await;
         assert_eq!(next["last"]["partial"], 1);
         assert_eq!(next["diagnostics"]["metrics"]["context"]["affected"], 1);
+    });
+}
+
+#[test]
+fn a_project_becoming_fleet_keeps_the_launched_order_but_blocks_a_pending_one() {
+    run(async {
+        let made = Studied::new(
+            1,
+            true,
+            Some(&[measured("check"), improvement("later", "p1")]),
+        );
+        let id = work(&made).await;
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let root = Path::new(&made.repo);
+        let marker = root.join("crates/fleet");
+        std::fs::create_dir_all(&marker).unwrap();
+        std::fs::write(marker.join("Cargo.toml"), "").unwrap();
+        let page = made.call(json!({})).await.unwrap();
+        let item = |id: &str| {
+            page["improvements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["id"] == id)
+                .unwrap()
+        };
+        let one = item("i1-1");
+        assert_eq!(one["learning"]["stage"], "merged");
+        assert_eq!(one["learning"]["route"], "order");
+        assert_eq!(one["learning"]["bound"], true);
+        assert_eq!(item("i1-2")["learning"]["bound"], false);
+        assert!(made.call(json!({"act":"start","id":"i1-2"})).await.is_err());
+        let case = made
+            .call(json!({"act":"experiment","id":"i1-1"}))
+            .await
+            .unwrap();
+        assert_eq!(case["target"], "project");
+        let activate = record("i1-1", revision(one), json!({"kind":"activate"}));
+        let away = root.with_extension("before");
+        std::fs::rename(root, &away).unwrap();
+        std::fs::create_dir(root).unwrap();
+        assert!(made.call(activate.clone()).await.is_err());
+        assert!(
+            made.call(json!({"act":"experiment","id":"i1-1"}))
+                .await
+                .is_err()
+        );
+        std::fs::remove_dir(root).unwrap();
+        std::fs::rename(away, root).unwrap();
+        made.call(activate).await.unwrap();
+    });
+}
+
+#[test]
+fn delivered_shared_work_keeps_its_route_even_when_the_marker_disappears() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("check")]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET project='p2', repo='/elsewhere' WHERE id='o-n0'",
+            [],
+        )
+        .unwrap();
+        let marker = Path::new(&made.repo).join("crates/fleet");
+        std::fs::create_dir_all(&marker).unwrap();
+        let manifest = marker.join("Cargo.toml");
+        std::fs::write(&manifest, "").unwrap();
+        let id = work(&made).await;
+        assert_eq!(conn.execute(
+            "UPDATE threads SET state='resolved',resolution='merged',resolved_at=created_at WHERE id=?",
+            [&id],
+        ).unwrap(), 1);
+        std::fs::remove_file(manifest).unwrap();
+        let one = proposal(&made).await;
+        assert_eq!(one["learning"]["route"], "fleet");
+        assert_eq!(one["learning"]["bound"], true);
+        let case = made
+            .call(json!({"act":"experiment","id":"i1-1"}))
+            .await
+            .unwrap();
+        assert_eq!(case["target"], "fleet");
+        made.call(record("i1-1", revision(&one), json!({"kind":"activate"})))
+            .await
+            .unwrap();
     });
 }
 

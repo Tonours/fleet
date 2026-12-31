@@ -187,7 +187,8 @@ impl Reading {
                 read.partial_cost = true;
             }
         }
-        read.signal(Metric::Stall, count("wake") > 0, count("stalled") > 0);
+        let stalled = count("stalled") > 0;
+        read.signal(Metric::Stall, stalled || count("wake") > 0, stalled);
         read.signal(
             Metric::Attention,
             read.questions.is_some(),

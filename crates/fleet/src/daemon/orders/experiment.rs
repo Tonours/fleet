@@ -21,14 +21,14 @@ impl Orders {
             .ok_or_else(|| CallError::refused("no such pending or started improvement"))?;
         let metric = serde_json::from_value::<Metric>(one.body["metric"].clone())
             .map_err(|_| CallError::refused("this proposal predates measurements"))?;
-        let Some(route) = self.bound_route(&one)? else {
+        let record = self.storage.learning(Subject::Improvement(id))?;
+        let Some(route) = self.bound_route(&one, &record)? else {
             return Err(CallError::refused("study the current target again"));
         };
         let target = match route {
             "fleet" | "etabli" => route,
             _ => "project",
         };
-        let record = self.storage.learning(Subject::Improvement(id))?;
         let study = self
             .storage
             .study(one.study)?

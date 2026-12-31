@@ -133,6 +133,7 @@ function List({ id, acts, names, at, take }: {
       role="listbox"
       aria-label="Commandes et skills"
       data-part="completion"
+      data-side="top"
       // The field keeps the focus and its caret.
       onMouseDown={(e) => e.preventDefault()}
       className="picker-list absolute inset-x-0 bottom-full z-30 mb-2 [--available-height:min(20rem,40vh)] [--available-width:100%]"

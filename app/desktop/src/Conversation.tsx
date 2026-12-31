@@ -102,6 +102,7 @@ import { dateLabel, momentLabel, unsent } from './board';
 import { away, host, onReturn, onToField } from './phone';
 import { linearTicket } from './planning';
 import type { Cursor, Reading, Scope } from './desktop';
+import { fades } from './fades';
 import { doubtful, Followup } from './Followup';
 import { QueuedMessages, type ChiefQueue } from './ChiefQueue';
 
@@ -273,12 +274,12 @@ function SentAttachmentChip({ item }: { item: ParsedAttachment }) {
     return (
       <figure
         data-part="sent-attachment"
-        className="m-0 overflow-hidden rounded-xl border border-edge has-[button:focus-visible]:border-foreground"
+        className="m-0 overflow-hidden rounded-xl border border-edge has-[button:focus-visible]:outline-2 has-[button:focus-visible]:outline-offset-2 has-[button:focus-visible]:outline-ring"
       >
         <ImagePreview
           src={src}
           name={item.name}
-          className="block cursor-zoom-in focus-visible:-outline-offset-2"
+          className="block cursor-zoom-in outline-none"
         >
           <img src={src} alt="" className="block max-h-40 min-h-10 max-w-52 min-w-10 object-cover" />
         </ImagePreview>
@@ -388,7 +389,7 @@ function ProfilePicker({
       <div data-part="profile-picker" className="min-w-0">
         <Select.Trigger
           aria-label="Choisir le profil et le modèle"
-          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
+          className="flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-secondary disabled:cursor-default disabled:opacity-50 phone:h-11"
         >
           {selected ? (
             <>
@@ -406,11 +407,11 @@ function ProfilePicker({
         </Select.Trigger>
       </div>
       <Select.Portal>
-        <Select.Positioner side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
+        <Select.Positioner ref={fades} side="top" sideOffset={8} align="start" alignItemWithTrigger={false} className="z-30">
           <Select.Popup
             data-part="profile-list"
             aria-label="Profils Fleet"
-            className="picker-list arrive w-[23rem]"
+            className="picker-list w-[23rem]"
           >
             <Back close={() => root.current?.close()} />
             {staleProfileId && (
@@ -2084,7 +2085,7 @@ export function Conversation({
             data-part="follow-latest"
             aria-label="Dernier message"
             title="Revenir au dernier message"
-            className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-sm bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
+            className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-md bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
               onToField(atRest.current ?? composerInput.current);
@@ -2161,7 +2162,7 @@ export function Conversation({
           <form
             data-dragging={dragging ? 'true' : undefined}
             className={cn(
-              'composer-box relative transition-colors',
+              'composer-box relative',
               wake && 'isolate bg-transparent hover:border-muted-foreground has-[>button:focus-visible]:[--muted-foreground:var(--foreground)]',
               dragging && 'border-dashed border-foreground/50 bg-secondary/80',
             )}
@@ -2217,9 +2218,12 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="absolute top-1 right-1 inline-flex size-4 items-center justify-center rounded-sm bg-background/90 text-foreground transition-colors hover:bg-surface-strong pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:bg-clip-content pointer-coarse:pt-1 pointer-coarse:pr-1 pointer-coarse:pb-5 pointer-coarse:pl-5"
+                        className="group/remove absolute top-1 right-1 flex outline-none pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:size-11 pointer-coarse:items-start pointer-coarse:justify-end pointer-coarse:p-1"
                       >
-                        <X aria-hidden className="size-2.5" />
+                        <X
+                          aria-hidden
+                          className="size-4 rounded-xs bg-background/90 p-0.75 text-foreground -outline-offset-2 outline-ring group-hover/remove:bg-surface-strong group-focus-visible/remove:outline-2 motion-safe:transition-[background-color] pointer-coarse:size-5 pointer-coarse:p-1.25"
+                        />
                       </button>
                     </div>
                   ) : (
@@ -2237,7 +2241,7 @@ export function Conversation({
                         type="button"
                         aria-label={`Retirer ${item.name}`}
                         onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== item.id))}
-                        className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
+                        className="inline-flex size-4 shrink-0 items-center justify-center rounded-xs text-muted-foreground hover:bg-secondary motion-safe:transition-[color,background-color] hover:text-foreground pointer-coarse:-my-1 pointer-coarse:-mr-2.5 pointer-coarse:size-11"
                       >
                         <X aria-hidden className="size-3" />
                       </button>

@@ -10,7 +10,7 @@ import { marked, type Token, type Tokens } from 'marked';
 export type ThreadLink = (token: string) => (Way & { name?: string }) | null;
 export const ThreadLinks = createContext<ThreadLink | null>(null);
 
-const codeClass = 'rounded-sm bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
+const codeClass = 'rounded-xs bg-secondary px-1 py-0.5 font-mono text-sm text-foreground';
 
 function InlineCode({ text }: { text: string }) {
   const way = useContext(ThreadLinks)?.(text);
@@ -89,7 +89,7 @@ function content(tokens: Token[] = [], context?: string, line = false): ReactNod
               aria-label={token.checked ? 'Tâche terminée' : 'Tâche à faire'}
               checked={token.checked}
               disabled
-              className="m-0 size-full appearance-none rounded-sm border border-input checked:border-foreground checked:bg-foreground disabled:opacity-100 forced-colors:appearance-auto"
+              className="m-0 size-full appearance-none rounded-xs border border-input checked:border-foreground checked:bg-foreground disabled:opacity-100 forced-colors:appearance-auto"
             />
             {token.checked && <Check aria-hidden className="pointer-events-none absolute inset-0 size-full p-px text-background forced-colors:hidden" strokeWidth={3} />}
           </span>

@@ -247,13 +247,18 @@ test('The button that sends stays full and as wide, and what follows the card mo
   await option(page).first().click();
   const answer = rig.holdRequest('answer');
   const send = card(page).locator('button[data-variant=default]');
-  const shown = () => send.evaluate((el) => [el.getBoundingClientRect().width, getComputedStyle(el).opacity]);
+  const shown = () =>
+    send.evaluate((el) => {
+      const { backgroundColor, opacity } = getComputedStyle(el);
+      return [el.getBoundingClientRect().width, backgroundColor, opacity];
+    });
   const before = await shown();
   await send.click();
+  await page.mouse.move(0, 0);
   await expect(send).toHaveText(/Envoi…/);
   await expect(send.locator('[data-part=turning]')).toBeVisible();
   await expect(send).toBeFocused();
-  expect(await shown()).toEqual(before);
+  await expect.poll(shown).toEqual(before);
   await send.click({ force: true });
   expect(answer.calls()).toBe(1);
   const place = card(page).locator('..');

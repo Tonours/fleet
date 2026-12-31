@@ -10,5 +10,5 @@ const tones = {
 
 /** The colour of a state, beside its words. */
 export function Dot({ tone = 'muted', className }: { tone?: keyof typeof tones; className?: string }) {
-  return <span aria-hidden data-part="dot" className={cn('size-2 shrink-0 rounded-xs', tones[tone], className)} />;
+  return <span aria-hidden data-part="dot" className={cn('size-2 shrink-0 rounded-full', tones[tone], className)} />;
 }

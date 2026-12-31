@@ -226,13 +226,19 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
-  await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeVisible();
+  const send = page.getByRole('button', { name: 'Envoyer', exact: true });
+  await expect(send).toBeVisible();
   expect(await filled(page)).toEqual(['M’en parler']);
   await input.fill('Point rapide');
   expect(await filled(page)).toEqual(['Envoyer']);
+  await input.fill('');
+  expect(await send.evaluate((el) => el.getAnimations().length), 'no moment with two of them').toBe(0);
+  expect(await filled(page)).toEqual(['M’en parler']);
+  await input.fill('Point rapide');
   state.offline = true;
   await refresh();
-  expect(await filled(page)).toEqual(['Envoyer']);
+  await expect(send).toBeDisabled();
+  expect(await filled(page)).toEqual([]);
   await choose(page, 'macbook-work');
   await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
   expect(await filled(page)).toEqual(['Réessayer']);
@@ -240,7 +246,7 @@ test('T3 · talking or retrying leads when there is nothing to answer', { tag: '
 
 for (const colorScheme of ['light', 'dark'] as const)
   test(
-    `T4 · fields and secondary actions show a 3:1 outline, ${colorScheme}`,
+    `T4 · fields show a 3:1 outline, ${colorScheme}`,
     { tag: '@flow' },
     async ({ page }) => {
       test.setTimeout(60000);

@@ -324,9 +324,9 @@ for (const colorScheme of ['light', 'dark'] as const)
       await open(page, adjust, true, true);
       await page.keyboard.press('Control+k');
       await expect(box(page)).toBeFocused();
-      const [tint, darker] = await palette(page).evaluate((dialog) => {
+      const [tint, line, ring] = await palette(page).evaluate((dialog) => {
         const probe = dialog.appendChild(document.createElement('i'));
-        const colors = ['--surface-strong', '--muted-foreground'].map((token) => {
+        const colors = ['--surface-strong', '--input', '--ring'].map((token) => {
           probe.style.color = `var(${token})`;
           return getComputedStyle(probe).color;
         });
@@ -360,9 +360,9 @@ for (const colorScheme of ['light', 'dark'] as const)
       }
       const field = await box(page).evaluate((el) => {
         const s = getComputedStyle(el);
-        return [s.borderTopColor, s.borderTopWidth, s.outlineStyle];
+        return [s.borderTopColor, s.borderTopWidth, s.outline];
       });
-      expect(field).toEqual([darker, '1px', 'none']);
+      expect(field).toEqual([line, '1px', `2px solid ${ring}`]);
     },
   );
 

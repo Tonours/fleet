@@ -73,20 +73,26 @@ test('G2 · texts and signs read on every ground they can meet', () => {
     const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
     return (high + 0.05) / (low + 0.05);
   };
-  const calm = ['background', 'surface-subtle', 'secondary'];
+  const calm = ['background', 'surface-subtle', 'secondary', 'control', 'control-hover'];
   for (const theme of [light, { ...light, ...dark }])
     for (const [names, grounds, least] of [
       [['foreground', 'warning', 'destructive', 'success'], [...calm, 'surface-strong'], 4.5],
-      // On the tint of the keyboard and of a press, the muted words turn to ink.
-      [['muted-foreground'], calm, 4.5],
+      // On what is pressed, the muted words turn to ink.
+      [['muted-foreground'], [...calm, 'chip'], 4.5],
       [['attention'], [...calm, 'surface-strong'], 3],
-      [['input'], calm, 3],
+      [['input'], ['background', 'surface-subtle', 'secondary'], 3],
+      [['ring'], [...calm, 'surface-strong'], 3],
     ])
       for (const name of names)
         for (const ground of grounds) {
           const value = ratio(theme[name], theme[ground]);
           assert.ok(value >= least, `${name} on ${ground}, ${theme.background}: ${value.toFixed(2)}`);
         }
+});
+
+test('G2 · the ring of the keyboard is there at once', () => {
+  // These lists of Tailwind hold the colour of an outline.
+  for (const list of ['transition-colors', 'transition-all']) assert.deepEqual(holding(list), []);
 });
 
 test('G2 · no ground has a colour of its own', () => {

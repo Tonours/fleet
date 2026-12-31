@@ -31,7 +31,7 @@ function Draft({ draft, desk: { scope, orders, offline, open } }: { draft: Order
   const order = goes ?? known.find((one) => sameAs(one, draft))?.id;
   const takes = page?.projects.includes(project);
   return (
-    <section aria-label={`Ordre écrit par le Chief : ${slug}`} data-part="order-draft" className="my-3 grid gap-3 rounded-md border border-edge p-4">
+    <section aria-label={`Ordre écrit par le Chief : ${slug}`} data-part="order-draft" className="my-3 grid gap-3 rounded-lg border border-edge p-4">
       <p className="m-0 text-sm/5 text-muted-foreground">
         {order ? 'Ordre lancé' : 'Ordre à lancer'} · {[project, repo?.split('/').pop(), slug].filter(Boolean).join(' · ')}
       </p>

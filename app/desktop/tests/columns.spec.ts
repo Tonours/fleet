@@ -819,9 +819,9 @@ test('A choice gets square corners with its image, not while the image loads', {
   await open(page, undefined, true, true, { compare: true });
   const choice = page.locator('[data-part=option]').first();
   await expect(choice).toBeVisible();
-  await expect(choice).toHaveCSS('border-top-left-radius', '6px');
+  await expect(choice).toHaveCSS('border-top-left-radius', '9px');
   await page.evaluate(() => dispatchEvent(new Event('images')));
   await expect(page.locator('[data-part=ask-decision] img').first()).toBeVisible();
   await expect(choice).toHaveCSS('border-top-left-radius', '0px');
-  await expect(choice).toHaveCSS('border-bottom-left-radius', '6px');
+  await expect(choice).toHaveCSS('border-bottom-left-radius', '9px');
 });

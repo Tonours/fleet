@@ -445,7 +445,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
                 key={id}
                 variant="ghost"
                 aria-current={view === id || undefined}
-                className="rounded-none aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
+                className="rounded-none -outline-offset-2 aria-[current]:text-foreground aria-[current]:shadow-[inset_0_-2px_var(--foreground)]"
                 onClick={() => show(id)}
               >
                 {name}

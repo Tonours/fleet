@@ -55,7 +55,7 @@ export function FileChanges({
                     event.preventDefault();
                     fold(file.path, !open.has(file.path));
                   }}
-                  className="cursor-pointer list-none hover:bg-accent [&::-webkit-details-marker]:hidden"
+                  className="cursor-pointer list-none hover:bg-accent -outline-offset-2 [&::-webkit-details-marker]:hidden"
                 >
                   <span className={row}>
                     <ChevronRight
@@ -72,7 +72,7 @@ export function FileChanges({
                   role="group"
                   tabIndex={0}
                   aria-label={'Changements de ' + file.path}
-                  className="m-0 overflow-x-auto pb-3 font-mono text-sm/6 text-muted-foreground [tab-size:2] focus-visible:bg-secondary"
+                  className="m-0 overflow-x-auto pb-3 font-mono text-sm/6 text-muted-foreground [tab-size:2] -outline-offset-2"
                 >
                   <code className="block w-max min-w-full">
                     <Changes patch={file.patch} />

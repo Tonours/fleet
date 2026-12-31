@@ -2,6 +2,7 @@ import { Search } from 'lucide-react';
 import { useCallback, useRef } from 'react';
 import { cn } from '#lib/utils';
 import { keyOf, spaces, type Space } from '../desktop';
+import { moving } from '../motion';
 import { Button } from './ui/button';
 import { Kbd } from './ui/kbd';
 
@@ -35,10 +36,11 @@ export function Spaces({
     const here = el.getBoundingClientRect();
     const before = left.current;
     left.current = undefined;
-    if (before?.width && here.width && before.top === here.top && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    const timed = moving();
+    if (timed && before?.width && here.width && before.top === here.top)
       el.animate(
         [{ transformOrigin: '0 0', transform: `translateX(${before.left - here.left}px) scaleX(${before.width / here.width})` }, { transformOrigin: '0 0', transform: 'none' }],
-        { duration: 160, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+        timed('settle', 'out'),
       );
   }, []);
   return (
@@ -51,7 +53,7 @@ export function Spaces({
           <button
             key={id}
             type="button"
-            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground phone:px-2"
+            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 -outline-offset-2 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground phone:px-2"
             aria-current={space === id ? 'page' : undefined}
             aria-keyshortcuts={letters ? keyOf(id, ids) : undefined}
             aria-describedby={news[id] ? 'news-' + id : undefined}
@@ -63,7 +65,7 @@ export function Spaces({
             <span>{spaces[id]}</span>
             {id === 'factory' && waiting > 0 && (
               <span className="ml-2 text-foreground tabular-nums">
-                <span aria-hidden data-part="dot" className="mr-1.5 inline-block size-1.5 rounded-xs bg-attention align-middle" />
+                <span aria-hidden data-part="dot" className="mr-1.5 inline-block size-1.5 rounded-full bg-attention align-middle" />
                 {waiting}
                 <span className="sr-only"> pour toi</span>
               </span>
@@ -73,7 +75,7 @@ export function Spaces({
               <span
                 aria-hidden
                 data-part="dot"
-                className={cn('absolute top-3.5 right-0.75 size-1.5 rounded-xs', id === 'chief' ? 'bg-attention' : 'bg-input')}
+                className={cn('absolute top-3.5 right-0.75 size-1.5 rounded-full', id === 'chief' ? 'bg-attention' : 'bg-input')}
               />
             )}
             {letters && (
@@ -98,8 +100,8 @@ export function Spaces({
         )}
       </nav>
       <Button
-        variant="ghost"
-        className="my-1 h-8 max-w-60 min-w-0 grow basis-40 justify-start self-center rounded-md border-edge bg-background px-1.5 pl-2.5 font-normal hover:border-input hover:bg-background phone:my-0 phone:size-11 phone:flex-none phone:justify-center phone:border-transparent phone:bg-transparent phone:p-0"
+        variant="outline"
+        className="my-1 h-8 max-w-60 min-w-0 grow basis-40 justify-start self-center px-1.5 pl-2.5 font-normal text-muted-foreground hover:text-foreground phone:my-0 phone:size-11 phone:flex-none phone:justify-center phone:border-transparent phone:bg-transparent phone:p-0 phone:shadow-none"
         aria-label="Rechercher"
         aria-keyshortcuts="Control+K Meta+K"
         onClick={search}

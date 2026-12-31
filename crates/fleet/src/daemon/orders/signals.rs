@@ -272,6 +272,9 @@ impl Orders {
                 continue;
             }
             planned += 1;
+            if order.closed_at.is_none() {
+                continue;
+            }
             if result.cause == "plan" {
                 failures += 1;
             } else if result.outcome != "clear" && result.cause == "unknown" {

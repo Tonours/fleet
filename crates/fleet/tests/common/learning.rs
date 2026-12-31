@@ -579,6 +579,29 @@ fn a_reused_thread_cannot_supply_a_merge_and_an_abandoned_order_cannot_activate(
 }
 
 #[test]
+fn open_pilot_plans_are_not_failed_orders_with_unknown_causes() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for slug in ["first", "second"] {
+            closed(&made.env, &made.repo, slug, None, &[("plan", json!({}))]);
+        }
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='building',closed_at=NULL",
+                [],
+            )
+            .unwrap();
+        let page = made.orders.page(None).unwrap();
+        assert_eq!(
+            page["study"]["diagnostics"]["pilot"],
+            json!({
+                "orders":2, "planned":2, "failures":0, "unknown":0, "decision":"monitor"
+            })
+        );
+    });
+}
+
+#[test]
 fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_only() {
     run(async {
         let made = Studied::new(0, true, None);
@@ -853,6 +876,37 @@ fn a_new_study_gets_scoped_decisions_and_outcomes_without_copying_unrelated_brie
         assert_eq!(asked["orders"][0]["outcome"]["cause"], "execution");
         assert_eq!(asked["orders"][0]["signals"]["check"], 1);
         assert!(asked["diagnostics"]["metrics"]["check"]["eligible"].is_u64());
+    });
+}
+
+#[test]
+fn a_step_keeps_its_history_when_the_owner_rewords_its_ask() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let step = |ask: &str| json!({"steps":[{"name":"weakened-tests","ask":ask}]});
+        let prior = step("Name the removed tests.");
+        for slug in ["one", "two"] {
+            closed(
+                &made.env,
+                &made.repo,
+                slug,
+                Some(&prior),
+                &handed_over(&json!([]), &json!(["test.js"])),
+            );
+        }
+        let line = line_of(&made.orders);
+        let changed = set_line(
+            &made.orders,
+            &line["revision"],
+            &step("Explain every removed test."),
+        )
+        .unwrap();
+        let rule = &changed["health"]["rules"][0];
+        assert_eq!(rule["label"], "weakened-tests");
+        assert_eq!(rule["exposures"], 2);
+        assert_eq!(rule["eligible"], 2);
+        assert_eq!(rule["recurrences"], 2);
+        assert_eq!(rule["suggestion"], "promote");
     });
 }
 

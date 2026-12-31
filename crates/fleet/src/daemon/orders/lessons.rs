@@ -411,8 +411,13 @@ fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
         let problem = all
             .iter()
             .copied()
-            .find(|t| t.answer().step.as_ref() == Some(step));
-        show("steps", &step.name, &|l| l.steps.contains(step), problem);
+            .find(|t| t.answer().step.is_some_and(|one| one.name == step.name));
+        show(
+            "steps",
+            &step.name,
+            &|l| l.steps.iter().any(|one| one.name == step.name),
+            problem,
+        );
     }
     if line.threat_always {
         show(

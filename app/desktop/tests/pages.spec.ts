@@ -167,10 +167,13 @@ for (const size of ['phone', 'two'] as const)
     const starts = async (label: string) => {
       const pane = page.getByRole('complementary', { name: label });
       await expect(pane).toBeVisible();
-      const head = (await pane.locator('[data-part=head]').boundingBox())!;
-      const { top } = await firstLine(pane.locator('.scroller'));
-      /** The box of a letter is a whole number of pixels, its line is not. */
-      expect(Math.round(top - head.y - head.height), label).toBe(24);
+      /** The box of a letter is a whole number of pixels, its line is not. On a phone it gets there as the frame ends. */
+      const under = async () => {
+        const head = (await pane.locator('[data-part=head]').boundingBox())!;
+        const { top } = await firstLine(pane.locator('.scroller'));
+        return Math.round(top - head.y - head.height);
+      };
+      await expect.poll(under, label).toBe(24);
     };
     await opens(page, 'Filtres de recherche');
     await starts('Discussion · Filtres de recherche');

@@ -481,6 +481,15 @@
       @variant phone { gap: 0.25rem; min-height: 3.25rem }
     }
     #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
+    /* The bar can take two lines, and so can this head over it. The page, and a line above it, start right under the
+       head, and what the page covers stays where it is. */
+    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) {
+      position: static;
+      margin-bottom: calc(var(--cover) - var(--bar));
+      border-color: transparent;
+      background: none;
+    }
+    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > :first-child { margin-top: calc(var(--bar) - var(--cover)) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
@@ -881,8 +890,6 @@
     }
     @media (height < 30rem) { textarea { max-height: 7rem } }
     @media (height < 20rem) { textarea { max-height: 3.5rem } }
-    /* The bar can take two lines. The page that covers it has one. */
-    header:has(~ [data-part=split] > #side-pane > aside[data-settled]) > div { height: 0 }
     /* The factory: its views on one line that scrolls, and the five marks of an order beside a larger button. */
     @container factory (width < 46rem) {
       [data-part=factory-head] > h1 { flex: 1 1 9em }

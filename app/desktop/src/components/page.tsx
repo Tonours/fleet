@@ -2,6 +2,7 @@ import { ChevronLeft, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
+import { follow } from '../follow';
 import { behindModal, holdFocus } from '../modal';
 
 /** The owner has just opened a page. */
@@ -29,6 +30,8 @@ export interface Place {
   /** Hides the second column. Only for what the app put there by itself. */
   hide?: () => void;
 }
+
+const followHead = follow('--cover');
 
 /** From a title, the keys that read on move the page under it. */
 function scrolls({ key, shiftKey, currentTarget }: KeyboardEvent<HTMLElement>) {
@@ -139,7 +142,7 @@ export function Page({
       onKeyDown={(e) => !behindModal(e.nativeEvent) && onKeyDown?.(e)}
       className="appear group/page absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col bg-background wrap-anywhere text-foreground min-[75rem]:static min-[75rem]:z-auto min-[75rem]:[container-type:size]"
     >
-      <div data-part="head" className="gutter">
+      <div ref={one ? followHead : undefined} data-part="head" className="gutter">
         {one && (
           <Button
             variant="ghost"

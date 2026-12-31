@@ -113,14 +113,52 @@ const whole = () =>
       return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint(left + width / 2, y)));
     });
   })()`);
+const message = '[data-part=composer] textarea';
+/** The IME still covers part of the window. A tap goes to the field where it is drawn now. */
+async function turnBack() {
+  const full = await page.evaluate('innerHeight');
+  const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
+  await page.evaluate(`addEventListener('fleet:keyboard', () => {
+    window.beforeKeyboard = document.querySelector('${message}').getBoundingClientRect().top;
+  }, { once: true })`);
+  const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
+  await page.touch('textbox', /^Message à Fleet$/);
+  const before = await until('the field on its way up with the page still whole', async () => {
+    const start = await page.evaluate('window.beforeKeyboard');
+    return (await going()) && (await top()) < start - 4 && start;
+  });
+  shell('input keyevent BACK');
+  await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
+  await page.touch('textbox', /^Message à Fleet$/);
+  await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
+    !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
+      .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
+  const up = await top();
+  shell('input keyevent BACK');
+  const point = await until('the field on its way down', async () => {
+    if (!(await going()) || (await top()) < (up + before) / 2) return;
+    return page.evaluate(`(() => {
+      const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
+      return { x: left + width / 2, y: top + height / 2 };
+    })()`);
+  });
+  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until('the field back above the keyboard', async () => (await typing()) && Math.abs(await top() - up) < 2);
+}
+
 if (draws)
   await step('the keyboard covers neither a long message nor its button, sideways and upright', async () => {
     shell('settings put secure show_ime_with_hard_keyboard 1 && settings put system accelerometer_rotation 0');
     for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
-      await page.touch('textbox', /^Message à Fleet$/);
-      await until('the keyboard', typing, 40_000);
+      shell('settings put global animator_duration_scale 10');
+      try {
+        await turnBack();
+      } finally {
+        shell('settings put global animator_duration_scale 1');
+      }
       /** What the other way up has left there would pass for what is typed now. */
       await page.ask('textbox', /^Message à Fleet$/, function () {
         this.select();

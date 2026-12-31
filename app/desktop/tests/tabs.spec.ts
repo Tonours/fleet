@@ -870,6 +870,28 @@ test.describe('place', () => {
     await expect(merges).toHaveCount(2);
   });
 
+  test('An order that leaves the list while one reads it offers nothing more until it is read again', { tag: '@flow' }, async ({ page }) => {
+    const ready = merge(239);
+    const others = several().slice(1);
+    await kept(page, [{ id: ready.id, name: ready.title! }]);
+    const { chat } = await start(page, [ready, ...others]);
+    const merges = inUsine(page).getByRole('link', { name: 'Fusionner #239' });
+    await place(page, 'Notifications par mail').click();
+    await expect(merges).toHaveCount(2);
+    // It was merged, and so many ended after it that the list has it no more.
+    const { size } = chat.factory;
+    Object.assign(chat.factory, {
+      slow: ready.id,
+      orders: [...others, ...Array.from({ length: size }, (_, i) => one(`past-${i}`, 'delivered', `Livraison ${i}`)), { ...one('mail', 'delivered', ready.title!), pr: ready.pr }],
+    });
+    await expect(place(page, 'Notifications par mail')).toContainText('Introuvable');
+    await expect(article(page, 'Notifications par mail')).toBeVisible();
+    await expect(merges).toHaveCount(0);
+    chat.factory.slow = undefined;
+    await expect(place(page, 'Notifications par mail')).toContainText('Fusionné');
+    await expect(merges).toHaveCount(0);
+  });
+
   test('A thread that two agents hold leads to neither of them', { tag: '@flow' }, async ({ page }) => {
     let twice = false;
     await start(page, [], {
@@ -1384,6 +1406,31 @@ test.describe('place', () => {
     await poll(page);
     await expect(detail).toContainText('PR 250');
     await expect(missing).toHaveCount(0);
+  });
+
+  test('A pull request that one read, and that a partial reading left out, says it once on the way from the search', { tag: '@flow' }, async ({ page }) => {
+    let partial = false;
+    await start(page, several(), {
+      ...pulls,
+      adjust(board) {
+        pulls.adjust!(board);
+        if (!partial) return;
+        board.prs!.groups![0].items.shift();
+        board.prs!.read = 1;
+      },
+    });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await find(page, 'Affiner les droits');
+    await expect(detail).toContainText('PR 239');
+    await place(page, 'Aujourd’hui').click();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'Rechercher' });
+    await search.getByRole('searchbox').fill('Affiner');
+    partial = true;
+    await poll(page);
+    await search.getByRole('option', { name: 'Affiner les droits' }).click();
+    await expect(detail).toContainText('PR absente du relevé partiel');
+    await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   });
 
   test('A review that nobody asks any more is over, not lost', { tag: '@flow' }, async ({ page }) => {

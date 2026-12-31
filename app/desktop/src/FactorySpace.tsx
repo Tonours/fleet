@@ -129,7 +129,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   const first = down ? undefined : (had.find(({ id }) => id === picked) ?? had[0]);
   /** An older one, that a link leads to: its own reading gives its line. */
   const older = page && listed && picked && first?.id !== picked ? picked : undefined;
-  const { read, lost, sure } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`, holds);
+  const { read, lost, sure } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), !older, `${page?.mark ?? first?.movedAt}|${orders.acted}`, holds);
   const rows = older && read ? [...had, read.order] : had;
   /** It shows as it was read last, and can be over: what its owner could do of it waits until it is read again. */
   const recalled = sure ? undefined : older;

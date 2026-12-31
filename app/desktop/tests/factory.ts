@@ -1,5 +1,5 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import { titleOf, type FullOrder, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory';
+import { titleOf, type FullOrder, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory.ts';
 
 type Request = OrderAPI['orders'][0];
 
@@ -297,6 +297,8 @@ export function factoryPeer(now: number) {
     failure: undefined as string | undefined,
     /** An order whose own reading fails. */
     lost: undefined as string | undefined,
+    /** The order that takes its time to be read. */
+    slow: undefined as string | undefined,
     calls: [] as Request[],
     /** Whether the daemon tells of a change: a call with `after` then waits for one. */
     follows: false,
@@ -328,6 +330,7 @@ export function factoryPeer(now: number) {
     if (peer.failure) return peer.failure;
     const at = new Date(now).toISOString();
     if ('order' in q) {
+      while (peer.slow === q.order) await new Promise((done) => setTimeout(done, 20));
       if (peer.lost === q.order) return 'timeout';
       const found = peer.orders.find(({ id }) => id === q.order);
       return found ? { version: 1, at, order: found } : 'rejected';

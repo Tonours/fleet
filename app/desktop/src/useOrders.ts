@@ -99,13 +99,14 @@ const most = 12;
 
 /**
  * One order in full, read again each time that it moves, whatever the list does meanwhile. One that its owner comes back
- * to shows at once as it was, on the line that they left. It is `sure` once it was read since they came.
+ * to shows at once as it was, on the line that they left. It is `sure` once it was read since they came, and since the
+ * list last had it.
  */
-export function useOrder(scope: Scope, connection: string | null, id: string | undefined, moved: unknown, holds: (order: string) => boolean) {
+export function useOrder(scope: Scope, connection: string | null, id: string | undefined, listed: boolean, moved: unknown, holds: (order: string) => boolean) {
   const [known, keep] = useState<ReadonlyMap<string, Read>>(new Map());
   const [lost, setLost] = useState<string>();
   const [sure, trust] = useState(false);
-  useLayoutEffect(() => trust(false), [connection, id]);
+  useLayoutEffect(() => trust(false), [connection, id, listed]);
   const asked = useRef(id);
   useEffect(() => {
     if (asked.current !== id) setLost(undefined);

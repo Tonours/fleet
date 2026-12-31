@@ -1599,6 +1599,16 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   await expect(first).toContainText('2 échecs corrigés');
   await first.getByRole('button', { name: 'Modifier la demande' }).click();
   const draft = first.getByLabel('Demande à l’agent');
+  const limit = 'a'.repeat(3999) + '\u{10400}';
+  await draft.fill(limit + 'é');
+  await expect(first).toContainText('1 caractère de trop.');
+  await expect(draft).toHaveAttribute('aria-invalid', 'true');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await draft.press('Control+Enter');
+  await expect(draft).toHaveValue(limit + 'é');
+  await draft.fill(limit);
+  await expect(first).not.toContainText('de trop.');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeEnabled();
   const message = 'Preserve every case. ' + 'x'.repeat(250);
   await draft.fill(message);
   await first.getByRole('checkbox').check();
@@ -1607,7 +1617,7 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
     await fits(page);
   }
   chat.factory.refusal = 'the observations changed, repeat the experiment';
-  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await draft.press('Control+Enter');
   await expect(first.getByRole('alert')).toContainText('Relance l’essai');
   await expect(draft).toHaveValue(message);
   chat.factory.refusal = undefined;
@@ -1663,8 +1673,14 @@ test('Factory learning follows activation and lets the owner correct an evidence
   const witness = item.getByRole('button', { name: /ouvrir-le-menu.*web/ });
   await witness.click();
   await expect(witness).toHaveAttribute('aria-pressed', 'true');
+  const note = item.getByLabel('Ton constat');
+  await note.fill('a'.repeat(2002));
+  await expect(item).toContainText('2 caractères de trop.');
+  await expect(save).toBeDisabled();
+  await note.fill('La règle a ralenti la revue.');
+  await expect(item).not.toContainText('de trop.');
   await fits(page);
-  await save.click();
+  await note.press('Control+Enter');
   await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
   await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
   await expect(item).toContainText('Effet négatif · noté');

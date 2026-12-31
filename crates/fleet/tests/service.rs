@@ -1067,6 +1067,25 @@ fn puts_back_what_the_copy_of_a_commit_has_lost_and_touches_nothing_else_in_it()
                 .iter()
                 .any(|line| line.starts_with("put back"))
         );
+
+        fs::remove_file(copy.join("node_modules/zod")).expect("lose a link");
+        fs::create_dir(copy.join("node_modules/zod")).expect("mkdir");
+        activate(&options, false)
+            .await
+            .expect("activate beside a folder");
+        assert_eq!(
+            fs::read_dir(copy.join("node_modules/zod"))
+                .expect("readdir")
+                .count(),
+            0
+        );
+
+        fs::remove_file(copy.join("bin/fleet-daemon")).expect("lose a file");
+        fs::set_permissions(copy.join("bin"), fs::Permissions::from_mode(0o555)).expect("chmod");
+        let refused = err_of(activate(&options, false).await);
+        fs::set_permissions(copy.join("bin"), fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(refused.contains("rename"), "{refused}");
+        assert_eq!(fs::read_dir(&apps).expect("readdir").count(), 2);
     });
 }
 

@@ -435,6 +435,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   ],
   [/^(.+) failed$/, (names) => `${names} en échec`],
   [/^(.+) runs$/, (names) => `${names} en cours`],
+  [/^(.+) waits for earlier checks$/, (names) => `${names} attend les contrôles précédents`],
   [/^missing$/, () => 'Manque'],
   [/^waits$/, () => 'Attend'],
 ];

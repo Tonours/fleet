@@ -584,6 +584,10 @@ for (const on of ['a computer', 'a phone'])
     expect(await told(line.getByLabel('Fichiers et dossiers réservés'))).toEqual(verbatim);
     await page.keyboard.press('Control+k');
     expect(await told(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox'))).toEqual(verbatim);
+    await page.keyboard.press('Escape');
+    const check = await places['a check'].reach(page);
+    await check.getByLabel(/^Joindre deux captures/).check();
+    expect(await told(check.getByLabel('Données identiques utilisées'))).toEqual(verbatim);
   });
 
 for (const name of ['a message to Fleet', 'a message to an agent'])

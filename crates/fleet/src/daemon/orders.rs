@@ -1180,12 +1180,22 @@ impl Orders {
         let allow = parse_allow(fields.get("allow"))?;
         let order = self.goes_on(&text(&fields, "id")?, "retry")?;
         let (judgement, pull) = self.judged(&order)?;
-        let mut body = match pull {
-            Some(pull) if !judgement.contested.is_empty() => {
-                json!({ "contested": judgement.contested, "change": pull.change })
+        let mut body = json!({});
+        if let Some(pull) = pull {
+            let mut axes = judgement.contested.clone();
+            if !judgement.stuck.is_empty() {
+                body["reset"] = json!(judgement.stuck);
+                for axis in &judgement.stuck {
+                    if !axes.contains(axis) {
+                        axes.push(axis);
+                    }
+                }
             }
-            _ => json!({}),
-        };
+            if !axes.is_empty() {
+                body["contested"] = json!(axes);
+                body["change"] = json!(pull.change);
+            }
+        }
         if !allow.is_empty() {
             body["allow"] = json!(allow);
         }

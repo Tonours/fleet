@@ -60,13 +60,23 @@ export function Dialog({
       const bars = controls.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0);
       const minimum = parseFloat(getComputedStyle(content).minHeight);
       setWhole(popup.clientHeight + 1 < bars + minimum);
+      /** A foot that stays over the keyboard: each field comes into view over it. */
+      const foot = content.nextElementSibling;
+      const stays = foot && getComputedStyle(foot).position === 'sticky';
+      popup.style.setProperty('--foot', (stays ? foot.clientHeight : 0) + 'px');
     };
     /** Drawn in the same frame: in the next one a field comes into view over the keyboard, where it then stays. */
     const observer = new ResizeObserver(() => flushSync(measure));
     observer.observe(popup);
     for (const el of controls) observer.observe(el);
+    /** A field that comes in the body asks for more room there, and no size tells it. */
+    const changes = new MutationObserver(() => flushSync(measure));
+    changes.observe(content, { childList: true, subtree: true });
     measure();
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      changes.disconnect();
+    };
   }, [popup, hasHeader, hasFooter]);
   return (
     <Base.Root open onOpenChange={(open) => !open && close()} disablePointerDismissal={!dismissible}>
@@ -80,7 +90,7 @@ export function Dialog({
           className={cn(
             // Its parts follow its width in rem. A media query would ignore the size of the text.
             // The clear border shows in forced colours, where nothing draws the shadow.
-            'layer @container fixed inset-x-0 top-(--above) bottom-(--below) z-40 m-auto flex h-fit max-h-[min(94vh-var(--above)-var(--below),48rem)] w-[min(94vw,30rem)] flex-col rounded-lg border border-transparent wrap-anywhere shadow-overlay text-foreground',
+            'layer group/dialog @container fixed inset-x-0 top-(--above) bottom-(--below) z-40 m-auto flex h-fit max-h-[min(94vh-var(--above)-var(--below),48rem)] w-[min(94vw,30rem)] flex-col rounded-lg border border-transparent wrap-anywhere shadow-overlay text-foreground',
             whole ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden',
             className,
           )}
@@ -96,7 +106,8 @@ export function Dialog({
             data-part="dialog-body"
             ref={body}
             className={cn(
-              'min-h-16 pb-4',
+              // Its last 16 px are no padding: what is pinned in it would stand over them.
+              'min-h-16 after:block after:h-4 half:has-[textarea]:min-h-72',
               // A 0% basis inside h-fit collapses the body to min-h-16 in macOS WebKit.
               whole ? 'flex-none' : 'flex-auto overflow-y-auto overscroll-contain',
               // A header inside the scroller stays still as its results change.
@@ -110,7 +121,7 @@ export function Dialog({
             <div
               data-part="dialog-foot"
               className={cn(
-                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-border bg-surface-subtle py-3',
+                'flex shrink-0 flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-border bg-surface-subtle py-3 thin:py-1 half:group-not-has-data-[part=sends]/dialog:sticky half:bottom-0',
                 inset,
               )}
             >

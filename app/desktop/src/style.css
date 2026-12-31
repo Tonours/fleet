@@ -12,6 +12,9 @@
 @custom-variant phone {
   @media (width <= 32.5rem), (pointer: coarse) { @slot }
 }
+/* What the keyboard of a phone leaves: about half of the window, and less than 20 rem once the phone is held sideways, or is a small one. */
+@custom-variant half (@media (pointer: coarse) and (height < 40rem));
+@custom-variant thin (@media (pointer: coarse) and (height < 20rem));
 /* Under a pointer that points at it: not under a finger, nor where the page has put it by itself (`press.ts`). What is off
    says nothing. */
 @custom-variant hover {
@@ -223,6 +226,16 @@
   scrollbar-gutter: stable;
   @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
 }
+/* What sends a form, once it stays over the keyboard. */
+@utility pinned {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin-inline: calc(-1 * var(--inset));
+  padding: 0.5rem var(--inset);
+  background: var(--background);
+  @variant thin { padding-block: 0.25rem }
+}
 /* What stands over a scroller ends where its lines end. */
 @utility gutter {
   overflow: hidden;
@@ -400,6 +413,14 @@
     height: 1.5rem;
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
+  }
+  /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
+     coming as one goes down, it would push the field. */
+  @media (height < 30rem) {
+    main:has([data-part=priority]) .foot:not(:focus-within) > .foot-line {
+      min-height: 1.75rem;
+      @media (pointer: coarse) { min-height: 3.25rem }
+    }
   }
   /* The conversation: its messages 24 px apart, and what waits for the owner. On one page that is a message among
      the others. The room beside it lets it show from its first line, and never higher. */
@@ -1012,22 +1033,46 @@
     :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
     :is(summary, [role=option]) { padding-block: 0.75rem }
     :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }
-    /* The keyboard leaves half of the window. The field stays over it while the owner writes there. */
-    @media (height >= 20rem) {
-      .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
-      /* So does what sends a form longer than that. Each field comes into view over it, and so does its answer. */
-      form:focus-within > [data-part=sends] {
-        position: sticky;
-        bottom: 0;
-        z-index: 10;
-        margin-inline: calc(-1 * var(--inset));
-        padding: 0.5rem var(--inset);
-        background: var(--background);
+    /* The field stays over the keyboard while the owner writes there, and so does what sends a form. Each field of the
+       form comes into view over it, and so does its answer. */
+    .foot:focus-within { position: sticky; bottom: 0; z-index: 10 }
+    :is(form, section):focus-within > [data-part=sends] { @apply pinned }
+    :is(form, section):has(> [data-part=sends]) :is(input, select, textarea, [role=alert]) {
+      scroll-margin-block: 0.5rem 4.25rem;
+      @variant thin { scroll-margin-block: 0.25rem 3.5rem }
+    }
+    [role=dialog] :is(input, select, textarea) { scroll-margin-bottom: calc(var(--foot) + 0.25rem) }
+    @variant half {
+      textarea { max-height: min(24rem, 35dvh) }
+      /* Who answers a question has its act right under it. The message to Fleet leaves them its room. */
+      main:has([data-part=ask-decision]:focus-within textarea) {
+        --foot: 0px;
+        .foot { position: relative }
       }
-      form:has(> [data-part=sends]) :is(input, select, textarea, [role=alert]) { scroll-margin-block: 0.5rem 4.25rem }
     }
     @media (height < 30rem) { textarea { max-height: 7rem } }
-    @media (height < 20rem) { textarea { max-height: 3.5rem } }
+    @variant thin {
+      textarea { max-height: 3.5rem }
+      /* The bar leaves its room to what is being written, and a press on what sends it moves nothing. */
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea) { > header, aside > .gutter { @apply sr-only } }
+      /* What comes under the bar too. A screen reader still reads both. */
+      #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
+      /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
+      .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
+      form.composer-box {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        column-gap: 0.25rem;
+        > div:not(:last-child) { flex-basis: 100% }
+        > textarea { flex: 1 1 0; min-width: 0; min-height: 2.75rem; padding-bottom: 0.625rem }
+      }
+      /* Under an answer stands more than its act. What comes next is drawn there once one goes to it. */
+      [data-part=ask-decision]:focus-within:has(textarea) > .acts {
+        @apply pinned;
+        > p:not(:focus-within) { @apply sr-only }
+      }
+    }
     /* The factory: its views on one line that scrolls, and the five marks of an order beside a larger button. */
     @container factory (width < 46rem) {
       [data-part=factory-head] > h1 { flex: 1 1 9em }
@@ -1036,7 +1081,7 @@
       .order-row { grid-template-columns: auto minmax(0, 1fr) }
       .order-marks { width: 7.75rem }
     }
-    @media (height < 30rem) {
+    @variant half {
       [data-part=factory] { background: none }
       [data-part=factory-head] { position: static }
     }

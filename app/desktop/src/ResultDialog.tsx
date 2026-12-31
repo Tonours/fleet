@@ -7,7 +7,7 @@ import { CopyButton } from '#components/copy-button';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button, firstClick } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { Input } from '#components/ui/input';
+import { Input, verbatim } from '#components/ui/input';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { actions, ReviewRequest, shown as text, type Offer } from './ReviewRequest';
@@ -940,6 +940,7 @@ export function ResultDialog({
                     <label className={field}>
                       Données identiques utilisées
                       <Textarea
+                        {...verbatim}
                         className="mt-2"
                         rows={1}
                         excess={extra('data')}

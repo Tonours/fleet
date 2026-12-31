@@ -262,7 +262,7 @@ export function QueuedMessages({ queue, last, held }: {
   const count = `${numbers[items.length - 1] ?? items.length} ${many ? 'messages' : 'message'}`;
   const waits = `${count} ${many ? 'attendent' : 'attend'}.`;
   return (
-    <section aria-label="Messages en file" className="contents">
+    <section data-part={stop ? undefined : 'queued'} aria-label="Messages en file" className="contents">
       <div className={cn('flex min-w-0 flex-wrap items-baseline gap-x-2 text-muted-foreground', held ? 'flex-auto' : 'flex-[1_1_16rem]')}>
         <span role="status">
           {held

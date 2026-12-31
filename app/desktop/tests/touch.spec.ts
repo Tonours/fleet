@@ -1,9 +1,9 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type ViewportSize } from '@playwright/test';
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { find, journal, menu, open, seedMessages, tool, tour, unmarked } from './rig';
-import { bars, large, pocket, small, unfit } from './phone';
+import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { bars, enlarge, large, pocket, small, unfit } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
 
@@ -45,8 +45,10 @@ const talk = (page: Page) =>
     },
   });
 
-const factory = (page: Page) =>
-  open(page, undefined, true, true, {
+type Adjust = Parameters<typeof open>[1];
+
+const factory = (page: Page, adjust?: Adjust) =>
+  open(page, adjust, true, true, {
     now,
     prepare: ({ factory }) =>
       void Object.assign(factory, {
@@ -121,8 +123,6 @@ for (const [held, viewport] of [
       expect(await slides).toEqual([held !== 'sideways', true]);
       const picker = main.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
       await picker.scrollIntoViewIfNeeded();
-      /** The field scrolls with the page there. What waits is told over it once out of view, and that moves it. */
-      if (held === 'sideways') await expect(main.locator('[data-part=composer] [data-part=line]')).not.toBeEmpty();
       await picker.tap();
       await expect(page.getByRole('option').first()).toBeVisible();
       await fits(page, 'profiles');
@@ -204,11 +204,43 @@ test('a long dialog and its question stay between the bars of Android', { tag: '
 const clear = (part: Locator) =>
   part.evaluate((el) => {
     const { left, right, top, bottom } = el.getBoundingClientRect();
-    return [top + 4, bottom - 4].every((y) => el.contains(document.elementFromPoint((left + right) / 2, y)));
+    return [top + 1, bottom - 1].every((y) => el.contains(document.elementFromPoint((left + right) / 2, y)));
   });
 
+/** Where it stands in the window, to the pixel. */
+const topOf = (part: Locator) => part.evaluate((el) => Math.round(el.getBoundingClientRect().top));
+
+/** With the size that its phone gives to a text. */
+async function result(page: Page, text = 1) {
+  await open(page, undefined, true, true);
+  if (text > 1) await enlarge(page, text);
+  await space(page, /^Mes PR/).tap();
+  await page.getByText('Affiner les droits').tap();
+  await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+  return page.getByRole('dialog', { name: 'Résultat de la PR' });
+}
+
+/** A phone, then what the keyboard leaves of it. */
+type Phone = [held: ViewportSize, left: ViewportSize];
+const upright: Phone = [small.viewport, { width: 360, height: 456 }];
+const sideways: Phone = [{ width: 780, height: 360 }, { width: 780, height: 160 }];
+
+/** Android shortens the page by the height of its keyboard, which stands over the bar of gestures too. */
+async function type(page: Page, [, left]: Phone) {
+  await bars(page, { top: 32, bottom: 0 });
+  await page.setViewportSize(left);
+}
+
+async function line(page: Page, text = 1, adjust?: Adjust) {
+  await factory(page, adjust);
+  if (text > 1) await enlarge(page, text);
+  await space(page, /^Usine/).tap();
+  await page.getByRole('navigation', { name: 'Vues de l’usine' }).getByRole('button', { name: /^Lignes/ }).tap();
+  return page.getByRole('article', { name: 'Ligne de web' });
+}
+
 /** Where the owner writes, and what sends it. */
-const fields: Record<string, (page: Page) => Promise<[field: Locator, send: Locator]>> = {
+const fields: Record<string, (page: Page, text?: number, adjust?: Adjust) => Promise<[field: Locator, send: Locator]>> = {
   async 'a message to Fleet'(page) {
     await talk(page);
     const foot = page.locator('[data-part=composer]');
@@ -220,10 +252,21 @@ const fields: Record<string, (page: Page) => Promise<[field: Locator, send: Loca
     await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
     return [beside(page).getByRole('textbox'), beside(page).getByRole('button', { name: 'Envoyer' })];
   },
-  async 'a free answer'(page) {
-    await open(page, undefined, true, true);
+  async 'a free answer'(page, _, adjust) {
+    await open(page, adjust, true, true);
     const card = page.locator('[data-part=ask-decision]');
     await card.locator('[data-option-other]').tap();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
+  /** Three buttons under one answer. */
+  async 'an answer to correct'(page, text = 1) {
+    await open(page, undefined, true, true);
+    if (text > 1) await enlarge(page, text);
+    await draftChoices(page);
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('checkbox', { name: 'Contacts' }).check();
+    await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
   async 'the reason of a refusal'(page) {
@@ -233,57 +276,270 @@ const fields: Record<string, (page: Page) => Promise<[field: Locator, send: Loca
     const ask = page.getByRole('alertdialog');
     return [ask.getByRole('textbox'), ask.getByRole('button', { name: 'Refuser' })];
   },
-  async 'a new order'(page) {
-    await factory(page);
+  async 'a new order'(page, _, adjust) {
+    await factory(page, adjust);
     await space(page, /^Usine/).tap();
     await page.getByRole('button', { name: 'Nouvel ordre' }).tap();
     const form = page.getByRole('form', { name: 'Nouvel ordre' });
     return [form.getByLabel('Demande'), form.getByRole('button', { name: /^Lancer/ })];
   },
-  async 'a correction'(page) {
+  async 'an answer completed'(page) {
     await open(page, undefined, true, true);
-    await space(page, /^Mes PR/).tap();
-    await page.getByText('Affiner les droits').tap();
-    await page.getByRole('button', { name: 'Voir le résultat' }).tap();
-    await page.getByText('Demander une correction').tap();
-    const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
-    return [dialog.getByRole('textbox', { name: 'Ce qui doit changer' }), dialog.getByRole('button', { name: 'Envoyer à l’agent' })];
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().tap();
+    await card.getByRole('button', { name: 'Ajouter une précision' }).tap();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
+  /** « Retour » stands beside its button. */
+  async 'the answer to a second question'(page) {
+    await open(page, undefined, true, true);
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().tap();
+    await card.getByRole('button', { name: 'Continuer' }).tap();
+    await expect(card.getByRole('button', { name: 'Retour' })).toBeVisible();
+    return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
+  },
+  async 'the instructions of a line'(page, text, adjust) {
+    const editor = await line(page, text, adjust);
+    return [editor.getByLabel('Consignes pour l’agent'), editor.getByRole('button', { name: /^Revoir / })];
+  },
+  async 'the request of a step'(page) {
+    const editor = await line(page);
+    await editor.getByRole('button', { name: 'Ajouter une étape' }).tap();
+    return [editor.getByLabel('Ce que demande l’étape 1'), editor.getByRole('button', { name: /^Revoir / })];
+  },
+  async 'a correction'(page, text) {
+    const dialog = await result(page, text);
+    await dialog.getByText('Demander une correction').tap();
+    return [dialog.getByLabel('Ce qui doit changer'), dialog.getByRole('button', { name: 'Envoyer à l’agent' })];
+  },
+  async 'a check'(page, text) {
+    const dialog = await result(page, text);
+    await dialog.getByRole('button', { name: 'Ajouter une vérification' }).tap();
+    return [dialog.getByLabel('Scénario'), dialog.getByRole('button', { name: 'Enregistrer mon observation' })];
+  },
+  async 'the request of a review'(page) {
+    const dialog = await result(page);
+    await dialog.getByText('Demander une review').tap();
+    const field = dialog.getByLabel('Message de review');
+    /** Without the words of the PR: one more could start a line, with the letters of another machine. */
+    await field.fill('');
+    return [field, dialog.getByRole('button', { name: 'Relire la demande' })];
+  },
+  async 'the time of a message in Slack'(page) {
+    const { panel, peer, send } = await invitation(page);
+    peer.sending.unknown = true;
+    await send.tap();
+    await confirm(page, 'Envoyer la demande');
+    return [panel.getByLabel(/^Horodatage Slack/), panel.getByRole('button', { name: 'Vérifier dans Slack' })];
+  },
+  /** It acts as one types. */
+  async 'the filter of the reviews'(page, _, adjust) {
+    await open(page, (board) => {
+      adjust?.(board);
+      board.prs!.requests = Array.from({ length: 9 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: 'Avis ' + i }));
+    }, true, true);
+    await space(page, /^Reviews/).tap();
+    const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
+    return [filter, filter];
   },
 };
 
-for (const [what, reach] of Object.entries(fields)) {
-  test(`the keyboard covers neither ${what} nor its button`, { tag: '@flow' }, async ({ page }) => {
+/** Both whole over the keyboard: at the first touch, after a word, which moves nothing, then once the text is longer than its box. */
+const shows = (what: string, phone: Phone, text = 1) => async ({ page }: { page: Page }) => {
+  await page.setViewportSize(phone[0]);
+  await pocket(page);
+  await bars(page);
+  const [field, send] = await fields[what](page, text);
+  await field.tap();
+  await type(page, phone);
+  await expect.poll(() => clear(field)).toBe(true);
+  /** A line that has not changed has nothing to send. */
+  if (!/ of a (line|step)$/.test(what)) await expect.poll(() => clear(send)).toBe(true);
+  const before = await topOf(field);
+  await page.keyboard.insertText('Un mot');
+  await expect.poll(() => clear(send)).toBe(true);
+  expect(await topOf(field)).toBe(before);
+  await page.keyboard.insertText('. Une phrase assez longue pour prendre plusieurs lignes.'.repeat(14));
+  await expect.poll(() => clear(field)).toBe(true);
+  await expect.poll(() => clear(send)).toBe(true);
+};
+
+const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
+const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];
+for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
+  for (const what of Object.keys(fields))
+    test(`the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone));
+
+/** A larger text takes more lines above and under what scrolls in a dialog, and makes a higher button. */
+for (const [what, phone, text] of [
+  ...['a correction', 'a check'].flatMap((what) => [[what, upright, 115], [what, larger, 115], [what, larger, 130]] as const),
+  ['the instructions of a line', sideways, 115],
+  ['an answer to correct', sideways, 130],
+] as const)
+  test(`with a text of ${text} %, the keyboard of a phone ${phone[0].width} px wide covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone, text / 100));
+
+/** With this room the bars of a dialog stay in place, and only what is between them scrolls. */
+test('the keyboard of a large phone covers neither the request of a review nor its button', { tag: '@flow' }, shows('the request of a review', [large.viewport, { width: 412, height: 580 }]));
+
+/** A device that keeps nothing more says so beside what it has refused, and a source that is late is said under the bar. */
+for (const [what, held, phone, stale] of [
+  ['the instructions of a line', 'upright', upright, false],
+  ['the instructions of a line', 'sideways', sideways, true],
+  ['a new order', 'sideways', sideways, true],
+  ['a free answer', 'sideways', sideways, true],
+  ['the filter of the reviews', 'sideways', sideways, true],
+] as const)
+  test(`on a device that is full${stale ? ', with a source that is late' : ''}, the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(phone[0]);
     await pocket(page);
     await bars(page);
-    const [field, send] = await reach(page);
+    const [field, send] = await fields[what](page, 1, ({ sources }) => void (sources[0].stale = stale));
+    const late = page.locator('[data-part=late] > *');
+    await expect(late).toHaveCount(stale ? 1 : 0);
+    await page.evaluate(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException('full', 'QuotaExceededError');
+      };
+    });
     await field.tap();
-    /** Android shortens the page by the height of its keyboard. */
-    await page.setViewportSize({ width: 360, height: 456 });
+    await type(page, phone);
+    await page.keyboard.insertText('Un mot. Une phrase assez longue pour prendre plusieurs lignes.'.repeat(14));
+    if (field !== send) await expect(page.getByText(/^(Le brouillon reste seulement dans cette fenêtre|Brouillon en mémoire uniquement)/)).toBeAttached();
     await expect.poll(() => clear(field)).toBe(true);
-    for (const words of ['Un mot', 'Une phrase assez longue pour prendre plusieurs lignes. '.repeat(6)]) {
-      await page.keyboard.insertText(words);
-      await expect.poll(() => clear(field)).toBe(true);
-      await expect.poll(() => clear(send)).toBe(true);
-    }
+    await expect.poll(() => clear(send)).toBe(true);
+    if (!stale) return;
+    /** It is still read, and drawn again once the keyboard has left. */
+    await expect(page.locator('[data-part=late]')).toMatchAriaSnapshot('- status: /GitHub/');
+    await page.setViewportSize(phone[0]);
+    await expect.poll(() => clear(late)).toBe(true);
   });
 
-  test(`sideways, ${what} still shows over the keyboard`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 780, height: 360 });
+/** By the wheel, as by a finger: a press of the test would bring into view what no hand can. */
+test('sideways, a form that opens in a dialog scrolls to its end before the keyboard does', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(sideways[0]);
+  await pocket(page);
+  await bars(page);
+  const dialog = await result(page);
+  await dialog.getByRole('button', { name: 'Ajouter une vérification' }).tap();
+  const end = dialog.getByRole('checkbox', { name: /^Joindre deux captures/ });
+  await expect(end).toBeAttached();
+  await page.mouse.move(sideways[0].width / 2, sideways[0].height / 2);
+  await expect
+    .poll(async () => {
+      await page.mouse.wheel(0, 300);
+      return clear(end);
+    })
+    .toBe(true);
+});
+
+test('sideways, what waits comes over the field without moving it, and one press leads there', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize(sideways[0]);
+  await pocket(page);
+  await bars(page);
+  await open(page, undefined, true, true);
+  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const down = () => page.getByRole('main').evaluate((el) => el.scrollTop);
+  await expect(page.locator('[data-part=ask-decision]').getByRole('radio').first()).toBeVisible();
+  await expect(recall(page)).toHaveCount(0);
+  const before = (await topOf(field)) + (await down());
+  await field.scrollIntoViewIfNeeded();
+  await expect(recall(page)).toBeVisible();
+  expect((await topOf(field)) + (await down())).toBe(before);
+
+  /** The field itself is still under the window. With the focus it would come over it, and the line with it. */
+  await recall(page).evaluate((el) => {
+    el.closest('main')!.scrollTop += el.getBoundingClientRect().bottom - innerHeight + 30;
+  });
+  await recall(page).tap();
+  await expect(page.locator('[data-part=priority] h2')).toBeInViewport();
+});
+
+for (const [who, reach] of Object.entries({
+  async Fleet(page: Page) {
+    const rig = await open(page, undefined, true, true);
+    return [rig, page.locator('[data-part=composer]')] as const;
+  },
+  async 'an agent'(page: Page) {
+    const rig = await day(page, afternoon());
+    await every(page);
+    await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
+    return [rig, beside(page).locator('.foot')] as const;
+  },
+}))
+  test(`sideways, what stops a message to ${who} is said over it and moves nothing`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(sideways[0]);
     await pocket(page);
     await bars(page);
-    const [field] = await reach(page);
+    const [rig, foot] = await reach(page);
+    const field = foot.getByRole('textbox');
     await field.tap();
-    await page.setViewportSize({ width: 780, height: 160 });
+    await type(page, sideways);
     await page.keyboard.insertText('Un mot');
-    /** At least its first line. */
-    await expect
-      .poll(() => field.evaluate((el) => {
-        const { left, right, top } = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint((left + right) / 2, top + 20));
-      }))
-      .toBe(true);
+    await expect.poll(() => clear(field)).toBe(true);
+    const before = await topOf(field);
+    rig.state.offline = true;
+    await poll(page);
+    const stop = foot.locator('[data-part=stopped] p');
+    await expect(stop).toContainText(/connexion/);
+    await expect.poll(() => clear(stop)).toBe(true);
+    expect(await topOf(field)).toBe(before);
   });
-}
+
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+for (const [what, says, reach] of [
+  ['what waits for the owner', 'Huit décisions t’attendent.', async (page) => {
+    await open(page, undefined, true, true);
+    return recall(page);
+  }],
+  ['a message that waits its turn', 'Un message partira ensuite.', async (page) => {
+    await open(page, ({ needsYou }) => { needsYou.questions = { items: [], more: 0 }; }, true, true, {
+      prepare(chat) {
+        seedMessages(chat, 3);
+        Object.assign(chat.turns[2], { state: 'pending', reply: null, finished: null });
+      },
+    });
+    await field(page).fill('Puis le changelog');
+    await field(page).press('Control+Enter');
+    return page.getByRole('region', { name: 'Messages en file' }).getByRole('status');
+  }],
+] as [string, string, (page: Page) => Promise<Locator>][])
+  test(`sideways, ${what} is read over the keyboard, not drawn`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(sideways[0]);
+    await pocket(page);
+    await bars(page);
+    const line = await reach(page);
+    await field(page).tap();
+    await expect.poll(() => clear(line)).toBe(true);
+    await type(page, sideways);
+    await expect.poll(() => clear(line)).toBe(false);
+    await expect(line).toHaveText(says);
+    await page.setViewportSize(sideways[0]);
+    await expect.poll(() => clear(line)).toBe(true);
+  });
+
+for (const [what, acts] of Object.entries({
+  'a free answer': (page: Page) => [
+    page.getByRole('button', { name: 'Rechercher' }),
+    page.locator('[data-part=request-acts]').getByRole('button', { name: 'Navigation' }),
+  ],
+  'a message to an agent': (page: Page) => [beside(page).getByRole('button', { name: 'Retour' })],
+}))
+  test(`sideways, what leaves its room to ${what} is still read, and a key brings it back`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize(sideways[0]);
+    await pocket(page);
+    await bars(page);
+    const [field] = await fields[what](page);
+    await field.tap();
+    await type(page, sideways);
+    for (const act of acts(page)) {
+      await field.focus();
+      await expect(act).toHaveCount(1);
+      await expect.poll(() => clear(act)).toBe(false);
+      await act.focus();
+      await expect.poll(() => clear(act)).toBe(true);
+    }
+  });
 
 test('on a phone that draws late, a field shows over the keyboard before its first letter', { tag: '@flow' }, async ({ page }) => {
   /** React asks for its next drawing through a message to itself. */

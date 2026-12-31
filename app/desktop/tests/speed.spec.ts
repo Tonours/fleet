@@ -1,9 +1,11 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
-import { open } from './rig';
+import { beside, day, every, fold, morning, now } from './beside';
+import { large } from './phone';
+import { open, talk } from './rig';
 
 /**
- * P6 of docs/performance.md. SPEED_BUILDS lists builds as name=dist, separated by commas.
+ * P6 and P7 of docs/performance.md. SPEED_BUILDS lists builds as name=dist, separated by commas.
  * Their trials alternate, so a busy machine slows both sides alike.
  */
 const builds = (process.env.SPEED_BUILDS ?? 'head=dist').split(',').map((build) => build.split('=') as [string, string]);
@@ -26,6 +28,7 @@ declare global {
     pressed?: HTMLElement;
     before?: boolean;
     detail?: string | null;
+    keys?: number[];
     reachable: (content: Content) => HTMLElement[] | undefined;
     chosen: () => boolean | undefined;
   }
@@ -169,3 +172,132 @@ test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) 
     for (const [space, [, label]] of spaces.entries()) report(`P6 change to ${label}, ${name}`, changed[i][space]);
   }
 });
+
+/** The window of the phone. There a letter is typed, and no key changes the space. */
+const phone = !!process.env.SPEED_PHONE;
+
+/** A reply of about 4 KB, with the shapes that the agents write. */
+const reply = (n: number) =>
+  Array.from({ length: 6 }, (_, i) => `## Étape ${n}.${i}
+
+Le fil \`t${i}\` a terminé la **vérification** de atelier/portail#${100 + i}, voir https://github.com/atelier/portail/pull/${100 + i}.
+
+- Premier point avec \`du code\` et une _nuance_
+- Deuxième point : les droits sont relus par **deux** personnes
+  - Sous-point ${i}
+
+| Contrôle | État | Durée |
+| --- | --- | --- |
+| lint | vert | ${i} s |
+| tests | vert | ${i * 3} s |
+
+\`\`\`ts
+export function step${n}_${i}(input: string) {
+  const rows = input.split('\\n').map((row) => row.trim());
+  return rows.filter((row) => row.length > ${i});
+}
+\`\`\`
+`).join('\n');
+
+/** The Chief with this many messages. The daemon sends 20 at most: more of them show how the cost grows. */
+async function conversation(page: Page, dist: string, messages: number) {
+  await open(page, busy, true, true, {
+    dist,
+    prepare(chat) {
+      for (let i = 0; i < messages; i++)
+        chat.turns.push({
+          operation: 'op' + i, conversation: 'global', previous: i, seq: i + 1, recipient: 'chief',
+          message: 'Question ' + i, sent: i * 1000, state: 'answered', reply: reply(i), finished: i * 1000 + 500,
+        });
+      const { handle } = chat;
+      chat.handle = (query) => {
+        const answer = handle(query);
+        return query.conversation && typeof answer === 'object' ? { ...answer, turns: chat.turns, more: false } : answer;
+      };
+    },
+  });
+  await expect(talk(page).locator('[data-part=message]')).toHaveCount(messages, { timeout: 60_000 });
+  return talk(page).locator('[data-part=composer] textarea');
+}
+
+/** The page of an agent, with this many lines of its session read. */
+async function session(page: Page, dist: string, lines: number) {
+  const { subjects, asks } = morning();
+  await day(page, {
+    subjects, asks, dist,
+    prepare: ({ stream }) => {
+      for (let i = 0; i < lines; i++)
+        stream.push({ thread: subjects[0].id, id: String(i).padStart(6, '0'), source: 'agent', at: now - (lines - i) * 1000, text: reply(i) });
+    },
+  });
+  if (phone) await (await every(page)).locator('[data-item]').first().click();
+  if ((await fold(page).getAttribute('aria-expanded')) !== 'true') await fold(page).click();
+  const read = beside(page).locator('article');
+  while ((await read.count()) < lines) {
+    const before = await read.count();
+    await beside(page).getByRole('button', { name: 'Messages précédents' }).evaluate((el: HTMLElement) => el.click());
+    await expect.poll(() => read.count(), { timeout: 60_000 }).toBeGreaterThan(before);
+  }
+  if (!phone) await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+  return beside(page).locator('textarea');
+}
+
+/** From each key press to the frame that shows its letter. */
+async function type(page: Page, text: string) {
+  await page.evaluate(() => {
+    if (window.keys) return void (window.keys = []);
+    window.keys = [];
+    addEventListener('keydown', (event) => requestAnimationFrame(() => {
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = () => window.keys!.push(performance.now() - event.timeStamp);
+      port2.postMessage(null);
+    }), { capture: true });
+  });
+  for (const [i, key] of [...text].entries()) {
+    await page.keyboard.press(key);
+    await page.waitForFunction((count) => window.keys!.length > count, i);
+  }
+  return page.evaluate(() => window.keys!);
+}
+
+const slowed = Number(process.env.SPEED_CPU ?? 1);
+const ROUNDS = 4;
+for (const [name, start, spaces] of [
+  ['0 messages', (page: Page, dist: string) => conversation(page, dist, 0), true],
+  ['20 messages', (page: Page, dist: string) => conversation(page, dist, 20), true],
+  ['200 messages', (page: Page, dist: string) => conversation(page, dist, 200), true],
+  ['60 lines', (page: Page, dist: string) => session(page, dist, 60), false],
+  ['600 lines', (page: Page, dist: string) => session(page, dist, 600), false],
+] as const)
+  test(`P7 · typing beside ${name}`, { tag: '@speed' }, async ({ browser }) => {
+    test.setTimeout(600_000);
+    const keys = builds.map((): number[] => []);
+    const changed = builds.map((): Record<'Mes PR' | 'Fleet', number[]> => ({ 'Mes PR': [], Fleet: [] }));
+    for (let round = 0; round < ROUNDS; round++)
+      for (const i of round % 2 ? [...builds.keys()].reverse() : builds.keys()) {
+        const context = await browser.newContext(phone ? large : { viewport: { width: 1512, height: 944 } });
+        const page = await context.newPage();
+        await page.addInitScript(`window.reachable = ${reachable}; window.chosen = ${chosen}`);
+        const field = await start(page, builds[i][1]);
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowed });
+        await field.click();
+        // The first letter draws the button that sends.
+        await type(page, 'ab');
+        keys[i].push(...(await type(page, 'unephrased')));
+        await expect(field).toHaveValue('abunephrased');
+        await field.blur();
+        for (let turn = 0; spaces && !phone && turn < 8; turn++) {
+          changed[i]['Mes PR'].push(await change(page, 'p', 'Mes PR', false));
+          changed[i].Fleet.push(await change(page, '1', 'Fleet', false));
+        }
+        await context.close();
+      }
+    const how = (phone ? ', phone' : '') + (slowed > 1 ? `, CPU ${slowed}x slower` : '');
+    for (const [i, [build]] of builds.entries()) {
+      report(`P7 key, ${name}${how}, ${build}`, keys[i]);
+      if (!spaces || phone) continue;
+      report(`P7 change to Mes PR, ${name}${how}, ${build}`, changed[i]['Mes PR']);
+      report(`P7 change to Fleet, ${name}${how}, ${build}`, changed[i].Fleet);
+    }
+  });

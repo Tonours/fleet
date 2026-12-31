@@ -82,6 +82,15 @@ export function open(tabs: Tabs, { order, thread, pr, name, at, page }: Omit<Tab
   return { tabs: [...tabs, { id, order, thread, pr, name, at, page }], id };
 }
 
+/** One that its owner closed, and where it stood. */
+export interface Closed {
+  tab: Tab;
+  at: number;
+}
+
+/** Puts it back where it was, unless its work was opened again since. */
+export const restore = (tabs: Tabs, { tab, at }: Closed): Tabs => (same(tabs, tab) ? tabs : [...tabs.slice(0, at), tab, ...tabs.slice(at)]);
+
 /**
  * The same tabs with what this reading knows of their works. One that it does not have keeps what was known. While the
  * orders are not read, an agent does not give its name to the order that it works for. `read` is the one that its owner
@@ -176,6 +185,7 @@ export function told(
     unknown,
     followed,
     shown,
+    drafted,
   }: {
     orders?: 'reading' | 'failed';
     late?: Late;
@@ -188,6 +198,8 @@ export function told(
     unknown?: string;
     /** The tab that shows: its page reads its order by itself. */
     shown?: string;
+    /** Whether the field of this agent holds words that were not sent. */
+    drafted?: (thread: string) => boolean;
   } = {},
 ): Told {
   const unread = tab.order ? orders : undefined;
@@ -202,7 +214,8 @@ export function told(
   const waits = (day.waits as readonly Work[]).includes(work);
   const now = { work, word, says, mark, at, waits };
   const hour = (work.order && stale) || late;
-  if (!hour || day.aside.includes(work)) return now;
+  if (day.aside.includes(work)) return now;
+  if (!hour) return !waits && tab.id !== shown && work.thread && drafted?.(work.thread) ? { ...now, word: 'Brouillon', says: 'Ton message n’est pas encore envoyé.' } : now;
   if (!waits) return { ...now, word: `état ${hour.of}`, mark: 'resting' };
   const seen = /^Prêt/.test(word) ? `Prêt ${hour.at}` : /^À /.test(word) ? `${word}, vu ${hour.at}` : `${word} ${hour.at}`;
   return { ...now, word: seen };

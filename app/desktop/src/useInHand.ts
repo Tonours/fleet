@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, hushed, open, same, told, type Called, type Calls, type Late, type Tab } from './inHand';
+import { calling, fresh, hushed, open, restore, same, told, type Called, type Calls, type Closed, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -34,6 +34,8 @@ export function useInHand(
     /** The hour of the last reading, once nothing is read any more, and the one of the orders. */
     late?: Late;
     stale?: Late;
+    /** Whether they wrote to this agent and sent nothing. */
+    drafted: (thread: string) => boolean;
   },
 ) {
   const store = inHand(target);
@@ -74,10 +76,19 @@ export function useInHand(
     turn(id: string, page: Tab['page']) {
       store.set(store.get().map((tab) => (tab.id === id && tab.page !== page ? { ...tab, page } : tab)));
     },
-    close(id: string) {
-      const { order } = store.get().find((tab) => tab.id === id) ?? {};
-      if (order) store.closed.add(order);
-      store.set(store.get().filter((tab) => tab.id !== id));
+    /** Returns what puts it back where it was. */
+    close(id: string): Closed | undefined {
+      const at = store.get().findIndex((tab) => tab.id === id);
+      const tab = store.get()[at];
+      if (!tab) return;
+      if (tab.order) store.closed.add(tab.order);
+      store.set(store.get().filter((one) => one !== tab));
+      return { tab, at };
+    },
+    /** With what this reading says of it: another one can come much later. */
+    restore(closed: Closed) {
+      store.set(fresh(restore(store.get(), closed), works, !!orders, read));
+      return same(store.get(), closed.tab)!.id;
     },
     /** Whether its owner has this order in hand, or closed its tab. */
     met: (order: string) => store.closed.has(order) || !!same(store.get(), { order }),

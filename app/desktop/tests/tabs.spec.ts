@@ -447,6 +447,30 @@ test.describe('bar', () => {
     pending.pass();
   });
 
+  test('A hidden order keeps its next draft when the receipt arrives', { tag: '@flow' }, async ({ page }) => {
+    const orders = [one('dark', 'building', 'Thème sombre'), one('filters', 'building', 'Filtres', { threadId: search.id })];
+    const rig = await start(page, orders, { subjects: [{ ...search }] });
+    await hold(page, 'Thème sombre');
+    await row(page, 'Filtres').click();
+    const field = agent(page).getByRole('textbox');
+    await field.fill('Vérifie les filtres');
+    const pending = rig.holdRequest('agent-message');
+    await field.press('Enter');
+    await expect.poll(pending.waiting).toBe(true);
+    await expect(field).toHaveValue('');
+    await field.fill('Et le tri');
+    await place(page, 'Thème sombre').click();
+    await expect(title(page)).toHaveText('Thème sombre');
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith(':next:draft')))).toBe(true);
+    pending.pass();
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith(':pending')))).toBe(false);
+    await place(page, 'Aujourd’hui').click();
+    await expect(pane(page)).toBeVisible();
+    await expect(place(page, 'Filtres')).toContainText('Brouillon');
+    await place(page, 'Filtres').click();
+    await expect(field).toHaveValue('Et le tri');
+  });
+
   test('Another computer has its own works in hand: nothing of this one is written there', { tag: '@flow' }, async ({ page }) => {
     // Here this pull request has an agent, and the name of what it works on.
     await kept(page, [{ id: 'personal:atelier/portail#240', name: 'Trier les résultats', to: 'pull' }], 'macbook-work');

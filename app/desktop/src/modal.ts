@@ -31,10 +31,13 @@ export const behindModal = (e: Event) => shielded.has(e);
 
 const highest = () => [...document.querySelectorAll<HTMLElement>(layers)].at(-1);
 
-/** What ends by itself asks for the keyboard: a reply that stops, a file that was read. An open modal keeps it. */
+/**
+ * What ends by itself asks for the keyboard: a reply that stops, a file that was read. An open modal keeps it, until
+ * the owner's answer in it leads back to what they write.
+ */
 window.addEventListener('focusin', ({ target, relatedTarget: had }) => {
   const modal = highest();
-  if (!modal || !(target instanceof HTMLElement) || !document.getElementById('app')?.contains(target)) return;
+  if (!modal || modal.contains(clicked) || !(target instanceof HTMLElement) || !document.getElementById('app')?.contains(target)) return;
   if (had instanceof HTMLElement && modal.contains(had)) had.focus({ preventScroll: true });
   else target.blur();
 });

@@ -42,60 +42,113 @@ export function reached({ from, to, time, curve }: Way, ms: number) {
 export const pushed = (part: { floor: number } | undefined, top: number) => (part ? Math.max(0, part.floor - top) : 0);
 
 const place = (el: Element) => el.getBoundingClientRect();
-const read = (el: Element, name: 'bottom' | 'maxHeight' | 'scrollMarginBottom' | 'scrollMarginTop') => parseFloat(getComputedStyle(el)[name]) || 0;
+const read = (el: Element, name: 'marginTop' | 'maxHeight' | 'paddingBottom' | 'scrollMarginBottom' | 'scrollMarginTop' | 'top') => parseFloat(getComputedStyle(el)[name]) || 0;
 
-/** What is pinned in this page around something. */
-function pinned(page: Element, el: Element | null | undefined) {
-  for (; el && el !== page; el = el.parentElement) if (page.contains(el) && getComputedStyle(el).position === 'sticky') return el as HTMLElement;
+/** The room between the last words of a page and its foot. The keyboard takes it before it pushes them. */
+export function spare(foot: Element) {
+  const shown = (el: Element | null) => {
+    while (el && !el.clientHeight) el = el.previousElementSibling;
+    return el;
+  };
+  const over = shown(foot.previousElementSibling);
+  const last = shown(over?.lastElementChild ?? null);
+  return read(foot, 'marginTop') + (over && last ? Math.max(0, place(over).bottom - read(over, 'paddingBottom') - place(last).bottom) : 0);
 }
 
-/** How far up a page goes for a field, and for what it is written for, to show over the keyboard. Its first line stays in view. */
-function needs(field: Element, page: Element, to: number, act = actOf(field)) {
-  const under = (el: Element) => place(el).bottom + read(el, 'scrollMarginBottom') - to;
-  const room = place(field).top - read(field, 'scrollMarginTop') - place(page).top;
-  return Math.max(0, Math.min(room, Math.max(under(field), act ? under(act) : 0)));
+/** What is pinned at this side of a page, around something in it. */
+function pinned(page: Element, el: Element | null | undefined, side: 'top' | 'bottom') {
+  if (!page.contains(el ?? null)) return;
+  for (; el && el !== page; el = el.parentElement) {
+    const style = getComputedStyle(el);
+    if (style.position === 'sticky' && style[side] !== 'auto') return el as HTMLElement;
+  }
 }
 
-/** The same for a dialog. One that is not too high finds its place again whole: on the bottom edge, or in the middle. */
-function lifts(dialog: HTMLElement, field: Element, to: number) {
-  const { bottom, height } = place(dialog);
-  const less = innerHeight - to;
-  if (height > read(dialog, 'maxHeight') - less) return needs(field, dialog, to);
-  return Math.abs(bottom - innerHeight) < 1 ? less : (less - read(dialog, 'bottom')) / 2;
-}
+const part = (el: HTMLElement, floor: number, mark: Element = el, within?: Part): Part => ({ el, floor, mark, within, at: place(mark).top });
 
-/** All that the keyboard moves once its top goes up to `to`: the dialog of the field, or each column with its foot. */
-function cast(field: Element | undefined, to: number): Part[] {
-  const part = (el: HTMLElement, floor: number, mark: Element = el, within?: Part): Part => ({ el, floor, mark, within, at: place(mark).top });
-  const dialog = field?.closest<HTMLElement>('[role=dialog], [role=alertdialog]');
-  if (field && dialog) return [part(dialog, to + lifts(dialog, field, to), field)];
-  return [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => {
-    const { top, bottom, left, width } = place(page);
-    const seen = (y: number) => {
-      const el = document.elementFromPoint(left + width / 2, y);
-      return page.contains(el) ? el! : undefined;
-    };
-    /** Another page can cover it. */
-    if (!seen((top + bottom) / 2)) return [];
-    const foot = pinned(page, seen(bottom - 1));
-    const written = (el: Element) => (field && el.contains(field) ? field : el);
-    /** Under the day, all that is left of the talk is its foot: its column goes over the day. */
-    if (foot && foot.offsetHeight >= page.clientHeight) return [part(page.parentElement!, bottom, written(foot))];
-    const own = field && page.contains(field) && !foot?.contains(field) ? field : undefined;
-    const act = own && actOf(own);
-    /** What sends a form stays over the keyboard, wherever it stands in its page. */
-    const stand = pinned(page, act);
-    const up = own ? needs(own, page, to, stand ? undefined : act) : (rises.get(page)?.(Math.max(0, bottom - to)) ?? 0);
-    const whole = part(page, to + up, own ?? seen((foot ? place(foot).top : bottom) - 12) ?? page);
-    const head = pinned(page, seen(top + 1));
+/** What a phone held sideways, and any phone, have less of over their keyboard, in pixels (`thin` and `half` in style.css). */
+const [thin, half] = [320, 640];
+
+/** What the words of a field lose of their way once their box is laid out for the room that is left: as it was the last time. */
+const learned = new WeakMap<Element, { width: number; by: number }>();
+
+/** A column goes up under what stands over it: as far as what it follows does, or as its field needs. Its foot goes with the keyboard. */
+function inPage(page: HTMLElement, field: Element | undefined, to: number): Part[] {
+  const { top, bottom, left, width } = place(page);
+  const seen = (y: number) => {
+    const el = document.elementFromPoint(left + width / 2, y);
+    return page.contains(el) ? el : null;
+  };
+  /** Another page can cover it. */
+  if (!seen((top + bottom) / 2)) return [];
+  const foot = pinned(page, field, 'bottom') ?? pinned(page, seen(bottom - 1), 'bottom');
+  const words = foot && field && foot.contains(field) ? field : undefined;
+  const was = words && learned.get(words);
+  const floor = bottom - (was?.width === innerWidth ? was.by : 0);
+  /** Under the day, all that is left of the talk is its foot: its column goes over the day. */
+  if (foot && foot.offsetHeight >= page.clientHeight) return [part(page.parentElement!, floor, words ?? foot)];
+  const head = pinned(page, seen(top + 1), 'top');
+  const pins = (whole: Part) => (head ? [part(head, 0, head, whole)] : []);
+  const by = Math.max(0, floor - to);
+  if (!field || words || !page.contains(field)) {
+    const whole = part(page, to + (rises.get(page)?.(by) ?? 0), seen((foot ? place(foot).top : bottom) - 12) ?? page);
+    /** Beside the sheet of an order, its talk scrolls by itself over the field. */
+    const talk = foot?.previousElementSibling;
+    const own = talk && getComputedStyle(talk).overflowY !== 'visible' && rises.get(talk);
     return [
       whole,
-      ...(stand ? [part(stand, place(stand).bottom, stand, whole)] : []),
-      /** The message to Fleet leaves its room to an answer: the keyboard covers it. */
-      ...(foot && foot !== stand ? [part(foot, own ? 0 : bottom, written(foot), whole)] : []),
-      ...(head && head !== foot && head !== stand ? [part(head, 0, head, whole)] : []),
+      ...(foot ? [part(foot, floor, words ?? foot, whole)] : []),
+      ...(own ? [part(talk.lastElementChild as HTMLElement, to + own(by), talk.lastElementChild!, whole)] : []),
+      ...pins(whole),
     ];
-  });
+  }
+  const act = actOf(field);
+  const acts = to < thin ? act?.closest<HTMLElement>('.acts') : undefined;
+  /** What stays over the keyboard: what sends a form, the acts of an answer that has only a few lines, or the message to Fleet. */
+  const stand = acts ?? pinned(page, act, 'bottom');
+  const over = foot && to >= half ? foot.offsetHeight : 0;
+  const under = (el: Element, room = read(el, 'scrollMarginBottom')) => place(el).bottom + room + over - to;
+  const need = Math.max(0, under(field, acts && acts.offsetHeight + 4), act && !stand ? under(act) : 0);
+  const whole = part(page, to + Math.max(0, Math.min(need, place(field).top - read(field, 'scrollMarginTop') - top)), field);
+  return [
+    whole,
+    ...(stand ? [part(stand, place(stand).bottom, stand, whole)] : []),
+    ...(foot && foot !== stand ? [part(foot, over && bottom, foot, whole)] : []),
+    ...pins(whole),
+  ];
+}
+
+/**
+ * A dialog has its place again in what is left: on the bottom edge, or in the middle. One that is too high for it gets
+ * lower: its foot goes with the keyboard, and what it holds as far as its field needs.
+ */
+function inDialog(dialog: HTMLElement, field: Element, to: number): Part[] {
+  const { top, bottom, height } = place(dialog);
+  const less = innerHeight - to;
+  const onEdge = Math.abs(bottom - innerHeight) < 1;
+  /** The bar of Android has its room there until the keyboard covers it. */
+  const bar = read(document.getElementById('app')!, 'paddingBottom');
+  const high = Math.min(height - (onEdge ? bar : 0), read(dialog, 'maxHeight') - (onEdge ? less : 0.94 * less - bar));
+  const above = read(dialog, 'top');
+  const end = onEdge ? to : (to + above + high) / 2;
+  const whole = part(dialog, to + Math.max(0, top - end + high));
+  const foot = dialog.querySelector<HTMLElement>('[data-part=dialog-foot], [data-part=sends]');
+  const goes = foot ? place(foot).bottom - (onEdge ? bar : 0) - end : 0;
+  const need = place(field).bottom + 4 + (foot ? foot.offsetHeight - (onEdge ? bar : 0) : 0) - end;
+  const up = Math.max(whole.floor - to, need);
+  const body = field.closest('[data-part=dialog-body]');
+  return [
+    whole,
+    ...(foot && !foot.contains(field) ? [part(foot, to + goes, foot, whole)] : []),
+    ...[...(body?.children ?? [])].map((el) => part(el as HTMLElement, to + up, field, whole)),
+  ];
+}
+
+/** All that the keyboard moves once its top goes up to `to`: the dialog of the field, or each column. */
+function cast(field: Element | undefined, to: number) {
+  const dialog = field?.closest<HTMLElement>('[role=dialog], [role=alertdialog]');
+  if (field && dialog) return inDialog(dialog, field, to);
+  return [...document.querySelectorAll<HTMLElement>('.scroller')].flatMap((page) => inPage(page, field, to));
 }
 
 /** How far from its place in the page something was drawn last. */

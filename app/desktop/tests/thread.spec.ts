@@ -348,9 +348,12 @@ test.describe('on a phone', () => {
 });
 
 test('What was said before stands where words are missing, and comes there without moving what is read', { tag: '@flow' }, async ({ page }) => {
-  const rig = await read(page, checking({ facts: [{ kind: 'plan', by: 'agent', at: now - 200 * minute }] }));
+  const order = checking({ facts: [{ kind: 'plan', by: 'agent', at: now - 200 * minute }] });
+  const rig = await works(page, [order]);
   for (let n = 1; n <= 75; n++) says(rig, worker.id, `Mot ${n}.`, now - (100 - n) * minute);
   wrote(rig, 'one', 'Au tout début.', { sent: now - 150 * minute, received: now - 150 * minute });
+  await visit(page, 'Usine');
+  await lineOf(page, order.id).click();
   await open(page);
   const before = talk(page).getByRole('button', { name: 'Messages précédents' });
   await expect(row(page, 'Mot 75.')).toBeInViewport();

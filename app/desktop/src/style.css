@@ -713,7 +713,7 @@
     border-radius: var(--radius-control);
     text-align: left;
     cursor: pointer;
-    &:hover { background: var(--secondary) }
+    @variant hover { background-color: var(--accent) }
     > [data-part=says] { grid-column: 2 }
   }
   /* Under a hand each text keeps the lines that it had. */

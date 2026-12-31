@@ -522,6 +522,7 @@ test('Under the pointer no row moves, and what comes is counted until it leaves'
   await expect(lead(page).getByRole('radio').first()).toBeVisible();
   const before = await names(pane(page));
   await work(page, 'Importer les contacts').hover();
+  await expect(work(page, 'Importer les contacts')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await drawn(page);
   const places = await heights(pane(page));
   chat.factory.orders = later();

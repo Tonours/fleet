@@ -21,11 +21,10 @@ export const rowOf = (control: HTMLElement) => control.closest('label') ?? contr
 /** Bring a control back when it was wholly out of view. A key must not act on what one cannot see. */
 export function broughtBack(target: HTMLElement) {
   const row = rowOf(target);
-  if (inView(row)) return false;
+  if (inView(row)) return 'visible';
   row.closest('[data-part=ask-decision]')?.scrollIntoView({ block: 'nearest' });
   row.scrollIntoView({ block: 'nearest' });
-  // Still out of view: something covers it, and no key would ever reach it.
-  return inView(row);
+  return inView(row) ? 'revealed' : 'covered';
 }
 
 /** What shows of the reading area, between what is pinned at its top and the field pinned at its foot. */

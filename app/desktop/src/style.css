@@ -1454,7 +1454,6 @@
     .order-row:not(.order-heads) &::before { content: ""; position: absolute; inset: 50% 10% auto; height: 1px; background: var(--trace) }
   }
   .order-optional { grid-area: 2 / 1 / auto / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .order-optional + .order-optional { grid-row: 3 }
   .order-row:has(> .order-optional) { row-gap: 0.25rem; padding-block: 0.625rem }
   /* Without room for both, the time goes under the state, which stays whole. */
   .order-doing {
@@ -1479,6 +1478,7 @@
     .order-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.375rem 1rem; padding-block: 0.625rem }
     .order-row:has(> .order-marks) { grid-template-columns: 11rem minmax(0, 1fr) }
     .order-pick { grid-column: 1 / -1 }
+    .order-optional { white-space: normal; text-wrap: pretty }
     .order-marks + .order-doing { justify-content: flex-end; text-align: right }
     [data-outage] {
       display: flex;
@@ -1820,7 +1820,12 @@
 
   [data-part=act] {
     display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.5rem;
+    > * { grid-column: 1 / -1 }
+    > h2 { grid-column: 1 }
+    /* The act that closes the tab of a merged work, at the right of its title, or over the way on when the foot is folded. */
+    > [data-part=drop] { grid-area: 1 / 2; margin-right: -0.5rem }
     &:not(:first-child) { margin-top: 1rem }
     > h2 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em; text-wrap: balance; > svg { width: 1.125rem; height: 1.125rem } }
     > h2 > button {
@@ -1839,6 +1844,18 @@
       &:focus-visible { outline-offset: -2px }
       > span { min-width: 0 }
       > svg:last-child { flex: none; color: var(--muted-foreground) }
+      /* What nothing proves, in the place of the title. */
+      > [data-part=short] {
+        display: -webkit-box;
+        overflow: hidden;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        font-size: 0.78125rem;
+        line-height: 1.125rem;
+        font-weight: 400;
+        text-wrap: wrap;
+        color: var(--say);
+      }
     }
     [data-part=points] {
       display: grid;
@@ -1850,7 +1867,6 @@
       p { font: inherit; text-wrap: pretty }
       &:empty { display: none }
       &[data-brief] > p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-wrap: wrap }
-      [data-variant=link] { text-decoration-color: var(--under) }
       @variant under { padding-inline: 0.25rem }
     }
     /* Where the page is small its words scroll over the act, which stays whole. */
@@ -1859,6 +1875,7 @@
       flex-direction: column;
       max-height: calc(100cqh - 2rem);
       > * { flex: none }
+      > [data-part=drop] { align-self: center; margin-right: 0 }
       > [data-part=points] {
         flex: 0 1 auto;
         grid-auto-rows: max-content;
@@ -1874,7 +1891,9 @@
     }
     [data-part=does] {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 0.5rem;
+      container: does / inline-size;
       &[data-writes] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }
     }
   }
@@ -1917,6 +1936,11 @@
   /* What its act waits for stands over it: the act stays where it was pressed. */
   [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
   [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
+  /* An act stays on one line. Without the room for it, that it leads to GitHub is heard, and its arrow shows it. */
+  [data-part=does] [data-part=where] {
+    @container does (width < 17rem) { @apply sr-only }
+    [data-writes] & { @container does (width < 20.5rem) { @apply sr-only } }
+  }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-writes] > &:first-child { width: 3rem } }
   /* Without a connection nothing says that an order still goes on. */
   [data-part=sheet][data-offline] {

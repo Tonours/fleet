@@ -1,6 +1,5 @@
-import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
-import { Button } from '#components/ui/button';
+import { Button, type Wait } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { dateLabel } from './board';
@@ -8,6 +7,7 @@ import type { Scope } from './desktop';
 import { cachePrefix } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReason, type Verdict } from './proposals';
+import { WaitingLine } from './waiting-line';
 import { limited } from './writing';
 
 /** A text as it is, its lines and blanks kept. */
@@ -36,12 +36,17 @@ export function ProposalDetail({
   proposal,
   at,
   busy,
+  wait,
+  problem,
   decide,
 }: {
   scope: Scope;
   proposal: Proposal;
   at: number;
   busy: boolean;
+  /** What the verdict waits for, and why it was not taken. */
+  wait?: Wait;
+  problem?: string;
   decide: (verdict: Verdict) => unknown;
 }) {
   const draft = refusing(scope, proposal.id);
@@ -118,6 +123,8 @@ export function ProposalDetail({
           variant="default"
           disabled={busy}
           during="Envoi…"
+          wait={wait}
+          problem={problem}
           confirm={() => decide({ act: 'approve' })}
         >
           <p className="m-0 text-muted-foreground">{effectOf(proposal.tool)}</p>
@@ -132,6 +139,8 @@ export function ProposalDetail({
           action="Refuser"
           disabled={busy || !reason || !!limit.past}
           during="Envoi…"
+          wait={wait}
+          problem={problem}
           confirm={() => reason && decide({ act: 'reject', reason, ...(note.trim() && { note: note.trim() }) })}
         >
           <p className="m-0 text-muted-foreground">Fleet n’exécute rien et garde ta raison.</p>
@@ -159,7 +168,7 @@ export function ProposalDetail({
           </label>
           {draft.refused() && <Unkept className="mt-3" />}
         </AlertDialog>
-        {busy && <StatusLabel tone="muted" className="self-center text-sm/5">Envoi…</StatusLabel>}
+        <WaitingLine wait={wait} problem={problem} />
       </div>
     </section>
   );

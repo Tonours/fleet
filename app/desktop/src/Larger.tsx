@@ -86,6 +86,9 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     /** Under the day the transcript is hidden, so it cannot tell the grid the height of the foot. */
     const split = foot.matches('[data-part=composer]') ? foot.closest<HTMLElement>('[data-part=split]') : null;
     split?.style.setProperty('--large-foot', `${low}px`);
+    /** Told by them, not looked for by the style of the page: each new page of the window would then restyle all of it. */
+    foot.toggleAttribute('data-raised', true);
+    page.toggleAttribute('data-covered', true);
     const head = [...page.querySelectorAll('[data-part=head], .order-who')].find((one) => one.getClientRects().length);
     let [high, tall] = [0, 0];
     const measure = () => {
@@ -116,6 +119,8 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
       place.current = undefined;
       sizes.disconnect();
       document.removeEventListener('focusin', leaves);
+      foot.removeAttribute('data-raised');
+      page.removeAttribute('data-covered');
       foot.style.height = '';
       foot.style.removeProperty('--climb');
     };

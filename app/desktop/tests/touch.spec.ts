@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page, type ViewportSize } from '@playw
 import { afternoon, beside, day, every } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
+import { afterWorkspaceResize, confirm, draftChoices, find, invitation, journal, menu, open, poll, recall, seedMessages, tool, tour, unmarked } from './rig';
 import { bars, enlarge, large, pocket, small, unfit } from './phone';
 
 test.use({ ...small, timezoneId: 'Europe/Paris' });
@@ -229,6 +229,8 @@ const sideways: Phone = [{ width: 780, height: 360 }, { width: 780, height: 160 
 async function type(page: Page, [, left]: Phone) {
   await bars(page, { top: 32, bottom: 0 });
   await page.setViewportSize(left);
+  // The field can be visible before the workspace has laid out the shorter page.
+  await afterWorkspaceResize(page);
 }
 
 async function line(page: Page, text = 1, adjust?: Adjust) {

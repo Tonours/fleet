@@ -179,6 +179,9 @@ test('The files on a sheet are those of its own PR, with their commit when it is
   chat.factory.orders = [ready({ movedAt: Date.now() + 1, pr: { ...pr, checks, head: '2'.repeat(40), number: 242, url: pr.url.replace('241', '242') } })];
   await expect(change.getByRole('link', { name: 'Lire les fichiers de la PR 242 sur GitHub' })).toBeVisible();
   await expect(change).not.toContainText('afterLogin.ts');
+  pull.head = '3'.repeat(40);
+  await poll(page);
+  await expect(version(page).getByRole('button'), 'a commit of the other PR changes nothing here').toHaveCount(0);
 });
 
 test('A change is read file by file under its own title, and its step says what is left', { tag: '@flow' }, async ({ page }) => {
@@ -342,7 +345,7 @@ for (const [width, height] of [[1440, 700], [390, 844]])
     await poll(page);
     await expect(agent(page), 'who works on it goes on').toContainText('Attend les contrôles');
     await expect(sheet(page).locator('[role=status].sr-only')).toContainText('Version 2 est là.');
-    expect(await shows()).toEqual(before);
+    await expect.poll(shows).toEqual(before);
 
     await next(page).click();
     await expect(title(page)).toBeFocused();
@@ -360,6 +363,7 @@ for (const [how, one, then, reads, says] of [
   ['merges a commit', ready(), { ...second(ready()), tally: ready().tally }, 'Lire le nouveau commit', 'Un nouveau commit est là'],
 ] as const)
   test(`Nobody ${how} that their page did not show: its act leads there first`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
     const { chat, holdRequest } = await read(page, one);
     const opens = holdRequest('open_web_link');
     const decide = act(page).getByRole('link', { name: 'Fusionner #241' }).or(act(page).getByRole('button', { name: 'Faire vérifier' }));
@@ -369,10 +373,13 @@ for (const [how, one, then, reads, says] of [
     await expect(first).toBeVisible();
     await expect(next(page, says)).toBeVisible();
     await expect(decide).toHaveCount(0);
+    /** The act has taken the place of another one. The owner reads what came before pressing it. */
+    await page.clock.fastForward(1000);
     await first.dblclick();
     await expect(decide).toBeVisible();
     await expect(version(page).getByRole('button')).toHaveCount(0);
     /** The second press of a double one was not for it, the next one is. */
+    await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(0);
     await decide.press('Enter');
     await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);
   });
@@ -849,6 +856,9 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     const objects = steps(page).nth(3).locator('svg > :not(circle)').first();
     await expect(objects).toHaveCSS('animation-name', drawn);
     await whole(objects);
+
+    chat.factory.orders = [second(checking())];
+    await expect(next(page)).toHaveCSS('animation-name', reducedMotion === 'reduce' ? 'none' : 'arrive');
   });
 
 test('A sheet stays where it is read while its order moves', { tag: '@flow' }, async ({ page }) => {

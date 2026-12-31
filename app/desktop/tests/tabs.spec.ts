@@ -780,7 +780,7 @@ test.describe('place', () => {
     const old = one('oabcdefgh1', 'abandoned', 'Retirer l’ancien menu', { closedAt: now - 9e6 });
     await kept(page, [{ id: old.id, name: 'Retirer l’ancien menu' }]);
     const recent = Array.from({ length: 8 }, (_, i) => one(`d${i}`, 'delivered', `Livré ${i}`, { closedAt: now - i * 60_000 }));
-    const { chat } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
+    const { chat, holdRequest } = await start(page, [...several(), ...recent, old], { prepare: ({ factory }) => void Object.assign(factory, { size: 5, lost: old.id }) });
     await place(page, 'Retirer l’ancien menu').click();
     /** What tells it comes under the name of its work with what can be done, and is all that shows of an order. */
     const missing = async () => {
@@ -804,8 +804,11 @@ test.describe('place', () => {
     await place(page, 'Aujourd’hui').click();
     await expect(pane(page)).toBeVisible();
     await expect(place(page, 'Retirer l’ancien menu')).toHaveText('Retirer l’ancien menuIntrouvable');
+    const again = holdRequest('orders');
     await place(page, 'Retirer l’ancien menu').click();
+    await expect.poll(again.waiting).toBe(true);
     await missing();
+    again.pass();
     chat.factory.lost = undefined;
     await sheet(page).getByRole('button', { name: 'Lire à nouveau' }).click();
     await expect(article(page, 'Retirer l’ancien menu')).toBeVisible();

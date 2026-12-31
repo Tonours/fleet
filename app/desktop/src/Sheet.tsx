@@ -293,7 +293,11 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [unread, count] = useState<number>();
   const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
 
-  const seen = useMemo(() => (member ? seenPull(member, scope.board) : null), [member, scope.board]);
+  /** A commit on the agent's other PR changes nothing on this sheet. */
+  const seen = useMemo(() => {
+    const pull = member && seenPull(member, scope.board);
+    return pull && pull.url.toLowerCase() === order.pr?.url.toLowerCase() ? pull : null;
+  }, [member, scope.board, order.pr?.url]);
   const latest: Version = { order, full, seen };
   const [read, turn] = useState(latest);
   /** Another version came while its owner reads this one: the page stays, until they ask for it. Its agent and its act go on. */
@@ -316,8 +320,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const decides = state.act === 'Fusionner' || state.act === 'Trancher';
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
   const wide = started && (version.order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
-  /** Its agent can have the PR of another work. */
-  const pull = version.seen && version.seen.url.toLowerCase() === pr?.url.toLowerCase() ? version.seen : undefined;
+  const pull = version.seen;
   const known = scope.board.desktop.personalDetail ? pull?.known : undefined;
   const title = order.title || order.slug;
   const heard = heardOf(version.order);

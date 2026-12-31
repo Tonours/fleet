@@ -618,6 +618,10 @@ test('A version pushed since its order was read is not said to be sent back', { 
   await expect(sheet(page)).toContainText('Le journal et les remarques datent de');
   await expect(sheet(page).getByRole('complementary')).toContainText('Complète la PR');
   await expect(step(page, 'Changement')).toHaveAccessibleName('Changement, en cours');
+  const next = sheet(page).getByRole('button', { name: 'Un nouveau commit est là' });
+  await expect(next).toBeVisible();
+  await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, renvoyé');
+  await next.click();
   await expect(step(page, 'Relecture')).toHaveAccessibleName('Relecture, à venir');
   await expect(sheet(page)).not.toContainText('renvoyé');
   // What the last reading has is still there, with its date.
@@ -990,6 +994,8 @@ test('What the owner settles comes from one reading of the order, and never gree
 
   chat.factory.lost = undefined;
   await page.clock.runFor(21_000);
+  await expect(arbiter(page)).toContainText('# Corrigé');
+  await sheet(page).getByRole('button', { name: 'Un nouveau commit est là' }).click();
   await expect(arbiter(page)).toContainText('Corrigé autrement.');
   await expect(changed(page)).toHaveText(/^Ce qui a changé depuis, de b2b2b2b2 à d4d4d4d4/);
 });

@@ -590,33 +590,55 @@ test('a scroll that ends by itself leaves the request in view, once a message wa
 
 test('a message refused while the page scrolls does not hold it back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
   const main = page.getByRole('main');
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
-  /** It fits alone, and no more with the line of its file. */
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
-  await composer(page).fill('x'.repeat(8 * 1024));
+  await composer(page).fill('x'.repeat(7900));
+  const saving = rig.holdRequest('save_attachments');
   await expect.poll(() => fromEnd(page)).toBeLessThan(2);
   /** The key comes with the first step: the view still follows the end. */
   await main.evaluate((el) =>
     el.addEventListener('wheel', () => document.querySelector('form')!.requestSubmit(), { once: true }));
-  await roll(main, -30, 30);
+  const rolled = roll(main, -30, 30);
+  await expect.poll(saving.waiting).toBe(true);
+  /** It fitted, but for a path this long. */
+  saving.release([{ name: 'notes.txt', mime: 'text/plain', size: 1, path: '/' + 'x'.repeat(400) }]);
+  await rolled;
   await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
   expect(await fromEnd(page)).toBeGreaterThan(150);
 });
 
-test('a message refused for its length leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
+test('a message too long for its file waits with it, and leaves the reader where they are', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
-  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  const rig = await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 12) });
   await expect(page.locator('[data-part=message]')).toHaveCount(12);
   const long = 'x'.repeat(8 * 1024);
-  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  const send = page.getByRole('button', { name: 'Envoyer', exact: true });
   await composer(page).fill(long);
+  await expect(send, 'it fits alone').toBeEnabled();
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await expect(page.getByText(/^\d+ caractères de trop\.$/)).toBeVisible();
+  await expect(send).toBeDisabled();
   await view(page, 0);
   await composer(page).press('Enter');
-  await expect(page.getByText('Message trop long. Limite de 8 Kio.')).toBeVisible();
   await expect(composer(page)).toHaveValue(long);
   expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBeLessThan(2);
+  await page.getByRole('button', { name: 'Retirer notes.txt' }).click();
+  await expect(send).toBeEnabled();
+  expect(rig.attachmentsSaved).toEqual([]);
+});
+
+test('what is typed while a message leaves with its file is counted without it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
+  await composer(page).fill('Lis ces notes.');
+  const sending = rig.holdRequest('message');
+  await composer(page).press('Enter');
+  await expect.poll(sending.waiting).toBe(true);
+  await expect(composer(page)).toHaveValue('');
+  await composer(page).fill('a'.repeat(8 * 1024 + 1));
+  await expect(page.getByText(/de trop\.$/)).toHaveText('1 caractère de trop.');
 });
 
 test('an owner who goes up while their file is kept stays there', { tag: '@flow' }, async ({ page }) => {

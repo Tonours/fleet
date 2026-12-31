@@ -330,17 +330,19 @@ test('a text that is too long says by how many characters, as the daemon counts 
   const full = 'a'.repeat(7978);
   assert.deepEqual([letter({ canonical: split }, full), surplus({ canonical: split }, full)], [null, 1], 'that one keeps 200 characters too');
   assert.equal(surplus({ canonical: `question:${'a'.repeat(9000)} Trop` }, 'un mot'), 6, 'its subject leaves no room');
-  for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split]) {
-    const about = canonical && { canonical };
-    const words = 'a'.repeat(9000);
-    const left = words.length - surplus(about, words);
-    assert.notEqual(letter(about, words.slice(0, left)), null);
-    assert.equal(letter(about, words.slice(0, left + 1)), null);
-    assert.equal(surplus(about, words.slice(0, left)), 0);
-  }
+  for (const canonical of [undefined, 'check:unknown Page des tarifs', 'question:q1 ' + 'é'.repeat(3000), barely, split])
+    for (const files of ['', '[Pièce jointe : notes.txt]\n[Pièce jointe : été.png]']) {
+      const about = canonical && { canonical };
+      const words = 'a'.repeat(9000);
+      const left = words.length - surplus(about, words, files);
+      assert.notEqual(letter(about, words.slice(0, left), files), null);
+      assert.equal(letter(about, words.slice(0, left + 1), files), null);
+      assert.equal(surplus(about, words.slice(0, left), files), 0);
+    }
 });
 
 test('what the daemon takes on one line keeps its words', () => {
   assert.equal(inOne(' La liste montre  l’export\n\n  et son total\tà droite \n'), 'La liste montre  l’export et son total à droite');
   assert.equal(inOne('Un retour dans une note\u2028reste\u00a0: une ligne'), 'Un retour dans une note reste\u00a0: une ligne');
+  assert.equal(inOne('Un titre de diapositive\vsur deux lignes\x07'), 'Un titre de diapositive sur deux lignes', 'no control is left');
 });

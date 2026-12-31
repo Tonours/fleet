@@ -1,14 +1,17 @@
-import { useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { NativeSelect } from '#components/ui/native-select';
 import { Textarea } from '#components/ui/textarea';
 import { dateLabel } from './board';
+import type { Scope } from './desktop';
+import { cachePrefix } from './dialogue';
+import { draftAt, Unkept } from './draft';
 import { argumentsOf, effectOf, pieces, reasons, type Proposal, type RejectReason, type Verdict } from './proposals';
 import { excess } from './writing';
 
-const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
+/** A text as it is, its lines and blanks kept. */
+export const block = 'm-0 rounded-md bg-secondary px-3 py-2 text-sm/5 whitespace-pre-wrap wrap-anywhere';
 
 /** The text as it is, with a name in place of each character that would not show. */
 export function Exactly({ text }: { text: string }) {
@@ -23,20 +26,26 @@ export function Exactly({ text }: { text: string }) {
   );
 }
 
+/** Why the owner refuses a proposal, until they have. */
+export const refusing = (scope: Scope, id: string) =>
+  draftAt<{ reason: RejectReason | ''; note: string }>(`${cachePrefix(scope)}proposal:${id}:draft`);
+
 /** What the agent asks for, whole, then the two answers under it: they come after what they answer. */
 export function ProposalDetail({
+  scope,
   proposal,
   at,
   busy,
   decide,
 }: {
+  scope: Scope;
   proposal: Proposal;
   at: number;
   busy: boolean;
   decide: (verdict: Verdict) => unknown;
 }) {
-  const [reason, setReason] = useState<RejectReason | ''>('');
-  const [note, setNote] = useState('');
+  const draft = refusing(scope, proposal.id);
+  const { reason, note } = draft.use() ?? { reason: '', note: '' };
   const extra = excess(note.trim(), { characters: 1000 });
   const when = (value: string) => dateLabel(Date.parse(value), new Date(at).toISOString());
   const passed = argumentsOf(proposal.args);
@@ -128,7 +137,7 @@ export function ProposalDetail({
           <p className="m-0 text-muted-foreground">Fleet n’exécute rien et garde ta raison.</p>
           <label className="mt-3 grid gap-1 text-sm/5">
             Raison
-            <NativeSelect value={reason} onChange={(e) => setReason(e.currentTarget.value as RejectReason | '')}>
+            <NativeSelect value={reason} onChange={(e) => draft.set({ reason: e.currentTarget.value as RejectReason, note })}>
               <option value="" disabled>
                 Choisis une raison
               </option>
@@ -145,9 +154,10 @@ export function ProposalDetail({
               rows={3}
               excess={extra}
               value={note}
-              onChange={(e) => setNote(e.currentTarget.value)}
+              onChange={(e) => draft.set({ reason, note: e.currentTarget.value })}
             />
           </label>
+          {draft.refused() && <Unkept className="mt-3" />}
         </AlertDialog>
         {busy && <StatusLabel tone="muted" className="self-center text-sm/5">Envoi…</StatusLabel>}
       </div>

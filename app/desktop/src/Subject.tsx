@@ -581,11 +581,8 @@ export const Subject = memo(
     const reads = shows && (!walked || stayed) && !stopped && !!target;
 
     const enter = () => {
-      const { current: words } = field;
-      if (!words) return false;
-      words.focus({ preventScroll: true });
-      words.setSelectionRange(words.value.length, words.value.length);
-      return true;
+      field.current?.focus({ preventScroll: true });
+      return !!field.current;
     };
     /** What stops its field takes the focus away with it: its title holds it until the field is back. */
     const lost = useRef(false);

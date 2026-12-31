@@ -48,6 +48,7 @@ import { Field } from '#components/ui/textarea';
 import { cn } from '#lib/utils';
 import { among, moment, weave, type Cleared, type Said } from './answers';
 import { columns, useMedia } from './media';
+import { draftAt } from './draft';
 import { MovedMessage, type Reach } from './Moved';
 import type { Telling } from './opening';
 import type { Place } from './place';
@@ -68,13 +69,14 @@ import {
   type Message,
   type Page,
   type ProfileOption,
+  type SavedAttachment,
   type Subject,
   type Turn,
   type Watch,
 } from './dialogue';
 import type { Given } from './useAnswers';
 import {
-  answers, attachmentOnly, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
+  answers, attachmentOnly, goingOn, housed, inField, joins, keepWriting, letter, over, propose, putAway, received, remaining, restored, sending,
   surplus, toSend, typed, type ChatReference, type Writing,
 } from './writing';
 import {
@@ -212,6 +214,8 @@ function readFileAsBase64(file: File): Promise<{ base64: string; dataUrl: string
   });
 }
 
+const attachmentLine = ({ name, mime, size, path }: SavedAttachment) =>
+  `[Pièce jointe : ${name} (${mime}, ${formatFileSize(size)}) -> ${path}]`;
 const ATTACHMENT_LINE = /^\[Pièce jointe : (.+?) \(([^,]+), ([^)]+)\) -> (.+)\]$/;
 
 function parseUserMessage(raw: string): {
@@ -1024,10 +1028,13 @@ export function Conversation({
   /** What the owner has just sent. It shows at once, and its words stay in the draft until its receipt. */
   const [leaving, leave] = useState<{ operation: string; message: string; sent: number }>();
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
-  const [ahead, writeAhead] = useState('');
+  const next = draftAt<string>(prefix + (subject?.id ?? 'global') + ':next:draft');
+  const ahead = next.use() ?? '';
   const leaves = !!leaving && busy && !uncertain;
-  const written = leaves ? ahead : draft;
-  useItsEnd(composerInput, about);
+  const written = leaves ? ahead : busy || uncertain ? draft : goingOn(draft, ahead);
+  /** What is typed ahead is no longer about what leaves. */
+  const topics = leaves ? writing.proposals.filter(({ sent }) => !sent) : writing.proposals;
+  useItsEnd(composerInput, topics.at(-1));
   const [storageIssue, setStorageIssue] = useState(false);
   const alive = useRef(true);
   const sequence = useRef(0);
@@ -1046,12 +1053,12 @@ export function Conversation({
     if (!busy && page?.turns.some(({ operation }) => operation === leaving?.operation)) leave(undefined);
   }, [page, busy, leaving]);
   useLayoutEffect(() => {
-    if (!ahead || busy || uncertain) return;
-    const stays = inField(latest.current);
+    if (!page || !ahead || busy || uncertain) return;
     wrote.current.add(latest.current.proposals.at(-1)?.canonical);
-    write(typed(latest.current, stays ? `${stays}\n\n${ahead}` : ahead));
-    writeAhead('');
-  }, [ahead, busy, uncertain]);
+    /** Gone first: a device that is full has the room for them once. */
+    next.set(null);
+    write(typed(latest.current, goingOn(inField(latest.current), ahead)));
+  }, [!page, ahead, busy, uncertain]);
   useLayoutEffect(() => {
     const shown = page?.turns.filter((turn) => sent.current.delete(turn.operation));
     if (shown?.length) place.follow(true);
@@ -1096,7 +1103,7 @@ export function Conversation({
   }
   /** The owner changes what the field shows. */
   function type(text: string) {
-    if (leaves) return writeAhead(text);
+    if (leaves) return next.set(text);
     wrote.current.add(about?.canonical);
     write(typed(latest.current, text));
   }
@@ -1643,9 +1650,7 @@ export function Conversation({
           const preview = pendingFiles[idx]?.previewUrl;
           if (preview) attachmentPreviewCache.set(item.path, preview);
         });
-        attachmentLines = saved
-          .map((item) => `[Pièce jointe : ${item.name} (${item.mime}, ${formatFileSize(item.size)}) -> ${item.path}]`)
-          .join('\n');
+        attachmentLines = saved.map(attachmentLine).join('\n');
       } catch (reason) {
         if (alive.current) {
           setBusy(false);
@@ -1892,7 +1897,10 @@ export function Conversation({
     disabled: busy || uncertain,
   });
   const words = toSend(writing);
-  const extra = surplus(about, written);
+  /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
+  const room = files.map((file) => attachmentLine({ ...file, path: 'x'.repeat(200) + file.name })).join('\n');
+  /** What is typed ahead goes without the files of what leaves. */
+  const extra = surplus(topics.at(-1), written, leaves ? '' : room);
   const sendable = (!!words.trim() || files.length > 0) && !extra;
   const halted =
     stopped ||
@@ -1974,7 +1982,7 @@ export function Conversation({
                       clearDecisions();
                       clearDrafts(scope);
                       write({ own: '', proposals: [] });
-                      writeAhead('');
+                      next.set(null);
                     }}
                   >
                     <p>
@@ -2057,7 +2065,7 @@ export function Conversation({
               </Button>
             </StatusLabel>
           ),
-          storageIssue && (
+          (storageIssue || next.refused()) && (
             <StatusLabel key="storage" as="p" tone="warning" role="alert" className="m-0">
               Stockage local indisponible. Le brouillon ne sera pas conservé.
             </StatusLabel>
@@ -2182,7 +2190,7 @@ export function Conversation({
             )}
             <About
               id={subjectId}
-              proposals={writing.proposals}
+              proposals={topics}
               inert={!!wake}
               disabled={busy || uncertain}
               putAway={() => {

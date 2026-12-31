@@ -16,6 +16,7 @@ import { useBack } from './back';
 import { dateLabel, unsent } from './board';
 import { cachePrefix, exchange, operationId } from './dialogue';
 import type { Scope } from './desktop';
+import { Unkept } from './draft';
 import { pullState } from './facts';
 import {
   asPng,
@@ -981,11 +982,7 @@ export function ResultDialog({
               </>
             )}
           </fieldset>
-          {quota && (
-            <StatusLabel as="p" tone="warning">
-              Le brouillon reste seulement dans cette fenêtre.
-            </StatusLabel>
-          )}
+          {quota && <Unkept className="mt-3" />}
         </>
       ) : (
         home &&

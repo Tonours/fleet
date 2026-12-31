@@ -86,6 +86,9 @@ export function keepWriting(key: string, { own, proposals }: Writing) {
   }
 }
 
+/** What was typed while a message left goes on from what stays in its field. */
+export const goingOn = (stays: string, ahead: string) => [stays, ahead].filter(Boolean).join('\n\n');
+
 /** The keys that were pressed go to the text in the field, and to no other. */
 export function typed({ own, proposals }: Writing, text: string): Writing {
   const last = proposals.at(-1);
@@ -222,8 +225,9 @@ export const excess = (text: string, most: { characters: number } | { bytes: num
     ? Array.from(text.slice(encoder.encodeInto(text, new Uint8Array(Math.max(0, most.bytes))).read)).length
     : Math.max(0, Array.from(text).length - most.characters);
 
-/** What the daemon takes on one line, from a field where the owner can start several. */
-export const inOne = (text: string) => text.trim().replace(/\s+/g, (blank) => (/[\n\r\t\u2028\u2029]/.test(blank) ? ' ' : blank));
+/** What the daemon takes on one line, from a field where the owner can start several. It takes no character of control. */
+export const inOne = (text: string) =>
+  text.replace(/[\s\p{Cc}]+/gu, (blank) => (/[\p{Cc}\u2028\u2029]/u.test(blank) ? ' ' : blank)).trim();
 
 /** The most that a message holds, for the Chief as for an agent. */
 const bytes = 8192;
@@ -250,9 +254,10 @@ export function letter(about: Pick<Proposal, 'canonical'> | undefined, ...parts:
   return told(canonical.slice(0, read) + '…');
 }
 
-/** How many characters the owner wrote too many for a letter, once its subject has given all the way it can. */
-export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string) {
-  return excess(words, { bytes: bytes - weight(about ? `Réf : ${least(about.canonical)}\n\n` : '') });
+/** How many characters the owner wrote too many for a letter with its `files`, once its subject has given all it can. */
+export function surplus(about: Pick<Proposal, 'canonical'> | undefined, words: string, files = '') {
+  const rest = [about && `Réf : ${least(about.canonical)}`, files].filter(Boolean).join('\n\n');
+  return excess(words, { bytes: bytes - weight(rest && rest + '\n\n') });
 }
 
 /** An agent has a message, and its receipt holds nothing else: the text that made it has left. */

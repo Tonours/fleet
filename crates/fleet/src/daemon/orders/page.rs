@@ -357,6 +357,13 @@ impl Orders {
             }
             fields.remove("after");
         }
+        // Its owner opens this one: what crosses it now, not at the last look.
+        if let Some(id) = optional_text(&fields, "order")? {
+            let order = self.known(&id)?;
+            if order.closed_at.is_none() {
+                self.overlaps(&order).await;
+            }
+        }
         self.page(Some(&Value::Object(fields)))
     }
 

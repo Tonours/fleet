@@ -274,8 +274,8 @@ Every reply has `version` 1 and a `state`.
 
 ## Orders
 
-`desktop-orders` shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) of this host. It reads the record alone: it asks
-GitHub nothing and moves nothing.
+`desktop-orders` shows the [orders](cli.md#fleet-order-start-fleet-order-show-and-fleet-order-abandon) of this host. It asks
+GitHub nothing and moves nothing. It reads the record alone, but for the worktrees behind the `overlaps` of one `order`.
 
 - With no parameter, the reply has `projects` (the ones that take orders), every order that goes on
   in `open`, and the last 25 that closed in `closed`. When `next` names an order, pass it as
@@ -296,7 +296,7 @@ GitHub nothing and moves nothing.
 - `mark` in a page names what it shows. Pass it as `after`, alone, to follow the orders: the first page comes as soon
   as it changes, or unchanged after 15 seconds. Older daemons give no `mark` and refuse `after`.
 - `overlaps` in a row of an open order is the [other work on its files](cli.md#fleet-order-plan) as last read, with
-  `overlapsOmitted` and `overlapsUnknown`. A window shows it and holds nothing back for it. Older daemons leave it out.
+  `overlapsOmitted` and `overlapsUnknown`. A call with `order` reads it again first. A window shows it and holds nothing back for it. Older daemons leave it out.
 - `threadId` in a row is the agent of the order. `checks` in its `pr` is each required check on the last commit read,
   `passed`, `running`, `failed`, `skipped`, `missing` or `unread`. When the base branch requires none, it is each check
   that reported, and `caution` says that they prove less. Otherwise `caution` is null, and older daemons leave it out.

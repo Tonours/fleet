@@ -17,13 +17,9 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// The fact that says which other work the agent was told of.
-pub(super) const TOLD: &str = "overlap";
-/// How much of it one answer shows.
+/// How much of it one answer shows, and one wake names. The next wake names the others.
 const ENTRIES: usize = 10;
 const FILES: usize = 20;
-/// How much of it one wake names. The next one names the others.
-const NAMED: usize = 5;
 const NAMED_FILES: usize = 3;
 const TITLE_CHARS: usize = 120;
 const PATH_CHARS: usize = 200;
@@ -96,8 +92,26 @@ fn pulls(list: &Value) -> Option<Pulls> {
     })
 }
 
-/// The files that a plan can name: each word and each code span, without what a
-/// sentence or a line number adds.
+/// A path without the line that follows it, as in `src/a.rs:12` and `src/a.rs#L3-L9`.
+fn unlined(said: &str) -> &str {
+    let numbered = |line: &str| {
+        line.starts_with(|c: char| c.is_ascii_digit())
+            && line
+                .chars()
+                .all(|c| c.is_ascii_digit() || "LC-".contains(c))
+    };
+    let path = match said.rsplit_once("#L") {
+        Some((path, line)) if numbered(line) => path,
+        _ => said,
+    };
+    match path.split_once(':') {
+        Some((path, line)) if line.starts_with(|c: char| c.is_ascii_digit()) => path,
+        _ => path,
+    }
+}
+
+/// The files that a plan can name: each word and each code span, as written and
+/// without what a sentence or a line number adds.
 fn named(plan: &str) -> HashSet<String> {
     let words = plan.split(|c: char| c.is_whitespace() || "`\"'<>|".contains(c));
     let spans = plan.lines().flat_map(|line| line.split('`'));
@@ -106,15 +120,12 @@ fn named(plan: &str) -> HashSet<String> {
     for said in words.chain(spans).chain(links) {
         let bare = said.trim_matches(|c: char| c.is_whitespace() || "()[]{},;:!?*".contains(c));
         for said in [said, bare] {
-            let path = said.split_once("#L").map_or(said, |(path, _)| path);
-            let path = match path.split_once(':') {
-                Some((path, line)) if line.starts_with(|c: char| c.is_ascii_digit()) => path,
-                _ => path,
-            };
-            let path = path.strip_prefix("./").unwrap_or(path);
-            for path in [path, path.trim_end_matches('.')] {
-                if !path.is_empty() {
-                    named.insert(path.to_string());
+            let said = said.strip_prefix("./").unwrap_or(said);
+            for path in [said, unlined(said)] {
+                for path in [path, path.trim_end_matches('.')] {
+                    if !path.is_empty() {
+                        named.insert(path.to_string());
+                    }
                 }
             }
         }
@@ -126,6 +137,10 @@ fn named(plan: &str) -> HashSet<String> {
 struct Own {
     files: BTreeSet<String>,
     named: HashSet<String>,
+    /// Whether it has a plan that cannot be read.
+    unread: bool,
+    /// The branches that it worked on.
+    branches: Vec<String>,
     head: String,
     /// The commit of its base that it starts from.
     fork: String,
@@ -135,6 +150,16 @@ impl Own {
     fn shares(&self, files: &BTreeSet<String>) -> BTreeSet<String> {
         let ours = |file: &&String| self.files.contains(*file) || self.named.contains(*file);
         files.iter().filter(ours).cloned().collect()
+    }
+
+    /// The same for the work of a PR. One that goes into a branch of the order follows
+    /// it: only what the order changes counts, not what its plan names.
+    fn shares_with(&self, pull: Option<&Open>, files: &BTreeSet<String>) -> BTreeSet<String> {
+        if pull.is_some_and(|pull| self.branches.contains(&pull.base)) {
+            files.intersection(&self.files).cloned().collect()
+        } else {
+            self.shares(files)
+        }
     }
 }
 
@@ -220,11 +245,7 @@ impl Overlaps {
             shown["overlapsOmitted"] = json!(self.found.len() - ENTRIES);
         }
         if !self.unknown.is_empty() {
-            let mut unknown: Vec<String> = self.unknown.iter().take(ENTRIES).cloned().collect();
-            if self.unknown.len() > ENTRIES {
-                unknown.push(format!("{} more", self.unknown.len() - ENTRIES));
-            }
-            shown["overlapsUnknown"] = json!(unknown);
+            shown["overlapsUnknown"] = json!(self.unknown);
         }
     }
 
@@ -235,13 +256,9 @@ impl Overlaps {
     }
 }
 
-/// The other work that the agent was told of already.
-fn told(facts: &[OrderFact]) -> HashSet<&str> {
-    let told = facts.iter().filter(|fact| fact.kind == TOLD);
-    told.filter_map(|fact| fact.body["told"].as_array())
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
+/// A number of things, without which ones: a name is told only beside a shared file.
+fn count(number: usize, what: &str) -> String {
+    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
 }
 
 /// The parts of what `git` prints with `-z`.
@@ -365,45 +382,66 @@ impl Orders {
             let archive = last(facts, "archive")?;
             archive.body["text"].as_str().map(str::to_string)
         };
-        let plan = plan_text(&thread.dir).ok().or_else(archived);
+        let read = plan_text(&thread.dir).ok();
+        let there = Path::new(&thread.dir).join("PLAN.md");
+        let there = read.is_none() && there.symlink_metadata().is_ok();
+        let plan = read.or_else(archived);
         Some(Own {
             files,
+            unread: there || (plan.is_none() && plan_digest(facts).is_some()),
             named: plan.map(|plan| named(&plan)).unwrap_or_default(),
+            branches: order.branches.clone(),
             head: head.trim().to_string(),
             fork,
         })
     }
 
-    /// The files that a live thread changes and the order too, none when its folder
-    /// cannot be read. `pull` is its open PR. Once its PR is merged or closed, only what
-    /// is not committed counts: a squash leaves the rest different from the base.
+    /// The files that a live thread changes and the order too, and whether all of its
+    /// own were read. `pull` is its open PR. Once its PR is merged or closed, only what is
+    /// not committed counts: a squash leaves the rest different from the base.
     async fn thread_shares(
+        &self,
+        own: &Own,
+        thread: &ThreadRecord,
+        pull: Option<&Open>,
+    ) -> (BTreeSet<String>, bool) {
+        let dir = &thread.dir;
+        if thread.state == ThreadState::Starting && !Path::new(dir).exists() {
+            return (BTreeSet::new(), true);
+        }
+        let loose = self.uncommitted(dir).await;
+        let landed = thread.pr.as_ref();
+        let landed = pull.is_none() && landed.is_some_and(|pr| pr.state != PrState::Open);
+        let kept = if landed {
+            Some(BTreeSet::new())
+        } else {
+            self.kept_shares(own, thread, pull).await
+        };
+        let whole = loose.is_some() && kept.is_some();
+        let mut shared = own.shares_with(pull, &loose.unwrap_or_default());
+        shared.extend(kept.unwrap_or_default());
+        (shared, whole)
+    }
+
+    /// The same for what a live thread committed, none when that cannot be read.
+    async fn kept_shares(
         &self,
         own: &Own,
         thread: &ThreadRecord,
         pull: Option<&Open>,
     ) -> Option<BTreeSet<String>> {
         let dir = &thread.dir;
-        if thread.state == ThreadState::Starting && !Path::new(dir).exists() {
-            return Some(BTreeSet::new());
-        }
-        let mut shared = own.shares(&self.uncommitted(dir).await?);
-        let recorded = thread.pr.as_ref();
-        if pull.is_none() && recorded.is_some_and(|pr| pr.state != PrState::Open) {
-            return Some(shared);
-        }
         let bases = pull.map(|pull| format!("origin/{}", pull.base));
         let bases = bases.into_iter().chain(thread.base.clone());
         let bases: Vec<Vec<String>> = bases.map(|base| vec![base]).collect();
         let (files, fork) = self.committed(dir, &bases).await?;
-        let mut files = own.shares(&files);
+        let files = own.shares_with(pull, &files);
         if !files.is_empty()
             && let Some(onto) = self.stacked(own, dir, &fork).await
         {
-            files = own.shares(&self.changed_since(dir, &onto).await?);
+            return Some(own.shares_with(pull, &self.changed_since(dir, &onto).await?));
         }
-        shared.extend(files);
-        Some(shared)
+        Some(files)
     }
 
     /// The last commit of the order that the branch of a folder holds, when it starts
@@ -487,9 +525,12 @@ impl Orders {
             return Ok(Overlaps::unread("the folder of this order"));
         };
         let mut unknown = Vec::new();
+        if own.unread {
+            unknown.push("the plan of this order".into());
+        }
         let mut threads = self.threads_beside(order).await?;
         if threads.len() > THREADS {
-            unknown.push(format!("{} more live threads", threads.len() - THREADS));
+            unknown.push(count(threads.len() - THREADS, "more live thread"));
             threads.truncate(THREADS);
         }
         let listed = self.origin_of(&order.repo).await.and_then(|slug| {
@@ -503,47 +544,52 @@ impl Orders {
         }
         let pulls = listed.unwrap_or_default();
         if pulls.more > 0 {
-            unknown.push(format!("{} more open PRs", pulls.more));
+            let more = usize::try_from(pulls.more).unwrap_or(usize::MAX);
+            unknown.push(count(more, "more open PR"));
         }
         let ours = |pull: &&Open| !pull.fork && order.branches.contains(&pull.branch);
         let others: Vec<&Open> = pulls.open.iter().filter(|pull| !ours(pull)).collect();
-        for pull in others.iter().filter(|pull| !pull.whole) {
-            unknown.push(format!("some files of PR #{}", pull.number));
+        let short = others.iter().filter(|pull| !pull.whole).count();
+        if short > 0 {
+            unknown.push(format!("some files of {}", count(short, "open PR")));
         }
 
         let mut found: Vec<Other> = Vec::new();
         let mut of_threads = HashSet::new();
+        let mut unread = 0;
         for some in threads.chunks(THREADS_AT_ONCE) {
             let read = some.iter().map(async |thread| {
                 let on = |pull: &&&Open| !pull.fork && Some(&pull.branch) == thread.branch.as_ref();
                 let pull = others.iter().find(on).copied();
                 (thread, pull, self.thread_shares(&own, thread, pull).await)
             });
-            for (thread, pull, shared) in join_all(read.collect()).await {
-                let slug = format!("{}/{}", thread.project, thread.slug);
-                if shared.is_none() {
-                    unknown.push(format!("the files of thread {slug}"));
-                }
-                let mut files = shared.unwrap_or_default();
+            for (thread, pull, (mut files, whole)) in join_all(read.collect()).await {
+                unread += usize::from(!whole);
                 let mut keys = vec![thread.id.clone()];
                 if let Some(pull) = pull {
                     of_threads.insert(pull.number);
-                    files.extend(own.shares(&pull.files));
+                    files.extend(own.shares_with(Some(pull), &pull.files));
                     keys.push(format!("#{}", pull.number));
                 }
                 if !files.is_empty() {
                     found.push(Other {
                         keys,
                         title: clean_text(&title_of(&thread.task).unwrap_or_default(), TITLE_CHARS),
-                        thread: Some((thread.id.clone(), slug)),
+                        thread: Some((
+                            thread.id.clone(),
+                            format!("{}/{}", thread.project, thread.slug),
+                        )),
                         pull: pull.map(|pull| (pull.number, pull.url.clone())),
                         files,
                     });
                 }
             }
         }
+        if unread > 0 {
+            unknown.push(format!("the files of {}", count(unread, "live thread")));
+        }
         for pull in others {
-            let files = own.shares(&pull.files);
+            let files = own.shares_with(Some(pull), &pull.files);
             if of_threads.contains(&pull.number) || files.is_empty() {
                 continue;
             }
@@ -571,33 +617,11 @@ impl Orders {
         Ok(keys)
     }
 
-    /// Notes on the order that its agent was told of the work that `keys` name. A step
-    /// taken meanwhile voids a try.
+    /// Keeps that the agent of an order was told of the work that `keys` name. It is no
+    /// fact of the order: the agent reads these, and each voids a read of its PR.
     pub(super) fn note_told(&self, id: &str, keys: &[String]) {
-        for _ in 0..3 {
-            match self.try_note_told(id, keys) {
-                Ok(true) => return,
-                Ok(false) => {}
-                Err(error) => {
-                    (self.log)(&format!("orders: {id}: {error}"));
-                    return;
-                }
-            }
-        }
-    }
-
-    fn try_note_told(&self, id: &str, keys: &[String]) -> Result<bool, StorageError> {
-        let facts = self.storage.order_facts(id)?;
-        let known = told(&facts);
-        let new = keys.iter().filter(|key| !known.contains(key.as_str()));
-        let new: Vec<&String> = new.collect();
-        match self.storage.order(id)? {
-            Some(order) if !new.is_empty() && order.closed_at.is_none() => {
-                let body = json!({ "told": new });
-                self.storage
-                    .step_order(&order, order.phase, TOLD, "daemon", &body)
-            }
-            _ => Ok(true),
+        if let Err(error) = self.storage.tell_order(id, keys) {
+            (self.log)(&format!("orders: {id}: {error}"));
         }
     }
 
@@ -607,14 +631,18 @@ impl Orders {
         let order = self.storage.open_order_of(thread).ok()??;
         plan_digest(&self.storage.order_facts(&order.id).ok()?)?;
         let overlaps = self.overlaps(&order).await;
-        let facts = self.storage.order_facts(&order.id).ok()?;
-        let known = told(&facts);
-        let new = |other: &&Other| !other.keys.iter().any(|key| known.contains(key.as_str()));
-        let new: Vec<&Other> = overlaps.found.iter().filter(new).take(NAMED).collect();
+        let known = self.storage.order_told(&order.id).ok()?;
+        let new = |other: &&Other| !other.keys.iter().any(|key| known.contains(key));
+        let mut new: Vec<&Other> = overlaps.found.iter().filter(new).collect();
         if new.is_empty() {
             return None;
         }
-        let names: Vec<String> = new.iter().map(|other| other.told()).collect();
+        let more = new.len().saturating_sub(ENTRIES);
+        new.truncate(ENTRIES);
+        let mut names: Vec<String> = new.iter().map(|other| other.told()).collect();
+        if more > 0 {
+            names.push(format!("and {more} more"));
+        }
         Some(News {
             order: order.id,
             said: format!(
@@ -638,10 +666,12 @@ mod tests {
 
     #[test]
     fn a_plan_names_the_files_that_it_writes_however_it_does() {
-        let plan = "1. Change `src/a.rs:12`, ./src/b.rs and (src/c.rs).\n- [d](src/d.rs) `my notes/e.md` crates/x/: src/f.rs#L3, \"src/g.rs\"";
+        let plan = "1. Change `src/a.rs:12`, ./src/b.rs and (src/c.rs).\n- [d](src/d.rs) `my notes/e.md` crates/x/: src/f.rs#L3-L9, \"src/g.rs\" `src/rule#Legacy.ts` src/h.rs#L4:";
         let own = Own {
             files: files(&["src/own.rs"]),
             named: named(plan),
+            unread: false,
+            branches: Vec::new(),
             head: String::new(),
             fork: String::new(),
         };
@@ -653,9 +683,17 @@ mod tests {
             "src/d.rs",
             "src/f.rs",
             "src/g.rs",
+            "src/h.rs",
             "src/own.rs",
+            "src/rule#Legacy.ts",
         ];
-        let other = ["crates/x/lib.rs", "other/src/a.rs", "a.rs", "src/z.rs"];
+        let other = [
+            "crates/x/lib.rs",
+            "other/src/a.rs",
+            "a.rs",
+            "src/rule",
+            "src/z.rs",
+        ];
         let all = [&shared[..], &other].concat();
         assert_eq!(own.shares(&files(&all)), files(&shared));
     }

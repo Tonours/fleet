@@ -990,6 +990,7 @@ impl Orders {
         let mut answer = self.plan(thread)?;
         let order = self.carried(thread, "order plan")?;
         let overlaps = self.overlaps(&order).await;
+        self.still_carries(thread, &order, "order plan")?;
         overlaps.put(&mut answer);
         self.note_told(&order.id, &overlaps.keys());
         Ok(answer)
@@ -1306,8 +1307,33 @@ impl Orders {
 
     /// The same once the other live work that crosses the order is read again.
     pub async fn status_beside_others(&self, thread: &ThreadRecord) -> CallResult<Value> {
-        self.overlaps(&self.carried(thread, "order status")?).await;
+        let order = self.carried(thread, "order status")?;
+        self.overlaps(&order).await;
+        self.still_carries(thread, &order, "order status")?;
         self.status(thread)
+    }
+
+    /// Refuses an answer that waited for files when the session that asked ended
+    /// meanwhile, or when its thread carries another order now.
+    fn still_carries(&self, asked: &ThreadRecord, order: &Order, what: &str) -> CallResult<()> {
+        let now = self.storage.thread(&asked.id)?;
+        let session = asked.session_id.as_deref();
+        let open = match session {
+            Some(id) => self
+                .storage
+                .session(id)?
+                .is_some_and(|s| s.ended_at.is_none()),
+            None => true,
+        };
+        if open
+            && now.is_some_and(|now| now.session_id.as_deref() == session)
+            && self.carried(asked, what)?.id == order.id
+        {
+            return Ok(());
+        }
+        Err(CallError::refused(format!(
+            "{what} refused: the session that asked is over"
+        )))
     }
 
     /// One order as `show_for` gives it, once the other live work that crosses it is
@@ -1318,14 +1344,17 @@ impl Orders {
         caller: &Caller,
         params: Option<&Value>,
     ) -> CallResult<Value> {
-        let mut shown = self.show_for(asks, caller, params)?;
-        if let Some(id) = shown["id"].as_str() {
-            let order = self.known(id)?;
-            if order.closed_at.is_none() {
-                self.overlaps(&order).await.put(&mut shown);
-            }
+        let shown = self.show_for(asks, caller, params)?;
+        let Some(id) = shown["id"].as_str() else {
+            return Ok(shown);
+        };
+        let order = self.known(id)?;
+        if order.closed_at.is_some() {
+            return Ok(shown);
         }
-        Ok(shown)
+        self.overlaps(&order).await;
+        // Whoever asked may have lost the right to the answer during the read.
+        self.show_for(asks, caller, Some(&json!({ "id": id })))
     }
 
     /// Has each wake of an agent name the other work that it was not told of.

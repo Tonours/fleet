@@ -395,6 +395,28 @@ impl Storage {
         })
     }
 
+    /// The other work that the agent of an order was told of.
+    pub fn order_told(&self, id: &str) -> Result<HashSet<String>, StorageError> {
+        self.with("read what an order was told", |conn| {
+            let sql = "SELECT work FROM factory_told WHERE order_id = ?";
+            let told = query_all(conn, sql, [id], |row| row.get("work"))?;
+            Ok(told.into_iter().collect())
+        })
+    }
+
+    /// Adds to it. The order does not move.
+    pub fn tell_order(&self, id: &str, works: &[String]) -> Result<(), StorageError> {
+        self.with("record what an order was told", |conn| {
+            transaction(conn, true, || {
+                let sql = "INSERT OR IGNORE INTO factory_told (order_id, work) VALUES (?, ?)";
+                for work in works {
+                    execute(conn, sql, [id, work])?;
+                }
+                Ok(())
+            })
+        })
+    }
+
     /// Moves `order` to `phase` and records why, in one transaction. Answers
     /// false, and writes nothing, when the order moved or closed since it was read.
     pub fn move_order(

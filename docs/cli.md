@@ -429,9 +429,10 @@ The agent of an order hands its plan over to the build. Only the open session of
 The answer also has `overlaps`, the other live threads and open PRs of the repository that change files of the order: those that its branch changes, and those that `PLAN.md` names. What a live thread has not committed counts. Each entry has the name of the thread or the PR, its title and the files that both change. Read such a change before you go on, and ask the owner with `fleet question` when both solve the same problem. It is information: it holds nothing back, and Fleet closes nothing for it ([ADR 0076](adr/0076-an-order-names-the-work-that-crosses-it.md)).
 
 - `overlaps` has ten entries at most, of twenty files each. `overlapsOmitted` counts the other entries, `moreFiles` the other files.
-- An empty list means that there is none. When something could not be read, `overlapsUnknown` names it, and `overlaps` is `null` if nothing was found besides.
+- An empty list means that there is none. When something could not be read, `overlapsUnknown` says what, with a count and no name of a thread or a PR, and `overlaps` is `null` if nothing was found besides.
+- A PR that goes into a branch of the order counts for the files that this branch changes, not for those that `PLAN.md` names.
 - The open PRs are those of the last look at the PR of an order, each minute. `fleet order submit` asks for them again.
-- An overlap that comes after the plan was taken is named once in the next wake of the agent, whatever that wake is for. It wakes nobody by itself.
+- An overlap that comes after the plan was taken is named once in the next wake of the agent, whatever that wake is for. A wake names ten and counts the others, which the next one names. It wakes nobody by itself.
 
 ### fleet order submit --checks \<text\> --spec \<text\> [--findings \<text\>] [--tests \<text\>] [--no-threat \<reason\>] [--step \<name\>=\<text\>]...
 

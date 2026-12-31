@@ -480,7 +480,6 @@ const kinds: Record<string, string> = {
   stalled: 'Agent sans résultat, à toi de voir',
   lost: 'Commande de Fleet en panne, à toi de voir',
   back: 'Commande de Fleet revenue',
-  overlap: 'Travail voisin signalé à son agent',
   update: 'Branche mise à jour',
   opened: 'PR sortie du brouillon',
   pull: 'PR relue',

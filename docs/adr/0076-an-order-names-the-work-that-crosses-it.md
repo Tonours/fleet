@@ -13,17 +13,19 @@ Several agents work in one repository at a time, and none knew of the others. Tw
 
 **It is information.** No phase, evidence, review or hold reads it, and Fleet closes nothing for it. The agent is asked to read the other change, and to ask the owner when both solve the same problem.
 
-**It wakes nobody.** The next wake names each new overlap once, whatever that wake is for. The order keeps which ones its agent was told of, by the id of the thread or the number of the PR.
+**It wakes nobody.** The next wake names each new overlap once, whatever that wake is for. A wake names ten and counts the others, which the next one names. Fleet keeps which ones the agent was told of, by the id of the thread or the number of the PR, beside the order and not among its facts: the agent reads these, and a new one voids a read of its PR that is under way.
 
 **Only a name, a title and the shared files are shown.** An agent still reads no order but its own. Anybody can write the title of a PR, so a wake leaves it out.
 
-**What was not read is said.** An empty list means that there is none.
+**What was not read is said.** An empty list means that there is none. The rest is a count: a thread or a PR is named only beside a file that both change.
+
+**An answer goes to who asked.** Reading the worktrees takes time, so Fleet checks again that the session and its order are still the same before it answers.
 
 ## Considered options
 
 - **Hold an order that crosses another.** Rejected: two changes of one file are most often fine, and Git says when they are not.
 - **Wake the agent at once.** Rejected: each push of the others could cost a turn.
-- **A loop that reads the worktrees.** Rejected: they are read when an answer or a wake needs them, or when the open PRs changed. These come with the look at the PR of an order that already happens each minute.
+- **A loop that reads the worktrees.** Rejected: they are read when an answer, a wake or the page of an order needs them, or when the open PRs changed. These come with the look at the PR of an order that already happens each minute.
 - **Count a folder that the plan names.** Rejected: `crates/` would cross half of the work in progress.
 
 ## Consequences

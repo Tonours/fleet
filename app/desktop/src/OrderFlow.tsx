@@ -419,7 +419,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
   const who = [by, by, 'GitHub', 'Un autre agent', 'Toi, sur GitHub'];
   const missing = order.phase === 'delivered' ? (full?.missingAtMerge ?? []) : [];
   const caution = cautionOf(order);
-  const crossings = crossingsOf(order);
+  const crossings = crossingsOf(order.closedAt === null && full ? full : order);
   const title = order.title ?? order.slug;
   const cost = costOf(order);
   const optional = optionalOf(order);

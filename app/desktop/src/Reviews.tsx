@@ -503,7 +503,7 @@ export function Reviews({
   }, [active, desktop, d.dialogue, group, selectedPull]);
   // Only the reader changes the review shown here. Another one is read from its title.
   const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
-  const showing = group && pullKey('personal', group);
+  const showing = shown && group ? pullKey('personal', group) : undefined;
   useLayoutEffect(() => {
     if (active) onReading(showing);
   }, [active, onReading, showing]);

@@ -247,6 +247,46 @@ fn read_file(
     Ok(reading)
 }
 
+/// The most bytes of first lines that one answer reads to learn whose files
+/// they are: about 2,800 Codex rollouts. The next answer goes on from there.
+const OWNER_BYTES: usize = 64 * CHUNK_BYTES;
+const KNOWN_OWNERS: usize = 16_384;
+
+/// The folder that the first line of a Codex or Pi transcript names. The line
+/// is read again only when the file changed.
+fn owner(kind: TranscriptKind, file: &Candidate, left: &mut usize) -> io::Result<Option<String>> {
+    type Version = ((u64, u64, i64, i64), u64, u64);
+    type Owners = HashMap<String, (Version, Option<String>)>;
+    static KNOWN: LazyLock<Mutex<Owners>> = LazyLock::new(Default::default);
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    let version = (file.identity, file.mtime_ms.to_bits(), file.len);
+    if let Some((read, folder)) = known().get(&file.path)
+        && *read == version
+    {
+        return Ok(folder.clone());
+    }
+    if *left == 0 {
+        return Err(io::Error::other("too many transcripts of unknown folders"));
+    }
+    let (line, _, bytes) = read_first_line(&file.path, CHUNK_BYTES)?;
+    *left = left.saturating_sub(bytes);
+    let first = parse(&String::from_utf8_lossy(&line));
+    let folder = first.as_ref().and_then(|row| match kind {
+        TranscriptKind::Codex if str_of(row, "type") == Some("session_meta") => {
+            str_of(object(row.get("payload"))?, "cwd")
+        }
+        TranscriptKind::Pi if str_of(row, "type") == Some("session") => str_of(row, "cwd"),
+        _ => None,
+    });
+    let folder = folder.map(str::to_owned);
+    let mut known = known();
+    if known.len() >= KNOWN_OWNERS {
+        known.clear();
+    }
+    known.insert(file.path.clone(), (version, folder.clone()));
+    Ok(folder)
+}
+
 type Readings = HashMap<(TranscriptKind, String), Reading>;
 
 /// Reads every transcript of the conversation, and returns with it what the
@@ -263,6 +303,7 @@ fn gather(
     let mut result = Discussion::default();
     let mut kept = Readings::new();
     let mut budget = 4 * reach.window;
+    let mut unknown = OWNER_BYTES;
     let mut seen = HashSet::new();
     for harness in harnesses {
         let Some(kind) = TranscriptKind::parse(&harness) else {
@@ -270,6 +311,16 @@ fn gather(
             continue;
         };
         for file in candidates(kind, forms, since as f64, homes.of(kind)) {
+            if kind != TranscriptKind::Claude {
+                match owner(kind, &file, &mut unknown) {
+                    Ok(Some(folder)) if forms.contains(&folder) => {}
+                    Ok(_) => continue,
+                    Err(_) => {
+                        result.partial = true;
+                        continue;
+                    }
+                }
+            }
             if !seen.insert((file.identity.0, file.identity.1)) {
                 continue;
             }
@@ -429,5 +480,176 @@ fn scoped_visible_conversation_only() {
         assert_eq!(view.rows[0].1.text, "ok");
         assert!(read("/else", prompt).rows.is_empty());
         assert!(read("/work", "You are thread t2").rows.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod crowd {
+    use super::*;
+    use serde_json::json;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    const CWD: &str = "/work/a-b";
+    const MARKER: &str = "You are thread t of project p (s)";
+
+    struct Home(tempfile::TempDir);
+
+    impl Home {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
+        }
+
+        fn folder(&self, kind: TranscriptKind) -> PathBuf {
+            let folder = self.0.path().join(match kind {
+                TranscriptKind::Claude => format!("projects/{}", claude_folder(CWD)),
+                TranscriptKind::Codex => "sessions/2090/01/01".into(),
+                TranscriptKind::Pi => format!("sessions/{}", pi_folder(CWD)),
+            });
+            fs::create_dir_all(&folder).unwrap();
+            folder
+        }
+
+        /// Writes a transcript last written at second `at`, `len` bytes long at least.
+        fn write(&self, kind: TranscriptKind, name: &str, at: u64, text: &str, len: u64) {
+            let path = self.folder(kind).join(format!("rollout-{name}.jsonl"));
+            fs::write(&path, text).unwrap();
+            let file = File::options().write(true).open(&path).unwrap();
+            if len > text.len() as u64 {
+                file.set_len(len).unwrap();
+            }
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(2_000_000_000 + at))
+                .unwrap();
+        }
+
+        fn read(&self, kind: TranscriptKind) -> Discussion {
+            let home = self.0.path().display().to_string();
+            let homes = Homes {
+                claude: home.clone(),
+                codex: home.clone(),
+                pi: home,
+            };
+            let name = match kind {
+                TranscriptKind::Claude => "claude",
+                TranscriptKind::Codex => "codex",
+                TranscriptKind::Pi => "pi",
+            };
+            read(&homes, CWD, 0, MARKER, vec![name.into()])
+        }
+    }
+
+    fn header(kind: TranscriptKind, cwd: &str) -> String {
+        match kind {
+            TranscriptKind::Claude => String::new(),
+            TranscriptKind::Codex => {
+                format!("{}\n", json!({"type":"session_meta","payload":{"cwd":cwd}}))
+            }
+            TranscriptKind::Pi => format!("{}\n", json!({"type":"session","cwd":cwd})),
+        }
+    }
+
+    fn conversation(kind: TranscriptKind, cwd: &str, marker: &str) -> String {
+        let at = "2026-12-15T12:00:00Z";
+        let says = |role: &str, text: &str| match kind {
+            TranscriptKind::Codex => {
+                let block = if role == "user" {
+                    "input_text"
+                } else {
+                    "output_text"
+                };
+                json!({"timestamp":at,"type":"response_item","payload":{"type":"message","role":role,"content":[{"type":block,"text":text}]}})
+            }
+            TranscriptKind::Pi => {
+                json!({"timestamp":at,"type":"message","message":{"role":role,"content":[{"type":"text","text":text}]}})
+            }
+            TranscriptKind::Claude => {
+                json!({"timestamp":at,"type":role,"cwd":cwd,"message":{"role":role,"content":[{"type":"text","text":text}]}})
+            }
+        };
+        let prompt = says("user", &format!("{marker}, in {cwd}."));
+        format!(
+            "{}{prompt}\n{}\n",
+            header(kind, cwd),
+            says("assistant", "ok")
+        )
+    }
+
+    #[test]
+    fn newer_transcripts_of_other_folders_hide_nothing() {
+        for kind in [TranscriptKind::Codex, TranscriptKind::Pi] {
+            for (others, len) in [(267, 0), (5, MAX_SCAN_BYTES as u64)] {
+                let home = Home::new();
+                home.write(kind, "own", 0, &conversation(kind, CWD, MARKER), 0);
+                let other = conversation(kind, "/work/a/b", MARKER);
+                for index in 0..others {
+                    home.write(kind, &index.to_string(), 1 + index, &other, len);
+                }
+                let seen = home.read(kind);
+                assert!(seen.matched && !seen.partial, "{kind:?}, {others} others");
+                assert_eq!(seen.rows.len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_with_too_many_transcripts_says_partial() {
+        for kind in [
+            TranscriptKind::Claude,
+            TranscriptKind::Codex,
+            TranscriptKind::Pi,
+        ] {
+            let home = Home::new();
+            home.write(kind, "own", 0, &conversation(kind, CWD, MARKER), 0);
+            let other = conversation(kind, CWD, "You are thread u");
+            for index in 0..127 {
+                home.write(kind, &index.to_string(), 1 + index, &other, 0);
+            }
+            let seen = home.read(kind);
+            assert!(
+                seen.matched && !seen.partial,
+                "{kind:?}, 128 of this folder"
+            );
+            home.write(kind, "last", 1000, &other, 0);
+            let seen = home.read(kind);
+            assert!(
+                !seen.matched && seen.partial,
+                "{kind:?}, 129 of this folder"
+            );
+        }
+    }
+
+    #[test]
+    fn a_search_for_the_owners_cut_short_says_partial_then_goes_on() {
+        let kind = TranscriptKind::Codex;
+        let home = Home::new();
+        home.write(kind, "own", 0, &conversation(kind, CWD, MARKER), 0);
+        for index in 0..65 {
+            let name = index.to_string();
+            home.write(kind, &name, 1 + index, "", CHUNK_BYTES as u64);
+        }
+        let seen = home.read(kind);
+        assert!(!seen.matched && seen.partial);
+        let seen = home.read(kind);
+        assert!(seen.matched && !seen.partial);
+    }
+
+    #[test]
+    fn a_transcript_that_changed_is_asked_again_for_its_folder() {
+        let kind = TranscriptKind::Codex;
+        let home = Home::new();
+        let text = conversation(kind, CWD, MARKER);
+        home.write(kind, "own", 0, &text[..20], 0);
+        assert!(!home.read(kind).matched);
+        home.write(kind, "own", 1, &text, 0);
+        assert!(home.read(kind).matched);
+        home.write(kind, "own", 2, &conversation(kind, "/else", MARKER), 0);
+        assert!(!home.read(kind).matched);
+        home.write(kind, "own", 3, "", 0);
+        assert!(!home.read(kind).matched);
+        let other = text.replace(CWD, "/work/a-c");
+        assert_eq!(other.len(), text.len());
+        home.write(kind, "own", 4, &other, 0);
+        assert!(!home.read(kind).matched);
+        home.write(kind, "own", 5, &text, 0);
+        assert!(home.read(kind).matched);
     }
 }

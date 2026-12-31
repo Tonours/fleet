@@ -1822,6 +1822,24 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
   }
 });
 
+test('A reply that comes as the window takes another size does not hide the answer being written', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 944 });
+  await open(page, undefined, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(12);
+  await option(page).first().click();
+  await card(page).getByRole('button', { name: 'Ajouter une précision' }).click();
+  const field = card(page).getByRole('textbox');
+  await field.fill('Même présentation');
+  // The window tells its size before its columns take their place.
+  await page.locator('[data-part=message]').last().evaluate((el) => addEventListener('resize', () => el.append(' Encore une ligne.')));
+  for (const [width, height] of [[900, 720], [1512, 944], [900, 720]]) {
+    await page.setViewportSize({ width, height });
+    await afterWorkspaceResize(page);
+    await expect(field, `${width} × ${height}`).toBeFocused();
+    await expect(field, `${width} × ${height}`).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('The line under the headline stays grey at the opening, after a click and on the return', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const now = Date.parse('2026-12-15T10:00:00Z');

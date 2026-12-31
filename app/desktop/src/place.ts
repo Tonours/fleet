@@ -86,6 +86,8 @@ export function createPlace() {
   const end = () => main.scrollHeight - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
+  /** The window has just taken another size: its styles have, its columns come or leave a moment later. */
+  const turning = () => isPinned(opening()) === !!list.querySelector(':scope > [data-part=room]');
 
   /** The last exchange, if it came after the opening. */
   function news() {
@@ -271,6 +273,8 @@ export function createPlace() {
     /** What is written at its foot moves nothing until it takes one more line, or one less. */
     if (all.every(({ target }) => foot.contains(target)) && foot.getBoundingClientRect().height === field?.height) return;
     if (hidden()) return;
+    /** What shows in between is no place to hold, unless they went there: the columns that change have the page held. */
+    if (turning() && !unread()) return;
     make();
     /** What the owner unfolds is no news: from now on the page ends there for them. */
     if (all.some(({ attributeName }) => attributeName === 'open')) ended = end();

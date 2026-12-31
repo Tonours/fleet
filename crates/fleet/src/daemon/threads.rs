@@ -2473,8 +2473,9 @@ pub struct Threads {
     quiet_pr_ms: i64,
     busy_wait_ms: u64,
     pr_reads: RefCell<HashMap<String, i64>>,
-    /// What the last read of a thread alone answered.
-    read_alone: RefCell<HashMap<String, GhPr>>,
+    /// The answer each later one is compared with, first the last read of the
+    /// thread alone, or the first answer that confirmed what the database holds.
+    last_answer: RefCell<HashMap<String, GhPr>>,
     sleep_after_ms: i64,
     start_grace_ms: i64,
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
@@ -2695,7 +2696,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
             as i64,
         busy_wait_ms: deps.busy_wait_ms.unwrap_or(BUSY_WAIT_MS),
         pr_reads: RefCell::new(HashMap::new()),
-        read_alone: RefCell::new(HashMap::new()),
+        last_answer: RefCell::new(HashMap::new()),
         sleep_after_ms: deps.sleep_after_ms.map_or(SLEEP_AFTER_MS, |ms| ms as i64),
         start_grace_ms: deps.start_grace_ms.map_or(START_GRACE_MS, |ms| ms as i64),
         start_failures: RefCell::new(HashMap::new()),

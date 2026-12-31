@@ -131,6 +131,21 @@ fn ci_read(row: &Row<'_>) -> rusqlite::Result<CiRead> {
     })
 }
 
+/// What the database keeps of the last PR read of a thread.
+pub struct CiSeen {
+    pub pr: String,
+    pub head: String,
+    checks: String,
+}
+
+impl CiSeen {
+    /// Whether the same result came last. A read without a result keeps the
+    /// one before it, so it changes nothing.
+    pub fn keeps(&self, checks: CiChecks) -> bool {
+        checks == CiChecks::Unknown || self.checks == checks.name()
+    }
+}
+
 #[derive(Default)]
 pub struct CiResults {
     pub terminal: bool,
@@ -212,6 +227,24 @@ impl Storage {
                 read_at=excluded.read_at,incident=excluded.incident",params![thread,pr,head,checks.name(),at,active])?;
             Ok(())
         }))
+    }
+
+    /// The PR, commit and check result of the last read that found one.
+    pub fn last_ci_read(&self, thread: &str) -> Result<Option<CiSeen>, StorageError> {
+        self.with("read the last PR read", |conn| {
+            query_one(
+                conn,
+                "SELECT pr,head,checks FROM ci_reads WHERE thread=? AND pr<>''",
+                [thread],
+                |row| {
+                    Ok(CiSeen {
+                        pr: row.get(0)?,
+                        head: row.get(1)?,
+                        checks: row.get(2)?,
+                    })
+                },
+            )
+        })
     }
 
     /// An incomplete provider read advances the ordering fence without ending

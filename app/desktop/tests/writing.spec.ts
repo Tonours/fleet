@@ -1184,8 +1184,11 @@ for (const [how, what] of [
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
-    await act(page).getByRole('button', { name: 'Reprendre' }).press('Enter');
-    await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+    const resume = act(page).getByRole('button', { name: 'Reprendre' });
+    /** It rests until the list is read again, and a key does not wait for it. */
+    await expect(resume).toBeEnabled();
+    await resume.press('Enter');
+    await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });

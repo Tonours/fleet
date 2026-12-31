@@ -341,7 +341,8 @@ impl Orders {
                 .collect();
             told.push(json!({
                 "id": order.id, "project": order.project, "slug": order.slug,
-                "phase": order.phase, "request": request, "facts": facts, "sessions": [],"windows":windows,"omittedSessions":omitted,
+                "phase": order.phase, "request": request, "facts": facts,
+                "sessions": [], "windows": windows, "omittedSessions": omitted,
                 "outcome": self.outcome(&order)?, "signals": readings.get(self, &order)?.measures,
             }));
             from.insert((order.project, order.repo));
@@ -366,14 +367,18 @@ impl Orders {
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
             let progress = self.progress(&one, &record, &mut readings)?;
             settled.push(json!({
-                "id":one.id, "title":one.body["title"],"target":one.body["target"],"state":state,
-                "stage":progress["stage"],"metric":one.body["metric"],"remedy":one.body["remedy"],
-                "reason":progress["reason"],"verdict":progress["verdict"],
-                "comparison":progress["comparison"],"report":progress["report"],
+                "id": one.id, "title": one.body["title"], "target": one.body["target"],
+                "state": state, "stage": progress["stage"],
+                "metric": one.body["metric"], "remedy": one.body["remedy"],
+                "reason": progress["reason"], "verdict": progress["verdict"],
+                "comparison": progress["comparison"], "report": progress["report"],
             }));
         }
         Ok((
-            json!({ "targets": targets, "settled": settled, "orders": told, "diagnostics": self.diagnostics(&mut readings)? }),
+            json!({
+                "targets": targets, "settled": settled, "orders": told,
+                "diagnostics": self.diagnostics(&mut readings)?,
+            }),
             bindings,
         ))
     }
@@ -457,8 +462,11 @@ impl Orders {
             "startedAt": parse_ms(&study.started_at),
             "endedAt": study.ended_at.as_deref().and_then(parse_ms),
             "reason": study.body["reason"],
-            "model": study.body["model"],"requestedModel":study.body["requestedModel"],"effectiveModel":study.body["effectiveModel"],
-            "runner":study.body["runner"],"effort":study.body["effort"],"reader":study.body["reader"],
+            "model": study.body["model"],
+            "requestedModel": study.body["requestedModel"],
+            "effectiveModel": study.body["effectiveModel"],
+            "runner": study.body["runner"], "effort": study.body["effort"],
+            "reader": study.body["reader"],
             "partial": study.body["partial"],
             "refused": study.body["refused"],
             "projects": counted(projects),

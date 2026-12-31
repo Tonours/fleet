@@ -249,7 +249,10 @@ impl Orders {
         } else {
             "monitor"
         };
-        shown["pilot"] = json!({"orders":pilot.len(),"planned":planned,"failures":failures,"unknown":unknown,"decision":decision});
+        shown["pilot"] = json!({
+            "orders": pilot.len(), "planned": planned, "failures": failures,
+            "unknown": unknown, "decision": decision,
+        });
         Ok(shown)
     }
 }
@@ -279,16 +282,22 @@ pub(super) fn summary(rows: &[Rc<Reading>]) -> Value {
             .count();
         let unknown = rows.len() - eligible;
         if metric == Metric::Cost {
-            metrics.insert(metric, json!({"eligible":eligible,"unknown":unknown}));
+            metrics.insert(metric, json!({"eligible": eligible, "unknown": unknown}));
             continue;
         }
         let hits = rows.iter().filter(|r| r.measures.get(&metric) == Some(&1));
         let projects: BTreeSet<_> = hits.clone().map(|r| &r.project).collect();
         let affected = hits.count();
         if affected >= 2 {
-            recurring.push(json!({"metric":metric,"affected":affected,"projects":projects}));
+            recurring.push(json!({"metric": metric, "affected": affected, "projects": projects}));
         }
-        metrics.insert(metric,json!({"eligible":eligible,"unknown":unknown,"affected":affected,"interval":interval(affected,eligible)}));
+        metrics.insert(
+            metric,
+            json!({
+                "eligible": eligible, "unknown": unknown,
+                "affected": affected, "interval": interval(affected, eligible),
+            }),
+        );
     }
     let costs = rows.iter().filter_map(|r| r.measures.get(&Metric::Cost));
     let whole = costs.clone().count();
@@ -303,15 +312,19 @@ pub(super) fn summary(rows: &[Rc<Reading>]) -> Value {
         *outcomes.entry(&r.outcome).or_insert(0) += 1;
     }
     json!({
-        "orders":rows.len(),"metrics":metrics,"recurring":recurring,"causes":causes,"outcomes":outcomes,
-        "restarted":rows.iter().filter(|r|r.restarted).count(),
-        "questions":rows.iter().filter_map(|r|r.questions).sum::<u64>(),
-        "retries":rows.iter().map(|r|r.retries).sum::<usize>(),
-        "contested":rows.iter().map(|r|r.contested).sum::<usize>(),
-        "reviews":rows.iter().map(|r|r.reviews).sum::<usize>(),
-        "submissions":rows.iter().map(|r|r.versions).sum::<usize>(),
-        "unruled":rows.iter().filter(|r|r.unruled).count(),
-        "elapsed":{"known":elapsed.clone().count(),"ms":elapsed.fold(0i64,i64::saturating_add)},
-        "cost":{"whole":whole,"partial":partial,"missing":rows.len()-whole-partial,"tokens":costs.copied().fold(0u64,u64::saturating_add)}
+        "orders": rows.len(), "metrics": metrics, "recurring": recurring,
+        "causes": causes, "outcomes": outcomes,
+        "restarted": rows.iter().filter(|r| r.restarted).count(),
+        "questions": rows.iter().filter_map(|r| r.questions).sum::<u64>(),
+        "retries": rows.iter().map(|r| r.retries).sum::<usize>(),
+        "contested": rows.iter().map(|r| r.contested).sum::<usize>(),
+        "reviews": rows.iter().map(|r| r.reviews).sum::<usize>(),
+        "submissions": rows.iter().map(|r| r.versions).sum::<usize>(),
+        "unruled": rows.iter().filter(|r| r.unruled).count(),
+        "elapsed": {"known": elapsed.clone().count(), "ms": elapsed.fold(0i64, i64::saturating_add)},
+        "cost": {
+            "whole": whole, "partial": partial, "missing": rows.len() - whole - partial,
+            "tokens": costs.copied().fold(0u64, u64::saturating_add),
+        },
     })
 }

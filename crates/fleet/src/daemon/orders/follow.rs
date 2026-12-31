@@ -112,7 +112,11 @@ impl Orders {
                     }) else {
                         return Ok(stage("unknown"));
                     };
-                    json!({"state":thread.state,"resolution":thread.resolution,"prState":thread.pr.as_ref().map(|pr|pr.state),"pr":thread.pr.map(|pr|pr.number)})
+                    json!({
+                        "state": thread.state, "resolution": thread.resolution,
+                        "prState": thread.pr.as_ref().map(|pr| pr.state),
+                        "pr": thread.pr.map(|pr| pr.number),
+                    })
                 };
                 Ok(Work {
                     stage: thread_stage(&row),
@@ -142,13 +146,15 @@ impl Orders {
             work.stage
         };
         Ok(json!({
-            "revision":record.revision,"stage":stage,"workKind":launch["kind"],
-            "pr":work.pr,"pruned":work.pruned,"edited":launch["edited"],
-            "reason":record.get("dismiss")["reason"],"activatedAt":active,"verdict":verdict,
-            "judgedAt":record.at("verdict").and_then(parse_ms),"rollback":verdict["value"]=="harmed",
-            "horizon":super::comparison::HORIZON,"guardrails":["rework","tests"],
+            "revision": record.revision, "stage": stage, "workKind": launch["kind"],
+            "pr": work.pr, "pruned": work.pruned, "edited": launch["edited"],
+            "reason": record.get("dismiss")["reason"], "activatedAt": active,
+            "verdict": verdict, "judgedAt": record.at("verdict").and_then(parse_ms),
+            "rollback": verdict["value"] == "harmed",
+            "horizon": super::comparison::HORIZON, "guardrails": ["rework", "tests"],
             "comparison": self.comparison(one, record, readings)?,
-            "report":super::experiment::latest(record),"reportIncluded":launch["report"].is_string(),
+            "report": super::experiment::latest(record),
+            "reportIncluded": launch["report"].is_string(),
         }))
     }
 

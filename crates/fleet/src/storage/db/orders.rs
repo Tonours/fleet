@@ -161,10 +161,13 @@ pub(super) fn admit_order_on(
         admitted[name] = text.clone();
     }
     add_fact(conn, &order.id, 1, "phase", "owner", &admitted, at)?;
-    let mut planning = json!({"phase":OrderPhase::Planning,"thread":thread.id});
+    let mut planning = json!({"phase": OrderPhase::Planning, "thread": thread.id});
     if let Some(snapshot) = provenance {
         planning["provenance"] = snapshot.clone();
-        planning["provenance"]["requested"] = json!({"model":thread.model,"effort":thread.effort,"harness":thread.harness,"profile":thread.profile});
+        planning["provenance"]["requested"] = json!({
+            "model": thread.model, "effort": thread.effort,
+            "harness": thread.harness, "profile": thread.profile,
+        });
     }
     add_fact(conn, &order.id, 2, "phase", "daemon", &planning, at)
 }
@@ -301,18 +304,27 @@ impl Storage {
         limit: usize,
     ) -> Result<Vec<Order>, StorageError> {
         self.with("read comparison window", |conn| {
-            let (when,sort)=if after {("o.created_at > ?3","o.created_at,o.rowid")}else{
-                ("o.closed_at < ?3","o.closed_at DESC,o.rowid DESC")};
-            query_all(conn,&format!(
-                "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
-                 AND o.id IS NOT ?2
-                 AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq=?1)))
-                 AND (o.project,o.repo) IN (
-                    SELECT q.project,q.repo FROM factory_orders q
-                    JOIN json_each((SELECT body FROM factory_improvements WHERE id=?4),'$.evidence') e
-                    ON q.id=json_extract(e.value,'$.order'))
-                 ORDER BY {sort} LIMIT ?5"
-            ), params![one.study,one.work,boundary,one.id,i64::try_from(limit).unwrap_or(i64::MAX)],order_row)
+            let (when, sort) = if after {
+                ("o.created_at > ?3", "o.created_at, o.rowid")
+            } else {
+                ("o.closed_at < ?3", "o.closed_at DESC, o.rowid DESC")
+            };
+            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            query_all(
+                conn,
+                &format!(
+                    "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
+                     AND o.id IS NOT ?2
+                     AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
+                     AND (o.project, o.repo) IN (
+                        SELECT q.project, q.repo FROM factory_orders q
+                        JOIN json_each((SELECT body FROM factory_improvements WHERE id = ?4), '$.evidence') e
+                        ON q.id = json_extract(e.value, '$.order'))
+                     ORDER BY {sort} LIMIT ?5"
+                ),
+                params![one.study, one.work, boundary, one.id, limit],
+                order_row,
+            )
         })
     }
 
@@ -501,12 +513,15 @@ impl Storage {
                 if phase.closes() {
                     // Questions can be pruned. Keep only the number the owner
                     // answered, and only while this is still the original thread.
-                    let questions:Option<i64>=query_one(conn,
-                        "SELECT (SELECT count(*) FROM questions q WHERE q.from_thread=t.id
-                            AND q.created_at>=t.created_at AND q.answered_by='owner')
-                         FROM threads t WHERE t.id=? AND t.created_at=? AND t.project=?",
-                        params![order.thread,order.created_at,order.project],|r|r.get(0))?;
-                    body["ownerQuestions"]=json!(questions);
+                    let questions: Option<i64> = query_one(
+                        conn,
+                        "SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
+                            AND q.created_at >= t.created_at AND q.answered_by = 'owner')
+                         FROM threads t WHERE t.id = ? AND t.created_at = ? AND t.project = ?",
+                        params![order.thread, order.created_at, order.project],
+                        |r| r.get(0),
+                    )?;
+                    body["ownerQuestions"] = json!(questions);
                 }
                 add_fact(conn, &order.id, order.seq + 1, kind, producer, &body, &at)?;
                 Ok(true)

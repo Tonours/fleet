@@ -259,9 +259,11 @@ impl Orders {
             (None, None)
         };
         Ok(json!({
-            "revision": record.revision, "outcome":outcome,"cause":owner["cause"].as_str().unwrap_or("unknown"),
-            "at":record.at("outcome").and_then(parse_ms),"source":record.at("outcome").map(|_|"owner"),
-            "pr":owner["pr"],"restart":restart,"restartSource":source,
+            "revision": record.revision, "outcome": outcome,
+            "cause": owner["cause"].as_str().unwrap_or("unknown"),
+            "at": record.at("outcome").and_then(parse_ms),
+            "source": record.at("outcome").map(|_| "owner"),
+            "pr": owner["pr"], "restart": restart, "restartSource": source,
         }))
     }
 }

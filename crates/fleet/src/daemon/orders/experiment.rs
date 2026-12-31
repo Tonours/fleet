@@ -54,7 +54,10 @@ impl Orders {
                 }
             }
         }
-        let signals = json!({"orders":study.orders.len(),"cited":cited.len(),"eligible":eligible,"affected":affected});
+        let signals = json!({
+            "orders": study.orders.len(), "cited": cited.len(),
+            "eligible": eligible, "affected": affected,
+        });
         // The daemon recomputes this value on import. The lab never needs
         // access to the private parts of the binding.
         let revision = original.unwrap_or(record.revision);
@@ -71,9 +74,10 @@ impl Orders {
             ])
             .to_string(),
         );
-        Ok(
-            json!({"schema_version":1,"id":id,"revision":revision,"binding":binding,"metric":metric,"target":target,"signals":signals}),
-        )
+        Ok(json!({
+            "schema_version": 1, "id": id, "revision": revision, "binding": binding,
+            "metric": metric, "target": target, "signals": signals,
+        }))
     }
 
     pub(super) fn import_replay(&self, id: &str, revision: i64, report: &Report) -> CallResult<()> {

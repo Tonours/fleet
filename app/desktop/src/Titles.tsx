@@ -1,7 +1,6 @@
-import type { Ref } from 'react';
 import type { Reading } from './desktop';
 import { pullHeading, shortName } from './names';
-import { questionAlone, restOf, watchdog } from './question';
+import { questionAlone, watchdog } from './question';
 export { watchdog };
 
 export function PullTitle({ text, detail = false }: { text: string; detail?: boolean }) {
@@ -25,50 +24,4 @@ export function PullTitle({ text, detail = false }: { text: string; detail?: boo
 export function questionLabel(text: string, board: Reading) {
   const report = watchdog(text);
   return report ? report.title + ' · ' + shortName(report.slug, board) : (questionAlone(text)?.question ?? text);
-}
-
-export const decisionTitle =
-  'mt-3 mb-4 text-2xl font-semibold tracking-[-0.035em] text-balance';
-
-export function QuestionHeading({
-  text,
-  heading,
-  compact = false,
-  as: Tag = 'h1',
-}: {
-  text: string;
-  heading?: Ref<HTMLHeadingElement>;
-  compact?: boolean;
-  as?: 'h1' | 'h2';
-}) {
-  const notice = watchdog(text);
-  const alone = questionAlone(text);
-  const whole = text.trim();
-  const short = whole.length <= 140 && !whole.includes('\n');
-  const title = notice?.title ?? alone?.question ?? (short ? whole : 'Question de l’agent');
-  const body = notice?.body ?? (alone ? restOf(alone) : short ? '' : whole);
-  return (
-    <>
-      <Tag
-        ref={heading}
-        tabIndex={heading ? -1 : undefined}
-        className={
-          compact
-            ? 'm-0 text-2xl font-semibold tracking-[-0.02em] whitespace-pre-wrap text-foreground'
-            : decisionTitle
-        }
-      >
-        {title}
-      </Tag>
-      {body && (
-        <p className="mb-3 max-w-[65ch] text-base whitespace-pre-wrap text-foreground">{body}</p>
-      )}
-      {notice && (
-        <details key={text} className="mb-5 text-sm text-muted-foreground">
-          <summary className="cursor-pointer text-muted-foreground">Rapport technique</summary>
-          <p className="mt-2 whitespace-pre-wrap wrap-anywhere">{text}</p>
-        </details>
-      )}
-    </>
-  );
 }

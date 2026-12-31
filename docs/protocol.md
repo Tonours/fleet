@@ -311,11 +311,22 @@ GitHub nothing and moves nothing.
 - A line may include `health` with `sample`, `limit`, `capacity`, `rules` and `blocked`.
   Exposure and recurrence are observations over recorded lines. A blocked proposal
   did not fit. It gives no authority to alter the recipe.
-- `learning: true` in a page advertises owner feedback. On a closed row and in
-  `order-show` for one closed order, `learning` holds the latest `revision`,
+- `learning: true` in a page advertises owner feedback. On a closed row returned
+  for one order by `desktop-orders` or `order-show`, `learning` holds the latest `revision`,
   `outcome`, `cause`, `at`, `source`, `pr`, `restart`, `restartSource`, `suggestions`
   and `traces`. A restart inferred from the request has source `request`. Only
   source `owner` confirms it. Abandoned orders keep outcome `abandoned`.
+- At admission the order records available version digests. `recipe` identifies
+  the applied recipe, `recipeFile` its source file. `rules` covers the installed
+  agent rules, Claude global instructions, implementation loop, review and
+  review rounds, plus the plan-implement, implement, review and code-quality
+  skills. Missing components have a null digest. Routing, reviewer and study
+  reader versions are separate. A digest identifies installed bytes and
+  cannot establish which instructions an agent followed.
+- A new owner outcome makes that closed order unread once per observed
+  revision. A completed study records the revisions it received. The reader
+  reports `countersComplete` independently of digest length. Older readers
+  use `complete` for both. Missing counters have no weight in comparisons.
 - `study` in a page without `before` is what the last study of the traces found: `unread` closed orders out of `every`,
   the `last` one or null, and its `improvements`, each `open`, `started` with its `work`, or `dismissed`. Older daemons leave it out.
 - The `last` study, and each of the `earlier` ones that its improvements come from, has an `id` and counts its orders by

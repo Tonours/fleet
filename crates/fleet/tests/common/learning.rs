@@ -749,6 +749,7 @@ fn a_full_line_keeps_a_proposal_visible_and_reports_exposure_without_removing_a_
             json!({"used":10,"max":10})
         );
         assert_eq!(full["health"]["blocked"][0]["id"], "check:lint");
+        assert_eq!(full["health"]["blocked"][0]["add"]["guidance"], text);
         assert_eq!(full["health"]["rules"][0]["suggestion"], "consolidate");
         assert!(full["health"]["rules"][0]["lastUsed"].is_null());
         assert_eq!(made.orders.page(None).unwrap()["lessons"]["p1"], 1);
@@ -889,6 +890,12 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
         let lib = made.scripts.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
         let parser = lib.join("factory-events.mjs");
+        let rules = made
+            .scripts
+            .parent()
+            .unwrap()
+            .join("workflow/agent-rules.md");
+        std::fs::write(&rules, "first rules").unwrap();
         std::fs::write(&parser, "first reader").unwrap();
         let order = start(&made.orders).await.unwrap();
         let id = id_of(&order);
@@ -900,6 +907,8 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
             made.env.storage.order(&id).unwrap().unwrap().recipe_digest
         );
         assert_eq!(known["study"].as_str().unwrap().len(), 64);
+        assert_eq!(known["rules"].as_str().unwrap().len(), 64);
+        std::fs::write(&rules, "updated rules").unwrap();
         std::fs::write(&parser, "second reader").unwrap();
         let other = made
             .orders
@@ -911,6 +920,12 @@ fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
             .unwrap();
         let next = made.env.storage.order_facts(&id_of(&other)).unwrap();
         assert_ne!(next[1].body["provenance"]["study"], known["study"]);
+        assert_ne!(next[1].body["provenance"]["rules"], known["rules"]);
+        assert_eq!(
+            next[1].body["provenance"]["recipeFile"],
+            known["recipeFile"]
+        );
+        assert_eq!(known["recipeFile"].as_str().unwrap().len(), 64);
         std::fs::write(made.scripts.join("factory-study"), "changed").unwrap();
         assert_eq!(read(), known);
     });
@@ -1017,6 +1032,7 @@ fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
             case,
             json!({
                 "schema_version":1,"id":"i1-1","revision":0,"binding":digest,"metric":"tests",
+                "suite":serde_json::from_str::<Value>(include_str!("../fixtures/factory/case.json")).unwrap()["suite"],
                 "target":"project","signals":{"orders":1,"cited":1,"eligible":0,"affected":0}
             })
         );
@@ -1038,3 +1054,271 @@ fn factory_experiment_exports_bounded_counts_with_no_incident_text_or_work() {
 
 #[path = "experiments.rs"]
 mod experiments;
+
+#[test]
+fn a_late_delivery_result_is_citable_once_per_revision_even_if_it_changes_during_a_study() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let study = || made.call(json!({"act":"run"}));
+        study().await.unwrap();
+        assert_eq!(made.settled().await["unread"], 0);
+        let escaped = json!({"kind":"outcome", "outcome":"escaped", "cause":"execution"});
+        made.call(record("o-n0", 0, escaped)).await.unwrap();
+        assert_eq!(made.sweep().await["unread"], 1);
+        assert_eq!(made.runs(), 1, "one label does not launch a paid study");
+        let revision = assessment(&made.orders, "o-n0")["revision"]
+            .as_i64()
+            .unwrap();
+        made.answers(&json!([]), &[measured("rework")]);
+        study().await.unwrap();
+        let cleared = json!({"kind":"outcome", "outcome":"clear", "cause":"unknown"});
+        made.call(record("o-n0", revision, cleared)).await.unwrap();
+        let second = made.settled().await;
+        assert_eq!(second["improvements"][0]["id"], "i2-1");
+        let observed = || {
+            let input = std::fs::read(made.scripts.join("asked.json")).unwrap();
+            serde_json::from_slice::<Value>(&input).unwrap()["orders"][0]["outcome"].clone()
+        };
+        assert_eq!(observed()["outcome"], "escaped");
+        assert_eq!(second["unread"], 1, "correction arrived after the snapshot");
+        made.answers(&json!([]), &[]);
+        study().await.unwrap();
+        assert_eq!(made.settled().await["unread"], 0);
+        assert_eq!(observed()["outcome"], "clear");
+        assert!(study().await.is_err());
+        assert_eq!(made.runs(), 3);
+    });
+}
+
+#[test]
+fn a_legacy_truncated_quote_keeps_the_older_readers_final_ellipsis() {
+    run(async {
+        let quoted = |slug: &str, suffix: &str| {
+            let mut item = improvement(slug, "p1");
+            item["evidence"][0]["quote"] = json!(format!("{}{suffix}", "a".repeat(400)));
+            item
+        };
+        let made = Studied::new(
+            1,
+            true,
+            Some(&[
+                quoted("old", "…"),
+                quoted("plain", "x"),
+                quoted("long", "a…"),
+            ]),
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        // The script itself also reported one refusal.
+        assert_eq!(reply["last"]["refused"], 3);
+        assert_eq!(reply["improvements"][0]["slug"], "old");
+    });
+}
+
+#[test]
+fn a_prevented_check_failure_stays_measurable_when_no_failed_order_remains() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for n in 0..2 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("old{n}"),
+                None,
+                &failed("lint"),
+            );
+        }
+        let line = line_of(&made.orders);
+        let active = json!({"guidance": [line["lessons"][0]["add"]["guidance"]]});
+        set_line(&made.orders, &line["revision"], &active).unwrap();
+        let pass = handed_over(&json!([{"name":"lint","state":"passed"}]), &json!([]));
+        for n in 0..40 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("passed{n}"),
+                Some(&active),
+                &pass,
+            );
+        }
+        let rule = &line_of(&made.orders)["health"]["rules"][0];
+        assert_eq!(rule["eligible"], 10);
+        assert_eq!(rule["recurrences"], 0);
+        assert_eq!(rule["suggestion"], "retire");
+    });
+}
+
+#[test]
+fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        let folder = Path::new(&made.env.dir).join("codex/sessions/2026/11/30");
+        std::fs::create_dir_all(&folder).unwrap();
+        for n in 0..15 {
+            let path = folder.join(format!("rollout-{n}.jsonl"));
+            let cwd = if n == 0 { "/work" } else { "/other" };
+            let header = json!({"type": "session_meta", "payload": {"cwd":cwd, "source":"cli"}});
+            std::fs::write(&path, format!("{header}\n")).unwrap();
+            if n > 0 {
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_len(1024 * 1024)
+                    .unwrap();
+            }
+        }
+        let start = fleet::time::parse_ms("2026-11-30T00:00:00.000Z").unwrap();
+        for n in 0..11 {
+            let from = fleet::time::iso_string(start + 3000 * n);
+            let end = (n < 10).then(|| fleet::time::iso_string(start + 3000 * n + 2000));
+            conn.execute(
+                "INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
+                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,CASE WHEN ?4 IS NOT NULL THEN 'ended' END)",
+                rusqlite::params![format!("pane{n}"),made.env.run_id,from,end],
+            ).unwrap();
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let input = std::fs::read(made.scripts.join("asked.json")).unwrap();
+        let asked: Value = serde_json::from_slice(&input).unwrap();
+        let order = &asked["orders"][0];
+        let windows = order["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 11, "{order}");
+        assert_eq!(order["omittedSessions"], 0);
+        assert!(
+            windows
+                .iter()
+                .any(|win| win["to"] == "2026-12-01T00:00:00.000Z")
+        );
+        for win in windows {
+            assert_eq!(win["files"].as_array().map(Vec::len), Some(1), "{win}");
+            assert!(
+                win["files"][0]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("/rollout-0.jsonl")
+            );
+        }
+    });
+}
+
+#[test]
+fn clipping_the_digest_preserves_validated_counts_and_a_partial_reread_cannot_erase_them() {
+    run(async {
+        let made = Studied::new(2, true, None);
+        made.answers(&json!([
+            {"order":"o-n0","complete":false,"countersComplete":true,"traces":1,"repeatedReads":1,"repeatedCalls":1,"failedCalls":0},
+            {"order":"o-n1","complete":true,"countersComplete":true,"traces":1,"repeatedReads":null,"repeatedCalls":0,"failedCalls":0}
+        ]), &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        let metrics = &reply["diagnostics"]["metrics"];
+        assert_eq!(metrics["context"]["eligible"], 1);
+        assert_eq!(metrics["context"]["affected"], 1);
+        assert_eq!(metrics["tool"]["eligible"], 2);
+        assert_eq!(reply["last"]["partial"], 1);
+        made.call(record(
+            "o-n0",
+            0,
+            json!({"kind":"outcome","outcome":"clear","cause":"unknown"}),
+        ))
+        .await
+        .unwrap();
+        made.answers(
+            &json!([{"order":"o-n0","complete":false,"countersComplete":false,"traces":0}]),
+            &[],
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let next = made.settled().await;
+        assert_eq!(next["last"]["partial"], 1);
+        assert_eq!(next["diagnostics"]["metrics"]["context"]["affected"], 1);
+    });
+}
+
+#[test]
+fn a_new_delivery_route_does_not_invalidate_the_merged_work() {
+    run(async {
+        let made = Studied::new(1, false, Some(&[measured("check")]));
+        let id = work(&made).await;
+        made.env
+            .storage
+            .set_thread_pr(
+                &id,
+                Some(&ThreadPr {
+                    number: 17,
+                    url: "https://github.com/acme/a/pull/17".into(),
+                    state: PrState::Merged,
+                    waiting: None,
+                }),
+            )
+            .unwrap();
+        let next = orders(&made.env, spec(&made.repo));
+        let one = &next.study_call(Some(&json!({}))).await.unwrap()["improvements"][0];
+        assert_eq!(one["learning"]["stage"], "merged");
+        assert_eq!(one["learning"]["bound"], true);
+        next.study_call(Some(&record(
+            "i1-1",
+            revision(one),
+            json!({"kind":"activate"}),
+        )))
+        .await
+        .unwrap();
+        assert_eq!(proposal(&made).await["learning"]["stage"], "observing");
+    });
+}
+
+#[test]
+fn shared_decisions_and_pending_suggestions_remain_visible_to_the_next_project() {
+    run(async {
+        let made = Studied::new(
+            1,
+            true,
+            Some(&[measured("check"), improvement("later", "p1")]),
+        );
+        let marker = Path::new(&made.repo).join("crates/fleet");
+        std::fs::create_dir_all(&marker).unwrap();
+        std::fs::write(marker.join("Cargo.toml"), "").unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        made.call(record(
+            "i1-1",
+            0,
+            json!({"kind":"dismiss","reason":"costly"}),
+        ))
+        .await
+        .unwrap();
+        let conn = db(&made.env);
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<21)
+             INSERT INTO factory_improvements (id,study,body,state,decided_at)
+             SELECT 'prior-'||i,1,body,'dismissed','2010-01-01' FROM n, factory_improvements WHERE id='i1-1'", []
+        ).unwrap();
+        conn.execute("INSERT INTO factory_improvements (id,study,body,state) SELECT 'stale',1,json_set(body,'$.binding','old'),'open' FROM factory_improvements WHERE id='i1-1'", []).unwrap();
+        closed(&made.env, "elsewhere", "other", None, &[]);
+        made.answers(&json!([]), &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let input = std::fs::read(made.scripts.join("asked.json")).unwrap();
+        let asked: Value = serde_json::from_slice(&input).unwrap();
+        let settled = asked["settled"].as_array().unwrap();
+        assert!(
+            settled
+                .iter()
+                .any(|one| one["id"] == "i1-1" && one["reason"] == "costly")
+        );
+        assert!(
+            settled
+                .iter()
+                .any(|one| one["id"] == "i1-2" && one["state"] == "waiting")
+        );
+        assert!(!settled.iter().any(|one| one["id"] == "stale"));
+        assert_eq!(settled.len(), 21);
+    });
+}

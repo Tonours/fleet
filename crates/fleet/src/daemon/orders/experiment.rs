@@ -64,6 +64,7 @@ impl Orders {
         let binding = sha256_hex(
             &json!([
                 1,
+                super::replay::SUITE,
                 id,
                 revision,
                 one.study,
@@ -76,6 +77,7 @@ impl Orders {
         );
         Ok(json!({
             "schema_version": 1, "id": id, "revision": revision, "binding": binding,
+            "suite": super::replay::SUITE,
             "metric": metric, "target": target, "signals": signals,
         }))
     }

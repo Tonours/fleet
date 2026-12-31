@@ -173,7 +173,7 @@ post-backup work.
 Update the Etabli checkout linked to the installed workflow to read attributed
 sessions. An older reader gets order facts alone. A new Desktop falls back to
 the old actions when the daemon lacks the capability. The experiment runner
-and Fleet must agree on the suite digest before an import. When they differ,
+and Fleet must agree on the suite digest before preparation, trials and import. When they differ,
 use a matching reviewed checkout and export a fresh case. Keep the existing
 report for comparison. No study, paid comparison or rollout is required at
 upgrade. The separately installed daily job picks up its weekly counts on

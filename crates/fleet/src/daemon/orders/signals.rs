@@ -137,7 +137,10 @@ impl Reading {
     }
 
     fn trace(&mut self, coverage: &Value) {
-        if coverage["complete"] == true && coverage["traces"].as_u64().unwrap_or_default() > 0 {
+        let complete = coverage["countersComplete"]
+            .as_bool()
+            .unwrap_or(coverage["complete"] == true);
+        if complete && coverage["traces"].as_u64().unwrap_or_default() > 0 {
             if let Some(reads) = coverage["repeatedReads"].as_u64() {
                 self.signal(Metric::Context, true, reads > 0);
             }

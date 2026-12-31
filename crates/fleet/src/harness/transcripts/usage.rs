@@ -22,8 +22,6 @@ use std::sync::{LazyLock, Mutex};
 pub const FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// The default cap on the bytes one cost request reads, probes included.
 pub const REQUEST_BYTES: u64 = 1024 * 1024 * 1024;
-/// The bytes an ownership probe reads at most (`head`).
-const PROBE_BYTES: u64 = 1024 * 1024;
 
 /// The bytes a cost request may still read.
 #[derive(Debug, Clone)]
@@ -106,11 +104,7 @@ pub fn read_usage(
             continue;
         };
         if kind != TranscriptKind::Claude {
-            if !budget.take(info.len().min(PROBE_BYTES)) {
-                read.partial = true;
-                continue;
-            }
-            match owned(kind, &path, info.len(), &known) {
+            match owned(kind, &path, info.len(), &known, budget) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(_) => {
@@ -175,13 +169,8 @@ pub(crate) fn study_files(
             return None;
         }
         let size = fs::metadata(&absolute).ok()?.len();
-        if kind != TranscriptKind::Claude {
-            if !budget.take(size.min(PROBE_BYTES)) {
-                return None;
-            }
-            if !owned(kind, &path, size, &known).ok()? {
-                continue;
-            }
+        if kind != TranscriptKind::Claude && !owned(kind, &path, size, &known, budget).ok()? {
+            continue;
         }
         if size > budget.file_bytes || matched.len() >= 64 || !budget.take(size) {
             return None;
@@ -287,8 +276,15 @@ fn owned(
     path: &str,
     len: u64,
     known: &HashSet<String>,
+    budget: &mut Budget,
 ) -> std::io::Result<bool> {
-    let (line, found_newline, bytes_read) = read_first_line(path, CHUNK_BYTES)?;
+    // Most foreign rollouts have a short first line. Charge only the
+    // chunks read while probing it, even when the file is very large.
+    let limit = budget.left.min(CHUNK_BYTES as u64) as usize;
+    let (line, found_newline, bytes_read) = read_first_line(path, limit).inspect_err(|_| {
+        budget.take(limit as u64);
+    })?;
+    budget.take(bytes_read as u64);
     if !found_newline && len > bytes_read as u64 {
         return Err(std::io::Error::other("first line longer than the probe"));
     }

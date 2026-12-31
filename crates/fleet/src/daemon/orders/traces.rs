@@ -45,12 +45,35 @@ pub(super) fn reader_digest(script: &Path) -> Option<String> {
     ))
 }
 
+/// A bounded list of installed instructions, independent of the recipe
+/// and model routing. No worktree content or prompts are retained.
+fn instructions(root: &Path) -> Option<String> {
+    let files = [
+        "workflow/agent-rules.md",
+        "claude/claude-global.md",
+        "workflow/skills/implementation-loop.md",
+        "workflow/skills/review.md",
+        "workflow/skills/review-rounds.md",
+        "skills/shared/plan-implement/SKILL.md",
+        "skills/shared/implement/SKILL.md",
+        "skills/shared/review/SKILL.md",
+        "skills/shared/code-quality/SKILL.md",
+    ];
+    let entries = files.map(|name| (name, digest(&root.join(name))));
+    entries
+        .iter()
+        .any(|(_, hash)| hash.is_some())
+        .then(|| crate::json::sha256_hex(&json!(entries).to_string()))
+}
+
 impl Orders {
     pub(super) fn provenance(&self, recipe: &str) -> Value {
-        let scripts = self.etabli().ok().map(|root| root.join("scripts"));
+        let root = self.etabli().ok();
+        let scripts = root.as_ref().map(|root| root.join("scripts"));
         json!({
             "fleet":env!("CARGO_PKG_VERSION"),"recipe":recipe,
-            "rules":digest(&self.workflow.join("runtime/factory-recipe.json")),
+            "rules":root.as_deref().and_then(instructions),
+            "recipeFile":digest(&self.workflow.join("runtime/factory-recipe.json")),
             "routing":digest(&self.workflow.join("runtime/model-routing.json")),
             "study":scripts.as_ref().and_then(|dir| reader_digest(&dir.join("factory-study"))),
             "reviewer":scripts.as_ref().and_then(|dir| digest(&dir.join("run-reviewer")))
@@ -71,14 +94,12 @@ impl Orders {
                 continue;
             }
             offered += 1;
-            let (Some(kind), Some(cwd), Some(end)) = (
-                TranscriptKind::parse(&pane.harness),
-                pane.cwd.as_deref(),
-                pane.ended_at.as_deref(),
-            ) else {
+            let (Some(kind), Some(cwd)) =
+                (TranscriptKind::parse(&pane.harness), pane.cwd.as_deref())
+            else {
                 continue;
             };
-            let to = end.min(closed);
+            let to = pane.ended_at.as_deref().unwrap_or(closed).min(closed);
             let from = pane.started_at.as_str();
             if windows.len() >= 32
                 || from > to

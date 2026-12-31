@@ -61,6 +61,7 @@ struct Coverage {
     /// The transcripts it read.
     traces: Option<u32>,
     complete: bool,
+    counters_complete: Option<bool>,
     repeated_reads: Option<u32>,
     repeated_calls: Option<u32>,
     failed_calls: Option<u32>,
@@ -163,7 +164,10 @@ impl Found {
             && (1..=10).contains(&self.evidence.len())
             && self.evidence.iter().all(|item| {
                 orders.contains(&item.order)
-                    && short(&item.quote, 400)
+                    && (short(&item.quote, 400)
+                        || (self.metric.is_none()
+                            && item.quote.ends_with('…')
+                            && short(&item.quote, 401)))
                     && item.quote.trim().chars().count() >= 12
             })
     }
@@ -171,7 +175,11 @@ impl Found {
 
 impl Place {
     fn binding(&self) -> Option<String> {
-        Launch::binding(&self.project.slug, &self.repo, self.route())
+        self.checkout().map(|(key, _)| key)
+    }
+
+    fn checkout(&self) -> Option<(String, u64)> {
+        Launch::checkout(&self.project.slug, &self.repo, self.route())
     }
 
     fn matches(&self, one: &Improvement) -> bool {
@@ -268,6 +276,19 @@ impl Orders {
     /// Starts a study of `orders`, on record before it runs.
     fn study(self: &Rc<Self>, orders: &[String]) -> CallResult<i64> {
         let (input, bindings) = self.told_of(orders)?;
+        // Record exactly what the reader saw. Any later correction is still due,
+        // even if it arrived before this study finished.
+        let revisions: BTreeMap<_, _> = input["orders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|order| {
+                Some((
+                    order["id"].as_str()?.to_owned(),
+                    order["outcome"]["revision"].as_i64()?,
+                ))
+            })
+            .collect();
         let tools = self.tools_of(orders)?;
         let script = self.etabli().map_err(CallError::other)?;
         let script = script.join("scripts/factory-study");
@@ -294,6 +315,7 @@ impl Orders {
             let ended = match ran {
                 Ok((mut body, found)) => {
                     body["reader"] = json!(reader);
+                    body["outcomeRevisions"] = json!(revisions);
                     fleet
                         .storage
                         .end_study(seq, StudyStatus::Complete, &body, &found)
@@ -359,7 +381,12 @@ impl Orders {
             })
             .collect();
         let mut settled = Vec::new();
-        for one in self.storage.previous_improvements(orders, SHOWN)? {
+        let shared: Vec<_> = places
+            .iter()
+            .filter(|place| place.rules || place.fleet)
+            .filter_map(|place| bindings.get(&place.project.slug).cloned())
+            .collect();
+        for one in self.storage.previous_improvements(orders, &shared, SHOWN)? {
             let state = match one.state {
                 ImprovementState::Open => "waiting",
                 other => other.as_str(),
@@ -617,12 +644,14 @@ impl Orders {
                 one.body["target"].as_str().unwrap_or(UNKNOWN)
             ))
         })?;
-        if !place.matches(&one) {
+        let Some((binding, device)) = place
+            .checkout()
+            .filter(|(binding, _)| one.body["binding"] == *binding)
+        else {
             return Err(CallError::refused(
                 "the target changed or is not bound to this study, study it again",
             ));
-        }
-        let binding = one.body["binding"].as_str().unwrap_or_default().to_owned();
+        };
         let found: Found = serde_json::from_value(one.body)
             .map_err(|error| CallError::other(format!("improvement {id}: {error}")))?;
         let request = request.as_deref().unwrap_or(&found.request).trim();
@@ -631,6 +660,7 @@ impl Orders {
             revision,
             route: place.route().into(),
             binding,
+            device,
             edited: request != found.request,
             report: replay.as_ref().map(|(binding, _)| binding.clone()),
         };

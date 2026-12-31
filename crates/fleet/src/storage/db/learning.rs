@@ -19,22 +19,35 @@ pub(crate) struct Launch {
     pub revision: i64,
     pub route: String,
     pub binding: String,
+    /// Only compared during this admission. A remount can change it.
+    pub device: u64,
     pub edited: bool,
     pub report: Option<String>,
 }
 
 impl Launch {
     /// A checkout can move or be replaced while admission prepares its base.
-    pub fn binding(project: &str, repo: &str, route: &str) -> Option<String> {
+    pub fn checkout(project: &str, repo: &str, route: &str) -> Option<(String, u64)> {
         use std::os::unix::fs::MetadataExt;
         let root = std::fs::canonicalize(repo).ok()?;
         let meta = root.metadata().ok()?;
         if !meta.is_dir() {
             return None;
         }
-        Some(crate::json::sha256_hex(
-            &json!([project, repo, root, meta.dev(), meta.ino(), route]).to_string(),
-        ))
+        // A project may switch between a thread and an order after delivery.
+        // Its role and checkout must survive that change, even across a reboot.
+        let role = match route {
+            "thread" | "order" => "project",
+            other => other,
+        };
+        let stamp = |m: &std::fs::Metadata| (m.ino(), m.created().ok());
+        let git = match root.join(".git").metadata() {
+            Ok(m) => Some(stamp(&m)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return None,
+        };
+        let binding = json!([project, root, role, stamp(&meta), git]);
+        Some((crate::json::sha256_hex(&binding.to_string()), meta.dev()))
     }
 }
 
@@ -49,8 +62,8 @@ impl FactoryWork {
         let binding = thread
             .repo
             .as_deref()
-            .and_then(|repo| Launch::binding(&thread.project, repo, &launch.route));
-        if binding.as_ref() != Some(&launch.binding) {
+            .and_then(|repo| Launch::checkout(&thread.project, repo, &launch.route));
+        if !binding.is_some_and(|(key, dev)| key == launch.binding && dev == launch.device) {
             return Err(Failure::Refused(
                 "the target changed during admission".into(),
             ));

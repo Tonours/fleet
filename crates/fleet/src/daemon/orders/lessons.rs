@@ -330,11 +330,11 @@ impl Orders {
             let mut shown = about;
             shown["orders"] = json!(orders);
             shown["of"] = json!(last.len());
+            shown["add"] = answer.shown();
             if !answer.fits(line) {
                 blocked.push(shown);
                 continue;
             }
-            shown["add"] = answer.shown();
             lessons.push(shown);
         }
         lessons.truncate(MAX_SHOWN);
@@ -355,7 +355,7 @@ fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
     let mut rules = Vec::new();
     let all: BTreeSet<_> = started
         .iter()
-        .flat_map(|one| one.troubles.hits.iter())
+        .flat_map(|one| one.troubles.measured.iter())
         .collect();
     let mut show = |field: &str,
                     label: &str,
@@ -371,7 +371,9 @@ fn rule_health(line: &Workflow, started: &[&Told], blocked: &[Value]) -> Value {
         let mut last_hit = None;
         if let Some(trouble) = matched {
             for run in runs.iter().take(LAST) {
-                if run.troubles.measured.contains(trouble) {
+                // A finding names a file. An empty review cannot tell us
+                // which files it covered, so there is no denominator.
+                if !matches!(trouble, Trouble::File(_)) && run.troubles.measured.contains(trouble) {
                     eligible += 1;
                 }
                 if run.troubles.hits.contains(trouble) {

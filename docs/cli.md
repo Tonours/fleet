@@ -457,7 +457,11 @@ None of them removes anything the recipe asks ([ADR 0056](adr/0056-a-project-may
 
 ### fleet order study [--run | --start \<improvement-id\> | --dismiss \<improvement-id\>]
 
-Shows what a reader found in the traces of the last orders: the last study, how many closed orders no study read yet, and the improvements it proposes. Once ten orders wait to be read, Fleet runs a study by itself.
+Shows the last study, its proposals and how many closed orders have new evidence.
+An observation or correction after a study makes the order eligible again.
+Only a completed study consumes the revision it read. Multiple corrections
+before the next study count as one order. Once ten orders wait, Fleet runs
+a study by itself.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.
 - `--start` starts an improvement that waits: an order when its project takes them, else a thread that opens a PR. One that changes Etabli is always a thread. You merge it.
@@ -474,6 +478,18 @@ Each study says what it read, in numbers of orders. Look at it before the advice
 | `traces` | `whole` means every attributed session was read in condensed form. `part` means at least one piece was missing or incomplete. `none` means only the recorded facts were available. `unknown` means the script did not say. The reader understands Claude Code, Codex and Pi |
 
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
+
+The next study receives all pending proposals in scope and up to 20 recent
+decisions each for contributing repositories and for shared Fleet or Etabli
+targets. A shared proposal must refer to the same checkout. Changing how a
+project takes work leaves the identity of already delivered work intact.
+
+An order can have complete counts even when the reader shortened a long
+digest. A later study with missing traces preserves previous complete counts.
+A repeated read requires the same inputs in one session before a possible edit.
+Opaque shell reads leave the read count unknown unless the reader saw a
+repeat. Tool failures and repetitions are observations. Check why they
+happened before deciding whether a change would help.
 
 The script is `scripts/factory-study` of the Etabli checkout that the installed workflow links to. Improvements go to Etabli, to Fleet or to a repo the orders changed, when one of your projects holds it. The files of a study are removed once it is read. Nothing starts by itself ([ADR 0058](adr/0058-a-model-reads-the-traces-of-orders-and-its-owner-picks.md)).
 
@@ -524,7 +540,7 @@ node agent-evals/factory.mjs < "$dir/case.json"
 ```
 
 This prints a task and a control without calling a model. The export has
-only the schema version, id, revision, binding, target class, metric and
+only the schema version, id, revision, binding, suite digest, target class, metric and
 counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
 explain the trusted baseline, variants, trial limits and paid run.
 

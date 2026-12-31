@@ -59,15 +59,25 @@ fn improvement_row(row: &Row<'_>) -> rusqlite::Result<Improvement> {
 }
 
 impl Storage {
-    /// The closed orders that no complete study read, the last one first.
+    /// Closed orders with new evidence, including corrections to a previous study.
     pub fn unstudied_orders(&self, limit: usize) -> Result<Vec<String>, StorageError> {
         self.with("read unstudied orders", |conn| {
             query_all(
                 conn,
-                "SELECT id FROM factory_orders o WHERE closed_at IS NOT NULL AND NOT EXISTS (
-                    SELECT 1 FROM factory_studies s, json_each(s.orders) read
-                    WHERE s.status = 'complete' AND read.value = o.id)
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?",
+                "WITH consumed AS (
+                    SELECT read.value AS id, MAX(COALESCE(mark.value, 0)) AS revision
+                    FROM factory_studies s JOIN json_each(s.orders) read
+                    LEFT JOIN json_each(s.body, '$.outcomeRevisions') mark ON mark.key = read.value
+                    WHERE s.status = 'complete' GROUP BY read.value
+                 ), latest AS (
+                    SELECT order_id, MAX(seq) AS revision, recorded_at FROM factory_learning
+                    WHERE kind = 'outcome' GROUP BY order_id
+                 )
+                 SELECT o.id FROM factory_orders o
+                 LEFT JOIN consumed c ON c.id = o.id
+                 LEFT JOIN latest l ON l.order_id = o.id
+                 WHERE o.closed_at IS NOT NULL AND (c.id IS NULL OR l.revision > c.revision)
+                 ORDER BY COALESCE(l.recorded_at, o.closed_at) DESC, o.rowid DESC LIMIT ?",
                 [i64::try_from(limit).unwrap_or(i64::MAX)],
                 |row| row.get(0),
             )
@@ -79,7 +89,10 @@ impl Storage {
             Ok(query_one(
                 conn,
                 "SELECT c.value AS counts FROM factory_studies s, json_each(s.body,'$.coverage') c
-                 WHERE s.status='complete' AND c.key=? ORDER BY s.seq DESC LIMIT 1",
+                 WHERE s.status='complete' AND c.key=?
+                 AND COALESCE(json_extract(c.value,'$.countersComplete'), json_extract(c.value,'$.complete')) = 1
+                 AND json_extract(c.value,'$.traces') > 0
+                 ORDER BY s.seq DESC LIMIT 1",
                 [order],
                 |row| json_column(row, "counts"),
             )?
@@ -153,11 +166,12 @@ impl Storage {
         })
     }
 
-    /// Apply the limit after matching the repositories that supplied
-    /// evidence. A late verdict can bring an old proposal back into view.
+    /// Keep all pending suggestions. Recent project and shared decisions
+    /// have separate limits so neither can crowd the other out.
     pub fn previous_improvements(
         &self,
         orders: &[String],
+        shared: &[String],
         limit: usize,
     ) -> Result<Vec<Improvement>, StorageError> {
         self.with("read related improvements", |conn| {
@@ -165,16 +179,25 @@ impl Storage {
                 conn,
                 "WITH scope AS (
                     SELECT DISTINCT project, repo FROM factory_orders
-                    WHERE id IN (SELECT value FROM json_each(?1)))
-                 SELECT i.* FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq
-                 WHERE EXISTS (
-                    SELECT 1 FROM json_each(i.body, '$.evidence') e
-                    JOIN factory_orders o ON o.id = json_extract(e.value, '$.order')
-                    JOIN scope ON scope.project = o.project AND scope.repo = o.repo)
-                 ORDER BY COALESCE(
-                    (SELECT recorded_at FROM factory_learning WHERE improvement = i.id ORDER BY seq DESC LIMIT 1),
-                    i.decided_at, s.ended_at) DESC, i.study DESC, i.id LIMIT ?2",
-                params![json_text(orders)?, i64::try_from(limit).unwrap_or(i64::MAX)],
+                    WHERE id IN (SELECT value FROM json_each(?1))
+                 ), history AS (
+                    SELECT i.*, EXISTS (
+                        SELECT 1 FROM json_each(i.body, '$.evidence') e
+                        JOIN factory_orders o ON o.id = json_extract(e.value, '$.order')
+                        JOIN scope ON scope.project = o.project AND scope.repo = o.repo
+                    ) AS local, COALESCE(
+                        (SELECT recorded_at FROM factory_learning WHERE improvement = i.id ORDER BY seq DESC LIMIT 1),
+                        i.decided_at, s.ended_at) AS recent
+                    FROM factory_improvements i JOIN factory_studies s ON i.study = s.seq
+                 ), ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (
+                        PARTITION BY local, state='open' ORDER BY recent DESC, study DESC, id
+                    ) AS position FROM history
+                    WHERE local OR json_extract(body, '$.binding') IN (SELECT value FROM json_each(?2))
+                 )
+                 SELECT * FROM ranked WHERE state = 'open' OR position <= ?3
+                 ORDER BY state <> 'open', local DESC, position",
+                params![json_text(orders)?, json_text(shared)?, i64::try_from(limit).unwrap_or(i64::MAX)],
                 improvement_row,
             )
         })

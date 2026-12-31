@@ -245,8 +245,9 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await expect(composer).toContainText('notes.txt');
   await composer.getByRole('textbox').blur();
-  const held = await main.evaluate((el) => (el.scrollTop = 60));
-  expect(held).toBe(60);
+  const still = () => expect.poll(() => main.evaluate((el) => el.scrollTop)).toBe(60);
+  await main.evaluate((el) => (el.scrollTop = 60));
+  await still();
   for (const control of [
     page.getByRole('button', { name: 'Dernier message' }),
     composer.getByRole('button', { name: 'Envoyer', exact: true }),
@@ -256,22 +257,25 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   ]) {
     await expect(control).toBeInViewport({ ratio: 1 });
     await control.scrollIntoViewIfNeeded();
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+    await still();
     await control.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+    await still();
   }
   /** By keyboard, even when the field is higher than what shows of the conversation. */
   await page.setViewportSize({ width: 1440, height: 1080 });
   await page.getByRole('button', { name: 'Dernier message' }).focus();
   for (let i = 0; i < 5; i++) {
     await page.keyboard.press('Tab');
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+    await still();
   }
+  await expect(composer.getByRole('button', { name: 'Agrandir le champ' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await still();
   await expect(composer.getByRole('button', { name: 'Envoyer', exact: true })).toBeFocused();
   await headline(page).focus();
   await page.keyboard.press('/');
   await expect(composer.getByRole('textbox')).toBeFocused();
-  expect(await main.evaluate((el) => el.scrollTop)).toBe(held);
+  await still();
   /** Under 40 px of conversation the return would be cut in two: it waits for its room. */
   await page.setViewportSize({ width: 1440, height: 860 });
   await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);

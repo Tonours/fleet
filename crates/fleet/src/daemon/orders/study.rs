@@ -421,7 +421,7 @@ impl Orders {
             let progress = self.progress(&one, &record, &mut readings)?;
             settled.push(json!({
                 "id": one.id, "title": one.body["title"], "target": one.body["target"],
-                "state": state, "stage": progress["stage"],
+                "state": state, "stage": progress["stage"], "edited": progress["edited"],
                 "metric": one.body["metric"], "remedy": one.body["remedy"],
                 "reason": progress["reason"], "verdict": progress["verdict"],
                 "comparison": progress["comparison"], "report": progress["report"],

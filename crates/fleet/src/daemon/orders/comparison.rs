@@ -4,12 +4,13 @@
 use super::{
     Orders,
     learning::Metric,
-    signals::{Readings, summary},
+    signals::{Reading, Readings, provenance, summary},
 };
 use crate::daemon::socket::CallResult;
-use crate::storage::db::{Improvement, Learning, Order};
+use crate::storage::db::{Improvement, Learning};
 use crate::time::parse_ms;
 use serde_json::{Value, json};
+use std::rc::Rc;
 
 pub(super) const HORIZON: usize = 10;
 const SCAN: usize = 40;
@@ -22,7 +23,7 @@ impl Orders {
         after: bool,
         metric: Metric,
         readings: &mut Readings,
-    ) -> CallResult<Value> {
+    ) -> CallResult<(Value, Vec<Rc<Reading>>)> {
         let candidates = self
             .storage
             .comparable_orders(one, boundary, after, SCAN + 1)?;
@@ -48,7 +49,7 @@ impl Orders {
         window["truncated"] = json!(scanned < candidates.len());
         window["ids"] = selected.iter().map(|one| json!(one.id)).collect();
         window["available"] = json!(available);
-        Ok(window)
+        Ok((window, selected))
     }
 
     pub(super) fn comparison(
@@ -60,22 +61,20 @@ impl Orders {
         let Ok(metric) = serde_json::from_value::<Metric>(one.body["metric"].clone()) else {
             return Ok(Value::Null);
         };
-        let Some(study) = self.storage.study(one.study)? else {
+        let Some((trigger, first)) = self.storage.study_boundary(one.study)? else {
             return Ok(Value::Null);
         };
-        let read = study
-            .orders
-            .iter()
-            .map(|id| self.known(id))
-            .collect::<CallResult<Vec<Order>>>()?;
-        let Some(first) = read.iter().map(|o| o.created_at.as_str()).min() else {
-            return Ok(Value::Null);
+        let (before, mut observed) = self.window(one, &first, false, metric, readings)?;
+        let after = if let Some(at) = record.at("activate") {
+            let (after, rows) = self.window(one, at, true, metric, readings)?;
+            observed.extend(rows);
+            Some(after)
+        } else {
+            None
         };
-        let before = self.window(one, first, false, metric, readings)?;
-        let after = record
-            .at("activate")
-            .map(|at| self.window(one, at, true, metric, readings))
-            .transpose()?;
-        Ok(json!({"trigger":read.len(),"from":parse_ms(first),"before":before,"after":after}))
+        Ok(json!({
+            "trigger":trigger,"from":parse_ms(&first),"before":before,"after":after,
+            "provenance":provenance(&observed),
+        }))
     }
 }

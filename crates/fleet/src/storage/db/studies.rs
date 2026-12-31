@@ -99,6 +99,27 @@ impl Storage {
         })
     }
 
+    /// A late correction brings an order back into the batch without
+    /// moving its reference period back to the original incident.
+    pub fn study_boundary(&self, seq: i64) -> Result<Option<(i64, String)>, StorageError> {
+        self.with("read reference period", |conn| {
+            query_one(
+                conn,
+                "SELECT json_array_length(s.orders), COALESCE((
+                    SELECT MIN(created_at) FROM factory_orders WHERE id IN (
+                        SELECT value FROM json_each(s.orders)
+                        EXCEPT
+                        SELECT batch.value FROM factory_studies prior JOIN json_each(prior.orders) batch
+                        WHERE prior.seq < s.seq AND prior.status='complete'
+                    )
+                 ), s.started_at)
+                 FROM factory_studies s WHERE s.seq=?",
+                [seq],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+    }
+
     pub fn last_study(&self) -> Result<Option<Study>, StorageError> {
         self.with("read last study", |conn| {
             query_one(
@@ -234,13 +255,18 @@ impl Storage {
                             OR COALESCE(json_extract(r.body,'$.prState'),t.pr_state) IN ('OPEN','MERGED')
                             OR COALESCE(json_extract(r.body,'$.resolution'),t.resolution)='merged'
                             OR EXISTS (SELECT 1 FROM factory_learning a WHERE a.improvement=i.id AND a.kind='activate'))
+                 ), history AS (
+                    SELECT i.*, COALESCE(l.recorded_at, i.decided_at) AS recent, l.seq AS revision
+                    FROM factory_improvements i LEFT JOIN factory_learning l ON l.seq = (
+                        SELECT seq FROM factory_learning WHERE improvement=i.id ORDER BY seq DESC LIMIT 1
+                    )
                  )
-                 SELECT * FROM factory_improvements WHERE state = 'open' OR id IN (
-                    SELECT id FROM factory_improvements WHERE state <> 'open' ORDER BY decided_at DESC, study DESC, id LIMIT ?)
+                 SELECT * FROM history WHERE state = 'open' OR id IN (
+                    SELECT id FROM history WHERE state <> 'open' ORDER BY recent DESC, revision DESC, study DESC, id LIMIT ?)
                     OR id IN (SELECT id FROM pending)
                     OR (work IN (SELECT id FROM threads WHERE state NOT IN ('resolved', 'failed') OR pr_state = 'OPEN')
-                        AND NOT EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=factory_improvements.id AND l.kind='launch'))
-                    ORDER BY state <> 'open', decided_at DESC, study DESC, id",
+                        AND NOT EXISTS (SELECT 1 FROM factory_learning l WHERE l.improvement=history.id AND l.kind='launch'))
+                    ORDER BY state <> 'open', recent DESC, revision DESC, study DESC, id",
                 [i64::try_from(decided).unwrap_or(i64::MAX)],
                 improvement_row,
             )

@@ -46,6 +46,7 @@ impl Readings {
 pub(super) struct Reading {
     pub id: String,
     project: String,
+    provenance: Value,
     pub measures: BTreeMap<Metric, u64>,
     elapsed: Option<i64>,
     plan: bool,
@@ -144,12 +145,14 @@ impl Reading {
             if let Some(reads) = coverage["repeatedReads"].as_u64() {
                 self.signal(Metric::Context, true, reads > 0);
             }
-            if let (Some(repeated), Some(failed)) = (
-                coverage["repeatedCalls"].as_u64(),
-                coverage["failedCalls"].as_u64(),
-            ) {
-                self.signal(Metric::Tool, true, repeated > 0 || failed > 0);
-            }
+            let repeated = coverage["repeatedCalls"].as_u64();
+            let failed = coverage["failedCalls"].as_u64();
+            let hit = repeated.is_some_and(|n| n > 0) || failed.is_some_and(|n| n > 0);
+            self.signal(
+                Metric::Tool,
+                hit || (repeated.is_some() && failed.is_some()),
+                hit,
+            );
         }
     }
 }
@@ -160,7 +163,16 @@ impl Orders {
         let outcome = self.outcome(order)?;
         let label = |key: &str| outcome[key].as_str().unwrap_or("unknown").to_string();
         let count = |kind: &str| facts.iter().filter(|f| f.kind == kind).count();
+        let source = facts
+            .iter()
+            .find(|f| f.kind == "phase")
+            .map(|f| &f.body["provenance"])
+            .unwrap_or(&Value::Null);
         let mut read = Reading {
+            provenance: json!({
+                "recipe": order.recipe_digest, "rules":source["rules"],
+                "model":source["requested"]["model"], "effort":source["requested"]["effort"]
+            }),
             id: order.id.clone(),
             project: order.project.clone(),
             outcome: label("outcome"),
@@ -275,6 +287,25 @@ fn interval(affected: usize, n: usize) -> Option<[f64; 2]> {
     Some([(mid - radius).max(0.0), (mid + radius).min(1.0)])
 }
 
+/// Only counts cross the owner interface. A setting from an unrecorded
+/// admission stays unknown even if the current agent has the same name.
+pub(super) fn provenance(rows: &[Rc<Reading>]) -> Value {
+    ["rules", "recipe", "model", "effort"]
+        .into_iter()
+        .map(|key| {
+            let known = rows
+                .iter()
+                .filter_map(|row| row.provenance[key].as_str().filter(|s| !s.is_empty()));
+            let unknown = rows.len() - known.clone().count();
+            let distinct = known.collect::<BTreeSet<_>>().len();
+            (
+                key.to_owned(),
+                json!({"distinct":distinct, "unknown":unknown}),
+            )
+        })
+        .collect()
+}
+
 pub(super) fn summary(rows: &[Rc<Reading>]) -> Value {
     let mut metrics = BTreeMap::new();
     let mut recurring = Vec::new();
@@ -316,6 +347,7 @@ pub(super) fn summary(rows: &[Rc<Reading>]) -> Value {
     }
     json!({
         "orders": rows.len(), "metrics": metrics, "recurring": recurring,
+        "provenance": provenance(rows),
         "causes": causes, "outcomes": outcomes,
         "restarted": rows.iter().filter(|r| r.restarted).count(),
         "questions": rows.iter().filter_map(|r| r.questions).sum::<u64>(),

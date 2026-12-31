@@ -45,25 +45,35 @@ pub(super) fn reader_digest(script: &Path) -> Option<String> {
     ))
 }
 
-/// A bounded list of installed instructions, independent of the recipe
-/// and model routing. No worktree content or prompts are retained.
+/// Installed Markdown accepted by the trial runner. A partial tree has no
+/// reliable fingerprint, even if some of the instructions could be read.
 fn instructions(root: &Path) -> Option<String> {
-    let files = [
-        "workflow/agent-rules.md",
-        "claude/claude-global.md",
-        "workflow/skills/implementation-loop.md",
-        "workflow/skills/review.md",
-        "workflow/skills/review-rounds.md",
-        "skills/shared/plan-implement/SKILL.md",
-        "skills/shared/implement/SKILL.md",
-        "skills/shared/review/SKILL.md",
-        "skills/shared/code-quality/SKILL.md",
-    ];
-    let entries = files.map(|name| (name, digest(&root.join(name))));
-    entries
-        .iter()
-        .any(|(_, hash)| hash.is_some())
-        .then(|| crate::json::sha256_hex(&json!(entries).to_string()))
+    let mut pending = Vec::new();
+    for name in ["claude/claude-global.md", "workflow", "skills/shared"] {
+        let path = root.join(name);
+        if path.try_exists().ok()? {
+            pending.push(path);
+        }
+    }
+    let mut remaining = 512usize;
+    let mut bytes = 4 * 1024 * 1024u64;
+    let mut files = std::collections::BTreeMap::new();
+    while let Some(path) = pending.pop() {
+        let meta = path.symlink_metadata().ok()?;
+        if meta.is_dir() {
+            for entry in path.read_dir().ok()? {
+                remaining = remaining.checked_sub(1)?;
+                pending.push(entry.ok()?.path());
+            }
+        } else if !meta.is_file() {
+            return None;
+        } else if path.extension().is_some_and(|ext| ext == "md") {
+            bytes = bytes.checked_sub(meta.len())?;
+            let relative = path.strip_prefix(root).ok()?.to_str()?;
+            files.insert(relative.to_owned(), digest(&path)?);
+        }
+    }
+    (!files.is_empty()).then(|| crate::json::sha256_hex(&json!(files).to_string()))
 }
 
 impl Orders {

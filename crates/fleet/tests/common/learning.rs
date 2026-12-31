@@ -1477,3 +1477,227 @@ fn an_open_proposal_never_silently_switches_between_a_thread_and_an_order() {
         assert_eq!(count(&made.env, "threads"), 0);
     });
 }
+
+#[test]
+fn comparisons_distinguish_mixed_settings_from_missing_evidence() {
+    run(async {
+        let made = Studied::new(10, true, Some(&[measured("check")]));
+        let writer =
+            |slug: &str, at: &str, rules: &str, model: &str| {
+                let mut rows = failed("test");
+                rows.insert(0, ("phase", json!({
+                "phase": "planning",
+                "provenance":{"rules": rules, "requested":{"model":model, "effort":"high"}}
+            })));
+                dated(&made, &made.repo, slug, at, &rows);
+            };
+        let early = "2026-10-01T00:00:00.000Z";
+        let id = work(&made).await;
+        writer("before", early, "initial", "model-a");
+        let reply = proposal(&made).await;
+        let before = &reply["learning"]["comparison"]["before"];
+        assert_eq!(
+            before["provenance"]["model"],
+            json!({"distinct":1, "unknown":0})
+        );
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        made.call(record("i1-1", revision(&reply), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        let reply = proposal(&made).await;
+        let added = reply["learning"]["activatedAt"].as_i64().unwrap();
+        let at = fleet::time::iso_string(added + 2000);
+        writer("new", &at, "next", "model-b");
+        writer("one", &at, "next", "model-a");
+        dated(&made, &made.repo, "legacy", &at, &failed("test"));
+        let comparison = &proposal(&made).await["learning"]["comparison"];
+        let settings = &comparison["after"]["provenance"];
+        assert_eq!(settings["rules"], json!({"distinct":1,"unknown":1}));
+        assert_eq!(settings["model"], json!({"distinct":2,"unknown":1}));
+        assert_eq!(settings["effort"], json!({"distinct":1,"unknown":1}));
+        assert_eq!(settings["recipe"], json!({"distinct":1,"unknown":0}));
+        assert_eq!(comparison["provenance"]["rules"]["distinct"], 2);
+        assert_eq!(comparison["provenance"]["model"]["distinct"], 2);
+        assert_eq!(comparison["provenance"]["effort"]["distinct"], 1);
+        assert!(!comparison.to_string().contains("model-a"));
+    });
+}
+
+#[test]
+fn the_admission_fingerprint_covers_the_routing_spec_and_nested_shared_skills() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let root = made.scripts.parent().unwrap();
+        let spec = root.join("workflow/spec.md");
+        let nested = root.join("skills/shared/plan-loop/guide.md");
+        std::fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        std::fs::write(root.join("workflow/agent-rules.md"), "unchanged").unwrap();
+        let observe = async |slug: &str| {
+            let item = made
+                .orders
+                .start(Some(&params(&[
+                    ("slug", json!(slug)),
+                    ("task", json!("Compare the current instructions.")),
+                ])))
+                .await
+                .unwrap();
+            made.env.storage.order_facts(&id_of(&item)).unwrap()[1].body["provenance"]["rules"]
+                .clone()
+        };
+        let first = observe("initial-snapshot").await;
+        assert!(first.is_string());
+        std::fs::write(&spec, "routing").unwrap();
+        let second = observe("after-spec").await;
+        assert_ne!(first, second);
+        std::fs::write(&nested, "plan").unwrap();
+        let third = observe("after-skill").await;
+        assert_ne!(second, third);
+        std::fs::write(nested.with_extension("tmp"), "unused").unwrap();
+        assert_eq!(third, observe("same-skill").await);
+        std::fs::write(&nested, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+        assert!(observe("incomplete").await.is_null());
+    });
+}
+
+#[test]
+fn the_next_study_knows_the_launch_was_edited_without_receiving_the_edit() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("check")]));
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        made.call(record(
+            "i1-1",
+            0,
+            json!({
+                "kind":"launch", "request":"Use the private fixture instead."
+            }),
+        ))
+        .await
+        .unwrap();
+        made.answers(&json!([]), &[]);
+        closed(&made.env, &made.repo, "subsequent", None, &[]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let asked: Value =
+            serde_json::from_slice(&std::fs::read(made.scripts.join("asked.json")).unwrap())
+                .unwrap();
+        assert_eq!(asked["settled"][0]["id"], "i1-1");
+        assert_eq!(asked["settled"][0]["edited"], true);
+        assert!(!asked["settled"].to_string().contains("private fixture"));
+    });
+}
+
+#[test]
+fn a_late_correction_does_not_move_the_reference_back_to_the_original_order() {
+    run(async {
+        for fresh in [true, false] {
+            let made = Studied::new(0, true, Some(&[]));
+            let original = "2026-01-01T10:00:00.000Z";
+            let middle = "2026-04-04T10:00:00.000Z";
+            let recent = "2026-06-08T10:00:00.000Z";
+            dated(&made, &made.repo, "n0", original, &failed("test"));
+            dated(&made, &made.repo, "reference", middle, &failed("test"));
+            made.call(json!({"act":"run"})).await.unwrap();
+            made.settled().await;
+            made.call(record(
+                "o-n0",
+                0,
+                json!({
+                    "kind":"outcome", "outcome":"escaped", "cause":"execution"
+                }),
+            ))
+            .await
+            .unwrap();
+            if fresh {
+                dated(&made, &made.repo, "new", recent, &failed("test"));
+            }
+            made.answers(&json!([]), &[measured("check")]);
+            made.call(json!({"act":"run"})).await.unwrap();
+            let reply = made.settled().await;
+            let comparison = &reply["improvements"][0]["learning"]["comparison"];
+            let study = made.env.storage.study(2).unwrap().unwrap();
+            let expected = if fresh { recent } else { &study.started_at };
+            assert_eq!(comparison["trigger"], if fresh { 2 } else { 1 });
+            assert_eq!(
+                comparison["from"],
+                fleet::time::parse_ms(expected).unwrap(),
+                "{comparison}"
+            );
+            assert_eq!(comparison["before"]["ids"], json!(["o-reference"]));
+        }
+    });
+}
+
+#[test]
+fn a_new_verdict_remains_visible_after_twenty_newer_launch_decisions() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[measured("rework")]));
+        let id = work(&made).await;
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let reply = proposal(&made).await;
+        made.call(record("i1-1", revision(&reply), json!({"kind":"activate"})))
+            .await
+            .unwrap();
+        let active = proposal(&made).await;
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_improvements SET decided_at='2026-01-01' WHERE id='i1-1'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+             INSERT INTO factory_improvements (id,study,body,state,decided_at)
+             SELECT 'later-'||n.i,1,p.body,'dismissed','2026-02-01' FROM n, factory_improvements p WHERE p.id='i1-1'",
+             [],
+        ).unwrap();
+        made.call(record(
+            "i1-1",
+            revision(&active),
+            json!({
+                "kind":"verdict","verdict":"inconclusive","finding":"No further orders.","orders":[]
+            }),
+        ))
+        .await
+        .unwrap();
+        let recent = made.env.storage.improvements(20).unwrap();
+        assert_eq!(recent.len(), 20);
+        assert_eq!(recent[0].id, "i1-1");
+        assert_eq!(
+            proposal(&made).await["learning"]["verdict"]["value"],
+            "inconclusive"
+        );
+    });
+}
+
+#[test]
+fn either_tool_failure_or_repetition_proves_a_hit_but_zero_needs_both_counts() {
+    run(async {
+        let made = Studied::new(4, true, Some(&[]));
+        made.answers(
+            &json!([
+                {"order":"o-n0","complete":true,"traces":1,"repeatedCalls":null,"failedCalls":1},
+                {"order":"o-n1","complete":true,"traces":1,"repeatedCalls":1,"failedCalls":null},
+                {"order":"o-n2","complete":true,"traces":1,"repeatedCalls":null,"failedCalls":0},
+                {"order":"o-n3","complete":true,"traces":1,"repeatedCalls":0,"failedCalls":0}
+            ]),
+            &[],
+        );
+        made.call(json!({"act":"run"})).await.unwrap();
+        let report = made.settled().await;
+        let tool = &report["diagnostics"]["metrics"]["tool"];
+        assert_eq!(tool["eligible"], 3);
+        assert_eq!(tool["affected"], 2);
+        assert_eq!(tool["unknown"], 1);
+    });
+}

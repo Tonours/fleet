@@ -164,7 +164,7 @@ const fs=require("node:fs");
 const task=fs.readFileSync(0,"utf8");
 fs.writeFileSync("result.json",task.includes("labels.json")?'["iris","elm"]':'[[3,3],[null,8],[0,0]]');
 console.log(JSON.stringify({type:"assistant",message:{model:"claude-sonnet-5-5",content:[]}}));
-console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,modelUsage:{x:{inputTokens:3,cacheCreationInputTokens:0}}}));
+console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,modelUsage:{"claude-sonnet-5-5":{inputTokens:3,cacheCreationInputTokens:0}}}));
 "#).unwrap();
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
         let run = |cmd: &mut Command| {
@@ -180,10 +180,16 @@ console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,
         cmd.arg(lab.join("agent-evals/factory.mjs"));
         assert_eq!(run(&mut cmd)["prepared"], true);
         let mut reply = run(cmd.arg("--config").arg(config).arg("--claude").arg(stub));
-        assert_eq!(
-            reply["change"]["report"]["summary"]["scores"][0]["passed"], 1,
-            "{reply}"
-        );
+        let scores = reply["change"]["report"]["summary"]["scores"]
+            .as_array()
+            .unwrap();
+        assert_eq!(scores.len(), 2);
+        for score in scores {
+            assert_eq!(score["passed"], 1, "{reply}");
+            assert_eq!(score["controls"], 1, "{reply}");
+            assert_eq!(score["effective"], "claude-sonnet-5-5");
+            assert_eq!(score["fresh"], 6);
+        }
         reply["act"] = json!("learn");
         made.call(reply).await.unwrap();
         let view = proposal(&made).await;

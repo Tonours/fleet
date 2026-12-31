@@ -1,9 +1,10 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
+import { large } from './phone';
 import { open } from './rig';
 
 /**
- * P6 of docs/performance.md. SPEED_BUILDS lists builds as name=dist, separated by commas.
+ * P6 and P11 of docs/performance.md. SPEED_BUILDS lists builds as name=dist, separated by commas.
  * Their trials alternate, so a busy machine slows both sides alike.
  */
 const builds = (process.env.SPEED_BUILDS ?? 'head=dist').split(',').map((build) => build.split('=') as [string, string]);
@@ -26,6 +27,12 @@ declare global {
     pressed?: HTMLElement;
     before?: boolean;
     detail?: string | null;
+    first?: number;
+    /** What the page has asked and waits for, and when it asked last. */
+    reads: { open: number; begun: number };
+    took: number[];
+    drawn: () => boolean;
+    after: (from: number, shown: () => boolean) => Promise<number>;
     reachable: (content: Content) => HTMLElement[] | undefined;
     chosen: () => boolean | undefined;
   }
@@ -67,8 +74,8 @@ function busy(board: Reading) {
   board.prs!.total = board.prs!.read = 30;
 }
 
-function report(name: string, samples: number[]) {
-  expect(samples.length).toBeGreaterThanOrEqual(30);
+function report(name: string, samples: number[], least = 30) {
+  expect(samples.length).toBeGreaterThanOrEqual(least);
   const sorted = [...samples].sort((a, b) => a - b);
   const at = (rank: number) => sorted[Math.ceil(rank * sorted.length) - 1].toFixed(1);
   console.log(`| ${name} | ${samples.length} | ${at(0.5)} ms | ${at(0.95)} ms |`);
@@ -169,3 +176,210 @@ test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) 
     for (const [space, [, label]] of spaces.entries()) report(`P6 change to ${label}, ${name}`, changed[i][space]);
   }
 });
+
+/** Replies of this many KB, with the shapes that the agents write. The uneven ones go from a line to a long page. */
+const uneven = [0.1, 6, 1, 20, 0.5, 12, 2, 0.1, 9, 4];
+const SIZES = {
+  '0 messages': [],
+  '20 messages of 4 KB': Array<number>(20).fill(4),
+  '20 uneven messages': [...uneven, ...uneven],
+};
+function reply(n: number, size: number) {
+  let text = `Réponse ${n}.`;
+  for (let i = 0; text.length < size * 1024; i++)
+    text += `
+
+## Étape ${n}.${i}
+
+Le fil \`t${i}\` a terminé la **vérification** de atelier/portail#${100 + i}, voir https://github.com/atelier/portail/pull/${100 + i}.
+
+- Premier point avec \`du code\` et une _nuance_
+- Deuxième point : les droits sont relus par **deux** personnes
+
+| Contrôle | État | Durée |
+| --- | --- | --- |
+| lint | vert | ${i} s |
+| tests | vert | ${i * 3} s |
+
+\`\`\`ts
+export const step${n}_${i} = (input: string) => input.split('\\n').map((row) => row.trim());
+\`\`\``;
+  return text;
+}
+
+const slowed = Number(process.env.SPEED_CPU ?? 1);
+const phone = !!process.env.SPEED_PHONE;
+const delay = Number(process.env.SPEED_DELAY ?? 0);
+const rounds = Number(process.env.SPEED_ROUNDS ?? 6);
+/** Longer than the time between two reads of an answer that comes, in ms. */
+const ENDED = 500;
+
+for (const [size, sizes] of Object.entries(SIZES))
+  test(`P11 · the conversation, ${size}`, { tag: '@speed' }, async ({ browser }) => {
+    test.setTimeout(900_000);
+    const times = builds.map((): Record<string, number[]> => ({}));
+    for (let round = 0; round < rounds; round++)
+      for (const i of round % 2 ? [...builds.keys()].reverse() : builds.keys()) {
+        const keep = (what: string, ...all: number[]) => (times[i][what] ??= []).push(...all);
+        const viewport = { width: 1280, height: 800 };
+        const context = await browser.newContext(phone ? large : { viewport });
+        const page = await context.newPage();
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Emulation.setCPUThrottlingRate', { rate: slowed });
+        await cdp.send('Performance.enable');
+        await page.addInitScript((messages) => {
+          /** No message that shows is a blank. */
+          window.drawn = () => {
+            const main = document.querySelector('main');
+            const all = document.querySelectorAll('[data-part=transcript] > article');
+            if (!main || all.length < messages) return false;
+            const { top, bottom } = main.getBoundingClientRect();
+            return [...all].every((one) => {
+              const at = one.getBoundingClientRect();
+              return at.bottom <= top || at.top >= bottom || !!one.firstElementChild?.checkVisibility({ contentVisibilityAuto: true });
+            });
+          };
+          /** Until the frame that shows it has been drawn. */
+          window.after = (from, shown) =>
+            new Promise((done) => {
+              const check = () =>
+                requestAnimationFrame(() => {
+                  if (!shown() || !window.drawn()) return check();
+                  const { port1, port2 } = new MessageChannel();
+                  port1.onmessage = () => done(performance.now() - from);
+                  port2.postMessage(null);
+                });
+              check();
+            });
+          window.took = [];
+          addEventListener('keydown', async ({ timeStamp }) => window.took.push(await window.after(timeStamp, () => true)), { capture: true });
+          void window.after(0, () => !!document.querySelector('[data-part=composer] textarea')).then((at) => (window.first = at));
+        }, sizes.length);
+        const rig = await open(page, busy, true, false, {
+          dist: builds[i][1],
+          snapshotMs: delay,
+          prepare(chat) {
+            sizes.forEach((size, n) =>
+              chat.turns.push({
+                operation: 'op' + n, conversation: 'global', previous: n, seq: n + 1, recipient: 'chief',
+                message: 'Question ' + n, sent: n * 1000, state: 'answered', reply: reply(n, size), finished: n * 1000 + 500,
+              }));
+            const { handle } = chat;
+            if (delay) chat.handle = ((query) => new Promise((done) => setTimeout(done, delay, handle(query)))) as typeof handle;
+          },
+        });
+        await page.waitForFunction(() => window.first !== undefined);
+        keep('first opening', await page.evaluate(() => window.first!));
+        await page.evaluate(() => {
+          type Invoke = (name: string, query: unknown) => Promise<unknown>;
+          const { __TAURI_INTERNALS__: native } = window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } };
+          const { invoke } = native;
+          window.reads = { open: 0, begun: performance.now() };
+          native.invoke = (name, query) => {
+            window.reads.open++;
+            window.reads.begun = performance.now();
+            return invoke(name, query).finally(() => window.reads.open--);
+          };
+        });
+
+        /** What the main thread does for one step, in ms. */
+        const work = async (step: () => Promise<unknown>) => {
+          const spent = async () => (await cdp.send('Performance.getMetrics')).metrics.find(({ name }) => name === 'TaskDuration')!.value * 1000;
+          const from = await spent();
+          await step();
+          return (await spent()) - from;
+        };
+        /**
+         * What the page has asked is answered and drawn, so none of it is counted in the next step. While an answer comes
+         * the page asks every 350 ms, and never stops for longer: `quiet` is for once it has ended.
+         */
+        const rest = (quiet = 0) =>
+          page.evaluate(async (quiet) => {
+            const asks = () => window.reads.open > 0 || performance.now() - window.reads.begun < quiet;
+            do {
+              while (asks()) await new Promise((done) => setTimeout(done, 5));
+              await window.after(0, () => true);
+            } while (asks());
+          }, quiet);
+        /** The page reads again until its last message says it, and looks by itself: each question of the test costs it more than a frame. */
+        const shows = (text: string) =>
+          page.evaluate(async (text) => {
+            const list = document.querySelector('[data-part=transcript]')!;
+            await new Promise<void>((done) => {
+              const says = () => list.querySelector(':scope > article:last-of-type')?.textContent?.includes(text);
+              /** The app also reads by itself while an answer comes: the text can be there first. */
+              if (says()) return done();
+              const read = () => void document.dispatchEvent(new Event('visibilitychange'));
+              const again = setInterval(read, 2000);
+              const watch = new MutationObserver(() => {
+                if (!says()) return;
+                watch.disconnect();
+                clearInterval(again);
+                done();
+              });
+              watch.observe(list, { childList: true, characterData: true, subtree: true });
+              read();
+            });
+            await window.after(0, () => true);
+          }, text);
+        const field = page.locator('[data-part=composer] textarea');
+        await field.click();
+        for (const key of 'unephrase') {
+          const typed = await page.evaluate(() => window.took.length);
+          await page.keyboard.press(key);
+          await page.waitForFunction((typed) => window.took.length > typed, typed);
+        }
+        /** The first letter draws the button that sends. */
+        keep('a key', ...(await page.evaluate(() => window.took)).slice(1));
+        await field.fill('');
+
+        const space = (name: string) =>
+          page.evaluate((name) => {
+            const door = [...document.querySelectorAll<HTMLElement>('nav button')].find((one) => one.textContent?.startsWith(name))!;
+            const from = performance.now();
+            door.click();
+            return window.after(from, () => !!document.querySelector('nav [aria-current=page]')?.textContent?.startsWith(name) &&
+              !!document.querySelector('[data-part=transcript]')?.getClientRects().length === (name === 'Fleet'));
+          }, name);
+        for (let turn = 0; turn < 6; turn++) {
+          await space('Mes PR');
+          keep('back to Fleet', await space('Fleet'));
+        }
+
+        for (let turn = 0; turn < 6; turn++) {
+          const size = phone ? [{ width: 915, height: 412 }, large.viewport] : [{ width: 1480, height: 800 }, viewport];
+          const resized = page.evaluate(() => new Promise<number>((done) => addEventListener('resize', () => done(window.after(performance.now(), () => true)), { once: true })));
+          await page.setViewportSize(size[turn % 2]);
+          keep('a change of width', await resized);
+        }
+
+        await rest(ENDED);
+        for (let turn = 0; sizes.length && turn < 6; turn++) {
+          const n = 100 + turn;
+          keep('a new message, main thread', await work(() => {
+            rig.chat.turns.push({
+              operation: 'op' + n, conversation: 'global', previous: n, seq: n + 1, recipient: 'chief',
+              message: 'Question ' + n, sent: n * 1000, state: 'pending', reply: null, finished: null, live: { text: 'Je lis.', steps: [] },
+            });
+            return shows('Question ' + n);
+          }));
+          const live = rig.chat.turns.at(-1)!;
+          /** The page asks for the answer every 350 ms: held, an earlier read would end inside a tick. */
+          for (let tick = 0; !delay && tick < 2; tick++) {
+            await rest();
+            keep('a tick of the answer, main thread', await work(() => {
+              live.live = { text: `${live.live!.text}\n\nEncore le passage ${tick} qui arrive.`, steps: [] };
+              return shows(`passage ${tick} qui`);
+            }));
+          }
+          Object.assign(live, { state: 'answered', reply: live.live!.text + '\n\nTerminé.', live: null, finished: n * 1000 + 500 });
+          /** Its end is no part of the next one: once it shows, the page reads the whole conversation again. */
+          await shows('Terminé.');
+          await rest(ENDED);
+        }
+        await context.close();
+      }
+    const how = (phone ? ', phone' : '') + (slowed > 1 ? `, CPU ${slowed}x slower` : '') + (delay ? `, answers after ${delay} ms` : '');
+    for (const what of Object.keys(times[0]))
+      for (const [i, [build]] of builds.entries()) report(`P11 ${what}, ${size}${how}, ${build}`, times[i][what], rounds);
+  });

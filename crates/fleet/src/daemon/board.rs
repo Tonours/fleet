@@ -310,7 +310,7 @@ fn open_panes(storage: &Storage) -> CallResult<Vec<SessionRecord>> {
     Ok(sessions)
 }
 
-fn expire(storage: &Storage, at: &str) -> CallResult<()> {
+pub(super) fn expire(storage: &Storage, at: &str) -> CallResult<()> {
     storage.expire_asks(at)?;
     storage.expire_proposals(at)?;
     Ok(())
@@ -484,24 +484,26 @@ fn queued(page: &Page<ProposalRecord>, desktop: bool) -> Value {
     listed(
         page.items
             .iter()
-            .map(|proposal| {
-                let mut row = json!({
-                    "project": proposal.project,
-                    "id": proposal.id,
-                    "agent": proposal.agent,
-                    "tool": proposal.tool,
-                    "summary": proposal.summary,
-                    "expiresAt": proposal.expires_at,
-                });
-                if !desktop {
-                    let args = format!("{:#}", proposal.args);
-                    row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
-                }
-                row
-            })
+            .map(|proposal| proposal_row(proposal, desktop))
             .collect(),
         page.total,
     )
+}
+
+pub(super) fn proposal_row(proposal: &ProposalRecord, desktop: bool) -> Value {
+    let mut row = json!({
+        "project": proposal.project,
+        "id": proposal.id,
+        "agent": proposal.agent,
+        "tool": proposal.tool,
+        "summary": proposal.summary,
+        "expiresAt": proposal.expires_at,
+    });
+    if !desktop {
+        let args = format!("{:#}", proposal.args);
+        row["args"] = json!((args.chars().count() <= ARGS_CHARS).then_some(args));
+    }
+    row
 }
 
 fn review_request_json(status: &SlackReviewStatus) -> Value {
@@ -1252,7 +1254,7 @@ const LOST_START_MS: i64 = 86_400_000;
 const UNCONFIRMED_MS: i64 = 45_000;
 
 /// A thread on another machine is read every 30 s; past this, that failed.
-const STALE_MS: i64 = 90_000;
+pub(super) const STALE_MS: i64 = 90_000;
 
 /// The threads on another machine, as last read there.
 fn elsewhere(sent: &[DispatchRecord], now: i64) -> Vec<Value> {
@@ -1300,7 +1302,7 @@ fn lost_starts(
         .collect())
 }
 
-fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {
+pub(super) fn add_signals(rows: &BoardRows, thread: &ThreadRecord, view: &mut Value) {
     // A finished thread's last phase says nothing about what it does now.
     let live = matches!(
         thread.state,

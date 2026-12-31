@@ -1,5 +1,6 @@
 import { hand } from './hand';
 import { asks, clearing, inView, isPinned, rowOf } from './inView';
+import { offscreen } from './offscreen';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -67,6 +68,7 @@ export function createPlace() {
   const owner = hand();
   /** Keeps the page as long as it was while it changes. */
   let support!: ReturnType<typeof strut>;
+  let messages!: ReturnType<typeof offscreen>;
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
@@ -239,6 +241,7 @@ export function createPlace() {
     }
     if (covered) main.scrollTop = put;
     covered = false;
+    messages.fits();
     if (follows !== 'lines' && owner.starts) {
       cancelAnimationFrame(waits);
       waits = requestAnimationFrame(hold);
@@ -399,6 +402,8 @@ export function createPlace() {
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
       support = strut(main, list);
+      /** Before the observers of this place: they read the heights that it corrects. */
+      messages = offscreen(main, list);
       start();
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
@@ -421,6 +426,7 @@ export function createPlace() {
         cancelAnimationFrame(waits);
         free();
         support.remove();
+        messages.remove();
         sizes.disconnect();
         changes.disconnect();
         main.removeEventListener('scroll', read);

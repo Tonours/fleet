@@ -8,8 +8,10 @@ use super::call_guard::named_loop;
 use super::machine::{Machine, READ, SETTLE, SETTLE_MAX, START, START_FIELDS};
 use super::machine_link::{LinkError, SSH, call};
 use super::placement::{Ask, Place, Reading, place};
+use super::slack::quiet::in_quiet;
 use super::socket::{CallError, CallResult};
 use super::threads::{Threads, dispatch_id, github_origin};
+use super::views::Views;
 use crate::config::schema::{Balancer, Machine as Declared, ProjectCatalog};
 use crate::exec::join_all;
 use crate::host::load::Load;
@@ -17,6 +19,7 @@ use crate::peer::caller::Caller;
 use crate::storage::db::{
     DispatchRecord, DispatchState, NewDispatch, Storage, ThreadKind, ThreadState,
 };
+use crate::time::now_ms;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,10 +65,13 @@ pub struct DispatcherDeps {
     pub log: Rc<dyn Fn(&str)>,
     pub ssh: Option<PathBuf>,
     pub pace: Pace,
+    /// The minute of the day in the timezone of the settings.
+    pub minute: Rc<dyn Fn() -> u16>,
 }
 
 pub struct Dispatcher {
-    deps: DispatcherDeps,
+    pub(super) deps: DispatcherDeps,
+    pub(super) views: Views,
     /// One start is placed at a time, so the next one counts it.
     placing: Mutex<()>,
     /// The dispatches whose start still runs here: the sweep leaves them.
@@ -103,6 +109,7 @@ impl Dispatcher {
     pub fn new(deps: DispatcherDeps) -> Rc<Self> {
         Rc::new(Self {
             deps,
+            views: Views::default(),
             placing: Mutex::new(()),
             in_hand: RefCell::default(),
             silent: RefCell::default(),
@@ -170,12 +177,14 @@ impl Dispatcher {
         // Before the readings: a start that lands during them counts in one at least.
         let mut leaving = deps.storage.open_dispatches()?;
         leaving.retain(|dispatch| dispatch.state == DispatchState::Sent);
+        let minute = (deps.minute)();
         let (hub, workers) = tokio::join!(
             timeout(deps.pace.read, deps.here.reading(HUB, &wanted.project)),
             join_all(
                 deps.settings
                     .machines
                     .iter()
+                    .filter(|machine| machine.hours.is_none_or(|hours| in_quiet(hours, minute)))
                     .map(|machine| self.reading(machine, &wanted.project))
                     .collect()
             ),
@@ -391,6 +400,7 @@ impl Dispatcher {
         if receipt["thread"].is_string() {
             let same = self.note(id, receipt)?;
             if same && receipt["held"] == false && storage.close_dispatch(id)? {
+                self.views.revisit(&dispatch.ssh, &dispatch.fleet);
                 self.log(&format!("{id} is over, its slug is free"));
             }
         } else if storage.fail_dispatch(id, "no machine started it")? {
@@ -459,16 +469,28 @@ impl Dispatcher {
         (self.deps.log)(&format!("balancer: {line}"));
     }
 
-    /// Settles at once, then every `pace.sweep`.
+    /// Settles at once, then every `pace.sweep`. Looks every `pace.poll` at
+    /// what is due.
     pub fn follow(self: &Rc<Self>) -> JoinHandle<()> {
         let this = Rc::clone(self);
         tokio::task::spawn_local(named_loop("balancer", async move {
-            loop {
-                if let Err(error) = this.settle().await {
-                    this.log(&error.to_string());
+            let settling = async {
+                loop {
+                    if let Err(error) = this.settle().await {
+                        this.log(&error.to_string());
+                    }
+                    sleep(this.deps.pace.sweep).await;
                 }
-                sleep(this.deps.pace.sweep).await;
-            }
+            };
+            let looking = async {
+                loop {
+                    if let Err(error) = this.look(now_ms()).await {
+                        this.log(&error.to_string());
+                    }
+                    sleep(this.deps.pace.poll).await;
+                }
+            };
+            tokio::join!(settling, looking);
         }))
     }
 }

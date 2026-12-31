@@ -220,8 +220,9 @@ fn parse_allow(value: Option<&Value>) -> CallResult<Vec<String>> {
 }
 
 /// What an order may not touch and what its project adds, as its agent reads it.
-pub(super) fn told(recipe: &str) -> Vec<String> {
-    let Ok(asked) = asked(recipe) else {
+pub(super) fn told(recipe: &str, facts: &[OrderFact]) -> Vec<String> {
+    let allowed = allowed_paths(facts);
+    let Ok(asked) = asked_with(recipe, &allowed) else {
         return Vec::new();
     };
     let mut told = Vec::new();
@@ -254,6 +255,12 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
             line += &format!(" Out of reach there too: {}.", kept.join(", "));
         }
         told.push(line);
+    }
+    if !allowed.is_empty() {
+        told.push(format!(
+            "The owner unlocked these paths for this order: {}. Each version touching them gets a Threat review: `--no-threat` is refused.",
+            allowed.join(", ")
+        ));
     }
     told.extend(asked.added.told());
     told
@@ -1306,8 +1313,17 @@ fn next(
     }
     let others = pull.and_then(|pull| pull.optional.as_ref());
     let others = others.map(Optional::told).unwrap_or_default();
+    let waivers = if merges(order, judgement) {
+        match review::chief_waivers(facts) {
+            0 => String::new(),
+            1 => "; includes 1 Chief-approved waiver".into(),
+            n => format!("; includes {n} Chief-approved waivers"),
+        }
+    } else {
+        String::new()
+    };
     if let Some(hold) = &judgement.hold {
-        return Ok(("owner", format!("{hold}{others}")));
+        return Ok(("owner", format!("{hold}{waivers}{others}")));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         let opened = last(facts, "opened").is_some_and(|fact| {
@@ -1320,11 +1336,6 @@ fn next(
             String::new()
         } else {
             format!("; look first at {}", pull.weakened.join(", "))
-        };
-        let waivers = match review::chief_waivers(facts) {
-            0 => String::new(),
-            1 => "; includes 1 Chief-approved waiver".into(),
-            n => format!("; includes {n} Chief-approved waivers"),
         };
         return Ok((
             "owner",

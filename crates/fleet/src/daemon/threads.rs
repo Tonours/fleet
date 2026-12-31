@@ -3008,8 +3008,8 @@ impl Threads {
         let mut placed = thread.clone();
         if let Some(order) = self.storage.open_order_of(&placed.id)? {
             placed.plan = order.phase == crate::storage::db::OrderPhase::Planning;
-            placed.line = super::orders::told(&order.recipe);
             let facts = self.storage.order_facts(&order.id)?;
+            placed.line = super::orders::told(&order.recipe, &facts);
             placed.task += &super::orders::expected::told(&facts);
             placed.order = Some(order.id);
         } else if placed.plan && self.storage.plan_answered(&placed.id)? {

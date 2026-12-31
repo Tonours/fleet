@@ -153,8 +153,8 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
   const next = draftAt<string>(key + ':next:draft');
   const ahead = next.use() ?? '';
   const leaves = !!pending && !!sendingText;
-  const extra = leaves ? surplus(undefined, ahead) : surplus(about, text);
-  const ready = leaves || (!!toSend(writing).trim() && !surplus(about, text));
+  const limit = leaves ? surplus(undefined, ahead) : surplus(about, text);
+  const ready = leaves || (!!toSend(writing).trim() && !limit.past);
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
   const [seen, see] = useState(shown);
@@ -437,7 +437,7 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     },
     text,
     /** The owner has something to send. */
-    extra,
+    limit,
     ready,
     /** What waits here, even under a text that they emptied. */
     kept: inField(uncovered(writing)).trim(),
@@ -566,7 +566,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { extra, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves } = dialogue;
+  const { limit, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves } = dialogue;
   const still = (!!pending && !leaves) || closed || !offered;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
@@ -591,7 +591,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
         <Field
           {...completion.field}
           ref={field}
-          excess={extra}
+          limit={limit}
           aria-label={'Message direct à ' + name}
           aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"

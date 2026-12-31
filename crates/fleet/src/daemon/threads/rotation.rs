@@ -1023,11 +1023,7 @@ impl Threads {
                 }
             }
         };
-        let start = if failure.is_none() {
-            Start::Now
-        } else {
-            Start::IfFree
-        };
+        let mut start = Start::IfFree;
         match failure {
             None => {
                 if let Some(failure) =
@@ -1038,6 +1034,10 @@ impl Threads {
                     ));
                 }
                 self.log(&format!("thread {id} rotated ({size})"));
+                let current = self.storage.session(session)?;
+                if current.is_some_and(|session| session.ended_at.is_none()) {
+                    start = Start::Now;
+                }
             }
             Some(failure) => {
                 self.log(&format!(

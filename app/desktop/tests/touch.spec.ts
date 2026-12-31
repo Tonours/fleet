@@ -489,6 +489,31 @@ test('a text of a dialog shows whole again once the keyboard of a phone held sid
 
 const lower: Phone = [{ width: 360, height: 640 }, { width: 360, height: 300 }];
 const larger: Phone = [{ width: 390, height: 844 }, { width: 390, height: 500 }];
+
+/** It stands under its text, over the act that stays at the foot. */
+for (const [held, phone] of Object.entries({ 'upright, a larger one,': larger, sideways }))
+  for (const [what, most] of Object.entries({ 'a message to Fleet': 8192, 'a free answer': 4096, 'the reason of a refusal': 1000, 'a new order': 65536, 'a correction': 4096, 'a check': 180, 'the request of a review': 1200 }))
+    test(`over the keyboard of a phone held ${held} ${what} says how much is too long, and shows it whole`, { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize(phone[0]);
+      await pocket(page);
+      await bars(page);
+      const [field] = await fields[what](page);
+      await field.tap();
+      await type(page, phone);
+      const calm = Math.floor(0.94 * most) - 1;
+      await field.fill('a'.repeat(calm));
+      const says = page.locator('small', { hasText: /^Encore|de trop/ });
+      await expect(says).toHaveCount(0);
+      /** It comes with a letter that starts no line. */
+      await page.keyboard.insertText('aa');
+      await expect.poll(() => clear(says)).toBe(true);
+      await page.keyboard.insertText('a'.repeat(most - calm - 1));
+      await expect(says).toHaveText(/^1 caractère de trop, .+ au plus$/);
+      await expect.poll(() => clear(says)).toBe(true);
+      expect(await topOf(says)).toBeGreaterThanOrEqual(await field.evaluate((el) => Math.floor(el.getBoundingClientRect().bottom)));
+      expect(await clear(field)).toBe(true);
+    });
+
 for (const [held, phone] of Object.entries({ upright, 'upright, a lower one,': lower, 'upright, a larger one,': larger, sideways }))
   for (const what of Object.keys(fields))
     test(`the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, shows(what, phone));

@@ -2534,7 +2534,7 @@ pub struct Threads {
     sized: RefCell<HashMap<String, i64>>,
     turned: RefCell<HashMap<String, i64>>,
     starting_tickets: RefCell<HashMap<String, Vec<String>>>,
-    /// The branch each start in flight was asked, with its `turns::shared`.
+    /// The branch each start in flight was asked, with its `git_turns::shared`.
     starting_branches: RefCell<HashMap<String, (std::path::PathBuf, String)>>,
     /// The threads whose agent this daemon starts now.
     launches: RefCell<HashSet<String>>,

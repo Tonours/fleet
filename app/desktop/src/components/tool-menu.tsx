@@ -31,6 +31,12 @@ export const menuRow =
 
 export const MenuRule = () => <Menu.Separator className="-mx-1 my-1 h-px bg-border upright:-mx-3" />;
 
+/** On a phone held upright what one chooses from stands on the bottom edge: its veil, and what holds it there. */
+export const sheet = {
+  veil: 'veil hidden bg-(--scrim) upright:block',
+  edge: 'upright:fixed! upright:inset-[auto_0_0]! upright:w-full! upright:transform-none!',
+};
+
 const Choose = createContext<(tool: Tool) => void>(() => {});
 
 export function ToolLine({ tool }: { tool: Tool }) {
@@ -111,14 +117,14 @@ export function ToolMenu({
       {trigger && <Menu.Trigger ref={button} render={trigger} />}
       <Menu.Portal>
         {/* A finger that presses beside what it hung only closes it. */}
-        <Menu.Backdrop className={cn('fixed inset-0 z-30', !hung && 'veil hidden bg-(--scrim) upright:block')} />
+        <Menu.Backdrop className={cn('fixed inset-0 z-30', !hung && sheet.veil)} />
         <Menu.Positioner
           ref={fades}
           anchor={hung?.on}
           side={side}
           align={align}
           sideOffset={4}
-          className={cn('z-30', !hung && 'upright:fixed! upright:inset-[auto_0_0]! upright:w-full! upright:transform-none!')}
+          className={cn('z-30', !hung && sheet.edge)}
         >
           <Menu.Popup
             ref={popup}

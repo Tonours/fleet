@@ -207,40 +207,41 @@ export function useDrag(close: () => void) {
 /** A finger asks what can be done with a thing: it stays there so many milliseconds, and moves by so many pixels at most. */
 const [stays, still] = [450, 8];
 
-/** A page that scrolls tells it this often at least, and a finger that comes as soon only stops it. In milliseconds. */
-const rolling = 100;
+/**
+ * A list that a finger has thrown goes on for so long at most, and tells it this often. One that comes meanwhile only
+ * stops it, even when the page is late: it can hear of the finger long after, and of the scroll after the finger. In
+ * milliseconds.
+ */
+const [flies, rolling] = [3_000, 100];
 
 /** What a finger holds. Once `takes` has it, lifting the finger chooses nothing. Moving it before is a scroll. */
 export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
   const finger = useRef<AbortController>(undefined);
-  /**
-   * When each part of the window has scrolled last, and whether it goes on: an answer that comes beside a list scrolls
-   * too, and a list that keeps its place moves once.
-   */
-  const rolled = useRef(new WeakMap<EventTarget, { at: number; goes: boolean }>());
-  const rolls = (el: Element | null): boolean => {
-    const last = el && rolled.current.get(el);
-    return (last?.goes && performance.now() - last.at < rolling) || (!!el && rolls(el.parentElement));
-  };
+  /** When a finger last made each part of the window scroll. One that scrolls without a finger keeps its place, or got shorter. */
+  const rolled = useRef(new WeakMap<EventTarget, number>());
+  const rolls = (el: Element | null, since: number): boolean =>
+    !!el && ((rolled.current.get(el) ?? -Infinity) > since - rolling || rolls(el.parentElement, since));
   useEffect(() => {
-    const scrolled = ({ target }: Event) => {
-      if (!target) return;
-      const at = performance.now();
-      rolled.current.set(target, { at, goes: at - (rolled.current.get(target)?.at ?? -Infinity) < rolling });
-    };
-    addEventListener('scroll', scrolled, { capture: true, passive: true });
+    const page = new AbortController();
+    const all = { capture: true, passive: true, signal: page.signal };
+    let dragged = -Infinity;
+    addEventListener('touchmove', ({ timeStamp }) => void (dragged = timeStamp), all);
+    addEventListener('scroll', ({ target, timeStamp }) => {
+      if (target && timeStamp - dragged < flies) rolled.current.set(target, timeStamp);
+    }, all);
     return () => {
-      removeEventListener('scroll', scrolled, true);
+      page.abort();
       finger.current?.abort();
     };
   }, []);
   return (what: What) => ({
-    onTouchStart({ touches, currentTarget }: Touched<HTMLElement>) {
+    onTouchStart({ touches, currentTarget, timeStamp }: Touched<HTMLElement>) {
       finger.current?.abort();
-      if (touches.length > 1 || rolls(currentTarget)) return;
+      if (touches.length > 1) return;
       const { clientX, clientY } = touches[0];
       let took = false;
       const soon = setTimeout(() => {
+        if (rolls(currentTarget, timeStamp)) return;
         took = true;
         takes(what, currentTarget);
       }, stays);

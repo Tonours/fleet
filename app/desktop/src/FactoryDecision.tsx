@@ -10,7 +10,7 @@ import type { Improvement } from './factory';
 import { useAct } from './FactoryLine';
 import { WaitingLine } from './waiting-line';
 import { awaitsReview, dismissals, verdicts, witnessName, type Dismissal, type Progress, type Verdict } from './learning';
-import { excess } from './writing';
+import { limited } from './writing';
 
 interface Props {
   scope: Scope;
@@ -32,7 +32,7 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
   const stale = draft && draft.revision !== progress.revision;
   const edit = (mode: Draft['mode']) => setDraft({ mode, revision: progress.revision, request: one.request, attach: false, reason: '' });
   const revision = draft?.revision ?? progress.revision;
-  const extra = excess(draft?.request.trim() ?? '', { characters: 4000 });
+  const limit = limited(draft?.request.trim() ?? '', { characters: 4000 });
   const launch = () => {
     const request = draft?.request.trim();
     return send({ act: 'learn', id: one.id, revision, change: {
@@ -63,11 +63,9 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
         <>
           <label className="grid gap-1">
             Demande à l’agent
-            <Textarea className="min-h-28" rows={5} excess={extra} value={draft.request} disabled={busy} onChange={(e) => setDraft({ ...draft, request: e.target.value })} />
+            <Textarea className="min-h-28" rows={5} limit={limit} value={draft.request} disabled={busy} onChange={(e) => setDraft({ ...draft, request: e.target.value })} />
           </label>
-          <div className="text-muted-foreground">
-            {[...draft.request.trim()].length}/4 000 caractères. La preuve demandée reste jointe.
-          </div>
+          <div className="text-muted-foreground">La preuve demandée reste jointe.</div>
           {progress.report && (
             <label className="flex items-start gap-2">
               <input type="checkbox" className="mt-1" checked={draft.attach} disabled={busy}
@@ -85,7 +83,7 @@ export function Decide({ scope, one, progress, offline, acted }: Props) {
             Confirmer le classement
           </Button>
         ) : (
-          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!extra)} wait={wait} during="Lancement…" onClick={launch}>
+          <Button variant="default" disabled={closed || scope.board.paused || stale || !progress.bound || !!draft && (!draft.request.trim() || !!limit.past)} wait={wait} during="Lancement…" onClick={launch}>
             Lancer sur {one.target}
           </Button>
         )}
@@ -112,8 +110,8 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
   const available = [...new Set([...(sample?.ids ?? []), ...(sample?.available ?? [])])].slice(0, 10);
   const ids = evidence.split(/[\s,]+/).filter(Boolean);
   const valid = ids.length <= 10 && new Set(ids).size === ids.length && ids.every((id) => /^[\w.-]{1,128}$/.test(id));
-  const extra = excess(finding.trim(), { characters: 2000 });
-  const enough = value && finding.trim() && !extra && (ids.length > 0 || value === 'inconclusive');
+  const limit = limited(finding.trim(), { characters: 2000 });
+  const enough = value && finding.trim() && !limit.past && (ids.length > 0 || value === 'inconclusive');
   const stale = progress.revision !== revision;
   return (
     <div className="grid min-w-0 gap-3">
@@ -126,8 +124,7 @@ function Review({ scope, one, progress, offline, acted, close }: Props & { close
       </label>
       <label className="grid gap-1">
         Ton constat
-        <Textarea className="min-h-20" rows={3} excess={extra} value={finding} disabled={busy} onChange={(e) => setFinding(e.target.value)} />
-        <span className="text-muted-foreground">{[...finding.trim()].length}/2 000 caractères</span>
+        <Textarea className="min-h-20" rows={3} limit={limit} value={finding} disabled={busy} onChange={(e) => setFinding(e.target.value)} />
       </label>
       <label className="grid gap-1">
         Identifiants des ordres témoins

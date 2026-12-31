@@ -38,7 +38,14 @@ pub(super) struct Link {
     ssh: Handle<Pinned>,
     heard: Arc<AtomicUsize>,
     /// Nothing answered on it any more.
-    pub(super) dead: AtomicBool,
+    silent: AtomicBool,
+}
+
+impl Link {
+    /// Closed, or open and silent: nothing more comes by it.
+    pub(super) fn dead(&self) -> bool {
+        self.is_closed() || self.silent.load(Ordering::Relaxed)
+    }
 }
 
 impl Deref for Link {
@@ -187,7 +194,7 @@ async fn reach(at: &Address) -> Result<Link, Failure> {
         Ok(Link {
             ssh,
             heard,
-            dead: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
         })
     };
     match timeout(SETUP, ssh).await {
@@ -267,7 +274,7 @@ pub(super) async fn silent(link: &Link) {
             pending::<()>().await;
         }
         if link.heard.load(Ordering::Relaxed) == heard {
-            link.dead.store(true, Ordering::Relaxed);
+            link.silent.store(true, Ordering::Relaxed);
             return;
         }
     }
@@ -314,8 +321,7 @@ impl Everyday {
         let mut shared = self.0.lock().await;
         if let Some(link) = shared.link.upgrade()
             && shared.host.as_ref() == Some(host)
-            && !link.is_closed()
-            && !link.dead.load(Ordering::Relaxed)
+            && !link.dead()
             && !dead.is_some_and(|dead| Arc::ptr_eq(dead, &link))
         {
             return Ok(link);
@@ -342,7 +348,51 @@ impl Everyday {
 
 #[cfg(test)]
 mod tests {
-    use super::signature;
+    use super::*;
+    use russh::{Disconnect, server};
+
+    struct Host;
+
+    impl server::Handler for Host {
+        type Error = russh::Error;
+    }
+
+    #[tokio::test]
+    async fn a_link_is_dead_once_its_host_closes_it() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
+        let at = Address {
+            name: String::new(),
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            user: String::new(),
+            host_keys: vec![key.public_key().fingerprint(HashAlg::Sha256).to_string()],
+        };
+        let config = server::Config {
+            keys: vec![key],
+            ..Default::default()
+        };
+        let host = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let host = server::run_stream(Arc::new(config), socket, Host).await;
+            host.unwrap().handle()
+        });
+        let Ok(link) = reach(&at).await else {
+            panic!("no link");
+        };
+        assert!(!link.dead());
+        let bye = Disconnect::ByApplication;
+        let host = host.await.unwrap();
+        host.disconnect(bye, String::new(), String::new())
+            .await
+            .unwrap();
+        let closed = async {
+            while !link.dead() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        assert!(timeout(DOUBT, closed).await.is_ok());
+    }
 
     #[test]
     fn a_signature_keeps_its_two_integers() {

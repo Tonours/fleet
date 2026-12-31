@@ -609,6 +609,32 @@ async fn a_dead_connection_is_opened_again() {
     }
 }
 
+/// It may have reached the host, so only the next read opens another connection.
+#[tokio::test]
+async fn a_first_read_gives_up_on_a_dead_connection_as_soon_as_a_kept_one() {
+    let Some(host) = Host::paired().await else {
+        return;
+    };
+    assert_eq!(pid(Target::Local).await, Ok(17));
+    let shared = host.asked().remove(0).link;
+    host.write("late", "4");
+    let start = Instant::now();
+    let read = spawn(pid(Target::MacbookWork));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let asked = host.asked();
+    assert_eq!((methods(&asked), &asked[0].link), (vec!["hello"], &shared));
+    sh(&format!("kill -STOP {shared}"));
+    host.remove("late");
+    assert_eq!(read.await.unwrap(), Err(Failure::Offline));
+    assert!(start.elapsed() < Duration::from_secs(8));
+    assert!(host.asked().is_empty());
+
+    let start = Instant::now();
+    assert_eq!(pid(Target::MacbookWork).await, Ok(19));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    sh(&format!("kill -KILL {shared}"));
+}
+
 #[tokio::test]
 async fn a_slow_answer_keeps_its_connection_where_no_channel_is_left() {
     let Some(host) = Host::paired().await else {

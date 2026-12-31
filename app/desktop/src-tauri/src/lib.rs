@@ -361,6 +361,15 @@ impl Session {
         .await
     }
 
+    /// Sends, and fails once the connection under this session is dead.
+    async fn watched(&mut self, method: &str, params: Value) -> Result<Value, Failure> {
+        let lost = self.lost();
+        tokio::select! {
+            reply = self.send(method, params) => reply,
+            () = lost => Err(Failure::Offline),
+        }
+    }
+
     #[cfg(feature = "phone")]
     fn dead(&self) -> bool {
         self.link.as_ref().is_some_and(phone::Shared::dead)
@@ -478,19 +487,17 @@ async fn pooled(
         }
     };
     if let Some(mut session) = saved {
-        let lost = session.lost();
-        let reply = tokio::select! {
-            reply = session.send(method, params.clone()) => reply,
-            () = lost => Err(Failure::Offline),
-        };
-        match reply {
+        match session.watched(method, params.clone()).await {
             Ok(value) => {
                 keep(session);
                 return Ok(value);
             }
             Err(failure) => {
-                // The others that have not answered since are of the same link and the same manifest.
-                slot().retain(|other| other.used > session.used);
+                // The others that have not answered since are of the same link and the same manifest,
+                // which a refusal of this one request does not question.
+                if failure != Failure::Rejected {
+                    slot().retain(|other| other.used > session.used);
+                }
                 if failure != Failure::Offline {
                     return Err(failure);
                 }
@@ -498,7 +505,7 @@ async fn pooled(
         }
     }
     let mut session = Session::open(endpoint).await?;
-    let value = session.send(method, params).await?;
+    let value = session.watched(method, params).await?;
     keep(session);
     Ok(value)
 }
@@ -1691,7 +1698,12 @@ mod session_tests {
                                     json!({"version":1,"daemon":{"pid":7},"desktop":{"version":1}})
                                 }
                             };
-                            let reply = json!({"ok":true,"id":req["id"],"result":result});
+                            let code = &req["params"]["refused"];
+                            let reply = if code.is_null() {
+                                json!({"ok":true,"id":req["id"],"result":result})
+                            } else {
+                                json!({"ok":false,"id":req["id"],"code":code})
+                            };
                             let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
                         }
                     });
@@ -1878,6 +1890,19 @@ mod session_tests {
         assert_eq!(pool.lock().unwrap().len(), 1);
         read().await.unwrap();
         assert_eq!(peer.connections()[1..], [2, 2]);
+
+        // A refusal of the request alone leaves the other one.
+        for (code, failure, left) in [
+            ("invalid", Failure::Rejected, 1),
+            ("forbidden", Failure::Refused, 0),
+        ] {
+            let (one, two) = tokio::join!(read(), read());
+            assert!(one.is_ok() && two.is_ok());
+            assert_eq!(pool.lock().unwrap().len(), 2);
+            let asked = peer.ask(&pool, "desktop-operation", json!({"refused":code}));
+            assert_eq!(asked.await, Err(failure));
+            assert_eq!(pool.lock().unwrap().len(), left, "{code}");
+        }
     }
 
     // it: a check takes a session of its own and one attempt. The daemon

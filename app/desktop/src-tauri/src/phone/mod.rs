@@ -218,9 +218,9 @@ impl Session {
 pub(crate) struct Shared(Arc<link::Link>);
 
 impl Shared {
-    /// Another session, of any source, found it dead.
+    /// Its host closed it, or another session, of any source, found it silent.
     pub(crate) fn dead(&self) -> bool {
-        self.0.dead.load(Ordering::Relaxed)
+        self.0.dead()
     }
 
     /// Ends once it is dead, after which the next session opens another one.

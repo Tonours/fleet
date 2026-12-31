@@ -26,6 +26,7 @@ import { useArrival } from './arrival';
 import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
+import { phone, useMedia } from './media';
 import { host, showField } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
@@ -944,6 +945,7 @@ export function Decision({
 }: Props) {
   const subjects = useContext(ThreadLinks);
   const cardRef = useRef<HTMLDivElement>(null);
+  const thumb = useMedia(phone);
   const answerPage = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   /** The title takes the keyboard, or only when what had it has left. */
@@ -1599,7 +1601,7 @@ export function Decision({
       ) : asking && reviewing ? (
         <Acts
           {...line}
-          stays
+          stays={thumb || undefined}
           hint={count > 1 && <p className={aside}>Si une des questions change d’ici là, rien ne part.</p>}
         >
           <Go

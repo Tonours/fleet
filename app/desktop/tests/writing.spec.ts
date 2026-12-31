@@ -614,7 +614,7 @@ for (const [name, one] of Object.entries(places))
 test('A refusal that was left keeps its reason', { tag: '@flow' }, async ({ page }) => {
   const one = places['why a proposal is refused'];
   await start(page, one);
-  const reason = (await one.reach(page)).getByLabel('Raison');
+  const reason = (await one.reach(page)).getByRole('combobox', { name: 'Raison' });
   await reason.selectOption({ index: 2 });
   const chosen = await reason.inputValue();
   await page.reload();

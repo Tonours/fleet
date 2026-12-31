@@ -5,7 +5,7 @@ import { cause, day, name, night, now, portal, put, search, type Subject } from 
 import { order } from './factory';
 import { enlarge, finger, goBack, pocket, small, unfit } from './phone';
 import {
-  choose, faint, filled, find, finish, headline, here, machine, menu, moves, open, poll, pressTool, raw, recall, scrolls, seedMessages, shapes, source, still,
+  choose, faint, filled, find, finish, headline, here, machine, menu, moves, open, poll, pressTool, raw, scrolls, seedMessages, shapes, source, still,
   tinted, unmarked, visit,
 } from './rig';
 import { title as opened } from './sheet';
@@ -147,7 +147,6 @@ test('Beside the page of a machine the Chief keeps its conversation, under its o
   await expect(chief).toContainText('Tour 29');
   await expect(headline(page)).toHaveText('Le Chief');
   await expect(headline(page), 'it stays over the last message').toBeInViewport({ ratio: 1 });
-  await expect(recall(page), 'the page shows what waits').toHaveCount(0);
   await expect(chief.locator('[data-part=door]').first()).toBeVisible();
   await headline(page).focus();
   await page.keyboard.press('j');

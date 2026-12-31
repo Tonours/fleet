@@ -103,6 +103,7 @@
   --rail: #ededf0; /* on a grey ground, the row in use and what is under the pointer */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
+  --card-line: 0 0 0 1px #dcdce1, 0 1px 2px rgb(20 20 30 / 0.05); /* around a card */
   /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
   --control-edge: #dedee3;
   --off-edge: #e4e4e8; /* an act that cannot be done yet */
@@ -202,6 +203,7 @@
     --rail: #1c1c20;
     --scrim: rgb(0 0 0 / 0.55);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
+    --card-line: 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
     --control-edge: rgb(255 255 255 / 0.1);
     --off-edge: #2a2a2f;
     --control-depth: inset 0 1px rgb(255 255 255 / 0.04);
@@ -602,13 +604,26 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
-  /* In a low window the foot scrolls with the page. What waits has its room over the field before it is said there:
-     coming as one goes down, it would push the field. */
-  @media (height < 30rem) {
-    main:has([data-part=priority]) .foot:not(:focus-within) > .foot-line {
-      min-height: 1.75rem;
-      @media (pointer: coarse) { min-height: 3.25rem }
+  /* A work that calls: a card on the ground of what floats, under the wash of its tab. */
+  [data-part=call] {
+    background: color-mix(in srgb, var(--attention) 5%, var(--popover));
+    box-shadow: var(--card-line);
+    @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
+    > [data-part=call-open] {
+      padding-block: 0.5rem;
+      @variant hover { background-color: color-mix(in srgb, var(--attention) 5%, var(--accent)) }
+      @variant phone { min-height: 3.25rem; padding-block: 0.25rem }
+      /* A low window keeps its height for the page. */
+      @media (height < 30rem) { min-height: 2.75rem; padding-block: 0 }
     }
+  }
+  .call-row {
+    padding: 0.5rem var(--column);
+    border-top: 1px solid var(--border);
+    background: var(--background);
+    > [data-part=call] { margin: 0; @media (min-width: 40rem) { max-width: 26rem; margin-left: auto } }
+    @variant phone { padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right)) }
+    @media (height < 30rem) { padding-block: 0.375rem }
   }
   /* The conversation: its messages 24 px apart, and what waits for the owner. On one page that is a message among
      the others. The room beside it lets it show from its first line, and never higher. */
@@ -1793,7 +1808,7 @@
   [data-part=act] {
     display: grid;
     gap: 0.5rem;
-    &:not(:first-child) { margin-top: 1rem }
+    &:not(:first-child, [data-part=call] + *) { margin-top: 1rem }
     > h2 { display: flex; align-items: center; gap: 0.625rem; font-size: 1.125rem; line-height: 1.5625rem; letter-spacing: -0.014em; text-wrap: balance; > svg { width: 1.125rem; height: 1.125rem } }
     > h2 > button {
       display: flex;
@@ -1861,7 +1876,7 @@
     padding: 0.75rem var(--inset) 1rem;
     &::before { height: 0.75rem }
     &:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--end) calc(-1 * var(--end)) }
-    &[data-hides=field] > :not([data-part=act]), &[data-hides=act] > [data-part=act] { display: none }
+    &[data-hides=field] > :not([data-part=act], [data-part=call]), &[data-hides=act] > [data-part=act] { display: none }
     &[data-hides=field] > [data-part=act] { margin-top: 0 }
     &[data-ready] [data-part=does] > [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
       --press-main: var(--press);
@@ -1880,6 +1895,7 @@
       padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
       border-top: 1px solid var(--border);
       &::before { display: none }
+      > [data-part=call] { --inset: 1rem }
     }
     @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
   }
@@ -2097,7 +2113,7 @@
       /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):focus-within textarea, input:focus) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
-      .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=recall], [data-part=at-work], [data-part=queued]))) { @apply sr-only }
+      .foot:has(textarea:focus) > .foot-line:not(:has(> :not([data-part=at-work], [data-part=queued]))) { @apply sr-only }
       :is(form, div).composer-box {
         display: flex;
         flex-wrap: wrap;

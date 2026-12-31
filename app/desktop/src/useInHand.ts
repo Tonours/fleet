@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { calling, fresh, open, same, told, type Calls, type Late, type Tab } from './inHand';
+import { calling, fresh, hushed, open, same, told, type Called, type Calls, type Late, type Tab } from './inHand';
 import { inHand } from './kept';
 import type { Hand } from './Tabs';
 import { worksIn, type Day } from './works';
@@ -47,7 +47,7 @@ export function useInHand(
   const seen = says.find(({ tab }) => tab === on)?.work?.key;
   const now = orders === 'reading' ? was : calling(was, day.waits, (key) => today || key === seen);
   if (now !== was) call(now);
-  const calls = now?.calls ?? new Set<string>();
+  const calls = now?.calls ?? new Map<string, number>();
 
   return {
     tabs,
@@ -56,7 +56,11 @@ export function useInHand(
     on,
     hands: says.map(({ tab: { id, name }, work, ...one }): Hand => ({ ...one, id, name, calls: !!work && calls.has(work.key) })),
     /** A work without a tab began to wait: the day tells it. */
-    calls: [...calls].some((key) => !says.some(({ work }) => work?.key === key)),
+    calls: [...calls.keys()].some((key) => !says.some(({ work }) => work?.key === key)),
+    /** The works that began to wait elsewhere, the first one first. */
+    calling: [...calls].flatMap(([key, turn]) => day.waits.filter((work) => work.key === key).map((work): Called => ({ ...work, turn }))),
+    /** Its owner has opened it, or puts it off. */
+    hush: (key: string) => call((now) => now && hushed(now, key)),
     find: (id?: string) => (id === undefined ? undefined : store.get().find((tab) => tab.id === id)),
     /** Takes a work in hand, or another page of one that is there. Returns its tab. */
     take(work: Omit<Tab, 'id'>) {

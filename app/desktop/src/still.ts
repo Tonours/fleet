@@ -10,8 +10,9 @@ const offset = (box: HTMLElement, row: Element) =>
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
  * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
- * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. All
- * that scrolls is in one element. Where rows stand side by side, `reads` names the one to hold before the others.
+ * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. The
+ * card of another work at its foot is nothing of it. All that scrolls is in one element. Where rows stand side by side,
+ * `reads` names the one to hold before the others.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
   const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
@@ -118,7 +119,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       read();
     };
     const press = ({ target }: Event) => {
-      if ((target as Element).closest('button, summary, a') && follows.current) follows.current = false;
+      if ((target as Element).closest('button:not([data-part=call] *), summary, a') && follows.current) follows.current = false;
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);

@@ -1,7 +1,7 @@
 import type { Tone } from '#components/status-label';
 import type { Space } from './desktop.ts';
 import { line } from './factory.ts';
-import { worksIn, type Day, type Work } from './works.ts';
+import { worksIn, type Day, type Mine, type Work } from './works.ts';
 
 /** What tells a work from another one. A reading can lack any of the three. */
 type Refs = Pick<Work, 'order' | 'thread' | 'pr'>;
@@ -212,8 +212,13 @@ type Waits = Refs & Pick<Work, 'key'>;
 /** What waited at the last reading, and what of it calls: it began to wait since its owner looked. */
 export interface Calls {
   waits: readonly Waits[];
-  calls: ReadonlySet<string>;
+  /** The turn of each one, in the order in which they began. It keeps it whatever becomes of its key. */
+  calls: ReadonlyMap<string, number>;
+  /** How many turns were given. */
+  given: number;
 }
+/** A work that calls, with its turn. */
+export type Called = Mine & { turn: number };
 const listed = (waits: readonly Waits[]) => JSON.stringify(waits.map(({ key, order, thread, pr }) => [key, order, thread, pr]));
 
 /**
@@ -221,12 +226,22 @@ const listed = (waits: readonly Waits[]) => JSON.stringify(waits.map(({ key, ord
  * work has another key once an order or an agent follows it: it waited already.
  */
 export function calling(was: Calls | undefined, waits: readonly Waits[], seen: (key: string) => boolean): Calls {
-  const calls = waits.filter((work) => {
-    const had = was?.waits.find(({ key }) => key === work.key) ?? same(was?.waits ?? [], work);
-    return was && (!had || was.calls.has(had.key)) && !seen(work.key);
-  });
-  const alike = was && was.calls.size === calls.length && listed(was.waits) === listed(waits);
-  return alike ? was : { waits, calls: new Set(calls.map(({ key }) => key)) };
+  if (!was) return { waits, calls: new Map(), given: 0 };
+  let { given } = was;
+  const calls = waits
+    .flatMap((work) => {
+      const had = was.waits.find(({ key }) => key === work.key) ?? same(was.waits, work);
+      const turn = had ? was.calls.get(had.key) : ++given;
+      return turn && !seen(work.key) ? [[work.key, turn] as const] : [];
+    })
+    .sort(([, a], [, b]) => a - b);
+  const alike = calls.length === was.calls.size && listed(was.waits) === listed(waits);
+  return alike ? was : { waits, calls: new Map(calls), given };
+}
+
+/** Its owner has opened this work, or puts it off: it calls again once it has stopped waiting, and begins anew. */
+export function hushed(now: Calls, key: string): Calls {
+  return now.calls.has(key) ? { ...now, calls: new Map([...now.calls].filter(([one]) => one !== key)) } : now;
 }
 
 /** In pixels at the usual size of the text: the day, a work, the number of the others, and the button of a new one, which does not grow. */

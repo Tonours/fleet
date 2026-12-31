@@ -48,7 +48,7 @@ function subscribe(changed: () => void) {
     room = matchMedia('(pointer: coarse)').matches
       ? roomOf(was, { width: innerWidth, height: innerHeight, writes, turned })
       : { width: innerWidth, full: innerHeight, shared: false };
-    if (room.shared !== was.shared) changed();
+    changed();
   };
   read();
   addEventListener('resize', read);

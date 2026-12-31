@@ -57,6 +57,7 @@ import { threadOf, type Asking } from './beside';
 import { beside, columns, phone, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen, ReturnFocus } from './modal';
 import { capital, pullHeading, shortName, wholeName } from './names';
+import { useKeyboard } from './keyboard';
 import { host } from './phone';
 import { headline, type Opens } from './opening';
 import { createPlace, type Place, type Unseen } from './place';
@@ -74,6 +75,7 @@ import { ResultDialog } from './ResultDialog';
 import type { Pull } from './proofs';
 import { identity } from './requests';
 import { takeBack } from './correction';
+import { Calling, CallRow, useCall, useVoice, type Seat } from './Call';
 import { Conversation } from './Conversation';
 import { Stage, Today } from './Day';
 import { Machine } from './Machine';
@@ -90,9 +92,9 @@ import { useAnswers } from './useAnswers';
 import { useMoved } from './useMoved';
 import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
-import { about, agentOf, countOf, firstAsked, handed, reminder, waitingList, type Waiting } from './waiting';
+import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, type Work } from './works';
+import { dayOf, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -206,11 +208,12 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
 }
 
 /** Without the conversation, what waits is alone on its page, over what stops the owner. */
-function Alone({ place, opening, line }: { place: Place; opening: ReactNode; line: (unseen: Unseen) => ReactNode }) {
+function Alone({ place, opening, line }: { place: Place; opening: ReactNode; line: ReactNode }) {
   const list = useRef<HTMLDivElement>(null);
   const foot = useRef<HTMLElement>(null);
   const [unseen, setUnseen] = useState<Unseen>({ latest: false, request: false });
   useLayoutEffect(() => place.attach(list.current!, foot.current!, setUnseen), [place]);
+  const call = useCall('talk', !unseen.request);
   return (
     <>
       <div data-part="transcript" ref={list}>
@@ -218,7 +221,8 @@ function Alone({ place, opening, line }: { place: Place; opening: ReactNode; lin
         {opening}
       </div>
       <footer ref={foot} data-part="foot" className="foot">
-        <FootLine>{line(unseen)}</FootLine>
+        {call}
+        <FootLine>{line}</FootLine>
       </footer>
     </>
   );
@@ -446,7 +450,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const within = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const touch = ({ target }: FocusEvent) => {
-      if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane'))) return;
+      if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane')) || target.closest('[data-part=call]')) return;
       touched.current = target;
       if (!isBeside(target)) within.current = target;
     };
@@ -461,6 +465,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [deferred, defer] = useState(false);
   const nav = document.getElementById('spaces');
   const noticeSlot = document.getElementById('notices');
+  const callSlot = document.getElementById('calls');
 
   const presented = useMemo(() => present(board, { committed }), [board, committed]);
   const { questionEntries, verifications, omitted } = presented;
@@ -730,6 +735,14 @@ export const Workspace = memo(function Workspace(props: Props) {
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== sheeted);
   const flanked = roomy && space === 'factory' && !alone;
   const home = space === 'chief' || sheet || flanked;
+  const low = useMedia('(height < 30rem)');
+  const typing = useKeyboard();
+  /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
+  const talks = flanked || sheet || (space === 'chief' && (pages.columns || !pages.opened));
+  const seat: Seat = alone ? 'sheet' : low && !sided ? 'row' : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page' : talks ? 'talk' : 'row';
+  /** What it asks stands in this conversation. */
+  const atHand = space === 'chief' && talks && first ? inHand.calling.find(({ asks }) => asks.includes(first.key)) : undefined;
+  const voice = useVoice([count, greeting.leftOut].filter(Boolean).join(' '), inHand.calling.filter((work) => work !== atHand));
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -947,6 +960,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       setAbsent(item.question ? 'Décision' : 'Vérification');
       title.current?.focus({ preventScroll: true });
     }
+  }
+  /** Its place along the top, up to the ninth: the key that goes there opens what its card does. */
+  function figureOf(work: Mine) {
+    const place = inHand.tabs.findIndex(({ id }) => id === same(inHand.tabs, work)?.id) + 1;
+    return place > 0 && place < 10 ? place : undefined;
+  }
+  function openCall(work: Mine) {
+    inHand.hush(work.key);
+    openWork(work);
   }
   function openList(list: List, searched?: boolean) {
     pages.openList(list, toPages(searched));
@@ -1376,7 +1398,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     const figure = mac() && e.target.matches('input, textarea') ? undefined : placeOfKey(e);
     if (figure !== undefined) {
       const to = figure ? inHand.tabs[figure - 1]?.id : 'day';
-      if (to) flushSync(() => bar.open(to, false));
+      const call = document.querySelector<HTMLElement>(`[data-part=call-open][aria-keyshortcuts="Alt+${figure}"]`);
+      if (call) call.click();
+      else if (to) flushSync(() => bar.open(to, false));
       e.preventDefault();
       return;
     }
@@ -1770,12 +1794,6 @@ export const Workspace = memo(function Workspace(props: Props) {
     />,
     daySlot,
   );
-  const recall = !sheet && waits.length > 0 && (
-    <Button variant="link" data-part="recall" className="gap-2 border-0 p-0 text-foreground" onClick={() => toRequest(lost && next[0])}>
-      <span aria-hidden data-part="dot" className="size-2 shrink-0 rounded-full bg-attention" />
-      {reminder(waits)}
-    </Button>
-  );
   const atWork = !request && !sheet && !following && live.length > 0 && (
     <AtWork
       agents={live}
@@ -1793,6 +1811,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   return (
     <ThreadLinks.Provider value={threadLink}>
+    <Calling seat={seat} works={inHand.calling} stands={atHand} away={typing} figure={figureOf} open={openCall} later={({ key }) => inHand.hush(key)}>
     <div
       data-part="workspace"
       data-gone={pages.gone || undefined}
@@ -1820,8 +1839,9 @@ export const Workspace = memo(function Workspace(props: Props) {
         )}
       {/* What arrives is said once, politely: the request itself never takes the focus. */}
       <p role="status" data-part="waiting-news" className="sr-only">
-        {[count, greeting.leftOut].filter(Boolean).join(' ')}
+        {voice}
       </p>
+      {callSlot && createPortal(<CallRow />, callSlot)}
       {noticeSlot && (notice || absent || outage) && createPortal(
         <>
           {outage && (
@@ -2045,7 +2065,6 @@ export const Workspace = memo(function Workspace(props: Props) {
               onMessageAvailabilityChange={setConversationAvailable}
               onDraftChange={setConversationDraft}
               stopped={sheet && halted ? <></> : halted}
-              recall={recall}
               atWork={atWork}
               wake={wake}
               clearDecisions={() => props.drafts.clear()}
@@ -2055,14 +2074,14 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Alone
               place={place}
               opening={opening}
-              line={(unseen) =>
+              line={
                 halted ? (
                   <>
                     {!sheet && halted}
                     <QueuedMessages queue={outbox} held />
                   </>
                 ) : (
-                  (unseen.request && recall) || atWork
+                  atWork
                 )
               }
             />
@@ -2112,6 +2131,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {/* After the page that holds it, so that it is in its place when it measures itself. */}
       {(stands || reading) && createPortal(<Beside.Provider value={day ? undefined : pages.beside}>{requestCard}</Beside.Provider>, holder)}
     </div>
+    </Calling>
     </ThreadLinks.Provider>
   );
 });

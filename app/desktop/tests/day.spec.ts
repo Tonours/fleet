@@ -818,8 +818,22 @@ test('A question that leaves under the pointer says so, then goes once the point
   await expect(lead(page)).toContainText('Cette question n’attend plus ta réponse');
   await expect(lead(page).getByRole('button', { name: 'Fermer' })).toBeVisible();
   await title(page).hover();
-  await poll(page);
   await expect(lead(page)).toHaveAccessibleName('Fusionner');
+});
+
+test('A question that left before its owner opens it is told, and no other one takes its place', { tag: '@flow' }, async ({ page }) => {
+  const { asks } = await start(page, all(), { ...morning(), asks: [{ ...cause, minutes: 45 }, { ...rule, minutes: 1 }] });
+  await expect(lead(page).getByRole('heading', { name: asked })).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('besoin de la même règle');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  asks.pop();
+  await poll(page);
+  await expect(page.locator('nav[aria-label=Espaces] button').first()).toContainText('7');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('option')).toHaveCount(0);
+  await expect(lead(page).getByRole('heading', { name: asked })).toHaveCount(0);
+  await expect(lead(page)).toContainText('Cette question n’attend plus ta réponse');
 });
 
 test('A question that leaves with an answer half written keeps it in sight', { tag: '@flow' }, async ({ page }) => {

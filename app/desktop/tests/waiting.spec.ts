@@ -1417,7 +1417,7 @@ test('The conversation keeps its place where the question leaves only a blank of
   expect(before, 'the message starts under the field').toBeGreaterThanOrEqual(await top(page.locator('[data-part=composer]')));
   asked = false;
   await rig.refresh();
-  await expect(request(page)).toContainText('absente du dernier relevé');
+  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
   await afterWorkspaceResize(page);
   await expect(read).toBeInViewport();
   expect(Math.abs((await top(read)) - before)).toBeLessThanOrEqual(1);
@@ -1532,10 +1532,10 @@ test('A decision that can no longer be answered keeps its place on the next visi
   await expect(option(page)).toHaveCount(2);
   asked = false;
   await poll(page);
-  await expect(request(page)).toContainText('absente du dernier relevé');
+  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
   await away(page, '30:00');
   await expect(headline(page)).toBeFocused();
-  await expect(request(page)).toContainText('absente du dernier relevé');
+  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
 });
 
 test('A lost decision names what its button leads to when a check alone is left', { tag: '@flow' }, async ({ page }) => {
@@ -1547,10 +1547,10 @@ test('A lost decision names what its button leads to when a check alone is left'
   await expect(option(page)).toHaveCount(2);
   asked = false;
   await rig.refresh();
-  await expect(request(page)).toContainText('absente du dernier relevé');
+  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
   await card(page).getByRole('button', { name: 'Vérification suivante' }).click();
   await expect(request(page)).toContainText('Slack');
-  await expect(request(page)).not.toContainText('absente du dernier relevé');
+  await expect(request(page)).not.toContainText('Cette question n’attend plus ta réponse');
 });
 
 test('The line above the field leads to what waits, not to the decision that left', { tag: '@flow' }, async ({ page }) => {
@@ -1566,7 +1566,7 @@ test('The line above the field leads to what waits, not to the decision that lef
   await expect(request(page)).toHaveAccessibleName('À décider');
   asked = false;
   await rig.refresh();
-  await expect(request(page)).toContainText('absente du dernier relevé');
+  await expect(request(page)).toContainText('Cette question n’attend plus ta réponse');
   await scroll(page, 0);
   await expect(recall(page)).toHaveText('Une vérification t’attend.');
   await recall(page).click();

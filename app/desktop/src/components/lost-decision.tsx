@@ -33,7 +33,7 @@ export function LostDecision({
       <StatusLabel as="p" role="status" tone="warning" className="mt-3 mb-0 text-sm/5">
         {readOnly
           ? 'Décision en lecture seule. Envoi suspendu.'
-          : 'Cette question n’attend plus ta réponse : son agent l’a retirée, ou elle a été réglée ailleurs.'}
+          : 'Cette question n’attend plus ta réponse : son agent l’a retirée, ou elle a été réglée ou regroupée ailleurs.'}
       </StatusLabel>
       {saved && (
         <section className="mt-4 grid gap-2">

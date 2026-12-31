@@ -22,25 +22,29 @@ export const away = () => !!host && document.hidden;
 
 /**
  * The button that does what a field is written for: the first filled one after it in its box, its card, its form or its
- * dialog. One above it answers something else.
+ * dialog, or the first one under a question, filled once it has its answer. One above it answers something else.
  */
 export const actOf = (field: Element) =>
   [
     ...(field
       .closest('.composer-box, [data-part=ask-decision], [role=dialog], [role=alertdialog], form, article')
-      ?.querySelectorAll<HTMLElement>('[data-variant=default], [role=alertdialog] [data-variant=destructive]') ?? []),
+      ?.querySelectorAll<HTMLElement>('[data-variant=default], [role=alertdialog] [data-variant=destructive], [data-part=ask-decision] .acts button') ?? []),
   ].find((act) => field.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 /**
  * The keyboard leaves half of the screen to the app. The field being written in stays in what is left, and so does
- * the button that sends it, when there is room for both. By the second frame the page has found its own place.
+ * the button that sends it, when there is room for both: under an answer, over as many rows as its buttons take.
+ * By the second frame the page has found its own place.
  */
 export function keepFieldInView() {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       const field = document.activeElement;
-      if (!field?.matches('input, textarea')) return;
-      for (const part of [actOf(field), field]) part?.scrollIntoView({ block: 'nearest' });
+      if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
+      const act = actOf(field);
+      const acts = act?.closest<HTMLElement>('.acts');
+      if (acts) field.style.scrollMarginBottom = `${acts.offsetHeight + 4}px`;
+      for (const part of [act, field]) part?.scrollIntoView({ block: 'nearest' });
     }),
   );
 }

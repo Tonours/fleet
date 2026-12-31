@@ -5,6 +5,8 @@ import { called, completed, naming, offered, type Offer, type Skills } from './n
 import type { Scope } from './desktop';
 import { composing, exchange } from './dialogue';
 
+const step = (how: string, from: string, to: string) => [how, from, to].join('\0');
+
 /** The commands and the skills that a field offers while a name is written after a slash. */
 export function useCompletion({ scope, field, text, write, harness, commands = [], disabled }: {
   scope: Scope;
@@ -23,7 +25,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const [picked, pick] = useState(0);
   const [left, leave] = useState<number>();
   const moved = useRef(false);
-  /** Where the owner goes on once undo brings back the text of before a completion, or redo the one of after. */
+  /** Where the owner goes on once undo leads from the text of after a completion to the one of before, or redo back. */
   const carets = useRef(new Map<string, number>());
   const name = disabled || caret === undefined ? undefined : naming(text, caret);
   const known = scope.board.desktop.skills;
@@ -32,6 +34,18 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   useLayoutEffect(() => {
     latest.current = scope;
   });
+  /** Read as the field opens: the first name would wait for them, and leave as it is typed. */
+  useEffect(() => {
+    if (!known) return;
+    let alive = true;
+    exchange(latest.current, 'skills', {}).then(
+      (reply) => alive && setSkills((newer) => newer ?? reply.skills),
+      () => {},
+    );
+    return () => {
+      alive = false;
+    };
+  }, [known]);
   useEffect(() => {
     if (!wanted) return;
     let alive = true;
@@ -71,7 +85,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
       return;
     }
     const next = completed(text, name.from, caret, called(harness, offer.name));
-    carets.current.set('historyUndo' + text, caret).set('historyRedo' + next.text, next.caret);
+    carets.current.set(step('historyUndo', next.text, text), caret).set(step('historyRedo', text, next.text), next.caret);
     el.setSelectionRange(name.from, caret);
     document.execCommand('insertText', false, next.text.slice(name.from, next.text.length - text.length + caret));
     el.setSelectionRange(next.caret, next.caret);
@@ -104,7 +118,7 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
     field: {
       // The caret moves with the words: read after them, a name would end and start again at each letter.
       onInput: ({ currentTarget: el, nativeEvent }: FormEvent<HTMLTextAreaElement>) => {
-        const at = carets.current.get((nativeEvent as InputEvent).inputType + el.value);
+        const at = carets.current.get(step((nativeEvent as InputEvent).inputType, text, el.value));
         if (at !== undefined) el.setSelectionRange(at, at);
         see(el);
       },

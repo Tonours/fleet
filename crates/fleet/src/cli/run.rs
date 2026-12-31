@@ -113,7 +113,7 @@ pub const USAGE: &str = "usage: fleet <command>
   order archive <path>
   order status
   order show [<order-id>]
-  order retry <order-id>
+  order retry <order-id> [--allow <path>]...
   order suspend <order-id> --reason <text>
   order resume <order-id>
   order abandon <order-id> --reason <text>
@@ -398,6 +398,7 @@ fn command(name: &str) -> Option<Command> {
                 ("tests", Kind::Text),
                 ("no-threat", Kind::Text),
                 ("step", Kind::Many),
+                ("allow", Kind::Many),
                 ("run", Kind::Flag),
                 ("start", Kind::Text),
                 ("dismiss", Kind::Text),
@@ -806,8 +807,13 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             "order-workflow",
             Some(json!({ "project": project })),
         )),
-        ("retry", Some(id)) if takes(&[]) => {
-            Ok(Call::new("order-retry", Some(json!({ "id": id }))).within(THREAD_TIMEOUT_MS))
+        ("retry", Some(id)) if takes(&["allow"]) => {
+            let mut params = Map::new();
+            params.insert("id".to_string(), json!(id));
+            if let Some(allow) = values.many("allow") {
+                params.insert("allow".to_string(), json!(allow));
+            }
+            Ok(Call::new("order-retry", Some(Value::Object(params))).within(THREAD_TIMEOUT_MS))
         }
         ("suspend", Some(id)) if takes(&["reason"]) => Ok(Call::new(
             "order-suspend",
@@ -821,7 +827,7 @@ fn order_call(positionals: &[String], values: &Values) -> Result<Call, Refusal> 
             Some(json!({ "id": id, "reason": values.required("reason")? })),
         )),
         _ => usage_error(
-            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id>, suspend <order-id> --reason <text>, resume <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id> | --experiment <id> | --record-file <file>]",
+            "order expects start <project> with --slug and a task, plan, submit --checks <text> --spec <text>, archive <path>, status, show [<order-id>], retry <order-id> [--allow <path>]..., suspend <order-id> --reason <text>, resume <order-id>, abandon <order-id> --reason <text>, workflow <project> or study [--run | --start <id> | --dismiss <id> | --experiment <id> | --record-file <file>]",
         ),
     }
 }

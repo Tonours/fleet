@@ -2397,6 +2397,18 @@ fn parses_queued_starts_and_the_queue_commands_and_lists_one_line_per_item() {
                 json!({"method":"order-retry","params":{"id":"o1"}}),
             ),
             (
+                vec![
+                    "order",
+                    "retry",
+                    "o1",
+                    "--allow",
+                    ".claude/skills/verify",
+                    "--allow",
+                    "scripts",
+                ],
+                json!({"method":"order-retry","params":{"id":"o1","allow":[".claude/skills/verify","scripts"]}}),
+            ),
+            (
                 vec!["order", "suspend", "o1", "--reason", "after the release"],
                 json!({"method":"order-suspend","params":{"id":"o1","reason":"after the release"}}),
             ),

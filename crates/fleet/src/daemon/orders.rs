@@ -12,6 +12,7 @@ use super::threads::{Recorded, Threads};
 use crate::config::schema::ProjectCatalog;
 use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
+use crate::peer::caller::Caller;
 use crate::storage::db::{
     FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord,
     ThreadState,
@@ -59,8 +60,8 @@ const TIER: &str = "standard";
 const SCHEMA: i64 = 1;
 /// How a recipe matches the paths that ask for a higher tier, the only way read here.
 const FLOOR_MATCH: &str = "whole-path-part-any-depth-ignore-case";
-/// The one way on for a request that cannot do without a reserved path.
-const WAY_OUT: &str = "ask the owner with `fleet question` to abandon the order, so that this thread carries the change as an ordinary PR: no other answer lifts this";
+/// The ways on for a request that cannot do without a reserved path.
+const WAY_OUT: &str = "ask the owner with `fleet question` either to unlock the path with `fleet order retry <id> --allow <path>` (which enforces a Threat review on every version) or to abandon the order so this thread carries the change as an ordinary PR";
 /// Wakes that brought nothing before the owner is told.
 const WAKES: usize = 3;
 /// One look is one request, so every order is looked at each minute only.
@@ -72,6 +73,8 @@ const SOON: Duration = Duration::from_secs(20);
 const FIRST_LOOK: Duration = Duration::from_secs(10);
 const MAX_RECIPE_BYTES: usize = 65_536;
 const MAX_REASON_BYTES: usize = 1000;
+const MAX_ALLOW_PATHS: usize = 20;
+const MAX_ALLOW_PATH_BYTES: usize = 256;
 /// How much an agent may say of one thing it did.
 const MAX_SAID_BYTES: usize = 8_000;
 /// What it says when it hands a change over; the first two it must.
@@ -161,9 +164,76 @@ fn asked(recipe: &str) -> Result<Asked, String> {
     })
 }
 
+fn asked_with(recipe: &str, facts: &[OrderFact]) -> Result<Asked, String> {
+    let mut asked = asked(recipe)?;
+    let extra = allowed_paths(facts);
+    if !extra.is_empty() {
+        asked.floors = asked.floors.allowing(&extra);
+    }
+    Ok(asked)
+}
+
+fn allowed_paths(facts: &[OrderFact]) -> Vec<String> {
+    let mut paths = Vec::new();
+    for fact in facts.iter().filter(|fact| fact.kind == "retry") {
+        for item in fact.body["allow"].as_array().into_iter().flatten() {
+            if let Some(path) = item.as_str()
+                && !paths.iter().any(|existing| existing == path)
+            {
+                paths.push(path.to_string());
+            }
+        }
+    }
+    paths
+}
+
+fn parse_allow(value: Option<&Value>) -> CallResult<Vec<String>> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(CallError::range("allow must be an array of paths"));
+    };
+    if items.len() > MAX_ALLOW_PATHS {
+        return Err(CallError::range(format!(
+            "allow takes at most {MAX_ALLOW_PATHS} paths"
+        )));
+    }
+    let mut clean = Vec::new();
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            return Err(CallError::range("allow entries must be strings"));
+        };
+        let trimmed = raw.trim();
+        let path = trimmed.strip_suffix('/').unwrap_or(trimmed);
+        if path.is_empty() || path.len() > MAX_ALLOW_PATH_BYTES || path.contains('\\') {
+            return Err(CallError::refused(format!(
+                "order retry refused: invalid allow path `{raw}`"
+            )));
+        }
+        let valid = !path.starts_with('/')
+            && !path
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+            && Path::new(path)
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)));
+        if !valid {
+            return Err(CallError::refused(format!(
+                "order retry refused: allow path `{raw}` must be a clean relative path"
+            )));
+        }
+        if !clean.iter().any(|existing| existing == path) {
+            clean.push(path.to_string());
+        }
+    }
+    Ok(clean)
+}
+
 /// What an order may not touch and what its project adds, as its agent reads it.
-pub(super) fn told(recipe: &str) -> Vec<String> {
-    let Ok(asked) = asked(recipe) else {
+pub(super) fn told(recipe: &str, facts: &[OrderFact]) -> Vec<String> {
+    let allowed = allowed_paths(facts);
+    let Ok(asked) = asked_with(recipe, facts) else {
         return Vec::new();
     };
     let mut told = Vec::new();
@@ -171,6 +241,7 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
         reserved,
         open,
         kept,
+        ..
     } = &asked.floors;
     let all = asked.floors.all();
     if !all.is_empty() {
@@ -195,6 +266,12 @@ pub(super) fn told(recipe: &str) -> Vec<String> {
             line += &format!(" Out of reach there too: {}.", kept.join(", "));
         }
         told.push(line);
+    }
+    if !allowed.is_empty() {
+        told.push(format!(
+            "The owner unlocked these paths for this order: {}. Each version touching them gets a Threat review: `--no-threat` is refused.",
+            allowed.join(", ")
+        ));
     }
     told.extend(asked.added.told());
     told
@@ -485,8 +562,9 @@ impl Orders {
     fn started(&self, order: &Order, task: &str, created: bool) -> CallResult<Value> {
         let mut shown = self.summary(order)?;
         shown["created"] = Value::Bool(created);
-        let named =
-            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(task));
+        let facts = self.storage.order_facts(&order.id)?;
+        let named = asked_with(&order.recipe, &facts)
+            .map_or_else(|_| Vec::new(), |asked| asked.floors.named(task));
         if !named.is_empty() {
             shown["reserved"] = json!(format!(
                 "the request names {}, which no order may change, even when it says so: have such a change made outside an order",
@@ -504,7 +582,7 @@ impl Orders {
 
     /// The same on `facts`, the whole record of the order as its caller just read it.
     fn judged_on(&self, order: &Order, facts: &[OrderFact]) -> CallResult<Judged> {
-        let asked = asked(&order.recipe).map_err(|why| {
+        let asked = asked_with(&order.recipe, facts).map_err(|why| {
             CallError::other(format!("order {}: its recipe is unusable: {why}", order.id))
         })?;
         let pull = seen(order);
@@ -605,7 +683,8 @@ impl Orders {
 
     /// Whether what was read still held for the order when it was recorded.
     async fn look_at(&self, order: &Order) -> Result<bool, Look> {
-        let asked = asked(&order.recipe).map_err(Look::Unread)?;
+        let facts = self.storage.order_facts(&order.id)?;
+        let asked = asked_with(&order.recipe, &facts).map_err(Look::Unread)?;
         let pull = self
             .look(order, &asked.floors)
             .await
@@ -620,7 +699,8 @@ impl Orders {
             return Ok(());
         }
         let order = self.known(id)?;
-        let judged = asked(&order.recipe).map_err(Look::Unread);
+        let facts = self.storage.order_facts(&order.id)?;
+        let judged = asked_with(&order.recipe, &facts).map_err(Look::Unread);
         match judged.and_then(|asked| self.settle(&order, &asked, seen(&order))) {
             Err(Look::Storage(error)) => Err(error),
             _ => Ok(()),
@@ -652,7 +732,8 @@ impl Orders {
     pub fn judge_ready(&self) -> CallResult<()> {
         let open = self.storage.open_orders()?.into_iter();
         for order in open.filter(|order| order.phase == OrderPhase::Ready) {
-            if let (Ok(asked), Some(pull)) = (asked(&order.recipe), seen(&order))
+            let facts = self.storage.order_facts(&order.id)?;
+            if let (Ok(asked), Some(pull)) = (asked_with(&order.recipe, &facts), seen(&order))
                 && let Err(Look::Storage(error)) = self.settle(&order, &asked, Some(pull))
             {
                 (self.log)(&format!("orders: {}: {}", order.id, error.message()));
@@ -759,6 +840,42 @@ impl Orders {
             shown["expectations"] = json!(expectations);
         }
         Ok(shown)
+    }
+
+    /// One order in full, or every open one. The owner and direct Chief of Staff may
+    /// read any order; a live thread carrying an open order may read only its own.
+    pub fn show_for(
+        &self,
+        asks: &Asks,
+        caller: &Caller,
+        params: Option<&Value>,
+    ) -> CallResult<Value> {
+        match owner_or_direct_chief(&self.storage, caller, "order show", "reads orders") {
+            Ok(()) => self.show(params),
+            Err(CallError::Storage(error)) => Err(CallError::Storage(error)),
+            Err(err) => {
+                let states = [ThreadState::Working, ThreadState::Blocked];
+                let Ok(session) = session_of(caller) else {
+                    return Err(err);
+                };
+                let (_, thread) = match asks.thread_caller(&session, &states) {
+                    Ok(found) => found,
+                    Err(CallError::Storage(error)) => return Err(CallError::Storage(error)),
+                    Err(_) => return Err(err),
+                };
+                let Some(order) = self.storage.open_order_of(&thread.id)? else {
+                    return Err(err);
+                };
+                let fields = record(params)?;
+                only(&fields, &["id"], "order-show")?;
+                let requested = optional_text(&fields, "id")?;
+                if requested.is_none() || requested.as_deref() == Some(order.id.as_str()) {
+                    self.show(Some(&json!({ "id": order.id })))
+                } else {
+                    Err(err)
+                }
+            }
+        }
     }
 
     /// One order in full, or every open one.
@@ -874,8 +991,8 @@ impl Orders {
             self.settled(&order.id)?;
         }
         let mut answer = json!({ "order": order.id, "plan": digest, "answer": "go" });
-        let named =
-            asked(&order.recipe).map_or_else(|_| Vec::new(), |asked| asked.floors.named(&text));
+        let named = asked_with(&order.recipe, &facts)
+            .map_or_else(|_| Vec::new(), |asked| asked.floors.named(&text));
         if !named.is_empty() {
             answer["reserved"] = json!(format!(
                 "the plan names {}, which no order may change. If the change needs it, build nothing and {WAY_OUT}",
@@ -943,7 +1060,7 @@ impl Orders {
             ));
         }
         body["by"] = json!(self.threads.families(thread)?);
-        let asked = asked(&order.recipe).map_err(refused)?;
+        let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
         if !asked.added.steps.is_empty() || fields.contains_key("steps") {
             body["steps"] = asked.added.answered(fields.get("steps")).map_err(refused)?;
         }
@@ -956,6 +1073,7 @@ impl Orders {
             // The order as it was before the read: a step taken meanwhile voids it.
             let order = self.carried(thread, "order submit")?;
             let facts = self.storage.order_facts(&order.id)?;
+            let asked = asked_with(&order.recipe, &facts).map_err(refused)?;
             if review::any(&facts) && body["findings"].is_null() {
                 return Err(refused(
                     "a review ended: say with `--findings` what became of each finding, or that there was none".into(),
@@ -1029,15 +1147,38 @@ impl Orders {
         if !inside {
             return Err(refused("give a path inside this folder".into()));
         }
-        let plan = plan_text(&thread.dir)
-            .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
-        let digest = sha256_hex(&plan);
         let facts = self.storage.order_facts(&order.id)?;
-        if plan_digest(&facts) != Some(&digest) {
-            return Err(refused(
-                "PLAN.md changed since it was handed over: run `fleet order plan` first".into(),
-            ));
-        }
+        let digest = match plan_text(&thread.dir) {
+            Ok(plan) => {
+                let digest = sha256_hex(&plan);
+                if plan_digest(&facts) != Some(&digest) {
+                    return Err(refused(
+                        "PLAN.md changed since it was handed over: run `fleet order plan` first"
+                            .into(),
+                    ));
+                }
+                digest
+            }
+            Err(why) => {
+                let missing = matches!(
+                    Path::new(&thread.dir).join("PLAN.md").symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                );
+                match (missing, plan_digest(&facts)) {
+                    (true, Some(recorded)) => recorded.to_string(),
+                    (true, None) => {
+                        return Err(refused(
+                            "hand the plan over first: `fleet order plan`".into(),
+                        ));
+                    }
+                    (false, _) => {
+                        return Err(refused(format!(
+                            "PLAN.md at the root of this folder: {why}"
+                        )));
+                    }
+                }
+            }
+        };
         // A linked folder on the way can lead anywhere.
         let place = Path::new(&thread.dir).canonicalize();
         let folder = Path::new(&thread.dir).join(&path);
@@ -1060,23 +1201,49 @@ impl Orders {
     }
 
     /// Lets the reviewers be asked again once the owner mended why they failed,
-    /// or to check what its agent alone answered. That ask is for the version of
-    /// now, and names the axes that wait for it.
+    /// to check what its agent alone answered, or to unlock reserved paths for this
+    /// order (with mandatory Threat review on every version touching them).
     pub async fn retry(self: &Rc<Self>, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
-        only(&fields, &["id"], "order-retry")?;
+        only(&fields, &["id", "allow"], "order-retry")?;
+        let allow = parse_allow(fields.get("allow"))?;
         let order = self.goes_on(&text(&fields, "id")?, "retry")?;
         let (judgement, pull) = self.judged(&order)?;
-        let body = match pull {
-            Some(pull) if !judgement.contested.is_empty() => {
-                json!({ "contested": judgement.contested, "change": pull.change })
+        let mut body = json!({});
+        if let Some(pull) = pull {
+            let mut axes = judgement.contested.clone();
+            if !judgement.stuck.is_empty() {
+                body["reset"] = json!(judgement.stuck);
+                for axis in &judgement.stuck {
+                    if !axes.contains(axis) {
+                        axes.push(axis);
+                    }
+                }
             }
-            _ => json!({}),
-        };
+            if !axes.is_empty() {
+                body["contested"] = json!(axes);
+                body["change"] = json!(pull.change);
+            }
+        }
+        if !allow.is_empty() {
+            body["allow"] = json!(allow);
+        }
         self.storage
             .step_order(&order, order.phase, "retry", "owner", &body)?;
-        self.settled(&order.id)?;
+        if !allow.is_empty() {
+            let refreshed = self.known(&order.id)?;
+            match self.look_at(&refreshed).await {
+                Ok(held) => self.looked(&order.id, held),
+                Err(Look::Storage(error)) => return Err(error),
+                Err(Look::Unread(why)) => self.unread(&order.id, &why),
+            }
+        } else {
+            self.settled(&order.id)?;
+        }
         self.review_due(&order.id).await?;
+        if !allow.is_empty() {
+            self.drive(&order.id).await?;
+        }
         self.summary(&self.known(&order.id)?)
     }
 
@@ -1245,8 +1412,17 @@ fn next(
     }
     let others = pull.and_then(|pull| pull.optional.as_ref());
     let others = others.map(Optional::told).unwrap_or_default();
+    let waivers = if merges(order.phase, judgement) {
+        match review::chief_waivers(facts) {
+            0 => String::new(),
+            1 => "; includes 1 Chief-approved waiver".into(),
+            n => format!("; includes {n} Chief-approved waivers"),
+        }
+    } else {
+        String::new()
+    };
     if let Some(hold) = &judgement.hold {
-        return Ok(("owner", format!("{hold}{others}")));
+        return Ok(("owner", format!("{hold}{waivers}{others}")));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         let opened = last(facts, "opened").is_some_and(|fact| {
@@ -1262,7 +1438,7 @@ fn next(
         };
         return Ok((
             "owner",
-            format!("merge {} on GitHub{look}{others}", pull.url),
+            format!("merge {} on GitHub{look}{waivers}{others}", pull.url),
         ));
     }
     let work = match judgement.first_missing() {
@@ -1342,10 +1518,10 @@ fn again(slug: &str, turn: usize) -> String {
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc<Asks>) {
     Rc::clone(&orders).watch();
-    let asks = Rc::clone(asks);
+    let caller_asks = Rc::clone(asks);
     let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {
         let states = [ThreadState::Working, ThreadState::Blocked];
-        let (_, thread) = asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
+        let (_, thread) = caller_asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
         Ok(thread)
     });
     let (plan, of) = (Rc::clone(&orders), Rc::clone(&caller));
@@ -1394,12 +1570,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
             async move { orders.resume(params.as_ref()).await }
         }),
     );
-    let status = Rc::clone(&orders);
+    let (status, of) = (Rc::clone(&orders), Rc::clone(&caller));
     methods.insert(
         "order-status".into(),
         sync_method(Access::Session, move |params, ctx| {
             no_params(&params, "order-status")?;
-            status.status(&caller(&ctx)?)
+            status.status(&of(&ctx)?)
         }),
     );
     let start = Rc::clone(&orders);
@@ -1448,13 +1624,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
             async move { orders.study_call(params.as_ref()).await }
         }),
     );
-    let show = Rc::clone(&orders);
+    let (show, show_asks) = (Rc::clone(&orders), Rc::clone(asks));
     methods.insert(
         "order-show".into(),
-        sync_method(Access::Owner, move |params, ctx| {
+        sync_method(Access::Any, move |params, ctx| {
             let caller = (ctx.caller)();
-            owner_or_direct_chief(&show.storage, &caller, "order show", "reads orders")?;
-            show.show(params.as_ref())
+            show.show_for(&show_asks, &caller, params.as_ref())
         }),
     );
     methods.insert(

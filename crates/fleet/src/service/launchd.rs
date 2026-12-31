@@ -18,7 +18,7 @@ fn string(value: &str) -> String {
 
 pub fn render_plist(input: &Definition<'_>) -> String {
     let log = input.log.to_string_lossy();
-    let root = input.root.to_string_lossy();
+    let working_dir = input.working_dir.to_string_lossy();
     let mut lines = vec![
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>".to_string(),
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">".to_string(),
@@ -29,7 +29,7 @@ pub fn render_plist(input: &Definition<'_>) -> String {
         "  <array>".to_string(),
         format!("    {}", string(&daemon_bin(input.root))),
         "  </array>".to_string(),
-        format!("  <key>WorkingDirectory</key>{}", string(&root)),
+        format!("  <key>WorkingDirectory</key>{}", string(&working_dir)),
         "  <key>EnvironmentVariables</key>".to_string(),
         "  <dict>".to_string(),
     ];

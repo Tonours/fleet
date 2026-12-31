@@ -41,7 +41,8 @@ The daemon identifies the caller from its process, never from an argument. Anyth
 | A thread's controllers | `thread follow`, `thread handback`, `job stop` for that thread |
 | Owner, the interlocutor, and the coordinator or specialist that queued the item | `queue remove` |
 | Owner, and the caller that set the follow-up | `followup cancel` |
-| Owner or the interlocutor's exchange pane | `review`, `thread prune`, `order show` |
+| Owner or the interlocutor's exchange pane | `review`, `thread prune` |
+| Owner, the interlocutor's exchange pane or Desktop turn, or a live order thread for its own open order | `order show` |
 | Owner, the chief acting on your own request (below), and the specialist or coordinator that controls the thread | `thread steer` |
 | Owner or any open session | `react`, `topo`, `control`, `logs`, `metrics`, `day`, `schedule list <after-routine-name>`; the `board`, `series` and `timeline` methods behind them. An ended session or an unverified caller is refused. Sessions get the board view; opening an item (a question, a proposal or an unknown effect) goes through `item` and stays with the owner and the interlocutor. |
 | OS owner outside Fleet panes | `order start`, `order abandon`, `order suspend`, `order resume`, `run`, `mode <name>`, `phone pair`, `phone test`, `schedule edit`, `automation acknowledge`, `ahead list`, `ahead show`, `ahead cancel`, `ahead retry`, `ahead settle`, `ahead publish`; the independent `watchdog` process uses owner-only observation methods |
@@ -385,11 +386,11 @@ When the task names something the recipe or the project reserves, the answer say
 
 The order keeps the text and digest of `workflow/runtime/factory-recipe.json`, read in the Claude home where Etabli installs it. A later recipe does not change an open order. A missing recipe, or one with another `schema_version`, refuses the start.
 
-`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too, and no other session does. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
+`fleet order show` lists the open orders: title, phase, thread, and who acts next, with the `projects` that take orders and the `repos` of those that have several. The chief reads it too. A live thread carrying an open order may also read its own order (`fleet order show` or `fleet order show <own-id>`), and no other order. With an id it adds each piece of evidence with what it lacks, the PR as last read, and every recorded step.
 
 `fleet order abandon` closes an order and records why. Its thread and branch stay: end the thread with `fleet thread resolve`.
 
-On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. It is woken by failed checks, by name, never by a review or a comment. You merge on GitHub.
+On every branch its agent worked on, before and after its PR exists, an open order closes Fleet's other ways out: `fleet merge` is refused to you as to `generalist`, no "ready for review" notice is sent, and neither the board's *To merge* nor the PR recap lists the PR before the order closes. The agent opens the PR as a draft and leaves it one. Direct PR wakes (reviews, comments, passed or failed checks) are suppressed; Fleet wakes the agent only through the order's own loop when required evidence is missing or fails. You merge on GitHub.
 
 About once a minute, the daemon reads the PRs of the order's branches on GitHub and works out how far the order is. No agent moves it.
 
@@ -406,13 +407,13 @@ About once a minute, the daemon reads the PRs of the order's branches on GitHub 
 - When the base branch requires none, [every check that reported](factory.md#when-the-base-requires-no-check) on the last commit counts instead. From its start, `caution` says that such an order proves less.
 - The branch must hold the last commit of its base before the order is `ready`. A new base takes `ready` back, and so does a new push until its own evidence is in.
 - An order is held for you, with the reason in `hold`, when its PR is closed, when several open PRs come from [the branches its folder was on](factory.md#what-holds-an-order), when no check ran and the base branch requires none, when two reviewers failed, when only its agent answered what the [last round of a review](#reviews-of-an-order) blocks on, or when its agent gives nothing or can run nothing (below).
-- A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts, and again when its plan names one. It puts the file back, or asks you to abandon the order: no other answer lifts this.
+- A change that touches a path the recipe or the project reserves shows `paths.reserved`, and gets no review. Its agent is told these names when it starts, and again when its plan names one. It puts the file back, or asks you either to unlock the path with `fleet order retry <id> --allow <path>` (which moves it to mandatory Threat review on every version) or to abandon the order.
 - A change that touches a folder the recipe opens, such as `.claude`, stays on the line with all that this folder holds. Each version owes a Threat review, and `--no-threat` is refused ([ADR 0070](adr/0070-an-order-may-change-claude-for-a-threat-review.md)).
 - When GitHub or git cannot be read, the order stays as it was. Once a PR was read, `stale` is then true, `next` says why, and the evidence taken from that read is `unread` until the next one.
 
 When the agent rests while the next piece is its own, Fleet wakes it with the list of what is missing: after 3 minutes of rest, then 9, then 27, whether its thread sleeps or not. Work left in the background of its pane makes it wait the 27 minutes. Nothing wakes it while a check or a review runs, one of its jobs runs, or its question waits for you. After three wakes for the same thing that brought nothing new, the order is held for you. `fleet order retry <id>` starts over.
 
-Before a wake, Fleet runs its own command as the guard of each agent does. When it does not answer within 10 seconds, because a security tool removed it for example, every command of the agent is refused and no wake can help. The order is then held, `hold` names the file that is gone, and you are told once. Until it is back, a failed check wakes nobody either. A base that moved holds nothing, since Fleet brings it in without the agent, unless GitHub refuses it. Fleet tries again at each look: put the file back, and the order goes on by itself. Its agent gets one more wake, even after its three.
+Before a wake, Fleet runs its own command as the guard of each agent does. When it does not answer within 10 seconds, because a security tool removed it for example, every command of the agent is refused and no wake can help. The order is then held, `hold` names the file that is gone, and you are told once. Until it is back, nothing wakes the agent. A base that moved holds nothing, since Fleet brings it in without the agent, unless GitHub refuses it. Fleet tries again at each look: put the file back, and the order goes on by itself. Its agent gets one more wake, even after its three.
 
 Fleet does the last steps itself. When only the base moved, it updates the branch on GitHub, once per commit; if that conflicts, the agent is woken to merge it. Once the order is `ready`, it takes the PR out of draft and tells you, as for any PR that is ready for review. An order held for you is told the same way, with the reason, until it goes on.
 
@@ -630,8 +631,8 @@ Once the change is handed over and its required checks pass, Fleet runs Etabli's
 - A finding or an open question blocks when it is `high`, whatever the verdict says. So does one with a grade that Fleet does not know, and a `BLOCK` that names nothing counts for one. The agent fixes or refutes it and submits again, and a second round reads the change. Each reviewer is told what `high` is for: a part of the request that is not done, something that worked and no longer does, data that is lost or exposed ([ADR 0072](adr/0072-a-review-blocks-by-what-it-found.md)).
 - What is `medium` or `low` is a remark. It takes no round and wakes no agent: read it before you merge, in `fleet order show <id>` or in [**Usine**](desktop.md#usine).
 - When the second round blocks too, no review starts by itself and the agent's `--findings` lifts nothing. Once the agent has answered and given the rest, the order waits for you, with the number of objections in `hold`: `fleet order show <id>` has each one and the answer. `fleet order retry <id>` has the change checked once more, or merge its PR on GitHub as it is. A new version waits for its agent, then for you again ([ADR 0068](adr/0068-an-objection-that-only-its-author-answered-waits-for-the-owner.md)).
-- A review that follows a blocking one is told each objection, the first commit that was blocked and the files that changed since, never what the agent answered. It has to say of each one that it is answered, and name a line of the code that shows it, else that one blocks again.
-- Each reviewer also reads the answers on record to the questions of the order's agent, and who gave them. Yours are part of the request, for what they say: to do what you allowed is no finding, and no reason for an earlier objection to stand. An answer that an AI gave in your place, or another agent, settles a detail and allows nothing. Neither does what the agent or its plan says that you want ([ADR 0073](adr/0073-a-reviewer-reads-what-the-owner-answered.md)).
+- A review that follows a blocking one is told each objection, the first commit that was blocked and the files that changed since, never what the agent answered. It has to say of each one that it is answered, and name either a line of the code that shows it or a recorded `owner answer <N>` (or `chief answer <N>` on Logic for a deferred/split scope item), else that one blocks again.
+- Each reviewer also reads the answers on record to the questions of the order's agent, and who gave them. Yours are part of the request, for what they say: to do what you allowed is no finding, and no reason for an earlier objection to stand. An answer of the Chief of Staff (`interlocutor`) answering in your place also carries authority for Logic scope and split decisions (your answer overrides it if they conflict, it never waives Threat objections, and any Chief-approved waiver is recorded as a `medium` remark and flagged before merge). An answer of another agent settles a detail and allows nothing. Neither does what the agent or its plan says that you want ([ADR 0073](adr/0073-a-reviewer-reads-what-the-owner-answered.md)).
 - A clean Logic review counts for its change alone: what changes later is read again, in rounds of its own. After five Logic reviews the order is held. A clean Threat review counts for the order, since Logic reads what changes later, unless two rounds in a row blocked before it or the later version changes what the recipe opens.
 - After two failed reviewers the order is held, with the reason. `fleet order retry <id>` lets Fleet ask again.
 - A review cut by a restart counts if its report was written, and else runs again. That costs no attempt. One whose process outlived Fleet is waited for.
@@ -641,9 +642,9 @@ Once the change is handed over and its required checks pass, Fleet runs Etabli's
 
 Reports stay in `orders/<id>/` of the data directory, and the findings are kept with the order.
 
-### fleet order retry \<order-id\>
+### fleet order retry \<order-id\> [--allow \<path\>]...
 
-Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why. When the order waits because only its agent answered what a review blocks on, it starts that review once more.
+Lets Fleet go on with an order it held after failed reviewers, too many reviews or wakes that brought nothing, once you mended why. When the order waits because only its agent answered what a review blocks on, it starts that review once more. Passing one or more `--allow <path>` flags (clean relative path or name) unlocks those paths on this open order and requires a Threat review on every version touching them (while still keeping project-reserved `keep` names protected beneath a subpath).
 
 ### fleet order suspend and fleet order resume
 
@@ -658,7 +659,7 @@ The branch, the PR and the thread stay as they are. The time spent aside is left
 
 ### fleet order archive \<path\>
 
-The agent of an order hands over the archive of the built plan, a path inside its folder. Fleet refuses it unless the file has the line `- Status: IMPLEMENTED` and a `- Source plan SHA-256:` line with the digest of the `PLAN.md` last handed over, which must still be there. Its text is kept with the order, so it outlives the folder.
+The agent of an order hands over the archive of the built plan, a path inside its folder. Fleet refuses it unless the file has the line `- Status: IMPLEMENTED` and a `- Source plan SHA-256:` line with the digest of the `PLAN.md` last handed over. If `PLAN.md` still exists at the root it must match that digest unchanged; if it was already moved or deleted, Fleet validates against the digest recorded by `fleet order plan`. Its text is kept with the order, so it outlives the folder.
 
 ### fleet order status
 
@@ -778,7 +779,7 @@ A run inspects at most 50 resolved rows, within a 30-second assessment budget, a
 
 ### fleet thread sleep \<thread\>
 
-Puts a `working` thread to sleep now, PR or not: closes its session and pane, keeps its worktree, and logs `thread <id> sleeping: the owner put it to sleep`. Its pane must be `idle` or `done`, with no open question, undelivered answer or pending wake; otherwise it answers `thread <id> stays awake: <why>` and changes nothing. A thread already sleeping answers its state; any other state, a thread with no open pane or one on another host is refused. Without a PR nothing wakes it on a schedule: a [`thread steer`](#steer-a-thread-or-stop-a-job), an answer or a wake rule does. See [Sleep and wake](threads.md#sleep-and-wake).
+Puts a `working` thread to sleep now, PR or not: closes its session and pane, keeps its worktree, and logs `thread <id> sleeping: the owner put it to sleep`. Its pane must be `idle` or `done`, with no open question, undelivered answer, pending wake or unanswered ask typed less than 30 s ago; otherwise it answers `thread <id> stays awake: <why>` and changes nothing. A thread already sleeping answers its state; any other state, a thread with no open pane or one on another host is refused. Without a PR nothing wakes it on a schedule: a [`thread steer`](#steer-a-thread-or-stop-a-job), an answer or a wake rule does. See [Sleep and wake](threads.md#sleep-and-wake).
 
 ### fleet thread start
 

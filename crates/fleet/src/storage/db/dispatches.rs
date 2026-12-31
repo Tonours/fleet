@@ -312,6 +312,18 @@ impl Storage {
         })
     }
 
+    /// Whether another machine placed `thread` here.
+    pub fn was_placed(&self, thread: &str) -> Result<bool, StorageError> {
+        self.with("read thread receipt", |conn| {
+            let placed: Option<i64> = query_value(
+                conn,
+                "SELECT 1 FROM dispatch_receipts WHERE thread = ? LIMIT 1",
+                [thread],
+            )?;
+            Ok(placed.is_some())
+        })
+    }
+
     /// The thread that a dispatch started here.
     pub fn dispatch_receipt(&self, dispatch: &str) -> Result<Option<Receipt>, StorageError> {
         self.with("read dispatch receipt", |conn| receipt_on(conn, dispatch))

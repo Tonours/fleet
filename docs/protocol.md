@@ -89,7 +89,7 @@ These handlers accept fewer callers than their gate, whatever the target. A Desk
 | `board`, `series`, `metrics`, `timeline`, `day`, `schedule-list`, `react`, `desktop-feed`, `desktop-reviews`, `desktop-snapshot` | The owner or any open Fleet session |
 | `item`, `config-show` | The owner or an open session of the chief |
 | `review`, `thread-prune` | The owner or the chief's exchange pane |
-| `order-show` | The owner, the chief's exchange pane or its Desktop turn |
+| `order-show` | The owner, the chief's exchange pane or its Desktop turn, or a live order thread reading its own open order |
 | `schedule-edit`, `watchdog-snapshot`, `watchdog-report` | The owner only |
 
 The [CLI reference](cli.md#who-may-call-what) gives the callers of each command.
@@ -589,7 +589,7 @@ version. Parameters below are required unless marked optional. Use the
 | `order-abandon` | `owner-terminal` | `id`, `reason` | Closed order | `internal` |
 | `order-archive` | `session` | `path` of the archive, inside the thread's folder | As `order-status` | `internal` |
 | `order-plan` | `session` | None | `order`, digest of the `plan`, `answer: go` and, when the plan names a reserved path, `reserved` | `internal` |
-| `order-show` | `owner` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `expectations`, `pull`, `hold` and steps | `internal` |
+| `order-show` | `any` | Optional `id` | `orders` that go on with the `projects` that take some and the `repos` of those that have several, or one order with its `evidence`, `expectations`, `pull`, `hold` and steps | `internal` |
 | `order-retry` | `owner-terminal` | `id` | The order | `internal` |
 | `order-suspend` | `owner-terminal` | `id`, `reason` | The order | `internal` |
 | `order-resume` | `owner-terminal` | `id` | The order | `internal` |

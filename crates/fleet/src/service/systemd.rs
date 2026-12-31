@@ -102,7 +102,7 @@ pub(super) fn render_service(service: &Service<'_>) -> Result<String, String> {
 /// The daemon's unit. Panes outlive a restart (`KillMode`), and a pane that runs
 /// out of memory does not take the daemon with it (`OOMPolicy`).
 pub fn render_unit(input: &Definition<'_>) -> Result<String, String> {
-    let directory = literal(&input.root.to_string_lossy())?;
+    let directory = literal(&input.working_dir.to_string_lossy())?;
     render_service(&Service {
         description: "Fleet daemon",
         binary: &daemon_bin(input.root),
@@ -299,14 +299,17 @@ mod tests {
     fn a_unit_gives_back_the_program_and_the_path_it_was_written_with() {
         let env = [("PATH".to_string(), AWKWARD.to_string())];
         let root = Path::new("/opt/fleet 100%");
+        let data = Path::new("/var/lib/fleet data");
         let unit = render_unit(&Definition {
             label: "x",
             root,
+            working_dir: data,
             log: Path::new("/l"),
             env: &env,
         })
         .unwrap();
         assert!(unit.contains("ExecStart=\"/opt/fleet 100%%/bin/fleet-daemon\"\n"));
+        assert!(unit.contains("WorkingDirectory=/var/lib/fleet data/\n"));
         assert!(unit.contains("Environment=\"PATH=/a b/%%h/${HOME}/\\\"q\\\"/back\\\\slash/é\"\n"));
         assert!(is_valid(&unit));
         assert!(uses_daemon(&unit, root));

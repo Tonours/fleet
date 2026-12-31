@@ -45,7 +45,7 @@ use super::panes::{
 };
 use super::shows::with_settings;
 use super::socket::{CallError, CallResult, LocalFuture};
-use super::tasks::{Done, spawn_eager};
+use super::tasks::{Done, spawn_eager, spawn_tracked};
 use super::thread_context;
 use crate::board::render::clean;
 use crate::config::schema::{
@@ -141,6 +141,8 @@ pub const PR_SWEEP_MS: u64 = 60_000;
 const QUIET_PR_SWEEPS: u64 = 5;
 const BUSY_WAIT_MS: u64 = 30_000;
 const BUSY_POLL_MS: u64 = 50;
+/// How long a session stays open after an ask was typed into it.
+const JUST_ASKED_MS: i64 = 30_000;
 const SLEEP_AFTER_MS: i64 = 2 * 60_000;
 const GH_TIMEOUT_MS: u64 = 30_000;
 const PR_FIELDS: &str =
@@ -666,6 +668,8 @@ pub struct Placed {
     pub order: Option<String>,
     /// What the project of that order adds to its line.
     pub line: Vec<String>,
+    /// Another machine placed it here: it starts no thread.
+    pub alone: bool,
 }
 
 impl From<&ThreadRecord> for Placed {
@@ -686,6 +690,7 @@ impl From<&ThreadRecord> for Placed {
             relay: None,
             order: None,
             line: Vec::new(),
+            alone: false,
             done_when: thread.done_when.clone(),
         }
     }
@@ -3006,10 +3011,11 @@ impl Threads {
 
     fn gated(&self, thread: &Placed) -> CallResult<Placed> {
         let mut placed = thread.clone();
+        placed.alone = self.storage.was_placed(&placed.id)?;
         if let Some(order) = self.storage.open_order_of(&placed.id)? {
             placed.plan = order.phase == crate::storage::db::OrderPhase::Planning;
-            placed.line = super::orders::told(&order.recipe);
             let facts = self.storage.order_facts(&order.id)?;
+            placed.line = super::orders::told(&order.recipe, &facts);
             placed.task += &super::orders::expected::told(&facts);
             placed.order = Some(order.id);
         } else if placed.plan && self.storage.plan_answered(&placed.id)? {

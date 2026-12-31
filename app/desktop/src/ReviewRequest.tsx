@@ -647,7 +647,7 @@ export function ReviewRequest({
                   onChange={(e) => at(e.target.value)}
                 />
               </label>
-              <div className={actions}>
+              <div data-part="sends" className={actions + ' [--inset:min(1rem,5vw)]'}>
                 <Button
                   variant="outline"
                   disabled={blocked}
@@ -790,7 +790,7 @@ export function ReviewRequest({
               et les liens. Fleet ajoute les deux liens GitHub, et envoie le tout sur une ligne.
             </small>
             {quota && <Unkept className="mt-3" />}
-            <div className={actions}>
+            <div data-part="sends" className={actions + ' [--inset:min(1rem,5vw)]'}>
               <Button
                 variant={lead}
                 disabled={disabled || blocked || !result || !chosen || !text || !!extra}

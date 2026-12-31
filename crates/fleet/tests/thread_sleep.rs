@@ -235,6 +235,22 @@ impl T {
         self.env.log()
     }
 
+    /// Steers `t1` as its owner and lets Fleet type it.
+    async fn steer(&self) {
+        fleet::daemon::routing::steer(
+            &self.env.storage,
+            &fleet::peer::caller::Caller::Owner,
+            Some(&json!({"id": "t1", "request": "Look again."})),
+        )
+        .expect("steer");
+        let before = self.panes.prompt_count();
+        self.env.threads.steered("t1");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(self.panes.prompt_count(), before + 1, "{:?}", self.log());
+    }
+
     fn at_head(&self) {
         self.gh
             .set(&json!({ "prs": [pr(&[("headRefOid", json!(self.head))])] }));
@@ -1494,6 +1510,49 @@ fn the_owner_cannot_put_a_working_asking_or_woken_thread_to_sleep() {
             assert!(t.panes.ended().is_empty());
             assert_ne!(t.state(), ThreadState::Sleeping);
         }
+    });
+}
+
+#[test]
+fn an_idle_agent_does_not_fall_asleep_just_after_a_steer() {
+    run(async {
+        let t = setup();
+        t.t1();
+        t.at_head();
+        t.steer().await;
+        t.cycle().await;
+        t.cycle().await;
+        assert_eq!(t.state(), ThreadState::Working);
+        skew_clock(30_000);
+        t.cycle().await;
+        assert_eq!(t.state(), ThreadState::Sleeping, "{:?}", t.log());
+    });
+}
+
+#[test]
+fn the_owner_cannot_put_an_agent_to_sleep_just_after_a_steer() {
+    run(async {
+        let t = setup();
+        t.t1();
+        t.steer().await;
+        let sleep = || {
+            let threads = Rc::clone(&t.env.threads);
+            async move { threads.sleep_owner(Some(&json!({ "id": "t1" }))).await }
+        };
+        assert_eq!(
+            sleep().await.expect_err("refused").message(),
+            "thread t1 stays awake: its agent was just given an ask"
+        );
+        assert!(t.panes.ended().is_empty());
+        t.panes.set_status(WORKING);
+        assert_eq!(
+            sleep().await.expect_err("refused").message(),
+            "thread t1 stays awake: its agent is working"
+        );
+        t.panes.set_status(IDLE);
+        skew_clock(30_000);
+        sleep().await.expect("sleep 30 s later");
+        assert_eq!(t.panes.ended(), vec!["s-t1"]);
     });
 }
 

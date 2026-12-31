@@ -45,7 +45,7 @@ export function AlertDialog({
       <Base.Portal>
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
-        <Base.Popup className="layer fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay">
+        <Base.Popup className="layer fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay">
           <Back close={() => root.current?.close()} />
           <Keyboard />
           <div data-part="dialog-body" className="min-h-0 overflow-y-auto p-4 wrap-anywhere">
@@ -54,7 +54,7 @@ export function AlertDialog({
               {children}
             </Base.Description>
           </div>
-          <div className="flex flex-wrap justify-end gap-2 rounded-b-lg bg-surface-subtle px-4 py-3">
+          <div className="flex flex-wrap justify-end gap-2 rounded-b-lg bg-surface-subtle px-4 py-3 thin:py-1">
             <Base.Close render={<Button variant="outline" />}>Annuler</Base.Close>
             <Base.Close
               render={<Button variant={variant} disabled={disabled} />}

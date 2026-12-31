@@ -834,6 +834,13 @@ test(
       fingerprint: recycledSol.messageCapability!.profileIdentity!.fingerprint,
     });
 
+    // Closed, its list still follows the profiles: a letter on its button takes one of those that are there now.
+    rig.chat.state.profiles = [profiles[0], recycledSol, syntheticProfileOption({ id: 'zeta', provider: 'pi', model: 'zai/zeta-9', available: true })];
+    await rig.refresh();
+    await expect(page.getByRole('option', { name: /zeta-9/, includeHidden: true })).toBeAttached();
+    await trigger.press('z');
+    await expect(trigger).toContainText('zeta-9');
+
     // 3. Removed profile (bound v2 record whose ID disappeared): recover back to default via keyboard, keeping remote target untouched.
     await page.evaluate((removedJson) => {
       localStorage.setItem('fleet:dialogue:local:profile', removedJson);

@@ -107,6 +107,65 @@ test('clearing still hides the chat when local storage refuses writes', { tag: '
   await expect(turns(page)).toHaveCount(2);
 });
 
+test('a new conversation says at the foot of the chat that it is on its way, and moves nothing', { tag: '@flow' }, async ({ page }) => {
+  const now = Date.parse('2026-12-15T10:00:00Z');
+  await page.clock.install({ time: now });
+  const rig = await open(page, clock(true), true, true, { now });
+  seedMessages(rig.chat, 2);
+  await rig.refresh();
+  await expect(turns(page)).toHaveCount(2);
+  const foot = page.locator('[data-part=composer]');
+  const places = () => foot.locator('textarea, button').evaluateAll((all) => all.map((el) => JSON.stringify(el.getBoundingClientRect())));
+  const [before, says] = [await places(), await composer(page).getAttribute('placeholder')];
+  const held = rig.holdRequest('fresh');
+  await choose(page, 'Nouvelle conversation…');
+  const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Nouvelle conversation', exact: true });
+  await expect(yes).toBeVisible();
+  await page.clock.pauseAt(now + 60_000);
+  await yes.click();
+  // An answer that comes at once changes no word, and what it holds meanwhile does not blink.
+  await expect(foot.getByRole('combobox')).toHaveCSS('transition-delay', /^0\.3s/);
+  await page.clock.runFor(250);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(composer(page)).toHaveAttribute('placeholder', says!);
+  await expect(foot.locator('[data-part=turning]')).toHaveCount(0);
+  await page.clock.runFor(100);
+  const waits = foot.getByRole('button', { name: 'Nouvelle conversation…' });
+  await expect(waits).toBeFocused();
+  await expect(waits.locator('[data-part=turning]')).toBeVisible();
+  await expect(composer(page)).toHaveAttribute('placeholder', 'Nouvelle conversation…');
+  expect(await places()).toEqual(before);
+  // Its menu waits too, whatever opens it.
+  for (const press of [() => waits.click({ force: true }), () => page.keyboard.press('ArrowDown'), () => page.keyboard.press('ArrowUp')]) {
+    await press();
+    await page.clock.runFor(100);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  }
+  held.pass();
+  await expect(turns(page)).toHaveCount(0);
+  await expect(foot.locator('[data-part=turning]')).toHaveCount(0);
+  await expect(composer(page)).toHaveAttribute('placeholder', says!);
+  await expect(foot.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' })).toBeFocused();
+});
+
+test('what the field says of a new conversation is whole, however large its text', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => (document.documentElement.style.fontSize = '32px')));
+  const rig = await open(page, clock(true), true, true);
+  const size = () => composer(page).evaluate((el) => ({ height: el.clientHeight, cut: el.scrollHeight - el.clientHeight }));
+  const { height } = await size();
+  const held = rig.holdRequest('fresh');
+  await choose(page, 'Nouvelle conversation…');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Nouvelle conversation', exact: true }).click();
+  await expect(composer(page)).toHaveAttribute('placeholder', 'Nouvelle conversation…');
+  const waits = await size();
+  expect(waits.cut).toBe(0);
+  expect(waits.height).toBeGreaterThan(height);
+  held.pass();
+  await expect(composer(page)).not.toHaveAttribute('placeholder', 'Nouvelle conversation…');
+  expect(await size()).toEqual({ height, cut: 0 });
+});
+
 test('a new conversation starts the chief without context after a confirmation', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, clock(true), true, true);
   const calls = journal(rig.chat);

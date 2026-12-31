@@ -119,7 +119,10 @@ const levels = (part: Locator) =>
     const canvas = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
     const shade = (from: Element | null, ink: string[] = []) => {
       const grounds: string[] = [];
-      for (let box = from; box; box = box.parentElement) grounds.unshift(getComputedStyle(box).backgroundColor);
+      for (let box = from; box; box = box.parentElement) {
+        const style = getComputedStyle(box);
+        grounds.unshift(style.backgroundColor, style.backgroundImage === 'none' ? 'transparent' : style.getPropertyValue('--shade'));
+      }
       for (const color of ['white', ...grounds, ...ink]) {
         canvas.fillStyle = color;
         canvas.fillRect(0, 0, 1, 1);
@@ -254,7 +257,7 @@ test(
       expect(await fault(`${composer} { border-radius: ${corner} !important }`, shapes)).toEqual([
         expect.stringContaining('coin ' + corner),
       ]);
-    for (const shadow of ['0 1px 3px #0003', '0 1px 2px 20px #0003'])
+    for (const shadow of ['0 1px 3px #0003', '0 1px 2px 20px #0003', '20px 0 0 #0003'])
       expect(await fault(`${composer} { box-shadow: ${shadow} !important }`, shapes)).toEqual([expect.stringContaining('ombre')]);
     const mark = '[data-part=opening] [data-part=dot]';
     await expect(page.locator(mark)).toHaveCount(1);
@@ -282,8 +285,15 @@ test(
       'Rechercher · anneau coupé',
       'Rechercher · anneau coupé',
     ]);
+    // Whole in a scroller that goes on, a control stays where it is, and the side of its ring stays hidden.
+    const goesOn =
+      '#spaces { display: flex !important; width: 12rem; padding: 1rem 0 1rem 1rem; overflow-x: auto } #spaces > nav { display: none !important }' +
+      '#spaces > button { flex: none !important; width: 11rem !important; margin: 0 !important } #spaces::after { content: ""; flex: none; width: 5rem }';
+    expect(await fault(goesOn, unmarked)).toEqual(['Rechercher · anneau coupé', 'Rechercher · anneau coupé']);
     // The ring of a line is drawn over it, past its two sides.
     expect(await fault('.bleed::after { opacity: 0.5 !important }', unmarked)).toEqual([expect.stringMatching(/ · anneau pâle 2\.\d+$/)]);
+    const over = '.bleed { background: #b4b4b4 !important; outline-color: var(--foreground) !important } .bleed::after { opacity: 0.55 !important }';
+    expect(await fault(over, unmarked), 'read over the ground of its line, not over a paler one').toEqual([]);
     const cut = expect.stringMatching(/ · anneau coupé$/);
     expect(await fault('.bleed { overflow: hidden !important }', unmarked)).toEqual([cut, cut]);
     expect(await fault('[data-part=split] > *::before { content: none !important }', unmarked)).toEqual([
@@ -297,11 +307,13 @@ for (const [reducedMotion, times] of [
   ['no-preference', { button: '0.1s', dialog: 'open 0.18s' }],
   ['reduce', { button: '0s', dialog: 'appear 0.1s' }],
 ] as const) {
-  test(`A gesture takes 100 ms, what arrives takes 180 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
+  test(`What the hand leaves takes 100 ms, what arrives takes 180 ms, the keyboard never waits, ${reducedMotion}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ reducedMotion });
     await open(page, undefined, true, true);
     const search = page.getByRole('button', { name: 'Rechercher' });
-    const lasts = (el: Element) => getComputedStyle(el).transitionDuration.split(', ')[0];
+    const lasts = (el: Element) => getComputedStyle(el).transitionDuration;
+    expect(await search.evaluate(lasts)).toBe('0s');
+    await search.evaluate((el) => el.setAttribute('data-back', ''));
     expect(await search.evaluate(lasts)).toBe(times.button);
     await page.keyboard.press('Control+k');
     const dialog = page.getByRole('dialog', { name: 'Rechercher' });

@@ -19,6 +19,8 @@ The window sorted by kind of object. One request of the owner had a line in each
 
 The rules of behaviour are in [Desktop design](../desktop-design.md).
 
+Amended 2026-12-31: what answers the hand takes no time. A press and a hover show in their first frame, and only what the hand leaves fades. One mark turns on a page and rests when nobody looks, where each one turned without an end.
+
 ## Colours
 
 The values live in `app/desktop/src/style.css`. A text is measured on the ground where it reads least well, over every state of the drawing. AA asks 4.5:1 for a text, 3:1 for the outline of a field, the focus, and a mark that says something no word beside it says. `--done` and `--rest` are quieter: they never stand without their word.
@@ -48,9 +50,12 @@ The values live in `app/desktop/src/style.css`. A text is measured on the ground
 | `--switched` | the chosen half of a switch | `#fff` | – | `#303035` | – |
 | `--lead` | the band of the thing to do now | `#f7f7f8` | – | `#1c1c20` | – |
 | `--done` | the mark of what is behind us, or off | `#a9a9b2` | – | `#6c6c77` | – |
+| `--press` | over the ground of what is pressed | 7 % of `#14141e` | – | 8 % of `#fff` | – |
+| `--press-main` | the same, over the filled button | 20 % of `#fff` | – | 16 % of `#000` | – |
+| `--press-muted` | the quiet words of what is pressed | `#515158` | 5.8 | `#b1b1b9` | 4.8 |
 | `--running` | the mark of what is at work | `#55555f` | 6.8 | `#c4c4cd` | 10.5 |
 | `--past` | the parts of the ring that are given | `#5b5b66` | – | `#a5a5b0` | – |
-| `--rest` | the parts of the ring to come | `#c3c3ca` | – | `#4c4c56` | – |
+| `--rest` | the parts of the ring to come, the track of the mark that turns | `#c3c3ca` | – | `#4c4c56` | – |
 | `--say` | what the Chief or the agent says | `#3f3f47` | 9.3 on `#f2f2f3` | `#c6c6cd` | 8.8 on `#2f2615` |
 | `--under` | the line under a link | `#c4c4cb` | – | `#55555e` | – |
 | `--band` | the band of a file | `#fafafb` | – | `#18181b` | – |
@@ -89,7 +94,8 @@ Sizes are written in `rem`, so that the window still grows by one eighth from 2,
 | Height | button 32 px, wide act of the foot 36, field 44. 44 for anything a finger touches | – |
 | Bar | 56 px high. A tab has 136 to 224 px, the open one 184 at least and 340 at most | – |
 | Icon | 15 px, a line of 1.8 | 16 and 1.8 under a finger |
-| Hover, press | 100 ms | `--quick`, as today |
+| Hover, press | At once, then 100 ms back to rest | `--quick`, which was the time of both ways |
+| The mark that turns | Twelve steps, 3 s for what goes on by itself, 1 s for what one has just asked | `--turn`, `--turn-wait`, new |
 | What arrives | 180 ms, `cubic-bezier(.2, .7, .2, 1)` | `--settle`, which had 160 ms |
 | What leaves | 120 ms, `cubic-bezier(.4, 0, 1, 1)` | `--leave`, new |
 | Depth | A hairline of 1 px. A shadow only under what floats | By night a lighter ground replaces it |

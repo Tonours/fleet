@@ -40,7 +40,11 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await choices.first().hover();
   await save('hover');
   const option = card.locator('[data-part=option]').first();
-  const background = () => option.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const background = () =>
+    option.evaluate((el) => {
+      const { backgroundColor, backgroundImage } = getComputedStyle(el);
+      return `${backgroundColor} ${backgroundImage}`;
+    });
   const hoverBackground = await background();
   await page.mouse.down();
   expect(await background()).not.toBe(hoverBackground);

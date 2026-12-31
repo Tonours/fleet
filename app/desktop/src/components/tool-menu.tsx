@@ -1,7 +1,7 @@
 import { Menu } from '@base-ui/react/menu';
-import { createContext, useContext, useRef, type ReactElement, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Back } from '../back';
-import { fades } from '../fades';
+import { fades, Lines } from '../fades';
 import { phone } from '../media';
 import { Kbd } from './ui/kbd';
 
@@ -62,13 +62,17 @@ export function ToolMenu({
   const popup = useRef<HTMLDivElement>(null);
   const root = useRef<Menu.Root.Actions>(null);
   const chosen = useRef<Tool>(undefined);
+  const [open, setOpen] = useState(false);
   /** The menu leaves a frame after it closes: a click or a key can have given the focus to something else by then. */
   const elsewhere = () => document.activeElement !== document.body && !popup.current?.contains(document.activeElement);
   return (
     <Menu.Root
       actionsRef={root}
       modal={false}
-      onOpenChange={toggled}
+      onOpenChange={(open) => {
+        setOpen(open);
+        toggled?.(open);
+      }}
       // The line leaves with its menu. A dialog opened before that would give the focus back to
       // nothing, so it opens once the menu is gone, from the button that stays.
       onOpenChangeComplete={(open) => {
@@ -84,7 +88,9 @@ export function ToolMenu({
         <Menu.Positioner ref={fades} side={side} align={align} sideOffset={4} className="z-30">
           <Menu.Popup ref={popup} finalFocus={() => !chosen.current && !elsewhere()} className="picker-list w-60">
             <Back close={() => root.current?.close()} />
-            <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
+            <Lines open={open}>
+              <Choose value={(tool) => (chosen.current = tool)}>{children}</Choose>
+            </Lines>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

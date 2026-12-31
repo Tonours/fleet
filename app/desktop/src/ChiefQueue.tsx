@@ -281,8 +281,8 @@ export function QueuedMessages({ queue, last, held }: {
           {items.map((item, index) => (
             <li key={item.operation} className="flex items-center gap-2">
               <details className="group min-w-0 flex-1">
-                <summary className="flex cursor-pointer list-none items-start gap-1 py-1.5 hover:bg-secondary rounded-sm">
-                  <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
+                <summary className="flex cursor-pointer list-none items-start gap-1 py-1.5 hover:bg-accent rounded-sm">
+                  <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
                   <span className="min-w-0 truncate group-open:whitespace-pre-wrap group-open:wrap-anywhere">{item.message}</span>
                 </summary>
               </details>

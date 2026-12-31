@@ -666,8 +666,11 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
       const [low, high] = [light(a), light(b)].sort((x, y) => x - y);
       return (high + 0.05) / (low + 0.05);
     }
+    /** The ground of each box around, and the shade that the hand lays over it. */
     function backdrop(el: Element | null): string[] {
-      return el ? [...backdrop(el.parentElement), getComputedStyle(el).backgroundColor] : [];
+      if (!el) return [];
+      const style = getComputedStyle(el);
+      return [...backdrop(el.parentElement), style.backgroundColor, ...(style.backgroundImage === 'none' ? [] : [style.getPropertyValue('--shade')])];
     }
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
     const top = dialogs[dialogs.length - 1];
@@ -806,7 +809,7 @@ function marks(page: Page, asked: boolean) {
     const ink = getComputedStyle(document.body).color;
     const main = document.querySelector('main')!;
     const before = document.activeElement as HTMLElement;
-    const [top, pointer] = [main.scrollTop, main.hasAttribute('data-pointer-focus')];
+    const pointer = main.hasAttribute('data-pointer-focus');
     main.removeAttribute('data-pointer-focus');
     const still = document.head.appendChild(document.createElement('style'));
     still.textContent = '*, *::before, *::after { transition: none !important }';
@@ -828,22 +831,17 @@ function marks(page: Page, asked: boolean) {
       const out = (side: 'left' | 'top' | 'right' | 'bottom') =>
         parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) - 0.5 - ((part && parseFloat(style[side])) || 0);
       const { clientWidth, clientHeight } = document.documentElement;
-      const hides = (left: number, top: number, right: number, bottom: number, more = [false, false, false, false]) =>
-        [
-          own.left >= left && own.left - out('left') < left,
-          own.top >= top && own.top - out('top') < top,
-          own.right <= right && own.right + out('right') > right,
-          own.bottom <= bottom && own.bottom + out('bottom') > bottom,
-        ].some((side, i) => side && !more[i]);
+      const hides = (left: number, top: number, right: number, bottom: number) =>
+        (own.left >= left && own.left - out('left') < left) ||
+        (own.top >= top && own.top - out('top') < top) ||
+        (own.right <= right && own.right + out('right') > right) ||
+        (own.bottom <= bottom && own.bottom + out('bottom') > bottom);
       for (let at: Element | null = box; at; at = at.parentElement) {
         const { overflowX, overflowY, position } = getComputedStyle(at);
         if ((part || at !== box) && (overflowX !== 'visible' || overflowY !== 'visible')) {
           const area = at.getBoundingClientRect();
           const [x, y] = [area.left + at.clientLeft, area.top + at.clientTop];
-          // Where the scroller goes on, the browser brings the control into view.
-          const [across, down] = [at.scrollWidth - at.clientWidth, at.scrollHeight - at.clientHeight];
-          const more = [at.scrollLeft > 0, at.scrollTop > 0, at.scrollLeft < across - 1, at.scrollTop < down - 1];
-          if (hides(x, y, x + at.clientWidth, y + at.clientHeight, more)) return true;
+          if (hides(x, y, x + at.clientWidth, y + at.clientHeight)) return true;
         }
         if (position === 'fixed') break;
       }
@@ -857,10 +855,10 @@ function marks(page: Page, asked: boolean) {
       const { box, part, style } = ring;
       if (asked && style.outlineColor !== ink) return 'sans anneau';
       const around = backdrop(box.parentElement);
-      const strength = strengthOf(box) * (part ? parseFloat(style.opacity) : 1);
-      const drawn = over([...around, style.outlineColor], strength);
+      const strength = strengthOf(box);
       const grounds = [over(around), ...(parseFloat(style.outlineOffset) < 0 ? [over(backdrop(box), strength)] : [])];
-      const least = Math.min(...grounds.map((ground) => ratio(drawn, ground)));
+      const drawn = strength * (part ? parseFloat(style.opacity) : 1);
+      const least = Math.min(...grounds.map((ground) => ratio(over([`rgb(${ground})`, style.outlineColor], drawn), ground)));
       if (least < 3) return 'anneau pâle ' + least.toFixed(2);
       return isCut(box, part, style) ? 'anneau coupé' : undefined;
     };
@@ -896,23 +894,27 @@ function marks(page: Page, asked: boolean) {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         if (parts(el).some(({ style }) => style.outlineStyle !== 'none' && parseFloat(style.outlineWidth))) return [name + ' · anneau sans clavier'];
         const rest = look(el);
-        el.focus({ preventScroll: true });
-        if (asked || !el.matches('main, [role=tabpanel], ul, [data-part=subject]')) {
-          const found = fault(el);
-          return found ? [`${name} · ${found}`] : [];
-        }
-        const seen = look(el).some(
-          ({ colors, shadow }, i) =>
-            colors.some((color, side) => differs(color, rest[i].colors[side] ?? [])) ||
-            (shadow !== 'none' && shadow !== rest[i].shadow),
-        );
-        return seen ? [] : [name + ' · rien ne change'];
+        const places: [Element, number, number][] = [];
+        for (let at = el.parentElement; at; at = at.parentElement) places.push([at, at.scrollLeft, at.scrollTop]);
+        // As the keyboard does it: the browser brings the control into view, with the room that its margins ask for.
+        el.focus();
+        const read = () => {
+          if (asked || !el.matches('main, [role=tabpanel], ul, [data-part=subject]')) return fault(el);
+          const seen = look(el).some(
+            ({ colors, shadow }, i) =>
+              colors.some((color, side) => differs(color, rest[i].colors[side] ?? [])) ||
+              (shadow !== 'none' && shadow !== rest[i].shadow),
+          );
+          return seen ? undefined : 'rien ne change';
+        };
+        const found = read();
+        for (const [at, left, top] of places) at.scrollTo(left, top);
+        return found ? [`${name} · ${found}`] : [];
       });
     if (before === document.body) (document.activeElement as HTMLElement).blur();
     else before.focus({ preventScroll: true });
     still.remove();
     if (pointer) main.setAttribute('data-pointer-focus', '');
-    main.scrollTop = top;
     return bare;
   }, asked);
 }
@@ -955,8 +957,9 @@ export function shapes(page: Page) {
           .split(/,(?![^(]*\))/)
           .filter((shadow) => shadow !== 'none' && !shadow.includes('inset'))
           .some((shadow) => {
-            const [, y, blur, spread] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
-            return Math.abs(y) > 1 || blur > 2 || spread > 1;
+            const [x, y, blur, spread] = shadow.replace(/^\s*\w+\([^)]*\)/, '').trim().split(/\s+/).map(parseFloat);
+            // The ground of a line goes on past its two sides.
+            return (Math.abs(x) > 1 && !el.matches('.bleed')) || Math.abs(y) > 1 || blur > 2 || spread > 1;
           });
         return [
           ...(writes(el) && !sizes.includes(style.fontSize) ? [name + ' · texte ' + style.fontSize] : []),

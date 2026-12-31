@@ -12,6 +12,12 @@
 @custom-variant phone {
   @media (width <= 32.5rem), (pointer: coarse) { @slot }
 }
+/* Under a pointer that points at it: not under a finger, nor where the page has put it by itself (`press.ts`). */
+@custom-variant hover {
+  @media (hover: hover) {
+    &:hover:where(:not([data-still])) { @slot }
+  }
+}
 /* Two columns, in a window high enough to pin the request at the top of the first one (`columns` in media.ts). */
 @custom-variant columns (@media (min-width: 75rem) and (min-height: 30rem));
 
@@ -34,7 +40,10 @@
   --chip: #f1f1f3; /* a key */
   --switched: #ffffff; /* the chosen half of a switch */
   --surface-subtle: #f5f5f6; /* the bar, the foot of a dialog, a block of code */
-  --surface-strong: #e6e6ea; /* what is pressed, the line of a menu that Enter would choose */
+  --surface-strong: #e6e6ea; /* the line of a menu that Enter would choose */
+  --press: rgb(20 20 30 / 0.07); /* over the ground of what is pressed */
+  --press-main: rgb(255 255 255 / 0.2); /* the same, over the filled button */
+  --press-muted: color-mix(in srgb, var(--muted-foreground) 75%, var(--foreground)); /* its quiet words, as easy to read as before */
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
@@ -49,7 +58,9 @@
   --warning: #a34a10;
   --destructive: #b53b31;
   --success: #26734e;
-  --rail: #ededf0; /* the row in use on the grey ground of a list */
+  --running: #55555f; /* the arc of the mark that turns */
+  --rest: #c3c3ca; /* its track */
+  --rail: #ededf0; /* on a grey ground, the row in use and what is under the pointer */
   --scrim: rgb(12 14 20 / 0.28); /* over the page behind a dialog */
   --overlay: 0 0 0 1px rgb(20 20 30 / 0.09), 0 16px 40px -10px rgb(20 20 30 / 0.22), 0 2px 8px rgb(20 20 30 / 0.06); /* under what floats, nowhere else */
   /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
@@ -63,11 +74,14 @@
   --radius-control: 0.5rem;
   --radius-inside: 0.375rem;
   --radius-key: 0.3125rem;
-  /* What answers a gesture takes `quick`. What arrives over the page or in it takes `settle` and slows down, what
-     leaves takes `leave` and speeds up. Nothing else moves. */
+  /* What answers the hand takes no time, and goes back to rest in `quick`. What arrives over the page or in it takes
+     `settle` and slows down, what leaves takes `leave` and speeds up. One mark turns: slowly for what goes on by itself,
+     faster for what a press waits for. Nothing else moves. */
   --quick: 100ms;
   --leave: 120ms;
   --settle: 180ms;
+  --turn: 3s;
+  --turn-wait: 1s;
   --out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --in: cubic-bezier(0.4, 0, 1, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
@@ -108,6 +122,8 @@
     --switched: #303035;
     --surface-subtle: #0b0b0d;
     --surface-strong: #303035;
+    --press: rgb(255 255 255 / 0.08);
+    --press-main: rgb(0 0 0 / 0.16);
     --secondary: #222226;
     --muted-foreground: #9d9da7;
     --border: #2e2e34;
@@ -118,6 +134,8 @@
     --warning: #ffab78;
     --destructive: #f0968c;
     --success: #7fcaa2;
+    --running: #c4c4cd;
+    --rest: #4c4c56;
     --rail: #1c1c20;
     --scrim: rgb(0 0 0 / 0.55);
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
@@ -214,7 +232,8 @@
 
 @layer base {
   * { @apply border-border }
-  :root { background: var(--background) }
+  /* What a finger presses says it by itself. */
+  :root { background: var(--background); -webkit-tap-highlight-color: transparent }
   body {
     font: 0.875rem/1.25rem var(--font-sans);
     color: var(--foreground);
@@ -234,9 +253,9 @@
   strong { font-weight: var(--font-weight-semibold) }
   /* What has the keyboard says it by a ring. Where it stands otherwise is at the end. */
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
-  /* A control that comes into view leaves room for its ring. */
+  /* A control that comes into view leaves room for its ring. That of what an action leads to stands further out. */
   :where(button, a, summary, input, textarea, select, [tabindex]) { scroll-margin-block: 0.25rem }
-  :where(button, summary, [role=option], [role=combobox]) { -webkit-tap-highlight-color: transparent }
+  :where([tabindex="-1"]) { scroll-margin-block: 0.375rem }
   :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], textarea, pre) {
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
@@ -259,10 +278,13 @@
       --surface-strong: #38383e;
       --muted-foreground: #a3a3ad;
       --accent: var(--secondary);
+      --rail: var(--secondary);
       --border: #37373e;
       --input: #7c7c88;
     }
   }
+  /* The grey of the bar and of the foot of a dialog is too near to the usual shade of what is under the pointer. */
+  .bg-surface-subtle { --accent: var(--rail) }
   .picker-list {
     max-height: min(28rem, var(--available-height) - max(var(--above), var(--below)));
     max-width: var(--available-width);
@@ -279,15 +301,13 @@
     background: var(--control) padding-box;
     box-shadow: var(--control-depth);
   }
-  .choice-row:where(:not(:has(textarea))):hover { background-color: var(--control-hover) }
+  .choice-row:where(:not(:has(textarea))) {
+    @variant hover { background-color: var(--control-hover) }
+  }
   .choice-row:has(:checked) {
     border-color: var(--primary);
     background-color: var(--secondary);
     box-shadow: inset 0 0 0 0.5px var(--primary);
-  }
-  .choice-row:where(:not(:has(textarea))):active {
-    --muted-foreground: var(--foreground);
-    background-color: var(--surface-strong);
   }
   .choice-row:has(textarea) { border-color: var(--input); background-color: var(--popover); box-shadow: none }
   /* One shape for every field: its text, then its tools on a line of their own. */
@@ -296,6 +316,8 @@
     border: 1px solid var(--input);
     border-radius: var(--radius-card);
     background: var(--popover);
+    /* By night its ground is the one of a dialog: what is under the pointer is lighter there too. */
+    @media (prefers-color-scheme: dark) { --accent: var(--control-hover) }
   }
   .composer-box textarea {
     display: block;
@@ -318,19 +340,27 @@
 }
 
 @layer utilities {
-  /* A key needs a firmer ground on a grey one: what is in use, the foot of a dialog. */
-  :is(.choice-row:is(:hover, :has(:checked)), [cmdk-item][data-selected=true], [data-highlighted], [data-part=dialog-foot]) kbd {
+  /* A key needs a firmer ground on a grey one: what is pressed or in use, the foot of a dialog. */
+  :is([data-press], .choice-row:has(:checked), [cmdk-item][data-selected=true], [data-highlighted], [data-part=dialog-foot]) kbd {
     background: color-mix(in srgb, var(--foreground) 8%, transparent);
     color: var(--foreground);
   }
+  .choice-row {
+    @variant hover {
+      kbd { background: color-mix(in srgb, var(--foreground) 8%, transparent); color: var(--foreground) }
+    }
+  }
+  /* A link in a sentence has no ground to shade: its line says that it is pressed. */
+  :is([data-press], [data-waiting=""]):is([data-variant=link], .inline) { text-decoration-color: currentColor }
   /* One line of a list, from one edge of its column to the other. */
   .desk-row {
     display: block;
     border-width: 0;
     border-radius: 0;
     padding: 0.75rem var(--inset);
+    &[aria-current] { background-color: var(--accent) }
+    @variant hover { background-color: var(--accent) }
   }
-  .desk-row:is(:hover, [aria-current]) { background: var(--accent) }
   /* The heads of the columns are on one line. Its rule turns to ink when a key gave the focus to a title. */
   [data-part=head] {
     display: flex;
@@ -386,11 +416,13 @@
       :not(:has([data-factory])):has([data-part=priority] [data-variant=default]),
       :has([data-factory]):has(#factory-pane [data-variant=default])
     ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
+    --press-main: var(--press);
     border-color: var(--control-edge);
-    background: var(--control) padding-box;
+    background-color: var(--control);
+    background-clip: padding-box;
     color: var(--foreground);
     box-shadow: var(--control-depth);
-    &:hover { background-color: var(--control-hover) }
+    @variant hover { background-color: var(--control-hover) }
   }
   /* An act that cannot be done yet is a line and a quiet word. One that waits for its reply keeps its look. */
   [data-variant]:not([data-variant=ghost], [data-variant=link], [data-waiting]):is(:disabled, [aria-disabled=true]) {
@@ -649,8 +681,10 @@
     min-height: 2.625rem;
     padding: 0 0.75rem;
     border-radius: var(--radius-control);
-    &:not(.order-heads, [data-chosen]):hover { background: var(--surface-subtle) }
-    &[data-chosen] { background: var(--secondary) }
+    &:not(.order-heads, [data-chosen]) {
+      @variant hover { background-color: var(--accent) }
+    }
+    &[data-chosen] { background-color: var(--secondary) }
     & + &:not([data-chosen], [data-chosen] + *, [data-halted])::before { content: ""; position: absolute; inset: 0 0.75rem auto; height: 1px; background: var(--border) }
   }
   .order-heads { min-height: 1.75rem; color: var(--muted-foreground) }
@@ -745,7 +779,7 @@
     border-radius: var(--radius-card);
     text-align: left;
     cursor: pointer;
-    &:hover { background: var(--surface-subtle) }
+    @variant hover { background-color: var(--accent) }
     &:is([data-mark=next], [data-mark=again]) { border-style: dashed; border-color: var(--trace) }
     &[aria-selected=true] { border-color: var(--input) }
     &:is([data-mark=next], [data-mark=again]):not([aria-selected=true]) [data-part=step-name] { font-weight: var(--font-weight-medium); color: var(--muted-foreground) }
@@ -782,7 +816,6 @@
   .order-read { bottom: -1px; height: 2px; background: var(--foreground); translate: calc(var(--read) * (100% + var(--gap))) }
   @media (prefers-reduced-motion: no-preference) {
     .order-cursor, .order-read { transition: translate 200ms var(--out), border-color var(--quick) var(--out) }
-    .order-row, .order-step { transition: background-color var(--quick) var(--out) }
   }
   .order-under {
     display: grid;
@@ -868,22 +901,46 @@
 
   /* What another press holds for a moment does not blink. It greys if that lasts, and comes back at once.
      Its ring has its colour before it shows: it waits for nothing. */
-  :root:has([data-waiting]) [data-variant]:is(:disabled, [aria-disabled=true]) {
+  :root:has([data-waiting]) :is([data-variant], [role=combobox]):is(:disabled, [aria-disabled=true]):not([data-waiting]) {
     outline-color: var(--ring);
     transition: 0s 300ms;
     transition-property: color, background-color, border-color, box-shadow, opacity, outline-color;
   }
-  /* Feedback only on direct interaction. Polling, scroll position and live output never animate. */
-  @media (prefers-reduced-motion: no-preference) {
-    [data-variant],
-    .desk-row, .choice-row, .composer-box, summary,
-    [data-part=web-link], [data-part=door], [data-part=follow-latest] {
-      transition: color var(--quick) var(--out), background-color var(--quick) var(--out),
-        border-color var(--quick) var(--out), text-decoration-color var(--quick) var(--out),
-        box-shadow var(--quick) var(--out), scale var(--quick) var(--out);
+  /* One mark turns, in twelve steps like a clock. `loop.ts` says which one, and when it rests. With less motion only the
+     one of a press goes on: from full to half once a second. */
+  [data-part=turning] {
+    animation: turn var(--turn) steps(12) infinite;
+    &[data-asked] { animation-duration: var(--turn-wait) }
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+      &[data-asked] { animation: half 2s steps(1) infinite }
     }
-    summary svg { transition: rotate var(--quick) var(--out) }
-    [data-part=follow-latest]:active, [data-part=web-link].inline-block:active { scale: 0.98 }
+    &[data-rests] { animation-play-state: paused }
+  }
+  /* What is under the hand is one step darker, by a shade over its ground: the ground still says what it is. A button
+     stays so until its mark comes (`press.ts`, `button.tsx`). */
+  :is([data-press], [data-waiting=""], [data-back]) { background-image: linear-gradient(var(--shade), var(--shade)) }
+  :is([data-press], [data-waiting=""]) {
+    --shade: var(--press);
+    --muted-foreground: var(--press-muted);
+    &[data-variant=default] { --shade: var(--press-main) }
+    &:is([data-variant=link], .inline) { --shade: initial }
+  }
+  /* A system that sets the colours takes the shade away. */
+  @media (forced-colors: active) {
+    [data-press] { outline: 2px solid Highlight; outline-offset: -2px }
+  }
+  /* Only what the hand has just left fades: the shade of what it lets go of, the whole look of what the pointer goes away
+     from. A change of kind, a refresh, a scroll and live output never do. */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-back] {
+      transition: var(--quick) var(--out);
+      transition-property: --shade, text-decoration-color;
+    }
+    [data-back=hover], [data-back=hover] * {
+      transition: var(--quick) var(--out);
+      transition-property: color, background-color, border-color, box-shadow, text-decoration-color, --shade;
+    }
     .reference-preview {
       transition: opacity var(--quick) var(--out), translate var(--quick) var(--out);
     }
@@ -909,7 +966,8 @@
   .bleed:not(.desk-row) {
     --bleed: min(0.75rem, 3.5vw);
     position: relative;
-    &:hover { box-shadow: var(--bleed) 0 var(--accent), calc(-1 * var(--bleed)) 0 var(--accent) }
+    box-shadow: var(--bleed) 0 var(--shade), calc(-1 * var(--bleed)) 0 var(--shade), var(--bleed) 0 var(--sides, #0000), calc(-1 * var(--bleed)) 0 var(--sides, #0000);
+    @variant hover { --sides: var(--accent) }
     &:focus-visible { outline-style: none }
     &:focus-visible::after {
       content: "";
@@ -928,7 +986,7 @@
   /* The line of a menu that Enter would choose. */
   :is([cmdk-item][data-selected=true], [data-highlighted]) {
     --muted-foreground: var(--foreground);
-    background: var(--surface-strong);
+    background-color: var(--surface-strong);
   }
   :is(main, [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: none }
   :is([role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
@@ -983,6 +1041,19 @@
   }
 }
 
+/* What lies over the ground of a control. It has a type, so that it can go back to nothing in its time. */
+@property --shade {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+
+@keyframes turn {
+  to { transform: rotate(360deg) }
+}
+@keyframes half {
+  50% { opacity: 0.5 }
+}
 @keyframes appear {
   from { opacity: 0 }
 }

@@ -153,8 +153,8 @@ function List({ id, acts, names, at, take }: {
               aria-selected={from + n === at}
               onClick={() => take(offer)}
               className={cn(
-                'flex min-h-8 cursor-pointer items-baseline gap-3 rounded-sm px-2 py-1.5 text-sm/5 hover:bg-secondary phone:min-h-11',
-                from + n === at && 'bg-secondary',
+                'flex min-h-8 cursor-pointer items-baseline gap-3 rounded-sm px-2 py-1.5 text-sm/5 hover:bg-accent phone:min-h-11',
+                from + n === at && 'bg-accent',
               )}
             >
               <span className="shrink-0 font-medium">/{offer.name}</span>

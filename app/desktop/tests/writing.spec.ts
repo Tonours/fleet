@@ -502,6 +502,17 @@ test('A letter typed as its field gets wider leaves it as high as its text', { t
   await expect.poll(height).toBe(line);
 });
 
+test('The first letter gives back the lines that the hint of its field took', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  await field.evaluate((el) => void (el.style.width = '5rem'));
+  await expect.poll(height).toBeGreaterThan(line);
+  await field.press('a');
+  await expect.poll(height).toBe(line);
+});
+
 for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message à Fleet']])
   test(`a candidate dropped with Escape leaves ${name} as it was`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);

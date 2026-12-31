@@ -1,3 +1,4 @@
+use super::feedback::{ci_checks, ci_key, waiting_after};
 use super::pulls::{KnownPr, PRS_PER_READ, PrReading, same_answer};
 use super::*;
 use crate::storage::db::SlackReviewExecutor;
@@ -31,7 +32,7 @@ impl Threads {
         self.pr_reads
             .borrow_mut()
             .retain(|id, _| threads.iter().any(|thread| &thread.id == id));
-        self.read_alone
+        self.last_answer
             .borrow_mut()
             .retain(|id, _| threads.iter().any(|thread| &thread.id == id));
         let calm = self.calm_sweeps.replace(self.calm_sweeps.get() + 1);
@@ -110,9 +111,11 @@ impl Threads {
 
     /// The PR of a thread that only has to hear whether that PR changed.
     async fn shareable(&self, thread: &ThreadRecord) -> CallResult<Option<KnownPr>> {
-        let last = self.read_alone.borrow().get(&thread.id).cloned();
-        let Some(last) = last else { return Ok(None) };
-        if self.acts_on(&self.pr_reading(thread)?, &last)? {
+        let last = self.last_answer.borrow().get(&thread.id).cloned();
+        if last.is_none() && self.storage.last_ci_read(&thread.id)?.is_none() {
+            return Ok(None);
+        }
+        if self.acts_on(&self.pr_reading(thread)?, last.as_ref())? {
             return Ok(None);
         }
         let known = self.known_pr(thread)?;
@@ -171,11 +174,11 @@ impl Threads {
     }
 
     /// Settles the thread with the answer it shares with others, when it still
-    /// counts: the thread is as it was asked, was not read
-    /// since, and follows its branch in the same repository. The answer can
-    /// only confirm the last read of the thread alone: it is read alone again
-    /// for anything else. An outage that the shared call met also counts as
-    /// the read of the thread.
+    /// counts: the thread is as it was asked, was not read since, and follows
+    /// its branch in the same repository. The answer can only confirm the last
+    /// read of the thread, from the database after a start: it is read alone
+    /// again for anything else. An outage that the shared call met also counts
+    /// as the read of the thread.
     async fn settle_shared(
         self: &Rc<Self>,
         thread: &ThreadRecord,
@@ -193,9 +196,12 @@ impl Threads {
             ..
         } = shared;
         if let Ok(pr) = &answer {
-            let read = self.read_alone.borrow().get(&thread.id).cloned();
-            let confirms = read.is_some_and(|read| same_answer(&read, pr));
-            if !confirms || self.acts_on(&reading, pr)? {
+            let last = self.last_answer.borrow().get(&thread.id).cloned();
+            let confirms = match last {
+                Some(last) => same_answer(&last, pr),
+                None => self.same_as_stored(&reading.current, pr)?,
+            };
+            if !confirms || self.acts_on(&reading, Some(pr))? {
                 return Ok(false);
             }
         }
@@ -214,26 +220,49 @@ impl Threads {
         }
         self.held(&thread.id, async {
             let unreachable = answer.is_err();
+            let confirmed = answer.as_ref().ok().cloned();
             let settled = self
                 .settle_pr(thread, &known.branch, gh, reading, answer.map(Some), true)
                 .await?;
             if settled {
                 self.note_read(&thread.id, started);
+                if let Some(pr) = confirmed {
+                    let mut known = self.last_answer.borrow_mut();
+                    known.entry(thread.id.clone()).or_insert(pr);
+                }
             }
             Ok(settled || unreachable)
         })
         .await
     }
 
+    /// Whether the answer says what the last daemon stored of the thread's PR.
+    /// What it did not store asks for a wake, or for nothing.
+    fn same_as_stored(&self, thread: &ThreadRecord, pr: &GhPr) -> CallResult<bool> {
+        let (Some(known), Some(seen)) = (&thread.pr, self.storage.last_ci_read(&thread.id)?) else {
+            return Ok(false);
+        };
+        let same_pr = known.number == pr.number
+            && known.url == pr.url
+            && known.state == pr.state
+            && ci_key(pr).as_ref() == Some(&seen.pr);
+        Ok(same_pr
+            && seen.head == pr.head_ref_oid
+            && seen.keeps(ci_checks(pr))
+            && known.waiting == waiting_after(Some(known), pr))
+    }
+
     /// Whether the thread has something to do with the PR even when it did not
-    /// change: fall asleep, or wake.
-    fn acts_on(&self, reading: &PrReading, pr: &GhPr) -> CallResult<bool> {
+    /// change: fall asleep, or wake. Without a PR, only what Fleet already knows
+    /// counts.
+    fn acts_on(&self, reading: &PrReading, pr: Option<&GhPr>) -> CallResult<bool> {
         let thread = &reading.current;
         if reading.awake_now {
             return Ok(self.idle_enough(thread).is_some());
         }
         let slept_at = thread.slept_at.as_deref();
-        let wakes = self.project_of(thread)?.is_some_and(|project| {
+        let project = self.project_of(thread)?;
+        let wakes = pr.zip(project).is_some_and(|(pr, project)| {
             !review_wake_candidates(pr, slept_at, &project).is_empty()
                 || !pr_wakes(&thread.id, slept_at, pr, &project, &HashSet::new()).is_empty()
         });
@@ -297,7 +326,7 @@ impl Threads {
                 .await?
             {
                 self.note_read(&thread.id, now_ms());
-                let mut known = self.read_alone.borrow_mut();
+                let mut known = self.last_answer.borrow_mut();
                 match alone {
                     Some(pr) => known.insert(thread.id.clone(), pr),
                     None => known.remove(&thread.id),

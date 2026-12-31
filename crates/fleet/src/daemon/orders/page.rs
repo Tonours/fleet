@@ -196,15 +196,15 @@ impl Orders {
             return Ok(None);
         };
         let turned = thread.resolved_at.unwrap_or(thread.updated_at);
+        let paused = turned
+            .clone()
+            .max(self.storage.paused_since()?.unwrap_or_default());
         let at = match thread.state {
-            ThreadState::Blocked => {
-                let open = self.storage.open_thread_question(&thread.id)?;
-                let open = open.map(|id| self.storage.question(&id)).transpose()?;
-                open.flatten().map_or(turned, |asked| asked.created_at)
-            }
-            ThreadState::Starting | ThreadState::Sleeping => {
-                turned.max(self.storage.paused_since()?.unwrap_or_default())
-            }
+            ThreadState::Blocked => match self.storage.board_thread_question(&thread.id)? {
+                Some(asked) => asked.escalated_at.unwrap_or(paused),
+                None => turned,
+            },
+            ThreadState::Starting | ThreadState::Sleeping => paused,
             _ => turned,
         };
         Ok(parse_ms(&at))

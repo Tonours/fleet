@@ -3,6 +3,7 @@ import type { Detail } from '../src/decisions';
 import type { Reading } from '../src/desktop';
 import {
   about,
+  addFile,
   afterWorkspaceResize,
   appWindow,
   attention,
@@ -10,12 +11,14 @@ import {
   faint,
   filled,
   headline,
+  holdFiles,
   inSight,
   journal,
   open,
   openCheck,
   plus,
   poll,
+  readFiles,
   recall,
   request,
   reviewChoices,
@@ -220,6 +223,12 @@ test('Nothing more is said before the daemon has the answer', { tag: '@flow' }, 
   await expect(card(page).getByRole('button', { name: 'Envoi…' })).toBeVisible();
   await expect.poll(held.waiting).toBe(true);
   await page.keyboard.press('2');
+  await expect(option(page).first().getByRole('radio')).toBeChecked();
+  // What takes no press shows none.
+  await option(page).nth(1).getByRole('radio').focus();
+  await page.keyboard.down('Space');
+  await expect(option(page).nth(1)).not.toHaveAttribute('data-press');
+  await page.keyboard.up('Space');
   await expect(option(page).first().getByRole('radio')).toBeChecked();
   await rig.refresh();
   await expect(words(page)).toHaveText(question);
@@ -1006,24 +1015,6 @@ test('A message arrives whole when the device could not keep its last words', { 
   expect(await kept()).toEqual([]);
 });
 
-/** The files that the owner adds are read when the test says so. */
-const holdFiles = (page: Page) =>
-  page.addInitScript(() => {
-    const read = FileReader.prototype.readAsDataURL;
-    const held: (() => Promise<unknown>)[] = [];
-    FileReader.prototype.readAsDataURL = function (file) {
-      held.push(() => {
-        const ended = new Promise((done) => this.addEventListener('loadend', () => requestAnimationFrame(() => requestAnimationFrame(done))));
-        read.call(this, file);
-        return ended;
-      });
-    };
-    Object.assign(window, { readFiles: () => Promise.all(held.splice(0).map((go) => go())) });
-  });
-const readFiles = (page: Page) => page.evaluate(() => (window as unknown as { readFiles: () => Promise<unknown> }).readFiles());
-const addFile = (page: Page, name: string) =>
-  page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('À lire') });
-
 test('A file that is still being read leaves with the proposal it was for', { tag: '@flow' }, async ({ page }) => {
   await holdFiles(page);
   await open(page, (board) => {
@@ -1808,6 +1799,8 @@ test('A window resized keeps the place, the focus and what is written', { tag: '
   await field.fill('Même présentation');
   await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
   await composer(page).evaluate((el: HTMLTextAreaElement) => el.blur());
+  // The window tells its size before its columns take their place: a font can come in between.
+  await page.evaluate(() => addEventListener('resize', () => document.fonts.dispatchEvent(new Event('loading'))));
   for (const [width, height] of [[900, 720], [390, 844], [1280, 410], [2560, 1440], [1280, 820]]) {
     await page.setViewportSize({ width, height });
     await afterWorkspaceResize(page);

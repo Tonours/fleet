@@ -27,8 +27,8 @@ pub(crate) use relay::RUN_CAP;
 pub(crate) use relay::relay_view;
 
 use super::asks::{
-    MAX_ASK_BYTES, Params, bytes_between, optional_text, record, served_memory, text,
-    thread_of_ref, to_json,
+    MAX_ASK_BYTES, Params, bytes_between, optional_text, record, refuse_elsewhere, served_memory,
+    text, thread_of_ref, to_json,
 };
 use super::automations::DispatchError;
 use super::call_guard::named_loop;
@@ -60,6 +60,7 @@ use crate::harness::kinds::{
 };
 use crate::harness::run::{
     READ_COMMAND_BYTES, ReadCommandOptions, read_command, read_command_or_partial,
+    read_command_up_to,
 };
 use crate::harness::transcripts::{ContextSize, Failed, Turn};
 use crate::ids::{random_bytes, ulid};
@@ -1083,6 +1084,8 @@ const REVIEW_KEPT: &str = "review checkout kept: ";
 const CLEANUP_FAILED: &str = "cleanup failed: ";
 const DISCARD_OWNER_ONLY: &str =
     "thread resolve --discard refused: only the owner or the interlocutor can discard";
+/// The most of the index list one cleanup holds: about a million files.
+const INDEX_LIST_BYTES: usize = 64 * READ_COMMAND_BYTES;
 const INDEX_HIDES: &str = "worktree kept: Git index hides local files";
 
 fn file_stamp(path: &str) -> Option<(u64, u64, u64, i64, i64, i64, i64)> {
@@ -2141,6 +2144,11 @@ fn thread_id() -> String {
     id
 }
 
+/// A new dispatch's id.
+pub(super) fn dispatch_id() -> String {
+    format!("d{}", &thread_id()[1..])
+}
+
 fn restful(status: PaneStatus) -> bool {
     matches!(
         status,
@@ -2465,8 +2473,9 @@ pub struct Threads {
     quiet_pr_ms: i64,
     busy_wait_ms: u64,
     pr_reads: RefCell<HashMap<String, i64>>,
-    /// What the last read of a thread alone answered.
-    read_alone: RefCell<HashMap<String, GhPr>>,
+    /// The answer each later one is compared with, first the last read of the
+    /// thread alone, or the first answer that confirmed what the database holds.
+    last_answer: RefCell<HashMap<String, GhPr>>,
     sleep_after_ms: i64,
     start_grace_ms: i64,
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
@@ -2530,7 +2539,8 @@ impl Drop for Hold {
 /// How `start_as` ends: `Now` records and launches, `Check` stops before
 /// writing anything (a start being queued), `Item` records the thread queued
 /// start `id` becomes, in the transaction that sets it `started`, `Dispatch`
-/// records the thread another machine asked for with its receipt.
+/// records the thread another machine asked for with its receipt, `TakeOver`
+/// the one that no machine started for that dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StartMode {
     FollowReview(String),
@@ -2541,6 +2551,7 @@ enum StartMode {
     Order(Box<crate::storage::db::NewOrder>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
     Dispatch(String),
+    TakeOver(String),
 }
 
 /// Marks a queue pass in flight for as long as it lives, so an early return,
@@ -2685,7 +2696,7 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
             as i64,
         busy_wait_ms: deps.busy_wait_ms.unwrap_or(BUSY_WAIT_MS),
         pr_reads: RefCell::new(HashMap::new()),
-        read_alone: RefCell::new(HashMap::new()),
+        last_answer: RefCell::new(HashMap::new()),
         sleep_after_ms: deps.sleep_after_ms.map_or(SLEEP_AFTER_MS, |ms| ms as i64),
         start_grace_ms: deps.start_grace_ms.map_or(START_GRACE_MS, |ms| ms as i64),
         start_failures: RefCell::new(HashMap::new()),
@@ -2737,7 +2748,7 @@ impl Threads {
         (self.log)(line);
     }
 
-    pub(super) fn halted(&self) -> bool {
+    pub(crate) fn halted(&self) -> bool {
         self.stopped.get() || (self.stopping)()
     }
 

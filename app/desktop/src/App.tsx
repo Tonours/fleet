@@ -263,7 +263,7 @@ function DiagnosticsDialog({
               </ul>
             ) : error ? (
               <p className="m-0 text-foreground">
-                Dernier relevé conservé localement pendant l’interruption de connexion.
+                Dernier relevé, gardé ici en attendant le suivant.
               </p>
             ) : board.paused ? (
               <p className="m-0 text-foreground">État relevé pendant la pause.</p>
@@ -460,6 +460,7 @@ export default function App({ forgotten }: {
                   board={board as Reading}
                   target={target}
                   disabled={!!error}
+                  lost={error && failures[error]}
                   day={day}
                   stopped={stopped}
                   main={feed}

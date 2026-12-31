@@ -511,6 +511,33 @@ pub struct RequestedPr {
     pub created_at: Option<String>,
 }
 
+/// A thread start sent to another machine that has no confirmed thread.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LostStart {
+    pub project: String,
+    pub slug: String,
+    pub machine: String,
+    pub at: String,
+    /// Why nothing started; `None` while the machine may still have it.
+    pub error: Option<String>,
+}
+
+/// A thread that runs on another machine, as last read there.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadElsewhere {
+    pub thread: String,
+    pub project: String,
+    pub slug: String,
+    pub machine: String,
+    pub state: String,
+    pub error: Option<String>,
+    pub read_at: String,
+    /// Its machine has not answered for a while.
+    pub stale: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -523,6 +550,12 @@ pub struct Snapshot {
     pub needs_you: NeedsYou,
     pub panes: Vec<BoardPane>,
     pub threads: BoardList<BoardThread>,
+    /// Absent when there is none.
+    #[serde(default)]
+    pub lost_starts: Vec<LostStart>,
+    /// Absent when there is none.
+    #[serde(default)]
+    pub elsewhere: Vec<ThreadElsewhere>,
     #[serde(default)]
     pub tickets: BoardList<TicketItem>,
     #[serde(default)]

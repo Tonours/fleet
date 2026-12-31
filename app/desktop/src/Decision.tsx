@@ -84,7 +84,7 @@ function ChoiceKey({ children }: { children: ReactNode }) {
       aria-hidden
       data-part="choice-key"
       className={cn(
-        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible phone:hidden',
+        'invisible my-0.5 size-5 shrink-0 px-0 tabular-nums group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
         letters &&
           'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
       )}
@@ -546,17 +546,15 @@ function Response({ q, answer }: { q: Prompt; answer: Answer }) {
 }
 
 /** Opened while disconnected: nothing to edit, only what this device already knows. */
-function Offline({ sent, draft }: { sent: boolean; draft?: Draft }) {
+function Offline({ lost, sent, draft }: { lost: string; sent: boolean; draft?: Draft }) {
   return (
     <>
       <StatusLabel as="p" tone="warning" role="status" className="m-0 text-sm/5">
-        {sent
-          ? 'Hors connexion · Envoi à vérifier à la reconnexion'
-          : 'Hors connexion · Les questions seront chargées à la reconnexion'}
+        {lost} · {sent ? 'Envoi à vérifier au prochain relevé' : 'Les questions seront lues au prochain relevé'}
       </StatusLabel>
       {draft && (
         <section data-part="saved" className="grid gap-2">
-          <h2 className={limit}>Brouillon enregistré · à vérifier à la reconnexion</h2>
+          <h2 className={limit}>Brouillon enregistré · à vérifier au prochain relevé</h2>
           {draft.detail.questions.map((q, i) => (
             <div key={q.id} className={card}>
               <h3 className="m-0 text-sm/5 font-medium whitespace-pre-wrap">{q.text}</h3>
@@ -1035,7 +1033,7 @@ export function Decision({
     };
     const others = waiting.filter((one) => one !== name);
     const notices = [
-      scope.disabled && view && !operation && 'Hors connexion · Envoi suspendu',
+      scope.lost && view && !operation && `${scope.lost} · Envoi suspendu`,
       scope.board.paused && 'Fleet en pause · Envoi suspendu',
       unsaved && 'Brouillon en mémoire uniquement. Garde cette fenêtre ouverte.',
       problem,
@@ -1111,9 +1109,9 @@ export function Decision({
               )}
             </div>
           </div>
-        ) : scope.disabled && (operation || !view) && !inFlight ? (
+        ) : scope.lost && (operation || !view) && !inFlight ? (
           <div className="mt-4 grid gap-3">
-            <Offline sent={!!operation} draft={peek(scope, id, memory)} />
+            <Offline lost={scope.lost} sent={!!operation} draft={peek(scope, id, memory)} />
           </div>
         ) : hasChanges && draft && view && !operation ? (
           <div className="mt-4 grid gap-3">
@@ -1302,9 +1300,9 @@ export function Decision({
       }
     >
       <div className="grid gap-4">
-        {scope.disabled && view && !operation && (
+        {scope.lost && view && !operation && (
           <StatusLabel as="p" tone="warning" role="status">
-            Hors connexion · Envoi suspendu
+            {scope.lost} · Envoi suspendu
           </StatusLabel>
         )}
         {scope.board.paused && (
@@ -1360,8 +1358,8 @@ export function Decision({
             old={draft && { questions: draft.detail.questions, answers: draft.answers }}
             open={(target) => (target === id ? press() : open(target))}
           />
-        ) : scope.disabled && (operation || !view) ? (
-          <Offline sent={!!operation} draft={peek(scope, id, memory)} />
+        ) : scope.lost && (operation || !view) ? (
+          <Offline lost={scope.lost} sent={!!operation} draft={peek(scope, id, memory)} />
         ) : operation ? (
           <p className={note}>Vérification de l’envoi…</p>
         ) : draft && view ? (

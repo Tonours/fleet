@@ -5,6 +5,7 @@ use super::class::{Class, PUSH, Request, SAVE};
 use super::connections::{self, Connection};
 use super::{Key, Places, attachments, push};
 use crate::control::run::on_local_runtime;
+use crate::daemon::machine_link::{SSH, SSH_OPTIONS};
 use crate::daemon::socket::MAX_LINE_BYTES;
 use crate::exec::spawn;
 use crate::peer::native::is_unread;
@@ -32,16 +33,6 @@ const FAREWELL: Duration = Duration::from_secs(2);
 const LOOK: Duration = Duration::from_millis(200);
 
 /// The link of the desktop to its other source (`app/desktop/src-tauri/src/lib.rs`).
-const SSH: &str = "/usr/bin/ssh";
-const SSH_OPTIONS: [&str; 7] = [
-    "-T",
-    "-oBatchMode=yes",
-    "-oConnectTimeout=5",
-    "-oStrictHostKeyChecking=yes",
-    "-oClearAllForwardings=yes",
-    "-oServerAliveInterval=5",
-    "-oServerAliveCountMax=2",
-];
 const REMOTE: &str = r#"exec /usr/bin/nc -U "${FLEET_SOCKET:-${FLEET_DATA_DIR:-$HOME/Library/Application Support/fleet}/fleet.sock}""#;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

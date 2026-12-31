@@ -53,7 +53,7 @@ export function Spaces({
           <button
             key={id}
             type="button"
-            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 -outline-offset-2 font-medium text-muted-foreground hover:text-foreground aria-[current]:text-foreground max-[50rem]:px-2 phone:px-2"
+            className="group relative min-h-11 cursor-pointer px-3 text-sm/5 -outline-offset-2 font-medium text-muted-foreground hover:text-foreground not-aria-[current]:hover:bg-accent aria-[current]:text-foreground max-[50rem]:px-2 phone:px-2"
             aria-current={space === id ? 'page' : undefined}
             aria-keyshortcuts={letters ? keyOf(id, ids) : undefined}
             aria-describedby={news[id] ? 'news-' + id : undefined}
@@ -82,7 +82,7 @@ export function Spaces({
               <span
                 aria-hidden
                 data-part="shortcut-hint"
-                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-[:not([aria-current]):hover]:inline-flex min-[50rem]:group-focus-visible:inline-flex"
+                className="pointer-events-none absolute top-full left-1/2 z-30 mt-1 hidden -translate-x-1/2 items-center gap-1 rounded-sm bg-popover px-1.5 py-0.5 font-normal whitespace-nowrap text-muted-foreground shadow-overlay min-[50rem]:group-not-aria-[current]:group-hover:inline-flex min-[50rem]:group-focus-visible:inline-flex"
               >
                 <span>Touche</span>
                 <Kbd>{keyOf(id, ids)}</Kbd>

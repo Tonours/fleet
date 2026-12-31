@@ -261,6 +261,13 @@ impl Storage {
         })
     }
 
+    /// Whether a project has a live thread, here or on another machine.
+    pub fn has_live_work(&self, project: &str) -> Result<bool, StorageError> {
+        let elsewhere = self.open_dispatches()?;
+        Ok(elsewhere.iter().any(|dispatch| dispatch.project == project)
+            || self.live_threads(Some(project), 1)?.total > 0)
+    }
+
     /// The open dispatch that holds this slug for a thread on another machine.
     pub fn dispatch_on(&self, project: &str, slug: &str) -> Result<Option<String>, StorageError> {
         self.with("read dispatched slug", |conn| {
@@ -268,6 +275,25 @@ impl Storage {
                 conn,
                 "SELECT id FROM dispatches WHERE state IN ('sent','started') AND project = ? AND slug = ?",
                 params![project, slug],
+            )
+        })
+    }
+
+    /// The open dispatch that `reference` names: a thread id, a slug or
+    /// `project/slug`, as for a thread of this machine.
+    pub fn dispatch_by_ref(&self, reference: &str) -> Result<Option<DispatchRecord>, StorageError> {
+        let (project, slug) = match reference.split_once('/') {
+            Some((project, slug)) => (Some(project), slug),
+            None => (None, reference),
+        };
+        self.with("read dispatch by reference", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM dispatches WHERE state IN ('sent','started')
+                 AND (thread = ?1 OR (slug = ?2 AND (?3 IS NULL OR project = ?3)))
+                 ORDER BY created_at, rowid LIMIT 1",
+                params![reference, slug, project],
+                dispatch_row,
             )
         })
     }

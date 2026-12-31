@@ -283,7 +283,7 @@ impl ConfigFiles {
             }
             return Ok(());
         }
-        if storage.live_threads(Some(name), 1)?.total > 0 {
+        if storage.has_live_work(name)? {
             return Err(CallError::range(format!(
                 "project {name} has live threads; resolve them first"
             )));

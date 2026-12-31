@@ -167,10 +167,13 @@ for (const size of ['phone', 'two'] as const)
     const starts = async (label: string) => {
       const pane = page.getByRole('complementary', { name: label });
       await expect(pane).toBeVisible();
-      const head = (await pane.locator('[data-part=head]').boundingBox())!;
-      const { top } = await firstLine(pane.locator('.scroller'));
-      /** The box of a letter is a whole number of pixels, its line is not. */
-      expect(Math.round(top - head.y - head.height), label).toBe(24);
+      /** The box of a letter is a whole number of pixels, its line is not. On a phone it gets there as the frame ends. */
+      const under = async () => {
+        const head = (await pane.locator('[data-part=head]').boundingBox())!;
+        const { top } = await firstLine(pane.locator('.scroller'));
+        return Math.round(top - head.y - head.height);
+      };
+      await expect.poll(under, label).toBe(24);
     };
     await opens(page, 'Filtres de recherche');
     await starts('Discussion · Filtres de recherche');
@@ -185,7 +188,7 @@ for (const size of ['phone', 'two'] as const)
     await starts('Tous les sujets');
     rig.state.offline = true;
     await poll(page);
-    await expect(subjects(page).getByText(/^Connexion interrompue/)).toBeVisible();
+    await expect(subjects(page).getByText(/^Dernier relevé/)).toBeVisible();
     await starts('Tous les sujets');
   });
 
@@ -290,6 +293,16 @@ for (const size of ['two', 'three'] as const)
   });
 
 const long = (what: string) => Array.from({ length: 60 }, (_, i) => `${what} ${i + 1}.`).join('\n\n');
+
+test('A window made narrower leaves the keyboard to the search that is open over its page', { tag: '@flow' }, async ({ page }) => {
+  await day(page, morning());
+  await opens(page, 'Filtres de recherche');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('searchbox')).toBeFocused();
+  await resize(page, 'one');
+  await page.waitForTimeout(300);
+  await expect(page.getByRole('searchbox')).toBeFocused();
+});
 
 test('A page that shows again has the last text on top, unless the owner was reading further down', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, { ...morning(), asks: [] });

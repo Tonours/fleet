@@ -513,6 +513,33 @@ pub fn board_json(snapshot: &Snapshot, home: Option<&str>) -> Result<Value, Stri
     if snapshot.desktop_quiet {
         board["desktopQuiet"] = json!(true);
     }
+    if !snapshot.elsewhere.is_empty() {
+        let threads = snapshot.elsewhere.iter().map(|thread| {
+            json!({
+                "thread": thread.thread,
+                "project": clean(&thread.project),
+                "slug": clean(&thread.slug),
+                "machine": clean(&thread.machine),
+                "state": thread.state,
+                "error": thread.error.as_deref().map(clean),
+                "readAt": thread.read_at,
+                "stale": thread.stale,
+            })
+        });
+        board["elsewhere"] = threads.collect();
+    }
+    if !snapshot.lost_starts.is_empty() {
+        let starts = snapshot.lost_starts.iter().map(|start| {
+            json!({
+                "project": clean(&start.project),
+                "slug": clean(&start.slug),
+                "machine": clean(&start.machine),
+                "at": start.at,
+                "error": start.error.as_deref().map(clean),
+            })
+        });
+        board["lostStarts"] = starts.collect();
+    }
     Ok(board)
 }
 

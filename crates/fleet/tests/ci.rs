@@ -1555,8 +1555,9 @@ fn signs_with_the_certificate_of_the_owner_or_stops() {
     }
 }
 
+/// GitHub lets one run of a group go to its end while one waits, and the newest takes the place of the one that waits.
 #[test]
-fn cancels_superseded_prs_without_dropping_other_main_commits() {
+fn a_new_commit_replaces_the_runs_of_its_pull_request_and_the_one_that_waits_on_main() {
     use serde_json::json;
     let workflow = workflow();
     let group = workflow["concurrency"]["group"].as_str().expect("group");
@@ -1564,14 +1565,17 @@ fn cancels_superseded_prs_without_dropping_other_main_commits() {
     let cancel = workflow["concurrency"]["cancel-in-progress"]
         .as_str()
         .expect("cancellation expression");
-    let first = json!({"event_name": "push", "sha": "first", "event": {}});
-    let second = json!({"event_name": "push", "sha": "second", "event": {}});
-    assert_ne!(evaluate(group, &first), evaluate(group, &second));
-    assert_eq!(evaluate(cancel, &first), json!(false));
-    let first = json!({"event_name": "pull_request", "sha": "first", "event": {"pull_request": {"number": 42}}});
-    let second = json!({"event_name": "pull_request", "sha": "second", "event": {"pull_request": {"number": 42}}});
-    assert_eq!(evaluate(group, &first), evaluate(group, &second));
-    assert_eq!(evaluate(cancel, &second), json!(true));
+    assert!(workflow["concurrency"]["queue"].is_null());
+    let group = |event| evaluate(group, &event);
+    let cancel = |event| evaluate(cancel, &event);
+    let push = |sha| json!({"event_name": "push", "sha": sha, "ref_name": "main", "event": {}});
+    assert_eq!(group(push("first")), group(push("second")));
+    assert_eq!(cancel(push("first")), json!(false));
+    let pull = |sha, number| json!({"event_name": "pull_request", "sha": sha, "ref_name": "a merge", "event": {"pull_request": {"number": number}}});
+    assert_eq!(group(pull("first", 42)), group(pull("second", 42)));
+    assert_ne!(group(pull("first", 42)), group(pull("first", 43)));
+    assert_ne!(group(pull("first", 42)), group(push("first")));
+    assert_eq!(cancel(pull("second", 42)), json!(true));
 }
 
 /// Each action keeps the code that was read, and the checkout leaves no credentials to the others.

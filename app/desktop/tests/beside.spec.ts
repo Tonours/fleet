@@ -1520,7 +1520,11 @@ test('A session that cannot be read says so and can be read again, and an outage
   rig.state.offline = true;
   await poll(page);
   const foot = beside(page).locator('.foot');
-  await expect(foot).toContainText('Discussion suspendue jusqu’à la reprise de la connexion et du suivi. Ton brouillon est gardé.');
+  await expect(foot).toContainText('Hors connexion · Discussion suspendue. Ton brouillon est gardé.');
+  rig.state.offline = false;
+  rig.options.failure = 'timeout';
+  await poll(page);
+  await expect(foot).toContainText('Fleet ne répond pas · Discussion suspendue. Ton brouillon est gardé.');
   await expect(atRest(page)).toHaveAccessibleName('Écrire à l’agent : Je finis ma phrase');
   await expect(beside(page)).toContainText('Lu au second essai.');
   await atRest(page).click();
@@ -1532,7 +1536,7 @@ test('A session that cannot be read says so and can be read again, and an outage
 
   rig.calls.length = 0;
   says(rig, 't0', 'La connexion est revenue.', now - 500);
-  rig.state.offline = false;
+  rig.options.failure = '';
   await page.clock.runFor(12_000);
   await expect(beside(page)).toContainText('La connexion est revenue.');
   await expect(foot).not.toContainText('Discussion suspendue');

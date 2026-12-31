@@ -144,7 +144,7 @@ export function useSnapshot() {
       if (next?.desktop && !drawn) {
         drawn = true;
         const { denyPrivate, stop } = actions;
-        const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, denyPrivate, stop };
+        const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, lost: null, denyPrivate, stop };
         drawWithFirstDecision(scope, () => flushSync(commit));
       } else if (anchor || next) flushSync(commit);
       else commit();

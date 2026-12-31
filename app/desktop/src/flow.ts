@@ -26,8 +26,10 @@ export interface Flow {
 }
 
 const places: Partial<Record<OrderPhase, number>> = { admitted: 0, planning: 0, building: 1, checking: 2, reviewing: 3, ready: 4, delivered: 5 };
+/** Its agent asks something. The Chief answers it, or hands it to the owner. */
+const looksFirst = ({ action }: OrderRow) => /^the Chief answers its question/.test(action);
 /** Its agent holds the change: it works on it, asks something or cannot go on. */
-const held = (order: OrderRow) => order.who === 'agent' || isHalted(order) || (order.who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(order.action));
+const held = (order: OrderRow) => order.who === 'agent' || looksFirst(order) || isHalted(order) || (order.who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(order.action));
 const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 /** Its owner put it aside: nothing goes on. */
 const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
@@ -312,6 +314,7 @@ export function stateOf(order: OrderRow, by: string): State {
   if (order.who === 'github') return { ...better('GitHub vérifie le changement.'), word: 'Contrôles', mark: 'resting' };
   if (order.who === 'fleet') {
     if (order.action === 'starts its agent') return { ...goes, word: 'Démarre' };
+    if (looksFirst(order)) return { word: 'Avec le Chief', mark: 'running', now, then: `Il y répond, ou te la transmet. ${calm}` };
     if (/^reads the PR again/.test(order.action)) return { ...goes, word: 'Relit la PR' };
     if (at !== 3) return { ...goes, word: 'Fleet s’en occupe' };
     return { ...(/^review\.\w+: round \d+ runs/.test(order.action) ? better('Un autre agent relit le changement.') : goes), word: 'En relecture' };

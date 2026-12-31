@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
 import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { called, completed, naming, offered, type Offer, type Skills } from './naming';
@@ -23,7 +23,8 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const [picked, pick] = useState(0);
   const [left, leave] = useState<number>();
   const moved = useRef(false);
-  const goes = useRef<number>(undefined);
+  /** Where the owner goes on once undo brings back the text of before a completion, or redo the one of after. */
+  const carets = useRef(new Map<string, number>());
   const name = disabled || caret === undefined ? undefined : naming(text, caret);
   const known = scope.board.desktop.skills;
   const wanted = !!name && !!known;
@@ -42,12 +43,6 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
       alive = false;
     };
   }, [wanted]);
-  useLayoutEffect(() => {
-    if (goes.current === undefined) return;
-    field.current?.setSelectionRange(goes.current, goes.current);
-    setCaret(goes.current);
-    goes.current = undefined;
-  }, [text, field]);
   useEffect(() => {
     pick(0);
     moved.current = false;
@@ -65,17 +60,23 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
   const at = Math.min(picked, offers.length - 1);
   useBack(open, () => name && leave(name.from));
 
+  /** The name is typed over what they wrote of it, so that they can undo it. A keyboard that composes it stops there. */
   function take(offer: Offer) {
-    if (!name || caret === undefined) return;
+    const el = field.current;
+    if (!el || !name || caret === undefined) return;
+    el.focus({ preventScroll: true });
     if (offer.run) {
       write('');
       offer.run();
-    } else {
-      const next = completed(text, name.from, caret, called(harness, offer.name));
-      goes.current = next.caret;
-      write(next.text);
+      return;
     }
-    field.current?.focus({ preventScroll: true });
+    const next = completed(text, name.from, caret, called(harness, offer.name));
+    carets.current.set('historyUndo' + text, caret).set('historyRedo' + next.text, next.caret);
+    el.setSelectionRange(name.from, caret);
+    document.execCommand('insertText', false, next.text.slice(name.from, next.text.length - text.length + caret));
+    el.setSelectionRange(next.caret, next.caret);
+    // Only what a key types brings its line back into sight.
+    if (next.caret === el.textLength) el.scrollTop = el.scrollHeight;
   }
   /** Whether the list took the key. */
   function key(e: KeyboardEvent) {
@@ -102,7 +103,11 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
     /** For the text field. */
     field: {
       // The caret moves with the words: read after them, a name would end and start again at each letter.
-      onInput: (e: { currentTarget: HTMLTextAreaElement }) => see(e.currentTarget),
+      onInput: ({ currentTarget: el, nativeEvent }: FormEvent<HTMLTextAreaElement>) => {
+        const at = carets.current.get((nativeEvent as InputEvent).inputType + el.value);
+        if (at !== undefined) el.setSelectionRange(at, at);
+        see(el);
+      },
       onSelect: (e: { currentTarget: HTMLTextAreaElement }) => see(e.currentTarget),
       onBlur: () => setCaret(undefined),
       'aria-autocomplete': 'list' as const,
@@ -153,8 +158,8 @@ function List({ id, acts, names, at, take }: {
               aria-selected={from + n === at}
               onClick={() => take(offer)}
               className={cn(
-                'flex min-h-8 cursor-pointer items-baseline gap-3 rounded-sm px-2 py-1.5 text-sm/5 hover:bg-secondary phone:min-h-11',
-                from + n === at && 'bg-secondary',
+                'flex min-h-8 cursor-pointer items-baseline gap-3 rounded-sm px-2 py-1.5 text-sm/5 hover:bg-accent phone:min-h-11',
+                from + n === at && 'bg-accent',
               )}
             >
               <span className="shrink-0 font-medium">/{offer.name}</span>

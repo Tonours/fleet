@@ -9,12 +9,12 @@ const styles = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground shadow-(--main-depth) hover:bg-primary-hover active:bg-primary/75',
-        outline: 'border-(--control-edge) bg-control bg-clip-padding text-foreground shadow-(--control-depth) hover:bg-control-hover active:bg-surface-strong',
-        ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground active:bg-surface-strong',
-        link: 'bg-transparent text-muted-foreground underline underline-offset-3 hover:bg-transparent hover:text-foreground active:text-muted-foreground',
+        default: 'bg-primary text-primary-foreground shadow-(--main-depth) hover:bg-primary-hover',
+        outline: 'border-(--control-edge) bg-control bg-clip-padding text-foreground shadow-(--control-depth) hover:bg-control-hover',
+        ghost: 'bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+        link: 'bg-transparent text-muted-foreground underline underline-offset-3 decoration-muted-foreground/60 hover:text-foreground',
         // Red is a word and a line here, not a ground: the button of a surface that is filled is the one that sends.
-        destructive: 'border-destructive/45 bg-transparent contrast-more:border-destructive text-destructive hover:bg-accent active:bg-surface-strong',
+        destructive: 'border-destructive/45 bg-transparent contrast-more:border-destructive text-destructive hover:bg-accent',
       },
       size: {
         // One line of 20 px and its outline make a control of 32.
@@ -51,7 +51,7 @@ export function useFollowed(): [boolean, (given: unknown) => void] {
 }
 
 /** A reply that comes at once changes no word. */
-function useLate(waits: boolean) {
+export function useLate(waits: boolean) {
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (!waits) return;
@@ -66,8 +66,8 @@ function useLate(waits: boolean) {
 
 /** The variant is required: a surface names its one `default` action, nothing becomes it by position.
  *  A press that gives a promise makes the button wait for it. A surface that sends otherwise, as a form does, says so
- *  with `waiting`. It then stays full, as wide, and takes no other click, and it keeps the focus. Past a moment a mark
- *  turns on it, beside the word (`waiting`, or `during`) when there is room for both. */
+ *  with `waiting`. It then stays pressed, as wide, and takes no other click, and it keeps the focus. Past a moment it is
+ *  full again and a mark turns on it, beside the word (`waiting`, or `during`) when there is room for both. */
 export function Button({
   variant,
   size,
@@ -91,11 +91,15 @@ export function Button({
       {...props}
       {...(word
         ? {
-            'data-waiting': '',
+            // Pressed until its mark comes.
+            'data-waiting': late ? 'late' : '',
             disabled: undefined,
             'aria-disabled': true,
             'aria-label': late && !row ? undefined : props['aria-label'],
             onClick: (e: MouseEvent) => e.preventDefault(),
+            // What opens a menu does it before the click, or with an arrow.
+            onMouseDown: undefined,
+            onKeyDown: undefined,
           }
         : { onClick: (e: MouseEvent<HTMLButtonElement>) => follow(onClick?.(e)) })}
     >
@@ -113,7 +117,7 @@ export function Button({
             {children}
           </span>
           {/* One line. A word that has no room beside the mark goes to a second one, which nobody sees. */}
-          <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-1.5 overflow-hidden whitespace-nowrap">
+          <span data-part="waits" className="appear absolute inset-x-1.5 top-1/2 flex h-lh -translate-y-1/2 flex-wrap content-start justify-center gap-x-2 overflow-hidden whitespace-nowrap">
             <span className="flex h-lh items-center">
               <Turning />
             </span>

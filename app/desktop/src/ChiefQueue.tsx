@@ -130,6 +130,8 @@ export function useChiefQueue(scope: Scope) {
     if (!first || blocked || stop) return;
     let active = true;
     let timer: number;
+    /** The page has shown the turn that these messages follow, still being written. */
+    let written = false;
     const valid = () =>
       active &&
       !owner.current.disabled &&
@@ -152,6 +154,14 @@ export function useChiefQueue(scope: Scope) {
           accepted(current.current.items[0], turn);
           return;
         }
+        if (written) {
+          const { turn } = await exchange(owner.current, 'operation', { epoch, operation: current.current.after });
+          if (!valid()) return;
+          if (turn?.state === 'pending') {
+            timer = window.setTimeout(run, 1000);
+            return;
+          }
+        }
         const page = await exchange(owner.current, 'conversation', { epoch, conversation: 'global' });
         if (!valid()) return;
         const last = page.turns.at(-1);
@@ -160,6 +170,7 @@ export function useChiefQueue(scope: Scope) {
           return;
         }
         if (last.state === 'pending') {
+          written = true;
           timer = window.setTimeout(run, 1000);
           return;
         }
@@ -281,8 +292,8 @@ export function QueuedMessages({ queue, last, held }: {
           {items.map((item, index) => (
             <li key={item.operation} className="flex items-center gap-2">
               <details className="group min-w-0 flex-1">
-                <summary className="flex cursor-pointer list-none items-start gap-1 py-1.5 hover:bg-secondary rounded-sm">
-                  <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform group-open:rotate-90" />
+                <summary className="flex cursor-pointer list-none items-start gap-1 py-1.5 hover:bg-accent rounded-sm">
+                  <ChevronRight aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
                   <span className="min-w-0 truncate group-open:whitespace-pre-wrap group-open:wrap-anywhere">{item.message}</span>
                 </summary>
               </details>

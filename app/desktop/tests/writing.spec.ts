@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, every, morning } from './beside';
 import { order } from './factory';
+import { pocket } from './phone';
 import { entries } from './queue';
 import { caretAt, find, open, poll, result, seedMessages } from './rig';
 
@@ -340,7 +341,7 @@ for (const name of ['a message to Fleet', 'a message to an agent']) {
 
   for (const [what, reason, after] of [
     ['received', undefined, 'Demain, Puis préviens-moi.'],
-    ['refused', 'rejected', 'Classe le dossier.\n\nPuis préviens-moi.Demain, '],
+    ['refused', 'rejected', 'Classe le dossier.\n\nDemain, Puis préviens-moi.'],
   ] as const)
     test(`what is typed while ${name} leaves goes on once it is ${what}`, { tag: '@flow' }, async ({ page }) => {
       let answer!: (reason?: string) => void;
@@ -564,6 +565,27 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('');
   });
 
+for (const on of ['a computer', 'a phone'])
+  test(`${on} ${on === 'a phone' ? 'helps with prose' : 'changes no word'}, and leaves names and paths alone`, { tag: '@flow' }, async ({ page }) => {
+    if (on === 'a phone') await pocket(page);
+    await factory(page);
+    /** What the keyboard is told, null where it does as it likes. */
+    const told = (field: Locator) =>
+      field.evaluate((el: HTMLElement) => [el.spellcheck, ...['autocorrect', 'autocapitalize', 'autocomplete'].map((name) => el.getAttribute(name))]);
+    const prose = on === 'a phone' ? [true, null, null, null] : [false, 'off', null, null];
+    const verbatim = [false, 'off', 'none', 'off'];
+    expect(await told(page.getByLabel('Message à Fleet'))).toEqual(prose);
+    const form = await newOrder(page);
+    expect(await told(form.getByLabel('Demande'))).toEqual(prose);
+    expect(await told(form.getByLabel('Nom'))).toEqual(verbatim);
+    const line = await places['the line of a project'].reach(page);
+    expect(await told(line.getByLabel('Consignes pour l’agent'))).toEqual(prose);
+    expect(await told(line.getByLabel('Nom de l’étape 1'))).toEqual(verbatim);
+    expect(await told(line.getByLabel('Fichiers et dossiers réservés'))).toEqual(verbatim);
+    await page.keyboard.press('Control+k');
+    expect(await told(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox'))).toEqual(verbatim);
+  });
+
 for (const name of ['a message to Fleet', 'a message to an agent'])
   test(`a letter in ${name} costs one layout, and styles nothing else`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);
@@ -577,6 +599,39 @@ for (const name of ['a message to Fleet', 'a message to an agent'])
     expect((await layouts()) - before).toBeLessThan(40);
     /** A text written in the document too wakes each rule that looks at what the page holds. */
     expect(await field.evaluate((el: HTMLTextAreaElement) => el.defaultValue)).toBe('');
+  });
+
+for (const name of ['a message to Fleet', 'a message to an agent'])
+  test(`a press beside the text of ${name} writes in it, where the owner was`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, places[name]);
+    const box = (await places[name].reach(page)).locator('.composer-box');
+    const field = box.getByRole('textbox');
+    const { width, height } = (await box.boundingBox())!;
+    await field.fill('Deux mots');
+    await caretAt(field, 0);
+    const beside = [{ x: 3, y: 20 }, { x: width / 2, y: 3 }, { x: width / 2, y: height - 4 }];
+    for (const position of beside) {
+      await field.blur();
+      await box.click({ position });
+      await expect(field).toBeFocused();
+      await page.keyboard.type('a');
+    }
+    await expect(field).toHaveValue('aaaDeux mots');
+    await field.evaluate((el) => void el.addEventListener('blur', () => el.setAttribute('data-left', '')));
+    for (const position of beside) await box.click({ position });
+    await expect(field, 'pressed while they write, it takes nothing from them').not.toHaveAttribute('data-left');
+  });
+
+for (const [name, mimeType] of [['notes.txt', 'text/plain'], ['plan.png', 'image/png']])
+  test(`what is typed once ${name} is taken away goes on in the message`, { tag: '@flow' }, async ({ page }) => {
+    const one = places['a message to Fleet'];
+    await start(page, one);
+    const field = (await one.reach(page)).getByRole('textbox');
+    await field.fill('Regarde');
+    await page.locator('input[type=file]').setInputFiles({ name, mimeType, buffer: Buffer.from('x') });
+    await page.getByRole('button', { name: `Retirer ${name}` }).click();
+    await page.keyboard.type(' plutôt ceci.');
+    await expect(field).toHaveValue('Regarde plutôt ceci.');
   });
 
 /** Counts the components that React draws, as its own tools do, and the boxes that the page measures. */
@@ -654,6 +709,36 @@ test('A letter typed as its field gets wider leaves it as high as its text', { t
     document.execCommand('insertText', false, 'a');
   });
   await expect(field).toHaveValue(/lignea$/);
+  await expect.poll(height).toBe(line);
+});
+
+test('The first letter gives back the lines that the hint of its field took', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  await field.evaluate((el) => void (el.style.width = '5rem'));
+  await expect.poll(height).toBeGreaterThan(line);
+  await field.press('a');
+  await expect.poll(height).toBe(line);
+});
+
+test('A field is as high as its text once the font of its letters is there', { tag: '@flow' }, async ({ page }) => {
+  await open(page, undefined, true, true);
+  const field = page.getByLabel('Message à Fleet');
+  const height = () => field.evaluate((el) => el.clientHeight);
+  const line = await height();
+  // These letters have a file of their own, asked for with the first one. What stands in for them is twice as wide.
+  await page.addStyleTag({ content: 'textarea { font-family: Geist, monospace !important }' });
+  let come!: () => void;
+  const font = new Promise<void>((done) => (come = done));
+  await page.route('**/geist-latin-ext*.woff2', async (route) => {
+    await font;
+    await route.fallback();
+  });
+  await field.fill('ł'.repeat(100));
+  await expect.poll(height).toBeGreaterThan(line);
+  come();
   await expect.poll(height).toBe(line);
 });
 

@@ -73,4 +73,4 @@ Full syntax and rules per caller: `references/commands.md`.
 - Sources and steering: `fleet thread follow`, `fleet thread handback`, `fleet thread steer`.
 - Owner's terminal outside Fleet panes only: `fleet order start`, `fleet order show`, `fleet order retry`, `fleet order suspend`, `fleet order resume`, `fleet order abandon`, `fleet order workflow`, `fleet order study`, `fleet run`, `fleet mode <name>`, `fleet phone pair`, `fleet phone test`, `fleet automation acknowledge`, `fleet schedule edit`, `fleet ahead list`, `fleet ahead show`, `fleet ahead cancel`, `fleet ahead retry`, `fleet ahead settle`, `fleet ahead publish`, `fleet watchdog`.
 - For the owner, without the daemon: `fleet phone list`, `fleet phone revoke`.
-- Never by hand: `fleet hook` (the PreToolUse hook), `fleet phone enroll` and `fleet phone bridge` (sshd runs them for a phone).
+- Never by hand: `fleet hook` (the PreToolUse hook), `fleet phone enroll` and `fleet phone bridge` (sshd runs them for a phone), `fleet machine serve` (another machine's Fleet runs it).

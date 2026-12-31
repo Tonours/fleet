@@ -43,12 +43,14 @@ pub(super) struct MethodDeps<'a> {
     pub config: &'a FleetConfig,
     pub config_slot: Rc<Slot<super::config_files::ConfigFiles>>,
     pub core: Rc<Core>,
+    pub dispatcher: Rc<super::dispatch::Dispatcher>,
     pub exchanges: Rc<Vec<Rc<super::exchange::Exchange>>>,
     pub jobs: Rc<Jobs>,
     pub linear_slot: Rc<Slot<super::linear::Linear>>,
     pub orders_slot: Rc<Slot<super::orders::Orders>>,
     pub jump: Rc<super::jump::Jump>,
     pub log: Rc<dyn Fn(&str)>,
+    pub machine: Rc<Machine>,
     pub mode_fn: Rc<dyn Fn() -> CallResult<Value>>,
     pub options: &'a DaemonOptions,
     pub push: Option<Rc<super::push::Push>>,
@@ -122,22 +124,7 @@ pub(super) fn decision_methods(
 }
 
 /// What another Fleet of the owner calls to place a thread on this machine.
-fn machine_methods(
-    methods: &mut Methods,
-    projects: &ProjectCatalog,
-    git: &str,
-    data: &Path,
-    storage: &Rc<Storage>,
-    threads: &Rc<super::threads::Threads>,
-) {
-    let here = Rc::new(Machine::new(
-        Rc::clone(threads),
-        Rc::clone(storage),
-        projects.clone(),
-        git,
-        Path::new("/proc"),
-        data,
-    ));
+fn machine_methods(methods: &mut Methods, here: Rc<Machine>) {
     let reader = Rc::clone(&here);
     methods.insert(
         machine::READ.into(),
@@ -247,12 +234,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         config,
         config_slot,
         core,
+        dispatcher,
         exchanges,
         jobs,
         linear_slot,
         orders_slot,
         jump,
         log,
+        machine,
         mode_fn,
         options,
         push,
@@ -993,24 +982,14 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             }),
         );
     }
-    machine_methods(
-        &mut methods,
-        &board_deps.fleet.projects,
-        &config.binaries.git,
-        &options.data_dir,
-        &storage,
-        &threads,
+    machine_methods(&mut methods, machine);
+    methods.insert(
+        "thread-start".into(),
+        async_method(Access::Any, move |params, ctx| {
+            let dispatcher = Rc::clone(&dispatcher);
+            async move { dispatcher.start(&(ctx.caller)(), params.as_ref()).await }
+        }),
     );
-    {
-        let threads = Rc::clone(&threads);
-        methods.insert(
-            "thread-start".into(),
-            async_method(Access::Any, move |params, ctx| {
-                let threads = Rc::clone(&threads);
-                async move { threads.start_routed(&(ctx.caller)(), params.as_ref()).await }
-            }),
-        );
-    }
     {
         let threads = Rc::clone(&threads);
         methods.insert(

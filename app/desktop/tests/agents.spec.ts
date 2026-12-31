@@ -462,7 +462,7 @@ test('G6 · offline, help text, 14px limits and single scroller for a long list'
   rig.state.offline = true;
   await rig.refresh();
   const list = await every(page);
-  await expect(list).toContainText('Connexion interrompue · dernier relevé');
+  await expect(list).toContainText('Dernier relevé de ');
   await expect(list).toContainText('d’autres activités peuvent être absentes');
   await expect(list.getByRole('listitem')).toHaveCount(32);
   await expect(list.locator('.bg-success')).toHaveCount(0);
@@ -974,6 +974,40 @@ test('A pause of Fleet ends the wait for older messages, which come once it is o
   paused = false;
   await poll(page);
   await expect(log.getByText('Consigne 1', { exact: true })).toHaveCount(1);
+});
+
+test('A message leaves while the messages before it are read, and they come after', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 910 });
+  const rig = await open(page, b => {
+    sevenAgentsBoard(b, 'wait');
+    Object.assign(b.desktop, { agentDialogue: true, agentSend: true, agentStream: true });
+    b.desktop.missions[0].members[0].privateRoot = 'parent';
+  }, true, true, { now });
+  for (let seq = 1; seq <= 21; seq++) {
+    const sent = now - (22 - seq) * 1000;
+    rig.chat.direct.push({
+      mission: 'parent', thread: 't0', generation: '1'.repeat(64), operation: 'op' + seq,
+      seq, sent, message: 'Consigne ' + seq, received: sent, answered: sent + 100, reply: 'Terminé',
+    });
+  }
+  await discuss(page, /Iris · App/);
+  const log = pane(page).getByRole('region', { name: 'Conversation de l’agent' });
+  await fold(page).click();
+  const before = rig.holdRequest('agent-history');
+  await log.getByRole('button', { name: 'Messages précédents' }).click();
+  await expect(log.locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
+  const box = pane(page).getByRole('textbox', { name: 'Message direct à Iris' });
+  await box.fill('Et la suite ?');
+  await expect(pane(page).getByRole('button', { name: 'Envoyer à Iris' })).toBeEnabled();
+  await box.press('Enter');
+  await expect.poll(() => rig.chat.direct.map(({ message }) => message)).toContain('Et la suite ?');
+  await expect(box).toHaveValue('');
+  const sent = log.getByText('Et la suite ?', { exact: true });
+  await expect(sent).toBeInViewport({ ratio: 1 });
+  before.pass();
+  await expect(log.getByText('Consigne 1', { exact: true })).toHaveCount(1);
+  await expect(sent).toBeInViewport({ ratio: 1 });
+  expect(rig.chat.direct).toHaveLength(22);
 });
 
 test('Agent discussion interleaves peer exchanges, terminal and direct replies without activity or duplicate delivery', {tag:'@flow'}, async ({page}) => {

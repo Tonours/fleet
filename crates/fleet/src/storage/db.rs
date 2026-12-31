@@ -16,7 +16,7 @@
 
 mod ci_recovery;
 pub(crate) mod work_results;
-pub use ci_recovery::{CiChecks, CiIncident, CiResults};
+pub use ci_recovery::{CiChecks, CiIncident, CiResults, CiSeen};
 mod specialist_pr;
 pub(crate) use specialist_pr::FollowupRead;
 pub use specialist_pr::{Checkout, Followup, PR_FOLLOWUPS, SpecialistStart};
@@ -278,6 +278,7 @@ pub use fix_grants::FixGrant;
 mod dispatches;
 mod migrations;
 pub use dispatches::{DispatchRecord, DispatchState, NewDispatch, Receipt};
+pub(crate) use threads::DispatchLink;
 mod orders;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
 mod studies;

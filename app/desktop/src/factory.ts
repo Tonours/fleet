@@ -393,6 +393,7 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^Fleet is paused: `fleet resume` .+$/s, () => 'Fleet est en pause. Reprends pour que son agent continue'],
   [/^its agent is starting; .+$/, () => 'Son agent démarre. Si cela dure, regarde son terminal'],
   [/^answer its question: .+$/, () => 'Réponds à la question de son agent'],
+  [/^the Chief answers its question, or hands it to you: .+$/, () => 'Le Chief regarde d’abord la question de son agent'],
   [/^its agent is blocked: .+$/, () => 'Son agent est bloqué. Regarde son terminal'],
   [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
   [/^([a-z]+\.[a-z0-9_-]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],

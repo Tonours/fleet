@@ -90,6 +90,102 @@ fn factory_experiment_recomputes_paired_evidence_and_never_takes_an_unbound_repo
 }
 
 #[test]
+fn factory_experiment_enforces_the_timeout_on_each_scored_trial() {
+    run(async {
+        let (made, case) = study(true, "tests").await;
+        // Keep the summary consistent so only the duration can invalidate it.
+        let timed = |case: &Value, arm: usize, kind: &str, ms: u64| {
+            let mut input = reported(case);
+            let report = &mut input["change"]["report"];
+            report["timeoutSeconds"] = json!(1);
+            report["variants"][arm]["pairs"][0][kind]["elapsedMs"] = json!(ms);
+            report["summary"]["scores"][arm]["elapsedMs"] = json!(ms + 5 * 200);
+            input
+        };
+        for (arm, kind) in [(1, "task"), (0, "task"), (1, "control")] {
+            assert!(
+                why(made.call(timed(&case, arm, kind, 1001)).await)
+                    .contains("exceeded its timeout"),
+                "{arm} {kind}"
+            );
+        }
+        made.call(timed(&case, 1, "task", 1000)).await.unwrap();
+
+        // A killed client can take longer to exit. Its row is still useful
+        // for explaining why the run was inconclusive.
+        let (other, case) = study(true, "tests").await;
+        let mut stopped = timed(&case, 1, "control", 1001);
+        let report = &mut stopped["change"]["report"];
+        report["variants"][1]["pairs"][0]["control"]["status"] = json!("not_finished");
+        report["summary"]["scores"][1]["controls"] = json!(2);
+        report["summary"]["status"] = json!("inconclusive");
+        report["summary"]["reason"] = json!("incomplete");
+        report["summary"]["suggestion"] = Value::Null;
+        assert_etabli_summary(report);
+        other.call(stopped).await.unwrap();
+    });
+}
+
+fn assert_etabli_summary(report: &Value) {
+    if let Some(dir) = lab() {
+        let result = std::process::Command::new("node")
+            .current_dir(dir)
+            .args([
+                "--input-type=module",
+                "-e",
+                "import {compare} from './agent-evals/factory/report.mjs';
+                 console.log(JSON.stringify(compare(JSON.parse(process.argv[1]))))",
+            ])
+            .arg(report.to_string())
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            report["summary"]
+        );
+    }
+}
+
+#[test]
+fn factory_experiment_one_pair_distinguishes_offline_from_a_small_sample() {
+    run(async {
+        for (runner, reason) in [("offline", "offline"), ("claude", "small_sample")] {
+            let (made, case) = study(true, "tests").await;
+            let mut input = reported(&case);
+            let report = &mut input["change"]["report"];
+            report["runner"] = json!(runner);
+            report["trials"] = json!(1);
+            // The first task fails on base and passes on proof. Both controls pass.
+            for arm in 0..2 {
+                report["variants"][arm]["pairs"]
+                    .as_array_mut()
+                    .unwrap()
+                    .truncate(1);
+                let score = &mut report["summary"]["scores"][arm];
+                score["passed"] = json!(arm);
+                score["wins"] = json!(arm);
+                score["controls"] = json!(1);
+                score["costMicros"] = json!(62_500);
+                score["fresh"] = json!(10);
+                score["elapsedMs"] = json!(400);
+            }
+            report["summary"]["status"] = json!("inconclusive");
+            report["summary"]["reason"] = json!(reason);
+            report["summary"]["suggestion"] = Value::Null;
+            assert_etabli_summary(report);
+            made.call(input).await.unwrap();
+            let view = proposal(&made).await;
+            assert_eq!(view["learning"]["report"]["reason"], reason);
+        }
+    });
+}
+
+#[test]
 fn factory_experiment_cost_needs_both_recovered_failures_and_savings() {
     run(async {
         for (wins, fresh) in [(0, 3), (2, 5), (2, 3)] {
@@ -114,28 +210,7 @@ fn factory_experiment_cost_needs_both_recovered_failures_and_savings() {
                 report["summary"]["reason"] = json!("insufficient_wins");
                 report["summary"]["suggestion"] = Value::Null;
             }
-            if let Some(dir) = lab() {
-                let result = std::process::Command::new("node")
-                    .current_dir(dir)
-                    .args([
-                        "--input-type=module",
-                        "-e",
-                        "import {compare} from './agent-evals/factory/report.mjs';
-                         console.log(JSON.stringify(compare(JSON.parse(process.argv[1]))))",
-                    ])
-                    .arg(report.to_string())
-                    .output()
-                    .unwrap();
-                assert!(
-                    result.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&result.stderr)
-                );
-                assert_eq!(
-                    serde_json::from_slice::<Value>(&result.stdout).unwrap(),
-                    report["summary"]
-                );
-            }
+            assert_etabli_summary(report);
             made.call(input).await.unwrap();
         }
     });
@@ -179,7 +254,7 @@ fn factory_experiment_the_owner_decides_whether_to_put_a_replay_in_the_brief() {
 }
 
 #[test]
-fn factory_experiment_round_trip_through_the_isolated_etabli_runner() {
+fn factory_experiment_round_trip_through_the_offline_etabli_client() {
     use std::{fs, process::Command};
     let Some(lab) = lab() else { return };
     for (name, data) in [("case", CASE), ("report", REPORT)] {
@@ -231,10 +306,14 @@ console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,
         let mut cmd = Command::new("node");
         cmd.arg(lab.join("agent-evals/factory.mjs"));
         assert_eq!(run(&mut cmd)["prepared"], true);
+        // Etabli's --claude FILE supplies an offline client. Omitting that
+        // option with --config would start paid trials.
         let mut reply = run(cmd.arg("--config").arg(config).arg("--claude").arg(stub));
-        let scores = reply["change"]["report"]["summary"]["scores"]
-            .as_array()
-            .unwrap();
+        let report = &reply["change"]["report"];
+        assert_eq!(report["runner"], "offline");
+        assert_eq!(report["summary"]["status"], "inconclusive");
+        assert_eq!(report["summary"]["reason"], "offline");
+        let scores = report["summary"]["scores"].as_array().unwrap();
         assert_eq!(scores.len(), 2);
         for score in scores {
             assert_eq!(score["passed"], 1, "{reply}");
@@ -245,6 +324,7 @@ console.log(JSON.stringify({type:"result",subtype:"success",total_cost_usd:0.03,
         reply["act"] = json!("learn");
         made.call(reply).await.unwrap();
         let view = proposal(&made).await;
+        assert_eq!(view["learning"]["report"]["runner"], "offline");
         assert_eq!(view["learning"]["report"]["reason"], "offline");
         assert!(view["learning"]["report"]["suggestion"].is_null());
         assert_eq!(count(&made.env, "threads"), 0);

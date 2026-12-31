@@ -621,6 +621,11 @@ only the schema version, id, revision, binding, suite digest, target class, metr
 counts. The [Etabli instructions](https://github.com/Tonours/etabli/blob/main/agent-evals/README.md#factory-experiments)
 explain the trusted baseline, variants, trial limits and paid run.
 
+With `--config`, passing `--claude FILE` runs an offline client. Etabli marks
+the result `offline` even for a single trial. Omitting `--claude FILE` starts
+paid trials. A complete single trial within budget, with passing controls
+and no regression, then gives `small_sample`. Neither result recommends a variant.
+
 For Fleet and Etabli to suggest a variant, run at least three trials. The
 variant must fix at least two failures. Every variant must keep all previous
 successes and pass every control, with complete measurements. For `cost`,
@@ -629,7 +634,9 @@ fewer fresh tokens in total. Savings alone do not qualify.
 
 Inspect the generated record. The owner can import a trusted result with
 `fleet order study --record-file "$dir/record.json"`. Fleet checks the case,
-supported suite and trial arithmetic again. These checks cannot authenticate
+supported suite and trial arithmetic again. It rejects a task or control
+scored as passed or failed beyond its time limit. An unfinished trial can
+still explain an inconclusive result. These checks cannot authenticate
 who ran the experiment. A changed proposal or measurement can require a new
 export. Importing never starts work, changes a model or confirms an effect.
 See [how to follow the change](factory.md#check-whether-an-improvement-helped).

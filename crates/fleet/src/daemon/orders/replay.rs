@@ -179,6 +179,7 @@ impl Report {
         }
         let mut ids = BTreeSet::new();
         let mut arms = BTreeSet::new();
+        let timeout_ms = u64::from(self.timeout_seconds) * 1000;
         for v in &self.variants {
             if !label(&v.id, false)
                 || !ids.insert(&v.id)
@@ -199,6 +200,13 @@ impl Report {
                 })
             {
                 return Err("invalid variant or incomplete experiment pairs".into());
+            }
+            // Stopping a timed-out client can take extra time. Keep that
+            // diagnostic, but never score an overrun as a win or a loss.
+            if v.rows().any(|row| {
+                matches!(row.status, Status::Passed | Status::Failed) && row.elapsed_ms > timeout_ms
+            }) {
+                return Err("a scored trial exceeded its timeout".into());
             }
         }
         let scores: Vec<_> = self

@@ -94,7 +94,9 @@ export function useCompletion({ scope, field, text, write, harness, commands = [
     e.stopPropagation();
     return true;
   }
-  const see = (el: HTMLTextAreaElement) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionStart : undefined);
+  /** Only in a name: everywhere else, what moves the caret would draw the page once more. */
+  const see = ({ selectionStart: at, selectionEnd, value }: HTMLTextAreaElement) =>
+    setCaret(at === selectionEnd && naming(value, at) ? at : undefined);
   return {
     key,
     /** For the text field. */

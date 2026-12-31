@@ -90,6 +90,16 @@ test('a line is compared part by part, and its mistakes are said before it is se
   assert.deepEqual(written({ ...plain, keep: ' db \n\n', guidance: '', steps: [{ name: ' ', ask: '' }] }, []), { ...plain, keep: ['db'] });
 });
 
+test('a log pasted in a line is read once', (t) => {
+  const log = Array.from({ length: 300 }, (_, i) => `GET /api/contacts/${i} 200`);
+  const lower = t.mock.method(String.prototype, 'toLowerCase');
+  assert.deepEqual(mistakes({ ...plain, guidance: [...log, 'get /api/contacts/7 200'] }), [
+    'Dix consignes au plus',
+    '« get /api/contacts/7 200 » est écrit deux fois',
+  ]);
+  assert.ok(lower.mock.callCount() < 2 * log.length);
+});
+
 test('every trouble that the daemon counts has its French words', () => {
   const kinds = [...part('orders/lessons.rs', '    fn kind(&self)', '    fn value(').matchAll(/=> "(\w+)"/g)].map(([, kind]) => kind);
   assert.ok(kinds.length >= 5);

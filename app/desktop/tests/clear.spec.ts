@@ -72,6 +72,24 @@ test('after a clear, turns newer than the marker stay reachable through the page
   await expect(page.getByRole('button', { name: 'Messages précédents' })).toHaveCount(0);
 });
 
+test('what another window hides of the history, or shows again, does so here', { tag: '@component' }, async ({ page }) => {
+  const rig = await open(page, clock(), true, true);
+  seedMessages(rig.chat, 3);
+  await rig.refresh();
+  await choose(page, 'Effacer l’affichage');
+  await page.reload();
+  await expect(page.getByText('Historique masqué sur ce poste.')).toBeVisible();
+  await expect(turns(page)).toHaveCount(0);
+  for (const [mark, count] of [['1', 2], ['', 3]] as const) {
+    await page.evaluate((mark) => {
+      const key = Object.keys(localStorage).find((name) => name.endsWith(':global:cleared'))!;
+      localStorage.setItem(key, mark);
+    }, mark);
+    await rig.refresh();
+    await expect(turns(page)).toHaveCount(count);
+  }
+});
+
 test('clearing still hides the chat when local storage refuses writes', { tag: '@component' }, async ({ page }) => {
   const rig = await open(page, clock(), true, true);
   seedMessages(rig.chat, 2);

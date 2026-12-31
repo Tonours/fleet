@@ -14,6 +14,7 @@ const left = new Map<string, [start: number, end: number, top: number]>();
  */
 export function Field({
   ref,
+  value,
   excess = 0,
   onChange,
   onKeyDown,
@@ -27,16 +28,20 @@ export function Field({
   const own = useRef<HTMLTextAreaElement>(null);
   const field = ref ?? own;
   const typing = useRef(false);
+  const last = useRef('');
   const id = useId();
   useLayoutEffect(() => {
     const el = field.current!;
-    const taller = grow(el);
+    // Not by React: it writes each text in the document too, and every letter would style the whole page again.
+    if (el.value !== value) el.value = value;
+    const taller = grow(el, value.startsWith(last.current));
+    last.current = value;
     // A line typed can push the button of a message below the fold, or the end of a text: they come back. The app also
     // empties a text, or gives it back: only what the owner types moves the page.
     const shows = el.closest('.composer-box') ?? (el.selectionEnd === el.textLength && el);
     if (taller && typing.current && shows) shows.scrollIntoView({ block: 'nearest' });
     typing.current = false;
-  }, [props.value]);
+  }, [value]);
   // They come back where they were in it, or at its end: they go on with it.
   useLayoutEffect(() => {
     const el = field.current!;

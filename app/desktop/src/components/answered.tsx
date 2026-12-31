@@ -1,25 +1,27 @@
+import { memo } from 'react';
 import type { Told } from '../answers';
 import type { Snapshot } from '../board';
+import type { ThreadLink } from '../Markdown';
 import { distinctNames, twinsOf, whoIs, wholeName } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { handed } from '../waiting';
 import { Signed } from './chief';
-import { Door, prose, type Way } from './request';
+import { Door, prose } from './request';
 
 /** What the owner wrote, at the right. Nobody else has a bubble. */
 export const bubble =
   'ml-auto w-fit max-w-[min(80%,33.75rem)] rounded-md bg-secondary px-3 py-2 text-base wrap-anywhere text-foreground';
 
 /** A question that got its answer, told as an exchange: what was asked, the owner's words, what became of them. */
-export function Answered({
+export const Answered = memo(function Answered({
   told: { thread, asker, at, question, answer, recipients },
-  link,
+  links,
   board,
   now,
 }: {
   told: Told;
   /** Opens the subject that asked, when it can be opened from here. */
-  link?: Way | null;
+  links: ThreadLink | null;
   board: Snapshot;
   now: string;
 }) {
@@ -32,7 +34,7 @@ export function Answered({
         <>
           <Signed now={now} />
           <p className={prose + ' text-pretty'}>
-            <Door {...link} title={who ? wholeName(who, board) : undefined}>
+            <Door {...(thread && links?.(thread))} title={who ? wholeName(who, board) : undefined}>
               {who ? distinctNames(twinsOf(who, board), board)(who) : 'Un agent'}
             </Door>
             {report
@@ -62,4 +64,4 @@ export function Answered({
       )}
     </>
   );
-}
+});

@@ -21,11 +21,13 @@ import {
 } from 'lucide-react';
 import {
   Fragment,
+  memo,
   useContext,
   useEffect,
   useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -473,7 +475,7 @@ function UserMessageBubble({ raw, sent, at }: { raw: string; sent: number; at: s
 }
 
 /** One exchange: what the owner wrote, then what the Chief made of it. */
-function Exchange({ turn, at, leaves }: {
+const Exchange = memo(function Exchange({ turn, at, leaves }: {
   turn: Pick<Turn, 'message' | 'sent' | 'state' | 'finished' | 'live' | 'steps' | 'reply'>;
   at: string;
   /** Its receipt is still to come. */
@@ -514,7 +516,7 @@ function Exchange({ turn, at, leaves }: {
       </div>
     </>
   );
-}
+});
 
 /** Fleet books an alert before sending it, so only `sent` is a delivery. */
 const unconfirmed = (w: Watch) => !!w.alert && w.alert !== 'sent';
@@ -1311,7 +1313,10 @@ export function Conversation({
   const clearKey = !subject && page ? prefix + page.id + ':cleared' : undefined;
   const clearChiefKey = clearKey ? clearKey + ':chief' : undefined;
   const [clearMark, setClearMark] = useState<Cleared & { key: string }>();
-  const cleared = clearKey && clearMark?.key === clearKey ? clearMark : clearedThrough(clearKey);
+  const stored = clearedThrough(clearKey);
+  /** Another window can change it: it is read each time, and stays the same one until then. */
+  const storedMark = useMemo(() => stored, [stored.seq, stored.at, stored.decisions?.join(' ')]);
+  const cleared = clearKey && clearMark?.key === clearKey ? clearMark : storedMark;
   /** What the Chief told by itself is hidden by its rank in this session, and by its cleared reading + ranks across reloads. */
   const [masked, mask] = useState<readonly number[]>([]);
   type ClearedChief = { opening: string; through?: Cursor; ranks?: number[]; at?: number };
@@ -1364,7 +1369,10 @@ export function Conversation({
   const hiddenTurns = !!page && (cleared.seq > 0 || cleared.at > 0 || masked.length > 0 || !!hiddenChief);
   // Older pages hold only cleared turns once this one reaches the marker; before that they still page back to it.
   const reachesMark = hiddenTurns && (page.turns[0]?.seq ?? 0) <= cleared.seq;
-  const told = weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared);
+  const told = useMemo(
+    () => weave(page ?? { turns: [], more: false }, given, page?.loadedBefore?.sent, cleared),
+    [page, given, cleared],
+  );
   const times = told.flatMap((item) => ('answer' in item ? moment(item.answer) : []));
   /** It is on the last page, the only one with a field, so with something that clears. */
   const heard = (when: 'before' | 'since') =>
@@ -1838,7 +1846,7 @@ export function Conversation({
           )}
           <Answered
             told={item.answer}
-            link={item.answer.thread ? subjects?.(item.answer.thread) : null}
+            links={subjects}
             board={scope.board}
             now={poll.at}
           />

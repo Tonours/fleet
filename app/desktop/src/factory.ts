@@ -315,6 +315,10 @@ export function span(ms: number): string {
 const axis = (word: string) => (word === 'threat' ? 'de sécurité' : 'de la logique');
 const plural = (n: number | string, one: string, many: string) => `${n} ${Number(n) > 1 ? many : one}`;
 
+/** What it says of an order whose agent can run nothing: the file of Fleet's own command that is gone, or else how it failed, which begins with that file too. */
+const lost =
+  /^Fleet's own command does not run, so every command of its agent is refused: (?:(\/(?:(?!\/fleet (?:answers|failed:|timed|printed) ).)*\/fleet) is gone|(.+))\. Once it runs again, Fleet goes on by itself$/s;
+
 /** What the daemon says of an order: `daemon/orders.rs`, `orders/judge.rs`, `review.rs` and `drive.rs`. */
 const said: [RegExp, (...values: string[]) => string][] = [
   // What waits for the owner. The way out comes with the reason.
@@ -352,9 +356,9 @@ const said: [RegExp, (...values: string[]) => string][] = [
     (n) => `Son agent a été réveillé ${n} fois sans rien apporter de nouveau. Regarde son travail, puis relance l’ordre`,
   ],
   [
-    /^Fleet's own command does not run, so every command of its agent is refused: (.+?)( is gone)?\. Once it runs again, Fleet goes on by itself$/s,
-    (why, gone) =>
-      `La commande de Fleet ne se lance plus. Toutes les commandes de son agent sont refusées. ${gone ? 'Remets ce fichier en place, l’ordre repartira seul' : 'L’ordre repartira seul dès qu’elle marchera'} : ${why}`,
+    lost,
+    (file, failure) =>
+      `La commande de Fleet ne se lance plus. Toutes les commandes de son agent sont refusées. ${file ? 'Remets ce fichier en place, l’ordre repartira seul' : 'L’ordre repartira seul dès qu’elle marchera'} : ${file ?? failure}`,
   ],
   [/^the change still moves after (\d+) (\w+) reviews$/, (n, one) => `Le changement bouge encore après ${n} relectures ${axis(one)}`],
   [/^the (\w+) review still blocks after (\d+) rounds$/, (one, n) => `La relecture ${axis(one)} bloque encore après ${n} tours`],
@@ -510,9 +514,35 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 /** Since when an order waits for the owner, else when it last moved. */
 export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSince ?? movedAt ?? createdAt;
 
+/**
+ * Fleet's own command holds it: it goes on by itself once that command runs again. While its PR cannot be read, the
+ * daemon does not try the command for it, and gives it the read to wait for.
+ */
+export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
+/** Its owner has the next move. */
+export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
+
+/** Fleet's own command does not run: one thing to mend, however many orders it holds. */
+export interface Outage {
+  held: OrderRow[];
+  since: number;
+  /** The one that is gone. */
+  file?: string;
+  /** How it fails while its files are there. The daemon keeps the first one that it met. */
+  failure?: string;
+}
+
+/** The daemon tries the command for each order in turn: the one that moved last says how it is now. */
+export function outageOf(orders: OrderRow[]): Outage | undefined {
+  const held = orders.filter(isHalted);
+  const [last] = [...held].sort((a, b) => (b.movedAt ?? 0) - (a.movedAt ?? 0));
+  const [said, file, failure] = lost.exec(last?.hold ?? '') ?? [];
+  return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
+}
+
 /** What waits for the owner comes first, the one that has waited longest before the others. */
 export function ranked(orders: OrderRow[]): OrderRow[] {
-  const rank = (order: OrderRow) => (order.who === 'owner' ? sinceOf(order) : Number.MAX_SAFE_INTEGER);
+  const rank = (order: OrderRow) => (isMine(order) ? sinceOf(order) : Number.MAX_SAFE_INTEGER);
   return [...orders].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -549,7 +579,7 @@ export function standing({ member }: Improving, board: Reading) {
 
 /** How many things of the factory wait for the owner. */
 export const waitingIn = (page: OrderPage | undefined, board: Reading) =>
-  (page?.open ?? []).filter(({ who }) => who === 'owner').length + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
+  (page?.open ?? []).filter(isMine).length + (page?.open.some(isHalted) ? 1 : 0) + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
 
 /** An order that the Chief wrote, for the owner to start. */
 export interface OrderDraft {

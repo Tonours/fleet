@@ -3,7 +3,7 @@
  * The daemon says the phase and who acts next, this file says what that means for the change.
  */
 import type { Tone } from '#components/status-label';
-import { contestedIn, fails, isContested, isGiven, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
+import { contestedIn, fails, isContested, isGiven, isHalted, line, objectionsOf, remarksOf, say, type OrderPhase, type OrderRow, type Piece } from './factory.ts';
 
 /** `bad` sent the change back. `again` was done on a version that is being replaced. */
 export type Mark = 'done' | 'now' | 'mine' | 'bad' | 'again' | 'next' | 'stopped';
@@ -27,7 +27,7 @@ export interface Flow {
 
 const places: Partial<Record<OrderPhase, number>> = { admitted: 0, planning: 0, building: 1, checking: 2, reviewing: 3, ready: 4, delivered: 5 };
 /** Its agent holds the change: it works on it, asks something or cannot go on. */
-const held = ({ who, action }: OrderRow) => who === 'agent' || (who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(action));
+const held = (order: OrderRow) => order.who === 'agent' || isHalted(order) || (order.who === 'owner' && /^(?:answer its question|its (?:agent|thread)|Fleet is paused)/.test(order.action));
 const sleeps = ({ action }: OrderRow) => /^sleeps until/.test(action);
 /** Its owner put it aside: nothing goes on. */
 const aside = ({ suspended, closedAt }: OrderRow) => closedAt === null && typeof suspended === 'string';
@@ -127,7 +127,7 @@ export function flowOf(order: OrderRow): Flow {
   const at = back ? 1 : reached;
   const mark = ({ phase, pieces }: (typeof steps)[number], i: number): Mark => {
     if (i < at) return pieces.some(lacking) ? 'stopped' : 'done';
-    if (i === at) return !open || aside(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
+    if (i === at) return !open || aside(order) || isHalted(order) ? 'stopped' : order.who === 'owner' ? 'mine' : 'now';
     if (phase === from) return 'bad';
     if (from === 'reviewing' && phase === 'checking') return 'again';
     return back && !from && pieces.length > 0 && pieces.every(isGiven) ? 'done' : 'next';
@@ -206,7 +206,6 @@ const stops: [RegExp, Partial<State>][] = [
   [/^no check ran on PR |^\S+ requires no status check, so /, { word: 'Sans contrôle' }],
   [/^the .+\. Mend it, then `fleet order retry /s, { word: 'Relecture en panne' }],
   [/^its agent was woken /, { word: 'Bloqué' }],
-  [/^Fleet's own command does not run, /, { word: 'À l’arrêt', mark: 'muted' }],
   [/^its thread (?:is gone|is resolved|failed): /, { word: 'Agent perdu' }],
   [/^its agent is blocked: /, { word: 'Au terminal' }],
   [/^Fleet is paused: /, { word: 'En pause', mark: 'resting', act: undefined }],
@@ -262,6 +261,11 @@ export function stateOf(order: OrderRow, by: string): State {
   if (aside(order)) {
     const why = order.suspended!.replace(/[.\s]+$/, '');
     return { word: 'Suspendu', mark: 'muted', now: 'Cet ordre est suspendu.', then: `Pourquoi : ${why}. Fleet ne réveille plus son agent et ne lance plus de relecture.` };
+  }
+  if (isHalted(order)) {
+    const why = order.action.split('; its PR was not read: ')[1];
+    const back = why ? `Sa PR n’a pas pu être lue non plus : ${why}. Il repartira seul une fois les deux revenues.` : 'Il repartira seul avec elle.';
+    return { word: 'À l’arrêt', mark: 'muted', now: 'Cet ordre attend la commande de Fleet.', then: `Elle ne se lance plus. ${back}` };
   }
   const [first, ...rest] = say(order.action).split(/\. (?=[A-ZÀ-Ý])/);
   const now = `${first}.`;

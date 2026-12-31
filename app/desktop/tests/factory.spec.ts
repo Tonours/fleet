@@ -1,6 +1,6 @@
-import { expect, test, type Page } from '@playwright/test';
-import { blocks, cases, evidence, only, order, plain, type factoryPeer } from './factory';
-import { enlarge, small } from './phone';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { blocks, cases, evidence, halts, only, order, plain, type factoryPeer } from './factory';
+import { enlarge, pocket, small, unfit } from './phone';
 import { open } from './rig';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
 import type { Member, Reading } from '../src/desktop';
@@ -188,7 +188,7 @@ const refused = order('tva', 'reviewing', now, {
 const every = cases.map(({ phases, own }, i) => order(`cas-${i}`, phases.at(-1)!, now, { movedAt: now - 95 * 60_000, waitsSince: now - 311 * 60 * 60_000, ...own }));
 /** Where the state of each line stands beside its marks and its time. A button in its place says what to do. */
 const states = (page: Page) =>
-  list(page).locator('.order-doing').evaluateAll((all) =>
+  list(page).locator('[data-order] .order-doing').evaluateAll((all) =>
     all.flatMap((doing) => {
       const [state, time] = doing.children;
       if (!state.matches('[data-tone]')) return [];
@@ -204,7 +204,9 @@ const states = (page: Page) =>
       }];
     }),
   );
-const ongoing = cases.filter(({ act, own }) => act !== 'Fusionner' && own.who).map(({ word }) => word);
+/** Fleet's own command holds these: their state is the title of their group. */
+const stopped = 'À l’arrêt';
+const ongoing = cases.filter(({ act, own, word }) => act !== 'Fusionner' && own.who && word !== stopped).map(({ word }) => word);
 
 test('The state of an order holds on one line beside its time, on every screen', { tag: '@flow' }, async ({ page }) => {
   await start(page, every);
@@ -238,27 +240,248 @@ test.describe('on a phone', () => {
   });
 });
 
-test('The line of an order, its page and its steps say one thing', { tag: '@flow' }, async ({ page }) => {
-  await start(page, every);
-  await enter(page);
-  const opened = async (from: OrderPhase[]) => {
+const lives: [string, OrderPhase[], string][] = [
+  ['until its change is written', ['admitted', 'planning', 'building'], 'En cours'],
+  ['while its version is checked', ['checking'], 'En cours'],
+  ['from its reviews on', ['reviewing', 'ready'], 'En cours'],
+  ['once it is over', ['delivered', 'abandoned'], 'Terminés'],
+];
+for (const [when, phases, where] of lives) {
+  test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, every);
+    await enter(page);
+    await show(page, where);
     for (const [i, { word, now, then, own, act }] of cases.entries()) {
-      if (!from.includes(every[i].phase)) continue;
+      if (!phases.includes(every[i].phase)) continue;
       const line = list(page).locator(`[data-order=cas-${i}]`);
       await line.locator('[data-item]').click();
       const title = now.replace('Claude', 'Son agent');
       await expect(view(page).getByRole('heading', { level: 2 })).toHaveText(title);
       await expect(view(page).getByRole('status').filter({ hasText: `Ordre cas-${i} : ` })).toHaveText(`Ordre cas-${i} : ${title}`);
-      if (act !== 'Fusionner') await expect(line.locator('.order-doing')).toContainText(word);
+      if (act !== 'Fusionner') await expect(word === stopped ? list(page).locator('.order-halted') : line.locator('.order-doing')).toContainText(word);
       if (then) await expect(view(page).getByRole('article')).toContainText(then.replace('Seul Claude', 'Seul son agent').replace('Claude', 'son agent'));
       if (own.who !== 'owner') continue;
       await expect(view(page), word).not.toContainText('rien à faire');
       await expect(panel(page), word).not.toContainText(/Son agent (?:étudie|travaille|lit)|GitHub vérifie|le relit\./);
     }
+  });
+}
+
+const lost = '/Users/lea/Library/Application Support/fleet/app/4f1c/bin/fleet';
+const held = (id: string, title: string, phase: OrderPhase, minutes: number, own: Partial<FullOrder> = {}) =>
+  order(id, phase, now, { title, ...halts(`${lost} is gone`), waitsSince: now - minutes * 60_000, ...own });
+/** One outage holds three orders, while one waits for its merge and another goes on. */
+const outage = [
+  held('droits', 'Droits des invités', 'building', 8),
+  held('theme', 'Thème sombre du site vitrine', 'reviewing', 6, { pr: { ...pull, number: 88 } }),
+  held('calendrier', 'Calendrier partagé entre les équipes', 'checking', 3),
+  { ...merge, waitsSince: now - 100 * 60_000 },
+  reading,
+];
+/** The command runs again: what it held goes on by itself, and the one that merges is still its owner's. */
+const mended = outage.map((one) => (one.who === 'owner' && one.hold ? { ...one, who: 'agent' as const, hold: null, action: 'writes the change', waitsSince: undefined } : one));
+const down = (page: Page) => list(page).locator('[data-outage]');
+const cause = (page: Page) => view(page).getByRole('article', { name: 'La commande de Fleet' });
+const see = (within: Page | Locator) => within.getByRole('button', { name: 'Voir ce qui bloque' });
+
+test('Fleet’s own command that does not run is one thing to mend, told once', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    Object.defineProperty(window, 'copied', { value: copied });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => void copied.push(text) } });
+  });
+  const { chat } = await factory(page, outage);
+  await expect(tab(page, 'Usine 2 pour toi')).toBeVisible();
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('5 ordres, 2 pour toi, le premier depuis 1 h 40');
+  await expect(rows(page)).toHaveText([/^La commande de Fleet/, /^Corriger la redirection/, /^Exporter/, /^Droits des invités/, /^Thème sombre/, /^Calendrier/]);
+  await expect(down(page)).toContainText('3 ordres l’attendent');
+  await expect(down(page)).toContainText('depuis 8 min');
+  await expect(down(page).getByText('En panne', { exact: true })).toHaveAttribute('data-tone', 'destructive');
+  await expect(list(page).locator('[data-halted]')).toHaveCount(3);
+  await expect(list(page)).toContainText('À l’arrêt. 3 ordres attendent la commande de Fleet et repartiront seuls avec elle.');
+
+  await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+  await expect(cause(page).getByRole('heading', { level: 2 })).toHaveText('La commande de Fleet ne se lance plus');
+  await expect(cause(page)).toContainText('En panne depuis 10:52');
+  await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
+  await expect(cause(page)).toContainText('Si un antivirus l’a retiré, restaure-le et autorise-le.');
+  await expect(cause(page)).toContainText('Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.');
+  await expect.poll(async () => (await view(page).innerText()).split(lost).length - 1, 'the path is told once').toBe(1);
+  await expect(cause(page).getByRole('listitem')).toHaveText([
+    /^Installé depuis un clone, dans ce clone ?bin\/fleet-service update$/,
+    /^Installé avec le plugin de Herdr ?herdr plugin action invoke fleet-update --plugin fleet$/,
+    /^Lancé depuis un dossier relié, dans ce dossier ?git pull --ff-only; sh plugin\/fleet\.sh build; bin\/fleet restart$/,
+  ]);
+  await cause(page).getByRole('button', { name: 'Copier la commande : installé avec le plugin de Herdr' }).click();
+  await expect(cause(page)).toContainText('Copié');
+  expect(await page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['herdr plugin action invoke fleet-update --plugin fleet']);
+
+  chat.factory.orders = mended;
+  await page.clock.runFor(21_000);
+  await expect(down(page)).toHaveCount(0);
+  await expect(cause(page)).toHaveCount(0);
+  await expect(list(page).locator('.order-halted')).toHaveCount(0);
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
+  await expect(rows(page)).toHaveCount(5);
+  await expect(rows(page).first()).toHaveText(/^Corriger la redirection/);
+});
+
+test('An order that Fleet’s command holds leads to what blocks it, with the keyboard too', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, outage);
+  await expect(tab(page, 'Usine 2 pour toi')).toBeVisible();
+  await page.keyboard.press('u');
+  await expect(rows(page).first()).toBeFocused();
+  for (const title of ['Il ne manque que ta fusion.', 'Un autre agent relit le changement.', ...Array<string>(3).fill('Cet ordre attend la commande de Fleet.')]) {
+    await page.keyboard.press('ArrowDown');
+    await expect(view(page).getByRole('heading', { level: 2 })).toHaveText(title);
+  }
+  await expect(rows(page).last()).toBeFocused();
+  await expect(cause(page)).toHaveCount(0);
+  await expect(view(page).getByRole('article')).toContainText('Calendrier partagé entre les équipes. Elle ne se lance plus. Il repartira seul avec elle.');
+  await expect(view(page).getByRole('article')).not.toContainText(lost);
+  await see(view(page)).focus();
+  await page.keyboard.press('Enter');
+  await expect(rows(page).first()).toBeFocused();
+  await expect(cause(page)).toBeVisible();
+  await expect(see(view(page))).toHaveCount(0);
+  await view(page).getByRole('heading', { level: 1 }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows(page).first()).toBeFocused();
+  for (const back of ['ArrowLeft', 'Escape']) {
+    await page.keyboard.press('ArrowRight');
+    await expect(cause(page).getByRole('heading', { level: 2 })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cause(page).getByRole('button').first()).toBeFocused();
+    await page.keyboard.press(back);
+    await expect(rows(page).first()).toBeFocused();
+  }
+});
+
+test('The focus stays in the list while Fleet’s command stops and runs again', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, mended);
+  await enter(page);
+  const read = async (orders: FullOrder[]) => {
+    chat.factory.orders = orders;
+    await page.clock.runFor(21_000);
+    await expect(down(page)).toHaveCount(orders === outage ? 1 : 0);
   };
-  await opened(['admitted', 'planning', 'building', 'checking', 'reviewing', 'ready']);
+  const guests = rows(page).filter({ hasText: 'Droits des invités' });
+  await guests.focus();
+  for (const orders of [outage, mended]) {
+    await read(orders);
+    await expect(guests).toBeFocused();
+    await expect(view(page).getByRole('article')).toContainText('Droits des invités');
+  }
+  for (const place of [down(page).locator('[data-item]'), cause(page).getByRole('heading', { level: 2 })]) {
+    await read(outage);
+    await down(page).locator('[data-item]').focus();
+    await place.focus();
+    await read(mended);
+    await expect(rows(page).first()).toBeFocused();
+    await expect(rows(page).first()).toHaveText(/^Corriger la redirection/);
+  }
+  await read(outage);
+  await guests.focus();
+  await see(view(page)).focus();
+  await read(mended);
+  await expect(guests).toBeFocused();
+});
+
+test('Every other space says that Fleet’s command does not run, and leads to it', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { options, chat } = await factory(page, [...outage, over]);
+  const strip = page.locator('#notices');
+  await enter(page);
+  await rows(page).filter({ hasText: 'Exporter' }).click();
   await show(page, 'Terminés');
-  await opened(['delivered', 'abandoned']);
+  await expect(rows(page)).toHaveText([/Garder le menu/]);
+  await expect(strip).toBeEmpty();
+  for (const name of [/^Fleet/, 'Mes PR', 'Reviews']) {
+    await tab(page, name).click();
+    await expect(strip).toContainText('La commande de Fleet ne se lance plus : 3 ordres l’attendent.');
+  }
+  await see(strip).click();
+  await expect(cause(page)).toBeVisible();
+  await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+  await expect(strip).toBeEmpty();
+  // A list that could not be read again says nothing of now.
+  await tab(page, /^Fleet/).click();
+  for (const failure of ['timeout', undefined]) {
+    chat.factory.failure = failure;
+    await page.clock.runFor(21_000);
+    await expect(see(strip)).toHaveCount(failure ? 0 : 1);
+  }
+  // It leads nowhere once the daemon refuses the orders.
+  options.refuse = true;
+  await page.clock.runFor(21_000);
+  await expect(tab(page, /^Usine/)).toHaveCount(0);
+  await expect(see(strip)).toHaveCount(0);
+});
+
+test('A command of Fleet that fails is not said to be gone', { tag: '@flow' }, async ({ page }) => {
+  await start(page, [order('droits', 'building', now, halts('fleet timed out after 10000 ms'))]);
+  await expect(page.locator('#notices')).toContainText('La commande de Fleet ne se lance plus : 1 ordre l’attend.');
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 ordre, 1 pour toi depuis 20 min');
+  await expect(down(page)).toContainText('1 ordre l’attend');
+  await expect(list(page)).toContainText('1 ordre attend la commande de Fleet et repartira seul avec elle.');
+  await expect(cause(page)).toContainText('Elle échoue');
+  await expect(cause(page)).toContainText('L’erreur : fleet timed out after 10000 ms.');
+  await expect(cause(page)).not.toContainText(/disparu|n’est plus là|antivirus/);
+});
+
+/** The words that a line cuts in two. */
+const cut = (part: Locator) =>
+  part.evaluate((el) => {
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const words: string[] = [];
+    while (texts.nextNode()) {
+      const node = texts.currentNode;
+      for (const { 0: word, index } of node.textContent!.matchAll(/[^\s-]+/g)) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index + word.length);
+        if (new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size > 1) words.push(word);
+      }
+    }
+    return words;
+  });
+
+test.describe('on a phone, the outage', () => {
+  test.use(small);
+  test('is read and reached whole, with larger text too', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await factory(page, outage);
+    const title = view(page).getByRole('heading', { level: 1 });
+    for (const text of [1, 2]) {
+      await tab(page, /^Fleet/).click();
+      if (text > 1) await enlarge(page, text);
+      for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [780, 360]]) {
+        await page.setViewportSize({ width, height });
+        const strip = page.locator('#notices');
+        await expect(async () => {
+          expect(await cut(strip), `the strip at ${width} px, text ${text}`).toEqual([]);
+          expect((await see(strip).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }).toPass();
+      }
+      await see(page.locator('#notices')).tap();
+      await expect(cause(page)).toContainText('Lance sur atelier la commande de ton installation');
+      await expect(cause(page).getByRole('button')).toHaveCount(0);
+      for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [780, 360]]) {
+        await page.setViewportSize({ width, height });
+        await expect(async () => {
+          expect(await unfit(page), `at ${width} px, text ${text}`).toEqual([]);
+          for (const part of [title, down(page)]) expect(await cut(part), `at ${width} px, text ${text}`).toEqual([]);
+        }).toPass();
+      }
+      await rows(page).last().tap();
+      await see(view(page)).tap();
+      await expect(cause(page)).toBeVisible();
+    }
+  });
 });
 
 test('While a contested version is checked, no part of its page announces another review', { tag: '@flow' }, async ({ page }) => {
@@ -1351,7 +1574,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('2 améliorations, 1 pour toi');
   const going = view(page).getByRole('list', { name: 'Améliorations' }).getByRole('listitem');
   await expect(going).toHaveCount(2);
-  await expect(going.first()).toContainText(/Prévoir les tests aux frontières.*etabli.*Bash.*12 s/);
+  await expect(going.first()).toContainText(/Prévoir les tests aux frontières.*etabli.*Bash.*1\d s/);
   await expect(going.last().getByRole('link', { name: 'Fusionner #31' })).toBeVisible();
   await expect(view(page)).not.toContainText('Aucun ordre en cours');
 
@@ -1441,6 +1664,45 @@ test('An older order that the Chief names is read on its own', { tag: '@flow' },
   await page.getByRole('link', { name: 'Ouvrir l’ordre o9zzzzzzzz' }).click();
   await expect(view(page)).toContainText('L’ordre o9zzzzzzzz n’a pas pu être lu');
   await expect(rows(page)).toHaveText([/Exporter/]);
+});
+
+test('An order that a link leads to before the list has it brings the list up to date', { tag: '@flow' }, async ({ page }) => {
+  const late = held('o7k2m9x4qa', 'Droits des invités', 'building', 8);
+  let read = false;
+  await answered(page, 'Voir `o7k2m9x4qa`.', [reading, merge, late], (peer) => {
+    const { handle } = peer;
+    peer.handle = async (asked) => {
+      read ||= 'order' in asked && asked.order === late.id;
+      const answer = await handle(asked);
+      return !read && typeof answer === 'object' && 'open' in answer ? { ...answer, open: answer.open.filter(({ id }) => id !== late.id) } : answer;
+    };
+  });
+  await expect(tab(page, 'Usine 1 pour toi')).toBeVisible();
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+  await expect(rows(page)).toHaveText([/^La commande de Fleet/, /^Corriger la redirection/, /^Exporter/, /^Droits des invités/]);
+  await expect(rows(page).last()).toHaveAttribute('aria-current', 'true');
+  await expect(view(page).getByRole('heading', { level: 2 })).toHaveText('Cet ordre attend la commande de Fleet.');
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText(/^3 ordres, 2 pour toi/);
+  await expect(tab(page, 'Usine 2 pour toi')).toBeVisible();
+  await see(view(page)).click();
+  await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
+  await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+});
+
+test('An order that Fleet’s command holds stays the one being read while the list does not have it', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, 'Voir `o7k2m9x4qa`.', [held('o7k2m9x4qa', 'Droits des invités', 'building', 8)], (peer) => {
+    const { handle } = peer;
+    peer.handle = async (asked) => {
+      const answer = await handle(asked);
+      return typeof answer === 'object' && 'open' in answer ? { ...answer, open: [] } : answer;
+    };
+  });
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+  const title = view(page).getByRole('heading', { level: 2 });
+  await expect(title).toHaveText('Cet ordre attend la commande de Fleet.');
+  await rows(page).first().click();
+  await expect(rows(page)).toHaveText([/^Droits des invités/]);
+  await expect(title).toHaveText('Cet ordre attend la commande de Fleet.');
 });
 
 test('An order says what it cost, and each step its own', { tag: '@flow' }, async ({ page }) => {

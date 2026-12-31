@@ -8,7 +8,7 @@ import { cn } from '#lib/utils';
 import { dateLabel, dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member } from './desktop';
-import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
+import { age, axes, costOf, expectationNames, factText, fails, isContested, isGiven, isMine, pieceName, say, severity, sinceOf, span, tokens, took, type Check as Required, type Expectation, type FullOrder, type OrderRow, type Piece } from './factory';
 import { asks, cautionOf, flowOf, main, markSays, objections, optionalOf, owedOf, remarksLeft, wayBack, type Flow, type Mark, type State, type Step, type StepPhase } from './flow';
 import { Exactly } from './ProposalDetail';
 import { shortRevision } from './Revision';
@@ -538,7 +538,7 @@ export function OrderFlow({ order, full, state: { mark, now: head, then }, membe
             </Fragment>
           );
         })}
-        {order.closedAt === null && <i aria-hidden className="order-cursor" data-mine={order.who === 'owner' || undefined} />}
+        {order.closedAt === null && <i aria-hidden className="order-cursor" data-mine={isMine(order) || undefined} />}
         <i aria-hidden className="order-read" />
       </div>
 

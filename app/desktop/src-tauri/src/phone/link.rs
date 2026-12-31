@@ -12,7 +12,7 @@ use russh::keys::{HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKey, PublicK
 use std::future::pending;
 use std::net::Shutdown;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::io::{DuplexStream, copy, duplex, split};
@@ -37,6 +37,8 @@ pub(super) struct Pinned {
 pub(super) struct Link {
     ssh: Handle<Pinned>,
     heard: Arc<AtomicUsize>,
+    /// Nothing answered on it any more.
+    pub(super) dead: AtomicBool,
 }
 
 impl Deref for Link {
@@ -182,7 +184,11 @@ async fn reach(at: &Address) -> Result<Link, Failure> {
         };
         let ssh = client::connect_stream(Arc::new(config), socket, pinned).await?;
         handshake.0 = None;
-        Ok(Link { ssh, heard })
+        Ok(Link {
+            ssh,
+            heard,
+            dead: AtomicBool::new(false),
+        })
     };
     match timeout(SETUP, ssh).await {
         Ok(Ok(ssh)) => Ok(ssh),
@@ -261,6 +267,7 @@ pub(super) async fn silent(link: &Link) {
             pending::<()>().await;
         }
         if link.heard.load(Ordering::Relaxed) == heard {
+            link.dead.store(true, Ordering::Relaxed);
             return;
         }
     }

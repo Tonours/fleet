@@ -584,6 +584,7 @@ async fn a_dead_connection_is_opened_again() {
     };
     for signal in ["TERM", "STOP"] {
         assert_eq!(pid(Target::Local).await, Ok(17));
+        assert_eq!(pid(Target::MacbookWork).await, Ok(19));
         let dead = host.asked().remove(0).link;
         sh(&format!("kill -{signal} {dead}"));
         let start = Instant::now();
@@ -597,6 +598,9 @@ async fn a_dead_connection_is_opened_again() {
             assert!(start.elapsed() < Duration::from_secs(8), "{signal}");
         };
         tokio::join!(new, kept);
+        let start = Instant::now();
+        assert_eq!(pid(Target::MacbookWork).await, Ok(19), "{signal}");
+        assert!(start.elapsed() < Duration::from_secs(2), "{signal}");
         if signal == "STOP" {
             sh(&format!("kill -KILL {dead}"));
         }

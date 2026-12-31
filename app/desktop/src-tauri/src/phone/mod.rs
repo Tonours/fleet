@@ -218,6 +218,11 @@ impl Session {
 pub(crate) struct Shared(Arc<link::Link>);
 
 impl Shared {
+    /// Another session, of any source, found it dead.
+    pub(crate) fn dead(&self) -> bool {
+        self.0.dead.load(Ordering::Relaxed)
+    }
+
     /// Ends once it is dead, after which the next session opens another one.
     pub(crate) async fn lost(self) {
         link::silent(&self.0).await;

@@ -361,6 +361,16 @@ impl Session {
         .await
     }
 
+    #[cfg(feature = "phone")]
+    fn dead(&self) -> bool {
+        self.link.as_ref().is_some_and(phone::Shared::dead)
+    }
+
+    #[cfg(not(feature = "phone"))]
+    fn dead(&self) -> bool {
+        false
+    }
+
     /// Ends once the connection under this session is known to be dead. `ssh` and a
     /// socket say it by themselves, and the exchange fails then.
     fn lost(&self) -> impl Future<Output = ()> + Send + use<> {
@@ -455,7 +465,9 @@ async fn pooled(
     let slot = || pool.lock().unwrap_or_else(|e| e.into_inner());
     let saved = {
         let mut kept = slot();
-        kept.retain(|s| s.endpoint == endpoint && s.used.elapsed() < Duration::from_secs(20));
+        kept.retain(|s| {
+            s.endpoint == endpoint && s.used.elapsed() < Duration::from_secs(20) && !s.dead()
+        });
         kept.pop()
     };
     let keep = |mut session: Session| {
@@ -1656,8 +1668,10 @@ mod session_tests {
             let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
             let (heard, answer) = (asked.clone(), std::sync::Arc::new(answer));
             tokio::spawn(async move {
-                for connection in 0.. {
-                    let (stream, _) = listener.accept().await.unwrap();
+                let mut next = 0;
+                while let Ok((stream, _)) = listener.accept().await {
+                    let connection = next;
+                    next += 1;
                     let (heard, answer) = (heard.clone(), answer.clone());
                     tokio::spawn(async move {
                         let (read, mut write) = stream.into_split();

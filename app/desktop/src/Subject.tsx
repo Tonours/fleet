@@ -17,7 +17,7 @@ import { FootLine } from '#components/foot-line';
 import { Page, type Place } from '#components/page';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
-import { Kbd } from '#components/ui/kbd';
+import { Kbd, underThumb } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { AgentField, halts, targetOf, useAgentDialogue, type Dialogue } from './AgentDialogue';
 import { Details } from './AgentDetail';
@@ -524,19 +524,19 @@ export function AtRest({ words, label, act, off, hinted }: {
       type="button"
       aria-disabled={off}
       onClick={() => !off && act()}
-      className="composer-box flex w-full cursor-text items-center gap-2 p-1.75 text-left text-base text-muted-foreground not-aria-disabled:hover:border-muted-foreground aria-disabled:cursor-default"
+      className="composer-box w-full text-left text-base text-muted-foreground not-aria-disabled:hover:border-muted-foreground aria-disabled:cursor-default aria-disabled:bg-secondary"
     >
-      <span className="min-w-0 flex-1 truncate p-1">
+      <span className="at-rest truncate">
         {label && <span className="sr-only">{label} : </span>}
         {words}
       </span>
-      {hinted && (
-        <Kbd aria-hidden className="hidden h-5 group-has-[h2:focus-visible]/page:inline-flex">
+      <span aria-hidden className={cn('justify-end', off && 'invisible')}>
+        <Kbd className={cn('h-5 min-w-4.5 bg-transparent px-0.5 phone:hidden', hinted ? 'group-has-[h2:focus-visible]/page:bg-chip' : 'group-has-[h2:focus-visible]/page:invisible')}>
           <CornerDownLeft className="size-3.5" />
         </Kbd>
-      )}
-      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-sm border">
-        <ArrowUp className="size-4" />
+        <span className={cn('flex size-8 items-center justify-center rounded-md bg-chip', underThumb)}>
+          <ArrowUp className="size-4" />
+        </span>
       </span>
     </button>
   );

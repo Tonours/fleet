@@ -1,5 +1,5 @@
 import type { Act, Effect, Lesson, LineAPI, ProjectLine, Workflow } from '../src/line';
-import type { FullOrder, OrderAPI, OrderPage, OrderPhase, OrderRow, Piece, Study, Tally } from '../src/factory';
+import { titleOf, type FullOrder, type OrderAPI, type OrderPage, type OrderPhase, type OrderRow, type Piece, type Study, type Tally } from '../src/factory';
 
 type Request = OrderAPI['orders'][0];
 
@@ -387,9 +387,9 @@ export function factoryPeer(now: number) {
     }
     if (q.act === 'improve' || q.act === 'dismiss') {
       const started = q.act === 'improve';
-      const { title } = peer.study!.improvements.find((one) => one.id === q.id)!;
+      const { request } = peer.study!.improvements.find((one) => one.id === q.id)!;
       const work = started ? `o${q.id.replace(/\D/g, '').padStart(9, '0')}` : null;
-      if (work) peer.orders = [order(work, 'planning', now, { title }), ...peer.orders];
+      if (work) peer.orders = [order(work, 'planning', now, { title: titleOf(request) }), ...peer.orders];
       const improvements = peer.study!.improvements.map((one) => (one.id === q.id ? { ...one, state: started ? ('started' as const) : ('dismissed' as const), work } : one));
       /** What waits for the owner comes first. */
       improvements.sort((a, b) => Number(a.state !== 'open') - Number(b.state !== 'open'));

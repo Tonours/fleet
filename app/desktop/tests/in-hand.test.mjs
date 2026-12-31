@@ -74,6 +74,16 @@ test('two works that turn out to be one have one tab, the first one or the one t
   assert.deepEqual([ids(opened), opened.id], [['order:o', 'thread:t2'], 'order:o']);
 });
 
+test('the step that one read of an order stays with the one tab that two works have at last', () => {
+  const order = { order: 'o', pr: 'p1', page: { to: 'order', step: 'planning' } };
+  const pull = { pr: 'p2', page: { to: 'pull', space: 'reviews' } };
+  const read = [work({ order: 'o', pr: 'p2' })];
+  for (const [works, reads] of [[[order, pull]], [[order, pull], 'pr:p2'], [[pull, order]], [[pull, order], 'order:o']]) {
+    const [one, ...others] = fresh(hand(...works).tabs, read, false, reads);
+    assert.deepEqual([pageIn(one, 'factory'), others], [{ to: 'order', step: 'planning' }, []], `${works[0].pr}, ${reads}`);
+  }
+});
+
 test('two agents of one PR keep their two tabs, whoever follows it', () => {
   const { tabs } = hand({ pr: 'p' }, { thread: 't1' }, { thread: 't2' });
   const read = [work({ thread: 't1', pr: 'p' }), work({ thread: 't2', pr: 'p' })];

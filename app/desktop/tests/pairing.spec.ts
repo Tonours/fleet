@@ -534,7 +534,7 @@ for (const [seen, name] of [[true, 'every source that it showed'], [false, 'a so
     await expect(places(page)).not.toContainText('Exporter en CSV');
   });
 
-for (const [when, late] of [['before the next one is paired', false], ['only once the next one is there', true]] as const)
+for (const [when, name, late] of [['before one of the same name is paired', 'atelier', false], ['only once the next one is there', 'bureau', true]] as const)
   test(`the works in hand do not come back with the next computer when this phone gives its storage back ${when}`, { tag: '@flow' }, async ({ page }) => {
     const { answers } = await pocket(page, { phone_forget: () => null });
     await page.addInitScript(() => {
@@ -557,14 +557,16 @@ for (const [when, late] of [['before the next one is paired', false], ['only onc
     if (!late) await refuses(false);
     Object.assign(answers, {
       ...pairs,
-      phone_pair_start: () => ({ host: 'bureau', check: '048213' }),
-      phone_pair_wait: () => ({ name: 'bureau' }),
-      phone_status: () => ({ paired: true, name: 'bureau' }),
+      phone_pair_start: () => ({ host: name, check: '048213' }),
+      phone_pair_wait: () => ({ name }),
+      phone_status: () => ({ paired: true, name }),
     });
     await button(page, 'Scanner le code').click();
     await expect(places(page)).toContainText('Aujourd’hui');
     await expect(places(page)).not.toContainText('Thème sombre');
     await refuses(false);
+    // The page goes back in its history by itself once a dialog has closed: a load that starts meanwhile is dropped.
+    await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(0);
     await page.reload();
     await expect(places(page)).toContainText('Aujourd’hui');
     await expect(places(page)).not.toContainText('Thème sombre');

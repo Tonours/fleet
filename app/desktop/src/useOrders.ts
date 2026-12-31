@@ -118,9 +118,9 @@ export function useOrder(scope: Scope, connection: string | null, id: string | u
         const reply = await exchange(scope, 'orders', { order: id });
         if (!live || !('order' in reply)) return;
         keep((all) => {
-          const others = [...all].filter(([one]) => one !== id);
-          const last = others.filter(([one]) => !holds(one)).slice(1 - most);
-          return new Map([...others.filter((one) => holds(one[0]) || last.includes(one)), [id, reply]]);
+          const read: [string, Read][] = [...[...all].filter(([one]) => one !== id), [id, reply]];
+          const others = read.filter(([one]) => !holds(one)).slice(-most);
+          return new Map(read.filter((one) => holds(one[0]) || others.includes(one)));
         });
         setLost(undefined);
         trust(true);

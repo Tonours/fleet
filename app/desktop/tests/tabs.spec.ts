@@ -849,6 +849,27 @@ test.describe('place', () => {
     await expect(suspend).toBeVisible();
   });
 
+  test('An order that waited for its merge offers it again only once it is read again', { tag: '@flow' }, async ({ page }) => {
+    const ready = merge(239);
+    const others = several().slice(1);
+    await kept(page, [{ id: ready.id, name: ready.title! }]);
+    const { chat, holdRequest } = await start(page, [ready, ...others]);
+    const merges = inUsine(page).getByRole('link', { name: 'Fusionner #239' });
+    await place(page, 'Notifications par mail').click();
+    await expect(merges).toHaveCount(2);
+    await place(page, 'Aujourd’hui').click();
+    Object.assign(chat.factory, { orders: others, lost: ready.id });
+    await expect(place(page, 'Notifications par mail')).toContainText('Introuvable');
+    await place(page, 'Notifications par mail').click();
+    await expect(inUsine(page)).toContainText('L’ordre mail n’a pas pu être lu');
+    await expect(article(page, 'Notifications par mail').getByRole('link', { name: 'Ouvrir #239' })).toBeVisible();
+    await expect(merges).toHaveCount(0);
+    const again = holdRequest('orders');
+    Object.assign(chat.factory, { orders: [ready, ...others], lost: undefined });
+    again.pass();
+    await expect(merges).toHaveCount(2);
+  });
+
   test('A thread that two agents hold leads to neither of them', { tag: '@flow' }, async ({ page }) => {
     let twice = false;
     await start(page, [], {
@@ -1350,9 +1371,11 @@ test.describe('place', () => {
       },
     });
     const missing = page.locator('[data-part=missing-pull]');
+    const absent = page.getByText('Absent du dernier relevé');
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Ranger les filtres').click();
     await expect(missing).toHaveText('atelier/portail #250 sera lue au prochain relevé de GitHub.');
+    await expect(absent).toHaveCount(0);
     await expect(detail).toHaveCount(0);
     read = 3;
     await poll(page);

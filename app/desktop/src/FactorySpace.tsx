@@ -131,6 +131,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   const older = page && listed && picked && first?.id !== picked ? picked : undefined;
   const { read, lost, sure } = useOrder(scope, shown ? connection : null, older ?? (listed ? first?.id : undefined), `${page?.mark ?? first?.movedAt}|${orders.acted}`, holds);
   const rows = older && read ? [...had, read.order] : had;
+  /** It shows as it was read last, and can be over: what its owner could do of it waits until it is read again. */
+  const recalled = sure ? undefined : older;
   /** One that is open and that the list does not have: the list is late. */
   const missed = older && read?.order.closedAt === null;
   useEffect(() => {
@@ -272,7 +274,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
   else if (page && (row || down || none)) {
     const state = row && stateOf(row, byOf(row));
     const again = answer(row?.threadId);
-    const merge = row?.who === 'owner' && row.phase === 'ready';
+    const merge = row?.who === 'owner' && row.phase === 'ready' && row.id !== recalled;
     const pull = row?.pr && <PullButton pr={row.pr} merge={merge} variant={merge ? 'default' : 'outline'} />;
     const reply = row && asks(row) && again && (
       <Button variant="default" onClick={again}>
@@ -329,7 +331,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
                 <Marks flow={flow} ask={asks(one)} />
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
-                  {mine && one.phase === 'ready' && one.pr ? (
+                  {mine && one.phase === 'ready' && one.pr && one.id !== recalled ? (
                     <PullButton pr={one.pr} merge short />
                   ) : reach ? (
                     <Button variant="outline" className="py-0.25" onClick={reach}>
@@ -398,7 +400,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, o
             arrived={arrived}
             talk={talk}
             acts={
-              acts && row.closedAt === null && (!older || sure) ? (
+              acts && row.closedAt === null && row.id !== recalled ? (
                 <Acts scope={scope} order={row} listed={listing ?? row} offline={offline} acted={orders.act} chosen={() => choose(row.id)}>
                   {reply}
                   {halted}

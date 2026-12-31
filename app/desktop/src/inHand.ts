@@ -58,6 +58,9 @@ export function same<T extends Refs>(all: readonly T[], one: Refs): T | undefine
   );
 }
 
+/** A tab with the step that another one of the same work had. */
+const stepped = (tab: Tab, { page: { step } }: Tab): Tab => (!step || tab.page.step ? tab : { ...tab, page: { ...tab.page, step } });
+
 /**
  * One work has one tab. Two can turn out to be the same, once an order takes the pull request of the other: the one that
  * its owner reads stays, else the first, where it is.
@@ -66,9 +69,12 @@ function single(tabs: Tabs, read?: string): Tabs {
   const kept: Tab[] = [];
   for (const tab of tabs) {
     const twin = same(kept, tab);
-    if (twin && tab.id !== read) continue;
-    if (twin) kept.splice(kept.indexOf(twin), 1);
-    kept.push(tab);
+    if (!twin) kept.push(tab);
+    else if (tab.id !== read) kept[kept.indexOf(twin)] = stepped(twin, tab);
+    else {
+      kept.splice(kept.indexOf(twin), 1);
+      kept.push(stepped(tab, twin));
+    }
   }
   return kept;
 }

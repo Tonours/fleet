@@ -1315,7 +1315,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       // The list holding this row stays in sight: only the list scrolls, not the review being read.
       if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
-      setAbsent('Pull request');
+      /** « Mes PR » says it in its place, and knows whether this reading is whole. */
+      if (!section?.querySelector('[data-part=missing-pull]')) setAbsent('Pull request');
       main.current.scrollTop = 0;
       focusTitle();
     } else if (space !== 'factory' && !sheet && !main.current.contains(document.activeElement)) focusTitle();

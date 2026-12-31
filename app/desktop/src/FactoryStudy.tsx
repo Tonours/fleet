@@ -4,7 +4,7 @@ import { StatusLabel } from '#components/status-label';
 import { Button, useFalls } from '#components/ui/button';
 import { dated } from './board';
 import type { Scope } from './desktop';
-import { isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, type Improvement, type Study, type StudyRun } from './factory';
+import { isOrder, orderName, ordersOf, readBy, restsOn, studyOf, studyState, titleOf, type Improvement, type Study, type StudyRun } from './factory';
 import { useAct } from './FactoryLine';
 import { WaitingLine } from './waiting-line';
 
@@ -72,7 +72,7 @@ export function Studied({ scope, study: read, now, offline, acted, started, open
   const { wait, send, of } = useAct(scope, (work, act) => {
     acted();
     const one = act.act === 'improve' && read.improvements.find(({ id }) => id === act.id);
-    if (one && isOrder(work)) started(work, one.title);
+    if (one && isOrder(work)) started(work, titleOf(one.request) || one.title);
   });
   const off = offline || !!wait;
   /** It stays as it was pressed until what was asked of it is over: what is read since would move the act that waits. */

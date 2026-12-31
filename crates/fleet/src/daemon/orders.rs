@@ -1274,9 +1274,24 @@ fn next(
             "its agent is starting; if this lasts, look for a dialog in the pane of {}",
             order.thread
         ),
-        Some(ThreadState::Blocked) => match storage.open_thread_question(&order.thread)? {
-            Some(question) => format!("answer its question: `fleet context --question {question}`"),
+        Some(ThreadState::Blocked) => match storage.board_thread_question(&order.thread)? {
             None => format!("its agent is blocked: look at the pane of {}", order.thread),
+            Some(asked) if asked.escalated_at.is_some() => format!(
+                "answer its question: `fleet context --question {}`",
+                asked.id
+            ),
+            Some(_) if storage.paused()? => {
+                "Fleet is paused: `fleet resume` has its question answered".into()
+            }
+            Some(asked) => {
+                return Ok((
+                    "fleet",
+                    format!(
+                        "the Chief answers its question, or hands it to you: `fleet context --question {}`",
+                        asked.id
+                    ),
+                ));
+            }
         },
         Some(ThreadState::Sleeping) if storage.paused()? => {
             format!("Fleet is paused: `fleet resume` wakes its agent for {work}")

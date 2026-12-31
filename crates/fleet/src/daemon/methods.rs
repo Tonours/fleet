@@ -959,10 +959,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
     }
     {
         let storage = Rc::clone(&storage);
+        let threads = Rc::clone(&threads);
         methods.insert(
             "thread-steer".into(),
             sync_method(Access::Owner, move |params, ctx| {
-                super::routing::steer(&storage, &(ctx.caller)(), params.as_ref())
+                let sent = super::routing::steer(&storage, &(ctx.caller)(), params.as_ref())?;
+                let thread = params
+                    .as_ref()
+                    .and_then(|params| params["id"].as_str())
+                    .and_then(|id| super::asks::thread_of_ref(&storage, id).ok());
+                if let Some(thread) = thread {
+                    threads.steered(&thread.id);
+                }
+                Ok(sent)
             }),
         );
     }

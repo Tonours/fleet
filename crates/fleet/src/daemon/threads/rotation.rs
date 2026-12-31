@@ -16,6 +16,9 @@ impl Threads {
     }
 
     async fn typing(&self, id: &str, session: &SessionRecord) -> CallResult<bool> {
+        if self.just_asked(id, session)? {
+            return Ok(true);
+        }
         if !reads_input(&session.harness) {
             return Ok(false);
         }

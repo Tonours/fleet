@@ -50,8 +50,8 @@ impl Threads {
                     return Ok(Some("a wake is pending"));
                 }
                 let line = format!("thread {id} sleeping: the owner put it to sleep");
-                self.doze(&thread, &session, &line).await?;
-                Ok::<_, CallError>(None)
+                let slept = self.doze(&thread, &session, &line).await?;
+                Ok::<_, CallError>((!slept).then_some("its agent was just given an ask"))
             })
             .await?;
         if let Some(reason) = refusal {

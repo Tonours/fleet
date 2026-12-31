@@ -99,6 +99,12 @@ impl Threads {
                 parent.id
             )));
         }
+        if self.storage.was_placed(&parent.id)? {
+            return Err(CallError::Refused(format!(
+                "thread start refused: thread {} was placed here by another machine and starts no thread; do the work in it",
+                parent.id
+            )));
+        }
         if let Some(grand) = &parent.parent {
             return Err(CallError::Refused(format!(
                 "thread start refused: thread {} was started by thread {grand} and starts no thread",

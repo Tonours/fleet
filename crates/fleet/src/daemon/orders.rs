@@ -12,6 +12,7 @@ use super::threads::{Recorded, Threads};
 use crate::config::schema::ProjectCatalog;
 use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
+use crate::peer::caller::Caller;
 use crate::storage::db::{
     NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
 };
@@ -815,6 +816,42 @@ impl Orders {
         Ok(shown)
     }
 
+    /// One order in full, or every open one. The owner and direct Chief of Staff may
+    /// read any order; a live thread carrying an open order may read only its own.
+    pub fn show_for(
+        &self,
+        asks: &Asks,
+        caller: &Caller,
+        params: Option<&Value>,
+    ) -> CallResult<Value> {
+        match owner_or_direct_chief(&self.storage, caller, "order show", "reads orders") {
+            Ok(()) => self.show(params),
+            Err(CallError::Storage(error)) => Err(CallError::Storage(error)),
+            Err(err) => {
+                let states = [ThreadState::Working, ThreadState::Blocked];
+                let Ok(session) = session_of(caller) else {
+                    return Err(err);
+                };
+                let (_, thread) = match asks.thread_caller(&session, &states) {
+                    Ok(found) => found,
+                    Err(CallError::Storage(error)) => return Err(CallError::Storage(error)),
+                    Err(_) => return Err(err),
+                };
+                let Some(order) = self.storage.open_order_of(&thread.id)? else {
+                    return Err(err);
+                };
+                let fields = record(params)?;
+                only(&fields, &["id"], "order-show")?;
+                let requested = optional_text(&fields, "id")?;
+                if requested.is_none() || requested.as_deref() == Some(order.id.as_str()) {
+                    self.show(Some(&json!({ "id": order.id })))
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
     /// One order in full, or every open one.
     pub fn show(&self, params: Option<&Value>) -> CallResult<Value> {
         let fields = record(params)?;
@@ -1081,15 +1118,38 @@ impl Orders {
         if !inside {
             return Err(refused("give a path inside this folder".into()));
         }
-        let plan = plan_text(&thread.dir)
-            .map_err(|why| refused(format!("PLAN.md at the root of this folder: {why}")))?;
-        let digest = sha256_hex(&plan);
         let facts = self.storage.order_facts(&order.id)?;
-        if plan_digest(&facts) != Some(&digest) {
-            return Err(refused(
-                "PLAN.md changed since it was handed over: run `fleet order plan` first".into(),
-            ));
-        }
+        let digest = match plan_text(&thread.dir) {
+            Ok(plan) => {
+                let digest = sha256_hex(&plan);
+                if plan_digest(&facts) != Some(&digest) {
+                    return Err(refused(
+                        "PLAN.md changed since it was handed over: run `fleet order plan` first"
+                            .into(),
+                    ));
+                }
+                digest
+            }
+            Err(why) => {
+                let missing = matches!(
+                    Path::new(&thread.dir).join("PLAN.md").symlink_metadata(),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                );
+                match (missing, plan_digest(&facts)) {
+                    (true, Some(recorded)) => recorded.to_string(),
+                    (true, None) => {
+                        return Err(refused(
+                            "hand the plan over first: `fleet order plan`".into(),
+                        ));
+                    }
+                    (false, _) => {
+                        return Err(refused(format!(
+                            "PLAN.md at the root of this folder: {why}"
+                        )));
+                    }
+                }
+            }
+        };
         // A linked folder on the way can lead anywhere.
         let place = Path::new(&thread.dir).canonicalize();
         let folder = Path::new(&thread.dir).join(&path);
@@ -1419,10 +1479,10 @@ fn again(slug: &str, turn: usize) -> String {
 
 pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc<Asks>) {
     Rc::clone(&orders).watch();
-    let asks = Rc::clone(asks);
+    let caller_asks = Rc::clone(asks);
     let caller: Rc<dyn Fn(&CallContext) -> CallResult<ThreadRecord>> = Rc::new(move |ctx| {
         let states = [ThreadState::Working, ThreadState::Blocked];
-        let (_, thread) = asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
+        let (_, thread) = caller_asks.thread_caller(&session_of(&(ctx.caller)())?, &states)?;
         Ok(thread)
     });
     let (plan, of) = (Rc::clone(&orders), Rc::clone(&caller));
@@ -1471,12 +1531,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
             async move { orders.resume(params.as_ref()).await }
         }),
     );
-    let status = Rc::clone(&orders);
+    let (status, of) = (Rc::clone(&orders), Rc::clone(&caller));
     methods.insert(
         "order-status".into(),
         sync_method(Access::Session, move |params, ctx| {
             no_params(&params, "order-status")?;
-            status.status(&caller(&ctx)?)
+            status.status(&of(&ctx)?)
         }),
     );
     let start = Rc::clone(&orders);
@@ -1525,13 +1585,12 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
             async move { orders.study_call(params.as_ref()).await }
         }),
     );
-    let show = Rc::clone(&orders);
+    let (show, show_asks) = (Rc::clone(&orders), Rc::clone(asks));
     methods.insert(
         "order-show".into(),
-        sync_method(Access::Owner, move |params, ctx| {
+        sync_method(Access::Any, move |params, ctx| {
             let caller = (ctx.caller)();
-            owner_or_direct_chief(&show.storage, &caller, "order show", "reads orders")?;
-            show.show(params.as_ref())
+            show.show_for(&show_asks, &caller, params.as_ref())
         }),
     );
     methods.insert(

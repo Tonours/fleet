@@ -23,6 +23,7 @@ fn placed(parent: Option<&str>, kind: ThreadKind) -> Placed {
         relay: None,
         order: None,
         line: Vec::new(),
+        alone: false,
         done_when: None,
     }
 }

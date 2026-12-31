@@ -25,11 +25,17 @@ pub fn web() -> (ProjectSpec, PathBuf) {
     (project_with(|project| project.repos = vec![clone]), ssh)
 }
 
-pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
-    let proc = Path::new(&env.dir).join("proc");
+/// The memory of a machine at rest, whatever this one is doing.
+pub fn proc(dir: &Path) -> PathBuf {
+    let proc = dir.join("proc");
     fs::create_dir_all(proc.join("pressure")).unwrap();
     fs::write(proc.join("meminfo"), "MemAvailable: 8388608 kB\n").unwrap();
     fs::write(proc.join("pressure/memory"), "some avg60=1.50 total=1\n").unwrap();
+    proc
+}
+
+pub fn machine(env: &Env, projects: Vec<ProjectSpec>) -> Machine {
+    let proc = proc(Path::new(&env.dir));
     Machine::new(
         Rc::clone(&env.threads),
         Rc::clone(&env.storage),

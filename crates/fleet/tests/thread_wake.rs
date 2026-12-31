@@ -1045,7 +1045,7 @@ fn wakes_a_sleeping_thread_once_when_its_draft_prs_checks_pass() {
 }
 
 #[test]
-fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
+fn the_agent_of_an_order_is_not_woken_directly_by_pr_feedback_or_checks_failed() {
     run(async {
         let t = setup();
         t.sleeping();
@@ -1093,7 +1093,8 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         assert!(t.woken().is_empty(), "{:?}", t.woken());
         assert_eq!(t.pending_count(), 0);
         t.gh.set(&with("FAILURE"));
-        // Nobody wakes for them while every command of the agent is refused.
+        // Open orders leave failed checks to `orders/drive.rs` so optional bots
+        // never wake the agent directly through PR feedback wakes.
         common::orders::note(&database, "o1", "lost");
         common::orders::note(&database, "o1", "review");
         t.pr_sweep().await;
@@ -1101,8 +1102,8 @@ fn the_agent_of_an_order_is_woken_by_failed_checks_alone() {
         assert_eq!(t.pending_count(), 0);
         common::orders::note(&database, "o1", "back");
         t.pr_sweep().await;
-        assert_eq!(t.woken(), vec!["thread t1 woken: checks-failed"]);
-        assert!(t.text(0).contains(": build"), "{}", t.text(0));
+        assert!(t.woken().is_empty(), "{:?}", t.woken());
+        assert_eq!(t.pending_count(), 0);
     });
 }
 
@@ -3442,6 +3443,37 @@ fn keeps_a_busy_affected_pane_and_an_unaffected_one() {
         assert!(t.panes.ended().is_empty());
         assert_eq!(t.panes.start_count(), 0);
         assert_eq!(t.panes.prompt_ids(), vec!["k1"]);
+    });
+}
+
+// it: keeps an affected pane that was given a steer less than 30 s ago
+#[test]
+fn keeps_an_affected_pane_just_given_a_steer() {
+    run(async {
+        let t = moving("lean");
+        t.kept();
+        t.set_state("t1", ThreadState::Working, Some("k1"));
+        t.panes.set_status(IDLE);
+        fleet::daemon::routing::steer(
+            &t.env.storage,
+            &fleet::peer::caller::Caller::Owner,
+            Some(&json!({"id": "t1", "request": "Look again."})),
+        )
+        .expect("steer");
+        t.env.threads.steered("t1");
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(t.panes.prompt_ids(), vec!["k1"]);
+        t.wakes(&[new_wake(
+            "t1:job-done:j1",
+            WakeRuleName::JobDone,
+            "job j1 done",
+        )]);
+        t.env.storage.set_mode(Some("lean"));
+        t.sweep().await;
+        assert!(t.panes.ended().is_empty());
+        assert_eq!(t.panes.prompt_ids(), vec!["k1", "k1"]);
     });
 }
 

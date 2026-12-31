@@ -2136,6 +2136,124 @@ fn only_the_archive_of_the_plan_handed_over_is_kept() {
 }
 
 #[test]
+fn an_archive_is_accepted_after_root_plan_was_moved_when_its_digest_matches() {
+    run(async {
+        let line = Line::new(HANDED).await;
+        line.hand_plan();
+        let orders = line.orders();
+        let digest = fleet::json::sha256_hex("- Status: READY\n");
+        let good = format!("- Source plan SHA-256: `{digest}`\n- Status: IMPLEMENTED\n");
+        let wrong = good.replace(&digest, &"0".repeat(64));
+        std::fs::create_dir_all(Path::new(&line.dir).join("docs/plan")).expect("dir");
+        std::fs::write(
+            Path::new(&line.dir).join("docs/plan/20261231-good.md"),
+            &good,
+        )
+        .expect("write good");
+        std::fs::write(
+            Path::new(&line.dir).join("docs/plan/20261231-wrong.md"),
+            &wrong,
+        )
+        .expect("write wrong");
+        std::fs::remove_file(Path::new(&line.dir).join("PLAN.md")).expect("remove PLAN.md");
+
+        let error = orders
+            .archive(
+                &line.thread(),
+                Some(&json!({"path": "docs/plan/20261231-wrong.md"})),
+            )
+            .expect_err("wrong digest refused");
+        assert!(
+            error.message().contains("not the one of PLAN.md"),
+            "{}",
+            error.message()
+        );
+
+        let shown = orders
+            .archive(
+                &line.thread(),
+                Some(&json!({"path": "docs/plan/20261231-good.md"})),
+            )
+            .expect("moved plan accepted");
+        assert_eq!(state_of(&shown, "plan.archived"), "given");
+    });
+}
+
+#[test]
+fn an_order_thread_may_read_its_own_order_via_show_and_never_another_order() {
+    run(async {
+        use fleet::config::schema::FleetSpec;
+        use fleet::daemon::asks::{AsksOptions, create_asks};
+        use fleet::peer::caller::Caller;
+        let line = Line::new(HANDED).await;
+        let orders = line.orders();
+        let fleet = FleetSpec {
+            timezone: "Europe/Paris".into(),
+            agents: Vec::new(),
+            projects: Vec::new().into(),
+        };
+        let asks = create_asks(AsksOptions::new(Rc::clone(&line.env.storage), fleet));
+        let thread = line.thread();
+        let own_session = thread.session_id.clone().expect("live session");
+        let own_caller = Caller::Session {
+            session_id: own_session,
+        };
+
+        let own_default = orders
+            .show_for(&asks, &own_caller, None)
+            .expect("own order without id");
+        assert_eq!(own_default["id"], line.id);
+        let own_explicit = orders
+            .show_for(&asks, &own_caller, Some(&json!({"id": line.id})))
+            .expect("own order with explicit id");
+        assert_eq!(own_explicit["id"], line.id);
+
+        let other_err = orders
+            .show_for(&asks, &own_caller, Some(&json!({"id": "o-other"})))
+            .expect_err("other order refused");
+        assert!(
+            other_err
+                .message()
+                .contains("only the owner or chief-of-staff"),
+            "{}",
+            other_err.message()
+        );
+
+        line.env.record("t-plain", "p1");
+        line.env.session("s-plain", "t-plain", "claude");
+        line.env
+            .storage
+            .set_thread_state(
+                "t-plain",
+                ThreadState::Working,
+                &ThreadFields {
+                    session_id: Some("s-plain".into()),
+                    error: None,
+                },
+            )
+            .expect("state");
+        let plain_caller = Caller::Session {
+            session_id: "s-plain".into(),
+        };
+        let plain_err = orders
+            .show_for(&asks, &plain_caller, None)
+            .expect_err("non-order thread refused");
+        assert!(
+            plain_err
+                .message()
+                .contains("only the owner or chief-of-staff"),
+            "{}",
+            plain_err.message()
+        );
+
+        let owner = orders
+            .show_for(&asks, &Caller::Owner, None)
+            .expect("owner lists all orders");
+        assert!(owner["orders"].is_array());
+    });
+}
+
+#[test]
 fn another_plan_asks_again_how_the_change_answers_it() {
     run(async {
         let line = Line::new(&HANDED.replace("plan.archived", "plan.ready")).await;
@@ -7481,6 +7599,48 @@ fn retry_with_allow_unlocks_a_reserved_subpath_for_threat_review_and_blocks_sibl
         assert_eq!(
             sibling_blocked["evidence"][0]["name"], "paths.reserved",
             "{sibling_blocked}"
+        );
+    });
+}
+
+#[test]
+fn an_open_order_drops_direct_checks_failed_wakes_and_leaves_required_checks_to_orders() {
+    run(async {
+        let made = Reviewed::new().await;
+        let env = &made.line.env;
+        let thread = made.line.thread().id;
+        env.storage
+            .set_thread_state(&thread, ThreadState::Sleeping, &ThreadFields::default())
+            .expect("asleep");
+
+        let key = format!("{thread}:checks-failed:opt123");
+        let failed = NewWake {
+            head: None,
+            key: key.clone(),
+            rule: WakeRuleName::ChecksFailed,
+            event: "checks failed on opt123: optional-bot".into(),
+            cause: Some("optional-bot".into()),
+            question_id: None,
+            session_id: None,
+        };
+        env.storage
+            .record_wakes(&thread, &[failed])
+            .expect("recorded");
+        for _ in 0..500 {
+            env.threads.woken(&thread);
+            if env.storage.wake(&key).expect("read").is_none() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert!(
+            env.storage.wake(&key).expect("read").is_none(),
+            "ChecksFailed wake is dropped for an open order"
+        );
+        assert_eq!(
+            made.line.thread().state,
+            ThreadState::Sleeping,
+            "an optional check failure does not wake an active order directly"
         );
     });
 }

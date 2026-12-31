@@ -4,10 +4,16 @@ mod support;
 
 use common::support::run;
 use fleet::config::schema::{HarnessKind, ProjectSpec, Rules};
+use fleet::daemon::routing::steer;
+use fleet::daemon::tasks::Done;
+use fleet::peer::caller::Caller;
 use fleet::storage::db::{
     NewQuestion, NewThread, PaneFields, PrState, QuestionFrom, Resolved, SessionEnd,
     SessionOutcome, ThreadFields, ThreadPr, ThreadResolution, ThreadState, WakeRuleName,
 };
+use serde_json::json;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 use support::{Env, IDLE, PI_EDITOR, WORKING, project_with, setup_with};
 
@@ -654,6 +660,56 @@ fn tells_a_ready_pr_once_per_head_and_nothing_when_it_stops_being_ready() {
         assert!(last(&t).contains("PR #8 merged"), "{}", last(&t));
         assert_eq!(count(&t), 6);
     });
+}
+
+#[test]
+fn a_coordinator_steered_while_the_pass_reads_its_pane_does_not_sleep() {
+    run(async {
+        let rules = Rules {
+            question_answered: Some(true),
+            ..Rules::default()
+        };
+        let t = make(rules, "claude");
+        let gate = Done::new();
+        *t.panes.hold.borrow_mut() = Some(gate.clone());
+        let steered = Rc::new(Cell::new(false));
+        let (threads, storage, seen) = (
+            Rc::clone(&t.threads),
+            Rc::clone(&t.storage),
+            Rc::clone(&steered),
+        );
+        *t.panes.state_hook.borrow_mut() = Some(Rc::new(move |id| {
+            let first = id == "sp" && !seen.replace(true);
+            if first {
+                let params = json!({"id": "p", "request": "Turn left"});
+                steer(&storage, &Caller::Owner, Some(&params)).expect("steer");
+                threads.steered("p");
+            }
+            Box::pin(async move {
+                if first {
+                    turns().await;
+                }
+                None
+            })
+        }));
+        t.threads.sweep().await.expect("sweep");
+        assert!(steered.get(), "the pass read the pane");
+        assert_eq!(count(&t), 1, "the steer is still being typed");
+        assert!(t.panes.ends.borrow().is_empty());
+        t.threads.steered("p");
+        turns().await;
+        assert_eq!(count(&t), 1, "{:?}", texts(&t));
+        gate.finish();
+        turns().await;
+        assert_eq!(count(&t), 1, "{:?}", texts(&t));
+        assert_eq!(t.thread("p").state, ThreadState::Working);
+    });
+}
+
+async fn turns() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
 }
 
 #[test]

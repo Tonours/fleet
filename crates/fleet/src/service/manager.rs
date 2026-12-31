@@ -32,6 +32,7 @@ pub enum Manager {
 pub struct Definition<'a> {
     pub label: &'a str,
     pub root: &'a Path,
+    pub working_dir: &'a Path,
     pub log: &'a Path,
     pub env: &'a [(String, String)],
 }

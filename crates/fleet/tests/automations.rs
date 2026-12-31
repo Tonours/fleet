@@ -988,3 +988,68 @@ fn conflict_deferral_releases_the_run_and_starts_once_later() {
         vec![("fix".to_string(), id.clone(), "acted".to_string())]
     );
 }
+
+#[test]
+fn thread_retry_ignores_order_events_and_still_retries_ordinary_threads() {
+    let rig = Rig::new();
+    let engine = rig.engine(vec![rule(
+        "thread-retry",
+        AutomationOn::Thread,
+        AutomationMode::Live,
+    )]);
+    pass(&engine);
+    rig.later(1);
+
+    let order_event = rig.event(EventKind::Thread, "order:o6ne0gyhmk");
+    let why_order_event = rig
+        .storage
+        .apply_events(
+            &EventChanges {
+                events: vec![NewEvent {
+                    kind: EventKind::Thread,
+                    subject: "t999999999".into(),
+                    body: json!({ "why": "order" }),
+                    thread: None,
+                }],
+                ..EventChanges::default()
+            },
+            &iso_string(rig.clock.get()),
+        )
+        .expect("why order event")
+        .into_iter()
+        .next()
+        .expect("why order event id");
+    let thread_event = rig.event(EventKind::Thread, "t123456789");
+    pass(&engine);
+
+    assert_eq!(
+        rig.acted(),
+        vec![(thread_event.clone(), "retry".to_string())]
+    );
+    assert_eq!(
+        rig.outcomes(),
+        vec![(
+            "thread-retry".to_string(),
+            thread_event,
+            "acted".to_string()
+        )]
+    );
+    assert!(
+        rig.storage
+            .event(&order_event)
+            .expect("read")
+            .expect("order event")
+            .acted_at
+            .is_none(),
+        "an order hold event is never claimed by thread-retry"
+    );
+    assert!(
+        rig.storage
+            .event(&why_order_event)
+            .expect("read")
+            .expect("why order event")
+            .acted_at
+            .is_none(),
+        "a thread event with body why=order is never claimed by thread-retry"
+    );
+}

@@ -41,6 +41,7 @@ pub fn install(bin: &Path) {
 }
 
 const HEARD: &str = "heard";
+const AT_REST: &str = "\r\n\x1b]7501;state=idle:app=claude\x1b\\\r\n────\r\n❯\r\n────\r\n";
 
 /// A message an agent has read, and the folder and commit it was in by then.
 #[derive(Debug, Deserialize, Serialize)]
@@ -405,7 +406,8 @@ fn git(args: &[String]) -> i32 {
 }
 
 /// An agent that reports its state with OSC 7501, echoes what it is sent and
-/// records each message it has read to the end.
+/// records each message it has read to the end. It shows an empty input box
+/// when it rests.
 fn agent(args: &[String]) -> i32 {
     std::thread::sleep(Duration::from_millis(AGENT_BOOT_MS));
     // SAFETY: termios is plain data, and stdin is this process's own terminal.
@@ -424,7 +426,8 @@ fn agent(args: &[String]) -> i32 {
     if !args.is_empty() {
         hear(&args.join(" "));
     }
-    say("agent ready\r\n\x1b]7501;state=idle:app=claude\x1b\\");
+    say("agent ready");
+    say(AT_REST);
     let mut typed = [0; 4096];
     let mut message = Vec::new();
     while let Ok(read @ 1..) = std::io::stdin().read(&mut typed) {
@@ -434,7 +437,7 @@ fn agent(args: &[String]) -> i32 {
             let read: Vec<u8> = message.drain(..=end).collect();
             hear(&String::from_utf8_lossy(&read[..end]));
             say("\r\n\x1b]7501;state=working:app=claude\x1b\\");
-            say("\x1b]7501;state=idle:app=claude\x1b\\");
+            say(AT_REST);
         }
     }
     0

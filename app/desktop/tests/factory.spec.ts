@@ -240,12 +240,19 @@ test.describe('on a phone', () => {
   });
 });
 
-test('The line of an order, its page and its steps say one thing', { tag: '@flow' }, async ({ page }) => {
-  await start(page, every);
-  await enter(page);
-  const opened = async (from: OrderPhase[]) => {
+const lives: [string, OrderPhase[], string][] = [
+  ['until its change is written', ['admitted', 'planning', 'building'], 'En cours'],
+  ['while its version is checked', ['checking'], 'En cours'],
+  ['from its reviews on', ['reviewing', 'ready'], 'En cours'],
+  ['once it is over', ['delivered', 'abandoned'], 'Terminés'],
+];
+for (const [when, phases, where] of lives) {
+  test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
+    await start(page, every);
+    await enter(page);
+    await show(page, where);
     for (const [i, { word, now, then, own, act }] of cases.entries()) {
-      if (!from.includes(every[i].phase)) continue;
+      if (!phases.includes(every[i].phase)) continue;
       const line = list(page).locator(`[data-order=cas-${i}]`);
       await line.locator('[data-item]').click();
       const title = now.replace('Claude', 'Son agent');
@@ -257,11 +264,8 @@ test('The line of an order, its page and its steps say one thing', { tag: '@flow
       await expect(view(page), word).not.toContainText('rien à faire');
       await expect(panel(page), word).not.toContainText(/Son agent (?:étudie|travaille|lit)|GitHub vérifie|le relit\./);
     }
-  };
-  await opened(['admitted', 'planning', 'building', 'checking', 'reviewing', 'ready']);
-  await show(page, 'Terminés');
-  await opened(['delivered', 'abandoned']);
-});
+  });
+}
 
 const lost = '/Users/lea/Library/Application Support/fleet/app/4f1c/bin/fleet';
 const held = (id: string, title: string, phase: OrderPhase, minutes: number, own: Partial<FullOrder> = {}) =>
@@ -303,6 +307,7 @@ test('Fleet’s own command that does not run is one thing to mend, told once', 
   await expect(cause(page)).toContainText('En panne depuis 10:52');
   await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
   await expect(cause(page)).toContainText('Si un antivirus l’a retiré, restaure-le et autorise-le.');
+  await expect(cause(page)).toContainText('Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.');
   await expect.poll(async () => (await view(page).innerText()).split(lost).length - 1, 'the path is told once').toBe(1);
   await expect(cause(page).getByRole('listitem')).toHaveText([
     /^Installé depuis un clone, dans ce clone ?bin\/fleet-service update$/,
@@ -1682,6 +1687,22 @@ test('An order that a link leads to before the list has it brings the list up to
   await see(view(page)).click();
   await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
   await expect(rows(page).first()).toHaveAttribute('aria-current', 'true');
+});
+
+test('An order that Fleet’s command holds stays the one being read while the list does not have it', { tag: '@flow' }, async ({ page }) => {
+  await answered(page, 'Voir `o7k2m9x4qa`.', [held('o7k2m9x4qa', 'Droits des invités', 'building', 8)], (peer) => {
+    const { handle } = peer;
+    peer.handle = async (asked) => {
+      const answer = await handle(asked);
+      return typeof answer === 'object' && 'open' in answer ? { ...answer, open: [] } : answer;
+    };
+  });
+  await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
+  const title = view(page).getByRole('heading', { level: 2 });
+  await expect(title).toHaveText('Cet ordre attend la commande de Fleet.');
+  await rows(page).first().click();
+  await expect(rows(page)).toHaveText([/^Droits des invités/]);
+  await expect(title).toHaveText('Cet ordre attend la commande de Fleet.');
 });
 
 test('An order says what it cost, and each step its own', { tag: '@flow' }, async ({ page }) => {

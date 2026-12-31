@@ -145,6 +145,11 @@ test('what Fleet’s own command holds is one outage for its owner, however many
   assert.deepEqual(failed(halts('fleet: the licence of this machine is gone')), [undefined, 'fleet: the licence of this machine is gone']);
   const other = '/a.b/app/fleet answers /opt/other/fleet is gone';
   assert.deepEqual(failed(halts(other)), [undefined, other]);
+  // Each order has the cause of its own last try: the last of them says how the command is now.
+  const tried = [{ ...held('g', 3), movedAt: 1 }, { ...held('h', 5, slow), movedAt: 2 }];
+  for (const orders of [tried, tried.toReversed()]) assert.equal(outageOf(orders).failure, 'fleet timed out after 10000 ms');
+  // Until its PR is read again, an order does not try the command: what it says of it can be over.
+  assert.equal(outageOf([held('i', 3, { who: 'fleet', action: 'reads the PR again; the last try failed: gh: HTTP 502' })]), undefined);
   // Put aside, an order waits for its owner to take it up again.
   assert.equal(outageOf([held('f', 3, { who: 'nobody', suspended: 'later', action: 'suspended, `fleet order resume f` takes it up again: later' })]), undefined);
 });

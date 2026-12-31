@@ -95,7 +95,7 @@ export function OutagePage({ ref, outage: { file, failure, since }, target, now,
             </li>
           ))}
         </ul>
-        <p className="m-0 text-base text-muted-foreground">Fleet réessaie tout seul. Chaque ordre repart dès que la commande répond.</p>
+        <p className="m-0 text-base text-muted-foreground">Fleet réessaie tout seul, et reprend ces ordres dès que la commande répond.</p>
       </section>
     </article>
   );

@@ -100,8 +100,9 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   /** The one being read stays when it closes, until the owner goes elsewhere. */
   const had = view === 'closed' ? past.rows : [...open, ...past.rows.filter(({ id }) => id === picked)];
   const listed = view === 'open' || view === 'closed';
-  /** The outage comes before every order. */
-  const down = view === 'open' && !picked ? failure : undefined;
+  /** The outage comes before every order. It is told of the list alone: an order read on its own leaves with its line. */
+  const outage = view === 'open' ? failure : undefined;
+  const down = picked ? undefined : outage;
   const first = down ? undefined : (had.find(({ id }) => id === picked) ?? had[0]);
   /** An older one, that a link leads to: its own reading gives its line. */
   const older = page && listed && picked && first?.id !== picked ? picked : undefined;
@@ -115,8 +116,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, aim, t
   const awaited = older && !read && !lost;
   const listing = listed && !awaited ? (rows.find(({ id }) => id === picked) ?? first) : undefined;
   const row = listing && detailed(listing, read?.order);
-  const outage = view === 'open' ? outageOf(rows) : undefined;
-  const lines = rows.filter((one) => !isHalted(one));
+  const lines = rows.filter((one) => !outage?.held.includes(one));
   const list = useSlide([view, ...lines.map(({ id }) => id), 'outage', ...(outage?.held ?? []).map(({ id }) => id)].join());
   const memberOf = ({ threadId }: OrderRow): Member | undefined => (threadId ? members.find(({ id }) => id === threadId) : undefined);
   const byOf = (order: OrderRow) => {

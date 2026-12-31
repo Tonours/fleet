@@ -514,7 +514,10 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 /** Since when an order waits for the owner, else when it last moved. */
 export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSince ?? movedAt ?? createdAt;
 
-/** Fleet's own command holds it: it goes on by itself once that command runs again. */
+/**
+ * Fleet's own command holds it: it goes on by itself once that command runs again. While its PR cannot be read, the
+ * daemon does not try the command for it, and gives it the read to wait for.
+ */
 export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
 /** Its owner has the next move. */
 export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
@@ -529,9 +532,11 @@ export interface Outage {
   failure?: string;
 }
 
+/** The daemon tries the command for each order in turn: the one that moved last says how it is now. */
 export function outageOf(orders: OrderRow[]): Outage | undefined {
   const held = orders.filter(isHalted);
-  const [said, file, failure] = lost.exec(held[0]?.hold ?? '') ?? [];
+  const [last] = [...held].sort((a, b) => (b.movedAt ?? 0) - (a.movedAt ?? 0));
+  const [said, file, failure] = lost.exec(last?.hold ?? '') ?? [];
   return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
 }
 

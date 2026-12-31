@@ -12,12 +12,27 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A pull request takes a Mac only for what it touches: GitHub gives the account five at a time. Linux runs it all, and so do the Macs on main.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      window: ${{ steps.scope.outputs.window }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT"
+
   interface:
+    needs: scope
     strategy:
       # Each system says whether it is at fault.
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: ${{ fromJSON(needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -165,6 +180,7 @@ jobs:
           retention-days: 7
 
   native:
+    needs: scope
     permissions:
       contents: read
       actions: read # to fetch what the job daemon uploaded
@@ -204,6 +220,7 @@ jobs:
       # The compiler works on one core most of the time: this half of the interface tests takes the others.
       - name: Test the other half of the interface
         id: other-half
+        if: ${{ needs.scope.outputs.window != 'false' || runner.os == 'Linux' }}
         background: true
         run: npm run test:built -- --shard=2/2 --workers=3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -288,17 +305,21 @@ jobs:
   # The one desktop verdict. The path of a file does not say whether the window depends on it, so it is always given.
   desktop:
     if: ${{ always() }}
-    needs: [interface, native, android]
+    needs: [scope, interface, native, android]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       # GitHub can report a matrix as successful when one of its machines never started, so each system signs.
+      # A change that leaves the window alone has no Mac in its interface job.
       - name: Require both jobs on both systems, and the APK
         run: |
-          test "${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success"
-          test "${{ join(needs.interface.outputs.*, ' ') }}" = "passed passed"
+          test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success success"
           test "${{ join(needs.native.outputs.*, ' ') }}" = "passed passed"
+          test "${{ needs.interface.outputs.Linux }}" = passed
+          if test "${{ needs.scope.outputs.window }}" != false; then
+            test "${{ needs.interface.outputs.macOS }}" = passed
+          fi
 
   # The only job here that holds the key of the owner. It runs the tools of the runner, and nothing of this repository
   # nor of its dependencies. It waits for the verdict: no APK with this key comes from a commit that failed its checks.

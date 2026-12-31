@@ -144,9 +144,25 @@ jobs:
       - run: sh scripts/macos-from-linux.sh >> "$GITHUB_ENV"
       - run: cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
 
+  # A pull request takes a Mac only for what it touches: GitHub gives the account five at a time. Linux runs it all, and so do the Macs on main.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      daemon: ${{ steps.scope.outputs.daemon }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT"
+
   # Linux compiles and links the macOS suite, so that the few Macs only run it. It cannot without the files that only a Mac makes, or when the
   # link meets a system symbol that no Mac has recorded: then the Macs compile, and record.
   macos-build:
+    needs: scope
+    if: ${{ needs.scope.outputs.daemon != 'false' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     continue-on-error: true
@@ -213,8 +229,8 @@ jobs:
 
   macos-tests:
     # Whatever happened to macos-build, the Macs give the verdict.
-    if: ${{ !cancelled() }}
-    needs: macos-build
+    if: ${{ !cancelled() && needs.scope.outputs.daemon != 'false' }}
+    needs: [scope, macos-build]
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
@@ -271,15 +287,21 @@ jobs:
   # The one macOS verdict that main-ci-green.sh and the release workflow read.
   macos:
     if: ${{ always() }}
-    needs: [macos-lint, macos-tests]
+    needs: [scope, macos-lint, macos-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       # GitHub can report a matrix as successful when one of its machines never started, so each shard signs.
+      # A change that leaves the daemon alone has no shard.
       - name: Require the lint and every shard
         run: |
-          test "${{ needs.macos-lint.result }} ${{ needs.macos-tests.result }}" = "success success"
-          test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
+          test "${{ needs.scope.result }} ${{ needs.macos-lint.result }}" = "success success"
+          if test "${{ needs.scope.outputs.daemon }}" = false; then
+            test "${{ needs.macos-tests.result }}" = skipped
+          else
+            test "${{ needs.macos-tests.result }}" = success
+            test "${{ join(needs.macos-tests.outputs.*, ' ') }}" = "passed passed passed"
+          fi
 
   gitleaks:
     runs-on: ubuntu-latest

@@ -111,6 +111,7 @@ While you work, run the test file of what you change: `cargo nextest run --test 
 | `linux-tests` | Ubuntu, two machines | The Rust suite, half on each machine, and the doc tests. |
 | `linux` | Ubuntu | Passes when the Linux lint and both halves passed. |
 | `macos-lint` | Ubuntu | `cargo clippy --locked --all-targets -- -D warnings` for macOS. |
+| `scope` | Ubuntu | `scripts/mac-scope.sh`: whether the change needs the Macs, as below. |
 | `macos-build` | Ubuntu on ARM | Compiles and links the Rust suite for macOS. |
 | `macos-tests` | macOS, three machines | The Rust suite, a third on each machine. |
 | `macos` | Ubuntu | Passes when the macOS lint and the three thirds passed. |
@@ -124,13 +125,21 @@ How the suite runs there:
 - GitHub gives the account five Macs at a time, so a Mac only runs the tests. `macos-build` compiles them on Linux with stable Rust and the linker that comes with it. `scripts/macos-from-linux.sh` stands in for Apple's tools with what a Mac recorded before (`scripts/apple-files.sh`): the notification app, SQLite, `ring`, and the names of the system libraries and symbols that Fleet uses.
 - When there is no record, after a change of `build.rs`, of `app/notifications` or of the dependencies, or when the link meets a new system symbol, each Mac compiles the suite and the first one records again. The run takes about three minutes more, and the next one is fast. The verdict always comes from the Macs.
 
+A pull request takes a Mac only for what it touches, and Linux runs everything for every change:
+
+- When it changes nothing outside `app/desktop`, `docs` and the Markdown files at the root, no Mac runs the Rust suite.
+- When it changes nothing outside `crates`, `plugin`, `skills`, the Cargo files at the root and those same words, no Mac runs the interface tests. `native` still builds the window there, and reads through a restart of the changed daemon.
+- Any other path, such as a workflow or a script, needs both. `scripts/mac-scope.sh` holds these lists.
+
+Every commit of `main` has everything on both systems. A fault that only a Mac shows, in a part that a pull request does not touch, thus appears on `main`.
+
 Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
 
 The other workflows:
 
 | Workflow | When | Does |
 | --- | --- | --- |
-| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS. `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `android` builds the APK of a release on Ubuntu, tests its Kotlin code, and checks its permissions and that nobody can debug it. `desktop` passes when `android` passed, and `interface` and `native` on both systems. On `main`, `android-signed` then [signs the APK](#sign-the-android-app). |
+| [`desktop.yml`](../.github/workflows/desktop.yml) | Each pull request and each push to `main` | Runs two jobs on Ubuntu and two on macOS, where a pull request [skips what it does not touch](#ci). `interface` checks the types, the layout in WKWebView on macOS, and half of the Playwright tests. `native` runs the other half while it lints, tests and packages the desktop window, then reads through a daemon restart. `daemon` compiles on Linux the daemon that the macOS `native` restarts. `android` builds the APK of a release on Ubuntu, tests its Kotlin code, and checks its permissions and that nobody can debug it. `desktop` passes when `android` passed, and `interface` and `native` on both systems. On `main`, `android-signed` then [signs the APK](#sign-the-android-app). |
 | [`android.yml`](../.github/workflows/android.yml) | A pull request or a push to `main` that changes how a phone reaches its host | Runs a release build of the Android app on emulators of Android 11 and 16, against the Fleet of the same commit. The phone pairs, reads, decides with a finger, and is revoked. |
 | [`desktop-visual.yml`](../.github/workflows/desktop-visual.yml) | Each pull request | Compares screenshots of the desktop interface before and after the change, and uploads them as an artifact. |
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |

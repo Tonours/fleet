@@ -132,9 +132,11 @@ A pull request takes a Mac only for what it touches, and Linux runs everything f
 - When it changes words only, no Mac runs at all.
 - Any other path, such as a workflow or a script, needs both. `scripts/mac-scope.sh` holds these lists.
 
-Every commit of `main` has everything on both systems. A fault that only a Mac shows, in a part that a pull request does not touch, thus appears on `main`.
+A run on `main` has everything on both systems. A fault that only a Mac shows, in a part that a pull request does not touch, thus appears on `main`.
 
-Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run. Each `main` commit has its own concurrency group, so newer commits do not replace its running or queued checks.
+Deliver a commit whose CI run passed, `macos` and `linux` jobs included. A new commit cancels the PR's earlier run.
+
+On `main`, a run that has started goes to its end, and the newest commit waits for its turn. When several pull requests are merged in a row, the commits between those two have no run and no signed APK of their own. To check one of them, re-run its cancelled run once nothing waits: it would take the place of what does.
 
 The other workflows:
 
@@ -146,7 +148,7 @@ The other workflows:
 | [`cli-contract.yml`](../.github/workflows/cli-contract.yml) | Daily and on demand | Checks the harness flags fleet passes, as below. |
 | [`release.yml`](../.github/workflows/release.yml) | A pushed `v1.2.3` tag | Builds the binaries and Fleet Desktop for macOS and Linux, and its APK for Android, then publishes the GitHub release with them ([Release](#release)). |
 
-The two desktop workflows are cancelled by the rule of `ci.yml`: a new commit replaces the runs of its pull request, and each `main` commit keeps its own.
+The two desktop workflows follow the rule of `ci.yml`: a new commit replaces the runs of its pull request, and on `main` the one that waits.
 
 `native` compiles without debug information, and its package without the optimizations of a release: CI reads what the package contains, it does not ship it. `release.yml` keeps the profiles of the manifests. The compiled dependencies come from a cache that only the runs of `main` write. A run without it takes longer and checks the same things, and `release.yml` never reads it.
 
@@ -282,7 +284,7 @@ Each case starts its own core under a scratch `/tmp/fh-*` root: its own `HOME`, 
 
 ## Release
 
-Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts `ci.yml` and `desktop.yml` for the tip of each push only, and neither when the push skips CI (`[skip ci]`).
+Run the herdr smoke test before tagging the commit to release. Tag a commit that was the tip of a push to `main`, such as a merged pull request: GitHub starts `ci.yml` and `desktop.yml` for the tip of each push only, and neither when the push skips CI (`[skip ci]`). Merge nothing else until both of its runs have started: a newer commit would [take their place](#ci).
 
 The release workflow builds in five jobs without write access: `macos` and `linux` for the binaries, `desktop-macos`, `desktop-linux` and `android` for the window. A sixth one, `android-signed`, [signs the APK](#sign-the-android-app). Once they pass, its `publish` job runs on a fresh runner, without the tagged commit's code: it waits until that commit's newest runs of `ci.yml` and `desktop.yml` on `main` have ended, then publishes the release only when the latest attempt of both succeeded, with the `linux` and `macos` jobs of the first and the `desktop` job of the second. Otherwise it publishes nothing and names the run at fault: re-run all jobs of that run (GitHub allows it for 30 days), then all jobs of the release workflow, or release a newer commit that has both runs.
 

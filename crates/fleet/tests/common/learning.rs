@@ -1904,6 +1904,29 @@ fn a_failed_study_distinguishes_closures_on_either_side_of_the_same_millisecond(
 }
 
 #[test]
+fn a_tenth_closure_during_a_failed_study_unlocks_one_retry() {
+    run(async {
+        let made = Studied::new(9, true, None);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let running = made.call(json!({})).await.unwrap();
+        assert_eq!(running["last"]["status"], "running");
+        assert_eq!(running["last"]["orders"], 9);
+        closed(&made.env, &made.repo, "tenth", None, &[]);
+        // A competing request must not move the start of the active attempt.
+        assert!(made.call(json!({"act":"run"})).await.is_err());
+        let failed = made.settled().await;
+        assert_eq!(failed["last"]["status"], "failed");
+        assert_eq!(failed["unread"], 10);
+        let retried = made.sweep().await;
+        assert_eq!(made.runs(), 2, "the reader missed the tenth closure");
+        assert_eq!(retried["last"]["orders"], 10);
+        assert_eq!(retried["last"]["status"], "failed");
+        made.sweep().await;
+        assert_eq!(made.runs(), 2, "a retry needs its own new closure");
+    });
+}
+
+#[test]
 fn a_failed_study_retries_after_the_clock_moves_back() {
     run(async {
         let made = Studied::new(10, true, None);

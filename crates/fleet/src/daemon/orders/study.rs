@@ -276,8 +276,8 @@ impl Orders {
         places
     }
 
-    /// Asks for a study once enough orders closed since the last one. A study that
-    /// failed is not asked for again before another order closes.
+    /// Retry a failed study only when another order closed since it started.
+    /// After an interruption the count starts at recovery instead.
     pub(super) fn study_due(self: &Rc<Self>) -> CallResult<()> {
         let last = self.storage.last_study()?;
         if self.studying.get() || (self.stopping)() {
@@ -286,15 +286,14 @@ impl Orders {
         if let Some(last) = &last
             && last.status == StudyStatus::Running
         {
-            let why = json!({ "reason": "Fleet stopped while it ran" });
             self.forget_input(last.seq);
             self.storage
-                .end_study(last.seq, StudyStatus::Failed, &why, &[])?;
+                .recover_study(last.seq, "Fleet stopped while it ran")?;
             return Ok(());
         }
         if let Some(last) = &last
             && last.status == StudyStatus::Failed
-            && !self.storage.order_closed_after(last)?
+            && !self.storage.order_closed_since(last)?
         {
             return Ok(());
         }

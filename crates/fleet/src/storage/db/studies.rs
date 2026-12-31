@@ -60,10 +60,7 @@ fn improvement_row(row: &Row<'_>) -> rusqlite::Result<Improvement> {
 
 /// Fleet keeps closed orders and never reopens them. This count advances
 /// once per closure, even when two writes share a timestamp.
-fn closed_order_count(conn: &Connection) -> rusqlite::Result<i64> {
-    conn.prepare_cached("SELECT count(*) FROM factory_orders WHERE closed_at IS NOT NULL")?
-        .query_row([], |row| row.get(0))
-}
+const CLOSED_ORDERS: &str = "SELECT count(*) FROM factory_orders WHERE closed_at IS NOT NULL";
 
 impl Storage {
     /// Closed orders with new evidence, including corrections to a previous study.
@@ -93,10 +90,13 @@ impl Storage {
 
     /// Corrections can reorder the next batch without a single order closing.
     /// Only failures recorded by older daemons need the timestamp comparison.
-    pub(crate) fn order_closed_after(&self, study: &Study) -> Result<bool, StorageError> {
-        self.with("check for an order closed after the study", |conn| {
+    pub(crate) fn order_closed_since(&self, study: &Study) -> Result<bool, StorageError> {
+        self.with("check for a new closure since the study", |conn| {
             if let Some(before) = study.body["closedOrders"].as_i64() {
-                return Ok(closed_order_count(conn)? > before);
+                let count: i64 = conn
+                    .prepare_cached(CLOSED_ORDERS)?
+                    .query_row([], |row| row.get(0))?;
+                return Ok(count > before);
             }
             exists(
                 conn,
@@ -164,16 +164,37 @@ impl Storage {
         })
     }
 
-    /// Records a study before it runs. `None` while another one runs.
+    /// Capture the closure count in the same write that starts the study.
+    /// A closure while the reader runs can earn a retry if it fails.
     pub fn begin_study(&self, orders: &[String]) -> Result<Option<i64>, StorageError> {
         self.with("begin study", |conn| {
             let added = execute(
                 conn,
-                "INSERT INTO factory_studies (orders, status, started_at) VALUES (?, 'running', ?)
-                    ON CONFLICT DO NOTHING",
+                &format!(
+                    "INSERT INTO factory_studies (orders, status, body, started_at)
+                     VALUES (?, 'running', json_object('closedOrders', ({CLOSED_ORDERS})), ?)
+                     ON CONFLICT DO NOTHING"
+                ),
                 params![js_stringify(&json!(orders)), now()],
             )?;
             Ok((added == 1).then(|| conn.last_insert_rowid()))
+        })
+    }
+
+    /// An interrupted reader may have finished before Fleet stopped.
+    /// Require a closure after recovery before paying for another attempt.
+    pub(crate) fn recover_study(&self, seq: i64, reason: &str) -> Result<(), StorageError> {
+        self.with("recover interrupted study", |conn| {
+            execute(
+                conn,
+                &format!(
+                    "UPDATE factory_studies SET status = 'failed', ended_at = ?,
+                     body = json_object('reason', ?, 'closedOrders', ({CLOSED_ORDERS}))
+                     WHERE seq = ? AND status = 'running'"
+                ),
+                params![now(), reason, seq],
+            )?;
+            Ok(())
         })
     }
 
@@ -188,18 +209,13 @@ impl Storage {
     ) -> Result<bool, StorageError> {
         self.with("end study", |conn| {
             transaction(conn, true, || {
-                let body = if let (StudyStatus::Failed, Value::Object(fields)) = (&status, body) {
-                    let mut failure = fields.clone();
-                    failure.insert("closedOrders".into(), json!(closed_order_count(conn)?));
-                    js_stringify(&Value::Object(failure))
-                } else {
-                    js_stringify(body)
-                };
                 let ended = execute(
                     conn,
-                    "UPDATE factory_studies SET status = ?, body = ?, ended_at = ?
-                     WHERE seq = ? AND status = 'running'",
-                    params![status, body, now(), seq],
+                    "UPDATE factory_studies SET status = ?1, body = CASE WHEN ?1 = 'failed'
+                         THEN json_set(?2, '$.closedOrders', json_extract(body, '$.closedOrders'))
+                         ELSE ?2 END, ended_at = ?3
+                     WHERE seq = ?4 AND status = 'running'",
+                    params![status, js_stringify(body), now(), seq],
                 )?;
                 if ended == 0 {
                     return Ok(false);

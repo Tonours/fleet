@@ -473,10 +473,11 @@ Shows the last study, its proposals and how many closed orders have new evidence
 An observation or correction after a study makes the order eligible again.
 Only a completed study consumes the revision it read. Multiple corrections
 before the next study count as one order. Once ten orders wait, Fleet runs
-a study by itself. If the study fails, Fleet records how many orders have
-closed. It retries automatically only when that count grows, even if the
-next closure shares the failure's timestamp. Corrections can move that order
-outside the next batch of ten. They cannot trigger a retry on their own.
+a study by itself. If the study fails, Fleet retries automatically only if
+another order has closed since the study started. A closure during the
+study counts, even in the same millisecond. If Fleet stopped during the
+study, it waits for a closure after recovery. Corrections can move that
+order outside the next batch of ten. They cannot trigger a retry on their own.
 Use `--run` to retry now.
 
 - `--run` reads the ones that wait now, ten at most. It answers at once, and the study goes on for some minutes.

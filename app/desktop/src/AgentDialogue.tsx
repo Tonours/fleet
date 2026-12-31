@@ -432,6 +432,9 @@ export function useAgentDialogue({ scope, target, name, moved, shown, reads, oft
     matched,
     /** There is more before what is read. */
     earlier: more || (extended && earlier),
+    /** Before the first of these hours words are missing that can be read, and before the other one words that are lost. */
+    gap: more || (extended && earlier) ? Math.max((more && messages[0]?.sent) || -Infinity, (extended && earlier && stream[0]?.at) || -Infinity) : undefined,
+    lost: extended && partial && !earlier ? (stream.find(({ source }) => source !== 'task')?.at ?? Infinity) : undefined,
     /** The work itself goes further back. */
     more: extended && earlier,
     loading,

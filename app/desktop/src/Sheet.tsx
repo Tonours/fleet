@@ -441,13 +441,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               <Checks step={checks} order={order} caution={decides ? undefined : cautionOf(order)} />
               <Reviews step={review} order={order} full={full} />
             </div>
-            <Course flow={flow} order={order} full={full} now={now} started={started} />
+            <Course flow={flow} order={order} started={started} />
           </div>
         </div>
         <Margin
           scope={scope}
           title={title}
           order={order}
+          full={full}
           state={state}
           member={member}
           by={by}
@@ -464,7 +465,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={pinned.who}
           foot={pinned.foot}
-          toEnd={() => !sided && still.toEnd()}
+          hold={(comes) => !sided && still.hold(comes)}
+          toEnd={(asks) => !sided && still.toEnd(asks)}
+          lead={(row) => !sided && still.lead(row)}
         >
           <Act
             order={order}

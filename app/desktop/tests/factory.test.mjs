@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costIn, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
+import { age, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costIn, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
 import { cautionOf, detailed, flowOf, heardOf, optionalOf, owedOf, remarksLeft, rereads, stateOf } from '../src/flow.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
@@ -500,7 +500,7 @@ test('lengths and facts are said in words', () => {
     [0, 1, 'rien de bloquant, 1 remarque'],
     [0, 3, 'rien de bloquant, 3 remarques'],
   ])
-    assert.equal(ended(blocking, remarks), `Relecture de sécurité rendue, tour 2 : ${says}`);
+    assert.equal(ended(blocking, remarks), `Relecture de sécurité, tour 2 : ${says}`);
 });
 
 test('a list, which gives no why, still tells which step sent the change back', () => {
@@ -529,6 +529,18 @@ const contested = (n, evidence) => {
 /** The line of a list, as `page.rs` writes it: a piece is its name and its state alone. */
 const listed = (one) => ({ ...one, evidence: one.evidence.map(({ name, state }) => ({ name, state })) });
 
+test('a fact has the sign of what it changes', () => {
+  const tone = (kind, more) => factTone({ kind, by: 'daemon', at: 0, ...more });
+  const ended = (blocking, status = 'complete') => tone('review_end', { axis: 'logic', round: 1, status, blocking });
+  assert.deepEqual([ended(0), ended(1), ended(undefined, 'void'), ended(undefined)], ['success', 'destructive', 'warning', 'next'], 'an older daemon does not say what it found');
+  assert.deepEqual(['reviewing', 'ready', 'delivered'].map((phase) => tone('pull', { phase })), ['success', 'success', 'success']);
+  assert.deepEqual(['admitted', 'planning', 'building', 'checking'].map((phase) => tone('phase', { phase })), ['next', 'next', 'next', 'next']);
+  assert.equal(tone('plan', { phase: 'building' }), 'success');
+  assert.equal(tone('phase', { phase: 'abandoned' }), 'muted');
+  assert.deepEqual(['stalled', 'lost', 'back'].map((kind) => tone(kind)), ['warning', 'destructive', 'success']);
+  assert.deepEqual(['review', 'wake', 'retry', 'suspend', 'resume', 'what a later daemon says'].map((kind) => tone(kind)), Array(6).fill('next'));
+});
+
 test('what a review left is one of four things, the same in the list, the sentences, the evidence and the journal', () => {
   const review = (state, why) => [{ name: 'review.logic', state, why }];
   const ended = (round, blocking) => ({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round, status: 'complete', blocking });
@@ -538,13 +550,13 @@ test('what a review left is one of four things, the same in the list, the senten
     [
       'favourable', order('ready', { who: 'owner', action: 'merge https://github.com/acme/web/pull/7 on GitHub', evidence: review('given') }),
       'Prêt à fusionner', 'Il ne manque que ta fusion.', / et la relecture sont acquis sur cette version de la PR\.$/, undefined,
-      ended(1, 0), 'Relecture de la logique rendue, tour 1 : rien de bloquant',
+      ended(1, 0), 'Relecture de la logique, tour 1 : rien de bloquant',
     ],
     [
       'answered', contested(1, [answered()]),
       'Une objection', 'Seul son agent a répondu à 1 objection grave.', /^Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle\.$/,
       'Le tour 2 de la relecture de la logique a 1 objection grave, et seul son agent y a répondu',
-      ended(2, 1), 'Relecture de la logique rendue, tour 2 : 1 objection grave',
+      ended(2, 1), 'Relecture de la logique, tour 2 : 1 objection grave',
     ],
     [
       'PR not read', order('reviewing', { who: 'fleet', action: 'reads the PR again after its start', evidence: review('unread') }),

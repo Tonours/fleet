@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { hand } from './hand';
+import { moving } from './motion';
 import { strut } from './strut';
 
 /** Where a row is in what scrolls. */
@@ -10,8 +11,9 @@ const offset = (box: HTMLElement, row: Element) =>
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
  * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
- * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. All
- * that scrolls is in one element. Where rows stand side by side, `reads` names the one to hold before the others.
+ * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. It
+ * stops where what comes would take its own first line out of the view, or what the owner asked. All that scrolls is
+ * in one element. Where rows stand side by side, `reads` names the one to hold before the others.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
   const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
@@ -23,10 +25,24 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const support = useRef<ReturnType<typeof strut>>(undefined);
   /** The next look at a box that a key is about to move. */
   const waits = useRef(0);
+  /** What the owner asked, and the first row that came under all the others since the view was last placed. */
+  const asked = useRef<string>(undefined);
+  const comes = useRef<string>(undefined);
 
   const shows = () => !!box.current?.getClientRects().length;
   const end = () => box.current!.scrollHeight - box.current!.clientHeight;
   const left = () => end() - box.current!.scrollTop;
+  /** Where the view stands to read a row from its first line. */
+  const stand = (row?: string) => {
+    const el = box.current!;
+    const node = row !== undefined && el.querySelector(`[data-target="${CSS.escape(row)}"]`);
+    return node ? offset(el, node) - (parseFloat(getComputedStyle(el).scrollPaddingTop) || 0) - 14 : Infinity;
+  };
+  /** Its end, or before it the first line that what comes there would take away. */
+  const goal = () => {
+    const firsts = comes.current === undefined ? [] : [asked.current, comes.current].map(stand);
+    return Math.min(end(), ...firsts.filter((at) => at > box.current!.scrollTop - 2));
+  };
   const read = () => {
     const el = box.current!;
     if (!shows()) return;
@@ -40,11 +56,9 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
       const wanted = reads?.();
       const first = (wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0];
-      place.current = {
-        top: el.scrollTop,
-        end: end(),
-        rows: first?.dataset.target !== undefined ? [{ row: first.dataset.target, at: offset(el, first) }] : [],
-      };
+      /** When it leaves, the next one that shows holds the view. */
+      const rows = first ? [first, ...under.filter((row) => row !== first && row.getBoundingClientRect().top < bottom)] : [];
+      place.current = { top: el.scrollTop, end: end(), rows: rows.map((row) => ({ row: row.dataset.target!, at: offset(el, row) })) };
       return;
     }
     const rows = candidates
@@ -55,7 +69,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       .map((row) => ({ row: row.dataset.target!, at: offset(el, row) }));
     place.current = { top: el.scrollTop, end: end(), rows };
   };
-  const hold = () => {
+  const hold = (come?: string) => {
+    comes.current ??= come;
     const el = box.current!;
     if (!shows()) {
       away.current = true;
@@ -66,7 +81,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     away.current = false;
     if (follows.current && owner.starts) {
       cancelAnimationFrame(waits.current);
-      waits.current = requestAnimationFrame(hold);
+      waits.current = requestAnimationFrame(() => hold());
       return;
     }
     /** The owner went up a moment ago, and its event is still to come. */
@@ -77,12 +92,16 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     if (follows.current && (owner.climbs || (!owner.holds && up >= 48 && left() >= 48))) follows.current = false;
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
-    if (follows.current) el.scrollTop = el.scrollHeight;
-    else if (top > 0 && rows.length) {
-      const deltas = rows.flatMap(({ row, at }) => {
+    if (follows.current) {
+      const to = goal();
+      follows.current = to === end();
+      el.scrollTop = follows.current ? el.scrollHeight : to;
+    } else if (top > 0 && rows.length) {
+      const there = rows.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
         return node ? [offset(el, node) - at] : [];
       });
+      const deltas = reorder ? there : there.slice(0, 1);
       if (deltas.length) {
         // Anchor to the shift shared by the most visible rows so a single row relocating
         // to another section never drags the scroll position along with it.
@@ -98,14 +117,15 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
         if (el.scrollTop !== from + best) el.scrollTop = from + best;
       }
     }
+    comes.current = undefined;
     read();
   };
 
-  useLayoutEffect(hold);
+  useLayoutEffect(() => hold());
   useLayoutEffect(() => {
     const el = box.current!;
     /** An image that loads, a file that unfolds, a column that shows again. */
-    const sizes = new ResizeObserver(hold);
+    const sizes = new ResizeObserver(() => hold());
     const content = el.firstElementChild!;
     for (const one of [el, content]) sizes.observe(one);
     support.current = strut(el, content);
@@ -135,7 +155,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     };
   }, []);
   return {
-    /** Re-anchors scroll synchronously after a child subtree commits DOM changes. */
+    /** Re-anchors scroll synchronously after a child subtree commits DOM changes, and says what came under all it had. */
     hold,
     /** It starts again from its first line, or from where it was left, or will when it shows again. */
     toTop: (top = 0) => {
@@ -143,12 +163,18 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       place.current = { top, end: 0, rows: [] };
       if (shows()) box.current!.scrollTop = top;
     },
-    /** It goes to its last line, and to each one that comes after it. */
-    toEnd: () => {
+    /** It goes to its last line, and to each one that comes after it, as long as the row that `asks` shows. */
+    toEnd: (asks?: string) => {
       owner.sends();
       owner.leaves();
+      asked.current = asks;
+      comes.current = undefined;
       follows.current = true;
       hold();
+    },
+    /** It goes to a row under the view, and reads it from its first line. */
+    lead: (row: string) => {
+      if (shows()) box.current!.scrollTo({ top: Math.min(end(), stand(row)), behavior: moving() ? 'smooth' : 'instant' });
     },
     /** Nothing was read further down. One that comes back into view has its place first. */
     atTop: () => shows() && !(away.current ? place.current.top : box.current!.scrollTop),

@@ -38,6 +38,7 @@ const groupsOf = (all: InBar[]): Group[] => [
           [
             [['↑', '↓'], 'Ordre précédent, suivant'],
             [['→'], 'Ouvrir l’ordre'],
+            [['T'], 'Tout l’échange avec son agent, ou le fermer'],
             [['Échap'], 'Revenir à la liste, puis à Aujourd’hui'],
           ],
         ],

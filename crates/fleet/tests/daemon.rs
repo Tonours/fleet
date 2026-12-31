@@ -1425,6 +1425,17 @@ fn queues_a_start_through_the_socket_and_shows_the_queue_to_a_trusted_reader_onl
         };
         let empty = call(&socket, json!({"method": "context"})).await;
         assert!(empty["result"].get("queue").is_none(), "{empty}");
+        rusqlite::Connection::open(setup.data_dir().join("fleet.sqlite"))
+            .expect("open the database")
+            .execute_batch(
+                "INSERT INTO threads (id, project, slug, dir, task, state, created_by, created_at, updated_at) VALUES
+                    ('one', 'p1', 'one', '/d', 't', 'working', 'owner', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                    ('two', 'p1', 'two', '/d', 't', 'working', 'owner', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+                INSERT INTO queued_starts (id, queue, project, slug, params, created_by, state, thread, created_at, updated_at) VALUES
+                    ('q-one', 'nightly', 'p1', 'one', '{}', 'owner', 'started', 'one', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                    ('q-two', 'nightly', 'p1', 'two', '{}', 'owner', 'started', 'two', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');",
+            )
+            .expect("fill the queue");
         let queued = call(
             &socket,
             json!({"method": "thread-start", "params": {
@@ -1440,15 +1451,15 @@ fn queues_a_start_through_the_socket_and_shows_the_queue_to_a_trusted_reader_onl
             queued["result"],
             json!({"queued": id, "queue": "nightly", "ahead": 0})
         );
-        assert_eq!(thread_count(), 0);
+        assert_eq!(thread_count(), 2);
         let listed = call(&socket, json!({"method": "queue"})).await;
         let items = listed["result"]["items"].as_array().expect("items");
-        assert_eq!(items.len(), 1, "{listed}");
-        assert_eq!(items[0]["id"], json!(id));
-        assert_eq!(items[0]["state"], "queued");
-        assert_eq!(items[0]["project"], "p1");
-        assert_eq!(items[0]["slug"], "later");
-        assert!(items[0].get("task").is_none(), "{listed}");
+        assert_eq!(items.len(), 3, "{listed}");
+        assert_eq!(items[2]["id"], json!(id));
+        assert_eq!(items[2]["state"], "queued");
+        assert_eq!(items[2]["project"], "p1");
+        assert_eq!(items[2]["slug"], "later");
+        assert!(items[2].get("task").is_none(), "{listed}");
         let owner = call(&socket, json!({"method": "context"})).await;
         assert_eq!(owner["result"]["queue"], listed["result"]["items"]);
         let cwd = temp_dir();
@@ -1500,8 +1511,8 @@ fn queues_a_start_through_the_socket_and_shows_the_queue_to_a_trusted_reader_onl
             json!({"removed": id})
         );
         let after = call(&socket, json!({"method": "queue"})).await;
-        assert_eq!(after["result"]["items"][0]["state"], "cancelled", "{after}");
-        assert_eq!(thread_count(), 0);
+        assert_eq!(after["result"]["items"][2]["state"], "cancelled", "{after}");
+        assert_eq!(thread_count(), 2);
         daemon.stop().await.expect("stop");
     });
 }

@@ -147,6 +147,7 @@ impl Threads {
             created_by,
             parent: parent.map(|parent| parent.id),
         })?;
+        self.queue_wake.notify_one();
         self.log(&format!(
             "queue {queue}: queued start {id} recorded for {project} ({slug}), {ahead} ahead"
         ));
@@ -511,6 +512,7 @@ impl Threads {
             ));
         };
         self.storage.set_queue_cap(&queue, max, &set_by)?;
+        self.queue_wake.notify_one();
         self.log(&format!("queue {queue}: max {max}, set by {set_by}"));
         Ok(json!({ "queue": queue, "max": max }))
     }
@@ -534,6 +536,7 @@ impl Threads {
             return Err(CallError::Range("hold must be true or false".into()));
         };
         self.storage.set_queue_hold(&queue, hold, &set_by)?;
+        self.queue_wake.notify_one();
         let state = if hold { "on" } else { "off" };
         self.log(&format!("queue {queue}: hold {state}, set by {set_by}"));
         Ok(json!({ "queue": queue, "hold": hold }))

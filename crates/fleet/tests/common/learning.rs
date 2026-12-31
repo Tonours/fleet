@@ -653,6 +653,38 @@ fn a_rerun_with_an_incomplete_result_withholds_a_pass_but_keeps_an_observed_fail
 }
 
 #[test]
+fn legacy_pulls_without_a_diff_reading_cannot_retire_a_test_rule() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let active = json!({"steps":[{"name":"weakened-tests","ask":"Name the removed tests."}]});
+        let line = line_of(&made.orders);
+        set_line(&made.orders, &line["revision"], &active).unwrap();
+        let mut legacy = handed_over(&json!([{"name":"test","state":"passed"}]), &json!([]));
+        legacy[1].1["pull"]
+            .as_object_mut()
+            .unwrap()
+            .remove("weakened");
+        for n in 0..10 {
+            closed(
+                &made.env,
+                &made.repo,
+                &format!("old{n}"),
+                Some(&active),
+                &legacy,
+            );
+        }
+        let rule = &line_of(&made.orders)["health"]["rules"][0];
+        assert_eq!(rule["exposures"], 10);
+        assert_eq!(rule["eligible"], 0);
+        assert!(rule["suggestion"].is_null());
+        let result = made.call(json!({})).await.unwrap();
+        let metrics = &result["diagnostics"]["metrics"];
+        assert_eq!(metrics["tests"]["unknown"], 10);
+        assert_eq!(metrics["check"]["eligible"], 10);
+    });
+}
+
+#[test]
 fn a_partially_unread_diff_keeps_known_test_losses_without_proving_a_clean_change() {
     run(async {
         let made = Studied::new(0, true, None);

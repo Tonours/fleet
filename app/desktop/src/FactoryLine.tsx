@@ -107,7 +107,7 @@ const left = (key: string, listed?: OrderRow) => {
  * done to, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is its line in the list,
  * another object at each reading.
  */
-export function useAct(scope: Scope, done: (order: string) => void, row?: OrderRow, listed = row) {
+export function useAct(scope: Scope, done: (order: string, act: Act) => void, row?: OrderRow, listed = row) {
   const own = useId();
   const key = row ? cachePrefix(scope) + row.id : own;
   const last = useSyncExternalStore(watch, () => left(key, listed));
@@ -137,7 +137,7 @@ export function useAct(scope: Scope, done: (order: string) => void, row?: OrderR
         },
       });
       set(order ? (row ? { act, row, done: now.current } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
-      if (order) done(order);
+      if (order) done(order, act);
       return !!order;
     } catch (error) {
       set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
@@ -185,7 +185,7 @@ const stops = [
  * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
  * The one that was pressed has the place of the first until it is over, with what it waits for.
  */
-export function useActs({ scope, order, listed, offline, lost, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; lost: boolean; acted: () => void }) {
+export function useActs({ scope, order, listed, offline, recalled, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; acted: () => void }) {
   const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, order, listed);
   const [asked, ask] = useState<(typeof stops)[number]['act']>();
   const stopping = useRef<HTMLButtonElement>(null);
@@ -193,7 +193,7 @@ export function useActs({ scope, order, listed, offline, lost, acted }: { scope:
   const waits = busy || !!wait;
   const off = offline || waits;
   /** While one of them waits they stay as it was pressed: what the order offers since would take its place. */
-  const goes = row.closedAt === null && !lost && !!scope.board.desktop.lines;
+  const goes = row.closedAt === null && !recalled && !!scope.board.desktop.lines;
   const can = (act: string) => goes && !!row.acts?.includes(act);
   /** Somebody else did it meanwhile. */
   if (asked === 'suspend' && !can('suspend')) ask(undefined);

@@ -946,7 +946,13 @@ export function Decision({
   const key = slot(scope, id);
   const pending = key + ':pending';
   const cache = key + ':draft';
-  const [operation, setOperation] = useState(() => localStorage.getItem(pending));
+  const [operation, setOperation] = useState(() => {
+    try {
+      return localStorage.getItem(pending);
+    } catch {
+      return null;
+    }
+  });
   /** The answer that had left before this window opened, as this device kept it. */
   const [kept] = useState(() => (operation ? peek(scope, id, memory) : undefined));
   const [inFlight, setInFlight] = useState(false);

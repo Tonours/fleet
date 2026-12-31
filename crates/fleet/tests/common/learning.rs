@@ -370,6 +370,57 @@ fn revision(one: &Value) -> i64 {
 }
 
 #[test]
+fn upgraded_work_follows_the_original_order_or_thread_through_activation() {
+    run(async {
+        for takes in [true, false] {
+            let made = Studied::new(1, takes, Some(&[improvement("one", "p1")]));
+            let work = work(&made).await;
+            let conn = db(&made.env);
+            // Replay migration 105 with a real admission and just the fields
+            // that a schema 104 daemon recorded for this proposal.
+            conn.execute_batch(
+                "DROP TABLE factory_learning;
+                 DROP INDEX factory_improvement_work;
+                 UPDATE factory_improvements SET body=json_remove(body,'$.binding','$.proposedRoute');
+                 PRAGMA user_version=104;",
+            ).unwrap();
+            fleet::storage::db::Storage::open(Path::new(&made.env.dir).join("fleet.sqlite"))
+                .unwrap()
+                .close()
+                .unwrap();
+            let one = proposal(&made).await;
+            let kind = if takes { "order" } else { "thread" };
+            assert_eq!(one["learning"]["workKind"], kind);
+            assert_eq!(one["learning"]["stage"], "working");
+            assert_eq!(one["learning"]["bound"], true);
+            assert!(one["learning"]["edited"].is_null());
+            assert!(!one.to_string().contains(&made.repo));
+            let activate = record("i1-1", revision(&one), json!({"kind":"activate"}));
+            assert!(made.call(activate.clone()).await.is_err());
+            let merged = if takes {
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?"
+            } else {
+                "UPDATE threads SET state='resolved',resolution='merged',resolved_at=created_at WHERE id=?"
+            };
+            assert_eq!(conn.execute(merged, [&work]).unwrap(), 1);
+            assert_eq!(proposal(&made).await["learning"]["stage"], "merged");
+            let root = Path::new(&made.repo);
+            let away = root.with_extension("before");
+            std::fs::rename(root, &away).unwrap();
+            assert_eq!(proposal(&made).await["learning"]["bound"], false);
+            assert!(made.call(activate.clone()).await.is_err());
+            std::fs::rename(away, root).unwrap();
+            made.call(activate).await.unwrap();
+            let active = proposal(&made).await;
+            made.call(record("i1-1", revision(&active), json!({
+                "kind":"verdict","verdict":"inconclusive","orders":[],"finding":"No comparable order yet."
+            }))).await.unwrap();
+            assert_eq!(proposal(&made).await["learning"]["stage"], "evaluated");
+        }
+    });
+}
+
+#[test]
 fn an_owner_observes_merged_work_then_corrects_their_verdict_using_comparable_orders() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));

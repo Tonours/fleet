@@ -480,6 +480,13 @@ Each study says what it read, in numbers of orders. Look at it before the advice
 
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
 
+On upgrade, Fleet can follow a previously started improvement when the work
+id, project, slug and admission time identify one order or thread. If the
+work was removed or cannot be identified, its status stays unknown. Before
+activation, Fleet also checks the recorded repository path and that the
+checkout and its Git metadata existed at launch. When the file system lacks
+creation times, the old work remains visible but cannot be activated.
+
 The next study receives all pending proposals in scope and up to 20 recent
 decisions each for contributing repositories and for shared Fleet or Etabli
 targets. A shared proposal must refer to the same checkout. Changing how a

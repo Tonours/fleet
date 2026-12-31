@@ -11,9 +11,9 @@ use crate::daemon::projects::only;
 use crate::daemon::socket::{CallError, CallResult};
 use crate::daemon::threads::Recorded;
 use crate::harness::run::read_command;
-use crate::storage::db::Subject;
 use crate::storage::db::{FactoryWork, Launch};
 use crate::storage::db::{Improvement, ImprovementState, SessionOutcome, Study, StudyStatus};
+use crate::storage::db::{Learning, Subject};
 use crate::time::parse_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -200,6 +200,34 @@ impl Place {
 
     fn matches(&self, one: &Improvement) -> bool {
         self.matching(one).is_some()
+    }
+
+    fn recognizes(&self, one: &Improvement, record: &Learning) -> bool {
+        let launch = record.get("launch");
+        let Some(repo) = launch["legacyRepo"].as_str() else {
+            return self.matches(one);
+        };
+        // The old daemon did not fingerprint checkouts. Never extend this
+        // fallback to an open proposal or to a checkout created since launch.
+        let Some(at) = launch["createdAt"]
+            .as_str()
+            .and_then(parse_ms)
+            .and_then(|ms| u128::try_from(ms).ok())
+        else {
+            return false;
+        };
+        let root = Path::new(repo);
+        one.state == ImprovementState::Started
+            && repo == self.repo
+            && root.is_dir()
+            && [root.to_owned(), root.join(".git")].iter().all(|path| {
+                path.symlink_metadata()
+                    .ok()
+                    .filter(|m| !m.is_symlink())
+                    .and_then(|m| m.created().ok())
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .is_some_and(|created| created.as_millis() <= at)
+            })
     }
 
     fn route(&self) -> &'static str {
@@ -537,8 +565,10 @@ impl Orders {
         let mut shown = Vec::new();
         for one in self.storage.improvements(SHOWN)? {
             let place = self.target(&one)?;
-            let bound = place.as_ref().is_some_and(|place| place.matches(&one));
             let record = self.storage.learning(Subject::Improvement(&one.id))?;
+            let bound = place
+                .as_ref()
+                .is_some_and(|place| place.recognizes(&one, &record));
             let mut progress = self.progress(&one, &record, &mut readings)?;
             let after = &progress["comparison"]["after"];
             let ids: BTreeSet<_> = [
@@ -640,8 +670,8 @@ impl Orders {
             .map(|p| p.route()))
     }
 
-    pub(super) fn still_bound(&self, one: &Improvement) -> CallResult<bool> {
-        Ok(self.target(one)?.is_some_and(|p| p.matches(one)))
+    pub(super) fn still_bound(&self, one: &Improvement, record: &Learning) -> CallResult<bool> {
+        Ok(self.target(one)?.is_some_and(|p| p.recognizes(one, record)))
     }
 
     fn target(&self, one: &Improvement) -> CallResult<Option<Place>> {

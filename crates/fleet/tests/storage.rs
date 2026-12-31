@@ -5066,6 +5066,70 @@ fn factory_learning_checks_the_subject_revision_in_the_same_transaction() {
 }
 
 #[test]
+fn factory_learning_recovers_only_unambiguous_admissions_from_schema_104() {
+    let dir = temp_dir();
+    let path = db_path(&dir);
+    let old = seed_at(&path, 104);
+    old.execute_batch(
+        "INSERT INTO factory_studies(orders,status,started_at,ended_at)
+         VALUES ('[]','complete','2026-10-10T00:00:00.000Z','2026-10-10T00:01:00.000Z');",
+    )
+    .unwrap();
+    let at = "2026-10-10T00:02:00.000Z";
+    for (id, project, slug, created) in [
+        ("valid", "p1", "fix", at),
+        ("removed", "p1", "fix", at),
+        ("reused", "p1", "fix", "2026-10-11T00:00:00.000Z"),
+        ("previous", "p1", "fix", "2026-10-09T00:00:00.000Z"),
+        ("foreign", "p2", "fix", at),
+        ("unrelated", "p1", "other", at),
+        ("ambiguous", "p1", "fix", at),
+    ] {
+        old.execute(
+            "INSERT INTO factory_improvements(id,study,body,state,work,decided_at)
+             VALUES ('i-'||?1,1,json_object('target','p1','slug','fix'),'started',?1,?2)",
+            [id, at],
+        )
+        .unwrap();
+        if id != "removed" {
+            old.execute(
+                "INSERT INTO threads(id,project,slug,repo,dir,task,state,created_by,created_at,updated_at)
+                 VALUES (?1,?2,?3,'/checkout','/'||?1,'work','resolved','owner',?4,?4)",
+                [id, project, slug, created],
+            ).unwrap();
+        }
+    }
+    old.execute(
+        "INSERT INTO factory_orders(id,request,project,slug,repo,thread,tier,recipe,recipe_digest,phase,seq,created_at)
+         VALUES ('ambiguous','r','p1','fix','/checkout','another','standard','{}','digest','planning',1,?1)",
+        [at],
+    ).unwrap();
+    drop(old);
+    for _ in 0..2 {
+        Storage::open(&path).unwrap().close().unwrap();
+        let db = raw(&path);
+        let count = db
+            .query_row("SELECT COUNT(*) FROM factory_learning", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        let (who, kind, created): (String, String, String) = db
+            .query_row(
+                "SELECT improvement,json_extract(body,'$.kind'),json_extract(body,'$.createdAt')
+             FROM factory_learning WHERE kind='launch'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (who.as_str(), kind.as_str(), created.as_str()),
+            ("i-valid", "thread", at)
+        );
+    }
+}
+
+#[test]
 fn factory_learning_survives_a_restart_and_leaves_the_previous_database_restorable() {
     let dir = temp_dir();
     let path = db_path(&dir);

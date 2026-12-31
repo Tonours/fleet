@@ -17,3 +17,29 @@ END;
 CREATE TRIGGER factory_learning_fixed BEFORE UPDATE ON factory_learning BEGIN
     SELECT RAISE(ABORT, 'a learning event is never changed');
 END;
+
+-- Schema 104 kept only the work id and decision time. Threads can be
+-- pruned and their ids reused. Recover a launch only from a unique admission
+-- for this proposal between completion of the study and the decision.
+WITH work AS (
+    SELECT 'order' AS kind, id, project, slug, repo, created_at FROM factory_orders
+    UNION ALL
+    SELECT 'thread', id, project, slug, repo, created_at FROM threads
+), recovered AS (
+    SELECT i.id, i.decided_at, json_object(
+        'kind', w.kind, 'id', w.id, 'project', w.project, 'createdAt', w.created_at,
+        'route', w.kind, 'legacyRepo', w.repo
+    ) AS event
+    FROM factory_improvements i
+    JOIN factory_studies s ON i.study = s.seq
+    JOIN work w ON i.work = w.id
+    WHERE i.state = 'started' AND s.status = 'complete'
+        AND w.project = json_extract(i.body, '$.target')
+        AND w.slug = json_extract(i.body, '$.slug')
+        AND w.created_at BETWEEN s.ended_at AND i.decided_at
+        AND w.repo LIKE '/%'
+    GROUP BY i.id HAVING COUNT(*) = 1
+)
+INSERT INTO factory_learning(improvement, kind, body, recorded_at)
+SELECT id, 'launch', event, decided_at FROM recovered
+WHERE length(CAST(event AS BLOB)) <= 65536 ORDER BY decided_at, id;

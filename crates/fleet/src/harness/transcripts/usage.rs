@@ -195,6 +195,14 @@ fn listing(dir: &str) -> Option<Vec<String>> {
     }
 }
 
+/// A transcript can be resumed after the cutoff. Without a birth time,
+/// keep it for the reader to check event times under the usual limits.
+fn created_after(birth: Option<std::time::SystemTime>, end_ms: i64) -> bool {
+    birth
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|at| at.as_millis() as i128 > i128::from(end_ms))
+}
+
 /// The candidate transcripts of `kind` for the cwd `forms`, and whether a
 /// folder could not be listed.
 fn files(
@@ -276,16 +284,9 @@ fn files(
             }
             if let Some(end) = through_ms
                 && modified.floor() > end as f64
+                && created_after(info.created().ok(), end)
             {
-                // A resumed transcript can span the boundary. Keep it only
-                // when the filesystem confirms it already existed then.
-                let born = info
-                    .created()
-                    .ok()
-                    .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
-                if born.is_none_or(|at| at.as_millis() as i128 > i128::from(end)) {
-                    continue;
-                }
+                continue;
             }
             found.push(path);
         }
@@ -1052,7 +1053,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn study_discovery_spends_nothing_on_later_files() {
+    fn study_discovery_spends_nothing_on_files_known_to_be_later() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("sessions/--work--");
         fs::create_dir_all(&dir).unwrap();
@@ -1080,10 +1081,21 @@ mod tests {
             end,
             end,
             &mut budget,
-        )
-        .unwrap();
+        );
+        if dir
+            .join("after.jsonl")
+            .metadata()
+            .unwrap()
+            .created()
+            .is_err()
+        {
+            // The later write could be a resumption. Its broken header
+            // makes this window incomplete when we cannot rule it out.
+            assert!(files.is_none());
+            return;
+        }
         assert_eq!(
-            files,
+            files.unwrap(),
             [dir.join("before.jsonl")
                 .canonicalize()
                 .unwrap()
@@ -1094,6 +1106,21 @@ mod tests {
     }
 
     #[test]
+    fn study_discovery_cannot_exclude_a_resumed_transcript_without_a_birth_time() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        assert!(!created_after(None, 100));
+        assert!(!created_after(
+            Some(UNIX_EPOCH + Duration::from_millis(100)),
+            100
+        ));
+        assert!(created_after(
+            Some(UNIX_EPOCH + Duration::from_millis(101)),
+            100
+        ));
+    }
+
+    #[test]
     fn study_discovery_keeps_a_transcript_resumed_after_the_window() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("sessions/--work--");
@@ -1101,10 +1128,11 @@ mod tests {
         let path = dir.join("resumed.jsonl");
         fs::write(&path, b"{\"type\":\"session\",\"cwd\":\"/work\"}\n").unwrap();
         let file = File::open(&path).unwrap();
-        let Ok(born) = file.metadata().unwrap().created() else {
-            // Some filesystems provide no evidence that the file existed at the cutoff.
-            return;
-        };
+        let born = file
+            .metadata()
+            .unwrap()
+            .created()
+            .unwrap_or_else(|_| std::time::SystemTime::now());
         let end = born
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

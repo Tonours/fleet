@@ -2759,13 +2759,24 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
         assert_eq!(codex["from"], from);
         assert_eq!(codex["to"], to);
         assert_eq!(codex["requestedModel"], "proposed");
-        assert_eq!(codex["files"].as_array().unwrap().len(), 1);
-        assert!(
-            codex["files"][0]
-                .as_str()
-                .unwrap()
-                .ends_with("/rollout-one.jsonl")
-        );
+        if folder
+            .join("rollout-after-0.jsonl")
+            .metadata()
+            .unwrap()
+            .created()
+            .is_ok()
+        {
+            assert_eq!(codex["files"].as_array().unwrap().len(), 1);
+            assert!(
+                codex["files"][0]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("/rollout-one.jsonl")
+            );
+        } else {
+            // With no birth times these could be resumptions. The 64-file cap applies.
+            assert_eq!(codex.get("files"), Some(&Value::Null));
+        }
         assert!(!asked.to_string().contains("private-argument"));
         assert!(
             !made
@@ -3395,15 +3406,31 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
                 .iter()
                 .any(|win| win["to"] == "2026-12-01T00:00:00.000Z")
         );
+        let births = folder
+            .join("rollout-0.jsonl")
+            .metadata()
+            .unwrap()
+            .created()
+            .is_ok();
         for win in windows {
-            assert_eq!(win["files"].as_array().map(Vec::len), Some(1), "{win}");
             let n = (fleet::time::parse_ms(win["from"].as_str().unwrap()).unwrap() - start) / 3000;
-            let name = if n == 0 {
-                "/rollout-0.jsonl".into()
-            } else {
-                format!("/rollout-pane-{n}.jsonl")
-            };
-            assert!(win["files"][0].as_str().unwrap().ends_with(&name), "{win}");
+            // Without birth times the reader has to check all later panes too.
+            let last = if births { n } else { 10 };
+            let files = win["files"].as_array().unwrap();
+            assert_eq!(files.len() as i64, last - n + 1, "{win}");
+            for pane in n..=last {
+                let name = if pane == 0 {
+                    "/rollout-0.jsonl".into()
+                } else {
+                    format!("/rollout-pane-{pane}.jsonl")
+                };
+                assert!(
+                    files
+                        .iter()
+                        .any(|file| file.as_str().unwrap().ends_with(&name)),
+                    "{win}"
+                );
+            }
         }
     });
 }

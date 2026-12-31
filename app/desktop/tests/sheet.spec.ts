@@ -370,8 +370,8 @@ for (const [how, one, then, reads, says] of [
     await expect(next(page, says)).toBeVisible();
     await expect(decide).toHaveCount(0);
     await first.dblclick();
-    await expect(title(page)).toBeFocused();
     await expect(decide).toBeVisible();
+    await expect(version(page).getByRole('button')).toHaveCount(0);
     /** The second press of a double one was not for it, the next one is. */
     await decide.press('Enter');
     await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);

@@ -43,7 +43,8 @@
 @source not "../src-tauri";
 
 /* Dark values go through a media query: macOS 13.3 ships Safari 16.4, which lacks the colour function.
-   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code, never the ground behind them. */
+   Greys lean to blue by a few levels. A colour is a sign, a word or a line of code, never the ground behind them. A line
+   that a change adds or removes is the one exception: its ground is nearly grey, and its edge and its sign say which. */
 :root {
   color-scheme: light dark;
   --background: #ffffff;
@@ -65,6 +66,15 @@
   --secondary: #f2f2f3; /* under the pointer, the row in use, what the person wrote */
   --secondary-foreground: var(--foreground);
   --lead: #f7f7f8; /* under the work that stands open on the day */
+  --band: #fafafb; /* the row of a file or of a folder in a change */
+  --code-number: #6c6c76; /* the number of a line, a sign of the code */
+  --added: #f1f8f4; /* a line added */
+  --added-edge: #93cdb0;
+  --removed: #fcf3f2; /* a line removed */
+  --removed-edge: #ebb2ac;
+  --code-word: #6a5b96; /* a word of the language */
+  --code-text: #2a734e; /* a text in the code */
+  --code-type: #2f5d92; /* a type or a value */
   --muted: var(--secondary);
   --muted-foreground: #64646d;
   --accent: var(--secondary);
@@ -151,6 +161,15 @@
     --press-main: rgb(0 0 0 / 0.16);
     --secondary: #222226;
     --lead: #1c1c20;
+    --band: #18181b;
+    --code-number: #91919c;
+    --added: #12231b;
+    --added-edge: #3d7d5d;
+    --removed: #2a1917;
+    --removed-edge: #8d4b45;
+    --code-word: #b5a8da;
+    --code-text: #92cdaa;
+    --code-type: #93b9e8;
     --muted-foreground: #9d9da7;
     --border: #2e2e34;
     --edge: #44444c;
@@ -716,6 +735,71 @@
   @media (min-width: 64rem) {
     .decision-desk { min-height: 100cqh }
     :where(.decision-desk > *) { --inset: var(--column) }
+  }
+}
+
+/* The lines of a change. They slide sideways, never the page: what counts them stays at the left, and they fade at the
+   right where they go on. */
+@layer components {
+  .lines {
+    /* The room of the numbers and of the sign. Where the margin of the page is wider, the code starts under the name of
+       its file. */
+    --numbers: 6.5rem;
+    --code: max(var(--inset) + 1.5rem, var(--numbers));
+    position: relative;
+    border-top: 1px solid var(--border);
+    /* What stays at the left would cover the ring of what slides. */
+    > pre:focus-visible { outline: none }
+    &:has(> pre:focus-visible)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      outline: 2px solid var(--ring);
+      outline-offset: -2px;
+      pointer-events: none;
+    }
+    > pre {
+      isolation: isolate;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      margin: 0;
+      font: 0.875rem/1.25rem var(--font-mono);
+      tab-size: 2;
+      &[data-after] { mask: linear-gradient(to left, transparent, #000 4rem) }
+    }
+    code { display: block; width: max-content; min-width: 100%; padding-block: 0.25rem }
+    code > span { display: block; background: var(--background) }
+    [data-part=same] > span { position: sticky; left: 0; display: inline-block; padding: 0.25rem var(--inset) 0.25rem var(--code); font-family: var(--font-sans); color: var(--muted-foreground) }
+    [data-part=code-line] { min-height: 1.25rem; padding-right: 0.5rem }
+    [data-sign="+"] { background: var(--added); --edge: var(--added-edge) }
+    [data-sign="-"] { background: var(--removed); --edge: var(--removed-edge) }
+    [data-part=number] {
+      position: sticky;
+      left: 0;
+      display: inline-grid;
+      grid-template-columns: 2.5rem 2.5rem 1.5rem;
+      padding-left: calc(var(--code) - var(--numbers));
+      vertical-align: top;
+      background: inherit;
+      color: var(--code-number);
+      text-align: right;
+      user-select: none;
+      > :last-child { text-align: center }
+    }
+    [data-sign] > [data-part=number] { box-shadow: inset 2px 0 var(--edge) }
+    [data-sign="+"] > [data-part=number] > :last-child { color: var(--success) }
+    [data-sign="-"] > [data-part=number] > :last-child { color: var(--destructive) }
+    /* One number is enough in a narrow column: the one of after, or of before for a line that left. */
+    @container (width < 48rem) {
+      --numbers: 4rem;
+      [data-part=number] { grid-template-columns: 2.5rem 1.5rem }
+      :not([data-sign="-"]) > [data-part=number] > :first-child, [data-sign="-"] > [data-part=number] > :nth-child(2) { display: none }
+    }
+    [data-code=word] { color: var(--code-word) }
+    [data-code=text] { color: var(--code-text) }
+    [data-code=type] { color: var(--code-type) }
+    [data-code=sign] { color: var(--code-number) }
+    [data-code=note] { color: var(--muted-foreground) }
   }
 }
 

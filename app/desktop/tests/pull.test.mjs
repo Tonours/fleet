@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checksLine, lineCount, patchLines, unfolded } from '../src/pull.ts';
+import { byFolder, checksLine, filesSay, folderRow, lineCount, madeByTool, patchLines, sizeOf, unfolded, versionOf } from '../src/pull.ts';
 
 const check = (name, status = 'SUCCESS') => ({ name, status, url: 'https://ci.example.test/' + name });
 const green = (n) => Array.from({ length: n }, (_, i) => check('vert ' + i));
@@ -132,24 +132,171 @@ test('a cut file and a file without its changes have no count', () => {
   assert.equal(lineCount(file('logo.png', { partial: true, patch: null })), undefined);
 });
 
-test('a line of the changes keeps its sign apart from its code', () => {
+test('a line of the changes keeps its sign and its number apart from its code', () => {
   assert.deepEqual(patchLines(patch), [
-    { text: '@@ -10,4 +10,5 @@ export function rates() {' },
-    { sign: ' ', text: 'const day = today();' },
-    { sign: '-', text: '  return cache.get(day);' },
-    { sign: '+', text: '  const saved = cache.get(day);' },
-    { sign: '+', text: '  return saved;' },
-    { sign: ' ', text: '}' },
-    { text: '\\ No newline at end of file' },
+    { same: 9 },
+    { was: 10, now: 10, sign: ' ', text: 'const day = today();' },
+    { was: 11, sign: '-', text: '  return cache.get(day);' },
+    { now: 11, sign: '+', text: '  const saved = cache.get(day);' },
+    { now: 12, sign: '+', text: '  return saved;' },
+    { was: 12, now: 13, sign: ' ', text: '}' },
+    { text: 'Sans retour à la ligne finale' },
   ]);
 });
 
-test('the files unfolded are the first ones with something to read, then what was chosen', () => {
-  const files = [file('logo.png', { partial: true, patch: null }), file('a.ts'), file('b.ts'), file('c.ts')];
-  const open = (first, chosen) => [...unfolded(files, first, chosen && new Map(chosen))];
+test('the line ends of Windows are not a part of the code', () => {
+  assert.deepEqual(patchLines('@@ -1 +1,2 @@\r\n const day = 1; // kept\r\n+const now = 2; // new'), [
+    { was: 1, now: 1, sign: ' ', text: 'const day = 1; // kept' },
+    { now: 2, sign: '+', text: 'const now = 2; // new' },
+  ]);
+});
+
+test('a fold says how many lines stayed the same, before a change and between two', () => {
+  const folds = (...lines) => patchLines(lines.join('\n')).flatMap(({ same }) => same ?? []);
+  assert.deepEqual(folds('@@ -40,1 +40,2 @@', ' a', '+b', '@@ -60,2 +61,1 @@', ' a', '-b'), [39, 19]);
+  assert.deepEqual(folds('@@ -1,1 +1,2 @@', ' a', '+b'), [], 'from the first line');
+  assert.deepEqual(folds('@@ -0,0 +1,2 @@', '+a', '+b'), [], 'a new file');
+  assert.deepEqual(folds('@@ -1,2 +0,0 @@', '-a', '-b'), [], 'a file that leaves');
+  assert.deepEqual(folds('@@ -5,2 +4,0 @@', '-a', '-b'), [4], 'a hunk without a line of its own tells the one before it');
+});
+
+test('the numbers go on from one change to the next', () => {
+  const lines = patchLines(['@@ -5,2 +5,1 @@', ' a', '-b', '@@ -9 +8 @@', '-c', '+d'].join('\n'));
+  assert.deepEqual(
+    lines.map(({ same, was, now }) => (same ? `(${same})` : `${was ?? ''}/${now ?? ''}`)),
+    ['(4)', '5/5', '6/', '(2)', '9/', '/8'],
+  );
+});
+
+const image = (path, more) => file(path, { partial: true, patch: null, ...more });
+
+test('the size of several files is the one of the lines that show, and says when it is not whole', () => {
+  assert.deepEqual(sizeOf([file('a.ts'), file('b.ts')]), { added: 4, removed: 2, whole: true });
+  assert.deepEqual(sizeOf([file('a.ts'), file('b.ts', { partial: true })]), { added: 4, removed: 2, whole: false });
+  assert.deepEqual(sizeOf([file('a.ts'), image('data.bin')]), { added: 2, removed: 1, whole: false });
+  assert.deepEqual(sizeOf([file('a.ts'), image('logo.PNG')]), { added: 2, removed: 1, whole: true }, 'an image has no line');
+  assert.deepEqual(sizeOf([file('a.ts'), image('b.ts', { status: 'renamed' })]), { added: 2, removed: 1, whole: false }, 'it can have others');
+  assert.deepEqual(sizeOf([file('a.ts'), file('b.sh', { patch: '' })]), { added: 2, removed: 1, whole: false });
+});
+
+test('what a tool writes is known by its name', () => {
+  for (const path of [
+    'package-lock.json',
+    'app/desktop/package-lock.json',
+    'pnpm-lock.yaml',
+    'Cargo.lock',
+    'app/uv.lock',
+    'go.sum',
+    'src/__snapshots__/list.test.ts.snap',
+    'tests/list.spec.ts-snapshots/list-linux.png',
+    'tests/__screenshots__/list.png',
+    'public/app.min.js',
+    'public/app.js.map',
+    'src/api/__generated__/types.ts',
+    'src/api/schema.generated.ts',
+    'proto/user_pb2.py',
+    'proto/user_pb2_grpc.py',
+    'src/client.generated.d.ts',
+    'gradle.lockfile',
+    'packages.lock.json',
+    'src/packages.équipe.lock.json',
+    'a b.lock',
+    '.terraform.lock.hcl',
+    'go.work.sum',
+  ])
+    assert.equal(madeByTool(path), true, path);
+  for (const path of ['package.json', 'src/file-lock.ts', 'bin/with-lock', 'src/user.gen.test.ts', 'src/lock.ts', 'src/block.rs', 'docs/generated.md', 'src/map.ts', 'src/snapshots.ts', 'Cargo.toml'])
+    assert.equal(madeByTool(path), false, path);
+});
+
+test('up to twelve files are one list, over twelve they are by folder, and what a tool wrote is last', () => {
+  const paths = (files, total) => byFolder(files.map((path) => file(path)), total).map(({ folder, made, files }) => [folder, made, files.map(({ path }) => path)]);
+  const few = ['Cargo.lock', 'src/a.ts', 'src/theme/b.ts'];
+  assert.deepEqual(paths(few, 3), [
+    [undefined, false, ['src/a.ts', 'src/theme/b.ts']],
+    [undefined, true, ['Cargo.lock']],
+  ]);
+  assert.deepEqual(paths(['src/a.ts'], 1), [[undefined, false, ['src/a.ts']]]);
+  assert.deepEqual(paths(few, 12), paths(few, 3));
+  assert.deepEqual(paths([...few, 'src/z.ts', 'README.md'], 13), [
+    ['src', false, ['src/a.ts', 'src/z.ts']],
+    ['src/theme', false, ['src/theme/b.ts']],
+    ['', false, ['README.md']],
+    ['', true, ['Cargo.lock']],
+  ]);
+});
+
+test('the files unfolded are the first ones to read with something to show, then what was chosen', () => {
+  const files = [image('logo.png'), file('a.ts'), file('b.ts'), file('c.ts'), file('yarn.lock')];
+  const open = (first, chosen, read = []) =>
+    [...unfolded(byFolder(files, files.length), first, ({ path }) => read.includes(path), chosen && new Map(chosen))].sort();
   assert.deepEqual(open(0), []);
   assert.deepEqual(open(1), ['a.ts']);
   assert.deepEqual(open(Infinity), ['a.ts', 'b.ts', 'c.ts']);
   assert.deepEqual(open(1, [['a.ts', false], ['c.ts', true]]), ['c.ts']);
-  assert.deepEqual(open(Infinity, [['b.ts', false], ['logo.png', true]]), ['a.ts', 'c.ts']);
+  assert.deepEqual(open(Infinity, [['b.ts', false], ['logo.png', true]]), ['a.ts', 'c.ts', 'logo.png']);
+  assert.deepEqual(open(1, undefined, ['a.ts']), ['b.ts'], 'the next one to read');
+  assert.deepEqual(open(Infinity, undefined, ['a.ts', 'c.ts']), ['b.ts']);
+  assert.deepEqual(open(0, [['a.ts', true]], ['a.ts']), ['a.ts'], 'one that was read opens again');
+});
+
+test('by folder, the first file to read is unfolded in its folder, and the others wait', () => {
+  const files = ['Cargo.lock', 'src/a.ts', 'src/b.ts', 'docs/c.md'].map((path) => file(path));
+  const open = (first, chosen, read = []) =>
+    [...unfolded(byFolder(files, 13), first, ({ path }) => read.includes(path), chosen && new Map(chosen))];
+  assert.deepEqual(open(0), []);
+  assert.deepEqual(open(1), ['src/', 'src/a.ts']);
+  assert.deepEqual(open(Infinity), ['src/', 'src/a.ts']);
+  assert.deepEqual(open(1, undefined, ['src/a.ts', 'src/b.ts']), ['docs/', 'docs/c.md']);
+  assert.deepEqual(open(1, [['src/', false]]), ['src/a.ts'], 'its folder folds over it');
+});
+
+test('the count says what is left to read, and what Fleet has not received', () => {
+  const parts = (total, received, made, left) => filesSay({ total, received, made, left });
+  const said = (...counts) => parts(...counts).join('');
+  assert.equal(said(4, 4, 0, 4), '4 fichiers à lire');
+  assert.equal(said(4, 4, 0, 3), '4 fichiers, 3 à lire');
+  assert.equal(said(4, 4, 0, 0), '4 fichiers, tous lus');
+  assert.equal(said(1, 1, 0, 1), '1 fichier à lire');
+  assert.equal(said(1, 1, 0, 0), '1 fichier, lu');
+  assert.equal(said(64, 64, 13, 51), '64 fichiers, dont 13 écrits par un outil, 51 à lire');
+  assert.equal(said(5, 5, 1, 4), '5 fichiers, dont 1 écrit par un outil, 4 à lire');
+  assert.equal(said(64, 64, 13, 0), '64 fichiers, tous lus sauf 13 écrits par un outil');
+  assert.equal(said(2, 2, 2, 0), '2 fichiers, écrits par un outil');
+  assert.equal(said(1, 1, 1, 0), '1 fichier, écrit par un outil');
+  assert.equal(said(65, 20, 1, 18), '65 fichiers, 18 à lire sur les 20 premiers');
+  assert.equal(said(65, 20, 1, 0), '65 fichiers, plus rien à lire sur les 20 premiers');
+  assert.equal(said(65, 20, 0, 20), '65 fichiers, 20 à lire sur les 20 premiers');
+  assert.equal(said(1217, 1217, 0, 1200), '1\u202f217 fichiers, 1\u202f200 à lire');
+  assert.equal(said(2, 2, 1, 1), '2 fichiers, dont 1 écrit par un outil, 1 à lire');
+  const left = (...counts) => parts(...counts)[1];
+  assert.deepEqual([left(4, 4, 0, 4), left(4, 4, 0, 3), left(65, 20, 1, 18)], ['4 fichiers à lire', '3 à lire', '18 à lire'], 'what is left is a part of its own');
+  assert.deepEqual([left(4, 4, 0, 0), left(65, 20, 1, 0), left(2, 2, 2, 0)], ['', '', '']);
+});
+
+test('the row of what a tool wrote is the one of no folder', () => {
+  const tools = folderRow({ made: true });
+  for (const folder of ['', '*', 'src']) assert.notEqual(folderRow({ folder, made: false }), tools, folder);
+});
+
+test('another version of a file is another one to read', () => {
+  const pull = 'atelier/portail#241';
+  const read = versionOf(file('a.ts'), pull, 'c1');
+  assert.match(read, /^[0-9a-z]+$/);
+  assert.equal(versionOf(file('a.ts'), pull, 'c2'), read, 'another commit left it alone');
+  const others = [
+    versionOf(file('a.ts', { patch: patch + '\n+' }), pull, 'c1'),
+    versionOf(file('b.ts'), pull, 'c1'),
+    versionOf(file('a.ts', { status: 'added' }), pull, 'c1'),
+    versionOf(file('a.ts'), 'atelier/portail#240', 'c1'),
+    versionOf(file('a.ts', { partial: true }), pull, 'c1'),
+    versionOf(file('a.ts', { partial: true }), pull, 'c2'),
+    versionOf(image('a.ts'), pull, 'c1'),
+    versionOf(image('a.ts'), pull, 'c2'),
+    versionOf(file('a.ts', { patch: '' }), pull, 'c1'),
+    versionOf(file('a.ts', { patch: '' }), pull, 'c2'),
+  ];
+  assert.equal(new Set([read, ...others]).size, 9, 'past the cut nobody sees what another commit changed');
+  // Two letters that make up for each other in a sum of 31.
+  assert.notEqual(versionOf(file('a.ts', { patch: 'Aa' }), pull, 'c1'), versionOf(file('a.ts', { patch: 'BB' }), pull, 'c1'));
 });

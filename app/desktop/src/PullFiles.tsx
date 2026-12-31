@@ -1,96 +1,428 @@
-import { ChevronRight } from 'lucide-react';
-import { memo, type ComponentProps, type Ref } from 'react';
-import { Button } from '#components/ui/button';
+import { Check, ChevronRight, Undo2 } from 'lucide-react';
+import {
+  Fragment,
+  memo,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
+import { flushSync } from 'react-dom';
+import { Button, firstClick } from '#components/ui/button';
+import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
-import { lineCount, patchLines, type ChangedFile } from './pull';
+import { codeParts } from './code';
+import { composing } from './dialogue';
+import { filesRead, markRead, useFilesRead } from './filesRead';
+import { inView } from './inView';
+import { behindModal } from './modal';
+import {
+  byFolder,
+  figure,
+  filesSay,
+  folderRow,
+  isWhole,
+  lineCount,
+  lineless,
+  patchLines,
+  sizeOf,
+  unfolded,
+  versionOf,
+  type ChangedFile,
+  type Group,
+} from './pull';
+import { singleKeys, useSingleKeys } from './singleKeys';
+import { named } from './useWalk';
+import { WebLink } from './WebLink';
 
-const row = 'flex min-h-10 items-center gap-2 px-(--inset) text-sm text-muted-foreground phone:min-h-11';
+/** Whether a letter has another meaning there: in a field, in a list, and in the answers of a question, but for its title and the names in it. */
+const taken = (at: Element) =>
+  !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
+  (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
 
-function Name({ path }: { path: string }) {
-  const at = path.lastIndexOf('/');
+/** Says where the lines go on past the right edge, so that they fade there. */
+function goesOn(lines: HTMLElement | null) {
+  if (!lines) return;
+  const read = () => lines.toggleAttribute('data-after', lines.scrollWidth - lines.clientWidth - lines.scrollLeft > 1);
+  const sizes = new ResizeObserver(read);
+  /** Other lines can take their place in the same box. */
+  for (const box of [lines, lines.firstElementChild!]) sizes.observe(box);
+  lines.addEventListener('scroll', read, { passive: true });
+  return () => {
+    sizes.disconnect();
+    lines.removeEventListener('scroll', read);
+  };
+}
+
+/** Whether something, however long, is on the screen: one of its ends, or the middle of what the window has of it. */
+function shows(part: HTMLElement | null) {
+  if (!part || inView(part)) return !!part;
+  const { left, right, top, bottom } = part.getBoundingClientRect();
+  return part.contains(document.elementFromPoint((left + right) / 2, (Math.max(top, 0) + Math.min(bottom, innerHeight)) / 2));
+}
+
+/** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
+const Lines = memo(({ path, patch }: { path: string; patch: string }) =>
+  patchLines(patch).map((line, i) =>
+    'same' in line ? (
+      <span key={i} data-part="same">
+        <span>
+          {figure(line.same)} {line.same > 1 ? 'lignes inchangées' : 'ligne inchangée'}
+        </span>
+      </span>
+    ) : (
+      <span key={i} data-part="code-line" data-sign={line.sign?.trim() || undefined}>
+        <span data-part="number">
+          <span>{line.was}</span>
+          <span>{line.now}</span>
+          <span>{line.sign === '-' ? '−' : line.sign}</span>
+        </span>
+        {line.sign
+          ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
+          : line.text}
+      </span>
+    ),
+  ),
+);
+
+/** Lines added, then removed. A total says when lines are missing, or files (`all`). Images have none. */
+function Size({ files, all = true, className }: { files: ChangedFile[]; all?: boolean; className?: string }) {
+  const { added, removed, whole } = sizeOf(files);
+  if (!files.some(({ patch }) => patch)) return null;
   return (
-    <span title={path} className="flex min-w-0 flex-1 gap-2">
-      <span className="max-w-full shrink-0 truncate font-medium text-foreground">{path.slice(at + 1)}</span>
-      {at > 0 && <span className="min-w-0 truncate">{path.slice(0, at)}</span>}
+    <span className={cn('shrink-0 whitespace-nowrap tabular-nums', className)}>
+      {!(whole && all) && 'au moins '}
+      <span className="text-success">+{figure(added)}</span> <span className="text-destructive">−{figure(removed)}</span>
     </span>
   );
 }
 
-/** A snapshot draws the page again every few seconds, and the changes of a commit stay the same. */
-const Changes = memo(({ patch }: { patch: string }) =>
-  patchLines(patch).map(({ sign, text }, i) => (
-    <span
-      key={i}
-      className={cn('block px-(--inset)', sign === '+' && 'text-success', sign === '-' && 'text-destructive')}
-    >
-      {sign && <span className="inline-block w-5 select-none">{sign === '-' ? '−' : sign}</span>}
-      {text}
-    </span>
-  )),
-);
+/** What a file has in place of its size. */
+const partly = (file: ChangedFile) => (file.patch ? 'extrait' : { image: 'image', renamed: 'renommé', none: 'sans aperçu' }[lineless(file) ?? 'none']);
 
-/** The changed files of a pull request, line by line, from one edge of their column to the other. */
-export function FileChanges({
-  files,
-  open,
-  fold,
-  ref,
-}: {
-  files: ChangedFile[];
-  open: ReadonlySet<string>;
-  fold: (path: string, open: boolean) => void;
-  ref?: Ref<HTMLUListElement>;
+/** What is left to read has a dot and is in ink. */
+function State({ left, children }: { left: boolean; children: ReactNode }) {
+  return (
+    <span className={cn('ml-auto flex shrink-0 items-center gap-2', left && 'text-foreground')}>
+      {left && <span aria-hidden className="size-1.5 rounded-full bg-current" />}
+      {children}
+    </span>
+  );
+}
+
+/** A row that unfolds, from one edge of its column to the other. */
+function Fold({ row, open, fold, head, state, inside, children }: {
+  /** Its path, or the one of its folder. */
+  row: string;
+  open: boolean;
+  fold: (rows: [string, boolean][]) => void;
+  head: ReactNode;
+  state: ReactNode;
+  /** It is in a folder. */
+  inside?: boolean;
+  children: ReactNode;
 }) {
   return (
-    <ul ref={ref} aria-label="Fichiers changés" className="m-0 list-none border-t p-0">
-      {files.map((file) => {
-        const count = lineCount(file);
-        return (
-          <li key={file.path} className="appear border-b">
-            {file.patch ? (
-              <details open={open.has(file.path)} className="[&[open]>summary_svg]:rotate-90">
-                <summary
-                  /** The browser tells `toggle` later: too late for a page that has closed. */
-                  onClick={(event) => {
-                    event.preventDefault();
-                    fold(file.path, !open.has(file.path));
-                  }}
-                  className="cursor-pointer list-none hover:bg-accent -outline-offset-2 [&::-webkit-details-marker]:hidden"
-                >
-                  <span className={row}>
-                    <ChevronRight
-                      aria-hidden
-                      className="-ml-1 size-4 shrink-0"
-                    />
-                    <Name path={file.path} />
-                    <span className="shrink-0 tabular-nums">
-                      {count ? `+${count.added} −${count.removed}` : 'extrait'}
-                    </span>
+    <li data-row={row} className={cn('border-t', !inside && 'appear')}>
+      <details
+        open={open}
+        /** The keyboard folds it in the page itself. */
+        onToggle={({ currentTarget }) => currentTarget.open !== open && fold([[row, currentTarget.open]])}
+      >
+        <summary
+          /** The browser tells `toggle` later: too late for a page that has closed. */
+          onClick={(event) => {
+            event.preventDefault();
+            fold([[row, !open]]);
+          }}
+          className={cn(
+            'cursor-pointer list-none -outline-offset-2 hover:bg-accent phone:py-0! [&::-webkit-details-marker]:hidden',
+            !inside && 'bg-(--band)',
+          )}
+        >
+          <span className={cn('flex min-h-9 items-center gap-2.5 px-(--inset) py-1.5 text-sm text-muted-foreground phone:min-h-12', inside && 'pl-[calc(var(--inset)+1.5rem)]')}>
+            <ChevronRight aria-hidden className={cn('-ml-0.5 size-4 shrink-0', open && 'rotate-90')} />
+            <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 wrap-anywhere">{head}</span>
+            {state}
+          </span>
+        </summary>
+        {open && children}
+      </details>
+    </li>
+  );
+}
+
+const Name = ({ folder, title, children }: { folder?: string; title?: string; children: string }) => (
+  <span title={title}>
+    {folder}
+    <span className="font-medium text-foreground">{children}</span>
+  </span>
+);
+
+/** The place of a file in the changes of a pull request on GitHub, which names it by the print of its path. */
+async function placeOf(url: string, path: string) {
+  const print = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(path)));
+  return `${url}/files#diff-${Array.from(print, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** What Fleet does not have of a file, and where it is. */
+function Rest({ file, url }: { file: ChangedFile; url?: string }) {
+  const [there, setThere] = useState(url && url + '/files');
+  useEffect(() => {
+    let left = false;
+    if (url) void placeOf(url, file.path).then((place) => left || setThere(place));
+    return () => {
+      left = true;
+    };
+  }, [url, file.path]);
+  const [said, link] = file.patch
+    ? ['Fleet n’a lu que le début de ce fichier.', 'Lire la suite sur GitHub']
+    : {
+        image: ['Une image, sans ligne à montrer.', 'La comparer sur GitHub'],
+        renamed: ['Un fichier renommé, sans ligne à montrer.', 'Le voir sur GitHub'],
+        none: ['Fleet n’a pas reçu les lignes de ce fichier.', 'Le lire sur GitHub'],
+      }[lineless(file) ?? 'none'];
+  return (
+    <>
+      {said} <WebLink href={there} text={link} label={`${link}, ${file.path}`} />
+    </>
+  );
+}
+
+/**
+ * « Changement »: the files of a pull request, read one by one, in any page that holds them. A file is to read until the
+ * owner marks it, on this device and for the version that shows. While this is the page being read (`active`), `L` marks
+ * the file under the eyes and goes on to the next one.
+ */
+export function FileChanges({
+  id,
+  compared,
+  url,
+  files,
+  total,
+  first,
+  chosen,
+  fold,
+  active,
+  next,
+  ref,
+}: {
+  /** The pull request: a file of another one with the same changes is another file to read. */
+  id: string;
+  /** Its commit, and the branch it goes to: what the lines past a cut can change with. */
+  compared: string;
+  url?: string;
+  files: ChangedFile[];
+  /** How many files it has, received or not. */
+  total: number;
+  /** How many files are unfolded at first. */
+  first: number;
+  /** What the owner folded and unfolded, by row. */
+  chosen?: ReadonlyMap<string, boolean>;
+  /** Without a value, a row is again as it would be at first. */
+  fold: (rows: [string, boolean | undefined][]) => void;
+  active: boolean;
+  /** The way to the files that are not received yet. */
+  next?: RefObject<HTMLElement | null>;
+  ref?: Ref<HTMLElement>;
+}) {
+  const heading = useId();
+  const letters = useSingleKeys();
+  const read = useFilesRead();
+  const versions = useMemo(() => new Map(files.map((file) => [file, versionOf(file, id, compared)])), [files, id, compared]);
+  const groups = useMemo(() => byFolder(files, total), [files, total]);
+  const own = groups.filter(({ made }) => !made).flatMap(({ files }) => files);
+  const isRead = (file: ChangedFile) => read.has(versions.get(file)!);
+  const open = unfolded(groups, first, isRead, chosen);
+  const left = own.filter((file) => !isRead(file)).length;
+  const all = files.length === total;
+  const [before, unread, after] = filesSay({ total, received: files.length, made: files.length - own.length, left });
+
+  const list = useRef<HTMLUListElement>(null);
+  const at = (row: string) => list.current!.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`);
+  const groupOf = (file: ChangedFile) => groups.find(({ files }) => files.includes(file))!;
+  /** From what this device keeps: a second press can come before the page has drawn the first one. */
+  const toRead = (among = own) => among.filter((file) => !filesRead().has(versions.get(file)!));
+
+  /**
+   * Unfolds a file by its row and gives the keyboard to its lines. Unless it already shows whole, the page starts at the
+   * row over it: the file before, folded, or else its folder, or else the title.
+   */
+  function lead(file: ChangedFile, rows: [string, boolean | undefined][] = []) {
+    const group = groupOf(file);
+    if (group.folder !== undefined) rows.push([folderRow(group), true]);
+    flushSync(() => fold(rows));
+    const shown = at(file.path)!;
+    const row = shown.querySelector('summary')!;
+    if (!shown.querySelector('details')!.open) flushSync(() => row.click());
+    (shown.querySelector('pre') ?? row).focus({ preventScroll: true });
+    if (inView(row) && inView(shown.querySelector<HTMLElement>('[data-part=mark]')!)) return;
+    const previous = shown.previousElementSibling;
+    const over = previous?.matches('[data-row]') ? previous : shown.parentElement!.closest('[data-row], section')!;
+    (over === previous && over.querySelector('[open]') ? shown : over).scrollIntoView({ block: 'start' });
+    /** A long name can be higher than the page. */
+    if (!inView(row)) shown.scrollIntoView({ block: 'start' });
+  }
+
+  /** What was read folds, with its folder once nothing is left in it. The next one to read unfolds: the first one below, or else the first one. */
+  function goOn(marked: ChangedFile[]) {
+    const last = marked.at(-1)!;
+    const group = groupOf(last);
+    markRead(marked.map((file) => versions.get(file)!), true);
+    const rows = marked.map(({ path }): [string, undefined] => [path, undefined]);
+    if (!toRead(group.files).length) rows.push([folderRow(group), undefined]);
+    const rest = toRead();
+    const below = rest.find((file) => own.indexOf(file) > own.indexOf(last));
+    if (rest.length) return lead(below ?? rest[0], rows);
+    flushSync(() => fold(rows));
+    (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
+  }
+
+  const key = useEffectEvent((e: KeyboardEvent) => {
+    if (!active || e.key.toLowerCase() !== 'l' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+    if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    const rest = toRead();
+    if (!rest.length) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    const row = e.target.closest<HTMLElement>('[data-row]')?.dataset.row;
+    const held = own.find(({ path }) => path === row);
+    /** The one that has the keyboard, by any part of it, or else the first one whose lines are there. */
+    const one = rest.find((file) => {
+      const shown = at(file.path);
+      return held ? file === held && shows(shown) : open.has(file.path) && shows(shown?.querySelector('pre') ?? shown);
+    });
+    if (!one) return lead(rest.find((file) => held && own.indexOf(file) >= own.indexOf(held)) ?? rest[0]);
+    /** The key presses the button of the file, as a hand does: a page that follows its end stops there too. */
+    const shown = at(one.path)!;
+    if (!open.has(one.path)) flushSync(() => shown.querySelector('summary')!.click());
+    shown.querySelector<HTMLElement>('[data-part=mark]')!.click();
+  });
+  /** With the list: a key pressed at its first frame counts. */
+  useLayoutEffect(() => {
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, []);
+
+  const mark = (file: ChangedFile) => {
+    const done = isRead(file);
+    const words = done ? 'Remettre à lire' : 'Marquer lu';
+    return (
+      <Button
+        variant="ghost"
+        data-part="mark"
+        aria-label={`${words}, ${file.path}`}
+        aria-keyshortcuts={letters && !done ? 'L' : undefined}
+        className="-ml-3 phone:min-h-11"
+        onClick={firstClick(() => (done ? markRead([versions.get(file)!], false) : goOn([file])))}
+      >
+        {done ? <Undo2 aria-hidden className="size-4" /> : <Check aria-hidden className="size-4" />}
+        {words}
+        {letters && !done && <Kbd aria-hidden className="phone:hidden">L</Kbd>}
+      </Button>
+    );
+  };
+
+  const row = (group: Group) => (file: ChangedFile) => {
+    const { path, patch } = file;
+    const base = path.lastIndexOf('/') + 1;
+    const inside = group.folder !== undefined;
+    const done = isRead(file);
+    return (
+      <Fold
+        key={path}
+        row={path}
+        open={open.has(path)}
+        fold={fold}
+        inside={inside}
+        head={
+          <>
+            <Name folder={inside && !group.made ? undefined : path.slice(0, base)} title={path}>
+              {path.slice(base)}
+            </Name>
+            {lineCount(file) ? <Size files={[file]} /> : <span>{partly(file)}</span>}
+          </>
+        }
+        state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
+      >
+        {patch && (
+          <div className="lines">
+            <pre ref={goesOn} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
+              <code>
+                <Lines path={path} patch={patch} />
+              </code>
+            </pre>
+          </div>
+        )}
+        {!isWhole(file) && (
+          <p className={cn('m-0 px-(--inset) py-2', !patch && 'border-t')}>
+            <Rest file={file} url={url} />
+          </p>
+        )}
+        {!group.made && <div className="px-(--inset) pb-2">{mark(file)}</div>}
+      </Fold>
+    );
+  };
+
+  return (
+    <section ref={ref} aria-labelledby={heading} className="@container">
+      <div className="flex flex-wrap items-baseline gap-x-3 px-(--inset) pb-2">
+        <h4 id={heading} className="m-0 text-base font-semibold">
+          Changement
+        </h4>
+        <p aria-live="polite" className="m-0 @max-lg:order-last">
+          {before}
+          <span className="text-foreground">{unread}</span>
+          {after}
+        </p>
+        <Size files={files} all={all} className="ml-auto text-sm text-muted-foreground" />
+      </div>
+      <ul ref={list} aria-label="Fichiers changés" className="m-0 list-none border-b p-0">
+        {groups.map((group) => {
+          if (group.folder === undefined) return group.files.map(row(group));
+          const name = folderRow(group);
+          const rest = group.made ? [] : group.files.filter((file) => !isRead(file));
+          const { length } = group.files;
+          return (
+            <Fold
+              key={name}
+              row={name}
+              open={open.has(name)}
+              fold={fold}
+              head={
+                <>
+                  <Name>{group.made ? 'Écrits par un outil' : group.folder || 'À la racine'}</Name>
+                  <span>
+                    {figure(length)} fichier{length > 1 && 's'}
                   </span>
-                </summary>
-                <pre
-                  role="group"
-                  tabIndex={0}
-                  aria-label={'Changements de ' + file.path}
-                  className="m-0 overflow-x-auto pb-3 font-mono text-sm/6 text-muted-foreground [tab-size:2] -outline-offset-2"
-                >
-                  <code className="block w-max min-w-full">
-                    <Changes patch={file.patch} />
-                  </code>
-                </pre>
-                {file.partial && <p className="m-0 px-(--inset) pb-3">La suite est sur GitHub.</p>}
-              </details>
-            ) : (
-              <span className={row}>
-                <span className="w-3 shrink-0" />
-                <Name path={file.path} />
-                <span className="shrink-0">sans aperçu</span>
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+                  <Size files={group.files} all={all} />
+                </>
+              }
+              state={<State left={rest.length > 0}>{group.made ? 'ne se relisent pas' : rest.length ? figure(rest.length) + ' à lire' : 'lu'}</State>}
+            >
+              <ul className="m-0 list-none p-0">
+                {rest.length > 5 && (
+                  <li className="border-t px-(--inset) py-1">
+                    <Button variant="ghost" className="-ml-3 phone:min-h-11" onClick={firstClick(() => goOn(rest))}>
+                      <Check aria-hidden className="size-4" />
+                      Marquer lus ces {figure(rest.length)} fichiers
+                    </Button>
+                  </li>
+                )}
+                {group.files.map(row(group))}
+              </ul>
+            </Fold>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

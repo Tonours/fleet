@@ -23,9 +23,10 @@ use crate::sources::review_watch::ReviewWatch;
 use crate::sources::routines::Routines;
 use crate::storage::db::board_rows::BoardRows;
 use crate::storage::db::{
-    DispatchState, OneShotRow, Page, PrState, ProposalRecord, ProposalStatus, QuestionRecord,
-    ReviewRecord, STEP_SAMPLE, SampleKey, SessionKind, SessionRecord, SlackReviewStatus, Storage,
-    StorageError, ThreadRecord, ThreadState, TicketRecord, TicketState, wake_label,
+    DispatchRecord, DispatchState, OneShotRow, Page, PrState, ProposalRecord, ProposalStatus,
+    QuestionRecord, ReviewRecord, STEP_SAMPLE, SampleKey, SessionKind, SessionRecord,
+    SlackReviewStatus, Storage, StorageError, ThreadRecord, ThreadState, TicketRecord, TicketState,
+    wake_label,
 };
 use crate::time::{iso_string, now_ms};
 use serde_json::{Map, Value, json};
@@ -1208,7 +1209,12 @@ fn render_snapshot(
     if storage.desktop_quiet()? {
         snapshot["desktopQuiet"] = json!(true);
     }
-    let lost = lost_starts(storage, now)?;
+    let sent = storage.open_dispatches()?;
+    let elsewhere = elsewhere(&sent, now);
+    if !elsewhere.is_empty() {
+        snapshot["elsewhere"] = Value::Array(elsewhere);
+    }
+    let lost = lost_starts(storage, sent, now)?;
     if !lost.is_empty() {
         snapshot["lostStarts"] = Value::Array(lost);
     }
@@ -1245,12 +1251,41 @@ const LOST_START_MS: i64 = 86_400_000;
 /// to look at the board.
 const UNCONFIRMED_MS: i64 = 45_000;
 
+/// A thread on another machine is read every 30 s; past this, that failed.
+const STALE_MS: i64 = 90_000;
+
+/// The threads on another machine, as last read there.
+fn elsewhere(sent: &[DispatchRecord], now: i64) -> Vec<Value> {
+    let late = iso_string(now - STALE_MS);
+    sent.iter()
+        .filter_map(|one| {
+            let (thread, read_at) = (one.thread.as_ref()?, one.read_at.as_ref()?);
+            Some(json!({
+                "thread": thread,
+                "project": one.project,
+                "slug": one.slug,
+                "machine": one.machine,
+                "state": one.thread_state,
+                "error": one.error,
+                "readAt": read_at,
+                "stale": *read_at <= late,
+            }))
+        })
+        .collect()
+}
+
 /// The starts sent to another machine that have no confirmed thread.
-fn lost_starts(storage: &Storage, now: i64) -> Result<Vec<Value>, StorageError> {
+fn lost_starts(
+    storage: &Storage,
+    sent: Vec<DispatchRecord>,
+    now: i64,
+) -> Result<Vec<Value>, StorageError> {
     let mut lost = storage.failed_dispatches(&iso_string(now - LOST_START_MS))?;
     let late = iso_string(now - UNCONFIRMED_MS);
-    let open = storage.open_dispatches()?.into_iter();
-    lost.extend(open.filter(|one| one.state == DispatchState::Sent && one.created_at <= late));
+    lost.extend(
+        sent.into_iter()
+            .filter(|one| one.state == DispatchState::Sent && one.created_at <= late),
+    );
     Ok(lost
         .into_iter()
         .map(|one| {

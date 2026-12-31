@@ -117,7 +117,28 @@ pub fn optional_text(params: &Params, name: &str) -> CallResult<Option<String>> 
     }
 }
 
+/// Refuses a reference to a thread that the balancer started on another
+/// machine: nothing reaches it from here yet. The id of a thread of this
+/// machine always names that thread.
+pub(super) fn refuse_elsewhere(storage: &Storage, reference: &str) -> CallResult<()> {
+    let Some(there) = storage.dispatch_by_ref(reference)? else {
+        return Ok(());
+    };
+    match storage.thread_by_ref(reference)?.first() {
+        Some(here) if here.id == reference => Ok(()),
+        Some(here) => Err(CallError::range(format!(
+            "thread {reference} is ambiguous: {}/{} ({}), {}/{} on another machine",
+            here.project, here.slug, here.id, there.project, there.slug
+        ))),
+        None => Err(CallError::refused(format!(
+            "{}/{} is on another machine: this command is not supported there yet",
+            there.project, there.slug
+        ))),
+    }
+}
+
 pub fn thread_of_ref(storage: &Storage, reference: &str) -> CallResult<ThreadRecord> {
+    refuse_elsewhere(storage, reference)?;
     unique_thread(reference, storage.thread_by_ref(reference)?)
 }
 

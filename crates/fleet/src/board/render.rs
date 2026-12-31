@@ -1560,7 +1560,8 @@ pub fn render_topo(
 ) -> Result<Option<Vec<String>>, RenderError> {
     let Some(wanted) = filter else {
         let mut lines = render_board(snapshot, width_cols, home)?;
-        lines.extend(lost_starts(snapshot));
+        lines.extend(after_blank(elsewhere(snapshot, |_| true)));
+        lines.extend(after_blank(lost_starts(snapshot)));
         lines.extend(trust_steps(&topics(snapshot).list));
         return Ok(Some(lines));
     };
@@ -1569,10 +1570,13 @@ pub fn render_topo(
         .into_iter()
         .filter(|topic| matches(topic, wanted))
         .collect();
+    let word = wanted.to_lowercase();
+    let there = elsewhere(snapshot, |name| name.to_lowercase().contains(&word));
     if found.is_empty() {
-        return Ok(None);
+        return Ok((!there.is_empty()).then_some(there));
     }
     let mut lines = listed(snapshot, width_cols, home, Some(wanted))?;
+    lines.extend(after_blank(there));
     let mut urls: Vec<&str> = Vec::new();
     for member in found.iter().flat_map(|topic| &topic.members) {
         if let Some(url) = member.thread.pr.as_ref().and_then(|pr| pr.url.as_deref())
@@ -1589,10 +1593,26 @@ pub fn render_topo(
     Ok(Some(lines))
 }
 
-/// The starts sent to another machine that have no confirmed thread, after a
-/// blank line. The owner needs the topic, never the machine.
+/// The threads on another machine whose `project/slug` is wanted. The owner
+/// needs the topic, never the machine.
+fn elsewhere(snapshot: &Snapshot, wanted: impl Fn(&str) -> bool) -> Vec<String> {
+    snapshot
+        .elsewhere
+        .iter()
+        .filter_map(|thread| {
+            let name = clean(&format!("{}/{}", thread.project, thread.slug));
+            let error = thread.error.as_deref().map(clean);
+            let why = error.map_or(String::new(), |error| format!(": {error}"));
+            let stale = if thread.stale { ", not read since" } else { "" };
+            wanted(&name)
+                .then(|| format!("{name} on another machine, {}{stale}{why}", thread.state))
+        })
+        .collect()
+}
+
+/// The starts sent to another machine that have no confirmed thread.
 fn lost_starts(snapshot: &Snapshot) -> Vec<String> {
-    let starts: Vec<String> = snapshot
+    snapshot
         .lost_starts
         .iter()
         .map(|start| {
@@ -1602,11 +1622,14 @@ fn lost_starts(snapshot: &Snapshot) -> Vec<String> {
                 None => format!("{name}: its start is not confirmed yet"),
             }
         })
-        .collect();
-    if starts.is_empty() {
-        return starts;
+        .collect()
+}
+
+fn after_blank(lines: Vec<String>) -> Vec<String> {
+    if lines.is_empty() {
+        return lines;
     }
-    std::iter::once(String::new()).chain(starts).collect()
+    std::iter::once(String::new()).chain(lines).collect()
 }
 
 /// The manual step of each trust need, after a blank line: no verb takes

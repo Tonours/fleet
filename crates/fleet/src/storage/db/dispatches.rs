@@ -279,6 +279,25 @@ impl Storage {
         })
     }
 
+    /// The open dispatch that `reference` names: a thread id, a slug or
+    /// `project/slug`, as for a thread of this machine.
+    pub fn dispatch_by_ref(&self, reference: &str) -> Result<Option<DispatchRecord>, StorageError> {
+        let (project, slug) = match reference.split_once('/') {
+            Some((project, slug)) => (Some(project), slug),
+            None => (None, reference),
+        };
+        self.with("read dispatch by reference", |conn| {
+            query_one(
+                conn,
+                "SELECT * FROM dispatches WHERE state IN ('sent','started')
+                 AND (thread = ?1 OR (slug = ?2 AND (?3 IS NULL OR project = ?3)))
+                 ORDER BY created_at, rowid LIMIT 1",
+                params![reference, slug, project],
+                dispatch_row,
+            )
+        })
+    }
+
     /// The dispatches that failed at or after `since` and were not started
     /// again, oldest first.
     pub fn failed_dispatches(&self, since: &str) -> Result<Vec<DispatchRecord>, StorageError> {

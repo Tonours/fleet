@@ -103,6 +103,52 @@ test('G5a · a group opens as one decision with all its questions', { tag: '@flo
   await expect(editor(page).getByText('Question 1 sur 3')).toBeVisible();
 });
 
+test('A linked question comes from below and comes back from the left unless motion is reduced', { tag: '@flow' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const move = animate.apply(this, args);
+      if (this.matches('[data-part=answer-page]')) move.pause();
+      return move;
+    };
+  });
+  await open(page, undefined, true, true);
+  const panel = editor(page);
+  const part = panel.locator('[data-part=answer-page]');
+  const starts = () => part.evaluate((el) => el.getAnimations().map(({ effect }) => (effect as KeyframeEffect).getKeyframes()[0].translate));
+  const finish = () => part.evaluate((el) => el.getAnimations().forEach((move) => move.finish()));
+  await panel.getByRole('radio').first().check();
+  await panel.getByRole('button', { name: 'Continuer' }).click();
+  const position = panel.locator('[data-part=request-stands]');
+  await expect(position).toHaveText('Question 2 sur 3, envoyées ensemble');
+  await expect.poll(starts).toEqual(['0px 24px']);
+  await finish();
+  await panel.getByRole('button', { name: 'Retour' }).click();
+  await expect(position).toHaveText('Question 1 sur 3, envoyées ensemble');
+  await expect.poll(starts).toEqual(['-16px']);
+  await finish();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await panel.getByRole('button', { name: 'Continuer' }).click();
+  await expect(position).toHaveText('Question 2 sur 3, envoyées ensemble');
+  await expect.poll(starts).toEqual([]);
+});
+
+test('Linked answers stay together until all three have been read again', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await open(page, undefined, true, true);
+  const panel = await reviewChoices(page);
+  await expect(panel.getByText('3 réponses, pas encore parties')).toBeVisible();
+  await expect(panel.getByText('Si une des questions change d’ici là, rien ne part.')).toBeVisible();
+  await expect(panel.locator('[data-part=request-text]')).toHaveCount(3);
+  await panel.getByRole('button', { name: 'Modifier la réponse 2' }).click();
+  await expect(panel.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
+  await expect(panel.getByRole('textbox')).toHaveValue('Infobulle');
+  await panel.getByRole('textbox').fill('Uniquement sur ordinateur');
+  await panel.getByRole('button', { name: 'Revenir à la relecture' }).click();
+  await expect(panel.getByText('Uniquement sur ordinateur')).toBeVisible();
+  expect(chat.decisions.calls).toEqual([]);
+});
+
 test('G5a · an editor already on screen restarts from the revision just read', { tag: '@flow' }, async ({ page }) => {
   const { chat, queue } = await start(page);
   await expect(editor(page).getByText('Question 1 sur 3')).toBeVisible();

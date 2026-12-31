@@ -167,9 +167,9 @@ const places: Record<string, Place> = {
       await visit(page, 'Fleet');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
-      await page.getByRole('button', { name: 'Refuser…' }).click();
-      const question = page.getByRole('alertdialog');
-      const reason = question.getByLabel('Raison');
+      const question = page.getByRole('region', { name: 'Proposition' });
+      await question.getByRole('radio', { name: /Refuser/ }).check();
+      const reason = question.getByRole('combobox', { name: 'Raison' });
       if (!(await reason.inputValue())) await reason.selectOption({ index: 1 });
       return question;
     },

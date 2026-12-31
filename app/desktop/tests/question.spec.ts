@@ -463,6 +463,23 @@ test('A question opened from the whole list is counted once, and says that it wa
   await expect(picked(page)).toHaveCount(1);
 });
 
+test('A choice prepared while Fleet checks the question stays with the outcome', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await day(page, asks(cause, place));
+  await expect(answers(page)).toHaveCount(2);
+  await page.clock.pauseAt(now + 60_000);
+  const held = rig.holdRequest('decision');
+  await expect(async () => {
+    await poll(page);
+    expect(held.waiting()).toBe(true);
+  }).toPass();
+  await answers(page).first().check();
+  becomes(rig, 'cause', over(elsewhere[0][1]));
+  held.release(rig.chat.decisions.handle({ decision: { epoch: 'test', id: 'cause' } }));
+  await expect(told(page)).toContainText('Tu avais choisi « Corriger la cause ».');
+  expect(sent(rig)).toEqual([]);
+});
+
 test('A question settled elsewhere takes the keyboard once: what fails later leaves it where its owner writes', { tag: '@flow' }, async ({ page }) => {
   const rig = await day(page, asks(cause, place));
   await answers(page).first().check();

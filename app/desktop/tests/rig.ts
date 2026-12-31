@@ -523,8 +523,10 @@ export async function draftChoices(page: Page) {
   await card.getByRole('textbox').fill('Même présentation');
   await awake(page);
   await card.getByRole('button', { name: 'Continuer' }).click();
+  await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
   await card.getByRole('textbox').fill('Infobulle');
   await card.getByRole('button', { name: 'Continuer' }).click();
+  await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 3 sur 3, envoyées ensemble');
   return card;
 }
 

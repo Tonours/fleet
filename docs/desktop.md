@@ -377,7 +377,7 @@ The question is the title of its request. A small line over it says who asks, fo
 - **Autre réponse** opens a free answer on a single-choice question. When you picked an option, add a note with **Ajouter une précision**. They are one text: picking an option turns the free answer into its note, and **Autre réponse** turns it back. A note never replaces the options a multiple choice requires. An answer never goes to the Chief, and a message never answers a question.
 - A documented deadline is written over the question, in local time, and says when it has passed.
 - Some questions compare two images at the same scale. They are beside the answers, each under its name. In a narrower window, each one is above its answer. You can enlarge them without choosing. If an image is missing or does not match its digest, the text choices stay available.
-- [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**, then a review of all answers. Fleet sends them together. The Herdr card only points to this window for them.
+- [Linked questions](cli.md#linked-questions) go one after the other with **Continuer**. Choose **Relire** to check every answer next to its question. **Modifier** takes you back to that answer. Fleet sends the answers together only after you confirm. If a question changed, none leave. The Herdr card only points to this window for them.
 - Another request, another space or another page sends nothing. Your draft stays on this device, with the question it answers.
 - A request that cannot be answered here, such as a check, a watchdog or a group of failed threads, has a button for its window when there is one, and **M’en parler**.
 
@@ -411,7 +411,7 @@ The first one opens at the end of **Ce qui t’attend**, and from the search. Th
 
 An [action an agent asks for](concepts.md) waits as a proposal. Open it in **Toutes les demandes** to read what Fleet will receive: the action, each argument, and what Fleet checks again before it acts. The summary comes from the agent and nobody checked it. A character that would not show, such as one that reverses the text, has its code in a frame.
 
-- **Approuver…** and **Refuser…** come after the arguments, and each asks for a confirmation. A refusal needs a reason and takes a note, and this device keeps both until you have refused. The list is read again after.
+- Choose **Approuver** or **Refuser** after the arguments, or press **1** or **2**. Neither is preselected. Enter opens a separate confirmation with **Annuler** focused. A refusal needs a reason and takes an optional note of up to 1,000 characters. This device keeps both if sending fails or Fleet restarts on the same database. Reopen the proposal and choose **Refuser** to find them again.
 - Fleet decides a proposal once. If the reply is lost, the window reads the proposal again and says what became of it. It never sends the decision twice. If the proposal still waits, it closes: reload the list before you decide again.
 - **La proposition attend toujours** means that nothing was decided. When Fleet refuses to apply it as it is, the file it changes may have moved since: ask the agent to propose it again. `fleet context --proposal <id>` on the host reads the proposal and decides nothing.
 - Approving a configuration or a project makes Fleet reload it or restart. A restart erases the list. If Fleet wrote it but does not use it yet, the window shows the reason that Fleet gives.

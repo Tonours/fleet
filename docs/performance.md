@@ -1,6 +1,6 @@
 # Speed
 
-Six timings the owner waits for, how to replay them, and the values frozen before any optimization.
+Six timings the owner waits for and one steady cost, how to replay them, and the values frozen before any optimization.
 
 | Timing | What it measures | Command |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ Six timings the owner waits for, how to replay them, and the values frozen befor
 | P4 | `board` and `desktop-snapshot` over the socket, on a database of the owner's size, with one write every three reads and the last write in every answer | `cargo bench --bench speed -- p4` |
 | P5 | First macOS job start to last macOS job end, on green first attempts of CI | `sh scripts/ci-duration.sh [branch] [runs] [push or pull_request]` |
 | P6 | Desktop interface in Chromium: opening until the list can be clicked, and changing space | `cd app/desktop && npm run build && npx playwright test --grep @speed` |
+| P7 | CPU of the scan that follows the trees of the open sessions, beside a read of every process, and the orphans each one misses | `cargo bench --bench speed -- p7` |
 
 P2 and P3 stop when the call has answered and the agent has read its message, whichever comes last.
 
@@ -53,6 +54,7 @@ Two rows were added on the same commit after the freeze, which they do not chang
 
 P4 and P6 move with the load of the machine: runs of the same commit gave 21 to 33 ms for the board and 402 to 670 ms for the opening. Compare versions in one sitting, never against the table alone.
 
+- P7 holds both reads in one run, and takes them in turn.
 - P1 to P4: `cargo bench --bench speed --no-run` prints the path of the binary. Keep the one of each version and run them in turn: `<binary> --bench p4`.
 - P6: `SPEED_BUILDS="base=<dist>,head=<dist>" npx playwright test --grep @speed` alternates two builds trial by trial.
 
@@ -75,6 +77,7 @@ The `hc` double was checked against `hc` 0.1.23: 227 ms against 202 ms for a qui
 - P1 covers the sweep of the threads' PRs, about 85% of the GitHub commands on the owner's Mac when online. The PR list and the reviews are not in it. The clock is simulated and advances by `PR_SWEEP_MS`, the timer of the daemon. The bench calls the sweep itself, so the timer loop is not exercised.
 - P4 reads follow each other by 20 ms, so most reuse the terminals the daemon observed less than a second ago. The two "alone" rows leave 1.1 s between reads, like a lone app that polls, and pay for a new observation.
 - P6 runs the built interface with a Tauri bridge that answers from a fixture. The native window and the socket are not in it. The opening stops its clock when the list can be clicked, up to a frame before it is painted, for both builds alike.
+- P7 leaves out the 0.1 s timer and the fold of the snapshot into the trees. On macOS both columns are the same read. For exact numbers of processes on Linux, run the binary in a namespace of its own: `unshare -Urpf --mount-proc <binary> --bench p7`.
 - The `bench` profile has no link-time optimization, unlike a release.
 
 The numbers prove a ratio between two versions of Fleet. They do not predict a time on the owner's Mac: `fleet metrics` reports means there, and `health: slow` lines only cover calls over one second.

@@ -1,10 +1,15 @@
-use super::{Environment, EnvironmentTable, NativeError, PeerAlive, ProcessInfo, ProcessSnapshot};
+use super::{
+    Environment, EnvironmentTable, NativeError, PeerAlive, ProcessInfo, ProcessSnapshot, TreeReader,
+};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::DirEntryExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+mod trees;
 
 /// The most one `execve` takes for arguments and environment together.
 const MAX_ENVIRON_BYTES: u64 = 6 * 1024 * 1024;
@@ -380,33 +385,49 @@ pub fn birth_second(pid: i32) -> Option<i64> {
 }
 
 pub fn list_pids() -> Result<Vec<i32>, NativeError> {
+    Ok(list_processes()?.into_iter().map(|(pid, _)| pid).collect())
+}
+
+/// Every pid with the inode of its folder.
+fn list_processes() -> Result<Vec<(i32, u64)>, NativeError> {
     let error = |error: io::Error| NativeError(format!("read /proc: {error}"));
-    let mut pids = Vec::new();
+    let mut processes = Vec::new();
     for entry in fs::read_dir("/proc").map_err(error)? {
-        let name = entry.map_err(error)?.file_name();
-        if let Some(pid) = name.to_str().and_then(|name| name.parse::<i32>().ok())
+        let entry = entry.map_err(error)?;
+        if let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
             && pid > 0
         {
-            pids.push(pid);
+            processes.push((pid, entry.ino()));
         }
     }
-    Ok(pids)
+    Ok(processes)
 }
 
 pub fn process_snapshot() -> Result<ProcessSnapshot, NativeError> {
+    let mut info = info_reader()?;
+    Ok(list_pids()?
+        .into_iter()
+        .filter_map(|pid| Some((pid, info(pid)?)))
+        .collect())
+}
+
+pub fn tree_reader() -> TreeReader {
+    let mut outsiders = trees::Outsiders::default();
+    Box::new(move |followed| {
+        let info = info_reader()?;
+        Ok(outsiders.read(&list_processes()?, followed, Instant::now(), info))
+    })
+}
+
+fn info_reader() -> Result<impl FnMut(i32) -> Option<ProcessInfo>, NativeError> {
     let clock = process_clock()
         .ok_or_else(|| NativeError("cannot read the Linux process time basis".into()))?;
     let dir = File::open("/proc").map_err(|error| NativeError(format!("open /proc: {error}")))?;
     let mut buf = [0; 1024];
-    Ok(list_pids()?
-        .into_iter()
-        .filter_map(|pid| {
-            Some((
-                pid,
-                read_stat_at(dir.as_raw_fd(), pid, &mut buf)?.live_info(clock)?,
-            ))
-        })
-        .collect())
+    Ok(move |pid| read_stat_at(dir.as_raw_fd(), pid, &mut buf)?.live_info(clock))
 }
 
 pub fn fd_path(file: &File) -> io::Result<PathBuf> {

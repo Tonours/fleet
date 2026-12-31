@@ -110,24 +110,28 @@ const told = (q: Prompt, { keys, text }: Answer) =>
   [...keys.map((k) => `[${k}] ${q.options.find((o) => o.key === k)?.label}`), ...(text?.trim() ? [text] : [])].join('\n');
 
 /**
- * Where a text stands to its limits. The daemon takes 4,096 characters in an answer, with its choices, and 7,800 units of
- * UTF-16 in all that an agent gets at once: `add_line`, in its `decisions.rs`.
+ * Where an answer stands to its limits. The daemon takes 4,096 characters in an answer, with its choices, and 7,800
+ * units of UTF-16 in all that an agent gets at once: `add_line`, in its `decisions.rs`. The next character can take two
+ * of these units, so that no number tells how many are left.
  */
 export function limitOf({ detail: { questions }, answers }: Written, step: number): Limit {
-  const { text } = answers[step];
-  if (!text?.trim()) return { past: '' };
+  const answer = told(questions[step], answers[step]);
+  if (!answer) return { past: '' };
   const { thread } = questions[step];
   const lines = answers.map((a, i) => (questions[i].thread === thread ? `${a.id}: ${told(questions[i], a)}\n` : ''));
   const sent = 'Fleet: owner answers. Read each question with fleet context --question <id>.\n' + lines.join('');
-  const answer = told(questions[step], answers[step]);
   const own = limited(answer, { characters: 4096 });
   const left = 7800 - sent.length;
-  const cut = Math.max(0, left + text.length);
+  const cut = Math.max(0, left + answer.length);
   /** Two units can be one character, which then fits by half. */
-  const past = text.slice(text.codePointAt(cut - 1)! > 0xffff ? cut - 1 : cut);
-  if (past.length > own.past.length) return { past, says: `${characters(Array.from(past).length)} de trop avec tes autres réponses` };
-  if (own.past || left > 0.06 * 7800 || left >= 4096 - Array.from(answer).length) return own;
-  return { past, says: `Encore ${characters(left)} avec tes autres réponses` };
+  const past = answer.slice(answer.codePointAt(cut - 1)! > 0xffff ? cut - 1 : cut);
+  if (past.length > own.past.length) {
+    /** The others can be too long without it: what has to go is counted from its end, then from theirs. */
+    const all = lines.filter((_, i) => i !== step).join('') + answer;
+    return { past, says: `${characters(Array.from(all.slice(left)).length)} de trop avec tes autres réponses` };
+  }
+  if (own.past || (own.says ? left >= 2 * (4096 - Array.from(answer).length) : left > 0.06 * 7800)) return own;
+  return { past, says: 'Bientôt trop long avec tes autres réponses' };
 }
 /** Whether an answer lets the owner go on: it fits after the ones before it. One that comes later is shortened there. */
 export function ready({ detail, answers }: Written, step: number) {

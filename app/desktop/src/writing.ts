@@ -228,11 +228,13 @@ export interface Limit {
 }
 
 const figures = new Intl.NumberFormat('fr-FR');
-export const characters = (count: number) => `${figures.format(count)} ${count > 1 ? 'caractères' : 'caractère'}`;
+const counted = (count: number, one: string) => `${figures.format(count)} ${one}${count > 1 ? 's' : ''}`;
+export const characters = (count: number) => counted(count, 'caractère');
 
 /**
- * The daemon counts some texts in characters, others in bytes, and the owner reads characters. `taken` is what goes
- * with the text. What is left is told in the last 6 % of the limit.
+ * The daemon counts some texts in characters, others in bytes. `taken` is what goes with the text. What is left is
+ * told in the last 6 % of the limit, in what is counted: the next letter can take two bytes. What is too long is there
+ * to read, and told in characters.
  */
 export function limited(text: string, most: { characters: number } | { bytes: number }, taken = 0): Limit {
   const limit = 'bytes' in most ? most.bytes : most.characters;
@@ -250,7 +252,7 @@ export function limited(text: string, most: { characters: number } | { bytes: nu
     const all = 'characters' in most ? figures.format(limit) : limit % 1024 ? `${figures.format(limit)} octets` : `${limit / 1024} Ko`;
     return { past, says: `${characters(Array.from(past).length)} de trop, ${all} au plus` };
   }
-  return left > 0.06 * limit ? { past } : { past, says: `Encore ${characters(left)}` };
+  return left > 0.06 * limit ? { past } : { past, says: `Encore ${counted(left, 'bytes' in most ? 'octet' : 'caractère')}` };
 }
 
 /** What the daemon takes on one line, from a field where the owner can start several. It takes no character of control. */

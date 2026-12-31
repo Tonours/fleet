@@ -5,6 +5,7 @@ import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
 import { Stopped } from '#components/stopped';
 import { Button, firstClick, type Wait } from '#components/ui/button';
+import { MessageKeys, underThumb } from '#components/ui/kbd';
 import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { unsent } from './board';
@@ -577,6 +578,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
 }) {
   const { limit, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves } = dialogue;
   const still = (!!pending && !leaves) || closed || !offered;
+  const off = locked || !!pending || !ready || unsaved;
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
   const about = useId();
   useItsEnd(field, proposals.at(-1));
@@ -586,7 +588,7 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
         {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
-      <div className="composer-box relative flex flex-wrap items-end gap-2">
+      <div className="composer-box relative">
         <About
           id={about}
           proposals={proposals}
@@ -604,7 +606,6 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           aria-label={'Message direct à ' + name}
           aria-describedby={proposals.length ? about : undefined}
           placeholder="Écrire à l’agent…"
-          className="min-h-8 min-w-0 flex-1 [--under:0.25rem] phone:min-h-11 phone:[--under:0.625rem]"
           rows={1}
           value={written}
           readOnly={still}
@@ -620,17 +621,20 @@ export function AgentField({ dialogue, name, field, stopped, line, write }: {
           }}
           onChange={(e) => edit(e.target.value)}
         />
-        <Button
-          variant={ready && !pending ? 'default' : 'outline'}
-          size="icon"
-          className="phone:size-11"
-          aria-label={'Envoyer à ' + name}
-          title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
-          disabled={locked || !!pending || !ready || unsaved}
-          onClick={firstClick(() => void send(false))}
-        >
-          <ArrowUp aria-hidden className="size-4" />
-        </Button>
+        <div>
+          <MessageKeys text={written} stays={completion.takes || (off && !!written.trim())} />
+          <Button
+            variant={ready && !pending ? 'default' : 'outline'}
+            size="icon"
+            className={underThumb}
+            aria-label={'Envoyer à ' + name}
+            title={`Envoyer à ${name} (Entrée · Maj+Entrée pour une ligne)`}
+            disabled={off}
+            onClick={firstClick(() => void send(false))}
+          >
+            <ArrowUp aria-hidden className="size-4" />
+          </Button>
+        </div>
       </div>
     </>
   );

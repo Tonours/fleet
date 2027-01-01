@@ -13,6 +13,13 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
+/** The same window on another computer. */
+export const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
+  page.addInitScript((system) => {
+    const { userAgent } = navigator;
+    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, `(${system})`) });
+  }, system);
+
 export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */

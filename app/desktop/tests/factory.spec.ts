@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { blocks, cases, evidence, halts, only, order, plain, said, type factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
-import { here, offered, open, places, projectPage, toProject, viewSays, visit } from './rig';
+import { here, offered, on, open, places, projectPage, toProject, viewSays, visit } from './rig';
 import { act, agent, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
 import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
 import type { Member, Reading } from '../src/desktop';
@@ -2224,6 +2224,8 @@ test('A draft that an order already carries leads to it', { tag: '@flow' }, asyn
 });
 
 test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {
+  // On a Mac a field keeps Alt and a figure, which write signs there.
+  await on(page, 'X11; Linux x86_64');
   await page.setViewportSize({ width: 1440, height: 900 });
   const { chat, holdRequest } = await factory(page, []);
   await enter(page);

@@ -70,6 +70,8 @@ test('manifests use stable roles, detect exact navigation layouts and reject unk
   assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['chief-beside-factory']);
   assert.equal(detectManifest(['Aujourd’hui', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal']);
   assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal-factory']);
+  assert.equal(detectManifest(['Aujourd’hui'], 'Travaux ouverts'), MANIFESTS['day-pulls']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Usine'], 'Travaux ouverts'), MANIFESTS['day-pulls-factory']);
   assert.throws(() => detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR'], 'Travaux ouverts'), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest([]), /Empty navigation/);
   assert.throws(() => detectManifest(['Fleet', 'Mes PR']), /Unknown desktop navigation layout/);

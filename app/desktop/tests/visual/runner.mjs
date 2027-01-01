@@ -72,7 +72,9 @@ async function readNavigation(page) {
   const bar = page.getByRole('navigation', { name: /^(Espaces|Travaux ouverts)$/ });
   const name = await bar.getAttribute('aria-label');
   const views = bar.getByRole('button', { name: 'Autres vues' });
-  if (!(await views.count())) return [await names(bar.getByRole('button')), name];
+  if (!(await views.count())) {
+    return [await names(name === 'Travaux ouverts' ? bar.locator('[data-tab]') : bar.getByRole('button')), name];
+  }
   await views.press('Enter');
   await expect(page.getByRole('menuitem').first()).toBeVisible();
   const labels = [...(await names(bar.locator('[data-tab]'))), ...(await names(page.getByRole('menuitem')))];

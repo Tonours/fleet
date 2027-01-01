@@ -34,6 +34,8 @@ export function Views({
   letters: boolean;
   go: (space: Space) => void;
 }) {
+  const other = ids.filter((id) => id !== 'day');
+  if (!other.length) return null;
   return (
     <ToolMenu
       side="bottom"
@@ -45,7 +47,7 @@ export function Views({
         </Button>
       }
     >
-      {ids.filter((id) => id !== 'day').map((id) => (
+      {other.map((id) => (
         <ToolLine
           key={id}
           tool={{ label: spaces[id], detail: news[id] || undefined, open: () => go(id), now: true, current: id === shown, key: letters ? keyOf(id, ids) : undefined }}

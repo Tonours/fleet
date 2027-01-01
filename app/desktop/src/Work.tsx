@@ -10,11 +10,6 @@ import { identity } from './requests';
 import { PersonalDetail } from './PersonalDetail';
 import { PullLink } from './WebLink';
 
-/** The second line of a row. */
-export const sentence = 'block text-sm text-muted-foreground';
-
-export const heading = 'mt-6 mb-1 text-sm font-semibold text-foreground';
-
 /** When GitHub last answered. Fleet reads it again by itself, so there is nothing to retry here. */
 export function githubDate(board: Reading) {
   const at = board.prs?.readAt ?? board.sources.find((s) => s.name.toLowerCase() === 'github')?.readAt;
@@ -81,8 +76,14 @@ export function Personal({
   const known = [...drawn.map(({ item }) => item), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
   /** One that a tab leads to can have left before this reading ever had it. */
   const led = !!picked && jump?.pull === picked;
+  /** The pull requests that a complete reading no longer had: an incomplete one cannot bring them back. */
+  const [gone, lose] = useState<readonly string[]>([]);
+  const rows = new Set(prs?.groups?.flatMap((group) => group.items).map(identity));
+  const followed = [...gone, ...(prs && prs.read >= prs.total ? [...drawn.map(({ item }) => identity(item)), ...(known || led ? [picked] : [])] : [])];
+  const absent = [...new Set(followed)].filter((id) => !rows.has(id));
+  if (absent.join() !== gone.join()) lose(absent);
   // An incomplete poll cannot establish that the selected PR has left the list.
-  const missing = !prs || (prs.read < prs.total && !chosen && (known || led));
+  const missing = !absent.includes(picked) && (!prs || (prs.read < prs.total && !chosen && (known || led)));
   const removed = !missing && !chosen && (known || led);
   const selected = !tab
     ? undefined

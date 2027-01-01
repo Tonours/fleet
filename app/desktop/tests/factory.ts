@@ -626,9 +626,11 @@ export function factoryPeer(now: number) {
       return { version: 1, order: work ?? q.id, refused: null };
     }
     /** What the daemon writes of it, by which a window finds what it asked. */
-    const moved = (one: FullOrder) => {
+    const moved = (one: FullOrder, phase?: OrderPhase) => {
       const at = Math.max(now, (one.movedAt ?? 0) + 1);
-      return { ...one, movedAt: at, facts: [...one.facts, { kind: q.act, by: 'owner', at }] };
+      return { ...one, movedAt: at, facts: [...one.facts, phase
+        ? { kind: 'phase', by: 'owner', at, phase }
+        : { kind: q.act, by: 'owner', at }] };
     };
     if (q.act === 'suspend' || q.act === 'resume') {
       const suspended = q.act === 'suspend' ? q.reason : null;
@@ -642,11 +644,18 @@ export function factoryPeer(now: number) {
       const current = peer.orders.find(one => one.id === q.id);
       if (!current || current.closedAt != null) return refused('only an open order can be abandoned');
       peer.atAbandonment.set(q.id, new Set(peer.orders.map(one => one.id)));
+      const ended = moved(current, 'abandoned');
+      const at = ended.movedAt;
+      const closed: FullOrder = {
+        ...ended, phase: 'abandoned', who: 'nobody', action: 'the order is abandoned',
+        hold: null, suspended: null, acts: [], closedAt: at, movedAt: at,
+        steps: [...current.steps, { phase: 'abandoned', at }],
+      };
+      peer.orders = peer.orders.map(one => one.id === q.id ? closed : one);
+      return { version: 1, order: q.id, refused: null };
     }
     peer.orders = peer.orders.map((one) =>
-      one.id !== q.id ? one : q.act === 'abandon' ? order(one.id, 'abandoned', now, {
-        title: one.title, slug: one.slug, repo: one.repo, project: one.project, createdAt: one.createdAt, closedAt: now, movedAt: now,
-      }) : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
+      one.id !== q.id ? one : { ...moved(one), hold: null, who: 'fleet', action: 'review.logic: round 1 runs' },
     );
     return { version: 1, order: q.id, refused: null };
   }

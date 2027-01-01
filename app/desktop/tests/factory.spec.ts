@@ -1582,7 +1582,8 @@ test('An order goes on being the owner’s to act on once its project takes no m
 
 test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {
   const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
-  const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);
+  const reading = order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, pr: pull });
+  const { chat } = await factory(page, [reading]);
   await enter(page);
   await look(page, 'Exporter');
   await expect(sheet(page)).not.toContainText(/Faire vérifier|seul son agent/);
@@ -1599,6 +1600,10 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await expect(await other(page, 'Temps et jetons')).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Abandonner…' })).toHaveCount(0);
   expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
+  expect(chat.factory.orders[0]).toMatchObject({
+    pr: pull, facts: expect.arrayContaining([...reading.facts, expect.objectContaining({ phase: 'abandoned' })]),
+    steps: expect.arrayContaining([...reading.steps, expect.objectContaining({ phase: 'abandoned' })]),
+  });
 });
 
 test('An order is put aside with its reason and taken up again, where the daemon can', { tag: '@flow' }, async ({ page }) => {
@@ -2148,7 +2153,7 @@ function horizontallyClippedControls(page: Page) {
   });
 }
 
-async function fits(page: Page) {
+async function fitsHorizontally(page: Page) {
   expect(await horizontallyClippedControls(page)).toEqual([]);
 }
 
@@ -2290,7 +2295,7 @@ test('Factory learning keeps an edited brief on refusal, attaches the selected p
   await first.getByRole('checkbox').check();
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    await fits(page);
+    await fitsHorizontally(page);
   }
   chat.factory.refusal = 'the observations changed, repeat the experiment';
   await draft.press('Control+Enter');
@@ -2672,7 +2677,7 @@ test('Factory learning follows activation and lets the owner correct an evidence
   await expect(save).toBeEnabled();
   await note.fill('La règle a ralenti la revue.');
   await expect(note).not.toHaveAttribute('aria-describedby');
-  await fits(page);
+  await fitsHorizontally(page);
   await note.press('Control+Enter');
   await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
   await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
@@ -3046,7 +3051,7 @@ test('Factory learning requests owner confirmation to check a stale pull request
   const confirm = item.getByRole('button', { name: 'Vérifier la fusion et confirmer la mise en service' });
   await expect(confirm).toBeVisible();
   expect(chat.factory.acted).toHaveLength(0);
-  await fits(page);
+  await fitsHorizontally(page);
   await confirm.click();
   await expect(item).toContainText('Fusion de la PR initiale non confirmée');
   await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toHaveCount(0);

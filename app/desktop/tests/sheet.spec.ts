@@ -96,7 +96,7 @@ test('A plan that waits for its owner says where it stopped', { tag: '@flow' }, 
   };
   await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 1, thread: 'failed', action: 'its thread failed: `fleet thread resolve t0`, `fleet order abandon redirection --reason <text>`, then start it again' }];
-  await expect(agent(page)).toContainText('Agent perdu');
+  await expect(sheet(page)).toContainText('Son agent s’est arrêté sur un échec');
   await stops(1, 'arrêté ici', 0, ['Lancer Claude', writes]);
   chat.factory.orders = [{ ...paused, movedAt: now + 2, thread: 'blocked', action: 'answer its question: `fleet context --question q1`' }];
   await stops(2, 'à toi', 1, ['Claude lancé', writes]);

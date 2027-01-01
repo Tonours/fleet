@@ -3243,6 +3243,11 @@ test('Factory learning sends the edited launch once while waiting for the daemon
 });
 
 test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {
+  /** On a Mac a field keeps what Option writes: the key leads nowhere from there. */
+  await page.addInitScript(() => {
+    const { userAgent } = navigator;
+    Object.defineProperty(navigator, 'userAgent', { get: () => userAgent.replace(/\([^)]*\)/, '(X11; Linux x86_64)') });
+  });
   await page.setViewportSize({ width: 1440, height: 900 });
   const { chat, holdRequest } = await factory(page, []);
   await enter(page);

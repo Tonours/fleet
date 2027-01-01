@@ -146,7 +146,7 @@ export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNo
 }
 
 /** A part of the page of an order, where one of its steps leads. What it holds can say more itself in `header` or `slot` beside its title. */
-export function Part({ step, name, says, header, slot, children }: { step?: Place; name: string; says?: ReactNode; header?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Part({ step, name, says, header, slot, children }: { step?: string; name: string; says?: ReactNode; header?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>

@@ -1222,9 +1222,9 @@ async fn verify_clean_lfs(
                     "worktree inspection timed out after {timeout_ms} ms"
                 ));
             }
-            let Some(mut object) = open_local_lfs_object(&lfs_objects_fd, &ptr) else {
+            if open_local_lfs_object(&lfs_objects_fd, &ptr).is_none() {
                 continue;
-            };
+            }
             let verified = match verify_working_tree_lfs(
                 &root_fd,
                 &path,
@@ -1233,7 +1233,9 @@ async fn verify_clean_lfs(
                 std_deadline,
                 &cancel,
             ) {
-                LfsVerify::Clean => verify_lfs_bytes(&mut object, &ptr, std_deadline, &cancel),
+                LfsVerify::Clean => {
+                    verify_local_lfs_object(&lfs_objects_fd, &ptr, std_deadline, &cancel)
+                }
                 other => other,
             };
             match verified {
@@ -1260,7 +1262,7 @@ fn open_lfs_objects_dir(common: &Path) -> Result<File, ()> {
     open_at_bytes(&lfs_fd, b"objects", libc::O_RDONLY | libc::O_DIRECTORY).map_err(|_| ())
 }
 
-fn open_local_lfs_object(lfs_objects_fd: &File, ptr: &LfsPointer) -> Option<File> {
+fn open_local_lfs_object(lfs_objects_fd: &File, ptr: &LfsPointer) -> Option<(File, fs::Metadata)> {
     let Ok(d1) = open_at_bytes(
         lfs_objects_fd,
         &ptr.hex[..2],
@@ -1274,9 +1276,8 @@ fn open_local_lfs_object(lfs_objects_fd: &File, ptr: &LfsPointer) -> Option<File
     let Ok(file) = open_at_bytes(&d2, &ptr.hex, libc::O_RDONLY | libc::O_NONBLOCK) else {
         return None;
     };
-    file.metadata()
-        .is_ok_and(|meta| meta.is_file() && meta.len() == ptr.size)
-        .then_some(file)
+    let meta = file.metadata().ok()?;
+    (meta.is_file() && meta.len() == ptr.size).then_some((file, meta))
 }
 
 fn parse_cat_file_batch(mut raw: &[u8]) -> HashMap<Vec<u8>, LfsPointer> {
@@ -1454,6 +1455,27 @@ fn verify_lfs_bytes(
         LfsVerify::Clean
     } else {
         LfsVerify::Dirty
+    }
+}
+
+fn verify_local_lfs_object(
+    lfs_objects_fd: &File,
+    ptr: &LfsPointer,
+    deadline: std::time::Instant,
+    cancel: &AtomicBool,
+) -> LfsVerify {
+    let Some((mut file, before)) = open_local_lfs_object(lfs_objects_fd, ptr) else {
+        return LfsVerify::Dirty;
+    };
+    match verify_lfs_bytes(&mut file, ptr, deadline, cancel) {
+        LfsVerify::Clean
+            if open_local_lfs_object(lfs_objects_fd, ptr)
+                .is_some_and(|(_, after)| stat_key(&after) == stat_key(&before)) =>
+        {
+            LfsVerify::Clean
+        }
+        LfsVerify::Clean => LfsVerify::Dirty,
+        other => other,
     }
 }
 

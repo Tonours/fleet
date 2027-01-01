@@ -272,7 +272,11 @@ fn c_name(name: &str) -> io::Result<CString> {
 }
 
 pub fn open_at(dir: &File, name: &str, flags: i32) -> io::Result<File> {
-    let name = c_name(name)?;
+    open_at_bytes(dir, name.as_bytes(), flags)
+}
+
+pub fn open_at_bytes(dir: &File, name: &[u8], flags: i32) -> io::Result<File> {
+    let name = CString::new(name).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
     // SAFETY: `name` is a NUL-terminated string that outlives the call, and
     // `dir` an open descriptor.
     let fd = unsafe {

@@ -258,9 +258,11 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     if (reviewing) form.current!.focus();
   }, [reviewing]);
   const change = (part: Partial<Draft>) => {
-    const draft = { ...current(), ...part };
-    const left = kept.get();
-    kept.set(JSON.stringify(draft) === JSON.stringify(saved) ? null : { revision: left ? left.revision : read!.revision, draft });
+    /** Another window can have written in the other fields since. */
+    kept.change((left) => {
+      const draft = { ...(left?.draft ?? saved!), ...part };
+      return JSON.stringify(draft) === JSON.stringify(saved) ? null : { revision: left ? left.revision : read!.revision, draft };
+    });
     compare(false);
     tell(undefined);
     fail(undefined);

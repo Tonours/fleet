@@ -168,6 +168,22 @@ test('Dismissing a lesson never rebases a draft over unseen edits', { tag: '@flo
   await expect(project.getByLabel('Changements')).toContainText('Utilise npm.');
 });
 
+test('What another window wrote in the other fields stays', { tag: '@flow' }, async ({ page }) => {
+  const { project } = await start(page);
+  await project.getByLabel('Changer · Code').click();
+  const guidance = project.getByLabel('Consignes pour l’agent');
+  await guidance.fill('Utilise npm.');
+  await page.evaluate(() => {
+    const [key, text] = Object.entries(localStorage).find(([name]) => name.endsWith('line:web:draft'))!;
+    const kept = JSON.parse(text);
+    localStorage.setItem(key, JSON.stringify({ ...kept, draft: { ...kept.draft, keep: 'db' } }));
+  });
+  await guidance.fill('Utilise npm et Node.');
+  await project.getByRole('button', { name: 'Revoir les 2 changements' }).click();
+  await expect(project.getByLabel('Changements')).toContainText('db');
+  await expect(project.getByLabel('Changements')).toContainText('Utilise npm et Node.');
+});
+
 test('A proposal that another window put aside says so in sight of who is under it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 560 });
   const { chat, project } = await start(page);

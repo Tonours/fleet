@@ -148,11 +148,12 @@ async function turnBack() {
   const up = await top();
   shell('input keyevent BACK');
   const point = await until('the field on its way down', async () => {
-    if (!(await going()) || (await top()) < (up + before) / 2) return;
-    return page.evaluate(`(() => {
+    const now = await page.evaluate(`(() => {
       const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
-      return { x: left + width / 2, y: top + height / 2 };
+      return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height / 2 };
     })()`);
+    if (now.height === full && now.clips && now.top >= (up + before) / 2) return { x: now.x, y: now.y };
+    throw new Error(JSON.stringify({ full, up, before, ...now }));
   });
   await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
   await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

@@ -51,6 +51,15 @@ pub async fn worktrees(repo: &str) -> OwnedMutexGuard<()> {
     turn.lock_owned().await
 }
 
+/// How many starts are in [`fetch`] for `branch` of `repo`: the one that runs it and
+/// those that wait for it. Each has then asked, so a fetch that begins later is theirs.
+#[doc(hidden)]
+pub fn wanting(repo: &str, branch: &str) -> usize {
+    let all = locked(&FETCHES);
+    let fetches = all.get(&(shared(repo), branch.to_string()));
+    fetches.map_or(0, |fetches| Arc::strong_count(fetches) - 1)
+}
+
 /// Fetches `branch` of `repo` with `run`, never beside another start that
 /// does: git refuses one of the two. It locks each ref and not `FETCH_HEAD`,
 /// so two branches need no turn. Those who asked before a fetch began

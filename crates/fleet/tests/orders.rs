@@ -1,6 +1,8 @@
 //! Orders: one request, one order, kept through a restart and a prune.
 
 mod common;
+#[path = "common/learning.rs"]
+mod learning;
 #[path = "common/threads.rs"]
 mod support;
 
@@ -5609,12 +5611,21 @@ fn a_window_reads_the_record_of_each_order_once() {
             made.orders.page(None).expect("page");
             RECORDS_READ.get()
         };
+        let detail = || {
+            RECORDS_READ.set(0);
+            made.orders
+                .page(Some(&json!({"order": made.line.id})))
+                .expect("order");
+            RECORDS_READ.get()
+        };
         assert_eq!(reads(), 1, "one that goes on");
+        assert_eq!(detail(), 1, "open order in full");
         let closed = json!({"id": made.line.id, "reason": "enough"});
         made.orders.abandon(Some(&closed)).expect("abandoned");
         // What comes back in closed orders is read once for all pages.
         reads();
         assert_eq!(reads(), 1, "one that closed");
+        assert_eq!(detail(), 1, "closed order in full");
     });
 }
 
@@ -6783,9 +6794,11 @@ fn closed(env: &Env, repo: &str, slug: &str, line: Option<&Value>, facts: &[(&st
     let conn = db(env);
     let id = format!("o-{slug}");
     let at = "2026-12-01T00:00:00.000Z";
+    // Each fixture repository represents one known checkout. Tests for
+    // replacements and aliases exercise the real admission path instead.
     conn.execute(
-        "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
-         VALUES (?1, ?1, 'p1', ?2, ?3, 'standard', ?4, 'd', 'delivered', ?1, 1, ?5, ?5)",
+        "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at, checkout)
+         VALUES (?1, ?1, 'p1', ?2, ?3, 'standard', ?4, 'd', 'delivered', ?1, 1, ?5, ?5, 'fixture:' || ?3)",
         rusqlite::params![id, slug, repo, recipe.to_string(), at],
     )
     .expect("order");
@@ -7009,13 +7022,22 @@ impl Studied {
         std::fs::write(self.scripts.join("study.json"), report.to_string()).expect("report");
     }
 
+    /// Keep the original admission for a study that will read pane sessions.
+    fn keep_threads(&self) {
+        db(&self.env).execute_batch(
+            "INSERT INTO threads (id, project, slug, dir, repo, task, state, created_by, created_at, updated_at, resolved_at)
+             SELECT thread, project, slug, repo, repo, 'the original request', 'resolved', 'owner', created_at, closed_at, closed_at
+             FROM factory_orders",
+        ).unwrap();
+    }
+
     /// A session of the agent of an order that closed on December 1st.
     fn session(&self, order: &str, tool: &str, day: &str, outcome: &str) {
         db(&self.env)
             .execute(
-                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome)
-                    VALUES (hex(randomblob(8)), ?1, 'pane', ?2, '/work', ?3, ?4, ?4, ?5)",
-                rusqlite::params![self.env.run_id, tool, order, format!("{day}T00:00:00.000Z"), outcome],
+                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome, launch)
+                    VALUES (hex(randomblob(8)), ?1, 'pane', ?2, '/work', ?3, ?4, ?4, ?5, json_object('home', ?6))",
+                rusqlite::params![self.env.run_id, tool, order, format!("{day}T00:00:00.000Z"), outcome, format!("{}/{tool}", self.env.dir)],
             )
             .expect("session");
     }
@@ -7062,7 +7084,8 @@ fn ten_closed_orders_are_studied_once_and_nothing_starts_by_itself() {
         let shown = made.sweep().await;
         assert_eq!(shown["last"]["status"], "complete");
         assert_eq!(shown["last"]["orders"], 10);
-        assert_eq!(shown["last"]["partial"], 1);
+        // The script read only part of one order and provided no coverage for the rest.
+        assert_eq!(shown["last"]["partial"], 10);
         assert_eq!(shown["last"]["refused"], 1);
         assert_eq!(shown["unread"], 0);
         let one = &shown["improvements"][0];
@@ -7093,8 +7116,9 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
     run(async {
         let made = Studied::new(5, true, None);
         db(&made.env)
-            .execute_batch("UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
+            .execute_batch("UPDATE factory_orders SET created_at='2026-11-28T00:00:00.000Z'; UPDATE factory_orders SET project = 'p2' WHERE slug IN ('n1', 'n2')")
             .expect("another project");
+        made.keep_threads();
         for (order, tool, day, outcome) in [
             ("o-n0", "claude", "2026-11-29", "ended"),
             ("o-n0", "claude", "2026-11-30", "ended"),
@@ -7117,7 +7141,17 @@ fn a_study_says_what_it_read_before_what_it_proposes() {
         made.call(json!({"act": "run"})).await.expect("asked");
         let shown = made.settled().await;
         let keys: Vec<&String> = shown.as_object().expect("a reply").keys().collect();
-        assert_eq!(keys, ["every", "unread", "last", "earlier", "improvements"]);
+        assert_eq!(
+            keys,
+            [
+                "every",
+                "unread",
+                "last",
+                "earlier",
+                "improvements",
+                "diagnostics"
+            ]
+        );
         let last = &shown["last"];
         assert_eq!(last["projects"], json!({"p1": 3, "p2": 2}));
         assert_eq!(
@@ -7180,9 +7214,15 @@ fn an_improvement_stands_by_what_its_own_study_read() {
             );
             shown
         };
+        // A Fleet target is available even when studying another project.
+        let fleet = Path::new(&made.repo).join("crates/fleet");
+        std::fs::create_dir_all(&fleet).unwrap();
+        std::fs::write(fleet.join("Cargo.toml"), "").unwrap();
+        let mut next = found.clone();
+        next[0]["evidence"][0]["order"] = json!("o-m1");
         made.answers(
             &json!([{"order": "o-m1", "traces": 1, "complete": true}]),
-            &found,
+            &next,
         );
         let shown = read("m1").await;
         assert_eq!(shown["last"]["id"], "study-2");
@@ -7215,10 +7255,12 @@ fn a_study_that_fails_waits_for_another_order_or_for_the_owner() {
         assert_eq!(shown["unread"], 10);
         made.sweep().await;
         assert_eq!(made.runs(), 1, "it is not paid for twice");
+        skew_clock(1_000);
         db(&made.env)
-            .execute_batch(
+            .execute(
                 "INSERT INTO factory_orders (id, request, project, slug, repo, tier, recipe, recipe_digest, phase, thread, seq, created_at, closed_at)
-                 SELECT 'o-new', 'o-new', project, 'new', repo, tier, recipe, 'd', phase, 'o-new', 1, created_at, '2026-12-02T00:00:00.000Z' FROM factory_orders LIMIT 1",
+                 SELECT 'o-new', 'o-new', project, 'new', repo, tier, recipe, 'd', phase, 'o-new', 1, created_at, ? FROM factory_orders LIMIT 1",
+                [iso_string(now_ms())],
             )
             .expect("another order");
         made.sweep().await;
@@ -7265,7 +7307,8 @@ fn an_improvement_is_decided_before_the_agent_that_carries_it_has_started() {
                 let one = |id: &str| shown.iter().find(|one| one["id"] == id).cloned();
                 (one("i1-1").expect("one"), one("i1-2").expect("two"))
             };
-            let (one, two) = states();
+            let (mut one, two) = states();
+            assert_eq!(one["learning"]["stage"], "working");
             assert_eq!(
                 (&one["state"], &one["work"]),
                 (&json!("started"), &json!(work))
@@ -7281,6 +7324,10 @@ fn an_improvement_is_decided_before_the_agent_that_carries_it_has_started() {
             gate.finish();
             let thread = made.env.storage.order(&work).expect("read");
             begun(&made.env, &thread.map_or(work, |order| order.thread)).await;
+            if ends == "failed" {
+                // The work stays admitted, and its live status now explains the failed start.
+                one["learning"]["stage"] = json!("blocked");
+            }
             assert_eq!(states(), (one, two), "{ends}");
         }
     });
@@ -7289,11 +7336,7 @@ fn an_improvement_is_decided_before_the_agent_that_carries_it_has_started() {
 #[test]
 fn an_owner_asks_for_a_study_and_picks_what_starts() {
     run(async {
-        let found = [
-            improvement("one", "p1"),
-            improvement("two", "p1"),
-            improvement("gone", "p9"),
-        ];
+        let found = [improvement("one", "p1"), improvement("two", "p1")];
         let made = Studied::new(2, true, Some(&found));
         let first = made.call(json!({"act": "run"})).await.expect("asked");
         assert_eq!(first["id"], "study-1");
@@ -7334,6 +7377,13 @@ fn an_owner_asks_for_a_study_and_picks_what_starts() {
                 assert!(refused.contains("waits for you"), "{refused}");
             }
         }
+        // A legacy proposal whose target has since disappeared.
+        db(&made.env)
+            .execute(
+                "INSERT INTO factory_improvements (id,study,body) VALUES ('i1-3',1,?)",
+                [improvement("gone", "p9").to_string()],
+            )
+            .unwrap();
         let refused = act(json!({"act": "improve", "id": "i1-3"})).await;
         assert!(
             refused["refused"]
@@ -7361,6 +7411,11 @@ fn an_improvement_waits_as_long_as_its_owner_does() {
         for n in 0..8 {
             if n > 0 {
                 closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+                let mut next = found.clone();
+                for one in &mut next {
+                    one["evidence"][0]["order"] = json!(format!("o-m{n}"));
+                }
+                made.answers(&json!([]), &next);
             }
             made.call(json!({"act": "run"})).await.expect("asked");
             made.settled().await;
@@ -7436,6 +7491,11 @@ fn a_started_improvement_is_told_until_its_pr_is_merged() {
         for n in 0..8 {
             if n > 0 {
                 closed(&made.env, &made.repo, &format!("m{n}"), None, &[]);
+                let mut next = found.clone();
+                for one in &mut next {
+                    one["evidence"][0]["order"] = json!(format!("o-m{n}"));
+                }
+                made.answers(&json!([]), &next);
             }
             made.call(json!({"act": "run"})).await.expect("asked");
             made.settled().await;

@@ -52,7 +52,7 @@ use crate::harness::run::{
 };
 use crate::harness::skills::skill_dirs;
 use crate::harness::transcripts::{
-    Budget, ContextSize, Homes, homedir, read_context_size, read_turn, resolve_homes,
+    Budget, ContextSize, Homes, homedir, read_context_size, read_turn,
 };
 use crate::harness::trust::create_trust_reader;
 use crate::host::alive::alive;
@@ -399,6 +399,7 @@ pub(super) struct Core {
     pub(super) stopping: Cell<bool>,
     homes_env: Vec<(String, String)>,
     pub(super) homes: Homes,
+    pub(super) claude_trust: PathBuf,
     bin_dir: PathBuf,
     pub(super) socket_path: PathBuf,
     base_env: Vec<(String, String)>,
@@ -1408,10 +1409,15 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     let boot = super::modes::boot(&options.config_dir, &options.data_dir, &registry)
         .map_err(StartupError)?;
     let config = boot.config;
+    let base_env = options
+        .environment
+        .clone()
+        .unwrap_or_else(|| std::env::vars().collect());
     let mode_configs = Rc::new(super::modes::ModeConfigs::new(&options.config_dir, &config));
     let moves = Rc::new(super::modes::Moves::new(
         Rc::clone(&mode_configs),
         config.mode.clone(),
+        &base_env,
     ));
 
     let socket_path = options.data_dir.join("fleet.sock");
@@ -1508,12 +1514,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
     if !shadow_processes.recover().await? {
         log("ahead: unreaped process identities retained; shadow execution waits");
     }
-    let homes = resolve_homes(&config.homes, None);
-    let claude_home = config.homes.claude.clone().unwrap_or_else(homedir);
-    let untrusted = Arc::new(Mutex::new(create_trust_reader(
-        Path::new(&claude_home).join(".claude.json"),
-    )));
-    let homes_env = super::modes::homes_env(&config.homes);
+    let homes = super::modes::transcript_homes(&config.homes, &base_env);
+    let trust_file = super::modes::claude_trust_file(&config.homes, &base_env);
+    let untrusted = Arc::new(Mutex::new(create_trust_reader(trust_file.clone())));
+    let homes_env = super::modes::homes_env(&config.homes, &base_env);
     storage.set_health_recorder(health.clone())?;
     let core = Rc::new(Core {
         storage: Rc::clone(&storage),
@@ -1524,12 +1528,10 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         stopping: Cell::new(false),
         homes_env,
         homes,
+        claude_trust: trust_file,
         bin_dir: bin_dir.clone(),
         socket_path: socket_path.clone(),
-        base_env: options
-            .environment
-            .clone()
-            .unwrap_or_else(|| std::env::vars().collect()),
+        base_env,
         live_turns: Rc::new(RefCell::new(HashMap::new())),
     });
     let native_notifier = options.native_notifier.and_then(|install| {
@@ -1550,6 +1552,13 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         Some(health.clone()),
     );
     let mut pane_env = vec![("PATH".to_string(), core.path_env())];
+    if let Some(home) = options
+        .environment
+        .as_deref()
+        .and_then(|env| super::modes::env_value(env, "HOME"))
+    {
+        pane_env.push(("HOME".to_string(), home.to_string()));
+    }
     pane_env.extend(core.homes_env.iter().cloned());
     let panes = create_panes(PaneDeps {
         storage: Rc::clone(&storage),
@@ -2375,7 +2384,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
                 .iter()
                 .filter(|name| running.as_ref() != Some(*name))
             {
-                let switch = super::modes::Moves::new(Rc::clone(&configs), Some(name.clone()));
+                let switch = super::modes::Moves::new(Rc::clone(&configs), Some(name.clone()), &[]);
                 moving.insert(name.clone(), json!(switch.stale(&storage)?));
             }
             if cacheable && !configs.has_failures() {
@@ -2397,7 +2406,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         storage: Rc::clone(&storage),
         worker: Some(BoardWorker::new(
             options.data_dir.join("fleet.sqlite"),
-            Path::new(&claude_home).join(".claude.json"),
+            core.claude_trust.clone(),
             reviewer.is_some(),
         )),
         fleet: fleet.clone(),
@@ -2515,7 +2524,7 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         git: config.binaries.git.clone(),
         proc: proc.to_path_buf(),
         data: options.data_dir.clone(),
-        trust: create_trust_reader(Path::new(&claude_home).join(".claude.json")),
+        trust: create_trust_reader(core.claude_trust.clone()),
         pane_state: Rc::clone(&pane_observe),
         blocked_since: {
             let interruptions = Rc::clone(&interruptions);
@@ -3161,13 +3170,9 @@ pub async fn start_daemon(options: DaemonOptions) -> Result<Daemon, StartupError
         let log = Rc::clone(&log);
         let threads = Rc::clone(&threads);
         let projects = fleet.projects.clone();
-        let skills = skill_dirs(
-            HarnessKind::Claude,
-            &resolve_homes(&config.homes, None),
-            &homedir(),
-        )
-        .into_iter()
-        .next();
+        let skills = skill_dirs(HarnessKind::Claude, &core.homes, &homedir())
+            .into_iter()
+            .next();
         let fallbacks: Vec<Option<String>> = config
             .slack
             .as_ref()

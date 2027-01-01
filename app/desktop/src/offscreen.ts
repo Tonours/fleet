@@ -13,13 +13,31 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
   };
   let looked = look();
   const messages = () => [...list.querySelectorAll<HTMLElement>(':scope > article')];
-  /** Those that are being measured, those just settled this frame, and the height that the others have. */
+  /** Those that are being measured, and the height that the others have. */
   const waiting = new Set<Element>();
-  const settled = new Set<Element>();
-  let clearSettled = 0;
   const known = new WeakMap<Element, number>();
+  /** A wheel can move the page a frame before the browser draws a skipped message. Keep the next screen ready on both
+   * sides. Read all positions before changing how any message is drawn. */
+  const show = () => {
+    const { top, bottom, height } = box.getBoundingClientRect();
+    if (!height || !list.getClientRects().length) return;
+    const draw: HTMLElement[] = [];
+    const defer: HTMLElement[] = [];
+    for (const one of messages()) {
+      if (waiting.has(one) || !known.has(one)) continue;
+      const at = one.getBoundingClientRect();
+      const distance = Math.max(top - at.bottom, at.top - bottom);
+      /** Give a message another screen before letting it go, so scrolling back a little doesn't toggle it twice. */
+      if (one.style.contentVisibility === 'auto') {
+        if (distance < height) draw.push(one);
+      } else if (distance >= 2 * height) defer.push(one);
+    }
+    for (const one of draw) one.style.contentVisibility = '';
+    for (const one of defer) one.style.contentVisibility = 'auto';
+  };
   const heights = new ResizeObserver((all) => {
     let changed = false;
+    let measured = false;
     for (const { target, contentRect } of all) {
       /** Behind another space a message has no height. It gets its first one when it shows. */
       if (!contentRect.height) continue;
@@ -30,12 +48,11 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
       known.set(target, contentRect.height);
       const { style } = target as HTMLElement;
       style.containIntrinsicBlockSize = `auto ${contentRect.height}px`;
-      style.contentVisibility = 'auto';
-      settled.add(target);
-      if (!clearSettled) clearSettled = requestAnimationFrame(() => { clearSettled = 0; settled.clear(); });
+      measured = true;
     }
     /** One that is drawn has another height, and nothing in it changed: the page did, and those off screen cannot tell. */
     if (changed) again();
+    else if (measured) show();
   });
   const measure = (some: Iterable<HTMLElement>) => {
     for (const one of some) {
@@ -69,16 +86,6 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
     );
     measure(new Set(touched.flatMap(holder)));
   });
-  /** After a jump the browser draws what shows a frame late, and leaves a blank there until then. */
-  const show = () => {
-    const { top, bottom } = box.getBoundingClientRect();
-    measure(
-      messages().filter((one) => {
-        const at = one.getBoundingClientRect();
-        return at.bottom > top && at.top < bottom && !waiting.has(one) && !settled.has(one) && !one.firstElementChild?.checkVisibility({ contentVisibilityAuto: true });
-      }),
-    );
-  };
   const loaded = ({ target }: Event) => measure(holder(target as Node));
   const again = () => measure(messages());
   /** A finger gets more room in a fold, and only messages off screen can have one: no size and nothing drawn tells of it. */
@@ -99,7 +106,6 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
       again();
     },
     remove() {
-      cancelAnimationFrame(clearSettled);
       heights.disconnect();
       changes.disconnect();
       box.removeEventListener('scroll', show);

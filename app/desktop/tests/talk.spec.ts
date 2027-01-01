@@ -839,6 +839,35 @@ for (const width of [900, 1280])
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
 
+test('End follows a reply even when one scroll step passes its old end', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 14) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.focus();
+  for (const action of ['wheel', 'End then click', 'End']) {
+    const gap = await main.evaluate(async (el, action) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const end = () => el.scrollHeight - el.clientHeight;
+      el.scrollTop = 0;
+      await drawn();
+      if (action === 'wheel') el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      else el.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+      el.scrollTop = end() / 2;
+      await drawn();
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+      if (action === 'End then click') el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      el.scrollTop = end() - 35;
+      await drawn();
+      return end() - el.scrollTop;
+    }, action);
+    expect(gap, action).toBeCloseTo(action === 'End' ? 0 : 35, 0);
+  }
+});
+
 for (const width of [900, 1280])
   test(`a view that stays where it is, is not told to, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });

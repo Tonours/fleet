@@ -11,7 +11,7 @@ use crate::config::schema::{
     ConfiguredHomes, FleetConfig, HarnessKind, HarnessProfile, harness_value, is_name,
 };
 use crate::daemon::threads::{SessionThread, session_harness};
-use crate::harness::transcripts::TranscriptKind;
+use crate::harness::transcripts::{Homes, TranscriptKind, homedir, resolve_homes};
 use crate::storage::db::{SessionKind, SessionRecord, Storage, StorageError};
 use crate::tools::registry::ToolRegistry;
 use std::cell::RefCell;
@@ -129,15 +129,36 @@ pub fn check_next(
     check_start_in(config_dir, registry, None, mode.as_deref())
 }
 
-/// The env that moves each configured harness home.
-pub fn homes_env(homes: &ConfiguredHomes) -> Vec<(String, String)> {
+pub(super) fn env_value<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    env.iter()
+        .rev()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.as_str())
+}
+
+fn home_setting<'a>(
+    kind: TranscriptKind,
+    configured: &'a Option<String>,
+    env: &'a [(String, String)],
+) -> Option<&'a str> {
+    configured
+        .as_deref()
+        .or_else(|| env_value(env, kind.home_env()))
+}
+
+/// A mode setting takes precedence over the daemon's base environment.
+pub fn homes_env(homes: &ConfiguredHomes, env: &[(String, String)]) -> Vec<(String, String)> {
     [
         (TranscriptKind::Claude, &homes.claude),
         (TranscriptKind::Codex, &homes.codex),
         (TranscriptKind::Pi, &homes.pi),
     ]
     .into_iter()
-    .filter_map(|(kind, home)| Some((kind.home_env().to_string(), home.clone()?)))
+    .filter_map(|(kind, home)| {
+        let key = kind.home_env();
+        let value = home_setting(kind, home, env)?;
+        Some((key.to_string(), value.to_string()))
+    })
     .collect()
 }
 
@@ -221,9 +242,44 @@ fn launch(config: &FleetConfig, harness: HarnessProfile) -> Launch {
     (harness, home)
 }
 
-/// The form a session records its launch in (`sessions.launch`).
-fn launch_text((harness, home): &Launch) -> String {
-    serde_json::json!({ "harness": harness_value(harness), "home": home }).to_string()
+/// The launch configuration that mode changes compare.
+fn launch_value((harness, home): &Launch) -> serde_json::Value {
+    serde_json::json!({ "harness": harness_value(harness), "home": home })
+}
+
+/// Keep the resolved default for later trace discovery. The configured
+/// value is separate so older launches still compare across modes.
+fn launch_text(launch: &Launch, defaults: &Homes) -> String {
+    let mut value = launch_value(launch);
+    if launch.1.is_none() {
+        let kind = match launch.0.kind {
+            HarnessKind::Claude => TranscriptKind::Claude,
+            HarnessKind::Codex => TranscriptKind::Codex,
+            HarnessKind::Pi => TranscriptKind::Pi,
+        };
+        value["traceHome"] = serde_json::json!(defaults.of(kind));
+    }
+    value.to_string()
+}
+
+pub(super) fn transcript_homes(homes: &ConfiguredHomes, env: &[(String, String)]) -> Homes {
+    let home = |kind, configured| home_setting(kind, configured, env).map(str::to_string);
+    resolve_homes(
+        &ConfiguredHomes {
+            claude: home(TranscriptKind::Claude, &homes.claude),
+            codex: home(TranscriptKind::Codex, &homes.codex),
+            pi: home(TranscriptKind::Pi, &homes.pi),
+        },
+        env_value(env, "HOME"),
+    )
+}
+
+pub(super) fn claude_trust_file(homes: &ConfiguredHomes, env: &[(String, String)]) -> PathBuf {
+    // Claude stores its trust file at HOME unless it has a config directory.
+    let home = home_setting(TranscriptKind::Claude, &homes.claude, env)
+        .or_else(|| env_value(env, "HOME"))
+        .map_or_else(homedir, str::to_string);
+    Path::new(&home).join(".claude.json")
 }
 
 /// The thread's launch under `config` for a session on `profile`: that
@@ -271,11 +327,16 @@ fn agent_launch(config: &FleetConfig, agent: &str) -> Option<Launch> {
 pub struct Moves {
     configs: Rc<ModeConfigs>,
     active: Option<String>,
+    trace_homes: Homes,
 }
 
 impl Moves {
-    pub fn new(configs: Rc<ModeConfigs>, active: Option<String>) -> Self {
-        Self { configs, active }
+    pub fn new(configs: Rc<ModeConfigs>, active: Option<String>, env: &[(String, String)]) -> Self {
+        Self {
+            configs,
+            active,
+            trace_homes: transcript_homes(&ConfiguredHomes::default(), env),
+        }
     }
 
     fn differs(
@@ -291,7 +352,13 @@ impl Moves {
         };
         let now = of(&active);
         if let Some(recorded) = &session.launch {
-            return now.as_ref().map(launch_text).as_ref() != Some(recorded);
+            let Ok(mut recorded) = serde_json::from_str::<serde_json::Value>(recorded) else {
+                return true;
+            };
+            if let Some(fields) = recorded.as_object_mut() {
+                fields.remove("traceHome");
+            }
+            return now.as_ref().map(launch_value).as_ref() != Some(&recorded);
         }
         match self.configs.get(session.mode.as_deref()) {
             None => true,
@@ -303,7 +370,9 @@ impl Moves {
     /// config.
     pub fn agent_record(&self, agent: &str) -> Option<String> {
         let active = self.configs.get(self.active.as_deref())?;
-        agent_launch(&active, agent).as_ref().map(launch_text)
+        agent_launch(&active, agent)
+            .as_ref()
+            .map(|one| launch_text(one, &self.trace_homes))
     }
 
     /// The launch a session of `thread` on `profile` records, under the
@@ -318,7 +387,7 @@ impl Moves {
         let active = self.configs.get(self.active.as_deref())?;
         thread_launch(&active, project, profile, follow_up, thread)
             .as_ref()
-            .map(launch_text)
+            .map(|one| launch_text(one, &self.trace_homes))
     }
 
     /// An exchange session of agent `session.agent`.
@@ -405,9 +474,20 @@ mod tests {
             all_homes(&active, Some(&base)),
             [home("away"), home("perso"), home("work")]
         );
+        let env = [
+            ("CLAUDE_CONFIG_DIR".into(), home("away")),
+            ("CODEX_HOME".into(), home("codex")),
+        ];
         assert_eq!(
-            homes_env(&active.homes),
-            [("CLAUDE_CONFIG_DIR".to_string(), home("perso"))]
+            homes_env(&active.homes, &env),
+            [
+                ("CLAUDE_CONFIG_DIR".into(), home("perso")),
+                ("CODEX_HOME".into(), home("codex")),
+            ]
+        );
+        assert_eq!(
+            homes_env(&active.homes, &[]),
+            [("CLAUDE_CONFIG_DIR".into(), home("perso"))]
         );
         assert!(configs.get(Some("ghost")).is_none());
     }
@@ -540,6 +620,7 @@ mod tests {
         Moves::new(
             Rc::new(ModeConfigs::new(config, &loaded)),
             active.map(str::to_string),
+            &[],
         )
     }
 
@@ -595,6 +676,60 @@ mod tests {
         assert!(!perso.agent(&chief(Some("perso"))));
         assert!(perso.agent(&chief(Some("cheap"))));
         assert!(perso.agent(&chief(Some("ghost"))));
+    }
+
+    #[test]
+    fn a_launch_records_its_default_trace_home() {
+        let launch = (
+            HarnessProfile {
+                kind: HarnessKind::Codex,
+                model: None,
+                args: None,
+                context_limit: None,
+            },
+            None,
+        );
+        let env = [
+            ("HOME".into(), "/owner".into()),
+            ("CODEX_HOME".into(), "/isolated".into()),
+        ];
+        let defaults = ConfiguredHomes::default();
+        let record: serde_json::Value =
+            serde_json::from_str(&launch_text(&launch, &transcript_homes(&defaults, &env)))
+                .unwrap();
+        assert_eq!(record["traceHome"], "/isolated");
+        assert_eq!(
+            transcript_homes(&defaults, &env[..1]).codex,
+            "/owner/.codex"
+        );
+        assert_eq!(
+            transcript_homes(&defaults, &[]),
+            resolve_homes(&defaults, None)
+        );
+        assert!(record["home"].is_null());
+        assert!(launch_value(&launch).get("traceHome").is_none());
+    }
+
+    #[test]
+    fn claude_trust_uses_the_configuration_directory_before_the_account_home() {
+        let env = [
+            ("HOME".into(), "/owner".into()),
+            ("CLAUDE_CONFIG_DIR".into(), "/isolated".into()),
+        ];
+        let mut homes = ConfiguredHomes::default();
+        assert_eq!(
+            claude_trust_file(&homes, &env[..1]),
+            Path::new("/owner/.claude.json")
+        );
+        assert_eq!(
+            claude_trust_file(&homes, &env),
+            Path::new("/isolated/.claude.json")
+        );
+        homes.claude = Some("/configured".into());
+        assert_eq!(
+            claude_trust_file(&homes, &env),
+            Path::new("/configured/.claude.json")
+        );
     }
 
     #[test]

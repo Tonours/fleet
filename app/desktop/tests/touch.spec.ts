@@ -3,7 +3,7 @@ import type { FullOrder } from '../src/factory';
 import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
+import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
 import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
 import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker, works } from './sheet';
 import { changed, codeIn, lineIn, pulls, table } from './pull';
@@ -330,6 +330,8 @@ const sideways: Phone = [{ width: 780, height: 360 }, { width: 780, height: 160 
 async function type(page: Page, [, left]: Phone) {
   await bars(page, { top: 32, bottom: 0 });
   await page.setViewportSize(left);
+  // The field can be visible before the workspace has laid out the shorter page.
+  await afterWorkspaceResize(page);
 }
 
 async function line(page: Page, text = 1, adjust?: Adjust) {

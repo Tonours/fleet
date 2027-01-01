@@ -541,8 +541,10 @@ impl Env {
         rusqlite::Connection::open(format!("{}/fleet.sqlite", self.dir))
             .expect("open")
             .execute_batch(&format!(
-                "INSERT OR IGNORE INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at)
-                 VALUES ('o1', 'r', 'p1', 's', '/r', '{thread}', 'standard', '{{}}', 'd', 'building', 1, '2026-10-17T00:00:00.000Z');
+                "UPDATE threads SET repo = dir WHERE id = '{thread}' AND repo IS NULL;
+                 INSERT OR IGNORE INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at)
+                 SELECT 'o1', 'r', project, slug, repo, id, 'standard', '{{}}', 'd', 'building', 1, created_at
+                 FROM threads WHERE id = '{thread}';
                  INSERT INTO factory_facts (order_id, source_key, kind, producer, body, observed_at)
                  VALUES ('o1', '{kind}', '{kind}', 'owner', '{{\"reason\":\"later\"}}', '2026-10-17T00:00:00.000Z');"
             ))

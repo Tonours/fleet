@@ -1293,6 +1293,21 @@ const writing = (field: Locator) => field.evaluate((el: HTMLTextAreaElement) => 
   };
 });
 
+/** Where the page stands once it has for ten frames: words that come make it lower for one, and its end further. */
+const settled = (field: Locator) =>
+  field.evaluate((el) => new Promise<number>((told) => {
+    const page = el.closest('.scroller')!;
+    let at = page.scrollTop;
+    let frames = 0;
+    const look = () => {
+      frames = page.scrollTop === at ? frames + 1 : 0;
+      at = page.scrollTop;
+      if (frames < 10) requestAnimationFrame(look);
+      else told(at);
+    };
+    look();
+  }));
+
 const expand = (box: Locator) => box.getByRole('button', { name: 'Agrandir le champ' });
 const reduce = (box: Locator) => box.getByRole('button', { name: 'Réduire le champ' });
 
@@ -1345,15 +1360,11 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   await expect(question).toBeVisible();
   await field.fill('La ligne\n'.repeat(40));
   await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
-  const { talk } = await writing(field);
+  const talk = await settled(field);
   await expand(box).click();
   await expect(question).toBeHidden();
   await expect(box.locator('[data-part=answers]')).toContainText(/Le Chief.*Garder le tri \?/);
-  // The words make the page lower for a frame, and its end further: it is then back at the end that it has.
-  await expect.poll(() => field.evaluate((el, talk) => {
-    const scroller = el.closest('.scroller')!;
-    return Math.abs(scroller.scrollTop - Math.min(talk, scroller.scrollHeight - scroller.clientHeight));
-  }, talk)).toBeLessThanOrEqual(1);
+  await expect.poll(async () => Math.abs((await writing(field)).talk - talk)).toBeLessThanOrEqual(1);
   await field.fill('');
   await expect(reduce(box)).toBeVisible();
   await field.press('/');

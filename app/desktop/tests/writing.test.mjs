@@ -400,6 +400,16 @@ test('what one answers is told by its last sentences, without their marks', () =
   assert.equal(endOf('```ts\nconst x = 1;'), '');
   assert.equal(endOf('```npm test``` passe.'), 'npm test passe.');
   assert.equal(endOf('1. lance `npm run un_test`\n2. dis-moi'), 'lance npm run un_test dis-moi');
+  assert.equal(
+    endOf('Intro.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\nTout est prêt.'),
+    'Intro. Tout est prêt.',
+    'blank lines inside a backtick fence do not close it early',
+  );
+  assert.equal(
+    endOf('Intro.\n\n~~~sh\necho un\n\necho deux\n~~~\n\nTout est prêt.'),
+    'Intro. Tout est prêt.',
+    'blank lines inside a tilde fence do not close it early',
+  );
 });
 
 test('folded pastes travel with drafts, proposals, receipts and other-window sends', () => {

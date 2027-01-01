@@ -428,13 +428,11 @@ test.describe('Phone', () => {
     await expect(field(page)).toBeFocused();
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
 
-    // Back #2: closes keyboard (blurs field), keeps Échange open.
-    await goBack(page);
-    await expect(field(page)).not.toBeFocused();
-    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    // System closes keyboard (Android consumes Back at the OS level before webView.goBack()), keeping Échange open.
     await page.setViewportSize({ width: 360, height: 780 });
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
 
-    // Back #3: closes Échange and returns to Aujourd'hui at the exact same scroll position.
+    // Back #2: closes Échange and returns to Aujourd'hui at the exact same scroll position.
     await goBack(page);
     await expect(transcript(page)).toBeHidden();
     await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
@@ -860,4 +858,54 @@ test('A stalled in-flight read before hiding does not block the fresh read on re
   // Returning must launch a fresh read even though `held` has never resolved.
   await visit(page, 'Aujourd’hui');
   await expect(transcript(page)).toContainText('Message arrivé pendant la lecture bloquée.');
+});
+
+test('Hidden conversation does not request skills for completion until shown', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  let skills = false;
+  const rig = await day(page, {
+    ...night(),
+    today: true,
+    adjust(board) {
+      board.desktop.skills = skills;
+    },
+  });
+  const calls = journal(rig.chat);
+  await visit(page, 'Mes PR');
+  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  const before = calls.filter((q) => q.skills).length;
+  skills = true;
+  await poll(page);
+  await poll(page);
+  expect(calls.filter((q) => q.skills).length - before, '0 skills requests while conversation is hidden').toBe(0);
+
+  await visit(page, 'Aujourd’hui');
+  await expect.poll(() => calls.filter((q) => q.skills).length - before).toBe(1);
+});
+
+test.describe('Phone keyboard Back in Échange', () => {
+  test.use(small);
+
+  test('Closing the phone keyboard in Échange without a phantom history step lets an immediate Back close Échange', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { seeded: 10 });
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+
+    // Open keyboard: Android closes its IME before webView.goBack(), so opening it must not push a phantom history entry.
+    await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(1);
+    await field(page).tap();
+    await page.setViewportSize({ width: 360, height: 420 });
+    await expect.poll(() => page.evaluate(() => history.state?.entries ?? 0)).toBe(1);
+
+    // System closes keyboard (viewport restores, no webView.goBack()): immediate Back closes Échange on the first press.
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.evaluate(() => new Promise<void>((done) => {
+      addEventListener('popstate', () => done(), { once: true });
+      history.back();
+    }));
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toHaveCount(0);
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+  });
 });

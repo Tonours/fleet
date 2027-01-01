@@ -3324,4 +3324,96 @@ test.describe('Answering a question inside the sheet of an order', () => {
       expect(rig.chat.decisions.calls.length).toBe(1);
     });
   });
+
+  for (const listed of [true, false]) {
+    test(`T1/T1w: successor stays shown across polls with typed text and focus (listed=${listed})`, { tag: '@flow' }, async ({ page }) => {
+      const ci = askingOrder();
+      let after = false;
+      const nextPrompt = {
+        id: 'q-next',
+        thread: portal.id,
+        asker: `${portal.project}/${portal.slug}`,
+        project: portal.project,
+        text: 'Nouvelle version de la question ?',
+        mode: 'single' as const,
+        status: 'open',
+        seen: 's-next',
+        opened: 1,
+        options: [
+          { key: 'a', label: 'Oui, nouvelle version' },
+          { key: 'b', label: 'Non' },
+        ],
+      };
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+        adjust(board) {
+          if (!after) return;
+          const old = board.needsYou.questions.items.find((x) => x.id === cause.id);
+          board.needsYou.questions.items = listed && old ? [{ ...old, id: 'q-next', text: 'Nouvelle version de la question ?' }] : [];
+        },
+      });
+      const baseHandle = rig.chat.handle;
+      rig.chat.handle = (q) => {
+        if ('decision' in q && 'id' in q.decision && q.decision.id === 'q-next') {
+          return Promise.resolve({
+            version: 1,
+            id: 'q-next',
+            revision: 'rev-next',
+            state: 'open',
+            replaces: cause.id,
+            ancestors: [cause.id],
+            questions: [nextPrompt],
+          });
+        }
+        if ('answer' in q && q.answer.id === cause.id) {
+          return Promise.resolve({
+            version: 1,
+            id: cause.id,
+            revision: 'rev-conflict',
+            state: 'conflict',
+            successor: 'q-next',
+            questions: [{ ...nextPrompt, id: cause.id, status: 'superseded' }],
+          });
+        }
+        return baseHandle(q);
+      };
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').click();
+      await card.getByRole('radio').nth(0).click();
+      await card.getByRole('button', { name: /Envoyer/ }).click();
+      await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+
+      /** Type in the successor's free-text box, then poll as the old question leaves the board. */
+      await awake(page);
+      const check = card.getByRole('button', { name: 'Vérifier et continuer' });
+      if (await check.count()) {
+        await check.click();
+        await awake(page);
+      }
+      await card.locator('[data-option-other]').click();
+      const box = card.getByRole('textbox');
+      await box.fill('Je réponds à la nouvelle');
+      await box.focus();
+
+      after = true;
+      if (listed) rig.chat.factory.orders[0].action = 'answer its question: `fleet context --question q-next`';
+      await poll(page);
+      await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+      await expect(sheet(page)).not.toContainText('Cette question n’attend plus ta réponse');
+      await expect(box).toBeFocused();
+      await expect(box).toHaveValue('Je réponds à la nouvelle');
+      await page.keyboard.type(' !');
+      await expect(box).toHaveValue('Je réponds à la nouvelle !');
+
+      /** A second poll keeps the successor and typed text intact. */
+      await poll(page);
+      await expect(box).toHaveValue('Je réponds à la nouvelle !');
+    });
+  }
 });

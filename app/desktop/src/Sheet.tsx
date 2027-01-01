@@ -403,7 +403,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     if (currentLost && carried.some((one) => one.question?.id === currentLost?.question?.id)) currentLost = undefined;
     if (currentItem?.question?.id) {
       const same = carried.find((one) => one.question?.id === currentItem?.question?.id);
+      const followed = !same && successor?.of === currentItem.question.id ? successor.id : undefined;
       if (same) currentItem = same;
+      else if (followed) currentItem = carried.find((one) => one.question?.id === followed) ?? currentItem;
       else {
         const goneId = currentItem.question.id;
         const wasCommitted = !!question?.committed.includes(goneId);
@@ -448,9 +450,15 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     setRemitted(undefined);
   }
   if (successor && (!currentItem?.question?.id || successor.of !== currentItem.question.id)) setSuccessor(undefined);
-  const otherOrderQuestions = carried.filter((one) => one.question?.id !== currentItem?.question?.id);
+  const shownQuestionId = inlineQuestion?.id ?? currentItem?.question?.id;
+  const otherOrderQuestions = carried.filter(
+    (one) => one.question?.id !== currentItem?.question?.id && one.question?.id !== shownQuestionId,
+  );
   const otherWaits = (question?.waits ?? []).filter(
-    (one) => one.question?.id !== currentItem?.question?.id && !otherOrderQuestions.includes(one),
+    (one) =>
+      one.question?.id !== currentItem?.question?.id &&
+      one.question?.id !== shownQuestionId &&
+      !otherOrderQuestions.includes(one),
   );
   const nextQuestions = [...otherOrderQuestions, ...otherWaits];
   const reachQuestion = question

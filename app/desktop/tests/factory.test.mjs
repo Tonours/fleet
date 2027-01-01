@@ -570,6 +570,16 @@ test('of what waits for the owner the oldest comes first, and the others stay in
   assert.deepEqual(ranked(orders).map(({ id }) => id), ['old', 'of an older daemon', 'new', 'its agent', 'its reviewer']);
 });
 
+test('a long wait on GitHub is not counted for its owner, nor put before what goes on', () => {
+  const said = 'a long wait on GitHub since 2026-12-15T05:00:00.000Z: its CI has not ended on the last commit of PR #7, and its agent has nothing to do. Look at its runs on GitHub. The order goes on by itself once they end';
+  const goes = { ...order('building'), id: 'goes on' };
+  const long = { ...order('checking', { who: 'owner', action: said, hold: said, waitsSince: 1 }), id: 'long' };
+  const merge = { ...order('ready', { who: 'owner', action: 'merge x on GitHub', waitsSince: 8 }), id: 'merge' };
+  const open = [goes, long, merge];
+  assert.deepEqual(ranked(open).map(({ id }) => id), ['merge', 'goes on', 'long']);
+  assert.equal(waitingIn({ open }, { desktop: { missions: [] } }), 1);
+});
+
 test('the checks that nothing requires are told beside the merge, and nowhere else', () => {
   const read = (own) => ({ failed: [], more: 0, running: false, whole: true, ...own });
   const merge = (optional, more = {}) => order('ready', { who: 'owner', action: 'merge x on GitHub', pr: { weakened: [], optional }, ...more });

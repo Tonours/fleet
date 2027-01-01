@@ -4,7 +4,7 @@
  */
 import type { Member } from './desktop';
 import type { StepPhase } from './flow';
-import { isContested, isGiven, objectionsOf, pieceName, say, type FullOrder, type OrderRow, type Piece } from './factory.ts';
+import { isContested, isGiven, objectionsOf, pieceName, say, slow, type FullOrder, type OrderRow, type Piece } from './factory.ts';
 import { capital } from './names.ts';
 import { inWords } from './waiting.ts';
 
@@ -84,7 +84,6 @@ const failed = /^the (\w+) review failed (\d+) times: (.+)\. Mend it, then `flee
 const moves = /^the change still moves after (\d+) (\w+) reviews\. /;
 const folder = /^(\d+) open PRs come from its folder: (.+)\. Only #(\d+) carries the order\. /s;
 const silent = /^no check ran on PR #\d+ and (.+) requires none, so nothing proves the change\. /s;
-const slow = /^a long wait on GitHub since (\S+): /;
 /** An older daemon names none of the PRs, and holds every order of a branch that has no rule. */
 const older = { several: /^its branch has (\d+) open PRs: /, unruled: /^(.+) requires no status check, so nothing proves the change: / };
 

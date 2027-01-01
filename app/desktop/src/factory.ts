@@ -537,8 +537,11 @@ export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSi
 export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
 /** Fleet has it on record, and its agent is not there yet. */
 export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
+/** GitHub takes long: the daemon tells its owner, who has nothing to do, and it goes on by itself. */
+export const slow = /^a long wait on GitHub since (\S+): /;
+const isSlow = ({ hold }: OrderRow) => slow.test(hold ?? '');
 /** Its owner has the next move. */
-export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order);
+export const isMine = (order: OrderRow) => order.who === 'owner' && !isHalted(order) && !isSlow(order);
 
 /** Fleet's own command does not run: one thing to mend, however many orders it holds. */
 export interface Outage {

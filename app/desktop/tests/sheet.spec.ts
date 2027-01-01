@@ -459,6 +459,35 @@ test('Files that moved again while Fleet caught up with the ones before are read
   await expect(merge).toHaveCount(0);
 });
 
+test('Files that came while the sheet was away are not merged before Fleet has checked them', { tag: '@flow' }, async ({ page }) => {
+  const { chat, pull } = await read(page, ready());
+  await up(page);
+  pull.head = '2'.repeat(40);
+  pull.files = [changed('src/auth/returnTo.ts', {}, 'return')];
+  await poll(page);
+  await lineOf(page, 'redirection').click();
+  await expect(part(page, 'Changement')).toContainText('returnTo.ts');
+  await expect(act(page)).toContainText('Fleet n’a pas encore contrôlé ce commit.');
+  const merge = act(page).getByRole('link', { name: 'Fusionner #241' });
+  await expect(merge).toHaveCount(0);
+  chat.factory.orders = [second(ready())];
+  await expect(merge).toBeVisible();
+});
+
+test('A merge that waits for its commit still does once the files are out of reach', { tag: '@flow' }, async ({ page }) => {
+  let gone = false;
+  const { pull } = await read(page, ready(), { adjust: (board) => { if (gone) for (const group of board.prs?.groups ?? []) group.items = []; } });
+  pull.head = '2'.repeat(40);
+  await poll(page);
+  await next(page, 'Un nouveau commit est là').click();
+  const waits = act(page).getByText('Fleet n’a pas encore contrôlé ce commit.');
+  await expect(waits).toBeVisible();
+  gone = true;
+  await poll(page);
+  await expect(part(page, 'Changement')).not.toContainText('afterLogin.ts');
+  await expect(waits).toBeVisible();
+});
+
 for (const [what, same] of [['commit', false], ['version of the same commit', true]] as const)
   test(`A review of the ${what} before is not shown under the next one`, { tag: '@flow' }, async ({ page }) => {
     const { chat } = await read(page, contested());

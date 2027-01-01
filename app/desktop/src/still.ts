@@ -17,14 +17,14 @@ function covered(box: HTMLElement) {
 /**
  * What is read stays in its place when something comes, leaves or changes height above it: Safari does not see to
  * that. A box that shows again has its place back. What holds the view is the first row in it, by its `data-target`:
- * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. Once asked for
- * its end, it follows it until the owner goes up or presses something in it, and again once they are back there. It
- * stops where what comes would take its own first line out of the view, or what the owner asked. The card of another
- * work at its foot is nothing of it. All that scrolls is in one element. Where rows stand side by side, `reads` names
- * the one to hold before the others.
+ * a reading can draw the same one somewhere else. At the top nothing is held: what comes there shows. A field where one
+ * writes holds it before them all, and at the top too. Once asked for its end, it follows it until the owner goes up or
+ * presses something in it, and again once they are back there. It stops where what comes would take its own first line
+ * out of the view, or what the owner asked. The card of another work at its foot is nothing of it. All that scrolls is
+ * in one element. Where rows stand side by side, `reads` names the one to hold before the others.
  */
 export function useStill(box: RefObject<HTMLElement | null>, reorder = false, reads?: () => string | undefined) {
-  const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }> }>({ top: 0, end: 0, rows: [] });
+  const place = useRef<{ top: number; end: number; rows: Array<{ row: string; at: number }>; writes?: boolean }>({ top: 0, end: 0, rows: [] });
   const height = useRef(0);
   const away = useRef(false);
   /** Its end, once it was asked for. */
@@ -66,12 +66,16 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     const edge = start + (over ? over + 1 : 0);
     const candidates = [...el.querySelectorAll<HTMLElement>('[data-target]')];
     if (!reorder) {
+      const at = document.activeElement;
+      const own = at instanceof HTMLTextAreaElement && el.contains(at) ? at.closest<HTMLElement>('[data-target], [data-level]') : null;
+      /** What stands in a margin goes with the row that it is level with. */
+      const field = own?.dataset.level ? candidates.find((row) => row.dataset.target === own.dataset.level) : own;
       const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
       const wanted = reads?.();
-      const first = (wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0];
+      const first = field ?? ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0]);
       /** When it leaves, the next one that shows holds the view. */
       const rows = first ? [first, ...under.filter((row) => row !== first && row.getBoundingClientRect().top < bottom)] : [];
-      place.current = { top: el.scrollTop, end: end(), rows: rows.map((row) => ({ row: row.dataset.target!, at: offset(el, row) })) };
+      place.current = { top: el.scrollTop, end: end(), rows: rows.map((row) => ({ row: row.dataset.target!, at: offset(el, row) })), writes: !!field };
       return;
     }
     const rows = candidates
@@ -89,7 +93,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       away.current = true;
       return;
     }
-    const { top, end: ended, rows } = place.current;
+    const { top, end: ended, rows, writes } = place.current;
     if (away.current) el.scrollTop = top;
     away.current = false;
     if (follows.current && owner.starts) {
@@ -113,7 +117,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     } else if (rows.length) {
       /** When a gap fills, hold the first line below it, even at the top. */
       const next = keep && rows.find(({ row }) => row === keep);
-      const anchors = next ? [next] : top > 0 ? rows : [];
+      const anchors = next ? [next] : top > 0 || writes ? rows : [];
       const there = anchors.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
         return node ? [offset(el, node) - at] : [];
@@ -162,10 +166,12 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       read();
     };
     const press = ({ target }: Event) => {
-      if ((target as Element).closest('button:not([data-part=call] *), summary, a') && follows.current) follows.current = false;
+      if ((target as Element).closest('button:not([data-part=call] *), summary, a, [data-line]') && follows.current) follows.current = false;
     };
     el.addEventListener('scroll', scrolled, { passive: true });
     el.addEventListener('click', press);
+    el.addEventListener('focusin', read);
+    el.addEventListener('focusout', read);
     const free = owner.attach(el);
     return () => {
       /** A page that is kept leaves with its effects, and Safari forgets where it was. */
@@ -175,6 +181,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       support.current?.remove();
       sizes.disconnect();
       el.removeEventListener('click', press);
+      el.removeEventListener('focusin', read);
+      el.removeEventListener('focusout', read);
       el.removeEventListener('scroll', scrolled);
     };
   }, [box]);

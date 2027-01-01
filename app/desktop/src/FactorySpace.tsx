@@ -7,6 +7,7 @@ import { cn } from '#lib/utils';
 import { useBack } from './back';
 import { dateLabel, dated } from './board';
 import { CallRow, Hearing } from './Call';
+import { useLeftToSend } from './corrections';
 import type { Member, Scope } from './desktop';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { improvementsOf, improvingOf, isHalted, isMine, ordersOf, outageOf, ranked, sinceOf, waitingIn, type OrderRow } from './factory';
@@ -20,6 +21,10 @@ import { NewWork, useLaunch } from './NewWork';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
+
+function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
+  return useLeftToSend(scope, pr.url) ? <span>À renvoyer</span> : <PullButton pr={pr} merge short />;
+}
 
 type View = 'open' | 'closed' | 'study' | 'lines' | 'new';
 
@@ -373,7 +378,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
                 <span className="order-doing">
                   {/* What the owner can do at once says more than the state. */}
                   {act === 'Fusionner' && one.pr ? (
-                    <PullButton pr={one.pr} merge short />
+                    <Merge scope={scope} pr={one.pr} />
                   ) : reach ? (
                     <Button variant="outline" className="py-0.25" onClick={reach}>
                       Répondre

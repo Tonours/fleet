@@ -1,0 +1,78 @@
+name: mac build (temporary)
+on:
+  push:
+    branches: ['tmp/mac-build-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  binaries:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git checkout --quiet --detach HEAD~1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: cargo build --release --locked --bins
+      - name: Package the binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/out/bin"
+          for name in fleet fleet-daemon fleet-service fleet-context-size fleet-smoke-herdr; do
+            lipo "target/release/$name" -verify_arch arm64
+            install -m 0755 "target/release/$name" "$RUNNER_TEMP/out/bin/$name"
+          done
+          git rev-parse HEAD > "$RUNNER_TEMP/out/COMMIT"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/out/TREE"
+          status=0
+          "$RUNNER_TEMP/out/bin/fleet" </dev/null >/dev/null 2>&1 || status=$?
+          test "$status" -eq 2
+          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/fleet-macos-arm64.tar.gz" -C "$RUNNER_TEMP/out" COMMIT TREE bin
+          shasum -a 256 "$RUNNER_TEMP/fleet-macos-arm64.tar.gz" "$RUNNER_TEMP"/out/bin/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-macos-arm64
+          path: ${{ runner.temp }}/fleet-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+  application:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - run: git checkout --quiet --detach HEAD~1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - run: |
+          cd app/desktop
+          npm ci --no-fund --no-audit
+          npm run package
+      - name: Archive the application
+        run: |
+          app="app/desktop/src-tauri/target/release/bundle/macos/Fleet Desktop.app"
+          lipo "$app/Contents/MacOS/fleet-desktop" -verify_arch arm64
+          mkdir "$RUNNER_TEMP/desktop"
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/desktop/TREE"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/desktop/fleet-desktop-macos-arm64.zip"
+          ditto -x -k "$RUNNER_TEMP/desktop/fleet-desktop-macos-arm64.zip" "$RUNNER_TEMP/unpacked"
+          codesign --verify --strict "$RUNNER_TEMP/unpacked/Fleet Desktop.app"
+          shasum -a 256 "$RUNNER_TEMP/desktop/fleet-desktop-macos-arm64.zip" "$app/Contents/MacOS/fleet-desktop"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fleet-desktop-macos
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: error
+          retention-days: 1

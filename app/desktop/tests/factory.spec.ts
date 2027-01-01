@@ -287,14 +287,19 @@ const lives: [string, OrderPhase[], string][] = [
   ['when ready to merge', ['ready'], 'En cours'],
   ['once it is over', ['delivered', 'abandoned'], 'Terminés'],
 ];
-for (const [when, phases, where] of lives) {
+/** Each case opens a page and comes back: a test takes a few, so that a slow machine still has time for them. */
+const few = 8;
+const shares = lives.flatMap(([when, phases, where]) => {
+  const own = [...cases.entries()].filter(([i]) => phases.includes(every[i].phase));
+  return Array.from({ length: Math.ceil(own.length / few) }, (_, n) => ({ when: n ? `${when}, part ${n + 1}` : when, where, some: own.slice(n * few, (n + 1) * few) }));
+});
+for (const { when, where, some } of shares) {
   test(`The line of an order, its page and its steps say one thing ${when}`, { tag: '@flow' }, async ({ page }) => {
     test.slow();
     await start(page, every);
     await enter(page);
     await show(page, where);
-    for (const [i, { word, now, then, own, act: acts }] of cases.entries()) {
-      if (!phases.includes(every[i].phase)) continue;
+    for (const [i, { word, now, then, own, act: acts }] of some) {
       const line = list(page).locator(`[data-order=cas-${i}]`);
       if (acts !== 'Fusionner') await expect(word === stopped ? list(page).locator('.order-halted') : line.locator('.order-doing')).toContainText(word);
       await line.locator('[data-item]').click();

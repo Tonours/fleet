@@ -7,7 +7,7 @@ import { setSingleKeys, useSingleKeys } from './singleKeys';
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<InBar, string> = { day: 'A', factory: 'U', reviews: 'R' };
+const letters: Record<InBar, string> = { day: 'A', factory: 'U' };
 
 const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
   [

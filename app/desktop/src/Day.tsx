@@ -70,6 +70,8 @@ interface Props {
   notes?: ReactNode;
   /** Existing review requests not already reachable from a PR row on this page. */
   requests?: ReactNode;
+  /** Quiet tracked reviews, GitHub completeness gaps, and archive pagination kept folded on the day. */
+  followedReviews?: ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
@@ -503,7 +505,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, requests, followedReviews, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -687,6 +689,7 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
         </div>
       )}
       {!reading && requests}
+      {!reading && followedReviews}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

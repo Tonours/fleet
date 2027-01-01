@@ -123,6 +123,8 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
+        watch: [],
+        history: { ...board.desktop.history, items: [], next: null, total: 0 },
         missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane, run = '' }, i) => ({
           id: 'thread:' + id,
           name: slug,

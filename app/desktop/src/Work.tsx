@@ -10,11 +10,6 @@ import { identity } from './requests';
 import { PersonalDetail } from './PersonalDetail';
 import { PullLink } from './WebLink';
 
-/** The second line of a row. */
-export const sentence = 'block text-sm text-muted-foreground';
-
-export const heading = 'mt-6 mb-1 text-sm font-semibold text-foreground';
-
 /** When GitHub last answered. Fleet reads it again by itself, so there is nothing to retry here. */
 export function githubDate(board: Reading) {
   const at = board.prs?.readAt ?? board.sources.find((s) => s.name.toLowerCase() === 'github')?.readAt;

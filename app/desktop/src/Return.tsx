@@ -23,7 +23,7 @@ import { presses } from './presses';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
-const wireSpace = (space: Space): WireSpace => (space === 'reviews' ? 'reviews' : 'feed');
+const wireSpace = (): WireSpace => 'feed';
 
 const categories: Record<ReturnCategory, string> = {
   relaunch: 'Relance acceptée, résultat non vérifié',
@@ -102,10 +102,10 @@ export function useReturn(
   const pending = useRef(new Set<WireSpace>());
   const reading = useRef(false);
   const alive = useRef(true);
-  const here = useRef<WireSpace>(wireSpace(space));
+  const here = useRef<WireSpace>(wireSpace());
   const current = useRef(scope);
   current.current = scope;
-  const mapped = wireSpace(space);
+  const mapped = wireSpace();
   const waiting = returning === scope.board.desktop;
   const enabled = scope.board.desktop.dialogue && !scope.disabled;
 
@@ -129,9 +129,9 @@ export function useReturn(
 
   useLayoutEffect(() => {
     here.current = mapped;
-    if (mapped !== 'feed')
+    if (space !== 'day' && space !== 'agent')
       setPreview((p) => (p?.read ? { ...p, summary: null, decided: undefined, read: false } : p));
-  }, [mapped]);
+  }, [mapped, space]);
 
   useEffect(() => {
     if (!enabled) {

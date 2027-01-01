@@ -162,9 +162,9 @@ for (const [name, trigger, what, zIndex, line] of [
       }),
     ).toEqual({ duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', zIndex, moves: 0, named: 0 });
     // The page behind it answers.
-    await visit(page, 'Reviews');
-    await expect(here(page)).toHaveText(/^Reviews/);
-    await allGo(2);
+    await visit(page, 'Aujourd’hui');
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await allGo(1);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await visit(page, 'Usine');

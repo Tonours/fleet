@@ -694,7 +694,6 @@ const under = (page: Page) =>
 const old = { id: 'order:old', order: 'old', name: 'Retirer l’ancien menu', page: { to: 'order' } };
 for (const [name, size, goes] of [
   ['Usine in one column', { width: 1024, height: 768 }, (page: Page) => visit(page, 'Usine')],
-  ['Reviews', { width: 1440, height: 900 }, (page: Page) => visit(page, 'Reviews')],
   ['an order that cannot be read', { width: 1440, height: 900 }, async (page: Page) => {
     await place(page, old.name).click();
     await expect(sheet(page).getByRole('button', { name: 'Lire à nouveau' })).toBeVisible();
@@ -913,7 +912,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const)
     expect(await read()).toEqual(reducedMotion === 'reduce' ? [] : [rises]);
     await wait('mail');
     await expect(call(page)).toContainText('et 1 autre');
-    await visit(page, 'Reviews');
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await visit(page, 'Usine');
     await expect(page.locator('.call-row').locator(call(page))).toHaveCount(1);
     await later(page).press('Enter');
     await expect(call(page)).toHaveAccessibleName(/^Notifications/);

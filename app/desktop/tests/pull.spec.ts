@@ -555,8 +555,8 @@ test('A page that is hidden reads nothing, and reads again when it shows', { tag
   const { pull, refresh } = await start(page);
   await rows(page).nth(1).locator('summary').click();
   const list = async () => {
-    await visit(page, 'Reviews');
-    await expect(page.getByRole('heading', { name: 'Reviews' })).toBeVisible();
+    await visit(page, 'Aujourd’hui');
+    await expect(page.locator('[data-part=day]')).toBeVisible();
   };
   for (const [red, fact, leave, back] of [
     ['espace', 'Draft', list, () => opens(page, 'Iris')],
@@ -596,7 +596,7 @@ test('A reading that failed keeps the title and the link, and is made again on d
   await expect.poll(() => pull.parts()).toEqual(['detail', 'files 1', 'detail', 'files 1']);
   await expect(failed).toBeVisible();
   pull.state.answer = undefined;
-  await visit(page, 'Reviews');
+  await visit(page, 'Aujourd’hui');
   await opens(page, 'Iris');
   await expect(rows(page)).toHaveCount(3);
   await expect(failed).toHaveCount(0);

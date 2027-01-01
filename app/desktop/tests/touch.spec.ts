@@ -521,16 +521,6 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await confirm(page, 'Envoyer la demande');
     return [panel.getByLabel(/^Horodatage Slack/), panel.getByRole('button', { name: 'Vérifier dans Slack' })];
   },
-  /** It acts as one types. */
-  async 'the filter of the reviews'(page, _, adjust) {
-    await open(page, (board) => {
-      adjust?.(board);
-      board.prs!.requests = Array.from({ length: 9 }, (_, i) => ({ repo: 'atelier/app', number: 100 + i, title: 'Avis ' + i }));
-    }, true, true);
-    await visit(page, 'Reviews');
-    const filter = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
-    return [filter, filter];
-  },
 };
 
 /** Both whole over the keyboard: at the first touch, after a word, which moves nothing, then once the text is longer than its box. */
@@ -856,7 +846,6 @@ for (const [what, held, phone, stale] of [
   ['a new order', 'sideways', sideways, true],
   ['a free answer', 'sideways', sideways, true],
   ['a free answer from the day', 'sideways', sideways, true],
-  ['the filter of the reviews', 'sideways', sideways, true],
 ] as const)
   test(`on a device that is full${stale ? ', with a source that is late' : ''}, the keyboard of a phone held ${held} covers neither ${what} nor its button`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize(phone[0]);

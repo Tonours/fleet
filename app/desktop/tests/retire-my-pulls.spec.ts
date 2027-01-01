@@ -19,10 +19,7 @@ test('Mes PR is retired from navigation, shortcuts, help, and search', { tag: '@
     true,
     { now },
   );
-  await offered(page, ['Reviews']);
-  await otherViews(page).click();
-  await expect(page.getByRole('menuitem', { name: /Mes PR/ })).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await expect(otherViews(page)).toHaveCount(0);
 
   await page.locator('[data-part=day] h1').focus();
   for (const key of ['p', 'h', '3']) {

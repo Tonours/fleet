@@ -8,6 +8,7 @@ import { memberState, pullState } from './facts.ts';
 import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
 import { watchdog } from './question.ts';
+import { assess, grouped } from './reviewState.ts';
 import { asks, kindOf } from './subjects.ts';
 import { inWords, some, type Waiting } from './waiting.ts';
 
@@ -210,11 +211,32 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
   /** An agent that waits for its owner, when the reading leaves out what it asks. */
   const calling = ({ pane }: Member) =>
     ({ ...ofState[pane?.state === 'blocked' ? 'Débloquer' : 'Répondre'], mark: 'attention', word: callsFor(pane?.state), asks: [] } as const);
-  /** The reviews that colleagues ask of the owner. The agent or the order that has such a PR is one work with it, from its start to its end. */
+  /** The reviews that colleagues ask of the owner, and tracked reviews with an alert. The agent or the order that has such a PR is one work with it, from its start to its end. */
+  const assessedReviews = grouped(board).map(assess);
+  const reviewAlerts = new Map(
+    assessedReviews
+      .filter((item) => item.causes.length > 0)
+      .map((item) => [pullKey('reviews', item.group), item] as const),
+  );
   const reviews = new Map((board.prs?.requests ?? []).map((pr) => {
     const key = pullKey('reviews', pr);
-    const says = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
-    return [key, { ...rowOf('reviews', pr), key: `pull:${key}`, gesture: 'read', act: 'Relire la PR', mark: 'attention', says, word: 'À relire', asks: [] }] as const;
+    const alert = reviewAlerts.get(key);
+    const failed = alert ? alert.observationFailed || alert.current.some((r) => r.failed) : false;
+    const baseSays = pr.author ? `${pr.author} te demande une relecture.` : 'On te demande une relecture.';
+    const says = alert ? `${baseSays} · ${alert.causes.join(' · ')}` : baseSays;
+    return [
+      key,
+      {
+        ...rowOf('reviews', pr),
+        key: `pull:${key}`,
+        gesture: 'read',
+        act: 'Relire la PR',
+        mark: failed ? 'destructive' : 'attention',
+        says,
+        word: failed ? 'Échec' : 'À relire',
+        asks: [],
+      },
+    ] as const;
   }));
 
   const threads = new Set<string>();
@@ -329,6 +351,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     for (const pr of items) {
       const teller = /^Order (.+) says when it may ship$/.exec(pr.fact)?.[1];
       if (pulls.has(prOf(pr)) || orders.some(({ id }) => id === teller)) continue;
+      pulls.add(prOf(pr));
       const says = pullState(pr.fact, board);
       const work = { ...rowOf('personal', pr), key: `pull:${prOf(pr)}`, says, word: brief(says) };
       const own = pr.forYou ? ofPull[group] : undefined;
@@ -336,6 +359,22 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       else day.going.push({ ...work, mark: 'resting' });
     }
   day.waits.push(...reviews.values());
+  for (const item of assessedReviews) {
+    if (item.group.requested || !item.causes.length) continue;
+    if (pulls.has(prOf(item.group))) continue;
+    const key = pullKey('reviews', item.group);
+    const failed = item.observationFailed || item.current.some((r) => r.failed);
+    day.waits.push({
+      ...rowOf('reviews', { repo: item.group.repo, number: item.group.number, title: '' }),
+      key: `pull:${key}`,
+      gesture: 'read',
+      act: 'Vérifier la relecture',
+      mark: failed ? 'destructive' : 'warning',
+      says: item.causes.join(' · '),
+      word: failed ? 'Échec' : 'À vérifier',
+      asks: [],
+    });
+  }
 
   // What no work of the reading asks: an effect without an agent, a folder to trust, an agent that has left.
   for (const one of [...alone, ...[...asked.values()].flat()]) {

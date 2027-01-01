@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
+import { caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
 import { act, agent, checking, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -609,7 +609,8 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of ['Reviews', 'Aujourd’hui'] as const) await visit(page, name);
+    await machine(page);
+    await visit(page, 'Aujourd’hui');
     await is(4);
     await page.reload();
     await is();
@@ -762,29 +763,6 @@ async function put(page: Locator, field: Locator, head: Locator, to: number) {
   await expect.poll(() => under(field, head)).toBe(to);
 }
 
-/** Enough of them to be filtered, on a page longer than its window. */
-const lists: Parameters<typeof open>[1] = ({ prs }) => {
-  const [group] = prs!.groups!;
-  group.items = Array.from({ length: 14 }, (_, i) => ({ ...group.items[0], number: 300 + i }));
-  prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
-};
-
-test('A filter in Reviews stays where the owner writes it and clears the pinned head', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Reviews');
-  const field = page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true });
-  await field.fill('a');
-  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
-  await stays(field, (is) => late(page, rig, is));
-
-  await page.setViewportSize({ width: 1280, height: 820 });
-  const head = page.getByRole('region', { name: 'Reviews' }).locator('[data-part=head]');
-  await put(page.getByRole('main'), field, head, 10);
-  await late(page, rig, true);
-  await expect.poll(() => under(field, head)).toBe(0);
-});
-
 test('A page goes down under a strip, with its first lines, once nobody writes there', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const one = places['an order'];
@@ -879,7 +857,11 @@ test('the works stay under the finger while less than half of an answer shows ov
 
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
-  const rig = await open(page, lists, true, true);
+  const rig = await open(page, ({ prs }) => {
+    const [group] = prs!.groups!;
+    group.items = Array.from({ length: 14 }, (_, i) => ({ ...group.items[0], number: 300 + i }));
+    prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
+  }, true, true);
   await page.locator('[data-part=day] input[type=radio]').first().focus();
   await late(page, rig, true);
   await expect.poll(() => page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);

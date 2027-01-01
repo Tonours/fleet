@@ -15,7 +15,7 @@ const SNAPSHOT_MS = 98;
 /** What the owner reads first in each space, and how many of it fit a 1280x800 window. */
 const CONTENT = {
   'Aujourd’hui': { selector: '[data-part=ask-decision] label:has(input:enabled)', count: 2 },
-  Reviews: { selector: '[data-part=workspace] [data-item]', count: 1, text: 'Corriger les exemples' },
+  'Le Chief': { selector: '[data-part=chief-page]', count: 1, text: 'Ce qu’il fait pour toi' },
 };
 type Content = { selector: string; count: number; text?: string };
 
@@ -145,14 +145,13 @@ async function change(page: Page, key: string, label: keyof typeof CONTENT, prob
   await page.waitForFunction(() => window.settled !== undefined);
   if (probe) expect(await page.evaluate(() => window.before), label + ' before the click').toBe(false);
   if (probe) await expect.poll(() => page.evaluate(() => window.chosen()), label).toBe(true);
-  if (probe && label === 'Reviews') await expect(page.getByLabel('Détail de la review')).toContainText('#43');
   return page.evaluate(() => window.settled!);
 }
 
 test('P6 · opening and changing space', { tag: '@speed' }, async ({ browser }) => {
   test.setTimeout(900_000);
   const opened = builds.map((): number[] => []);
-  const spaces = [['1', 'Reviews'], ['0', 'Aujourd’hui']] as const;
+  const spaces = [['f', 'Le Chief'], ['0', 'Aujourd’hui']] as const;
   const changed = builds.map(() => spaces.map((): number[] => []));
   // The first round warms the browser and the file cache, and proves that each space answers.
   for (let trial = 0; trial <= TRIALS; trial++)
@@ -338,7 +337,7 @@ for (const [size, sizes] of Object.entries(SIZES))
               !!document.querySelector(seen)?.getClientRects().length === (name === 'Aujourd’hui'));
           }, [key, name, phone] as const);
         for (let turn = 0; turn < 6; turn++) {
-          await space('r', 'Reviews');
+          await space('f', 'Le Chief');
           keep('back to Aujourd’hui', await space('0', 'Aujourd’hui'));
         }
 

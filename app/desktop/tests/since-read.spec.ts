@@ -1224,6 +1224,81 @@ test('M1 & H4 · past 20 files, a base move keeps all loaded since pages, scroll
   expect(Math.abs(topAfter - topBefore)).toBeLessThan(80);
 });
 
+test('M1 · since pages that come before their wait is drawn are all read again when the base moves', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const b2 = 'd'.repeat(40);
+  let base = baseSha;
+  let minutes = 0;
+  const files50 = Array.from({ length: 50 }, (_, i) => changed(`src/f-${String(i).padStart(2, '0')}.ts`));
+  const at = () => new Date(now + minutes * 60_000).toISOString();
+  const rig = await open(
+    page,
+    (b) => {
+      setupBoard(b, { head: head2, sinceRead: true, withAgent: true });
+      b.at = at();
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  attachPersonal(
+    rig,
+    makePullHandler({
+      filesByHead: { [head2]: files50 },
+      calls: [],
+      getBase: () => base,
+      getAt: () => now + minutes * 60_000,
+      onSince: (req) => {
+        if (req.base && req.base !== base) return { version: 1, state: 'changed' };
+        const p = req.files ?? 1;
+        return {
+          version: 1,
+          state: 'ok',
+          at: at(),
+          head: req.head,
+          base,
+          since: req.since,
+          rewritten: false,
+          total: 50,
+          more: p * 20 < 50,
+          truncated: false,
+          files: files50.slice((p - 1) * 20, p * 20),
+        };
+      },
+    }),
+  );
+  await openPull(page, 'Affiner les droits', true);
+  await sinceBtn(page).click();
+  for (const count of [40, 50]) {
+    await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
+    await expect(fileRows(page)).toHaveCount(count);
+  }
+
+  /** The first page brings the answers of the others, which then come at once: no frame is drawn while they are awaited. */
+  await page.evaluate((b2) => {
+    type Query = { request?: { personal?: { base?: string; since?: string; files: number } } };
+    const host = window as unknown as { asked: number[]; __TAURI_INTERNALS__: { invoke: (name: string, query: Query) => Promise<unknown> } };
+    const native = host.__TAURI_INTERNALS__;
+    const invoke = native.invoke;
+    const ready = new Map<number, unknown>();
+    host.asked = [];
+    native.invoke = async (name, query) => {
+      const personal = query?.request?.personal;
+      if (!personal?.since || personal.base !== b2) return invoke(name, query);
+      host.asked.push(personal.files);
+      if (personal.files === 1)
+        for (const files of [1, 2, 3]) ready.set(files, await invoke(name, { ...query, request: { personal: { ...personal, files } } }));
+      return ready.get(personal.files);
+    };
+  }, b2);
+  base = b2;
+  minutes = 7;
+  await poll(page);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { asked: number[] }).asked)).toEqual([1, 2, 3]);
+  await expect(fileRows(page)).toHaveCount(50);
+});
+
 test('M2 & L3 · L on a file without a mark marks nothing else, and a reverted file correction says pas affichée ici in Tout', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.clock.install({ time: now });

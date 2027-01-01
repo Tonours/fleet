@@ -7033,9 +7033,9 @@ impl Studied {
     fn session(&self, order: &str, tool: &str, day: &str, outcome: &str) {
         db(&self.env)
             .execute(
-                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome)
-                    VALUES (hex(randomblob(8)), ?1, 'pane', ?2, '/work', ?3, ?4, ?4, ?5)",
-                rusqlite::params![self.env.run_id, tool, order, format!("{day}T00:00:00.000Z"), outcome],
+                "INSERT INTO sessions (id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome, launch)
+                    VALUES (hex(randomblob(8)), ?1, 'pane', ?2, '/work', ?3, ?4, ?4, ?5, json_object('home', ?6))",
+                rusqlite::params![self.env.run_id, tool, order, format!("{day}T00:00:00.000Z"), outcome, format!("{}/{tool}", self.env.dir)],
             )
             .expect("session");
     }

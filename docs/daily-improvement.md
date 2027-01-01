@@ -215,10 +215,12 @@ week with dismissals reports them under `learning.dismissals.unspecified`
 and leaves the other learning measures `null`. A later week can count
 a correction again. It cannot change an earlier frozen report.
 
-These are counts alone. Missing tables, unreadable values or more than 10,000
-matching rows make the affected group `null`. Zero means the query succeeded.
-Weeks saved by an earlier release may have no `factory` at all. The daily
-judge receives none of these aggregates.
+These are counts alone. Missing tables or unreadable values make the affected
+group `null`. Zero means the query succeeded. More than 10,000 matching rows
+from one source make the weekly audit unavailable with reason
+`audit-source-limit`. The week remains open for a later retry.
+Weeks saved by an earlier release may have no `factory` at all. The daily judge
+receives none of these aggregates.
 
 A reader of `audit.json` sees the window,
 selected/available counts, coverage and links. Missing files, unavailable reads,

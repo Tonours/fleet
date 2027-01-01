@@ -3,7 +3,7 @@
 
 use super::{Order, Orders};
 use crate::daemon::socket::CallResult;
-use crate::harness::transcripts::{Budget, Homes, TranscriptKind, cwd_forms, study_files};
+use crate::harness::transcripts::{Budget, TranscriptKind, cwd_forms, study_files};
 use crate::storage::db::SessionRecord;
 use crate::time::{iso_string, parse_ms};
 use serde_json::{Value, json};
@@ -147,9 +147,7 @@ impl Orders {
             return Ok((windows, 0));
         };
         'panes: for pane in sessions {
-            let (Some(kind), Some(cwd)) =
-                (TranscriptKind::parse(&pane.harness), pane.cwd.as_deref())
-            else {
+            let Some(cwd) = pane.cwd.as_deref() else {
                 continue;
             };
             let to = pane.ended_at.as_deref().unwrap_or(closed).min(closed);
@@ -160,10 +158,21 @@ impl Orders {
             if windows.len() >= 32
                 || from > to
                 || parse_ms(from).is_none()
+                || TranscriptKind::parse(&pane.harness).is_none()
                 || !Path::new(cwd).is_absolute()
             {
                 continue;
             }
+            let Some(launch) = pane
+                .launch
+                .as_deref()
+                .and_then(|v| serde_json::from_str::<Value>(v).ok())
+            else {
+                continue;
+            };
+            let Some(home) = launch_home(&launch) else {
+                continue;
+            };
             let forms = cwd_forms(cwd);
             let mut handover = None;
             for (other, overlaps) in self.storage.concurrent_session_dirs(pane, to)? {
@@ -178,14 +187,6 @@ impl Orders {
                 handover = Some(iso_string(end - 1));
             }
             let to = handover.as_deref().unwrap_or(to);
-            let launch: Value = pane
-                .launch
-                .as_deref()
-                .and_then(|v| serde_json::from_str(v).ok())
-                .unwrap_or_default();
-            let Some(home) = launch_home(&launch, kind, &self.homes) else {
-                continue;
-            };
             let requested = (launch["harness"]["kind"] == pane.harness)
                 .then(|| launch["harness"]["model"].as_str())
                 .flatten();
@@ -217,16 +218,10 @@ impl Orders {
     }
 }
 
-fn launch_home<'a>(
-    launch: &'a Value,
-    kind: TranscriptKind,
-    configured: &'a Homes,
-) -> Option<&'a str> {
-    // A recorded null needs the default captured at launch. An older
-    // explicit null cannot tell which account the pane used.
+fn launch_home(launch: &Value) -> Option<&str> {
+    // Historical discovery requires the effective home recorded at launch.
     let home = match launch.get("home") {
-        None => configured.of(kind),
-        Some(Value::Null) => launch["traceHome"].as_str()?,
+        None | Some(Value::Null) => launch["traceHome"].as_str()?,
         Some(value) => value.as_str()?,
     };
     Path::new(home).is_absolute().then_some(home)
@@ -246,30 +241,30 @@ fn candidates(pane: &Value, budget: &mut Budget) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::transcripts::resolve_homes;
 
     #[test]
-    fn a_recorded_default_home_survives_a_change_of_account() {
-        let configured = resolve_homes(&Default::default(), Some("/current"));
-        for kind in [
-            TranscriptKind::Codex,
-            TranscriptKind::Claude,
-            TranscriptKind::Pi,
+    fn a_study_requires_a_home_recorded_at_launch() {
+        assert_eq!(
+            launch_home(&json!({"home":null,"traceHome":"/original"})),
+            Some("/original")
+        );
+        assert_eq!(
+            launch_home(&json!({"traceHome":"/original"})),
+            Some("/original")
+        );
+        assert_eq!(
+            launch_home(&json!({"home":"/recorded","traceHome":"/ignored"})),
+            Some("/recorded")
+        );
+        for launch in [
+            Value::Null,
+            json!({}),
+            json!({"home":null}),
+            json!({"home":42}),
+            json!({"home":"relative"}),
+            json!({"home":null,"traceHome":"relative"}),
         ] {
-            let home = |launch| launch_home(&launch, kind, &configured).map(str::to_owned);
-            assert_eq!(
-                home(json!({"home":null,"traceHome":"/original"})).as_deref(),
-                Some("/original")
-            );
-            assert_eq!(home(json!({"home":null})), None);
-            assert_eq!(
-                home(json!({"home":"/recorded"})).as_deref(),
-                Some("/recorded")
-            );
-            assert_eq!(home(json!({})).as_deref(), Some(configured.of(kind)));
-            assert_eq!(home(Value::Null).as_deref(), Some(configured.of(kind)));
-            assert_eq!(home(json!({"home":42})), None);
-            assert_eq!(home(json!({"home":"relative"})), None);
+            assert_eq!(launch_home(&launch), None, "{launch}");
         }
     }
 }

@@ -3274,9 +3274,9 @@ fn a_study_keeps_its_pane_after_a_clock_rollback_but_not_a_predecessors_retained
         .unwrap();
         let pane = |id, from, to| {
             conn.execute(
-                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
-                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,'ended')",
-                rusqlite::params![id, made.env.run_id, from, to],
+                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch)
+                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,'ended',json_object('home',?5))",
+                rusqlite::params![id, made.env.run_id, from, to, format!("{}/codex", made.env.dir)],
             ).unwrap();
         };
         // The predecessor was pruned. Its retained session looks newer.
@@ -3365,8 +3365,9 @@ fn trace_windows_exclude_aliases_of_a_shared_cwd_and_assign_a_handover_once() {
             ("first", "claude", &real, "o-n0", from, middle),
             ("second", "claude", &alias, "o-n0", middle, end),
         ] {
-            conn.execute("INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome) VALUES(?1,?2,'pane',?3,?4,?5,?6,?7,'ended')",
-                rusqlite::params![id,made.env.run_id,harness,cwd.to_str().unwrap(),thread,start,stop]).unwrap();
+            conn.execute("INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch)
+                VALUES(?1,?2,'pane',?3,?4,?5,?6,?7,'ended',json_object('home',?8))",
+                rusqlite::params![id,made.env.run_id,harness,cwd.to_str().unwrap(),thread,start,stop,format!("{}/{harness}",made.env.dir)]).unwrap();
         }
         made.call(json!({"act":"run"})).await.unwrap();
         made.settled().await;
@@ -3401,10 +3402,11 @@ fn an_overlap_at_a_handover_omits_both_ambiguous_windows() {
             ("after", "o-n0", "00:02", "00:04"),
         ] {
             conn.execute(
-                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
-                 VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended')",
+                "INSERT INTO sessions(id,run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch)
+                 VALUES(?1,?2,'pane','codex',?3,?4,?5,?6,'ended',json_object('home',?7))",
                 rusqlite::params![id, made.env.run_id, made.repo, thread,
-                    format!("2026-11-30T{start}:00.000Z"), format!("2026-11-30T{stop}:00.000Z")],
+                    format!("2026-11-30T{start}:00.000Z"), format!("2026-11-30T{stop}:00.000Z"),
+                    format!("{}/codex", made.env.dir)],
             ).unwrap();
         }
         made.call(json!({"act":"run"})).await.unwrap();
@@ -3461,6 +3463,53 @@ fn written_at(path: &Path, at: i64) {
 }
 
 #[test]
+fn a_study_does_not_read_the_current_home_for_an_unrecorded_launch() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let conn = db(&made.env);
+        conn.execute(
+            "UPDATE factory_orders SET created_at='2026-11-29T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+        made.keep_threads();
+        let folder = Path::new(&made.env.dir).join("codex/sessions/2026/11/30");
+        std::fs::create_dir_all(&folder).unwrap();
+        let transcript = folder.join("rollout-current-home.jsonl");
+        let start = fleet::time::parse_ms("2026-11-30T00:00:00.000Z").unwrap();
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work\",\"source\":\"cli\"}}\n",
+        )
+        .unwrap();
+        written_at(&transcript, start + 500);
+        for (index, launch) in [
+            None,
+            Some("unreadable"),
+            Some(r#"{"harness":{"kind":"codex"}}"#),
+            Some(r#"{"home":null}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let from = start + i64::try_from(index).unwrap() * 2_000;
+            conn.execute(
+                "INSERT INTO sessions(id, run_id, kind, harness, cwd, thread, started_at, ended_at, outcome, launch)
+                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,'ended',?5)",
+                rusqlite::params![format!("pane-{index}"), made.env.run_id,
+                    fleet::time::iso_string(from), fleet::time::iso_string(from + 1_000), launch],
+            ).unwrap();
+        }
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+        let input = std::fs::read(made.scripts.join("asked.json")).unwrap();
+        let asked: Value = serde_json::from_slice(&input).unwrap();
+        assert_eq!(asked["orders"][0]["windows"], json!([]));
+        assert_eq!(asked["orders"][0]["omittedSessions"], 4);
+    });
+}
+
+#[test]
 fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent_session() {
     run(async {
         let made = Studied::new(1, true, Some(&[]));
@@ -3471,8 +3520,6 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
         )
         .unwrap();
         made.keep_threads();
-        let launch =
-            json!({"harness":{"kind":"codex","model":"proposed","args":["private-argument"]}});
         let from = "2026-11-30T00:00:00.000Z";
         let to = "2026-11-30T00:12:34.000Z";
         for (id, harness, thread) in [
@@ -3481,6 +3528,11 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
             ("s12", "pi", "other"),
             ("s13", "claude", "o-n0"),
         ] {
+            let launch = json!({
+                "harness":{"kind":"codex","model":"proposed","args":["private-argument"]},
+                "home":null,
+                "traceHome":format!("{}/{harness}", made.env.dir)
+            });
             conn.execute("INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch) VALUES(?1,?2,'pane',?3,'/work',?4,?5,?6,'ended',?7)",
                 rusqlite::params![id,made.env.run_id,harness,thread,from,to,launch.to_string()]).unwrap();
         }
@@ -4281,9 +4333,9 @@ fn the_closing_pane_and_small_headers_survive_a_busy_codex_home() {
             let from = fleet::time::iso_string(start + 3000 * n);
             let end = (n < 10).then(|| fleet::time::iso_string(start + 3000 * n + 2000));
             conn.execute(
-                "INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome)
-                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,CASE WHEN ?4 IS NOT NULL THEN 'ended' END)",
-                rusqlite::params![format!("pane{n}"),made.env.run_id,from,end],
+                "INSERT INTO sessions(id, run_id,kind,harness,cwd,thread,started_at,ended_at,outcome,launch)
+                 VALUES(?1,?2,'pane','codex','/work','o-n0',?3,?4,CASE WHEN ?4 IS NOT NULL THEN 'ended' END,json_object('home',?5))",
+                rusqlite::params![format!("pane{n}"),made.env.run_id,from,end,format!("{}/codex",made.env.dir)],
             ).unwrap();
         }
         made.call(json!({"act":"run"})).await.unwrap();

@@ -498,6 +498,8 @@ Each study says what it read, in numbers of orders. Look at it before the advice
 | `tools` | The orders that each tool worked on before they closed: `claude`, `codex`, `pi`. One that changed tool counts for each. `unknown`: none of its sessions is on record any more |
 | `traces` | `whole` means every attributed session was read in condensed form. `part` means at least one piece was missing or incomplete. `none` means only the recorded facts were available. `unknown` means the script did not say. The reader understands Claude Code, Codex and Pi |
 
+A study reads a session's transcripts from the harness home recorded at launch. Sessions with no recorded home count as missing trace coverage.
+
 An improvement names its `study`, and each quote the `order` and `project` it comes from. `earlier` has the studies of the improvements that do not come from the `last` one. `tools` and `traces` are `null` for a study that runs, failed, or is older than these counts: unknown, not zero.
 
 On upgrade, Fleet can follow a previously started improvement when the work

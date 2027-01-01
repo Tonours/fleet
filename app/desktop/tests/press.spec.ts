@@ -27,6 +27,12 @@ const middle = async (part: Locator) => {
   const { x, y, width, height } = (await part.boundingBox())!;
   return { x: x + width / 2, y: y + height / 2 };
 };
+/** A finger comes down on it where it is: at 0, 0 any late scroll would say that it slid off. */
+const touches = async (part: Locator) => {
+  await part.scrollIntoViewIfNeeded();
+  const { x, y } = await middle(part);
+  await part.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: x, clientY: y, buttons: 1 });
+};
 
 const factory = (page: Page) =>
   open(page, undefined, true, true, {
@@ -461,7 +467,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await page.getByRole('button', { name: 'Nouveau travail' }).click();
   const pick = page.getByRole('combobox', { name: 'Projet' });
   const word = pick.locator('..');
-  await pick.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
+  await touches(pick);
   await expect(word).toHaveAttribute('data-press', '');
   await expect.poll(() => shade(word)).toBe(over(shades.light.press));
   await pick.dispatchEvent('change', { bubbles: true });
@@ -472,7 +478,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   await list.locator('[data-reference]').first().click();
   await list.getByRole('radio', { name: /Refuser/ }).check();
   const reason = list.getByRole('combobox', { name: 'Raison' });
-  await reason.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
+  await touches(reason);
   await expect(reason).toHaveAttribute('data-press', '');
   await expect.poll(() => shade(reason)).toBe(over(shades.light.press));
   await reason.dispatchEvent('blur');

@@ -558,11 +558,19 @@ export function listenToLeaving() {
 
   /**
    * Android can lose the end of a gesture, as when its own menu opens on a text held under the finger: the page would
-   * stay halfway. The next touch puts it back. The touch that began the gesture is older than it.
+   * stay halfway. The next touch puts it back, once it has pressed what the owner saw under it. The touch that began
+   * the gesture is older than it.
    */
+  let stuck: Session | undefined;
   window.addEventListener('pointerdown', (event) => {
-    if (active && event.timeStamp > active.points[0].at) cancel();
-  }, { capture: true, passive: true });
+    stuck = active && event.timeStamp > active.points[0].at ? active : undefined;
+  }, quiet);
+  for (const end of ['pointerup', 'pointercancel'])
+    window.addEventListener(end, () => {
+      const session = stuck;
+      stuck = undefined;
+      if (session) window.setTimeout(() => active === session && cancel());
+    }, quiet);
 
   window.addEventListener('fleet:back', (event: Event) => {
     const detail = (event as CustomEvent<BackDetail>).detail;

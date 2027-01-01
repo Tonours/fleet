@@ -48,6 +48,7 @@ const letItSee = async () => {
     await touch('the question about the camera', allows);
     if (await until('an answer', () => front() && !front().includes('GrantPermissions'), 5_000).catch(() => false)) return;
   }
+  assert.fail('the question about the camera stays after three taps');
 };
 
 await step('the app is installed, with a finger enrolled', async () => {

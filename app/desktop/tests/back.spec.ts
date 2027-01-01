@@ -480,6 +480,11 @@ test.describe('predictive back gesture', () => {
     });
     await expect(front).toHaveCount(1);
 
+    // What the owner saw under the finger stays there until it is pressed.
+    const moved = () => front.evaluate((el) => (el as HTMLElement).style.transform);
+    await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(await moved()).toContain('scale');
+
     await page.getByRole('textbox', { name: /Message direct à Nora/ }).tap();
     await expect(front).toHaveCount(0);
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);

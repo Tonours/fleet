@@ -67,7 +67,8 @@ const isNonNegInt = (value: unknown): value is number =>
  */
 export function orderDraftOffer(
   desktop: Pick<Desktop, 'agentChange'>,
-  order: Pick<OrderRow, 'closedAt' | 'phase' | 'who' | 'thread' | 'threadId' | 'pr' | 'tally'>,
+  order: Pick<OrderRow, 'closedAt' | 'phase' | 'who' | 'thread' | 'threadId' | 'pr' | 'tally'> &
+    Partial<Pick<OrderRow, 'action' | 'stale'>>,
   member?: Pick<Member, 'id'>,
 ): DraftOffer | null {
   if (!desktop.agentChange) return null;
@@ -77,7 +78,12 @@ export function orderDraftOffer(
   if (order.phase === 'admitted' || order.thread === null || order.thread === 'starting') return null;
   const started = !!order.pr || order.tally.versions > 0;
   if (!started) return { thread, mode: 'primary' };
-  if (order.who === 'agent' || order.phase === 'building') return { thread, mode: 'secondary' };
+  const asking =
+    order.thread === 'blocked' ||
+    /^(?:answer its question|the Chief answers its question)/.test(order.action ?? '');
+  if (order.who === 'agent' || order.phase === 'building' || asking || (!!order.stale && order.phase !== 'ready')) {
+    return { thread, mode: 'secondary' };
+  }
   return null;
 }
 

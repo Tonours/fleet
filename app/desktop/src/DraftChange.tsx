@@ -97,7 +97,7 @@ export function DraftChange({
 }: {
   scope: Scope;
   thread: string;
-  mode: Exclude<DraftMode, 'none'>;
+  mode: DraftMode;
   /** Number of diff files unfolded automatically when the draft opens. */
   opens: number;
   /** True on an agent page where the draft is its own top-level block rather than inside `Change`. */
@@ -110,6 +110,7 @@ export function DraftChange({
   const isTouch = useMedia(phone);
   const initialOpens = isTouch ? 0 : opens;
   const epoch = scope.board.desktop.feed.cursor.epoch;
+  const agentKey = `${scope.target}\0${thread}`;
   const binding = draftBinding(scope.target, epoch, thread);
 
   const [open, setOpen] = useState(false);
@@ -121,28 +122,56 @@ export function DraftChange({
 
   const requestGen = useRef(0);
   const openRef = useRef(false);
+  const dataRef = useRef<DraftChangeOk | null>(null);
+  const loadingRef = useRef<'open' | 'refresh' | 'more' | null>(null);
+  const agentKeyRef = useRef(agentKey);
   const bindingRef = useRef(binding);
   const disabledRef = useRef(scope.disabled);
   const focusDriftRef = useRef(false);
   const pendingFocusRef = useRef<{ kind: 'row'; row: string; inPre: boolean } | { kind: 'heading' } | null>(null);
+  const closeFallbackRef = useRef<HTMLElement | null>(null);
+  const restoreOnCloseRef = useRef(false);
 
   useLayoutEffect(() => {
     disabledRef.current = scope.disabled;
   }, [scope.disabled]);
 
   useLayoutEffect(() => {
+    dataRef.current = data;
+    loadingRef.current = loading;
+  }, [data, loading]);
+
+  useLayoutEffect(() => {
+    if (open || !restoreOnCloseRef.current) return;
+    restoreOnCloseRef.current = false;
+    const fallback = closeFallbackRef.current;
+    closeFallbackRef.current = null;
+    (triggerRef.current ?? fallback)?.focus({ preventScroll: true });
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (agentKeyRef.current !== agentKey) {
+      agentKeyRef.current = agentKey;
+      bindingRef.current = binding;
+      requestGen.current += 1;
+      openRef.current = false;
+      pendingFocusRef.current = null;
+      setOpen(false);
+      setData(null);
+      setDrifted(false);
+      setProblem(null);
+      setLoading(null);
+      setChosen(new Map());
+      return;
+    }
     if (bindingRef.current === binding) return;
     bindingRef.current = binding;
     requestGen.current += 1;
-    openRef.current = false;
-    pendingFocusRef.current = null;
-    setOpen(false);
-    setData(null);
-    setDrifted(false);
-    setProblem(null);
-    setLoading(null);
-    setChosen(new Map());
-  }, [binding]);
+    if (loadingRef.current !== null) {
+      setLoading(null);
+      if (openRef.current && !dataRef.current) setProblem({ kind: 'unavailable' });
+    }
+  }, [agentKey, binding]);
 
   useLayoutEffect(() => {
     if (!drifted || !focusDriftRef.current) return;
@@ -314,15 +343,21 @@ export function DraftChange({
   };
 
   const closeDraft = () => {
+    closeFallbackRef.current =
+      rootRef.current?.closest<HTMLElement>('[data-part=order-part]')?.querySelector<HTMLElement>('h2') ??
+      rootRef.current?.closest<HTMLElement>('[data-part=sheet]')?.querySelector<HTMLElement>('h1') ??
+      rootRef.current?.closest<HTMLElement>('[data-part=subject]') ??
+      null;
+    restoreOnCloseRef.current = true;
     requestGen.current += 1;
     openRef.current = false;
+    pendingFocusRef.current = null;
     setOpen(false);
     setData(null);
     setDrifted(false);
     setProblem(null);
     setLoading(null);
     setChosen(new Map());
-    queueMicrotask(() => triggerRef.current?.focus({ preventScroll: true }));
   };
 
   const refreshDraft = () => {
@@ -367,6 +402,7 @@ export function DraftChange({
   );
 
   if (!open) {
+    if (mode === 'none') return null;
     if (standalone) {
       return (
         <section
@@ -674,9 +710,11 @@ export function OrderDraftChange({
   member?: Member;
   opens: number;
 }) {
+  if (!scope.board.desktop.agentChange) return null;
   const offer = orderDraftOffer(scope.board.desktop, order, member);
-  if (!offer) return null;
-  return <DraftChange scope={scope} thread={offer.thread} mode={offer.mode} opens={opens} />;
+  const thread = offer?.thread ?? order.threadId ?? member?.id;
+  if (!thread) return null;
+  return <DraftChange scope={scope} thread={thread} mode={offer?.mode ?? 'none'} opens={opens} />;
 }
 
 /** Standalone agent page entry point for « Brouillon ». */
@@ -691,7 +729,7 @@ export function AgentDraftChange({
   hasPull: boolean;
   opens: number;
 }) {
+  if (!scope.board.desktop.agentChange) return null;
   const offer = agentDraftOffer(scope.board.desktop, member, hasPull);
-  if (!offer) return null;
-  return <DraftChange scope={scope} thread={offer.thread} mode={offer.mode} opens={opens} standalone />;
+  return <DraftChange scope={scope} thread={offer?.thread ?? member.id} mode={offer?.mode ?? 'none'} opens={opens} standalone />;
 }

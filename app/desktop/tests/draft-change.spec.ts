@@ -850,6 +850,112 @@ test('closing cancels an in-flight read and a late reply from another epoch or a
   await expect(sheet(page)).toContainText('SECOND_AGENT');
 });
 
+test('open draft stays open with focus preserved across agent questions, daemon restart and arriving version', { tag: '@flow' }, async ({ page }) => {
+  let reads = 0;
+  let chatRef!: Parameters<NonNullable<NonNullable<Parameters<typeof read>[2]>['prepare']>>[0];
+  await read(page, mending(), {
+    adjust(board) {
+      board.desktop.agentChange = true;
+    },
+    prepare(chat) {
+      chatRef = chat;
+      chat.draftChange.byThread.set(worker.id, () => {
+        reads += 1;
+        return {
+          version: 1,
+          state: 'ok',
+          at: new Date(now + reads * 60_000).toISOString(),
+          base: baseSha,
+          head: headSha,
+          uncommitted: true,
+          page: 1,
+          total: 1,
+          more: false,
+          partial: false,
+          files: [draftFile('src/keep-open.ts', { patch: `@@ -0,0 +1 @@\n+export const readCount = ${reads};` })],
+        };
+      });
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  const pre = draft.locator('[data-row="src/keep-open.ts"] pre');
+  await pre.focus();
+  await expect(pre).toBeFocused();
+
+  // 1. Agent asks a question: who flips to fleet (Chief), then owner (user).
+  chatRef.factory.orders = [
+    {
+      ...chatRef.factory.orders[0],
+      who: 'fleet',
+      thread: 'blocked',
+      movedAt: now + 1,
+      action: 'the Chief answers its question, or hands it to you: `fleet context --question q1`',
+    },
+  ];
+  await poll(page);
+  await expect(draft).toHaveAttribute('data-open', '');
+  await expect(pre).toBeFocused();
+
+  chatRef.factory.orders = [
+    {
+      ...chatRef.factory.orders[0],
+      who: 'owner',
+      thread: 'blocked',
+      movedAt: now + 2,
+      action: 'answer its question: `fleet context --question q1`',
+    },
+  ];
+  await poll(page);
+  await expect(draft).toHaveAttribute('data-open', '');
+  await expect(pre).toBeFocused();
+
+  // 2. Daemon restarts and re-reads the PR: who becomes fleet with stale: true, then returns to agent.
+  chatRef.factory.orders = [
+    {
+      ...chatRef.factory.orders[0],
+      who: 'fleet',
+      stale: true,
+      thread: 'working',
+      movedAt: now + 3,
+      action: 'reads the PR again after its start',
+    },
+  ];
+  await poll(page);
+  await expect(draft).toHaveAttribute('data-open', '');
+  await expect(pre).toBeFocused();
+  // Zero polling on restart; manual Relire still reads cleanly.
+  expect(chatRef.draftChange.calls).toHaveLength(1);
+  await draft.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft).toContainText('readCount = 2');
+
+  // 3. Version moves to GitHub checking while open: draft is never yanked away and closing keeps focus on the sheet.
+  await pre.focus();
+  await expect(pre).toBeFocused();
+  chatRef.factory.orders = [
+    {
+      ...chatRef.factory.orders[0],
+      phase: 'checking',
+      who: 'github',
+      stale: false,
+      movedAt: now + 4,
+      action: 'checks.required: tests runs',
+    },
+  ];
+  await poll(page);
+  await expect(draft).toHaveAttribute('data-open', '');
+  await expect(pre).toBeFocused();
+
+  await draft.getByRole('button', { name: 'Fermer le brouillon' }).click();
+  await expect(draft).toHaveCount(0);
+  const focusedInSheet = await page.evaluate(() => {
+    const active = document.activeElement;
+    return active !== document.body && !!active?.closest('[data-part=sheet]');
+  });
+  expect(focusedInSheet).toBe(true);
+});
+
 test('older daemon without desktop.agentChange shows nothing on an order sheet and makes zero requests', { tag: '@component' }, async ({ page }) => {
   const { chat } = await openOrderDraft(page, building(), { agentChange: false });
   await expect(sheet(page).getByRole('button', { name: 'Voir le brouillon' })).toHaveCount(0);

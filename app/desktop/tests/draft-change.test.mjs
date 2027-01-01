@@ -80,6 +80,29 @@ test('orderDraftOffer requires agentChange capability and distinguishes pre-push
   };
   assert.deepEqual(orderDraftOffer({ agentChange: true }, published), { thread: 't-local', mode: 'secondary' });
 
+  // Published version with agent asking a question or daemon restarting while mending: keeps secondary offer.
+  assert.deepEqual(
+    orderDraftOffer(
+      { agentChange: true },
+      { ...published, who: 'fleet', thread: 'blocked', action: 'the Chief answers its question, or hands it to you: `fleet context --question q1`' },
+    ),
+    { thread: 't-local', mode: 'secondary' },
+  );
+  assert.deepEqual(
+    orderDraftOffer(
+      { agentChange: true },
+      { ...published, who: 'owner', thread: 'blocked', action: 'answer its question: `fleet context --question q1`' },
+    ),
+    { thread: 't-local', mode: 'secondary' },
+  );
+  assert.deepEqual(
+    orderDraftOffer(
+      { agentChange: true },
+      { ...published, who: 'fleet', stale: true, action: 'reads the PR again after its start' },
+    ),
+    { thread: 't-local', mode: 'secondary' },
+  );
+
   // Published version waiting on GitHub, Fleet or owner merge: no draft offer.
   assert.equal(orderDraftOffer({ agentChange: true }, { ...published, who: 'github', phase: 'checking' }), null);
   assert.equal(orderDraftOffer({ agentChange: true }, { ...published, who: 'fleet', phase: 'reviewing' }), null);

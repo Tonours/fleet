@@ -803,6 +803,14 @@ fn since_read_rejects_bad_shas_and_handles_unavailable() {
                 .is_err()
         );
 
+        let mut with_check = since_req(&f, &new, &old);
+        with_check["check"] = json!("tests");
+        assert!(
+            api.call("desktop-personal", None, Some(with_check))
+                .await
+                .is_err()
+        );
+
         let mut bad_page = since_req(&f, &new, &old);
         bad_page["files"] = json!(0);
         assert!(

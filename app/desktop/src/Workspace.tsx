@@ -108,7 +108,7 @@ import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, inTerminal, type Mine, type Work } from './works';
+import { dayOf, inTerminal, questionOf, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -1012,8 +1012,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     const asked = opening?.querySelector('[data-part=lead]');
     /** On one page the owner can read something else by the time the answer is there: the page stays with them. */
     const there = !asked || isRead(asked);
-    const mine = !!opening?.contains(focused) ||
-      (there && (!focused || [document.body, main.current, dayPage()].some((el) => el === focused)));
+    const mine = day && (!!opening?.contains(focused) ||
+      (there && (!focused || [document.body, main.current, dayPage()].some((el) => el === focused))));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
     if (sent) moved.act();
     flushSync(() => {
@@ -2062,7 +2062,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
       /** This key was for the question before the one that has just come. */
       const arriving = '[data-part=ask-decision]:not([data-awake])';
-      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top]')?.querySelector(arriving);
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top], [data-part=sheet]')?.querySelector(arriving);
       else if (e.target.matches('button, input[data-option-input]')) held ||= !!e.target.closest(arriving);
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
@@ -2718,6 +2718,27 @@ export const Workspace = memo(function Workspace(props: Props) {
                 const asked = thread && waits.find((one) => one.question && one.thread === thread);
                 return asked ? reach(asked) : undefined;
               }}
+              question={
+                d.decisions
+                  ? {
+                      of: (order) => {
+                        const thread = order.threadId ?? threadOf(`${order.project}/${order.slug}`, d.missions);
+                        const qid = questionOf(order);
+                        const found = waits.find(
+                          (one) =>
+                            one.question?.id &&
+                            (one.question.actionable || one.question.id === kept) &&
+                            ((thread && one.thread === thread) || (qid && (one.question.id === qid || one.question.members?.includes(qid)))),
+                        );
+                        return found?.question?.id ? { id: found.question.id, words: found.question.text || 'Décision' } : undefined;
+                      },
+                      memory: props.drafts,
+                      open: selectDecisionById,
+                      onAnswered: confirm,
+                      refresh: retry,
+                    }
+                  : undefined
+              }
               work={(thread) => (thread && threadLink(thread)?.open) || undefined}
               order={inHand.on?.order}
               held={keptTabs.flatMap(({ order }) => order ?? [])}

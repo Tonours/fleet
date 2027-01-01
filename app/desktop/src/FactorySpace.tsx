@@ -23,7 +23,7 @@ import { asideOf } from './Objection';
 import { withAside } from './settle';
 import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
-import { Sheet } from './Sheet';
+import { Sheet, type SheetQuestion } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
 
 function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
@@ -53,6 +53,8 @@ interface Props {
   shown: boolean;
   /** Leads to the question that the agent of an order asks, when it waits for an answer. */
   answer: (thread?: string) => (() => void) | undefined;
+  /** Resolves an actionable question belonging to an order, to answer directly inside its sheet. */
+  question?: Omit<SheetQuestion, 'id' | 'words'> & { of: (order: OrderRow) => { id: string; words: string } | undefined };
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
   /** The order in hand that shows. None when its owner is there for all of them. */
@@ -120,7 +122,7 @@ function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
 }
 
 /** The factory: every order on one line, and each one on its sheet. The daemon alone moves an order, and this space follows it. */
-export function Factory({ scope, connection, orders, shown, answer, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
+export function Factory({ scope, connection, orders, shown, answer, question, work, order, held, aim, open: opens, started, chose, onward, arrived, creates, names, loses, missing, talk, begins, onSent }: Props) {
   const { page, past, skew } = orders;
   const [chosen, setView] = useState<View>('open');
   const [line, setLine] = useState<string>();
@@ -436,7 +438,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
             const flow = flowOf(one);
             const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
-            const reach = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
+            const reach = mine && asks(one) ? (question?.of(one) ? () => opens(one.id) : answer(threadOfOrder(one))) : undefined;
             const left = leftOf(one);
             const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
@@ -620,6 +622,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
       {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => {
         const active = id === row?.id;
+        const asked = active && row && question ? question.of(row) : undefined;
         return (
         <Kept key={id} shows={active}>
           {active && row && listing && (
@@ -639,6 +642,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               shown={shown}
               recalled={recalled}
               answer={answer(threadOfOrder(row))}
+              question={asked && question ? { ...question, ...asked } : undefined}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}

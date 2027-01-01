@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder } from '../src/factory';
-import { beside, news, now, says } from './beside';
+import { beside, cause, day as onDay, news, now, place, portal, rule, says } from './beside';
 import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
-import { enlarge, goBack, pocket, small } from './phone';
+import { enlarge, goBack, pocket, small, unfit } from './phone';
 import { changed } from './pull';
-import { caretAt, find, here, places, poll, scrolls, source, today, visit } from './rig';
+import { awake, caretAt, filled, find, here, places, poll, request, scrolls, source, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -2484,4 +2484,153 @@ test('An order sheet act row does not set data-writes when nobody writes', { tag
   await read(page, ready());
   await expect(act(page).locator('[data-part=does]')).toBeVisible();
   await expect(page.locator('[data-writes]')).toHaveCount(0);
+});
+
+test.describe('Answering a question inside the sheet of an order', () => {
+  const askingOrder = () =>
+    checking({
+      id: 'ci',
+      title: 'Réparer la CI',
+      threadId: portal.id,
+      who: 'owner',
+      action: `answer its question: \`fleet context --question ${cause.id}\``,
+      waitsSince: now - 47 * 60_000,
+    });
+
+  test('At the desk, a question belonging to an order is answered inside its sheet', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(step(page, 'Question')).toBeVisible();
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await expect(card).toBeVisible();
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On corrige la cause de la panne');
+    await expect(act(page).getByRole('button', { name: 'Répondre', exact: true })).toHaveCount(0);
+
+    await awake(page);
+    await title(page).focus();
+    await page.keyboard.press('1');
+    await expect(card.getByRole('radio').first()).toBeChecked();
+    expect(await filled(page)).toEqual(['Envoyer «\u00a0Corriger la cause\u00a0»']);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    await expect(title(page)).toBeFocused();
+  });
+
+  test.describe('Sideways under a finger', () => {
+    test.use(small);
+    test('On a phone held sideways (844 × 390), the sheet question lays out in two columns when there is room, and one at 2× text', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      const prompt = card.locator('[data-part=question-prompt]');
+      const answers = card.locator('[data-part=question-answers]');
+      await expect(prompt).toBeVisible();
+      await expect(answers.getByRole('radio').first()).toBeVisible();
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.x >= p.x + p.width - 1 && Math.abs(a.y - p.y) < 40;
+      }).toBe(true);
+      expect(await unfit(page)).toEqual([]);
+
+      await enlarge(page, 2);
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.y >= p.y + p.height - 1;
+      }).toBe(true);
+      expect(await unfit(page)).toEqual([]);
+
+      await enlarge(page, 0.5);
+      await expect.poll(async () => {
+        const [p, a] = await Promise.all([prompt.boundingBox(), answers.boundingBox()]);
+        return !!p && !!a && a.x >= p.x + p.width - 1 && Math.abs(a.y - p.y) < 40;
+      }).toBe(true);
+      await awake(page);
+      await answers.getByRole('radio').first().tap();
+      await awake(page);
+      await card.getByRole('button', { name: /Envoyer/ }).tap();
+      await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+      await expect(card).toHaveCount(0);
+    });
+  });
+
+  test('Opening an order question from the day returns to the exact focus and scroll left there', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 520 });
+    const ruleOrder = checking({
+      id: 'avoirs',
+      title: 'Exporter les avoirs',
+      threadId: rule.of,
+      who: 'owner',
+      action: `answer its question: \`fleet context --question ${rule.id}\``,
+      waitsSince: now - 25 * 60_000,
+    });
+    const extra = Array.from({ length: 6 }, (_, i) =>
+      ready({ id: `w${i}`, title: `Travail ${i + 1}`, threadId: `t-w${i}`, pr: { ...pr, number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}` } }),
+    );
+    const rig = await onDay(page, {
+      subjects: [
+        { ...portal, state: 'working' },
+        { id: rule.of, agent: 'droits-des-invites', project: 'portail', slug: 'droits-des-invites', state: 'working' },
+        { id: place.of, agent: 'filtres-de-recherche', project: 'portail', slug: 'filtres-de-recherche', state: 'working' },
+      ],
+      asks: [{ ...cause, minutes: 47 }, rule, place],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ruleOrder, ...extra] });
+      },
+    });
+    const dayPane = page.locator('[data-part=day]');
+    const row = dayPane.locator('[data-work] [data-item]').filter({ hasText: 'Exporter les avoirs' });
+    await expect(dayPane.locator('[data-part=lead] [data-part=ask-decision]').getByRole('radio').first()).toBeVisible();
+    await row.scrollIntoViewIfNeeded();
+    const beforeScroll = await dayPane.evaluate((el) => el.scrollTop);
+    const beforeY = Math.round((await row.boundingBox())!.y);
+    expect(beforeScroll).toBeGreaterThan(0);
+
+    await row.click();
+    await expect(title(page)).toHaveText('Exporter les avoirs');
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await expect(card).toContainText('Deux agents ont besoin de la même règle');
+
+    await page.keyboard.press('Escape');
+    await expect(dayPane).toBeVisible();
+    await expect(row).toBeFocused();
+    await expect.poll(() => dayPane.evaluate((el) => el.scrollTop)).toBe(beforeScroll);
+    await expect.poll(async () => Math.round((await row.boundingBox())!.y)).toBe(beforeY);
+
+    /** Open again, answer inside the sheet, then return to Aujourd’hui. */
+    await row.click();
+    await expect(card).toBeVisible();
+    await awake(page);
+    await card.getByRole('radio').first().click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dayPane).toBeVisible();
+    await expect(dayPane.locator('[data-group=going]')).toContainText('Exporter les avoirs');
+  });
 });

@@ -1445,6 +1445,7 @@ export function Decision({
     >
       <div ref={answerPage} data-part="answer-page" className="grow">
         <div data-part="asking">
+          <div data-part="question-prompt">
           {asking && reviewing ? (
             <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
           ) : (
@@ -1496,6 +1497,8 @@ export function Decision({
             )
           )}
           {!current && stops.length > 0 && <div className="mt-3 grid gap-2 first:mt-0">{stops}</div>}
+          </div>
+          <div data-part="question-answers">
           {ended ? (
             ended.answer && (
               <Question q={ended} answer={answerOf(ended)} change={() => {}} writing={false} write={() => {}} frozen left label={headingId} />
@@ -1598,6 +1601,7 @@ export function Decision({
           ) : (
             <Reads busy={busy} />
           )}
+          </div>
         </div>
       </div>
       {ended ? (

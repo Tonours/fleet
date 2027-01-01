@@ -9,6 +9,8 @@ import { dated } from './board';
 import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
 import { correctionsOf, useLeftToSend } from './corrections';
+import { Decision, type AnswerKeys } from './Decision';
+import type { Detail, Draft, Receipt } from './decisions';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
@@ -26,7 +28,9 @@ import { onToField } from './phone';
 import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
 import { ResultSection, type ResultStatus } from './ResultSection';
+import { singleKeys } from './singleKeys';
 import { useStill } from './still';
+import { handed } from './waiting';
 import { useWebLink } from './WebLink';
 import { Withdrawn } from './Withdrawn';
 import type { ChatReference } from './writing';
@@ -254,6 +258,16 @@ function isNext({ order, seen }: Version, now: Version) {
   );
 }
 
+/** An actionable question that belongs to this order, answered directly inside its sheet. */
+export interface SheetQuestion {
+  id: string;
+  words: string;
+  memory: Map<string, Draft>;
+  open: (id: string, detail?: Detail) => void;
+  onAnswered: (receipt: Receipt, draft: Draft | undefined, sent: boolean) => void;
+  refresh: () => void;
+}
+
 interface Props {
   scope: Scope;
   order: OrderRow;
@@ -278,8 +292,10 @@ interface Props {
   shown: boolean;
   /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
   recalled: boolean;
-  /** Leads to the question that its agent asks. */
+  /** Leads to the question that its agent asks, when it cannot be answered inline. */
   answer?: () => void;
+  /** The question that its agent asks, answered inside this sheet. */
+  question?: SheetQuestion;
   /** Leads to what holds every order. */
   blocked?: () => void;
   /** Opens the page of its agent. */
@@ -303,10 +319,11 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const questionKeys: AnswerKeys = useRef(null);
   const contents = useRef<Contents>(null);
   const pinned = usePinned(box);
   const still = useStill(box, false, () => contents.current?.asked);
@@ -358,6 +375,30 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const newer = order.tally.versions > tally.versions ? order.tally.versions : undefined;
   const came = newer ? `Version ${newer} est là` : 'Un nouveau commit est là';
   const closed = order.closedAt !== null;
+  const [remitted, setRemitted] = useState<{ for: string; text: string }>();
+  const [successor, setSuccessor] = useState<{ of: string; id: string; detail?: Detail }>();
+  const inlineQuestion =
+    !closed && question
+      ? successor?.of === question.id
+        ? { ...question, id: successor.id, detail: successor.detail }
+        : { ...question, detail: undefined }
+      : undefined;
+  if (remitted && (closed || !asks(order) || (inlineQuestion && inlineQuestion.id !== remitted.for))) setRemitted(undefined);
+  if (successor && (!question || successor.of !== question.id)) setSuccessor(undefined);
+  const onSheetAnswered = (receipt: Receipt, draft: Draft | undefined, sent: boolean) => {
+    const delivered = receipt.recipients.length > 0 && receipt.recipients.every(({ state }) => state === 'delivered');
+    const text = delivered ? 'Réponse remise' : (handed(receipt.recipients, scope.board, true).join(' ') || 'Réponse remise');
+    setRemitted({ for: inlineQuestion?.id ?? receipt.id, text });
+    setSuccessor(undefined);
+    question?.onAnswered(receipt, draft, sent);
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    });
+  };
+  const openSheetQuestion = (id: string, detail?: Detail) => {
+    if (question && id !== inlineQuestion?.id) setSuccessor({ of: question.id, id, detail });
+    else question?.open(id, detail);
+  };
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
@@ -467,6 +508,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
         ]
       : []),
+    ...(inlineQuestion ? [{ id: 'question' as const, name: 'Question', look: 'attention' as const, says: markSays.mine }] : []),
     ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan, !!cause) }] : resultEntry ? [resultEntry] : []),
     {
       ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code, !!cause) },
@@ -504,7 +546,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     part.scrollIntoView({ block: 'start' });
     contents.current!.ask(step);
     still.hold();
-    if (!apart) part.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true });
+    if (!apart) part.querySelector<HTMLElement>('h2, h3, [tabindex]')?.focus({ preventScroll: true });
   }
   const page = useRef<HTMLElement>(null);
   const arrive = useEffectEvent(() => {
@@ -623,7 +665,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       </p>
     ) : (
       actOf({
-        order, state, acts, recalled, answer, blocked,
+        order, state, acts, recalled, answer: inlineQuestion || remitted ? undefined : answer, blocked,
         objection: objectionMode === 'settle' ? { seen: objectionSeen, go: toObjection, fixSent } : undefined,
         next: onward.next,
       })
@@ -665,6 +707,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       aria-label="Ordre"
       data-part="sheet"
       data-sheet-id={order.id}
+      data-question={!!inlineQuestion || undefined}
       data-talk={whole || undefined}
       data-offline={offline || undefined}
       className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -703,7 +746,16 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </ToolMenu>
             </div>
             <div data-part="name">
-              <h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1>
+              <h1
+                ref={heading}
+                tabIndex={-1}
+                className="outline-none"
+                onKeyDown={(e) => {
+                  if (inlineQuestion && !whole && /^[1-9]$/.test(e.key) && singleKeys()) questionKeys.current?.(e);
+                }}
+              >
+                {title}
+              </h1>
               <p>
                 {stands ? <b>{stands.word}</b> : tally.versions > 0 ? <b>Version {tally.versions}</b> : !started && !closed && <b>Lancé</b>}
                 {waits ? (
@@ -724,6 +776,33 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go: goNow, falls }} />}
+          {inlineQuestion && (
+            <section
+              data-part="order-part"
+              data-step="question"
+              aria-label="Question"
+              className="order-question group/decision"
+            >
+              <Decision
+                key={inlineQuestion.id}
+                words={inlineQuestion.words}
+                memory={inlineQuestion.memory}
+                scope={scope}
+                id={inlineQuestion.id}
+                initialDetail={inlineQuestion.detail}
+                open={openSheetQuestion}
+                onAnswered={onSheetAnswered}
+                keys={questionKeys}
+                idle={!shown || (whole && !sided)}
+                refresh={inlineQuestion.refresh}
+              />
+            </section>
+          )}
+          {!inlineQuestion && remitted && !closed && (
+            <p role="status" data-part="answered" className="order-answered">
+              {remitted.text}
+            </p>
+          )}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
               {!started ? (

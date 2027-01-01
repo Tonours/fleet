@@ -107,7 +107,7 @@ const ofState = {
 
 const isPaused = (order: OrderRow) => isMine(order) && isOrderPaused(order);
 /** The question that it waits for, by its id. */
-const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
+export const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
 
@@ -255,8 +255,10 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     /** It has its answer, or the Chief looks at it first: the daemon then says of the agent that it waits for a decision. */
     const settled = question && !open.has(question) &&
       (known.has(question) ? 'Ta réponse est partie' : agent && !calls && memberState(agent, board).text);
+    const inline = !!board.desktop.decisions && !!requests[0]?.question?.id && !!requests[0].question.actionable;
     // Its page tells better than its terminal what blocks its agent.
-    if (requests.some(({ check }) => check?.kind !== 'blocked')) day.waits.push({ ...work, ...asking(requests) });
+    if (requests.some(({ check }) => check?.kind !== 'blocked'))
+      day.waits.push({ ...work, ...asking(requests), ...(inline && { leads: work.leads }) });
     else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word, paused: isPaused(order) });
     else if (own && !settled)
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });

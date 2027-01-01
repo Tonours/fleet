@@ -509,6 +509,11 @@ export function DraftChange({
             <Name folder={inside && !group.made ? undefined : showBidi(path.slice(0, base))} title={showBidi(path)}>
               {showBidi(path.slice(base))}
             </Name>
+            {!file.secret && file.previousPath && (file.status === 'renamed' || file.status === 'copied') && (
+              <span data-part="draft-previous-path" className="text-muted-foreground">
+                depuis {showBidi(file.previousPath)}
+              </span>
+            )}
             {canShowCounts && <DraftSize additions={file.additions!} deletions={file.deletions!} />}
             {file.patch !== null && file.partial && !file.secret && !file.binary && !file.tooLarge && (
               <span>extrait</span>

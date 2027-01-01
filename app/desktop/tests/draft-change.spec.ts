@@ -803,6 +803,50 @@ test('file-level partial reports uncompared renames/mode-only accurately and emp
   await expect(draft).not.toContainText('Aucun changement dans le dossier de travail');
 });
 
+test('renamed and copied files always show their previous path whether modified or not', { tag: '@component' }, async ({ page }) => {
+  await openOrderDraft(page, building(), {
+    behavior: {
+      uncommitted: true,
+      files: [
+        draftFile('b/renamed-edited.ts', {
+          status: 'renamed',
+          previousPath: 'old/edited-was.ts',
+          additions: 2,
+          deletions: 1,
+          patch: '@@ -1 +1,2 @@\n-const a = 1;\n+const a = 2;\n+export { a };',
+        }),
+        draftFile('a/renamed-pure.ts', {
+          status: 'renamed',
+          previousPath: 'old/pure-was.ts',
+          additions: 0,
+          deletions: 0,
+          patch: null,
+        }),
+        draftFile('c/copied-edited.ts', {
+          status: 'copied',
+          previousPath: 'old/source.ts',
+          additions: 1,
+          deletions: 0,
+          patch: '@@ -1 +1,2 @@\n export const base = 1;\n+export const copy = 2;',
+        }),
+      ],
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+
+  const edited = draft.locator('[data-row="b/renamed-edited.ts"]');
+  await expect(edited).toContainText('depuis old/edited-was.ts');
+  await expect(edited.locator('.lines')).toContainText('const a = 2;');
+
+  const pure = draft.locator('[data-row="a/renamed-pure.ts"]');
+  await expect(pure).toContainText('depuis old/pure-was.ts');
+
+  const copied = draft.locator('[data-row="c/copied-edited.ts"]');
+  await expect(copied).toContainText('depuis old/source.ts');
+});
+
 test('non-ok states (refused, gone, unavailable) and transport errors each show a helpful sentence and an exit', { tag: '@flow' }, async ({ page }) => {
   const cases: { behavior: DraftBehavior; expected: RegExp; hasRetry: boolean }[] = [
     { behavior: { state: 'refused' }, expected: /pas accessible/i, hasRetry: false },

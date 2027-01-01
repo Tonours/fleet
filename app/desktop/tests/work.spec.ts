@@ -582,9 +582,12 @@ for (const away of [false, true])
       const title = detail.locator('h1');
       const passage = detail.locator('[data-part=outcome]').filter({ hasText: rows[read].head });
       await expect(title).toHaveText('atelier/docs #1');
+      /** The page learns where it stands from the event of its scroll, one frame later: the reading comes after it. */
       await passage.evaluate((el, above) => {
         const scroller = el.closest<HTMLElement>('[data-part=sheet]')!;
+        const told = new Promise((done) => scroller.addEventListener('scroll', done, { once: true }));
         scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - above;
+        return told;
       }, above);
       const place = () =>
         passage.evaluate((el) => Math.round(el.getBoundingClientRect().top - el.closest<HTMLElement>('[data-part=sheet]')!.getBoundingClientRect().top));

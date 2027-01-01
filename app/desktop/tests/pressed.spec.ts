@@ -138,7 +138,7 @@ test('A press shows on its own button once its answer is late, and moves nothing
   await expect(other).toHaveCSS('color', ink);
 });
 
-/** How the word of the wait stands in its button: whether it shows, whole and in the middle with its mark. */
+/** How the word of the wait stands in its button: whether it has room beside its mark, whether it shows, whole and in the middle with it. */
 const seen = (page: Page) =>
   waits(page).evaluate((el) => {
     const line = el.querySelector('[data-part=waits]')!;
@@ -146,9 +146,10 @@ const seen = (page: Page) =>
     const range = document.createRange();
     range.selectNode(line.lastChild!);
     const [box, word, own] = [line, range, el].map((one) => one.getBoundingClientRect());
+    const fits = word.width + mark.width + parseFloat(getComputedStyle(line).columnGap) <= box.width;
     const shows = word.top < box.bottom - 1;
     const [left, right] = [mark.left - own.left, own.right - (shows ? word.right : mark.right)];
-    return { shows, inside: left > 0 && right > 0, centred: Math.abs(left - right) <= 2 };
+    return { fits, shows, inside: left > 0 && right > 0, centred: Math.abs(left - right) <= 2 };
   });
 
 test('The word of a wait shows where it has room beside its mark, and nowhere else', { tag: '@flow' }, async ({ page }) => {
@@ -156,7 +157,7 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   const held = holdRequest('order');
   await view(page).getByRole('button', { name: 'Écarter' }).click();
   await expect(turning(page)).toBeVisible();
-  expect(await seen(page)).toEqual({ shows: false, inside: true, centred: true });
+  expect(await seen(page)).toEqual({ fits: false, shows: false, inside: true, centred: true });
   held.release('timeout');
   await expect(view(page).getByRole('alert')).toHaveText('Pas parti : Fleet ne répond pas. Rien n’a changé.');
   await expect(waits(page)).toHaveCount(0);
@@ -169,7 +170,7 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   await form.getByRole('button', { name: 'Lancer sur web' }).click();
   await expect(turning(page)).toBeVisible();
   await expect(waits(page)).toHaveAccessibleName('Lancement…');
-  expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
+  expect(await seen(page)).toEqual({ fits: true, shows: true, inside: true, centred: true });
 });
 
 const contested = '1 blocking objection that only its agent answered: `fleet order retry export` has the change checked again, or merge its PR on GitHub as it is';
@@ -192,7 +193,10 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
         holdRequest('order');
         await sheet(page).getByRole('button', { name, exact: true }).click();
         await expect(waits(page)).toHaveAccessibleName(word);
-        expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
+        const stands = await seen(page);
+        /** The mark of a phone is larger, and this word then misses its room by a pixel or has it, as each system draws its letters. */
+        const fits = where === 'a phone' && name === 'Faire vérifier' ? stands.fits : true;
+        expect(stands).toEqual({ fits, shows: fits, inside: true, centred: true });
       });
   });
 

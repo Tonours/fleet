@@ -1,9 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder } from '../src/factory';
 import { beside, news, now, says } from './beside';
-import { evidence, said } from './factory';
+import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
-import { enlarge, goBack, pocket } from './phone';
+import { enlarge, goBack, pocket, small } from './phone';
 import { changed } from './pull';
 import { caretAt, find, here, places, poll, scrolls, source, today, visit } from './rig';
 
@@ -400,7 +400,7 @@ for (const [how, one, then, reads, says] of [
     await page.clock.install({ time: now });
     const { chat, holdRequest } = await read(page, one);
     const opens = holdRequest('open_web_link');
-    const decide = act(page).getByRole('link', { name: 'Fusionner #241' }).or(act(page).getByRole('button', { name: 'Faire vérifier' }));
+    const decide = act(page).getByRole('link', { name: 'Fusionner #241' }).or(act(page).getByRole('button', { name: 'Aller à l’objection' }));
     await expect(decide).toBeVisible();
     chat.factory.orders = [then];
     const first = act(page).getByRole('button', { name: reads });
@@ -421,7 +421,13 @@ for (const [how, one, then, reads, says] of [
     /** The second press of a double one was not for it, the next one is. */
     await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(0);
     await decide.press('Enter');
-    await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);
+    if (how === 'settles an objection to a version') {
+      await expect(sheet(page).locator('[data-part=objection]')).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(0);
+    } else {
+      await expect.poll(() => opens.calls() + chat.factory.acted.length).toBe(1);
+    }
   });
 
 test('Files that Fleet has not checked yet are not merged, and are not read twice once it has', { tag: '@flow' }, async ({ page }) => {
@@ -493,7 +499,7 @@ test('A merge that waits for its commit still does once the files are out of rea
 for (const [what, same] of [['commit', false], ['version of the same commit', true]] as const)
   test(`A review of the ${what} before is not shown under the next one`, { tag: '@flow' }, async ({ page }) => {
     const { chat } = await read(page, contested());
-    const found = part(page, 'Relecture').getByText('Une adresse d’un autre site est suivie après la connexion.');
+    const found = sheet(page).getByText('Une adresse d’un autre site est suivie après la connexion.');
     await expect(found).toBeVisible();
     chat.factory.lost = 'redirection';
     const later = second(contested({ reviews: [] }));
@@ -861,8 +867,10 @@ test('An order that was merged behind another page is found so', { tag: '@flow' 
 
 test('A daemon that takes no act is asked for none', { tag: '@flow' }, async ({ page }) => {
   await read(page, contested(), { prepare: ({ factory }) => void (factory.acts = false) });
-  await expect(act(page)).toContainText('Une objection');
-  await expect(act(page).locator('[data-part=does]')).toHaveCount(0);
+  await expect(act(page)).toContainText('Prêt, sauf une objection');
+  const card = sheet(page).locator('[data-part=objection]');
+  await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+  await expect(card.getByRole('button', { name: 'Faire vérifier', exact: true })).toBeDisabled();
   await (await other(page, 'Temps et jetons')).waitFor();
   await expect(page.getByRole('menuitem')).toHaveText(['Temps et jetons', 'Voir son travail', 'En parler à Fleet']);
 });
@@ -870,10 +878,14 @@ test('A daemon that takes no act is asked for none', { tag: '@flow' }, async ({ 
 test('An act that did not leave says why, over what it stands on', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await read(page, contested({ caution: 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less.' }));
   chat.factory.refusal = 'order redirection moved';
-  await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
-  await expect(act(page)).toContainText('order redirection moved');
+  const card = sheet(page).locator('[data-part=objection]');
+  await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+  await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+  await card.getByRole('button', { name: 'Faire vérifier', exact: true }).press('Enter');
+  await expect(card).toContainText('order redirection moved');
+  await expect(act(page)).not.toContainText('order redirection moved');
   await expect(act(page)).toContainText('main n’exige aucun contrôle');
-  await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeFocused();
+  await expect(card.getByRole('button', { name: 'Faire vérifier', exact: true })).toBeFocused();
 });
 
 test('The question that puts an order aside leaves once another one did it', { tag: '@flow' }, async ({ page }) => {
@@ -887,11 +899,12 @@ test('The question that puts an order aside leaves once another one did it', { t
 
 test('What held an order is offered to its owner only while it is theirs to lift, and one that is put aside is taken up again', { tag: '@flow' }, async ({ page }) => {
   const { chat } = await read(page, contested());
-  await expect(act(page).getByRole('button', { name: 'Faire vérifier' })).toBeVisible();
+  await expect(act(page).getByRole('button', { name: 'Aller à l’objection' })).toBeVisible();
+  await expect(sheet(page).locator('[data-part=objection]')).toBeVisible();
   chat.factory.orders = [contested({ movedAt: Date.now(), who: 'fleet', action: 'reads the PR again after its start', stale: true })];
   await expect(agent(page)).toContainText('Relit la PR');
   await expect(act(page).getByRole('button')).toHaveCount(0);
-  await expect(act(page)).not.toContainText('Faire vérifier');
+  await expect(sheet(page).locator('[data-part=objection]')).toHaveCount(0);
 
   const broken = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry redirection`';
   chat.factory.orders = [reviewing({ movedAt: Date.now() + 1, who: 'owner', hold: broken, action: broken })];
@@ -922,9 +935,12 @@ test('An act that waits shows over the talk where its page is small, then leaves
 
 test('What takes the place of an act that is done leaves the focus on it', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await read(page, contested());
+  const card = sheet(page).locator('[data-part=objection]');
+  await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+  await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
   const held = holdRequest('order');
-  await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
-  await expect(act(page).getByRole('button', { name: 'Demande…' })).toBeFocused();
+  await card.getByRole('button', { name: 'Faire vérifier', exact: true }).press('Enter');
+  await expect(card.getByRole('button', { name: 'Demande…' })).toBeFocused();
   held.pass();
   await expect(act(page).getByRole('button')).toHaveCount(0);
   await expect(act(page)).toBeFocused();
@@ -1547,10 +1563,8 @@ test.describe('on a phone', () => {
     await page.clock.runFor(300);
     await line(/^Une objection/).tap();
     await expect(line(/^Une objection/)).toHaveAttribute('aria-expanded', 'false');
-    const check = agent(page).getByRole('button', { name: 'Faire vérifier' });
-    await seen('Seul son agent a répondu à 1 objection grave.', check);
-    await expect(check, 'what it does is said all the same').toHaveAccessibleDescription(/^Faire vérifier lance une relecture de plus/);
-    await seen('Aucun contrôle exigé, une attente non vérifiée', check);
+    const jump = agent(page).getByRole('button', { name: 'Aller à l’objection' });
+    await seen('Une objection. Aucun contrôle exigé, une attente non vérifiée', jump);
     await expect(agent(page).getByText('Fais vérifier sa réponse')).toHaveCount(0);
 
     show(reviewing({ who: 'owner', hold: stuck, action: stuck }));
@@ -1672,9 +1686,13 @@ test.describe('on a phone', () => {
     await pocket(page);
     const { chat } = await read(page, contested());
     chat.factory.refusal = 'order redirection moved';
-    await act(page).getByRole('button', { name: 'Faire vérifier' }).press('Enter');
-    await expect(act(page)).toContainText('order redirection moved');
+    const card = sheet(page).locator('[data-part=objection]');
+    await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Faire vérifier', exact: true }).press('Enter');
+    await expect(card).toContainText('order redirection moved');
     await agent(page).getByRole('button', { name: 'Écrire à son agent, et lire tout l’échange' }).tap();
+    await expect(act(page)).toContainText('order redirection moved');
     await expect(title(page)).toBeHidden();
     chat.factory.orders = [second(contested())];
     await act(page).getByRole('button', { name: 'Lire la version 2' }).press('Enter');
@@ -1755,5 +1773,689 @@ test.describe('on a phone', () => {
     await goBack(page);
     await expect(sheet(page)).toHaveCount(0);
     await expect(lineOf(page, 'redirection')).toBeVisible();
+  });
+});
+
+test.describe('Settling an objection on its sheet', () => {
+  const slip = (page: Page) => sheet(page).locator('[data-part=objection]');
+
+  test('Aller à l’objection closes the talk, focuses the card, switches variant by visibility, and a second Enter sends nothing', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const jump = act(page).getByRole('button', { name: 'Aller à l’objection' });
+    await expect(slip(page)).toBeVisible();
+    await expect(slip(page).locator('[data-choice][aria-expanded=true]'), 'no way chosen in advance').toHaveCount(0);
+
+    // Opening the talk hides the card: the foot button becomes filled and closes the talk on press.
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(slip(page)).toHaveCount(0);
+    await expect(jump, 'filled while the card is out of sight').toHaveAttribute('data-variant', 'default');
+
+    await jump.press('Enter');
+    await expect(slip(page)).toBeVisible();
+    await expect(slip(page)).toBeFocused();
+    await expect(jump, 'outline once the card and its choices are in sight').toHaveAttribute('data-variant', 'outline');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => rig.chat.factory.acted.length + rig.calls.filter((call) => call['agent-message']?.message).length).toBe(0);
+  });
+
+  test('Setting aside an objection stays on this device, unlocks merge consistently, and is forgotten on a new version, round or running review', { tag: '@flow' }, async ({ page }) => {
+    const missingPieces = contested({
+      evidence: evidence({
+        'review.logic': only('logic'),
+        'base.current': { state: 'missing', why: 'main moved: merge it into the branch' },
+        'plan.archived': { state: 'missing', why: 'the plan is not archived with `fleet order archive <path>`' },
+      }),
+    });
+    const { chat } = await read(page, missingPieces);
+    const card = slip(page);
+    await expect(act(page).getByRole('heading', { level: 2 })).toHaveText('Une objection');
+
+    // First press shows the consequence and changes nothing yet.
+    await card.getByRole('button', { name: /Écarter l’objection et pouvoir fusionner/ }).click();
+    await expect(card).toContainText('sur cet appareil seulement');
+    await expect(card).toContainText('brouillon');
+    await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+
+    // Second press sets it aside locally without calling the daemon.
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Écarter l’objection', exact: true }).click();
+    expect(chat.factory.acted, 'no daemon command for setting aside').toEqual([]);
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Objection tranchée');
+    await expect(card).toContainText('Écartée ici');
+    await expect(act(page).getByRole('heading', { level: 2 })).toHaveText('Objection écartée');
+    await expect(act(page)).not.toContainText(/Prêt|Il ne manque que ta fusion|pas encore/);
+    await expect(act(page)).toContainText('Fleet ne sort pas cette PR du brouillon tant que l’objection tient. La fusion se fait sur GitHub.');
+    await expect(act(page)).toContainText('Objection écartée ici');
+    await expect(act(page)).toContainText('Branche non mise à jour');
+    await expect(act(page)).toContainText('Plan non archivé');
+    await expect(act(page)).not.toContainText('rien de bloquant');
+    const merge = act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' });
+    await expect(merge).toBeFocused();
+
+    // Day, tab and list all reflect the same state.
+    await expect(inHand(page, 'Corriger la redirection')).toContainText('Objection écartée');
+    await visit(page, 'Aujourd’hui');
+    await expect(page.locator('[data-part=day]')).toContainText('Objection écartée ici');
+    await inHand(page, 'Corriger la redirection').click();
+
+    // Revenir dessus restores the three choices and focuses the first way.
+    await card.getByRole('button', { name: 'Revenir dessus' }).click();
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Une objection à trancher');
+    await expect(card.locator('[data-choice=fix]')).toBeFocused();
+    await expect(act(page).getByRole('button', { name: 'Aller à l’objection' })).toBeVisible();
+
+    // Set aside again, then a running review forgets it even if the same round comes back.
+    await card.getByRole('button', { name: /Écarter l’objection et pouvoir fusionner/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Écarter l’objection', exact: true }).click();
+    await expect(merge).toBeVisible();
+    chat.factory.orders = [
+      contested({
+        movedAt: now + 2,
+        who: 'fleet',
+        hold: null,
+        action: 'review.logic: round 3 runs',
+        evidence: evidence({ 'review.logic': { state: 'waiting', why: 'round 3 runs' } }),
+      }),
+    ];
+    await expect(card).toHaveCount(0);
+    chat.factory.orders = [missingPieces];
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Une objection à trancher');
+    await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+
+    // Set aside again, then a new version forgets it and requires reading the new version first.
+    await card.getByRole('button', { name: /Écarter l’objection et pouvoir fusionner/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Écarter l’objection', exact: true }).click();
+    await expect(merge).toBeVisible();
+    chat.factory.orders = [second(missingPieces)];
+    await expect(act(page).getByRole('button', { name: 'Lire la version 2' })).toBeVisible();
+    await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+    await act(page).getByRole('button', { name: 'Lire la version 2' }).press('Enter');
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Une objection à trancher');
+  });
+
+  test('A contradicted expectation says Contraire à ta demande and Accepter cet écart', { tag: '@flow' }, async ({ page }) => {
+    const off = contested({
+      expectations: [
+        { name: 'expected', text: 'Le total suit les lignes.', state: 'contradicted', place: 'total.ts:22' },
+        { name: 'mustNotChange', text: 'Le montant hors taxes.', state: 'shown', place: 'tests/total.spec.ts:9' },
+      ],
+    });
+    await read(page, off);
+    const card = slip(page);
+    await expect(act(page).getByRole('heading', { level: 2 })).toHaveText('Contraire à ta demande');
+    await expect(card).toContainText('Contraire à ta demande : Le total suit les lignes.');
+    await card.getByRole('button', { name: /Accepter cet écart et pouvoir fusionner/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Accepter cet écart', exact: true }).click();
+    await expect(card).toContainText('Écart accepté ici');
+    await expect(act(page).getByRole('heading', { level: 2 })).toHaveText('Écart accepté');
+    await expect(act(page)).toContainText('Écart accepté ici');
+  });
+
+  test('Faire corriger keeps its draft, retries with the same operation on failure, and shows the receipt for Claude and Codex', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.getByRole('button', { name: /Faire corriger dans une autre version/ }).click();
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('Ajoute un test de redirection externe.');
+
+    // Switching tabs keeps the open panel and draft; collapsing shows the draft indicator.
+    await visit(page, 'Aujourd’hui');
+    await inHand(page, 'Corriger la redirection').click();
+    await expect(box).toHaveValue('Ajoute un test de redirection externe.');
+    await card.getByRole('button', { name: 'Annuler' }).click();
+    await expect(card.locator('[data-choice=fix]')).toContainText('brouillon');
+    await card.locator('[data-choice=fix]').click();
+    await expect(box).toHaveValue('Ajoute un test de redirection externe.');
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+
+    // A failed send keeps the words and reuses the same operation on retry.
+    const handle = rig.chat.handle;
+    const ops: string[] = [];
+    let failOnce = true;
+    rig.chat.handle = (q) => {
+      if (q['agent-message']?.message) {
+        ops.push(q['agent-message'].operation);
+        if (failOnce) {
+          failOnce = false;
+          return 'offline' as never;
+        }
+      }
+      return handle(q);
+    };
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('hors connexion');
+    await expect(box).toHaveValue('Ajoute un test de redirection externe.');
+
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Objection tranchée');
+    await expect(card).toContainText('Claude la corrige');
+    await expect(card).toContainText('Reçu par Fleet. Claude le prend tout de suite.');
+    await expect(card.getByRole('button', { name: 'Revenir dessus' })).toBeFocused();
+    await expect(act(page).getByRole('button', { name: 'Attend la correction' })).toBeDisabled();
+
+    expect(ops).toHaveLength(2);
+    expect(ops[0]).toBe(ops[1]);
+    const sent = rig.calls.flatMap((call) => (call['agent-message']?.message ? [call['agent-message']] : []));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].message).toContain('Ajoute un test de redirection externe.');
+
+    // Undo brings back the choices and focuses the first way.
+    await card.getByRole('button', { name: 'Revenir dessus' }).click();
+    await expect(card.locator('[data-choice=fix]')).toBeFocused();
+  });
+
+  test('Faire corriger tells when a working Codex agent will take the message at the end of its turn', { tag: '@flow' }, async ({ page }) => {
+    const codex = { ...worker, pane: { agent: 'Iris', state: 'working', harness: 'Codex' } };
+    await read(page, contested(), { subjects: [codex] });
+    const card = slip(page);
+    await card.getByRole('button', { name: /Faire corriger dans une autre version/ }).click();
+    await expect(card).toContainText('à la fin de son tour');
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Envoyer à Codex' }).click();
+    await expect(card).toContainText('Codex la corrige');
+    await expect(card).toContainText('Reçu par Fleet. Codex le prendra à la fin de son tour.');
+  });
+
+  test('While checks run on a contested version, the card names the objection and the foot says merge waits for checks and decision', { tag: '@flow' }, async ({ page }) => {
+    const running = contested({
+      phase: 'checking',
+      who: 'github',
+      hold: null,
+      action: 'checks.required: tests runs',
+      answer: undefined,
+      pr: { ...pr, checks: [...passed('build', 'types'), { name: 'tests', state: 'running' }] },
+      evidence: evidence({
+        'checks.required': { state: 'waiting', why: 'tests runs' },
+        'review.logic': only('logic'),
+      }),
+    });
+    await read(page, running);
+    const card = slip(page);
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Une objection, du tour 2');
+    await expect(card).toContainText('Une adresse d’un autre site est suivie après la connexion.');
+    await expect(card).toContainText('Claude y répond dès que les contrôles sont passés. Tu tranches ensuite.');
+    await expect(card.locator('[data-choice]')).toHaveCount(0);
+    await expect(act(page)).toContainText('La fusion attend les contrôles et ta décision.');
+  });
+
+  test('Never offers set-aside or merge before the objection is shown or on an unchecked commit', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const { chat, pull } = await read(page, contested(), {
+      prepare: ({ factory }) => void (factory.lost = 'redirection'),
+    });
+    const card = slip(page);
+    await card.getByRole('button', { name: /Écarter l’objection et pouvoir fusionner/ }).click();
+    await expect(card.getByRole('button', { name: 'Écarter l’objection', exact: true })).toBeDisabled();
+    await expect(card).toContainText('Attends que le détail de l’objection soit affiché');
+
+    // Once the details arrive, set-aside works, and if files move ahead of what Fleet checked, merge is withheld.
+    chat.factory.lost = undefined;
+    await page.clock.runFor(21_000);
+    await expect(card.getByRole('button', { name: 'Écarter l’objection', exact: true })).toBeEnabled();
+    await card.getByRole('button', { name: 'Écarter l’objection', exact: true }).click();
+    await expect(act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' })).toBeVisible();
+
+    pull.head = '3'.repeat(40);
+    await poll(page);
+    await expect(next(page, 'Un nouveau commit est là')).toBeVisible();
+    await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+    await next(page, 'Un nouveau commit est là').click();
+    await expect(act(page)).toContainText('Fleet n’a pas encore contrôlé ce commit.');
+    await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+  });
+
+  test('Grave 1 & 10 · Stale round detail or empty contested list blocks both Écarter and Faire corriger', { tag: '@flow' }, async ({ page }) => {
+    const base = contested();
+    const round3List = contested({ tally: { ...base.tally, logic: 3 } });
+    const round2Full = contested({ tally: { ...base.tally, logic: 2 } });
+    const { chat } = await read(page, round3List, {
+      prepare: (c) => {
+        const prev = c.handle;
+        c.handle = (q) => {
+          if (q.orders && 'order' in q.orders && q.orders.order === 'redirection') {
+            return { version: 1, at: new Date(now).toISOString(), order: round2Full } as never;
+          }
+          return prev(q);
+        };
+      },
+    });
+    const card = slip(page);
+    await expect(card).toContainText('Lecture de l’objection…');
+    await card.locator('[data-choice=aside]').click();
+    await expect(card.getByRole('button', { name: 'Écarter l’objection', exact: true })).toBeDisabled();
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.getByRole('button', { name: 'Envoyer à Claude', exact: true })).toBeDisabled();
+    // Even if full matches stamp, empty contested reviews still withhold both actions.
+    const emptyReviews = { ...round3List, reviews: [] };
+    const prev2 = chat.handle;
+    chat.handle = (q) => {
+      if (q.orders && 'order' in q.orders && q.orders.order === 'redirection') {
+        return { version: 1, at: new Date(now).toISOString(), order: emptyReviews } as never;
+      }
+      return prev2(q);
+    };
+    await poll(page);
+    await expect(card.getByRole('button', { name: 'Envoyer à Claude', exact: true })).toBeDisabled();
+    await card.locator('[data-choice=aside]').click();
+    await expect(card.getByRole('button', { name: 'Écarter l’objection', exact: true })).toBeDisabled();
+  });
+
+  test('Grave 2 · Lost reply on Faire vérifier keeps Vérifier l’envoi and never claims acceptance early', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const { chat, holdRequest } = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=verify]').click();
+    await page.clock.runFor(450);
+
+    // While in flight, foot must NOT claim "Attend l’autre relecture".
+    const held = holdRequest('order');
+    await card.getByRole('button', { name: 'Faire vérifier', exact: true }).click();
+    await expect(card.getByRole('button', { name: 'Demande…' })).toBeVisible();
+    await expect(act(page)).not.toContainText('Attend l’autre relecture');
+
+    // Reply is lost AND automatic receipt check fails -> wait.since becomes undefined, doubt is set.
+    const prev = chat.handle;
+    let receiptMode: 'fail' | 'confirmed' | 'normal' = 'fail';
+    const baseOrder = contested();
+    const round3 = contested({
+      movedAt: now + 5000,
+      who: 'fleet',
+      hold: null,
+      action: 'review.logic: round 3 runs',
+      tally: { ...baseOrder.tally, logic: 3 },
+      evidence: evidence({ 'review.logic': { state: 'waiting', why: 'round 3 runs' } }),
+      facts: [...baseOrder.facts, { kind: 'retry', by: 'owner', at: now + 5000 }],
+    });
+    let releaseList: (() => void) | undefined;
+    let holdList = false;
+    chat.handle = (q) => {
+      const id = q.orders && 'order' in q.orders ? q.orders.order : undefined;
+      if (id === 'redirection') {
+        if (receiptMode === 'fail') return 'offline' as never;
+        if (receiptMode === 'confirmed') return { version: 1, at: new Date(now + 5000).toISOString(), order: round3 } as never;
+      }
+      if (holdList && q.orders && !id) {
+        return new Promise((resolve) => {
+          releaseList = () => resolve(prev(q));
+        }) as never;
+      }
+      return prev(q);
+    };
+    held.release('offline');
+    await page.clock.runFor(1200);
+    await expect(card).not.toContainText('Un autre modèle la vérifie');
+    await expect(act(page)).not.toContainText('Attend l’autre relecture');
+    const check = card.getByRole('button', { name: 'Vérifier l’envoi' });
+    await expect(check).toBeVisible();
+
+    // When receipt check succeeds, Fleet confirms -> THEN shows acceptance until the refreshed list arrives.
+    receiptMode = 'confirmed';
+    holdList = true;
+    await page.clock.runFor(400);
+    await check.click();
+    await expect(card).toContainText('Un autre modèle la vérifie');
+    await expect(act(page).getByRole('button', { name: 'Attend l’autre relecture' })).toBeDisabled();
+
+    // Once the list poll returns round 3 running, the objection card leaves.
+    chat.factory.orders = [round3];
+    holdList = false;
+    receiptMode = 'normal';
+    releaseList?.();
+    await expect(card).toHaveCount(0);
+  });
+
+  test('Grave 3 · Double press on any of the three choices never confirms at 1440x900, 390x844 or 412x915, and held Enter sends nothing', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+      { width: 412, height: 915 },
+    ]) {
+      await page.setViewportSize(size);
+      // Open choice 1 first, then double-click choice 2, 3, and 1 so closing an earlier choice cannot raise confirm under the pointer.
+      const fixRow = card.locator('[data-choice=fix]');
+      await fixRow.scrollIntoViewIfNeeded();
+      if ((await fixRow.getAttribute('aria-expanded')) !== 'true') await fixRow.click();
+      for (const which of ['verify', 'aside', 'fix'] as const) {
+        const row = card.locator(`[data-choice=${which}]`);
+        await row.scrollIntoViewIfNeeded();
+        const before = (await row.boundingBox())!;
+        await page.mouse.dblclick(before.x + before.width / 2, before.y + before.height / 2);
+        expect(rig.chat.factory.acted, `${size.width}x${size.height} ${which} retry`).toEqual([]);
+        expect(rig.calls.filter((c) => c['agent-message']?.message), `${size.width}x${size.height} ${which} fix`).toHaveLength(0);
+        await expect(act(page).getByRole('link', { name: /Fusionner/ }), `${size.width}x${size.height} ${which} aside`).toHaveCount(0);
+      }
+
+      // Held Enter (key repeat) on a choice row never confirms or sends anything.
+      const asideRow = card.locator('[data-choice=aside]');
+      await asideRow.focus();
+      await page.keyboard.down('Enter');
+      await page.evaluate(() => {
+        const target = document.activeElement;
+        for (let i = 0; i < 4; i++) {
+          target?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, repeat: true }));
+        }
+      });
+      await page.keyboard.up('Enter');
+      await expect(act(page).getByRole('link', { name: /Fusionner/ })).toHaveCount(0);
+      expect(rig.chat.factory.acted).toEqual([]);
+      // Reset open choice before next viewport.
+      await page.keyboard.press('Escape');
+    }
+  });
+
+  test('Grave 4 · Replacing or stopping the agent invalidates fixSent and generates a fresh operation', { tag: '@flow' }, async ({ page }) => {
+    let memberState: 'working' | 'resolved' = 'working';
+    let generation: string | undefined;
+    const rig = await read(page, contested(), {
+      adjust: (board) => void Object.assign(board.desktop.missions[0].members[0], { state: memberState, ...(generation && { generation }) }),
+    });
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    await expect(act(page).getByRole('button', { name: 'Attend la correction' })).toBeVisible();
+
+    // Agent stops (resolved) -> no longer says it is fixing it.
+    memberState = 'resolved';
+    await poll(page);
+    await expect(card).not.toContainText('Claude la corrige');
+    await expect(act(page).getByRole('button', { name: 'Attend la correction' })).toHaveCount(0);
+
+    // A replacement agent (new generation) also does NOT inherit the old agent's fixSent or operation.
+    memberState = 'working';
+    generation = 'g-next';
+    await poll(page);
+    await expect(card).not.toContainText('Claude la corrige');
+    await expect(act(page).getByRole('button', { name: 'Attend la correction' })).toHaveCount(0);
+    // Sending to the replacement agent uses a fresh operation id.
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    const ops = rig.calls.flatMap((c) => (c['agent-message']?.message ? [c['agent-message'].operation] : []));
+    expect(ops).toHaveLength(2);
+    expect(ops[0]).not.toBe(ops[1]);
+  });
+
+  test('Moyens 5, 6 & 7 · Fix send survives opening Échange, shows error on return, keeps typed text and never steals focus', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('Note initiale.');
+
+    // Hold the send, open Échange, fail while hidden, close Échange -> failure is visible on return.
+    const heldFail = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toHaveCount(0);
+    heldFail.release('offline');
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toContainText('hors connexion');
+    await expect(box).toHaveValue('Note initiale.');
+
+    // Now hold a second send, open and close Échange while still in flight -> still sending, no second send.
+    const heldOk = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card.getByRole('button', { name: /Envoi/ })).toBeVisible();
+    heldOk.pass();
+    await expect(card).toContainText('Claude la corrige');
+
+    // Stay on the card (no unmount): moving focus to AgentField while a send is in flight must not steal focus on resolve.
+    await card.getByRole('button', { name: 'Revenir dessus' }).click();
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const heldStay = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    const chatBox = agent(page).locator('.order-foot').getByRole('textbox');
+    await chatBox.click();
+    await chatBox.fill('Autre message en cours');
+    heldStay.pass();
+    await expect(card).toContainText('Claude la corrige');
+    await expect(chatBox).toBeFocused();
+    await expect(chatBox).toHaveValue('Autre message en cours');
+  });
+
+  test('Moyen 8 · Aller à l’objection shows the objection and its choices at 844x390, 390x430, 390x664 and 360x640', { tag: '@flow' }, async ({ page }) => {
+    await read(page, contested());
+    for (const [width, height] of [
+      [844, 390],
+      [390, 430],
+      [390, 664],
+      [360, 640],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await sheet(page).evaluate((el) => (el.scrollTop = 0));
+      const jump = act(page).getByRole('button', { name: 'Aller à l’objection' });
+      await jump.click();
+      const metrics = await sheet(page).evaluate((root) => {
+        const c = root.querySelector<HTMLElement>('[data-part=objection]')!;
+        const choices = c.querySelector<HTMLElement>('.order-choices')!;
+        const r = root.getBoundingClientRect();
+        const sided = getComputedStyle(root.querySelector<HTMLElement>('.order-one')!).display === 'grid';
+        const bar = root.querySelector<HTMLElement>(sided ? '.order-who' : '.order-steps');
+        const topBar = Math.max(r.top, bar && getComputedStyle(bar).position === 'sticky' ? bar.getBoundingClientRect().bottom : r.top);
+        const foot = root.querySelector<HTMLElement>('.order-foot')?.getBoundingClientRect().top ?? r.bottom;
+        const cr = c.getBoundingClientRect();
+        const ch = choices.getBoundingClientRect();
+        const visibleCard = Math.min(cr.bottom, foot) - Math.max(cr.top, topBar);
+        const visibleChoices = Math.min(ch.bottom, foot) - Math.max(ch.top, topBar);
+        return {
+          topBar,
+          foot,
+          crTop: cr.top,
+          crBottom: cr.bottom,
+          chTop: ch.top,
+          chBottom: ch.bottom,
+          chHeight: ch.height,
+          visibleCard,
+          visibleChoices,
+        };
+      });
+      expect(metrics.visibleChoices, `${width}x${height} choices visible`).toBeGreaterThanOrEqual(metrics.chHeight - 2);
+      expect(metrics.visibleCard, `${width}x${height} card visible above choices`).toBeGreaterThan(metrics.chHeight + 16);
+    }
+  });
+
+  test('Moyen 10 & Légers · Full message preview before send, Escape closes choice before sheet, retry refusal announced once', { tag: '@flow' }, async ({ page }) => {
+    const { chat } = await read(page, contested());
+    const card = slip(page);
+
+    // Preview full message before sending.
+    await card.locator('[data-choice=fix]').click();
+    await card.getByRole('textbox', { name: 'Précision pour la correction' }).fill('Note perso.');
+    const preview = card.locator('details summary');
+    await expect(preview).toBeVisible();
+    await preview.click();
+    await expect(card.locator('details')).toContainText('Une adresse d’un autre site est suivie après la connexion.');
+    await expect(card.locator('details')).toContainText('Note perso.');
+
+    // Escape closes open choice without closing the sheet, returning focus to its row button.
+    await page.keyboard.press('Escape');
+    await expect(card.locator('.order-choice')).toHaveCount(0);
+    await expect(sheet(page)).toBeVisible();
+    await expect(card.locator('[data-choice=fix]')).toBeFocused();
+
+    // Retry refusal is announced ONCE (in the card, not duplicated in the foot while card is visible).
+    chat.factory.refusal = 'order redirection moved';
+    await card.locator('[data-choice=verify]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Faire vérifier', exact: true }).click();
+    await expect(card).toContainText('order redirection moved');
+    await expect(act(page)).not.toContainText('order redirection moved');
+    await expect.poll(async () => (await sheet(page).innerText()).split('order redirection moved').length - 1).toBe(1);
+  });
+
+  test('Reg A (Échange) · Typing after a failure that returned from Échange keeps the box open and every letter typed in the middle', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('début fin');
+
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toHaveCount(0);
+    held.release('offline');
+    await agent(page).getByRole('button', { name: 'Échange' }).click();
+    await expect(card).toContainText('Pas parti');
+
+    // Place caret in the middle and type a whole word at human speed: box stays open, caret stays in place, all letters kept.
+    await box.focus();
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 6));
+    await page.keyboard.type('milieu ', { delay: 30 });
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('début milieu fin');
+  });
+
+  test('Reg A (without Échange) · Pressing Faire vérifier during a send that fails then typing keeps Faire corriger open', { tag: '@flow' }, async ({ page }) => {
+    const rig = await read(page, contested());
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.fill('avant après');
+
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    // Press Faire vérifier while the fix send is in flight.
+    await card.locator('[data-choice=verify]').click();
+    held.release('offline');
+    await expect(card).toContainText('Pas parti');
+
+    await box.focus();
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 6));
+    await page.keyboard.type('abc ', { delay: 30 });
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('avant abc après');
+  });
+
+  test('Reg B · An unanswered send from an earlier agent or round keeps Vérifier l’envoi in reach and never silently locks the new one', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    let generation: string | undefined;
+    const rig = await read(page, contested(), {
+      adjust: (board) => void (generation && Object.assign(board.desktop.missions[0].members[0], { generation })),
+    });
+    const card = slip(page);
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+
+    // Reply AND automatic receipt check are both lost for agent 1.
+    const prev = rig.chat.handle;
+    let blockReceipt = true;
+    rig.chat.handle = (q) => {
+      if (blockReceipt && q['agent-message'] && !q['agent-message'].message) return 'offline' as never;
+      return prev(q);
+    };
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    held.release('offline');
+    await page.clock.runFor(1200);
+    await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    // Agent is replaced -> Vérifier l’envoi for the earlier agent stays in reach AND sending to the new agent works!
+    generation = 'g-next';
+    await poll(page);
+    await expect(card.locator('[data-part=earlier-fix]')).toBeVisible();
+    await expect(card.locator('[data-part=earlier-fix]').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    const sent = rig.calls.flatMap((c) => (c['agent-message']?.message ? [c['agent-message']] : []));
+    expect(sent.some((m) => m.target.generation === 'g-next')).toBe(true);
+
+    // Another round arrives while the earlier send is still unanswered -> earlier Vérifier l’envoi stays in reach and round 3 can send too.
+    const round3 = contested({ movedAt: now + 5000, tally: { ...contested().tally, logic: 3 } });
+    rig.chat.factory.orders = [round3];
+    await poll(page);
+    await expect(card.locator('[data-part=earlier-fix]').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+    await card.locator('[data-choice=fix]').click();
+    await page.clock.runFor(450);
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+    await expect(card).toContainText('Claude la corrige');
+    blockReceipt = false;
+  });
+
+  test('Reg C · A late answer from round 2 never closes round 3 or wipes the new note written on round 3', { tag: '@flow' }, async ({ page }) => {
+    const base = contested();
+    const round3 = contested({ movedAt: now + 5000, tally: { ...base.tally, logic: 3 } });
+    const rig = await read(page, base);
+    const card = slip(page);
+
+    // Start a send on round 2 and hold it in flight.
+    await card.locator('[data-choice=fix]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('textbox', { name: 'Précision pour la correction' }).fill('Note tour 2');
+    const held = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: 'Envoyer à Claude' }).click();
+
+    // Round 3 arrives; owner opens Faire corriger and types a new note with caret in the middle.
+    rig.chat.factory.orders = [round3];
+    await poll(page);
+    await card.locator('[data-choice=fix]').click();
+    const box = card.getByRole('textbox', { name: 'Précision pour la correction' });
+    await box.focus();
+    await page.keyboard.type('Note tour 3', { delay: 20 });
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+    await page.keyboard.type('neuve ', { delay: 20 });
+    await expect(box).toHaveValue('Note neuve tour 3');
+
+    // Now the old round-2 send resolves -> round 3 stays open and its note stays untouched in UI and storage.
+    held.pass();
+    await expect(box).toBeVisible();
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue('Note neuve tour 3');
+    const stored = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith(':objection:fix:draft'));
+      return key ? localStorage.getItem(key) : null;
+    });
+    expect(stored).toContain('Note neuve tour 3');
+  });
+
+  test('Small · Held real Enter on confirm Écarter never opens GitHub', { tag: '@flow' }, async ({ page }) => {
+    await read(page, contested());
+    const browser = await links(page);
+    const card = slip(page);
+    await card.locator('[data-choice=aside]').click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const confirmBtn = card.getByRole('button', { name: 'Écarter l’objection', exact: true });
+    await confirmBtn.focus();
+
+    // Real trusted key repeat: holding Enter down confirms Écarter, focuses Fusionner, and repeated Enter must NOT open GitHub!
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await expect(act(page).getByRole('link', { name: 'Fusionner #241 sur GitHub' })).toBeFocused();
+    expect(browser.opened, 'held Enter on Écarter must not trigger Fusionner').toEqual([]);
+  });
+
+  test.describe('Under a finger', () => {
+    test.use(small);
+    test('Small · Voir le message complet is at least 44 px tall under a finger', { tag: '@flow' }, async ({ page }) => {
+      await pocket(page);
+      await read(page, contested());
+      const card = slip(page);
+      await card.locator('[data-choice=fix]').tap();
+      const summary = card.locator('details summary');
+      await expect(summary).toBeVisible();
+      const box = (await summary.boundingBox())!;
+      expect(box.height, 'Voir le message complet height under a finger').toBeGreaterThanOrEqual(44);
+    });
   });
 });

@@ -7,6 +7,7 @@ import {
   filled,
   focusMark,
   journal,
+  poll,
   seedMessages,
   shapes,
   tinted,
@@ -307,7 +308,7 @@ test('Odd order: list stays steady under a pointer while a poll updates works, a
     }),
   );
   daemonPid = 99999;
-  await rig.refresh();
+  await poll(page);
 
   // Under hand: row stays at the same vertical position and header offers "1 travail de plus".
   await expect(backPage(page).locator('[data-part=more]')).toContainText('1 travail de plus');

@@ -2362,6 +2362,7 @@
         color: var(--foreground);
         box-shadow: var(--switched-depth);
         font-weight: var(--font-weight-medium);
+        @media (forced-colors: active) { text-decoration: underline }
       }
       &:focus-visible { outline-offset: -2px }
     }

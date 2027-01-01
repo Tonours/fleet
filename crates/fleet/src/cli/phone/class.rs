@@ -55,6 +55,7 @@ pub(super) fn class(method: &str, params: &Value) -> Option<Class> {
             | "reject"
             | "desktop-access"
             | "desktop-advice"
+            | "desktop-agent-change"
             | "desktop-agent-history"
             | "desktop-agent-message"
             | "desktop-agent-stream"

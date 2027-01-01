@@ -24,6 +24,7 @@ pub mod desktop_access;
 pub mod desktop_attention;
 pub mod desktop_blockages;
 pub mod dispatch;
+pub mod draft_change;
 pub mod effects;
 pub mod event_router;
 pub mod exchange;

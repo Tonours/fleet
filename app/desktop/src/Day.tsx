@@ -301,13 +301,18 @@ export function Snapshot({ of }: { of: HTMLElement }) {
   return <div ref={here} className="contents" />;
 }
 
-/** The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it. */
+/**
+ * The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it,
+ * once all that is drawn with it had its turn. A question that changed comes after the page, and takes the focus itself.
+ */
 export function useRows(page: RefObject<HTMLElement | null>) {
   const focused = useRef<Element>(null);
   useLayoutEffect(() => {
     if (!focused.current || focused.current.isConnected) return;
     focused.current = null;
-    if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+    });
   });
   return {
     onFocus: ({ target }: FocusEvent) => void (focused.current = target),

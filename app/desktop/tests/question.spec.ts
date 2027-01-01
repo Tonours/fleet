@@ -45,6 +45,25 @@ function becomes({ chat: { decisions } }: Rig, id: string, how: (question: Promp
   };
 }
 
+/** The next reading of the question comes in one task with the one of the conversation, so that one drawing has both. */
+const together = (page: Page) =>
+  page.evaluate(() => {
+    type Invoke = (name: string, args: { request?: object }) => Promise<unknown>;
+    const native = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } }).__TAURI_INTERNALS__;
+    const { invoke } = native;
+    const awaited = new Set(['decision', 'conversation']);
+    let give = () => {};
+    const both = new Promise<void>((resolve) => (give = resolve));
+    native.invoke = async (name, args) => {
+      const reply = await invoke(name, args);
+      if (awaited.delete(Object.keys(args.request ?? {})[0])) {
+        if (!awaited.size) give();
+        await both;
+      }
+      return reply;
+    };
+  });
+
 /** Holds the move of a question at its start, where a test can read it. */
 const still = (page: Page) =>
   page.addInitScript(() => {
@@ -868,6 +887,26 @@ test('A question that changes under the keyboard keeps it: a digit answers what 
   await poll(page);
   await expect(told(page)).toContainText('c’est maintenant « Deux jours »');
   await expect(asked(page)).toBeFocused();
+  await page.keyboard.press('2');
+  await expect(answers(page).last()).toBeChecked();
+});
+
+test('A question that changes as the day is drawn again keeps the keyboard: a digit answers what it says now', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  const rig = await day(page, asks(cause, place));
+  await answers(page).first().check();
+  await expect(answers(page).first()).toBeFocused();
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    document.querySelector('h1')?.addEventListener('focusin', () => seen.push('h1'));
+    (window as unknown as { h1Focus: string[] }).h1Focus = seen;
+  });
+  await together(page);
+  rewrite(rig);
+  await poll(page);
+  await expect(told(page)).toContainText('c’est maintenant « Deux jours »');
+  await expect(asked(page)).toBeFocused();
+  expect(await page.evaluate(() => (window as unknown as { h1Focus: string[] }).h1Focus.length)).toBe(0);
   await page.keyboard.press('2');
   await expect(answers(page).last()).toBeChecked();
 });

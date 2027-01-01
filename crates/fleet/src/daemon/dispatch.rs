@@ -6,7 +6,7 @@
 use super::asks::{Params, record, text};
 use super::call_guard::named_loop;
 use super::machine::{Machine, READ, SETTLE, SETTLE_MAX, START, START_FIELDS};
-use super::machine_link::{LinkError, SSH, call};
+use super::machine_link::{LinkError, Links, SSH};
 use super::placement::{Ask, Place, Reading, place};
 use super::slack::quiet::in_quiet;
 use super::socket::{CallError, CallResult};
@@ -23,7 +23,7 @@ use crate::time::now_ms;
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::sync::{Mutex, Notify};
@@ -73,6 +73,7 @@ pub struct DispatcherDeps {
 pub struct Dispatcher {
     pub(super) deps: DispatcherDeps,
     pub(super) views: Views,
+    pub(super) links: Links,
     /// One start is placed at a time, so the next one counts it.
     placing: Mutex<()>,
     /// The dispatches whose start still runs here: the sweep leaves them.
@@ -94,6 +95,13 @@ struct Retry {
     delay: Duration,
 }
 
+#[derive(PartialEq, Eq)]
+enum ProbeResult {
+    Answered,
+    Missed,
+    Deferred,
+}
+
 impl MissedReadings {
     fn contains(&self, project: &str) -> bool {
         self.pending.borrow().contains_key(project)
@@ -110,7 +118,13 @@ impl MissedReadings {
         self.wake.notify_one();
     }
 
-    async fn watch(&self, mut probe: impl AsyncFnMut(&str) -> bool) {
+    fn record_error(&self, project: &str, first: Duration, error: &LinkError) {
+        if matches!(error, LinkError::NotSent(_) | LinkError::Unknown(_)) {
+            self.miss(project, first);
+        }
+    }
+
+    async fn watch(&self, mut probe: impl AsyncFnMut(&str) -> ProbeResult) {
         loop {
             let next = self
                 .pending
@@ -126,12 +140,14 @@ impl MissedReadings {
                 () = self.wake.notified() => continue,
                 () = sleep_until(due) => {}
             }
-            let answered = probe(&project).await;
+            let result = probe(&project).await;
             let mut pending = self.pending.borrow_mut();
-            if answered {
+            if result == ProbeResult::Answered {
                 pending.remove(&project);
             } else if let Some(retry) = pending.get_mut(&project) {
-                retry.delay = (retry.delay * 2).min(MAX_PROBE_DELAY);
+                if result == ProbeResult::Missed {
+                    retry.delay = (retry.delay * 2).min(MAX_PROBE_DELAY);
+                }
                 retry.due = Instant::now() + retry.delay;
             }
         }
@@ -169,13 +185,29 @@ impl Drop for Hand<'_> {
 
 impl Dispatcher {
     pub fn new(deps: DispatcherDeps) -> Rc<Self> {
+        let keep = deps.ssh.is_none();
+        Self::with_links(deps, keep)
+    }
+
+    pub(super) fn with_links(deps: DispatcherDeps, keep: bool) -> Rc<Self> {
         let placement_reads = deps
             .settings
             .machines
             .iter()
             .map(|_| MissedReadings::default())
             .collect();
+        let aliases = deps
+            .settings
+            .machines
+            .iter()
+            .filter(|_| deps.settings.enabled && keep)
+            .map(|machine| (machine.ssh.clone(), machine.hours));
         Rc::new(Self {
+            links: Links::scheduled(
+                deps.ssh.clone().unwrap_or_else(|| SSH.into()),
+                aliases,
+                Rc::clone(&deps.minute),
+            ),
             deps,
             views: Views::default(),
             placing: Mutex::new(()),
@@ -364,7 +396,9 @@ impl Dispatcher {
             .await
         {
             Ok(answer) if answer.as_object().is_some_and(|one| one.len() == 1) => answer,
-            Err(LinkError::NotSent(why)) => return self.start_here(sent, wanted, &why).await,
+            Err(error @ (LinkError::NotSent(_) | LinkError::Busy | LinkError::Local(_))) => {
+                return self.start_here(sent, wanted, &error.to_string()).await;
+            }
             unclear => {
                 let why = unclear.err().map(|error| error.to_string());
                 let why = why.unwrap_or("unexpected answer".into());
@@ -557,9 +591,7 @@ impl Dispatcher {
         let read = match self.ask_read(machine, project).await {
             Ok(answer) => reading_of(&machine.name, &answer).ok_or("no usable reading".to_string()),
             Err(error) => {
-                if matches!(error, LinkError::NotSent(_) | LinkError::Unknown(_)) {
-                    state.miss(project, self.deps.pace.poll);
-                }
+                state.record_error(project, self.deps.pace.poll, &error);
                 Err(error.to_string())
             }
         };
@@ -568,20 +600,21 @@ impl Dispatcher {
     }
 
     /// A valid reply makes the machine a candidate for a fresh read of this project.
-    async fn probe(&self, machine: &Declared, project: &str) -> bool {
+    async fn probe(&self, machine: &Declared, project: &str) -> ProbeResult {
         while !takes_starts(machine, (self.deps.minute)()) {
             sleep(self.deps.pace.poll).await;
         }
-        if let Ok(answer) = self.ask_read(machine, project).await
-            && reading_of(&machine.name, &answer).is_some()
-        {
-            self.log(&format!(
-                "{} answers placement reads for {project} again",
-                machine.name
-            ));
-            return true;
+        match self.ask_read(machine, project).await {
+            Ok(answer) if reading_of(&machine.name, &answer).is_some() => {
+                self.log(&format!(
+                    "{} answers placement reads for {project} again",
+                    machine.name
+                ));
+                ProbeResult::Answered
+            }
+            Err(LinkError::Busy | LinkError::Local(_)) => ProbeResult::Deferred,
+            _ => ProbeResult::Missed,
         }
-        false
     }
 
     /// The thread of each of `ids`, or `null` for one that never starts any
@@ -608,8 +641,9 @@ impl Dispatcher {
         params: Value,
         limit: Duration,
     ) -> Result<Value, LinkError> {
-        let ssh = self.deps.ssh.as_deref().unwrap_or(Path::new(SSH));
-        call(ssh, host, method, params, limit).await
+        self.links
+            .call(host, method, params, limit, self.deps.pace.read)
+            .await
     }
 
     pub(super) fn log(&self, line: &str) {
@@ -619,6 +653,7 @@ impl Dispatcher {
     /// Settles at once, then every `pace.sweep`. Looks every `pace.poll` at
     /// what is due and probes the machines that missed a placement read.
     pub fn follow(self: &Rc<Self>) -> JoinHandle<()> {
+        self.links.refresh();
         let this = Rc::clone(self);
         tokio::task::spawn_local(named_loop("balancer", async move {
             let settling = async {
@@ -654,7 +689,13 @@ impl Dispatcher {
                 )
                 .await;
             };
-            tokio::join!(settling, looking, probing);
+            let opening = async {
+                loop {
+                    sleep(this.deps.pace.poll).await;
+                    this.links.refresh();
+                }
+            };
+            tokio::join!(settling, looking, probing, opening);
         }))
     }
 }
@@ -716,7 +757,11 @@ mod tests {
         let watch = state.watch(async |project: &str| {
             let seconds = started.elapsed().as_secs();
             sent.send((project.to_string(), seconds)).unwrap();
-            project == "other" || seconds == 615
+            if project == "other" || seconds == 615 {
+                ProbeResult::Answered
+            } else {
+                ProbeResult::Missed
+            }
         });
         let check = async {
             state.miss("slow", first);
@@ -733,6 +778,38 @@ mod tests {
 
             state.miss("slow", first);
             assert_eq!(seen.recv().await, Some(("slow".into(), 620)));
+        };
+        tokio::select! {
+            () = watch => panic!("watch ended"),
+            () = check => {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_saturation_neither_excludes_a_machine_nor_grows_its_probe_delay() {
+        let state = MissedReadings::default();
+        let first = Pace::default().poll;
+        state.record_error("project", first, &LinkError::Busy);
+        assert!(!state.contains("project"));
+        state.record_error(
+            "project",
+            first,
+            &LinkError::Local("could not start ssh".into()),
+        );
+        assert!(!state.contains("project"));
+        state.record_error("project", first, &LinkError::NotSent("disconnected".into()));
+        assert!(state.contains("project"));
+
+        let started = Instant::now();
+        let (sent, mut seen) = mpsc::unbounded_channel();
+        let watch = state.watch(async |_: &str| {
+            sent.send(started.elapsed()).unwrap();
+            ProbeResult::Deferred
+        });
+        let check = async {
+            assert_eq!(seen.recv().await, Some(first));
+            assert_eq!(seen.recv().await, Some(first * 2));
+            assert!(state.contains("project"));
         };
         tokio::select! {
             () = watch => panic!("watch ended"),

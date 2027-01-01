@@ -967,7 +967,7 @@
     --background: var(--surface-subtle);
     background: var(--background);
   }
-  [data-part=split]:not([data-leaving=exchange]):has(> :where(#main-pane) [data-part=workspace][data-day][data-chief]:not([data-exchange])) {
+  [data-part=split]:where(:not([data-leaving=exchange])):has(> :where(#main-pane) [data-part=workspace][data-day]:where([data-chief]):not([data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }

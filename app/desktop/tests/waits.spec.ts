@@ -741,8 +741,8 @@ test('An act that is refused under an open menu is offered again there in the up
   const held = holdRequest('order');
   await sends.click();
   await expect.poll(held.waiting).toBe(true);
-  /** Its question leaves with a frame of the window, and its menu comes with another. */
-  await page.clock.runFor(50);
+  await page.keyboard.press('Escape');
+  await closed(page);
   const again = await other(page, 'Suspendre…');
   await page.clock.runFor(50);
   await expect(again).toBeDisabled();

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -19,6 +20,11 @@ class OpenArgs {
   lateinit var url: String
 }
 
+@InvokeArg
+class VibrateArgs {
+  var kind: String? = null
+}
+
 /** What the window asks of the phone besides its keys. */
 @TauriPlugin
 class ShellPlugin(private val context: Activity) : Plugin(context) {
@@ -30,6 +36,20 @@ class ShellPlugin(private val context: Activity) : Plugin(context) {
     val url = Uri.parse(invoke.parseArgs(OpenArgs::class.java).url)
     context.applicationContext.startActivity(Intent(Intent.ACTION_VIEW, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     invoke.resolve()
+  }
+
+  /** Two vibrations only, and none when the system turned haptics off. */
+  @Command
+  fun vibrate(invoke: Invoke) {
+    val effect = when (invoke.parseArgs(VibrateArgs::class.java).kind) {
+      "long_press" -> HapticFeedbackConstants.LONG_PRESS
+      "confirm" -> HapticFeedbackConstants.CONFIRM
+      else -> return invoke.reject("invalid")
+    }
+    context.runOnUiThread {
+      context.window?.decorView?.performHapticFeedback(effect)
+      invoke.resolve()
+    }
   }
 
   @Command

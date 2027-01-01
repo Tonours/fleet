@@ -194,7 +194,7 @@ test('PR shortcuts (L, J, K, C, B, Ctrl+Enter) never act on the published PR fro
       });
       const original = chat.handle;
       chat.handle = (q) => {
-        if (q.send) sentToAgent += 1;
+        if (q['agent-message']) sentToAgent += 1;
         if (q.proof && q.proof.number === pr.number && q.proof.action === 'detail') {
           return {
             version: 1,

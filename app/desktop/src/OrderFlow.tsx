@@ -341,6 +341,13 @@ export function Checks({
   /** Named one by one, the checks need no sum of them, but for why more of them are waited for. */
   const pieces = checks.length ? step.pieces.filter(({ name, why = '' }) => (name === 'checks.required' ? / can still come$/.test(why) : true)) : step.pieces;
   const optional = order.pr?.optional;
+  const optionalFailed = (optional?.failed ?? []).map((name, i, list) => ({
+    name,
+    key: `${name} ${list.slice(0, i).filter((n) => n === name).length}`,
+  }));
+  const nameCounts = new Map<string, number>();
+  for (const { name } of all) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  for (const name of optional?.failed ?? []) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   const again = step.mark === 'done' && order.stale;
   const plain = step.mark === 'done' && checks.length > 0;
   /** Before a version, GitHub has nothing to say of it. */
@@ -354,7 +361,17 @@ export function Checks({
             /** What passed on an earlier reading is read once more. */
             const unread = state === 'unread' || (state === 'passed' && order.stale);
             if (logTarget && scope && state === 'failed' && canReadCheckName(name)) {
-              return <FailedCheckRow key={key} scope={scope} target={logTarget} name={name} status={checkSays.failed} newer={newer} />;
+              return (
+                <FailedCheckRow
+                  key={key}
+                  scope={scope}
+                  target={logTarget}
+                  name={name}
+                  sharedName={(nameCounts.get(name) ?? 0) > 1}
+                  status={checkSays.failed}
+                  newer={newer}
+                />
+              );
             }
             return <Fact key={key} tone={unread ? 'muted' : checkTone(state, order)} name={name} says={checkSays[unread ? 'unread' : state]} />;
           })}
@@ -370,11 +387,19 @@ export function Checks({
         <>
           <h3>Facultatifs</h3>
           <ul aria-label="Contrôles facultatifs" className="order-facts">
-            {optional.failed.map((name, i) =>
+            {optionalFailed.map(({ key, name }) =>
               logTarget && scope && canReadCheckName(name) ? (
-                <FailedCheckRow key={`${name}:${i}`} scope={scope} target={logTarget} name={name} status="en échec" newer={newer} />
+                <FailedCheckRow
+                  key={key}
+                  scope={scope}
+                  target={logTarget}
+                  name={name}
+                  sharedName={(nameCounts.get(name) ?? 0) > 1}
+                  status="en échec"
+                  newer={newer}
+                />
               ) : (
-                <Fact key={i} tone="destructive" name={name} says="en échec" />
+                <Fact key={key} tone="destructive" name={name} says="en échec" />
               ),
             )}
             {optional.more > 0 && <Fact tone="destructive" name={`${optional.more} de plus`} says="en échec" />}

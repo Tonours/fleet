@@ -12,7 +12,6 @@ export interface CheckLogTarget {
   repo: string;
   number: number;
   head: string;
-  base?: string;
 }
 
 export type CheckLogState =
@@ -34,6 +33,19 @@ export const isFailedCheckStatus = (status: string) => checkRank(status) === 0;
 /** Whether a check name fits within the protocol byte limit. */
 export const canReadCheckName = (name: string) => name.length > 0 && encoder.encode(name).length <= MAX_CHECK_NAME_BYTES;
 
+/** Normalizes a safe https check address without credentials, or returns null. */
+export function safeCheckUrl(url?: string | null): string | null {
+  if (!url || url.length > 4096 || !/^https:\/\/[^/]/i.test(url) || /[\s\\\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(url)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname && !parsed.username && !parsed.password ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Pull request target from an order row, or null when repository, number or head is missing. */
 export function orderCheckTarget(order: Pick<OrderRow, 'pr'>): CheckLogTarget | null {
   const { pr } = order;
@@ -44,17 +56,19 @@ export function orderCheckTarget(order: Pick<OrderRow, 'pr'>): CheckLogTarget | 
 }
 
 /** Pull request target from a personal or review pull request sheet. */
-export function pullCheckTarget(
-  pr: { repo: string; number: number; head: string | null },
-  base?: string,
-): CheckLogTarget | null {
+export function pullCheckTarget(pr: { repo: string; number: number; head: string | null }): CheckLogTarget | null {
   if (!pr.repo || !Number.isSafeInteger(pr.number) || pr.number <= 0 || !isFullSha(pr.head)) return null;
-  return { repo: pr.repo, number: pr.number, head: pr.head, ...(base ? { base } : {}) };
+  return { repo: pr.repo, number: pr.number, head: pr.head };
 }
 
-/** Cache key binding one check log read to its connection, journal epoch, revision and check name. */
-export function checkLogKey(scope: { target: string; epoch: string }, target: CheckLogTarget, name: string): string {
-  return `${scope.target}\0${scope.epoch}\0${target.repo.toLowerCase()}#${target.number}@${target.head}\0${target.base ?? ''}\0${name}`;
+/** Cache key binding one check log read to its connection, journal epoch, revision, run address and check name. */
+export function checkLogKey(
+  scope: { target: string; epoch: string },
+  target: CheckLogTarget,
+  name: string,
+  url?: string | null,
+): string {
+  return `${scope.target}\0${scope.epoch}\0${target.repo.toLowerCase()}#${target.number}@${target.head}\0${name}\0${url ?? ''}`;
 }
 
 function isCheckLog(value: unknown): value is CheckLog {
@@ -74,7 +88,7 @@ function isCheckLog(value: unknown): value is CheckLog {
   );
 }
 
-/** Interprets and validates a `desktop-personal` check-log reply against the requested revision. */
+/** Interprets and validates a `desktop-personal` check-log reply against the requested commit. */
 export function interpretCheckLogReply(
   reply: PersonalRead[1] | undefined,
   target: CheckLogTarget,
@@ -85,7 +99,6 @@ export function interpretCheckLogReply(
   if (reply.state === 'unavailable') return { kind: 'unavailable', offline: false };
   if (reply.state !== 'ok') return { kind: 'unavailable', offline: false };
   if (reply.head !== target.head) return { kind: 'changed' };
-  if (target.base && reply.base && reply.base !== target.base) return { kind: 'changed' };
   if (!isCheckLog(reply.log)) return { kind: 'unavailable', offline: false };
 
   const cleaned: CheckLog = {
@@ -101,6 +114,24 @@ export function interpretCheckLogReply(
   if (!cleaned.actions) return { kind: 'no-actions', log: cleaned };
   if (cleaned.lines.length === 0) return { kind: 'empty', log: cleaned };
   return { kind: 'ready', log: cleaned };
+}
+
+/** Picks the safe link for a check log panel and detects when the log belongs to another same-named check. */
+export function resolveCheckLogLink(
+  state: CheckLogState,
+  checkUrl: string | null | undefined,
+  sharedName: boolean,
+): { url: string | null; mismatch: 'other' | 'ambiguous' | null } {
+  const rowUrl = safeCheckUrl(checkUrl);
+  const hasLog = state.kind === 'ready' || state.kind === 'empty' || state.kind === 'no-actions';
+  const logUrl = hasLog ? safeCheckUrl(state.log.url) : null;
+  if (rowUrl && logUrl && rowUrl !== logUrl) {
+    return { url: rowUrl, mismatch: 'other' };
+  }
+  if (hasLog && sharedName && (!rowUrl || !logUrl)) {
+    return { url: logUrl ?? rowUrl, mismatch: 'ambiguous' };
+  }
+  return { url: logUrl ?? rowUrl, mismatch: null };
 }
 
 /** Formats sanitized log lines for plain-text rendering and clipboard copy. */

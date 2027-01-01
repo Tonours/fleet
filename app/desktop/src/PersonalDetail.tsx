@@ -132,22 +132,36 @@ function CheckList({
   target?: CheckLogTarget | null;
   newer?: CheckLogNewer;
 }) {
+  const names = new Map<string, number>();
+  for (const check of items) {
+    const raw = check.rawName ?? check.name;
+    names.set(raw, (names.get(raw) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
   return (
     <ul aria-label={label} className="order-facts">
-      {items.map((check, i) =>
-        !muted && scope && target && isFailedCheckStatus(check.status) && canReadCheckName(check.name) ? (
+      {items.map((check) => {
+        const raw = check.rawName ?? check.name;
+        const failed = !muted && scope && target && isFailedCheckStatus(check.status) && canReadCheckName(raw);
+        const pair = `${failed ? 'f' : 'p'}\0${raw}\0${check.url ?? ''}`;
+        const count = seen.get(pair) ?? 0;
+        seen.set(pair, count + 1);
+        const key = `${pair}\0${count}`;
+        return failed ? (
           <FailedCheckRow
-            key={check.name + ':' + i}
+            key={key}
             scope={scope}
             target={target}
-            name={check.name}
+            name={raw}
+            url={check.url}
+            sharedName={(names.get(raw) ?? 0) > 1}
             status={checkLabel(check.status)}
             newer={newer}
           />
         ) : (
-          <CheckRow key={check.name + ':' + i} check={check} muted={muted} />
-        ),
-      )}
+          <CheckRow key={key} check={check} muted={muted} />
+        );
+      })}
     </ul>
   );
 }
@@ -904,7 +918,7 @@ export const PersonalDetail = memo(
                   items={activeChecks}
                   label="Contrôles GitHub"
                   scope={scope}
-                  target={scope.board.desktop.checkLog ? pullCheckTarget(pr, page?.base) : null}
+                  target={scope.board.desktop.checkLog ? pullCheckTarget(pr) : null}
                   newer={
                     headChanged
                       ? { label: 'Lire le nouveau commit', act: acknowledgeHead }

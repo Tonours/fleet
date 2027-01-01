@@ -2664,6 +2664,9 @@
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
+    @media (pointer: coarse) {
+      [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
+    }
   }
   /* What holds the order, then the ways out, over all the rest of its page and as wide. */
   .order-held {

@@ -1,7 +1,7 @@
 import { ArrowUpRight, ChevronRight } from 'lucide-react';
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { CopyButton } from '#components/copy-button';
-import { StatusMark } from '#components/status-label';
+import { StatusLabel, StatusMark } from '#components/status-label';
 import { Turning } from '#components/turning';
 import { Button, useLate } from '#components/ui/button';
 import { cn } from '#lib/utils';
@@ -9,12 +9,13 @@ import {
   checkLogKey,
   checkLogText,
   interpretCheckLogReply,
+  resolveCheckLogLink,
   type CheckLogState,
   type CheckLogTarget,
 } from './checkLogs';
 import type { Scope } from './desktop';
 import { composing, exchange } from './dialogue';
-import { showBidi } from './pull';
+import { showBidi, stripBidi } from './pull';
 import { useWebLink } from './WebLink';
 
 export interface CheckLogNewer {
@@ -27,6 +28,7 @@ const idle: CheckLogState = { kind: 'idle' };
 
 function watchScroll(box: HTMLPreElement | null) {
   if (!box) return;
+  box.scrollTop = box.scrollHeight;
   const read = () => {
     box.toggleAttribute('data-before', box.scrollLeft > 1);
     box.toggleAttribute('data-after', box.scrollWidth - box.clientWidth - box.scrollLeft > 1);
@@ -42,16 +44,19 @@ function watchScroll(box: HTMLPreElement | null) {
   };
 }
 
-function DaemonLink({ url }: { url: string | null }) {
+function DaemonLink({ url, name }: { url: string | null; name: string }) {
   const { item, activate, failure } = useWebLink(url ?? undefined);
   if (!item) return null;
   const label = item.host === 'github.com' ? 'Ouvrir sur GitHub' : `Ouvrir sur ${item.host}`;
   return (
     <>
-      <Button variant="outline" role="link" onClick={activate}>
-        {label}
-        <ArrowUpRight aria-hidden className="size-3.5" />
-      </Button>
+      <span className="inline-flex max-w-full flex-wrap items-center gap-1">
+        <Button variant="outline" role="link" onClick={activate}>
+          {label}
+          <ArrowUpRight aria-hidden className="size-3.5" />
+        </Button>
+        <CopyButton compact value={item.url} label={`Copier le lien de ${name}`} />
+      </span>
       {failure}
     </>
   );
@@ -78,27 +83,31 @@ function LogCode({ lines, checkName }: { lines: readonly string[]; checkName: st
 
 /**
  * Expandable failed check row shared by `PersonalDetail` and `OrderFlow`: reads the bounded
- * log excerpt on demand once per head commit, keeps focus on the row button, and renders
- * untrusted log lines as plain text nodes only.
+ * log excerpt on demand once per head commit and run, keeps focus on the row button, and
+ * renders untrusted log lines as plain text nodes only.
  */
 export function FailedCheckRow({
   scope,
   target,
   name,
   status,
+  url,
+  sharedName = false,
   newer,
 }: {
   scope: Scope;
   target: CheckLogTarget;
   name: string;
   status: string;
+  url?: string | null;
+  sharedName?: boolean;
   newer?: CheckLogNewer;
 }) {
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const epoch = scope.board.desktop.feed.cursor.epoch;
-  const { repo, number, head, base } = target;
-  const key = checkLogKey({ target: scope.target, epoch }, target, name);
+  const { repo, number, head } = target;
+  const key = checkLogKey({ target: scope.target, epoch }, target, name, url);
   const [open, setOpen] = useState(false);
   const [entry, setEntry] = useState<{ key: string; state: CheckLogState }>({ key, state: idle });
   const generation = useRef(0);
@@ -116,7 +125,8 @@ export function FailedCheckRow({
 
   const state = entry.key === key ? entry.state : idle;
   const late = useLate(state.kind === 'loading');
-  const displayName = showBidi(name);
+  const displayName = stripBidi(name) || showBidi(name);
+  const { url: panelUrl, mismatch } = resolveCheckLogLink(state, url, sharedName);
 
   const fetchLog = useCallback(async () => {
     if (inFlight.current === key) return;
@@ -133,11 +143,10 @@ export function FailedCheckRow({
         number,
         head,
         epoch,
-        ...(base ? { base } : {}),
         check: name,
       });
       if (started !== generation.current) return;
-      setEntry({ key, state: interpretCheckLogReply(reply, { repo, number, head, base }) });
+      setEntry({ key, state: interpretCheckLogReply(reply, { repo, number, head }) });
     } catch (error) {
       if (started !== generation.current) return;
       setEntry({
@@ -149,7 +158,7 @@ export function FailedCheckRow({
         inFlight.current = null;
       }
     }
-  }, [scope, repo, number, head, base, epoch, name, key]);
+  }, [scope, repo, number, head, epoch, name, key]);
 
   function toggle() {
     if (open) {
@@ -166,8 +175,8 @@ export function FailedCheckRow({
     void fetchLog();
   }
 
-  function onPanelKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
+  function onRowKeyDown(e: KeyboardEvent<HTMLLIElement>) {
+    if (!open || e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
     setOpen(false);
     triggerRef.current?.focus({ preventScroll: true });
     e.preventDefault();
@@ -175,7 +184,7 @@ export function FailedCheckRow({
   }
 
   return (
-    <li data-part="check-log-row">
+    <li data-part="check-log-row" onKeyDown={onRowKeyDown}>
       <button
         ref={triggerRef}
         type="button"
@@ -200,15 +209,29 @@ export function FailedCheckRow({
           data-part="check-log-panel"
           data-state={state.kind}
           className="check-log-panel"
-          onKeyDown={onPanelKeyDown}
         >
+          {mismatch === 'other' && (
+            <StatusLabel as="p" tone="warning" data-part="check-log-mismatch" className="m-0 text-sm">
+              Ce journal est celui d’un autre contrôle du même nom.
+            </StatusLabel>
+          )}
+          {mismatch === 'ambiguous' && (
+            <StatusLabel as="p" tone="warning" data-part="check-log-mismatch" className="m-0 text-sm">
+              Plusieurs contrôles portent ce nom : ce journal peut être celui d’un autre.
+            </StatusLabel>
+          )}
           {state.kind === 'loading' && (
-            <p role="status" data-part="check-log-loading" className="check-log-note">
-              <span className={cn('inline-flex items-center gap-2', late ? 'appear' : 'invisible')}>
-                {late ? <Turning /> : <span aria-hidden className="inline-block size-3.5 shrink-0 phone:size-4" />}
-                <span>Lecture du journal…</span>
-              </span>
-            </p>
+            <>
+              <p role="status" data-part="check-log-loading" className="check-log-note">
+                <span className={cn('inline-flex items-center gap-2', late ? 'appear' : 'invisible')}>
+                  {late ? <Turning /> : <span aria-hidden className="inline-block size-3.5 shrink-0 phone:size-4" />}
+                  <span>Lecture du journal…</span>
+                </span>
+              </p>
+              <div className="check-log-acts empty:hidden">
+                <DaemonLink url={panelUrl} name={displayName} />
+              </div>
+            </>
           )}
           {state.kind === 'ready' && (
             <>
@@ -232,7 +255,7 @@ export function FailedCheckRow({
               )}
               <div className="check-log-acts">
                 <CopyButton value={checkLogText(state.log.lines)} label="Copier" inPlace />
-                <DaemonLink url={state.log.url} />
+                <DaemonLink url={panelUrl} name={displayName} />
               </div>
             </>
           )}
@@ -242,7 +265,7 @@ export function FailedCheckRow({
                 Ce contrôle ne vient pas de GitHub Actions : aucun journal n’est disponible ici.
               </p>
               <div className="check-log-acts empty:hidden">
-                <DaemonLink url={state.log.url} />
+                <DaemonLink url={panelUrl} name={displayName} />
               </div>
             </>
           )}
@@ -260,7 +283,7 @@ export function FailedCheckRow({
                   : 'Aucune ligne de journal n’a été conservée pour ce contrôle.'}
               </p>
               <div className="check-log-acts empty:hidden">
-                <DaemonLink url={state.log.url} />
+                <DaemonLink url={panelUrl} name={displayName} />
               </div>
             </>
           )}
@@ -277,6 +300,7 @@ export function FailedCheckRow({
                 <Button variant="outline" disabled={scope.disabled} onClick={retry}>
                   Réessayer
                 </Button>
+                <DaemonLink url={panelUrl} name={displayName} />
               </div>
             </>
           )}
@@ -285,19 +309,25 @@ export function FailedCheckRow({
               <p role="status" className="check-log-note">
                 La version a changé sur GitHub : ce journal n’est plus celui du dernier commit.
               </p>
-              {newer && (
-                <div className="check-log-acts">
+              <div className="check-log-acts empty:hidden">
+                {newer && (
                   <Button variant="outline" disabled={newer.disabled} onClick={newer.act}>
                     {newer.label}
                   </Button>
-                </div>
-              )}
+                )}
+                <DaemonLink url={panelUrl} name={displayName} />
+              </div>
             </>
           )}
           {state.kind === 'refused' && (
-            <p role="status" className="check-log-note">
-              Journal refusé : ce contrôle ou cette PR n’est plus accessible pour cette version.
-            </p>
+            <>
+              <p role="status" className="check-log-note">
+                Pas de journal à lire ici pour ce contrôle.
+              </p>
+              <div className="check-log-acts empty:hidden">
+                <DaemonLink url={panelUrl} name={displayName} />
+              </div>
+            </>
           )}
         </div>
       )}

@@ -10,11 +10,12 @@ import {
   MAX_CHECK_NAME_BYTES,
   orderCheckTarget,
   pullCheckTarget,
+  resolveCheckLogLink,
+  safeCheckUrl,
 } from '../src/checkLogs.ts';
 
 const head = 'a'.repeat(40);
 const otherHead = 'b'.repeat(40);
-const base = 'c'.repeat(40);
 
 test('recognizes failed GitHub check statuses and valid commit SHAs', () => {
   for (const status of ['FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED']) {
@@ -62,13 +63,17 @@ test('derives check log targets from orders only when repo, number and full head
   );
 });
 
-test('derives pull request targets and cache keys bound to connection, epoch, revision and check', () => {
-  const target = pullCheckTarget({ repo: 'atelier/portail', number: 42, head }, base);
-  assert.deepEqual(target, { repo: 'atelier/portail', number: 42, head, base });
+test('derives pull request targets and cache keys bound to connection, epoch, revision, run url and check', () => {
+  const target = pullCheckTarget({ repo: 'atelier/portail', number: 42, head });
+  assert.deepEqual(target, { repo: 'atelier/portail', number: 42, head });
   assert.equal(pullCheckTarget({ repo: 'atelier/portail', number: 42, head: null }), null);
   assert.equal(
-    checkLogKey({ target: 'local', epoch: 'e1' }, target, 'tests'),
-    checkLogKey({ target: 'local', epoch: 'e1' }, { ...target, repo: 'Atelier/Portail' }, 'tests'),
+    checkLogKey({ target: 'local', epoch: 'e1' }, target, 'tests', 'https://github.com/atelier/portail/actions/runs/77/job/88'),
+    checkLogKey({ target: 'local', epoch: 'e1' }, { ...target, repo: 'Atelier/Portail' }, 'tests', 'https://github.com/atelier/portail/actions/runs/77/job/88'),
+  );
+  assert.notEqual(
+    checkLogKey({ target: 'local', epoch: 'e1' }, target, 'tests', 'https://github.com/atelier/portail/actions/runs/77/job/88'),
+    checkLogKey({ target: 'local', epoch: 'e1' }, target, 'tests', 'https://github.com/atelier/portail/actions/runs/77/job/99'),
   );
   assert.notEqual(
     checkLogKey({ target: 'local', epoch: 'e1' }, target, 'tests'),
@@ -80,8 +85,8 @@ test('derives pull request targets and cache keys bound to connection, epoch, re
   );
 });
 
-test('interprets every protocol state, rejects mismatched revisions, and exposes bidi marks visibly', () => {
-  const target = { repo: 'atelier/portail', number: 42, head, base };
+test('interprets every protocol state, rejects mismatched head revisions, ignores base moves, and exposes bidi marks visibly', () => {
+  const target = { repo: 'atelier/portail', number: 42, head };
   const sampleLog = {
     name: 'tests',
     status: 'FAILURE',
@@ -93,7 +98,7 @@ test('interprets every protocol state, rejects mismatched revisions, and exposes
     truncated: true,
   };
 
-  const ready = interpretCheckLogReply({ state: 'ok', head, base, log: sampleLog }, target);
+  const ready = interpretCheckLogReply({ state: 'ok', head, base: 'd'.repeat(40), log: sampleLog }, target);
   assert.equal(ready.kind, 'ready');
   if (ready.kind === 'ready') {
     assert.equal(ready.log.step, 'Run [U+202E]tests');
@@ -102,18 +107,15 @@ test('interprets every protocol state, rejects mismatched revisions, and exposes
   }
 
   assert.equal(
-    interpretCheckLogReply({ state: 'ok', head, base, log: { ...sampleLog, actions: false, lines: [] } }, target).kind,
+    interpretCheckLogReply({ state: 'ok', head, log: { ...sampleLog, actions: false, lines: [] } }, target).kind,
     'no-actions',
   );
   assert.equal(
-    interpretCheckLogReply({ state: 'ok', head, base, log: { ...sampleLog, lines: [] } }, target).kind,
+    interpretCheckLogReply({ state: 'ok', head, log: { ...sampleLog, lines: [] } }, target).kind,
     'empty',
   );
   assert.deepEqual(interpretCheckLogReply({ state: 'changed' }, target), { kind: 'changed' });
-  assert.deepEqual(interpretCheckLogReply({ state: 'ok', head: otherHead, base, log: sampleLog }, target), {
-    kind: 'changed',
-  });
-  assert.deepEqual(interpretCheckLogReply({ state: 'ok', head, base: otherHead, log: sampleLog }, target), {
+  assert.deepEqual(interpretCheckLogReply({ state: 'ok', head: otherHead, log: sampleLog }, target), {
     kind: 'changed',
   });
   assert.deepEqual(interpretCheckLogReply({ state: 'refused' }, target), { kind: 'refused' });
@@ -121,8 +123,30 @@ test('interprets every protocol state, rejects mismatched revisions, and exposes
     kind: 'unavailable',
     offline: false,
   });
-  assert.deepEqual(interpretCheckLogReply({ state: 'ok', head, base }, target), {
+  assert.deepEqual(interpretCheckLogReply({ state: 'ok', head }, target), {
     kind: 'unavailable',
     offline: false,
   });
+});
+
+test('resolves panel link and mismatch across same-named checks and dead-end states', () => {
+  assert.equal(safeCheckUrl('https://github.com/a/b'), 'https://github.com/a/b');
+  assert.equal(safeCheckUrl('javascript:alert(1)'), null);
+  assert.equal(safeCheckUrl('https://user:pass@github.com/a/b'), null);
+  assert.equal(safeCheckUrl(null), null);
+
+  const job88 = 'https://github.com/atelier/portail/actions/runs/77/job/88';
+  const job80 = 'https://github.com/atelier/portail/actions/runs/76/job/80';
+  const readyState = {
+    kind: 'ready',
+    log: { name: 'build', status: 'FAILURE', url: job88, actions: true, step: 'Test', failedSteps: ['Test'], lines: ['err'], truncated: false },
+  };
+  assert.deepEqual(resolveCheckLogLink(readyState, job88, true), { url: job88, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink(readyState, job80, true), { url: job80, mismatch: 'other' });
+  assert.deepEqual(resolveCheckLogLink(readyState, null, true), { url: job88, mismatch: 'ambiguous' });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'unavailable', offline: true }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'refused' }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'changed' }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink({ kind: 'loading' }, job80, false), { url: job80, mismatch: null });
+  assert.deepEqual(resolveCheckLogLink(readyState, 'javascript:alert(1)', false), { url: job88, mismatch: null });
 });

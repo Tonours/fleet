@@ -463,7 +463,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   const word = pick.locator('..');
   await pick.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
   await expect(word).toHaveAttribute('data-press', '');
-  expect(await shade(word)).toBe(over(shades.light.press));
+  await expect.poll(() => shade(word)).toBe(over(shades.light.press));
   await pick.dispatchEvent('change', { bubbles: true });
   await expect(page.locator('[data-press]')).toHaveCount(0);
 
@@ -474,7 +474,7 @@ test('A list of choices looks pressed under the hand, and lets go when its menu 
   const reason = list.getByRole('combobox', { name: 'Raison' });
   await reason.dispatchEvent('pointerdown', { bubbles: true, pointerType: 'touch' });
   await expect(reason).toHaveAttribute('data-press', '');
-  expect(await shade(reason)).toBe(over(shades.light.press));
+  await expect.poll(() => shade(reason)).toBe(over(shades.light.press));
   await reason.dispatchEvent('blur');
   await expect(page.locator('[data-press]')).toHaveCount(0);
 });

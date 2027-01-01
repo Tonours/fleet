@@ -138,7 +138,7 @@ pub async fn call(
     limit: Duration,
 ) -> Result<Value, LinkError> {
     let ssh = Ssh::new(ssh.into());
-    call_using(&ssh, host, method, &params, limit, None).await
+    call_using(&ssh, host, method, &params, limit, None, None).await
 }
 
 async fn call_using(
@@ -147,7 +147,8 @@ async fn call_using(
     method: &str,
     params: &Value,
     limit: Duration,
-    control: Option<(&Path, Duration)>,
+    control: Option<&Path>,
+    ready_limit: Option<Duration>,
 ) -> Result<Value, LinkError> {
     let request = format!("{}\n", json!({ "method": method, "params": params }));
     let phase = Cell::new(Exchange::Preparing);
@@ -155,7 +156,7 @@ async fn call_using(
     let exchange = async {
         let mut command = ssh.foreground().await.map_err(|error| error.to_string())?;
         command.args(SSH_OPTIONS).arg("-oControlMaster=no");
-        if let Some((socket, _)) = control {
+        if let Some(socket) = control {
             command
                 .args(["-oProxyCommand=/usr/bin/false", "-S"])
                 .arg(socket);
@@ -163,7 +164,6 @@ async fn call_using(
             command.args(["-S", "none"]);
         }
         command.args([host, REMOTE]);
-        let ready_limit = control.map(|(_, limit)| limit);
         ask(command, &request, &phase, &said, ready_limit).await
     };
     let reply = timeout(limit, exchange)

@@ -45,6 +45,7 @@ if [ -f fail-ready ] && [ "$(cat fail-ready)" = "$socket" ]; then
     echo 'channel open failed' >&2
     exit 255
 fi
+[ ! -f slow-ready ] || sleep 3
 if [ -f unready ]; then
     echo waiting
 else
@@ -453,6 +454,77 @@ fn the_replacement_login_gets_a_fresh_five_seconds_within_the_caller_limit() {
         let (reply, _listener) = tokio::join!(call, login);
         assert_eq!(reply, Ok(json!(7)));
         links.stop().await;
+    });
+}
+
+#[test]
+fn a_cold_channel_can_say_ready_after_the_placement_read_budget() {
+    run(async {
+        let dir = temp_dir();
+        fs::write(dir.path().join("slow-ready"), "").unwrap();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (reply, _) = tokio::join!(
+            links.call("mini", "machine-start", json!({}), LIMIT, READ),
+            next_master(dir.path(), 0)
+        );
+        assert_eq!(reply, Ok(json!(7)));
+        links.stop().await;
+    });
+}
+
+#[test]
+fn a_replacement_channel_can_say_ready_after_the_placement_read_budget() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (warm, (_, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        fs::write(
+            dir.path().join("stale"),
+            socket.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+        fs::write(dir.path().join("slow-ready"), "").unwrap();
+        let (reply, _) = tokio::join!(
+            links.call("mini", "machine-call", json!({}), LIMIT, READ),
+            next_master(dir.path(), 1)
+        );
+        assert_eq!(reply, Ok(json!(7)));
+        links.stop().await;
+    });
+}
+
+#[test]
+fn a_placement_read_shares_one_deadline_with_a_cold_or_replacement_channel() {
+    run(async {
+        for warm in [false, true] {
+            let dir = temp_dir();
+            let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+            let sent = dir.path().join("requests");
+            if warm {
+                let (reply, (_, socket, _listener)) =
+                    tokio::join!(read_link(&links), next_master(dir.path(), 0));
+                assert_eq!(reply, Ok(json!(7)));
+                fs::write(
+                    dir.path().join("stale"),
+                    socket.as_os_str().as_encoded_bytes(),
+                )
+                .unwrap();
+                fs::remove_file(&sent).unwrap();
+            }
+            fs::write(dir.path().join("slow-ready"), "").unwrap();
+            let before = Instant::now();
+            let (reply, master) = tokio::join!(
+                read_link(&links),
+                timeout(READ, next_master(dir.path(), usize::from(warm)))
+            );
+            let _master = master.unwrap();
+            assert!(matches!(reply, Err(LinkError::NotSent(_))), "{reply:?}");
+            assert!(before.elapsed() < READ + Duration::from_millis(750));
+            assert!(!sent.exists());
+            links.stop().await;
+        }
     });
 }
 

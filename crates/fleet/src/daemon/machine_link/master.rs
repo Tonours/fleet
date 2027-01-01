@@ -177,7 +177,7 @@ impl Links {
             }
         });
         let Some(sessions) = sessions else {
-            return call_using(&self.ssh, host, method, &params, limit, None).await;
+            return call_using(&self.ssh, host, method, &params, limit, None, None).await;
         };
         let acquire = async {
             let start = if method == START {
@@ -194,19 +194,20 @@ impl Links {
         let left = || limit.saturating_sub(began.elapsed());
         let login = || left().min(LOGIN);
         let Some(master) = self.master(host) else {
-            return call_using(&self.ssh, host, method, &params, left(), None).await;
+            return call_using(&self.ssh, host, method, &params, left(), None, None).await;
         };
         let warm = matches!(*master.state.borrow(), State::Ready);
         let reply = match master.opened(login()).await {
             Ok(()) => {
-                let ready = if warm { login().min(read) / 2 } else { read };
+                let ready = warm.then(|| login().min(read) / 2);
                 call_using(
                     &self.ssh,
                     host,
                     method,
                     &params,
                     left(),
-                    Some((&master.socket, ready)),
+                    Some(&master.socket),
+                    ready,
                 )
                 .await
             }
@@ -221,7 +222,7 @@ impl Links {
             return reply;
         }
         let Some(master) = self.master(host) else {
-            return reply;
+            return call_using(&self.ssh, host, method, &params, left(), None, None).await;
         };
         master.opened(login()).await?;
         let retry = call_using(
@@ -230,7 +231,8 @@ impl Links {
             method,
             &params,
             left(),
-            Some((&master.socket, read)),
+            Some(&master.socket),
+            None,
         )
         .await;
         if matches!(retry, Err(LinkError::NotSent(_))) {

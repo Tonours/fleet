@@ -391,7 +391,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const carried = !closed && question ? question.items : [];
   const [pinnedItem, setPinnedItem] = useState<Waiting>();
   const [lostItem, setLostItem] = useState<Waiting>();
-  const [remitted, setRemitted] = useState<{ for: string; orderQuestion?: string; text: string }>();
+  const [remitted, setRemitted] = useState<{ for: string; orderQuestion?: string; text: string; afterMove: boolean }>();
   const [successor, setSuccessor] = useState<{ of: string; id: string; detail?: Detail }>();
 
   let currentItem = pinnedItem;
@@ -442,7 +442,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   if (
     remitted &&
     (closed ||
-      (!asks(order) && !inlineQuestion) ||
+      (remitted.afterMove ? !cardOnScreen || !!inlineQuestion : !asks(order) && !inlineQuestion) ||
       (!!orderQid && orderQid !== remitted.orderQuestion && orderQid !== remitted.for))
   ) {
     setRemitted(undefined);
@@ -464,8 +464,12 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     : undefined;
   const onSheetAnswered = (receipt: Receipt, draft: Draft | undefined, sent: boolean) => {
     const delivered = receipt.recipients.length > 0 && receipt.recipients.every(({ state }) => state === 'delivered');
-    const text = delivered ? 'Réponse remise' : (handed(receipt.recipients, scope.board, true).join(' ') || 'Réponse remise');
-    setRemitted({ for: inlineQuestion?.id ?? receipt.id, orderQuestion: orderQid, text });
+    const text = !sent
+      ? (handed(receipt.recipients, scope.board, true).join(' ') || 'C’est transmis.')
+      : delivered
+        ? 'Réponse remise'
+        : (handed(receipt.recipients, scope.board, true).join(' ') || 'Réponse remise');
+    setRemitted({ for: inlineQuestion?.id ?? receipt.id, orderQuestion: orderQid, text, afterMove: !sent || !asks(order) });
     setPinnedItem(undefined);
     setSuccessor(undefined);
     question?.onAnswered(receipt, draft, sent);

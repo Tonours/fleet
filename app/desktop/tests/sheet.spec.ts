@@ -3234,4 +3234,94 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
     await expect(title(page)).toHaveText('Réparer la CI');
   });
+
+  test('S1: board advancing before the answer reply never claims Rien n’est parti', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    /** Daemon commits and advances the order before the HTTP reply returns. */
+    held.does();
+    Object.assign(rig.chat.factory.orders[0], { who: 'agent', action: 'its agent works', waitsSince: null });
+    await poll(page);
+    await expect(card).toContainText('Envoi');
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+
+    held.pass();
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText(/Réponse remise|C’est transmis/);
+    await poll(page);
+    await expect(sheet(page)).not.toContainText('Rien n’est parti');
+    expect(rig.chat.decisions.calls.length).toBe(1);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+  });
+
+  test.describe('S2c at 390 x 844', () => {
+    test.use(small);
+    test('Uncertain receipt keeps Vérifier l’envoi as the order advances and says C’est transmis once recovered', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      const baseHandle = rig.chat.handle;
+      let cut = false;
+      rig.chat.handle = (q) => {
+        if (cut && ('decision' in q || 'answer' in q)) {
+          if ('answer' in q) {
+            void baseHandle(q);
+            Object.assign(rig.chat.factory.orders[0], { who: 'agent', action: 'its agent works', waitsSince: null });
+          }
+          return Promise.resolve('unavailable');
+        }
+        return baseHandle(q);
+      };
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await expect(card.locator('.choice-row').first()).toBeVisible();
+      await card.locator('.choice-row').nth(0).tap();
+      await awake(page);
+      cut = true;
+      await card.getByRole('button', { name: /Envoyer/ }).tap();
+      await expect(card).toContainText('Ta réponse est peut-être arrivée');
+      await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+      /** While offline and the order has moved on, the sheet keeps Vérifier l'envoi instead of LostDecision. */
+      await poll(page);
+      await expect(card.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+      await expect(sheet(page)).not.toContainText('Rien n’est parti');
+
+      /** Network returns: receipt is recovered and confirmed with C'est transmis even though the order moved on. */
+      cut = false;
+      await poll(page);
+      await expect(card).toHaveCount(0);
+      await expect(sheet(page)).not.toContainText('Rien n’est parti');
+      await expect(sheet(page).locator('[data-part=answered]')).toContainText('C’est transmis');
+      await poll(page);
+      await expect(sheet(page).locator('[data-part=answered]')).toContainText('C’est transmis');
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+      expect(rig.chat.decisions.calls.length).toBe(1);
+    });
+  });
 });

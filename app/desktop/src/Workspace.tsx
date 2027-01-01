@@ -45,6 +45,7 @@ import { Help } from './Help';
 import { placeOfKey, singleKeys, useSingleKeys } from './singleKeys';
 import { comeBack, leave, takes, type Left } from './spot';
 import { holdTracking, trackingPlace } from './ReviewTracking';
+import type { Question } from './board';
 import {
   type Detail,
   type Draft,
@@ -574,11 +575,43 @@ export const Workspace = memo(function Workspace(props: Props) {
   // Keep the exact question being read. Another group sharing a member can
   // have different choices, and an omission does not prove a resolution.
   const kept = d.decisions ? (pending ?? held?.id) : undefined;
+  /** Remember the last read metadata of waiting questions so `unread` keeps its asker and members while a send or receipt is in flight. */
+  const [seenQuestions, setSeenQuestions] = useState<ReadonlyMap<string, Question>>(() => new Map());
+  const nextSeen = useMemo(() => {
+    let changed = false;
+    const map = new Map(seenQuestions);
+    for (const { question: q } of questionEntries) {
+      if (q.id && map.get(q.id) !== q) {
+        map.set(q.id, q);
+        changed = true;
+      }
+    }
+    for (const id of map.keys()) {
+      if (id !== kept && !questionEntries.some((entry) => entry.question.id === id)) {
+        map.delete(id);
+        changed = true;
+      }
+    }
+    return changed ? map : seenQuestions;
+  }, [questionEntries, kept, seenQuestions]);
+  if (nextSeen !== seenQuestions) setSeenQuestions(nextSeen);
+  const keptQuestion = kept ? nextSeen.get(kept) : undefined;
+  const keptDraft = !keptQuestion && kept ? draftOf(props, kept, props.drafts) : undefined;
+  const keptPrompt = keptDraft?.detail.questions[0];
   /** A decision that keeps the place is counted, even once it has left the reading. */
   const unread = useMemo(() => kept !== undefined && !questionEntries.some((entry) => entry.question.id === kept) && {
     key: `id:${kept}`,
-    question: { id: kept, asker: '', text: held?.text ?? 'Envoi en attente', actionable: true },
-  }, [kept, held?.text, questionEntries]);
+    question: keptQuestion
+      ? { ...keptQuestion, actionable: true }
+      : {
+          id: kept,
+          asker: keptPrompt?.asker ?? '',
+          project: keptPrompt?.project ?? null,
+          text: held?.text ?? keptDraft?.detail.title ?? keptPrompt?.text ?? 'Envoi en attente',
+          actionable: true,
+          ...(keptDraft && keptDraft.detail.questions.length > 1 && { members: keptDraft.detail.questions.map(({ id }) => id) }),
+        },
+  }, [kept, held?.text, questionEntries, keptQuestion, keptDraft, keptPrompt]);
   const waits = useMemo(
     () => waitingList({ questionEntries: unread ? [unread, ...questionEntries] : questionEntries, verifications }, board),
     [unread, questionEntries, verifications, board],

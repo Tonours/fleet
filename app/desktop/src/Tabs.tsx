@@ -7,6 +7,7 @@ import { Button } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
 import { cn } from '#lib/utils';
 import { fitting, type Told } from './inHand';
+import { attachBarSwipe, type BarSwipeSpec } from './leaving';
 import { moving } from './motion';
 import { Ring, ringSays } from './Ring';
 import { UndoHere, type Undoes } from './undo';
@@ -108,6 +109,7 @@ function Place({
     <div className="tab" data-lit={lit || undefined} data-calls={calls || undefined} data-line={line || undefined} data-marked={!!mark || undefined}>
       <button
         type="button"
+        draggable={false}
         data-tab={id}
         title={title}
         aria-current={lit ? 'page' : undefined}
@@ -418,13 +420,22 @@ const Letters = ({ part }: { part: RefObject<HTMLElement | null> }) => (
  * the others behind their number. With a larger text no name would be whole: their number takes the place of them all.
  * A press on the number, or on the work that shows, opens the list where one closes them, and takes that back.
  */
-export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, listed, list, undo }: Omit<Props, 'letters' | 'views'> & {
+export function ThumbTabs({ day, hands, apart, lit, open, close, leave, create, listed, list, undo, swipe }: Omit<Props, 'letters' | 'views'> & {
   /** Its list is open. */
   listed: boolean;
   list: (open: boolean) => void;
   undo: Undoes;
+  /** Horizontal work swipe along the phone bottom bar. */
+  swipe?: BarSwipeSpec;
 }) {
   const { bar, letters, width, scale } = useRoom();
+  const swipeRef = useRef(swipe);
+  swipeRef.current = swipe;
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el || !swipeRef.current) return;
+    return attachBarSwipe(el, () => swipeRef.current);
+  }, [!!swipe]);
   const ghosts = useRef<HTMLSpanElement>(null);
   const [recent, keep] = useState(lit);
   const first = useRef<HTMLButtonElement>(null);

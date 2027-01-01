@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   type Ref,
   type RefObject,
@@ -22,10 +23,9 @@ import { X } from 'lucide-react';
 import { createPortal, flushSync } from 'react-dom';
 import { AtWork } from '#components/at-work';
 import { Opening } from '#components/chief';
-import { FootLine } from '#components/foot-line';
 import { Notice } from '#components/notice';
 import { LostDecision } from '#components/lost-decision';
-import { Acts, Asked, Beside, prose } from '#components/request';
+import { Acts, Asked, prose } from '#components/request';
 import type { Tool } from '#components/tool-menu';
 import { Find, mac, Views } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
@@ -57,7 +57,7 @@ import {
 } from './decisions';
 import { broughtBack, clearing, inView, isRead } from './inView';
 import { threadOf, type Asking } from './beside';
-import { beside, columns, phone, useMedia } from './media';
+import { beside, phone, useMedia } from './media';
 import { behindModal, focusTitle, modalOpen } from './modal';
 import { capital, pullHeading, shortName, wholeName } from './names';
 import { useKeyboard } from './keyboard';
@@ -94,8 +94,8 @@ import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
 import { arrive, riseFrom } from './motion';
-import { cancelLeaving, consumeBackScroll, consumeLeft } from './leaving';
-import { MovedColumn, PullsDialog } from './Moved';
+import { cancelLeaving, consumeBackScroll, consumeLeft, type BarSwipeSpec } from './leaving';
+import { PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
 import { followedReviews, Reviews } from './Reviews';
@@ -158,9 +158,9 @@ function SnapshotWhen({ store, of: holder }: { store: SnapshotStore; of: HTMLEle
 
 type DialogState = 'help' | 'search' | { kind: 'pulls'; pulls: readonly MovedPull[] } | 'queue';
 
-/** What the owner asked of the page of the machine: one of its private lists, from the queue or not. */
+/** What the owner asked of the page of the machine or the Chief: one of its sections, from the queue or not. */
 interface Wanted {
-  part?: 'access' | 'blockages';
+  part?: 'access' | 'blockages' | 'alerts';
   queue?: boolean;
 }
 
@@ -256,27 +256,6 @@ function remember(main: HTMLElement, focus?: HTMLElement): Position {
   return { top: scroller.scrollTop, focus, anchor, offset: anchor && anchor.getBoundingClientRect().top - edge };
 }
 
-/** Without the conversation, what waits is alone on its page, over what stops the owner. */
-function Alone({ place, opening, line }: { place: Place; opening: ReactNode; line: ReactNode }) {
-  const list = useRef<HTMLDivElement>(null);
-  const foot = useRef<HTMLElement>(null);
-  const [unseen, setUnseen] = useState<Unseen>({ latest: false, request: false });
-  useLayoutEffect(() => place.attach(list.current!, foot.current!, setUnseen), [place]);
-  const call = useCall('talk', !unseen.request);
-  return (
-    <>
-      <div data-part="transcript" ref={list}>
-        <div data-part="room" aria-hidden />
-        {opening}
-      </div>
-      <footer ref={foot} data-part="foot" className="foot">
-        {call}
-        <FootLine>{line}</FootLine>
-      </footer>
-    </>
-  );
-}
-
 function restore(main: HTMLElement, position?: Position) {
   const scroller = scrollerOf(main);
   scroller.scrollTop = position?.top ?? 0;
@@ -325,7 +304,7 @@ const pageOf = (space: Space) =>
 /** What stands beside a work in its view and shows something else there: the list, its filter, the head, the way back to them. The row of the work itself is a part of it. */
 const isBeside = (el: Element) =>
   !el.matches('[data-item][aria-current=true]') &&
-  !!(el.closest('#factory-pane') ? !el.closest('.order-one') || el.matches('[data-part=up]') : el.closest('.decision-desk > aside:first-child, [data-list], #list-pane') || el.matches('[type=search]'));
+  !!(el.closest('#factory-pane') ? !el.closest('.order-one') || el.matches('[data-part=up]') : el.closest('.decision-desk > aside:first-child, [data-list]') || el.matches('[type=search]'));
 
 export const Workspace = memo(function Workspace(props: Props) {
   const { board, main, retry, announce, offer, tools: slot, entries, stopped } = props;
@@ -344,6 +323,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [direct, setDirect] = useState(true);
   const settled = direct ? space : drawn;
   const [moves, setMoves] = useState(0);
+  const movesRef = useRef(moves);
+  movesRef.current = moves;
   const unsettled = moves !== useDeferredValue(moves);
   const settling = useRef(false);
   const [finished, finish] = useState(0);
@@ -410,7 +391,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [place] = useState(createPlace);
   /** The opening comes after all that was said by then. */
   const [raised, raise] = useState({ answers: 0 });
-  const { given, add, learn, back, answered } = useAnswers(props);
+  const { given, add, learn, back } = useAnswers(props);
   // A space not redrawn yet still holds the actions of an earlier drawing.
   const shown = useRef(space);
   const shownTab = useRef(tab);
@@ -426,10 +407,9 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** Holds what the owner is asked, for the page that shows it. */
   const [holder] = useState(() => document.createElement('div'));
   const keys: AnswerKeys = useRef(null);
-  /** Beside another page what waits is not asked. */
-  const noKeys: AnswerKeys = useRef(null);
+  /** A digit pressed on an agent's page, for its question once the day shows it. Any other press gives it up. */
+  const pendingDigit = useRef<{ id: string; key: string } | null>(null);
   const askedId = useId();
-  const wide = useMedia(columns);
   const decisionDraft = d.decisions && hasDecisionDraft(props, props.drafts);
   // What waits in the queue is said on the same line, by its number: it is no draft.
   const drafted = conversationDraft || !!decisionDraft;
@@ -476,7 +456,6 @@ export const Workspace = memo(function Workspace(props: Props) {
             ? '[data-part=day]'
             : '[data-sheet-page]',
     );
-  const listSlot = document.getElementById('list-pane');
   const [daySnapshot] = useState(createSnapshotStore);
   const seenSheets = useRef(new Set<Space>());
   if (isSheet(space)) seenSheets.current.add(space);
@@ -514,7 +493,8 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** The window is wide enough to place the Chief beside a sheet (sideways phone and up). */
   const canSide = useMedia(beside);
   /** It is beside the day too. In a narrower window its field alone stays, under the day. */
-  const sided = canSide && sheet;
+  const sided = canSide && sheet && !!d.dialogue;
+  const tall = useMedia('(min-height: 30rem)');
   /** An agent that asks can be asleep: a pause of Fleet does that. One that is read can have finished. */
   const roster = useMemo(() => observedAgents(board, {
     offline: props.disabled, target: props.target, connection: daemonKey, sleeping: true, finished: true,
@@ -530,7 +510,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const unfolded = useRef<readonly string[]>([]);
   const [finishedProject, setFinishedProject] = useState<string | null>(null);
   const move = useRef(false);
-  const landed = useRef<{ focus: Element | null; top: number }>(null);
+  const landed = useRef<{ focus: Element | null; top: number; mainTop: number }>(null);
   const [picked, pick] = useState<Waiting>();
   /** The request that the owner opened: it goes before all. */
   const [brought, bring] = useState<string>();
@@ -543,7 +523,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const within = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const touch = ({ target }: FocusEvent) => {
-      if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #list-pane, #factory-pane, #day-pane')) || target.closest('[data-part=call]')) return;
+      if (!(target instanceof HTMLElement && target.closest('main, #side-pane, #factory-pane, #day-pane')) || target.closest('[data-part=call]')) return;
       touched.current = target;
       if (!isBeside(target)) within.current = target;
     };
@@ -551,7 +531,6 @@ export const Workspace = memo(function Workspace(props: Props) {
     return () => document.removeEventListener('focusin', touch);
   }, []);
   const [goal, aim] = useState<Goal>();
-  const [alertsVisit, visitAlerts] = useState(0);
   const [blockedBySend, setBlockedBySend] = useState<string>();
   const [absent, setAbsent] = useState<string>();
   // A general conversation reached through the palette checks no pending message by itself.
@@ -677,9 +656,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   /** A decision opened from the queue starts from the exact reading just verified. */
   const [opened, countOpened] = useState(0);
   const cardKey = lost ? `lost:${lost.id}` : deciding ? `${deciding.id}:${opened}` : first?.key;
-  /** The request that the app opens on is there at once. The next ones appear in its place, and so does that one after them. */
-  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
-  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: true });
   const drawnCard = useRef<HTMLElement>(null);
   const height = useRef(0);
   /** The pointer was on the act of the one that left. */
@@ -729,8 +705,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     return () => place.removeEventListener('pointerleave', release);
   }, [awaited, cardKey]);
   useLayoutEffect(() => {
-    if ((space === 'chief' || day) && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
-  }, [space, stands, staged, kept, lost, first, picked]);
+    if (day && stands && (staged || !first) && !kept && !lost && first?.key !== picked?.key) pick(first);
+  }, [day, stands, staged, kept, lost, first, picked]);
 
   /** One that leaves the reading before its answer makes way for the next one, unless its owner wrote in it. It stays under
    *  the pointer until this one goes. One that had left when it was opened is told instead: nothing takes its place. */
@@ -756,8 +732,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   };
   /** The answers that the owner gave before this visit. */
   const [earlier, forget] = useState(0);
-  /** Each time the app opens again, the subject beside is chosen again too. */
-  const [openings, openAgain] = useState(1);
   /** The app opened again while another space was on screen: these start from what waits once they are back. */
   const late = useRef(new Set<Space>());
   /** The app opens again, on what waits first now, unless the owner had left something open or half written. */
@@ -769,26 +743,30 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!kept && !lost) pick(undefined);
       bring(undefined);
       stand(undefined);
-      openAgain((n) => n + 1);
       raise({ answers: given.length });
     });
-    late.current = new Set((['day', 'chief'] as const).filter((one) => one !== space));
-    if (space !== 'chief' && !sheet) return;
+    late.current = new Set((['day'] as const).filter((one) => one !== space));
+    if (!sheet) return;
     place.start();
-    if (sheet) dayPage()?.scrollTo(0, 0);
+    dayPage()?.scrollTo(0, 0);
     pointed();
     title.current?.focus({ preventScroll: true });
   });
-  /** The third column, which the day and the factory take the place of. */
-  const following = useMedia('(min-width: 137.5rem)') && space !== 'factory' && !sheet;
   const asked = { raised, visit: visit.count };
-  const recap = useReturn(props, space, asked, (decided) => openList({ kind: 'decided', decided, board }));
-  const moved = useMoved(props, asked, recap, following);
-  /** An older daemon has nothing to put in the third column: it lists every subject. */
-  const spare = moved.column === null && !recap.summary;
+  const recap = useReturn(
+    props,
+    space,
+    asked,
+    (decided) => openList({ kind: 'decided', decided, board }),
+    !!d.dialogue && (sheet || (space === 'factory' && !tab)),
+  );
+  const moved = useMoved(props, asked, recap);
   /** The work that its owner has just closed. Its page and its place stay as long as they can take it back. */
   const [shut, keepShut] = useState<Taken>();
-  const pages = usePages(props, daemonKey, roster, request, answered, moved, openings, waits, spare, shut?.thread);
+  const pages = usePages(props, daemonKey, roster, moved.act, waits, shut?.thread);
+  useLayoutEffect(() => {
+    if (space === 'agent' && !pages.opened) go('day');
+  }, [space, pages.opened]);
   const greeting = headline({
     board,
     now: board.at,
@@ -797,10 +775,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     committed,
     error: props.disabled ? 'unavailable' : null,
   });
-  const count = countOf(waits);
-  /** What the owner went through since the day, up to this place. A page of Fleet can lead back there. */
+  /** What the owner went through since the day, up to this place. An open agent or list page can lead back there. */
   const [trail, setTrail] = useState<(Stand & { linked?: boolean })[]>(day ? [] : [{ space }]);
-  const behind: (Stand & { linked?: boolean })[] = day ? [] : space === 'chief' && !pages.leads && trail.at(-1)?.space !== 'chief' ? [{ space: 'chief', tab }] : trail;
+  const behind: (Stand & { linked?: boolean })[] = day && !trail.at(-1)?.linked ? [] : space === 'agent' && !pages.leads && trail.at(-1)?.space !== 'agent' ? [{ space: 'agent', tab }] : trail;
   const hour = clock.read().at;
   const seen = (hour: string): Late => ({ of: dated('de', hour, new Date().toISOString()), at: dated('à', hour, new Date().toISOString()) });
   /** The order that Usine was asked for and could not read. */
@@ -813,18 +790,20 @@ export const Workspace = memo(function Workspace(props: Props) {
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
   const visible = works.waits
     .filter((work) =>
-      space === 'chief' ? pages.thread && work.thread === pages.thread && (pages.opened || !work.asks.length) : pull && work.pr === pull,
+      space === 'agent' ? pages.thread && work.thread === pages.thread : pull && work.pr === pull,
     )
     .map(({ key }) => key);
   const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
   exchangeRef.current = exchangeOpen;
   if (exchange && (!sheet || !d.dialogue)) setExchange(false);
+  /** The request that the app opens on is there at once. The next ones appear in its place when the owner is already on the day. */
+  const [inPlace, putInPlace] = useState({ card: cardKey, follows: false });
+  if (inPlace.card !== cardKey) putInPlace({ card: cardKey, follows: day && !exchangeOpen });
   const inHand = useInHand(props.target, works, {
     visible,
     today: day && !exchangeOpen,
     tab,
-    /** In Fleet the app can show another subject than the one that its owner opened. */
-    shows: ({ id, thread = '' }: Taken) => id === tab && (space !== 'chief' || thread === pages.thread),
+    shows: ({ id, thread = '' }: Taken) => id === tab && (space !== 'agent' || thread === pages.thread),
     launched,
     unknown,
     followed,
@@ -833,7 +812,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
     drafted(thread, work) {
-      if (space === 'chief' && thread === pages.thread) return false;
+      if (space === 'agent' && thread === pages.thread) return false;
       const ref = (work?.leads.to === 'agent' ? work.leads.ref : undefined) ?? pages.find(thread);
       if (ref) {
         const to = targetOf(props, ref);
@@ -860,20 +839,19 @@ export const Workspace = memo(function Workspace(props: Props) {
   const alone = !!sheeted && !(led?.starts && led.id === sheeted && begun !== led);
   /** The sheet of a lone PR or a colleague's PR takes the whole window too. */
   const personalSheet = (space === 'personal' && !!d.personalDetail && !!tab) || (space === 'reviews' && !!d.dialogue && !!tab);
-  const flanked = roomy && space === 'factory' && !alone;
-  const home = space === 'chief' || sheet || flanked;
-  const chiefVisible = space === 'chief' || flanked || (sheet && (sided || exchangeOpen));
+  const flanked = roomy && space === 'factory' && !alone && !!d.dialogue;
+  const home = (!!d.dialogue || outbox.items.length > 0) && (sheet || flanked);
+  const chiefVisible = !!d.dialogue && (flanked || (sheet && (sided || exchangeOpen)));
   const low = useMedia('(height < 30rem)');
   const typing = useKeyboard();
   /** Where the card of a work that calls stands: in the foot of the right column, else of the only page, else in a row. The day shows them all: none calls there. */
-  const talks = flanked || sheet || (space === 'chief' && (pages.columns || !pages.opened));
+  const talks = flanked || (sheet && !!d.dialogue);
   const seat: Seat = alone || personalSheet ? 'sheet'
-    : low && !sided ? ((space === 'chief' || exchangeOpen) && talks ? 'talk-row' : 'row')
-    : space === 'chief' && pages.subjects.some(({ hidden }) => !hidden) ? 'page'
+    : low && !sided ? (exchangeOpen && talks ? 'talk-row' : 'row')
+    : space === 'agent' && pages.subjects.some(({ hidden }) => !hidden) ? 'page'
     : talks ? 'talk' : 'row';
-  /** What it asks stands in this conversation. */
-  const atHand = space === 'chief' && talks && first ? inHand.calling.find(({ asks }) => asks.includes(first.key)) : undefined;
-  const voice = useVoice([count, greeting.leftOut].filter(Boolean).join(' '), inHand.calling, atHand);
+  const count = countOf(waits);
+  const voice = useVoice([count, greeting.leftOut].filter(Boolean).join(' '), inHand.calling);
   const last = given.length > raised.answers ? given.at(-1)?.receipt : undefined;
 
   /** The place of what shows, for when its owner is back. On a phone a field does not take the focus by itself. */
@@ -883,9 +861,14 @@ export const Workspace = memo(function Workspace(props: Props) {
     const last = work ? within.current : touched.current;
     const key = placeOf(from, work);
     const pane = isSheet(from) ? daySlot : main.current;
-    const own = last && !(host && last.matches('input, textarea')) && (work ? last.getClientRects().length : pane?.contains(last));
+    const own =
+      last &&
+      !(host && last.matches('input, textarea')) &&
+      (work
+        ? last.getClientRects().length || (from === 'agent' && last.isConnected && !!last.closest('#side-pane > aside:not([data-list])'))
+        : pane?.contains(last) || (isSheet(from) && last !== main.current && main.current.contains(last)));
     const focus = own ? last : work ? undefined : positions.current[key]?.focus;
-    const page = work && from !== 'chief' ? pageOf(from) : undefined;
+    const page = work && from !== 'agent' ? pageOf(from) : undefined;
     const left = page ? leave(page, focus) : undefined;
     if (isSheet(from)) positions.current[key] = { top: dayPage()?.scrollTop ?? 0, focus };
     else if (from !== 'factory' || !work) positions.current[key] = { ...remember(main.current, focus), left, target: work && soughtIn(from) };
@@ -933,14 +916,11 @@ export const Workspace = memo(function Workspace(props: Props) {
     // it was redrawn would otherwise not know, and would not read its facts again.
     settle();
     keepPlace();
-    if (work && to !== 'chief') handOver(to, work, now && page?.to === 'pull' ? targetIn(to, now) : undefined);
-    if (from === 'chief') {
-      setRevealComposer(false);
-      visitAlerts(0);
-    }
+    if (work && to !== 'agent') handOver(to, work, now && page?.to === 'pull' ? targetIn(to, now) : undefined);
+    if (from === 'agent') setRevealComposer(false);
     // The owner moves: what is open no longer leads back to where it was opened, unless a link leads further.
     if (to !== from && !linked) pages.stay();
-    move.current ||= to !== from || to !== 'chief';
+    move.current ||= to !== from || to !== 'agent';
     // A space that has been opened stays mounted: leaving it at once must not reset it.
     setComplete(true);
     landed.current = null;
@@ -955,14 +935,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       tab: work,
       ...(((wasExchange && to !== from) || keptExchange) && { exchange: true }),
     };
-    if (to === 'day') setTrail([]);
+    if (to === 'day' && !linked) setTrail([]);
     else if (linked) {
       const origin =
-        from === 'chief' && pages.leads
-          ? [...behind.filter((one) => one.space !== 'chief'), { space: 'chief' as const, tab: left }]
+        from === 'agent' && pages.leads
+          ? [...behind.filter((one) => one.space !== 'agent'), { space: 'agent' as const, tab: left }]
           : behind;
       const kept = origin.filter((one) => !(one.space === to && one.tab === work));
-      const stayed = from === 'chief' || from === 'settled' || from === 'back' || from === 'evening' || from === 'finished' || (from === 'factory' && left !== work) || wasExchange;
+      const stayed =
+        from === 'agent' || from === 'settled' || from === 'machine' || from === 'back' || from === 'evening' || from === 'finished' || (from === 'factory' && left !== work) || wasExchange;
       setTrail([...kept, stayed ? { ...here, linked: true } : here]);
     } else {
       const exact = behind.findIndex((one) => one.space === to && one.tab === work);
@@ -972,25 +953,15 @@ export const Workspace = memo(function Workspace(props: Props) {
       const same = from !== 'machine' && exact >= 0 ? behind[exact] : here;
       setTrail(to === from ? [...behind.filter((one) => one.space !== to), here] : [...route, same]);
     }
-    /** The columns come in the drawing of their space: the conversation has its place back at its own width. */
     announce(spaces[to]);
   }
 
-  /** Under 75rem what is open covers the conversation: going there closes it. */
-  function toChief(quiet = false, work?: string) {
-    if (!pages.columns) pages.clear();
-    go('chief', quiet, true, work);
-  }
-
-  /** Where the owner answers: on the day when they are there, else in Fleet, where the agent that asks shows beside. */
-  function toAnswer(quiet = false, thread?: string) {
-    if (shown.current === 'day') go('day', quiet);
-    else toChief(quiet, thread && same(inHand.tabs, { thread })?.id);
-  }
+  /** Where the owner answers: always on the day. From the page of a machine, Back returns to it. */
+  const toAnswer = (quiet = false, linked = false) => go('day', quiet, true, undefined, linked);
 
   /**
-   * The day from its first line, even from the middle of it, and from under a dialog. The page of a machine too, or one
-   * of its lists: its name has the focus, and comes to the top by itself (`ListSection.tsx`).
+   * The day from its first line, even from the middle of it, and from under a dialog. The page of a machine or the
+   * Chief too, or one of their sections: its heading takes the focus.
    */
   function toSheet(to: SheetSpace, quiet = false, list: Wanted = {}) {
     flushSync(() => {
@@ -1000,20 +971,21 @@ export const Workspace = memo(function Workspace(props: Props) {
     });
     const page = dayPage();
     page?.scrollTo(0, 0);
-    ((list.part && page?.querySelector<HTMLElement>(`[data-part=${list.part}] h2`)) || title.current)?.focus({ preventScroll: true });
+    ((list.part && page?.querySelector<HTMLElement>(`[data-part=${list.part}] h2, [data-section=${list.part}] h2`)) || title.current)?.focus({ preventScroll: true });
   }
   const toDay = () => toSheet('day');
   const toMachine = (list?: Wanted, searched = false) => toSheet('machine', searched && unchecked, list);
-  const toChiefPage = (searched = false) => toSheet('settled', searched && unchecked);
+  const toChiefPage = (searched = false, part?: 'alerts') => toSheet('settled', searched && unchecked, part ? { part } : {});
   const toBack = (searched = false) => toSheet('back', searched && unchecked);
   const toEvening = (searched = false) => toSheet('evening', searched && unchecked);
   const toFinished = (searched = false) => toSheet('finished', searched && unchecked);
 
-  /** What waits shows from its first line, with its keys. On one page it comes after all that was said. */
-  function toRequest(item?: Waiting, decision?: Held, quiet = false) {
+  /** What waits shows from its first line on Aujourd’hui, with its keys. */
+  function toRequest(item?: Waiting, decision?: Held, quiet = false, linked = false, keepFocus = false) {
     flushSync(() => {
       setDialog(undefined);
-      toAnswer(quiet, item?.thread);
+      positions.current.day = undefined;
+      toAnswer(quiet, linked);
       bring(item?.key);
       if (pending && (item || decision)) {
         if ((decision?.id ?? item?.question?.id) !== pending) setBlockedBySend(pending);
@@ -1024,14 +996,12 @@ export const Workspace = memo(function Workspace(props: Props) {
           pick(item);
         }
         hold(decision);
-        if ((decision?.id ?? item?.question?.id) === told?.id) pages.bring();
-        else pages.clear();
+        pages.clear();
       }
-      if (!wide) raise({ answers: given.length });
+      if (!matchMedia(beside).matches) raise({ answers: given.length });
     });
-    if (day) dayPage()?.scrollTo(0, 0);
-    else place.request();
-    title.current?.focus({ preventScroll: true });
+    dayPage()?.scrollTo(0, 0);
+    if (!keepFocus) title.current?.focus({ preventScroll: true });
   }
   const reach = (item?: Waiting) => () => toRequest(item);
 
@@ -1039,12 +1009,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   function confirm(receipt: Receipt, draft: Draft | undefined, sent: boolean) {
     const focused = document.activeElement;
     const opening = title.current?.closest('[data-part=opening], [data-part=top]');
-    const asked = opening?.querySelector('[data-part=priority], [data-part=lead]');
-    const pinned = wide && !sheet;
+    const asked = opening?.querySelector('[data-part=lead]');
     /** On one page the owner can read something else by the time the answer is there: the page stays with them. */
-    const there = pinned || !asked || isRead(asked);
+    const there = !asked || isRead(asked);
     const mine = !!opening?.contains(focused) ||
-      (there && (!focused || [document.body, main.current].some((el) => el === focused)));
+      (there && (!focused || [document.body, main.current, dayPage()].some((el) => el === focused)));
     const ids = [receipt.id, ...predecessors(draft?.detail), ...(draft?.detail.questions ?? []).map(({ id }) => id)];
     if (sent) moved.act();
     flushSync(() => {
@@ -1053,7 +1022,6 @@ export const Workspace = memo(function Workspace(props: Props) {
       hold(undefined);
     });
     if (day && there && mine) dayPage()?.scrollTo(0, 0);
-    if (!sheet && (wide || (there && mine))) place.request();
     if (mine) title.current?.focus({ preventScroll: true });
   }
 
@@ -1061,7 +1029,10 @@ export const Workspace = memo(function Workspace(props: Props) {
   const discussion = d.dialogue ? { open: talkAbout, label: canMessage ? 'En parler à Fleet' : 'Préparer un brouillon' } : undefined;
 
   function talkAbout(ref: ChatReference) {
-    if (!flanked && !sheet) toChief();
+    const cur = shown.current;
+    const hasBeside = isSheet(cur) || (cur === 'factory' && !shownTab.current && matchMedia('(min-width: 75rem)').matches);
+    if (!hasBeside) go('day', false, true);
+    if (!matchMedia(beside).matches) setExchange(true);
     writeToChief();
     setChatRef(ref);
   }
@@ -1083,13 +1054,12 @@ export const Workspace = memo(function Workspace(props: Props) {
     setDialog('search');
   }
 
-  /** Every page has its place in Fleet. Returns where it is opened from: closing it leads back there. */
-  function toPages(searched = false, work = shown.current === 'chief' ? shownTab.current : undefined): Stand | undefined {
+  /** Full-window agent and list pages. Returns where the page is opened from: closing leads back there. */
+  function toPages(searched = false, work = shown.current === 'agent' ? shownTab.current : undefined): Stand | undefined {
     const from: Stand = { space: shown.current, tab: shownTab.current, ...(exchangeRef.current && { exchange: true }) };
-    // The search only moves the view: a receipt held back stays unchecked.
-    go('chief', from.space === 'chief' ? deferred : searched, true, work);
+    go('agent', from.space === 'agent' ? deferred : searched, true, work);
     setDialog(undefined);
-    if (from.space === 'chief') return undefined;
+    if (from.space === 'agent') return undefined;
     setTrail(behind);
     return from;
   }
@@ -1130,9 +1100,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     else {
       const { item } = leads;
       const quiet = searched && !item.question && unchecked;
-      if (waits.some(({ key }) => key === item.key) || answerable(item.question)) return toRequest(item, undefined, quiet);
+      if (waits.some(({ key }) => key === item.key) || answerable(item.question)) return toRequest(item, undefined, quiet, space === 'machine');
       // It left while a hand held its row: nothing takes its place.
-      toAnswer(quiet);
+      toAnswer(quiet, space === 'machine');
       setAbsent(item.question ? 'Décision' : 'Vérification');
       title.current?.focus({ preventScroll: true });
     }
@@ -1158,7 +1128,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       connection: daemonKey,
     });
     const work = matched ? take({ thread: ref.memberId }, { to: 'agent' }, shortName(ref.memberId, board)) : undefined;
-    pages.open(ref, !matched, toPages(searched, work), reference);
+    pages.open(ref, !matched, toPages(searched, work), reference, undefined, searched);
   }
   /**
    * The same from its tab, where its owner left it: closing it leads to the day, whatever came before, or to the page
@@ -1166,10 +1136,11 @@ export const Workspace = memo(function Workspace(props: Props) {
    */
   function openTab(id: string, from: Stand = { space: 'day' }) {
     const wasExchange = exchangeRef.current;
-    const held = inHand.find(id)!;
+    const held = inHand.find(id);
+    if (!held) return;
     const { order, thread = '', name } = held;
     /** A daemon that gives no order has no page for one: its agent tells it. */
-    const page = held.page.to === 'order' && !orders ? pageIn(held, 'chief') : held.page;
+    const page = held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page;
     const target = page.to === 'pull' ? targetIn(page.space, held) : undefined;
     /** Its page shows, unless its order has taken another pull request since. */
     if (id === inHand.on?.id && target === soughtIn(spaceOf(page))) return;
@@ -1185,13 +1156,8 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!was) aim({ space: page.space, target });
     } else {
       const agent = pages.find(thread);
-      const asked = waits.find((one) => one.thread === thread);
-      go('chief', false, true, id);
-      if (asked && !kept) {
-        pick(asked);
-        bring(asked.key);
-      }
-      if (agent) pages.open(agent, false, from, undefined, was?.focus);
+      go('agent', false, true, id);
+      if (agent) pages.open(agent, false, from, undefined, was?.focus, true);
       else pages.miss({ id, thread, name }, from);
     }
     const subSheet = from.space === 'back' || from.space === 'evening' || from.space === 'finished';
@@ -1230,7 +1196,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     const from = trail.filter((one) => one.tab !== id).at(-1);
     if (shows) {
       go('day');
-      if (space === 'chief') pages.clear();
+      if (space === 'agent') pages.clear();
     } else {
       if (id === tab) leaveTab();
       setTrail((all) => all.filter((one) => one.tab !== id));
@@ -1274,17 +1240,19 @@ export const Workspace = memo(function Workspace(props: Props) {
         from.space === 'day' || behind.some((one) => one.space === from.space && one.tab === from.tab)
           ? from
           : (behind.at(-1) ?? { space: 'day' as const });
-      go(back.space, false, true, back.tab);
+      const closed = kind === 'subject' ? shownTab.current : undefined;
+      go(back.space, deferred, true, back.tab);
+      if (closed) positions.current[placeOf('agent', closed)] = undefined;
       if (back.exchange && isSheet(back.space)) setExchange(true);
     });
     if (!returned && kind === 'subject') leaveTab();
   }
   function stepBack() {
-    if (space === 'chief' && pages.opened) closePage();
+    if (space === 'agent' && pages.opened) closePage();
     else {
       const leaving = behind.at(-1);
       const { space: to, tab: next } = behind.at(-2) ?? { space: 'day' as const };
-      const kept = to === 'chief' && pages.leads;
+      const kept = to === 'agent' && pages.leads;
       go(to, false, true, next, kept);
       if (leaving?.exchange && isSheet(to)) setExchange(true);
       if (to === 'factory') setLed(undefined);
@@ -1292,7 +1260,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
   }
   const backTarget: BackTarget = (() => {
-    if (space === 'chief' && pages.opened) {
+    if (space === 'agent' && pages.opened) {
       const from = pages.from;
       if (from) {
         const back =
@@ -1307,12 +1275,13 @@ export const Workspace = memo(function Workspace(props: Props) {
           exchange: !!(back.exchange && isSheet(back.space) && !sided && d.dialogue),
         };
       }
-      if (pages.top === 'subject' && pages.list && !pages.three) return { kind: 'side', list: true };
-      return { kind: 'space', space: 'chief' };
+      if (pages.top === 'subject' && pages.list) return { kind: 'side', list: true };
+      if (pages.top === 'list' && pages.subjectKey) return { kind: 'side', subject: pages.subjectKey };
+      return { kind: 'space', space: 'day' };
     }
     const leaving = behind.at(-1);
     const { space: to, tab: next } = behind.at(-2) ?? { space: 'day' as const };
-    if (to === 'chief' && pages.leads) {
+    if (to === 'agent' && pages.leads) {
       return {
         kind: 'side',
         subject: pages.top === 'subject' ? pages.subjectKey : undefined,
@@ -1328,7 +1297,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     };
   })();
   const exchangeBehind =
-    (space === 'chief' && pages.fromExchange) ||
+    (space === 'agent' && pages.fromExchange) ||
     (keepSheets && space === 'factory' && backTarget.kind === 'space' && !!backTarget.exchange);
   /** Behind sheet already kept laid out behind another space on Android so gesture start does zero layout work. */
   const warmSheet: 'day' | 'settled' | undefined =
@@ -1344,7 +1313,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       : undefined;
   /** Whether the warm day behind also keeps `#main-pane` warm as the bottom/side Chief strip, or only `#day-pane` behind `#main-pane`. */
   const warmKind: 'strip' | 'pane' | undefined = warmSheet
-    ? space === 'factory' || (space === 'chief' && pages.opened)
+    ? space === 'factory' || (space === 'agent' && pages.opened)
       ? 'strip'
       : 'pane'
     : undefined;
@@ -1354,8 +1323,8 @@ export const Workspace = memo(function Workspace(props: Props) {
     kind: 'page',
     peek: () => ({
       open() {
-        // Wide windows (>= 1200 px) with columns do not slide pages under the finger (M3).
-        if (roomy || pages.columns) return null;
+        // Wide windows (>= 1200 px) do not slide pages under the finger (M3).
+        if (roomy) return null;
         const split = main.current?.closest<HTMLElement>('[data-part=split]');
         const mainPane = main.current?.parentElement;
         if (!split || !mainPane) return null;
@@ -1391,7 +1360,7 @@ export const Workspace = memo(function Workspace(props: Props) {
 
         // Identify the leaving layer across `[data-part=split]`.
         const front =
-          space === 'chief' && pages.opened
+          space === 'agent' && pages.opened
             ? paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])') ?? null
             : space === 'factory'
               ? factorySlot
@@ -1400,17 +1369,21 @@ export const Workspace = memo(function Workspace(props: Props) {
                 : mainPane;
         if (!front) return null;
 
-        // Already-mounted list (`#side-pane > aside[data-list]`) behind an open agent on narrow screens.
-        if (target.kind === 'side' && target.list && space === 'chief' && paneSlot) {
-          const listAside = paneSlot.querySelector<HTMLElement>(':scope > aside[data-list]');
-          if (listAside && listAside !== front) return { container: split, front, under: listAside, side: true };
+        // Already-mounted list or subject (`#side-pane > aside`) behind the active page on narrow screens.
+        if (target.kind === 'side' && space === 'agent' && paneSlot) {
+          const under = target.list
+            ? paneSlot.querySelector<HTMLElement>(':scope > aside[data-list]')
+            : target.subject
+              ? paneSlot.querySelector<HTMLElement>(`:scope > aside[data-page-key="${CSS.escape(target.subject)}"]`)
+              : null;
+          if (under && under !== front) return { container: split, front, under, side: true };
         }
 
         // Two views sharing `#main-pane`'s single `<main>` scroller stay calm during drag.
         if (
           front === mainPane &&
           target.kind === 'space' &&
-          (target.exchange || target.space === 'chief' || target.space === 'personal' || target.space === 'reviews')
+          (target.exchange || target.space === 'personal' || target.space === 'reviews')
         ) {
           return null;
         }
@@ -1424,16 +1397,8 @@ export const Workspace = memo(function Workspace(props: Props) {
           return { container: split, front, under: daySlot, extra, day: !!extra };
         }
 
-        // Already-mounted `#main-pane` behind an open page (Fleet, or phone « Échange » behind an agent, order, or « Ce qu’il fait pour toi »).
-        if (
-          front !== mainPane &&
-          target.kind === 'space' &&
-          ((target.exchange && (exchangeBehind || sheet)) || (target.space === 'chief' && space === 'chief' && pages.opened && !pages.from))
-        ) {
-          if (!(target.exchange && sheet)) {
-            const wantedTop = positions.current.chief?.top ?? 0;
-            if (main.current && Math.abs(main.current.scrollTop - wantedTop) > 1) main.current.scrollTop = wantedTop;
-          }
+        // Already-mounted `#main-pane` behind an open page (phone « Échange » behind an agent, order, or « Ce qu’il fait pour toi »).
+        if (front !== mainPane && target.kind === 'space' && target.exchange && (exchangeBehind || sheet)) {
           return { container: split, front, under: mainPane, exchange: !!(target.exchange && sheet) };
         }
 
@@ -1446,11 +1411,85 @@ export const Workspace = memo(function Workspace(props: Props) {
       },
     }),
   };
+  const barSwipe: BarSwipeSpec = {
+    lit: () => lit,
+    blocked: () => roomy || modalOpen() || listed || lit === 'apart',
+    target(side) {
+      const places: ('day' | string)[] = ['day', ...inHand.tabs.map(({ id }) => id)];
+      const i = places.indexOf(lit);
+      return i >= 0 ? places[i + side] : undefined;
+    },
+    open(to) {
+      const split = main.current?.closest<HTMLElement>('[data-part=split]');
+      const mainPane = main.current?.parentElement;
+      if (!split || !mainPane || lit === 'apart') return null;
+
+      // Leaving `Aujourd'hui`: move `#day-pane` and `#main-pane` (Chief strip upright or Chief beside) together unless `Échange` covers it.
+      if (lit === 'day') {
+        if (exchangeOpen) return { container: split, front: mainPane, under: null, close() {} };
+        if (!daySlot) return null;
+        const held = to ? inHand.find(to) : undefined;
+        const dest = held ? (held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page) : undefined;
+        const keepWarmDay = keepSheets && (dest?.to === 'order' || dest?.to === 'agent');
+        const freezeDay =
+          keepWarmDay && request && stands
+            ? (on: boolean) => {
+                if (on) daySnapshot.set(true);
+                else if (daySnapshot.get()) daySnapshot.set(false);
+              }
+            : undefined;
+        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, keepWarmDay, freezeDay, close() {} };
+      }
+
+      const front =
+        space === 'agent' && pages.opened
+          ? paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])') ?? null
+          : space === 'factory'
+            ? factorySlot
+            : mainPane;
+      if (!front) return null;
+
+      // Only reveal `Aujourd'hui` behind when it is already kept warm on Android; otherwise slide over plain window ground.
+      if (to === 'day' && warmSheet === 'day' && daySlot) {
+        const page = dayPage('day');
+        if (request && stands) flushSync(() => daySnapshot.set(true));
+        const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
+        return {
+          container: split,
+          front,
+          under: daySlot,
+          underPage: page,
+          extra,
+          close() {
+            if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
+          },
+        };
+      }
+
+      return { container: split, front, under: null, close() {} };
+    },
+    go(to) {
+      flushSync(() => bar.open(to, true));
+    },
+    arrived(to) {
+      const mainPane = main.current?.parentElement ?? null;
+      if (to === 'day') return [daySlot, mainPane].filter((el): el is HTMLElement => !!el?.isConnected);
+      const held = inHand.find(to);
+      if (!held) return [];
+      const page = held.page.to === 'order' && !orders ? pageIn(held, 'agent') : held.page;
+      if (page.to === 'order') return factorySlot?.isConnected ? [factorySlot] : [];
+      if (page.to === 'agent') {
+        const aside = paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])');
+        return aside?.isConnected ? [aside] : [];
+      }
+      return mainPane?.isConnected ? [mainPane] : [];
+    },
+  };
   const exchangeGesture: BackGesture = {
     kind: 'page',
     peek: () => ({
       open() {
-        if (roomy || pages.columns || !daySlot) return null;
+        if (roomy || !daySlot) return null;
         const split = main.current?.closest<HTMLElement>('[data-part=split]');
         const mainPane = main.current?.parentElement;
         if (!split || !mainPane) return null;
@@ -1490,29 +1529,17 @@ export const Workspace = memo(function Workspace(props: Props) {
       daySlot.removeEventListener('pointerdown', end, true);
     };
   }, [daySlot, sided, exchange]);
-  useBack(behind.length + (space === 'chief' ? pages.count : 0), stepBack, sheeted || personalSheet || listed ? 'page' : false, pageGesture);
+  useBack(behind.length + (space === 'agent' ? pages.count : 0), stepBack, sheeted || personalSheet || listed ? 'page' : false, pageGesture);
   useBack(exchangeOpen, closeExchange, 'sheet', exchangeGesture);
-  /** The button that brings the column back takes the place of the one that hid it. */
-  function hideColumn() {
-    flushSync(pages.hide);
-    main.current?.querySelector<HTMLElement>('[data-part=show-column]')?.focus({ preventScroll: true });
-  }
-  function showColumn() {
-    flushSync(pages.show);
-    document.querySelector<HTMLElement>('#side-pane > aside:not([hidden], [data-list]) h2')?.focus({ preventScroll: true });
-  }
-  /** Goes to the field for the Chief. The one of an agent goes at rest. */
+  /** Goes to the field for the Chief. */
   function writeToChief() {
-    pages.listen();
     setRevealComposer(true);
   }
   /** The same from any place, at once. */
   function toField() {
-    // The message field may still be there, hidden: show it before the focus.
-    if (!flanked && !sheet) flushSync(toChief);
+    if (!flanked && !sheet) flushSync(() => go('day', false, true));
     const box = main.current?.querySelector<HTMLTextAreaElement>('[data-part=composer] textarea');
-    if (pages.writes) writeToChief();
-    else if (box) {
+    if (box) {
       box.focus();
       // With its button, and why nothing can be sent.
       box.closest('[data-part=composer]')?.scrollIntoView({ block: 'nearest' });
@@ -1624,7 +1651,7 @@ export const Workspace = memo(function Workspace(props: Props) {
    * is held back: the conversation looks for it at each of its readings, whatever the owner opens or does not. So a
    * check chosen there changes nothing: it leaves the message held back when it was, and only then.
    */
-  const unchecked = (space !== 'chief' && !sheet) || deferred;
+  const unchecked = !sheet || deferred;
 
   /** Follow the palette. It only moves the view and the focus. */
   function follow(to: Goal, work?: Work, linked = false) {
@@ -1681,20 +1708,22 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
 
-    if (to.space === 'chief') toChief(quiet);
-    else go(to.space, false, true, to.target && takePull(to.space, to.target, work), linked);
+    if (to.target === 'alert-settings') {
+      setDialog(undefined);
+      if (d.dialogue && !props.disabled) toChiefPage(true, 'alerts');
+      else setAbsent('Réglage des alertes');
+      return;
+    }
+
+    go(to.space, to.space === 'day', true, to.target && takePull(to.space, to.target, work), linked);
     setDialog(undefined);
     seek(to.space, to.target);
-    // The conversation can still be loading when the palette closes.
-    if (to.target === 'alert-settings') {
-      if (d.dialogue && !props.disabled) visitAlerts(visit => visit + 1);
-      else setAbsent('Réglage des alertes');
-    } else aim(to);
+    aim(to);
   }
 
   useLayoutEffect(() => {
     shown.current = space;
-    announce(spaces[space]);
+    announce(space === 'agent' && pages.listTitle ? pages.listTitle : spaces[space]);
     if (daySlot) {
       const hidden = !sheet || exchangeOpen;
       daySlot.inert = hidden;
@@ -1707,7 +1736,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         daySlot.removeAttribute('aria-hidden');
       }
     };
-  }, [space, sheet, exchangeOpen, daySlot, announce]);
+  }, [space, pages.listTitle, sheet, exchangeOpen, daySlot, announce]);
   /** Make the entire warm `#main-pane` (including `<main tabIndex={0}>`) inert and hidden from assistive tech while behind another space (M1). */
   useLayoutEffect(() => {
     const mainPane = main.current?.parentElement;
@@ -1724,9 +1753,12 @@ export const Workspace = memo(function Workspace(props: Props) {
   useLayoutEffect(() => {
     settling.current = unsettled;
   }, [unsettled]);
+  /** Keeps `consumeBackScroll()` across both the immediate and settled layout effects of one arrival. */
+  const backScroll = useRef(false);
   useLayoutEffect(() => {
     if (!move.current || !main.current) return;
-    const fromBack = consumeBackScroll();
+    if (consumeBackScroll()) backScroll.current = true;
+    const fromBack = backScroll.current;
     // What the space draws once settled can move the reading position. It is
     // placed again, unless the reader has moved in between.
     const at = landed.current;
@@ -1734,22 +1766,24 @@ export const Workspace = memo(function Workspace(props: Props) {
     const page = (sheet && dayPage()) || main.current;
     if (!at || (at.focus === focus && at.top === page.scrollTop)) {
       const was = positions.current[placeOf(space, tab)];
-      const work = tab && !sheet && space !== 'chief' ? pageOf(space) : undefined;
+      const work = tab && !sheet && space !== 'agent' ? pageOf(space) : undefined;
       if (space === 'factory') {
         if (flanked) place.back();
         const first = [...(factorySlot?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].find((item) => item.getClientRects().length) ?? factorySlot?.querySelector<HTMLElement>('[data-part=project] h1, [data-part=factory]:not([hidden]) h1');
         if (work) toOrder(work);
         else if (!factorySlot?.contains(focus)) first?.focus({ preventScroll: true });
-      } else if (space !== 'chief' && !sheet) {
+      } else if (space !== 'agent' && !sheet) {
         restore(main.current, work && was?.left ? { ...was, focus: comeBack(work, was.left) } : was);
-      } else {
+      } else if (sheet) {
         const anew = late.current.has(space);
-        if (anew) place.start();
-        else place.back();
+        if (!at || at.mainTop === main.current.scrollTop) {
+          if (anew) place.start();
+          else place.back();
+        }
         const left = anew ? undefined : was;
         // The day and the Chief's page are drawn again each time: their rows are other elements.
-        const row = sheet && left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
-        const settledRow = sheet && !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
+        const row = left?.focus?.closest<HTMLElement>('[data-work]')?.dataset.work;
+        const settledRow = !row && left?.focus?.closest<HTMLElement>('[data-decided]')?.dataset.decided;
         const pick = left?.focus?.hasAttribute('data-act') ? '[data-act]' : left?.focus?.hasAttribute('data-title') ? '[data-title]' : 'button';
         const last = row
           ? (page.querySelector<HTMLElement>(`[data-work="${CSS.escape(row)}"] ${pick}`) ??
@@ -1759,15 +1793,17 @@ export const Workspace = memo(function Workspace(props: Props) {
             : left?.focus;
         const shows = takes(last) ? last : undefined;
         // Meanwhile the row can have moved, or left: the title then takes the focus.
-        if (sheet) page.scrollTo(0, (row || settledRow) && !shows ? 0 : (left?.top ?? 0));
+        page.scrollTo(0, (row || settledRow) && !shows ? 0 : (left?.top ?? 0));
         if ((row || settledRow) && !fromBack) shows?.scrollIntoView({ block: 'nearest' });
-        // Who sends a message from the day goes on writing in Fleet.
         if (!focus?.closest('main [data-part=composer]')) (shows ?? title.current)?.focus({ preventScroll: true });
       }
     }
-    landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop };
+    landed.current = settled === space ? null : { focus: document.activeElement, top: page.scrollTop, mainTop: main.current.scrollTop };
     move.current = settled !== space;
-    if (!move.current) late.current.delete(space);
+    if (!move.current) {
+      backScroll.current = false;
+      late.current.delete(space);
+    }
   }, [space, tab, settled, main, place]);
   /** The conversation is back beside the orders, on the lines where it was. */
   useLayoutEffect(() => {
@@ -1844,7 +1880,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!section?.querySelector('[data-part=missing-pull], [data-part=sheet][data-pull]:not([hidden])')) setAbsent('Pull request');
       main.current.scrollTop = 0;
       focusTitle();
-    } else if (space !== 'factory' && !sheet && !main.current.contains(document.activeElement)) focusTitle();
+    } else if (space !== 'factory' && !(sheet ? daySlot : main.current)?.contains(document.activeElement)) focusTitle();
   }, [goal, main]);
 
   /** The page does not move: what was being read stays. A digit from there shows the answer that it picks. */
@@ -1865,12 +1901,54 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (page) page.focus({ preventScroll: true });
       else toTitle();
     });
-  }, [pages.columns, following, pages.page, pages.list?.key]);
-  const enter = (id: string) => {
-    const ref = pages.find(id);
-    if (ref) inspectAgent({ exactRef: ref });
-  };
-  const steps = useWalk({ ...pages, enter }, main, title);
+  }, [pages.page, pages.list?.key]);
+  const agentAsking =
+    space === 'agent'
+      ? pages.subjects.find((p) => {
+          const q = p.waits?.question;
+          if (p.hidden || !answerable(q)) return false;
+          if (q!.id && q!.id === asking?.decision && asking.question) return asking.question.options.length > 0;
+          return q!.options ? q!.options.length > 0 : true;
+        })?.waits
+      : undefined;
+  useEffect(() => {
+    const forget = (e: Event) => {
+      if (!(e instanceof KeyboardEvent && e.repeat)) pendingDigit.current = null;
+    };
+    document.addEventListener('keydown', forget, true);
+    document.addEventListener('pointerdown', forget, true);
+    return () => {
+      document.removeEventListener('keydown', forget, true);
+      document.removeEventListener('pointerdown', forget, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const want = pendingDigit.current;
+    if (!want) return;
+    if (!day) {
+      if (space !== 'agent') pendingDigit.current = null;
+      return;
+    }
+    if (deciding?.id !== want.id || asking?.decision !== want.id || !keys.current) return;
+    pendingDigit.current = null;
+    const target = title.current;
+    if (!target) return;
+    keys.current({
+      key: want.key,
+      target,
+      nativeEvent: { isComposing: false },
+      defaultPrevented: false,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      repeat: false,
+      preventDefault() {},
+      stopPropagation() {},
+    } as unknown as ReactKeyboardEvent<HTMLElement>);
+  }, [space, day, deciding?.id, asking]);
+
+  const steps = useWalk(pages, main);
   /**
    * Escape leaves one thing at a time: the text being written, what is unfolded in the conversation, the page
    * opened last, then the answers. A name that opens is no control of the answers: every key keeps its meaning
@@ -1901,8 +1979,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     }
     if (e.defaultPrevented) return;
     const at = e.target;
-    const asked = at.closest('[data-part=priority]');
-    if (at.matches('[data-part=opening] :is(h1, h2, h3)') && !(asked && asked.scrollHeight > asked.clientHeight) && place.page(e)) {
+    if (at.matches('[data-part=opening] :is(h1, h2, h3)') && place.page(e)) {
       e.preventDefault();
       return;
     }
@@ -1915,8 +1992,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         fold.open = false;
         fold.querySelector('summary')?.focus();
       } else if (exchangeOpen) closeExchange();
-      else if (space === 'chief' && pages.opened) closePage();
-      else if (at.closest('[data-part=priority]')) toTitle();
+      else if (space === 'agent' && pages.opened) closePage();
       else if (at.closest('input, textarea, select') && !at.closest('#day-pane')) return;
       else if (behind.at(-1)?.linked) stepBack();
       else if (day) toDay();
@@ -1925,24 +2001,37 @@ export const Workspace = memo(function Workspace(props: Props) {
       return;
     }
     if (at.closest('input, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]')) return;
-    if (space === 'chief' && key.startsWith('arrow') && !e.shiftKey) {
+    if (space === 'agent' && (key === 'arrowup' || key === 'arrowdown') && !e.shiftKey) {
       if (steps.key(e)) e.preventDefault();
       return;
     }
     if (at.closest('textarea')) return;
     if (!at.closest(named)) {
       if (answers && !at.matches('h2, h3')) return;
-      if (/^[1-9]$/.test(key) && (space === 'chief' || day) && deciding && staged && (answers || at === title.current || at.closest('[data-asks]'))) return;
+      if (/^[1-9]$/.test(key) && day && deciding && staged && (answers || at === title.current)) {
+        if (deciding.id && !keys.current) pendingDigit.current = { id: deciding.id, key };
+        return;
+      }
+      if (/^[1-9]$/.test(key) && agentAsking) {
+        e.preventDefault();
+        const q = agentAsking.question!;
+        const optionsCount = ((q.id === asking?.decision && asking?.question) || q).options?.length;
+        if (optionsCount === undefined || Number(key) <= optionsCount + 1) {
+          pendingDigit.current = { id: q.id!, key };
+          toRequest(agentAsking, undefined, false, false, true);
+        }
+        return;
+      }
     }
     const item = e.target.closest<HTMLElement>('[data-item]');
     if (key === '?') setDialog('help');
-    else if (spaceAt(key, all)) {
-      const to = spaceAt(key, all)!;
+    else if (spaceAt(key, all, !!d.dialogue)) {
+      const to = spaceAt(key, all, !!d.dialogue)!;
       if (to === 'day' && day) toDay();
-      else if (to !== 'chief' || space !== 'chief' || !request) flushSync(() => go(to, false, false));
-      else if (!e.repeat) toRequest();
+      else if (to === 'settled') toChiefPage();
+      else flushSync(() => go(to, false, false));
     } else if (key === 'h' && space === 'personal') setRecent(!recent);
-    else if ((key === 'j' || key === 'k') && (space === 'chief' || ((flanked || sheet) && main.current?.contains(at)))) steps.key(e);
+    else if ((key === 'j' || key === 'k') && (space === 'agent' || ((flanked || sheet) && main.current?.contains(at)))) steps.key(e);
     else if (key === 'j' || key === 'k') {
       const root = sheet ? daySlot : space === 'factory' ? factorySlot : main.current;
       const items = [...(root?.querySelectorAll<HTMLElement>('[data-item]') ?? [])].filter(
@@ -2000,21 +2089,9 @@ export const Workspace = memo(function Workspace(props: Props) {
     { label: 'Voir les accès', left: counts.trust, open: openAccess },
   ].filter(({ left }) => left > 0);
   const ways = { next, reach, openAll: () => openList({ kind: 'waits' }) };
-  /** Without a request on screen, what waits is a line: its button leads to the checks. */
-  const seeChecks = !request && waits.length > 0 && (
-    <Button
-      variant="link"
-      data-part="see-checks"
-      className="shrink-0 border-0 p-0 text-muted-foreground phone:min-h-11"
-      onClick={waits.length > 1 ? ways.openAll : reach(waits[0])}
-    >
-      {waits.length > 1 ? 'Voir lesquelles' : 'Voir laquelle'}
-    </Button>
-  );
   const talk = d.dialogue && first ? () => talkAbout(about(first)) : undefined;
   const advice = asks?.options?.find((o) => o.key === asks.recommended)?.label || asks?.recommendedText;
   const live = roster.items.filter((agent) => agent.livePositive);
-  const wake = pages.writes && !sheet ? writeToChief : undefined;
   const leftOut = greeting.leftOut && (
     <>
       <StatusLabel tone="warning">{greeting.leftOut}</StatusLabel>
@@ -2088,7 +2165,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             onAnswered={confirm}
             headingId={askedId}
             keys={keys}
-            idle={space !== 'chief' && (!day || exchangeOpen)}
+            idle={!day || exchangeOpen}
             refresh={retry}
             {...ways}
           />
@@ -2144,7 +2221,6 @@ export const Workspace = memo(function Workspace(props: Props) {
     <Opening
       headline="Le Chief"
       heading={chiefTitle}
-      keys={noKeys}
       write={d.dialogue ? writeToChief : undefined}
       end={
         <>
@@ -2157,7 +2233,7 @@ export const Workspace = memo(function Workspace(props: Props) {
             <Button
               variant="ghost"
               data-part="close-exchange"
-              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11'}
+              className={d.dialogue && !forSettled ? '-mr-2 px-2 py-1 font-normal phone:min-h-11' : 'ml-auto -mr-2 px-2 py-1 font-normal phone:min-h-11'}
               onClick={closeExchange}
             >
               <X aria-hidden className="size-4" />
@@ -2167,37 +2243,6 @@ export const Workspace = memo(function Workspace(props: Props) {
         </>
       }
     />
-  );
-  const chiefOpening = (
-    <Opening
-      headline={unread ? count : greeting.text}
-      heading={chiefTitle}
-      asked={request && space !== 'factory' ? askedId : undefined}
-      keys={space === 'factory' ? noKeys : keys}
-      leftOut={leftOut}
-      told={!wide && request && !remitted ? became : null}
-      label={label}
-      brief={moved.brief}
-      write={d.dialogue ? writeToChief : undefined}
-      end={
-        <>
-          {space === 'factory' && waits.length > 0 ? (
-            <Button variant="link" className="ml-auto shrink-0 border-0 p-0 text-muted-foreground" onClick={() => toRequest()}>
-              {waits.length > 1 ? 'Voir lesquelles' : 'Voir laquelle'}
-            </Button>
-          ) : (
-            seeChecks
-          )}
-          {space !== 'factory' && pages.gone && (
-            <Button variant="ghost" data-part="show-column" className="-mr-3 ml-auto shrink-0" onClick={showColumn}>
-              Afficher la colonne
-            </Button>
-          )}
-        </>
-      }
-    >
-      {request && <Stage card={holder} shows={stage} />}
-    </Opening>
   );
   /** What stops Fleet, over the title of the day or of a machine. */
   const strip = halted && (
@@ -2230,7 +2275,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const bar = {
     day: { ...counted, calls: inHand.calls },
     hands: inHand.hands,
-    apart: lit !== 'apart' ? undefined : space === 'factory' && project ? { name: project } : writes ? { name: 'Nouveau travail', word: 'pas encore lancé' } : { name: space === 'machine' ? machines[props.target] : spaces[space], ...(space === 'factory' && inFactory) },
+    apart: lit !== 'apart' ? undefined : space === 'factory' && project ? { name: project } : writes ? { name: 'Nouveau travail', word: 'pas encore lancé' } : { name: space === 'machine' ? machines[props.target] : space === 'agent' ? (pages.listTitle ?? spaces.agent) : spaces[space], ...(space === 'factory' && inFactory) },
     lit,
     open(id: string, pointer: boolean) {
       pointed(pointer);
@@ -2251,7 +2296,10 @@ export const Workspace = memo(function Workspace(props: Props) {
         personal: news.personal && 'du nouveau',
         reviews: news.reviews && 'nouvelle demande',
       }}
-      go={(id) => go(id, false, false)}
+      go={(id) => {
+        if (id === 'factory' && writes) setLed({});
+        go(id, false, false);
+      }}
     />
   );
   const ofOrders: WorkActs = {
@@ -2300,6 +2348,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           {leftOut && <p>{leftOut}</p>}
           {lacking}
           {became && !sided && !remitted && <p>{became}</p>}
+          {!d.dialogue && outbox.items.length > 0 && <QueuedMessages queue={outbox} held />}
         </>
       }
       open={openWork}
@@ -2317,7 +2366,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     daySlot &&
     (day || dayKept) &&
     createPortal(
-      <Tab active={day} from={from}>
+      <Tab active={day} from={from} immediateHide>
         {todayNode}
       </Tab>,
       daySlot,
@@ -2400,7 +2449,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     daySlot &&
     (space === 'settled' || settledKept) &&
     createPortal(
-      <Tab active={space === 'settled'} from={from}>
+      <Tab active={space === 'settled'} from={from} immediateHide>
         {chiefPageNode}
       </Tab>,
       daySlot,
@@ -2494,7 +2543,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     />,
     daySlot,
   );
-  const atWork = !request && !sheet && !following && live.length > 0 && (
+  const atWork = !request && !sheet && live.length > 0 && (
     <AtWork
       agents={live}
       open={inspectAgent}
@@ -2511,27 +2560,26 @@ export const Workspace = memo(function Workspace(props: Props) {
 
   return (
     <ThreadLinks.Provider value={threadLink}>
-    <Calling seat={seat} works={inHand.calling} stands={atHand} away={typing} figure={figureOf} open={openCall} later={({ key }) => inHand.hush(key)}>
+    <Calling seat={seat} works={inHand.calling} away={typing} figure={figureOf} open={openCall} later={({ key }) => inHand.hush(key)}>
     <div
       data-part="workspace"
-      data-gone={pages.gone || undefined}
       // Read by the columns around it, so that what it shows can take the focus at once.
       data-factory={space === 'factory' || undefined}
       data-sheet={alone || undefined}
       data-personal-sheet={personalSheet || undefined}
       data-day={sheet || undefined}
+      data-agent={space === 'agent' || undefined}
+      data-chief={!!d.dialogue || undefined}
       data-warm-day={warmKind}
       data-exchange={exchangeOpen || undefined}
       onFocus={({ target }) => {
-        aside.current = target.closest('#side-pane > aside, #list-pane');
-        steps.met(target);
+        aside.current = target.closest('#side-pane > aside');
       }}
-      onClick={({ target }) => steps.met(target as Element)}
     >
       {nav &&
         createPortal(
           thumb ? (
-            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} />
+            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} swipe={barSwipe} />
           ) : (
             <>
               <Tabs {...bar} letters={letters} views={views} />
@@ -2583,7 +2631,7 @@ export const Workspace = memo(function Workspace(props: Props) {
           close={() => openResult(undefined)}
         />
       )}
-      {dialog === 'help' && <Help all={all} close={() => setDialog(undefined)} />}
+      {dialog === 'help' && <Help all={all} dialogue={!!d.dialogue} close={() => setDialog(undefined)} />}
       {dialog === 'search' && (
         <Palette
           board={board}
@@ -2630,22 +2678,21 @@ export const Workspace = memo(function Workspace(props: Props) {
         />
       )}
       {paneSlot && createPortal(
-        <Tab active={space === 'chief'} from={from} immediateHide>
+        <Tab active={space === 'agent'} from={from} immediateHide>
           <Pages
             pages={pages}
             scope={props}
             waits={waits}
-            keys={keys}
-            shown={space === 'chief'}
+            shown={space === 'agent'}
             open={(ref) => inspectAgent({ exactRef: ref })}
             close={closePage}
-            hide={hideColumn}
             reach={reach}
             talk={d.dialogue ? talkAbout : undefined}
             takeBack={d.dialogue ? correct : undefined}
             onSent={moved.act}
             openQueue={openQueue}
             openBlockages={openBlockages}
+            stopped={stopped}
             read={retry}
             drop={closeTab}
             search={search}
@@ -2661,7 +2708,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {finishedPage}
       {factorySlot && orders && createPortal(
         (complete || space === 'factory') && (
-          <Tab active={space === 'factory'} from={from}>
+          <Tab active={space === 'factory'} from={from} immediateHide>
             <Factory
               scope={props}
               connection={connection}
@@ -2726,71 +2773,68 @@ export const Workspace = memo(function Workspace(props: Props) {
         ),
         factorySlot,
       )}
-      {listSlot && d.dialogue && createPortal(
-        <Tab active={space === 'chief'} from={from}>
-          {moved.column === null ? (
-            following && <div className="scroller h-full overscroll-contain px-(--inset) pt-3 pb-6">{recap.summary}</div>
-          ) : (
-            <MovedColumn
-              column={moved.column}
-              late={recap.late}
-              board={board}
-              roster={roster}
-              current={pages.mission}
-              reach={reachTold}
-              takeBack={correct}
-              openList={() => openList({ kind: 'every' })}
-            />
-          )}
-        </Tab>,
-        listSlot,
-      )}
-
-      {(() => {
+      {d.dialogue && (() => {
         const peekSheet = !exchangeOpen && !exchangeBehind && warmKind === 'strip';
         const showFleet = home || peekSheet || exchangeBehind;
         const exchangeTarget = backTarget.kind === 'space' && !!backTarget.exchange;
+        const forSettled = exchangeTarget
+          ? backTarget.space === 'settled'
+          : space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled');
         const fleetOpening =
-          sheet || exchangeBehind || peekSheet
-            ? sheetOpening(
-                exchangeTarget ? backTarget.space === 'settled' : space === 'settled' || (!sheet && !exchangeBehind && warmSheet === 'settled'),
-                exchangeOpen || exchangeTarget,
-              )
-            : chiefOpening;
+          space === 'factory' && !alone && !exchangeOpen && !exchangeTarget ? (
+            <Opening
+              headline={unread ? count : greeting.text}
+              heading={chiefTitle}
+              write={d.dialogue ? writeToChief : undefined}
+              end={
+                waits.length > 0 ? (
+                  <Button variant="link" className="ml-auto shrink-0 border-0 p-0 text-muted-foreground" onClick={() => toRequest()}>
+                    {waits.length > 1 ? 'Voir lesquelles' : 'Voir laquelle'}
+                  </Button>
+                ) : (
+                  d.dialogue && (
+                    <Button variant="link" data-part="open-chief-page" className="ml-auto min-w-0 shrink border-0 p-0 text-right text-muted-foreground phone:min-h-11" onClick={() => toChiefPage()}>
+                      Ce qu’il fait pour toi
+                    </Button>
+                  )
+                )
+              }
+            />
+          ) : (
+            sheetOpening(forSettled, exchangeOpen || exchangeTarget)
+          );
         const stripAlone = ((sheet && !sided) || (peekSheet && !canSide)) && !exchangeOpen && !exchangeBehind;
         return (
-          <section hidden={!showFleet} inert={mainHidden || undefined} aria-label="Fleet" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
+          <section hidden={!showFleet} inert={mainHidden || undefined} aria-label="Le Chief" className="flex min-h-[calc(100cqh-var(--over,0px))] flex-col">
             <Tab active={showFleet} from={from}>
-              {d.dialogue ? (
-                <Drafts.Provider value={drafting}>
+              <Drafts.Provider value={drafting}>
                 <Conversation
                   key="global"
                   chiefHome
                   active={home && !mainHidden}
                   outbox={outbox}
-                  alertsVisit={alertsVisit}
                   inspect={inspect}
                   consult={consult}
                   scope={props}
-                  open={() => go('chief')}
+                  open={() => go('day')}
                   deferred={deferred}
                   settle={() => defer(false)}
                   place={place}
                   opening={fleetOpening}
-                  pinned={sided || exchangeOpen || flanked || exchangeBehind || (peekSheet && canSide)}
+                  pinned={((sided || flanked) && (tall || thumb)) || exchangeOpen || exchangeBehind || (peekSheet && canSide && (tall || thumb))}
                   alone={stripAlone}
                   openExchange={stripAlone ? openExchange : undefined}
                   raised={raised}
                   given={given}
                   onRead={learn}
-                  since={following || moved.here || space === 'back' ? undefined : recap.summary}
+                  since={moved.here || space === 'back' ? undefined : recap.summary}
                   spoken={moved.spoken && (chiefVisible ? moved.spoken : { ...moved.spoken, drew: () => {} })}
                   reach={reachTold}
                   onSent={() => {
                     moved.act();
-                    // Its field stands alone under the day: Fleet shows what becomes of a message sent from there, unless its owner has turned to something else since.
-                    if (!sheet || exchangeRef.current || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
-                    flushSync(toChief);
+                    // Its field stands alone under the day: Échange shows what becomes of a message sent from there, unless its owner has turned to something else since.
+                    if (movesRef.current !== moves || !sheet || exchangeOpen || exchangeRef.current || shown.current !== space || !document.activeElement?.matches('body, [data-part=composer] *') || matchMedia(beside).matches) return;
+                    flushSync(() => setExchange(true));
                     place.leaves();
                   }}
                   reference={chatRef}
@@ -2805,25 +2849,8 @@ export const Workspace = memo(function Workspace(props: Props) {
                   chiefOps={chiefOps}
                   stopped={(sheet || peekSheet) && !exchangeOpen && halted ? <></> : halted}
                   atWork={peekSheet ? false : atWork}
-                  wake={wake}
                 />
-                </Drafts.Provider>
-              ) : (
-                <Alone
-                  place={place}
-                  opening={fleetOpening}
-                  line={
-                    halted ? (
-                      <>
-                        {!sheet && halted}
-                        <QueuedMessages queue={outbox} held />
-                      </>
-                    ) : (
-                      atWork
-                    )
-                  }
-                />
-              )}
+              </Drafts.Provider>
             </Tab>
           </section>
         );
@@ -2877,7 +2904,7 @@ export const Workspace = memo(function Workspace(props: Props) {
         </Tab>
       </section>
       {/* After the page that holds it, so that it is in its place when it measures itself. */}
-      {(stands || reading) && createPortal(<Beside.Provider value={day ? undefined : pages.beside}>{requestCard}</Beside.Provider>, holder)}
+      {(stands || reading) && createPortal(requestCard, holder)}
     </div>
     </Calling>
     </ThreadLinks.Provider>

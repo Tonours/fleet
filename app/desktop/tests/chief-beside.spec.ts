@@ -101,7 +101,7 @@ async function start(page: Page, { seeded = 12, pending = false, skills = false 
   return { ...rig, calls };
 }
 
-test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce qu’il fait pour toi, Fleet and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
+test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce qu’il fait pour toi, Machine and back without extra reads or double sends', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const { calls, holdRequest } = await start(page, { seeded: 24, pending: true });
   const main = page.locator('#main-pane main');
@@ -163,9 +163,10 @@ test('One mounted Conversation survives Aujourd’hui, Usine, order, Mes PR, Ce 
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-part=chief-page] h1')).toHaveText('Ce qu’il fait pour toi');
   await expect.poll(() => main.evaluate((el, at) => Math.abs(el.scrollTop - at), readAt)).toBeLessThanOrEqual(2);
-  // 5. Fleet
-  await visit(page, 'Fleet');
-  await expect(here(page)).toHaveText(/^Fleet/);
+  // 5. Machine
+  await page.getByRole('button', { name: /^Machine : / }).click();
+  await page.getByRole('menuitem', { name: /^Ce poste/ }).click();
+  await expect(page.locator('[data-part=machine]')).toBeVisible();
   // 6. Back to Aujourd'hui
   await visit(page, 'Aujourd’hui');
   await expect(today(page)).toBeVisible();
@@ -861,7 +862,6 @@ test('A stalled in-flight read before hiding does not block the fresh read on re
   await visit(page, 'Aujourd’hui');
   await expect(transcript(page)).toContainText('Message arrivé pendant la lecture bloquée.');
 });
-
 test('Hidden conversation does not request skills for completion until shown', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   let skills = false;

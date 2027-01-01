@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { journal, open, seedMessages } from './rig';
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const list = (page: Page) => page.getByRole('listbox', { name: 'Commandes et skills' });
 const active = (page: Page) => list(page).getByRole('option', { selected: true });
 

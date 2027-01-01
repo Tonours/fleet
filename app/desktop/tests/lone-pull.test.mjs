@@ -421,6 +421,35 @@ test('reviewFoot never offers merge, states what is owed or to check, and dates 
   assert.equal(dueWithAlert.word, 'À relire');
   assert.equal(dueWithAlert.mark, 'warning');
   assert.ok(dueWithAlert.left.some(({ says }) => says === 'Réactions indisponibles'));
+
+  // Detail read failure or refusal after a good reading dates the kept detail.
+  const keptAfterRefusal = reviewFoot({
+    requested: { title: 'Corriger les exemples', author: 'lea' },
+    causes: [],
+    failed: false,
+    done: false,
+    board: freshBoard,
+    detail,
+    unread: 0,
+    offline: false,
+    detailFailed: true,
+    detailAt: '2026-07-16T06:08:00Z',
+  });
+  assert.equal(keptAfterRefusal.canMerge, false);
+  assert.equal(keptAfterRefusal.datedAt, '2026-07-16T06:08:00Z');
+
+  // Refused review never claims À relire or green Relue even when done was true from an earlier run.
+  const refusedFoot = reviewFoot({
+    requested: { title: 'Corriger les exemples', author: 'lea' },
+    causes: [],
+    failed: false,
+    done: true,
+    board: freshBoard,
+    offline: false,
+    refused: true,
+  });
+  assert.equal(refusedFoot.word, 'Plus demandée');
+  assert.equal(refusedFoot.mark, 'resting');
 });
 
 test('reviewSteps starts with La demande, tracks unread files and checks, and never includes Fusion', () => {

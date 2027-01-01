@@ -35,6 +35,7 @@ import {
   lineCount,
   lineless,
   patchLines,
+  showBidi,
   sizeOf,
   unfolded,
   versionOf,
@@ -253,8 +254,8 @@ const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, he
         )}
       </span>
       {line.sign
-        ? codeParts(line.text, path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
-        : line.text}
+        ? codeParts(showBidi(line.text), path).map(({ kind, text }, i) => (kind ? <span key={i} data-code={kind}>{text}</span> : <Fragment key={i}>{text}</Fragment>))
+        : showBidi(line.text)}
     </span>
   );
 
@@ -289,7 +290,7 @@ function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Co
   useLayoutEffect(() => watchDiff(ref.current!), [patch]);
   return (
     <div className="lines">
-      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + path}>
+      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + showBidi(path)}>
         <code>
           <Lines path={path} patch={patch} {...corrects} />
         </code>
@@ -436,7 +437,7 @@ function Rest({ file, url }: { file: ChangedFile; url?: string }) {
       }[lineless(file) ?? 'none'];
   return (
     <>
-      {said} <WebLink href={there} text={link} label={`${link}, ${file.path}`} />
+      {said} <WebLink href={there} text={link} label={`${link}, ${showBidi(file.path)}`} />
     </>
   );
 }
@@ -640,7 +641,7 @@ export function FileChanges({
       <Button
         variant="ghost"
         data-part="mark"
-        aria-label={`${words}, ${file.path}`}
+        aria-label={`${words}, ${showBidi(file.path)}`}
         aria-keyshortcuts={letters && !done ? 'L' : undefined}
         className="-ml-3 phone:min-h-11"
         /** React tells of no `pointerenter` when what was under the pointer has left the page. */
@@ -680,8 +681,8 @@ export function FileChanges({
         inside={inside}
         head={
           <>
-            <Name folder={inside && !group.made ? undefined : path.slice(0, base)} title={path}>
-              {path.slice(base)}
+            <Name folder={inside && !group.made ? undefined : showBidi(path.slice(0, base))} title={showBidi(path)}>
+              {showBidi(path.slice(base))}
             </Name>
             {lineCount(file) ? <Size files={[file]} /> : <span>{partly(file)}</span>}
             {!open.has(path) && <Asked files={[file]} head={head} desk={desk} />}
@@ -767,7 +768,7 @@ export function FileChanges({
               fold={fold}
               head={
                 <>
-                  <Name>{group.made ? 'Écrits par un outil' : group.folder || 'À la racine'}</Name>
+                  <Name>{group.made ? 'Écrits par un outil' : showBidi(group.folder) || 'À la racine'}</Name>
                   <span>
                     {figure(length)} fichier{length > 1 && 's'}
                   </span>
@@ -846,7 +847,7 @@ export function Adrift({ items, files, all, desk }: {
           return (
             <li key={id} className="border-t">
               <p className="m-0 flex flex-wrap items-baseline gap-x-2.5 bg-(--band) px-(--inset) py-1.5 text-sm wrap-anywhere text-muted-foreground">
-                <Name folder={file.slice(0, base)}>{file.slice(base)}</Name>
+                <Name folder={showBidi(file.slice(0, base))}>{showBidi(file.slice(base))}</Name>
                 <span>
                   ligne {numberOf(line)}
                   {line.now === undefined && ' retirée'}, {lost[state]}
@@ -857,7 +858,7 @@ export function Adrift({ items, files, all, desk }: {
                   ref={goesOn}
                   role="group"
                   tabIndex={0}
-                  aria-label={'Ligne corrigée de ' + file}
+                  aria-label={'Ligne corrigée de ' + showBidi(file)}
                   onClick={({ target, currentTarget, detail }) => {
                     if (detail && !((host || detail === 1) && pressed.current && getSelection()!.isCollapsed)) return;
                     const card = (target as Element).closest('[data-line]') && currentTarget.querySelector<HTMLElement>('[data-part=remark]:not([data-sent])');

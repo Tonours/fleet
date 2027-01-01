@@ -257,13 +257,13 @@ export function ChiefPage({
           .split(',')
           .filter((id) => id && id !== ownStop.current)
           .join(',') === displayed.map((d) => d.item.conversation).join(',');
-      if (!onlyOwnStop) shiftCount.current++;
+      if (!onlyOwnStop && layoutRef.current !== '|') shiftCount.current++;
       layoutRef.current = layoutKey;
     }
   }
   const falls = useFalls(shiftCount.current);
   function dropIfShifted(e: MouseEvent) {
-    if (!falls(e)) return;
+    if (shiftCount.current === 0 || !falls(e)) return;
     e.preventDefault();
     e.stopPropagation();
   }
@@ -509,7 +509,9 @@ export function ChiefPage({
         </section>
 
         <section data-section="alerts" aria-labelledby={names + 'alerts'} onClickCapture={dropIfShifted}>
-          <h2 id={names + 'alerts'}>Te prévient</h2>
+          <h2 id={names + 'alerts'} tabIndex={-1} className="outline-none">
+            Te prévient
+          </h2>
           <div className="min-w-0">
             {attention === undefined ? (
               attentionError ? (

@@ -17,7 +17,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
     await page.getByRole('main').focus();
     for (const key of ['p', '2', '3', 'j', 'k', '/', 'h', '?']) {
       await page.keyboard.press(key);
-      await expect(here(page)).toContainText('Fleet');
+      await expect(here(page)).toContainText('Aujourd’hui');
       await expect(page.getByRole('main')).toBeFocused();
       await expect(help(page)).toHaveCount(0);
     }
@@ -48,7 +48,7 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await expect(card(page).getByRole('radio').nth(1)).toBeChecked();
 
   await page.reload();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await expect(card(page)).toBeVisible();
   await silent();
 
@@ -82,7 +82,7 @@ test('2.1.4 · without storage the shortcuts and the read-only view still work',
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('2');
   await expect(here(page)).toContainText('Mes PR');
 });
 
@@ -102,7 +102,7 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
   await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Fleet');
+  await expect(here(page)).toContainText('Aujourd’hui');
   await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
@@ -114,7 +114,7 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
 
 test('2.4.7 · every tab stop of the message form is drawn', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.focus();
   const seen: { type: string; width: number }[] = [];
   for (let i = 0; i < 6; i++) {
@@ -132,7 +132,7 @@ test('2.4.7 · every tab stop of the message form is drawn', { tag: '@flow' }, a
 
 test('2.4.3 · sending from the button keeps the focus in the form', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill('Point rapide');
   await talk(page).getByRole('button', { name: 'Envoyer', exact: true }).focus();
   await page.keyboard.press('Enter');
@@ -161,7 +161,7 @@ test('2.4.3 · a refused answer leaves the focus where the reader went', { tag: 
   await choices.getByRole('button', { name: 'Envoyer les 3 réponses' }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(held.waiting).toBe(true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.focus();
   held.release('rejected');
   await expect(card(page).getByText(/Envoi refusé/)).toBeVisible();
@@ -213,7 +213,7 @@ test('4.1.3 · a refresh that Fleet refuses promises no retry', { tag: '@flow' }
   await tool(page, /^Lire à nouveau/);
   await expect.poll(() => held.waiting()).toBeTruthy();
   held.release('refused');
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveCount(0);
   await expect(spoken(page)).toHaveText('');
   await expect(page.getByText('Nouvel essai automatique', { exact: true })).toHaveCount(0);
   const other = rig.holdRequest('snapshot');
@@ -253,11 +253,11 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
   );
   const news = page.locator('[data-part=waiting-news]');
   await expect(news).toHaveText('');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.focus();
   arrived = true;
   await page.clock.fastForward(5100);
-  await expect(news).toHaveText('Zendesk t’attend. Autoriser une synchronisation manuelle ? Et 6 autres.');
+  await expect(news).toHaveText('Huit décisions t’attendent.');
   await expect(news).toHaveAttribute('role', 'status');
   await expect(input).toBeFocused();
 });
@@ -265,7 +265,7 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
 test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
+  await page.keyboard.press('2');
   await page.keyboard.press('j');
   const row = page.locator('.desk-row:focus-visible');
   await expect(row).toBeVisible();

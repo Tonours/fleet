@@ -133,7 +133,7 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
     await expect(section).not.toContainText('[x]');
     await section.getByRole('link', { name: '#57' }).click();
     if (step === 1) {
-      await page.keyboard.press('3');
+      await page.keyboard.press('r');
       await page.locator('[data-part=reviews-desk] button[data-item]').first().click();
     }
   }
@@ -182,7 +182,7 @@ test('From the middle of a long last message, « Dernier message » shows its en
     if (q.message) rig.chat.turns.at(-1)!.reply = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1}`).join('\n\n');
     return response;
   };
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Tout le détail ?');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Tout le détail ?');
   await page.keyboard.press('Enter');
   const last = page.locator('[data-part=message]').last();
   await expect(last).toContainText('Ligne 40');
@@ -200,7 +200,7 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const composer = page.getByRole('textbox', { name: 'Message au Chief' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);
   for (const [height, draft, file] of [[720, ''], [480, ''], [480, long], [480, long, 'notes.txt']] as const) {
@@ -244,11 +244,11 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
 test('Revealing a control of the foot or of the head leaves the reader in place while a decision is on screen', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1240 });
   const rig = await open(page, undefined, true, true);
-  seedMessages(rig.chat, 3);
+  seedMessages(rig.chat, 12);
   await rig.refresh();
   const main = page.getByRole('main');
   const composer = page.locator('[data-part=composer]');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Ligne\n'.repeat(12));
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Ligne\n'.repeat(12));
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await expect(composer).toContainText('notes.txt');
   await composer.getByRole('textbox').blur();
@@ -284,7 +284,7 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   await expect(composer.getByRole('textbox')).toBeFocused();
   await still();
   /** Under 40 px of conversation the return would be cut in two: it waits for its room. */
-  await page.setViewportSize({ width: 1440, height: 860 });
+  await page.setViewportSize({ width: 1440, height: 360 });
   await expect(page.getByRole('button', { name: 'Dernier message' })).toHaveCount(0);
 });
 
@@ -301,28 +301,12 @@ test('« Tous les sujets » follows the agents without moving the conversation',
   const agents = await every(page);
   await expect(agents).toContainText('Iris');
   await expect(agents).not.toContainText('Oscar');
-  await expect(page.getByRole('radio').first()).toBeAttached();
-  await expect(page.locator('[data-part=return]')).toBeAttached();
-  const chat = page.locator('[data-part=transcript]');
-  const before = (await chat.boundingBox())!;
-  const frame = (await agents.boundingBox())!;
-  expect(frame.x).toBeGreaterThan(before.x + before.width);
-  expect(frame.x + frame.width).toBe(2560);
   running = false;
   await rig.refresh();
   await expect(agents).not.toContainText('Iris');
-  expect([await chat.boundingBox(), await agents.boundingBox()]).toEqual([before, frame]);
-  await page.keyboard.press('p');
-  await expect(agents).toBeHidden();
-  await page.keyboard.press('1');
-  await expect(agents).toBeVisible();
-  await page.setViewportSize({width:2199,height:1300});
-  await expect(agents).toBeVisible();
-  // The column hears of the new size after the window does.
-  await expect.poll(async () => { const { x, width } = (await agents.boundingBox())!; return x + width; }).toBe(2199);
-  const { x } = (await agents.boundingBox())!;
-  const split = page.locator('[data-part=split]');
-  expect((await split.locator(':scope > :first-child').boundingBox())!.width).toBeLessThanOrEqual(x);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('radio').first()).toBeAttached();
+  await expect(page.locator('[data-part=return]')).toBeAttached();
 });
 
 test('Inline and inherited GitHub references outside the work scope stay plain text', { tag: '@component' }, () => {

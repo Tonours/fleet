@@ -441,3 +441,33 @@ test('folded pastes travel with drafts, proposals, receipts and other-window sen
     { own: '', proposals: [] },
   );
 });
+
+test('folded pastes travel with drafts, proposals, receipts and other-window sends', () => {
+  const paste = { id: 'p1', text: 'LONG' };
+  const withPaste = typed({ own: 'Avant', proposals: [] }, 'Avant', [paste]);
+  assert.equal(fullField(withPaste), 'Avant\n\nLONG');
+  assert.equal(toSend(withPaste), 'Avant\n\nLONG');
+  assert.deepEqual(pastesOf(withPaste), [paste]);
+  assert.deepEqual(restored(withPaste.own, '[]', undefined, JSON.stringify([paste])), withPaste);
+  assert.equal(budgetOf(undefined), 8192);
+  // H1: with a proposal on top, own pastes never leak into the proposal.
+  const proposedOverOwn = propose(withPaste, tarifs, []);
+  assert.deepEqual(pastesOf(proposedOverOwn), []);
+  assert.equal(toSend(proposedOverOwn), tarifs.text);
+  assert.equal(fullField(putAway(proposedOverOwn)), 'Avant\n\nLONG');
+  // Proposal with its own folded paste is treated as touched and survives another reference.
+  const onProp = typed(propose(mine, started, []), 'Finalement, ', [{ id: 'p2', text: 'DETAILS' }]);
+  assert.equal(toSend(onProp), 'Finalement, \n\nDETAILS');
+  assert.equal(fullField(putAway(propose(onProp, menu, []))), 'Finalement, \n\nDETAILS');
+  assert.deepEqual(uncovered(typed(propose(mine, menu, []), '', [{ id: 'p3', text: 'SEUL' }])).proposals.length, 1);
+  // Receipt and remaining match assembled text and clear pastes too.
+  assert.deepEqual(delivered(withPaste, 'Avant\n\nLONG'), { own: '', proposals: [] });
+  assert.deepEqual(
+    received(withPaste, { ...pending, draft: 'Avant\n\nLONG', message: 'Avant\n\nLONG' }, [], true),
+    { own: '', proposals: [] },
+  );
+  assert.deepEqual(
+    remaining(withPaste, { own: '', proposals: [] }, ['Avant\n\nLONG'], () => false),
+    { own: '', proposals: [] },
+  );
+});

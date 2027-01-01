@@ -314,20 +314,31 @@ test('The pointer shades at once, what it leaves goes back in 100 ms, and what c
   expect(await fades(page)).toEqual([]);
   const shaded = await ground(first);
   expect(shaded).not.toBe(rest);
-  // Read before the page has drawn a frame: it starts from the shade.
+  // Read before the page has drawn a frame: it starts from the shade (color-mix transitions may serialize in oklab).
+  const rgb = (color: string) =>
+    first.evaluate((_, c) => {
+      const ctx = document.createElement('canvas').getContext('2d')!;
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).join(',');
+    }, color);
   await first.evaluate((el) =>
     addEventListener(
       'pointerout',
       () =>
         queueMicrotask(() => {
           const { backgroundColor, transitionDuration } = getComputedStyle(el);
-          document.body.dataset.left = `${backgroundColor} ${transitionDuration}${el.matches(':hover') ? ' under' : ''}`;
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.fillStyle = backgroundColor;
+          ctx.fillRect(0, 0, 1, 1);
+          const channels = [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).join(',');
+          document.body.dataset.left = `${channels} ${transitionDuration}${el.matches(':hover') ? ' under' : ''}`;
         }),
       { once: true },
     ),
   );
   await away(page);
-  await expect(page.locator('body')).toHaveAttribute('data-left', `${shaded} 0.1s`);
+  await expect(page.locator('body')).toHaveAttribute('data-left', `${await rgb(shaded)} 0.1s`);
   await expect(marked(page)).toHaveCount(0);
   expect(await ground(first)).toBe(rest);
 
@@ -358,7 +369,7 @@ test('What comes under a pointer that stays still takes no shade until it moves'
   const row = view(page).locator('[data-order=menu]');
   await expect(row).toBeVisible();
   const at = await middle(row);
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await page.mouse.move(at.x, at.y);
   await expect(headline(page)).toBeVisible();
   await page.keyboard.press('u');
@@ -424,6 +435,7 @@ test.describe('under a finger', () => {
       },
     });
     const touch = await finger(page);
+    await page.locator('[data-part=open-exchange]').tap();
     const fold = page.locator('[data-part=turn-steps] summary');
     await fold.scrollIntoViewIfNeeded();
     await expect(fold).toBeInViewport({ ratio: 1 });

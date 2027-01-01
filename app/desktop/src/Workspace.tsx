@@ -507,7 +507,6 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [projectName, setProjectName] = useState<string>();
   const shownProject = useRef(projectName);
   const [visitedProjects, setVisitedProjects] = useState<readonly string[]>([]);
-  const projectOrder = useRef<string[]>([]);
   /** Incremented each time Nouveau travail is asked for so its sentence scrolls into view and focuses. */
   const [newAim, setNewAim] = useState(0);
   const roomy = useMedia('(min-width: 75rem)');
@@ -2816,35 +2815,15 @@ export const Workspace = memo(function Workspace(props: Props) {
     </StatusLabel>
   ) : lacking;
   const rankedOpen = ranked(factory.page?.open ?? []);
-  const [projectsDaemon, setProjectsDaemon] = useState(daemonKey);
-  if (projectsDaemon !== daemonKey) {
-    setProjectsDaemon(daemonKey);
-    projectOrder.current = [];
-    if (visitedProjects.length) setVisitedProjects([]);
-  }
-  if (!actsEnabled && visitedProjects.length) {
-    projectOrder.current = [];
-    setVisitedProjects([]);
-  }
-  if (space === 'project' && projectName !== undefined && actsEnabled) {
-    projectOrder.current = [...projectOrder.current.filter((n) => n !== projectName), projectName];
-    if (!visitedProjects.includes(projectName)) {
-      let next = [...visitedProjects, projectName];
-      while (next.length > 6) {
-        const drop = projectOrder.current.find((n) => n !== projectName && next.includes(n));
-        if (drop === undefined) break;
-        next = next.filter((n) => n !== drop);
-        projectOrder.current = projectOrder.current.filter((n) => n !== drop);
-      }
-      setVisitedProjects(next);
-    }
-  }
+  if (!actsEnabled && visitedProjects.length) setVisitedProjects([]);
+  if (space === 'project' && projectName !== undefined && actsEnabled && !visitedProjects.includes(projectName))
+    setVisitedProjects([...visitedProjects, projectName]);
   const projectPageNode = visitedProjects.length > 0 && actsEnabled && daySlot && createPortal(
     <>
       {visitedProjects.map((name) => {
         const active = space === 'project' && name === projectName;
         return (
-          <Activity key={`${daemonKey}:${name}`} mode={active ? 'visible' : 'hidden'}>
+          <Activity key={name} mode={active ? 'visible' : 'hidden'}>
             <Project
               project={name}
               active={active}

@@ -433,6 +433,62 @@ test('A visited project keeps edited brief, follow-up finding, in-flight launch,
   expect(held.calls()).toBe(1);
 });
 
+test('What is written on a project stays while the daemon restarts and after every project was read', { tag: '@flow' }, async ({ page }) => {
+  const names = ['web', 'api', 'docs', 'mobile', 'infra', 'site', 'outils', 'data'];
+  const { chat, refresh } = await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, learning: true, projects: names, study: learningStudy(now), orders: [] });
+    },
+  });
+  await toProject(page, 'web');
+  const proposals = projectPage(page).getByRole('region', { name: 'Propositions' });
+  await proposals.getByRole('button', { name: 'Modifier la demande' }).first().click();
+  const brief = proposals.getByRole('textbox').first();
+  await brief.fill('Ma longue demande réécrite');
+
+  chat.queue.daemon = { pid: 5151, startedAt: '2026-12-15T09:59:00.000Z' };
+  await refresh();
+  await expect(brief).toHaveValue('Ma longue demande réécrite');
+
+  for (const name of names.slice(1)) await toProject(page, name);
+  await toProject(page, 'web');
+  await expect(brief).toHaveValue('Ma longue demande réécrite');
+});
+
+for (const saved of [true, false])
+  test(`Steps saved while their owner reads something else say what became of them (saved=${saved})`, { tag: '@flow' }, async ({ page }) => {
+    const { holdRequest } = await open(page, (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+    }, true, true, {
+      now,
+      prepare: ({ factory }) => {
+        Object.assign(factory, { enabled: true, acts: true, projects: ['web', 'api'], orders: [] });
+      },
+    });
+    await toProject(page, 'web');
+    const project = projectPage(page);
+    await project.getByLabel('Changer · Arrêt').click();
+    await page.getByRole('menuitemradio').first().click();
+    await project.getByRole('button', { name: 'Revoir le changement' }).click();
+    const held = holdRequest('line', true);
+    await project.getByRole('button', { name: 'Enregistrer 1 changement' }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    await visit(page, 'Aujourd’hui');
+    await toProject(page, 'web');
+    await expect(project.locator('[data-part=sends]').getByRole('button').first()).toBeDisabled();
+
+    await visit(page, 'Aujourd’hui');
+    if (saved) held.pass();
+    else held.release('timeout');
+    await toProject(page, 'web');
+    await expect(project.getByText(saved ? /^Enregistré\./ : /^Pas enregistré/)).toBeVisible();
+    await expect(project.getByText(/^T’appelle après un essai/)).toBeVisible();
+  });
+
 test('A close order opened from Nouveau travail leads back to the request via button and Escape', { tag: '@flow' }, async ({ page }) => {
   await open(page, (b) => {
     b.needsYou.questions = { items: [], more: 0 };
@@ -629,71 +685,84 @@ test('Trail keeps the project name across agent pages and search hops', { tag: '
   await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText('web');
 });
 
-for (const withPrs of [true, false])
-  test(`Ended improvement agent with open PR waits for the owner once (prs=${withPrs})`, { tag: '@flow' }, async ({ page }) => {
-    const member: Member = {
-      id: 'tarchive',
-      slug: 'archive-metadata',
-      generation: 'gen-1',
-      project: 'etabli',
-      state: 'resolved',
-      stage: 'code',
-      fact: '#31 · Ready to merge',
-      base: '#31 · Ready to merge',
-      note: null,
-      session: 'session-1',
-      wake: null,
-      pane: { agent: 'archive', harness: 'claude', state: 'idle' },
-      activity: null,
-      pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
-    };
-    const improvement: Improvement = {
-      id: 'i1-2',
-      target: 'etabli',
-      title: 'Utiliser le commit seul',
-      cause: 'Une cause.',
-      request: 'Une demande.',
-      proof: 'Une preuve.',
-      evidence: [],
-      state: 'started',
-      work: 'tarchive',
-      learning: { ...learningStudy(now).improvements[0].learning!, workKind: 'thread', stage: 'unknown', pr: 31, canVerify: false },
-    };
-    await open(page, (b: Reading) => {
-      b.needsYou.questions = { items: [], more: 0 };
-      b.desktop.missions = [{ ...b.desktop.missions[0], ticket: null, members: [member], decisions: [] }];
-      b.desktop.agents = [];
-      b.prs = withPrs
-        ? {
-            total: 1,
-            read: 1,
-            readAt: new Date(now).toISOString(),
-            groups: [{ key: 'merge', items: [{ repo: 'acme/etabli', number: 31, title: 'Archive', fact: 'Ready to merge', head: null, updatedAt: null, forYou: false }] }],
-            requests: [],
-          }
-        : null;
-    }, true, true, {
-      now,
-      prepare: ({ factory }) => {
-        Object.assign(factory, {
-          enabled: true,
-          acts: true,
-          projects: ['etabli'],
-          orders: [],
-          study: {
-            every: 10,
-            unread: 0,
-            last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: null },
-            improvements: [improvement],
-          },
-        });
-      },
-    });
+/** An improvement whose agent is over, its pull request in this group of the overview, or in no reading of it. */
+async function improved(page: Page, group?: string) {
+  const member: Member = {
+    id: 'tarchive',
+    slug: 'archive-metadata',
+    generation: 'gen-1',
+    project: 'etabli',
+    state: 'resolved',
+    stage: 'code',
+    fact: '#31 · Ready to merge',
+    base: '#31 · Ready to merge',
+    note: null,
+    session: 'session-1',
+    wake: null,
+    pane: { agent: 'archive', harness: 'claude', state: 'idle' },
+    activity: null,
+    pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
+  };
+  const improvement: Improvement = {
+    id: 'i1-2',
+    target: 'etabli',
+    title: 'Utiliser le commit seul',
+    cause: 'Une cause.',
+    request: 'Une demande.',
+    proof: 'Une preuve.',
+    evidence: [],
+    state: 'started',
+    work: 'tarchive',
+    learning: { ...learningStudy(now).improvements[0].learning!, workKind: 'thread', stage: 'unknown', pr: 31, canVerify: false },
+  };
+  await open(page, (b: Reading) => {
+    b.needsYou.questions = { items: [], more: 0 };
+    b.desktop.missions = [{ ...b.desktop.missions[0], ticket: null, members: [member], decisions: [] }];
+    b.desktop.agents = [];
+    b.prs = group
+      ? {
+          total: 1,
+          read: 1,
+          readAt: new Date(now).toISOString(),
+          groups: [{ key: group, items: [{ repo: 'acme/etabli', number: 31, title: 'Archive', fact: 'Ready to merge', head: null, updatedAt: null, forYou: false }] }],
+          requests: [],
+        }
+      : null;
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, {
+        enabled: true,
+        acts: true,
+        projects: ['etabli'],
+        orders: [],
+        study: {
+          every: 10,
+          unread: 0,
+          last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: null },
+          improvements: [improvement],
+        },
+      });
+    },
+  });
+}
 
+for (const group of ['merge', 'feedback', 'announce', 'blocked', undefined])
+  test(`Ended improvement agent with open PR waits for the owner once (group=${group})`, { tag: '@flow' }, async ({ page }) => {
+    await improved(page, group);
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 1 pour toi');
     await expect(page.locator('[data-part=lead]')).toContainText('Utiliser le commit seul');
     await page.locator('[data-part=lead] button').first().click();
-    await expect(page.locator('[data-part=sheet]')).toBeVisible();
+    const shown = page.locator('[data-part=sheet]');
+    await expect(shown).toBeVisible();
+    if (!group) await expect(shown.getByRole('link', { name: '#31' })).toBeVisible();
+  });
+
+for (const group of ['waiting', 'progress'])
+  test(`Ended improvement agent whose PR waits for others goes on without its owner (group=${group})`, { tag: '@flow' }, async ({ page }) => {
+    await improved(page, group);
+    await expect(today(page)).toHaveAccessibleName('Aujourd’hui rien pour toi');
+    await expect(page.locator('[data-part=works]').getByText('Utiliser le commit seul')).toHaveCount(1);
   });
 
 test('The outage page shows how old its reading is when Fleet fails or offline', { tag: '@flow' }, async ({ page }) => {

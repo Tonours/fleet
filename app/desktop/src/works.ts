@@ -97,7 +97,7 @@ interface Read {
 }
 
 /** What a group of the GitHub PR overview asks, once the daemon says that nobody else sees to it. */
-const ofPull: Record<string, { gesture: Gesture; act: string; word: string }> = {
+const ofPull: Partial<Record<string, { gesture: Gesture; act: string; word: string }>> = {
   merge: { gesture: 'merge', act: 'Lire et fusionner', word: 'Prêt à fusionner' },
   feedback: { gesture: 'read', act: 'Lire le retour', word: 'Un retour' },
   announce: { gesture: 'read', act: 'Voir la PR', word: 'À faire relire' },
@@ -362,7 +362,8 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [], im
     const own = listed ? ofPull[listed.group] : { gesture: 'merge' as const, act: member.pr ? `Ouvrir #${member.pr.number}` : 'Voir la PR', word: 'PR ouverte' };
     const says = listed ? pullState(listed.row.fact, board) : memberState(member, board).text;
     if (review) day.waits.push({ ...review, thread: member.id });
-    else day.waits.push({ ...work, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', says, asks: [] });
+    else if (own) day.waits.push({ ...work, ...own, mark: own.gesture === 'free' ? 'destructive' : 'attention', says, asks: [] });
+    else day.going.push({ ...work, mark: 'resting', says, word: brief(says) });
   };
 
   for (const item of agents) {

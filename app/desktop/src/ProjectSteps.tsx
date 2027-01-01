@@ -217,15 +217,10 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
   const [review, compare] = useState(false);
   const [opened, open] = useState<Part[]>([]);
   const [undo, offer] = useState<Removal>();
-  const visit = useRef(0);
-  const [turn, setTurn] = useState(0);
   useEffect(
     () => () => {
-      visit.current++;
-      setTurn((n) => n + 1);
       open([]);
       compare(false);
-      wait(undefined);
     },
     [],
   );
@@ -310,7 +305,6 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
 
   async function save(line: ProjectLine, lesson?: Pick<Lesson, 'id'>) {
     if (pending) return;
-    const run = visit.current;
     fail(undefined);
     tell(undefined);
     miss(undefined);
@@ -320,7 +314,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
       const reply = await until(exchange(scope, 'line', { project, revision: line.revision ?? undefined, workflow: whole }), {
         says: lesson ? 'Fleet écarte cette proposition.' : 'Fleet écrit ces étapes.',
         certain: refusedBeforeSending,
-        told: (value) => value && visit.current === run && wait({ id: lesson?.id, wait: value }),
+        told: (value) => value && wait({ id: lesson?.id, wait: value }),
         async receipt() {
           const found = await exchange(scope, 'line', { project });
           /** What left can only take the place of the line that it was written over: over another one, Fleet refuses it. */
@@ -329,33 +323,25 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           return !found.problem && sameLine(found.workflow, whole, found.recipe.wakes) ? found : { ...found, refused: `order workflow refused: the line of ${project} changed since it was read` };
         },
       });
-      cachedLines.set(lineKey, reply);
-      if (visit.current === run) {
-        setRead(reply);
-        compare(false);
-      }
+      remember(reply);
+      compare(false);
       if (reply.refused) {
         settle(reply);
         const text = refusal(reply.refused) + '.';
         /** With a draft of the steps as they were, that is said over the page, with what to do. */
-        if (visit.current === run) {
-          if (kept.get() && reply.revision !== line.revision) fail(text);
-          else miss({ id: lesson?.id, text });
-        }
+        if (kept.get() && reply.revision !== line.revision) fail(text);
+        else miss({ id: lesson?.id, text });
       } else {
         const later = kept.get();
         if (!lesson && before === later) kept.set(null);
         else if (later && (!lesson || later.revision === line.revision)) kept.set({ ...later, revision: reply.revision });
-        if (visit.current === run) {
-          fail(undefined);
-          tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
-        }
+        fail(undefined);
+        tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
       }
     } catch (error) {
-      if (visit.current === run)
-        miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
+      miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
     } finally {
-      if (visit.current === run) wait(undefined);
+      wait(undefined);
     }
   }
 
@@ -571,7 +557,6 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           {sends && (
             <>
               <Button
-                key={turn}
                 variant="default"
                 disabled={invalid || !!pending || (reviewing && offline)}
                 wait={!pending?.id ? pending?.wait : undefined}

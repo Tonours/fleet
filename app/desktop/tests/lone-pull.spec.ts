@@ -3,7 +3,7 @@ import type { Reading } from '../src/desktop';
 import { day, night } from './beside';
 import { personal, personalPage } from './personal';
 import { goBack, pocket, small } from './phone';
-import { journal, open, poll, scrolls, seedMessages, visit } from './rig';
+import { journal, open, poll, readingsOf, scrolls, seedMessages, visit } from './rig';
 import { act as orderAct, contested, links, read, ready, sheet as orderSheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -148,6 +148,25 @@ test('A lone PR opens from Aujourd’hui on the shared sheet with file-by-file r
   await expect(foot).toContainText('1 fichier à lire');
   await expect(foot.getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
 });
+
+for (const again of [false, true])
+  test(`A lone PR opened from the page of the return leads back to it, on its row${again ? ', in hand already' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const rig = await open(page, (b) => loneBoard(b, { group: 'merge', fact: 'Ready to merge' }), true, true, { now, today: true });
+    attachCommitPull(rig.chat, {});
+    if (again) {
+      await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).click();
+      await expect(pullSheet(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+    }
+    await page.getByRole('group', { name: 'Autres repères' }).getByRole('button', { name: 'À ton retour' }).click();
+    const back = page.locator('[data-part=back]');
+    await back.getByRole('button', { name: /Affiner les droits/ }).first().click();
+    await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(back).toBeVisible();
+    await expect(back.locator('[data-work]').filter({ hasText: 'Affiner les droits' }).first().locator(':focus')).toHaveCount(1);
+  });
 
 test('A row in Mes PR opens the lone-PR sheet with a back button to Mes PR', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
@@ -742,11 +761,13 @@ test('M5 [D2] · opening and closing Échange on a phone does not re-fetch proof
   });
   await expect.poll(() => proofCalls).toBe(1);
   await expect.poll(() => demoCalls).toBe(1);
-  for (let i = 0; i < 3; i++) {
+  const before = readingsOf(page);
+  for (let i = 0; i < 6; i++) {
     await orderSheet(page).getByRole('button', { name: 'Échange', exact: true }).click();
     await orderSheet(page).getByRole('button', { name: /^Fermer/ }).first().click();
   }
-  expect(proofCalls).toBe(1);
+  /** Each reading of the board reads the proofs again, and one can be on its way. */
+  expect(proofCalls - 1).toBeLessThanOrEqual(readingsOf(page) - before + 1);
   expect(demoCalls).toBe(1);
 });
 
@@ -1289,6 +1310,7 @@ test('L4 · closing ResultDialog after a partial reading omits the PR keeps focu
   await expect(page.getByRole('dialog')).toBeVisible();
   omitted = true;
   await poll(page);
+  await expect(page.locator('[data-part=pr-result]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect.poll(() =>

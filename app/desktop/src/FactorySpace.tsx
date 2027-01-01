@@ -472,9 +472,16 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
           })]}
         </ul>
         {view === 'closed' && past.next && (
-          <Button variant="ghost" className="mt-1 -ml-3" aria-disabled={orders.busy || offline} during="Lecture…" onClick={orders.more}>
-            Plus anciens
-          </Button>
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <Button variant="ghost" className="-ml-3" aria-disabled={orders.busy || offline} during="Lecture…" onClick={orders.more}>
+              Plus anciens
+            </Button>
+            {orders.moreFailure && (
+              <StatusLabel as="p" tone="warning" role="alert" data-part="more-error" className="m-0 text-sm/5">
+                Impossible de charger les ordres plus anciens ({orders.moreFailure.toLowerCase()}).
+              </StatusLabel>
+            )}
+          </div>
         )}
         {improvements}
         {outage && (

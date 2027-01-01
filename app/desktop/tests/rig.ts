@@ -62,6 +62,7 @@ export async function plus(page: Page) {
 
 /** How many times each page read the board. */
 const readings = new WeakMap<Page, number>();
+export const readingsOf = (page: Page) => readings.get(page) ?? 0;
 
 /**
  * A reading that nobody asked for, as when the window comes back. The focus stays where it is.

@@ -6,8 +6,8 @@
 //! because the `libc` crate lacks the struct.
 //! There is nothing to load, so [`load_native`] cannot fail, and the addon's
 //! argument type checks are the Rust types. `kill`, `detach_session`,
-//! `access_x_ok`, `disk_free`, `fd_path`, `open_at`, `unlink_at`, `is_unread` and
-//! `discard_input` are the other system calls the crate needs; they live here
+//! `access_x_ok`, `disk_free`, `fd_path`, `open_at`, `unlink_at`, `is_unread`,
+//! `discard_input` and `host_name` are the other system calls the crate needs; they live here
 //! to keep `unsafe` out of the other modules.
 
 use std::collections::{HashMap, HashSet};
@@ -374,4 +374,17 @@ impl TerminalMode {
 pub fn set_terminal_mode(fd: RawFd, mode: &TerminalMode) -> bool {
     // SAFETY: `mode.0` is a valid `termios` that outlives the call.
     unsafe { libc::tcsetattr(fd, libc::TCSADRAIN, &mode.0) == 0 }
+}
+
+/// Short host name of this machine (before the first `.`), for the owner's window only.
+pub fn host_name() -> Option<String> {
+    let mut buf = [0u8; 256];
+    // SAFETY: `buf` is valid writable memory of `buf.len()` bytes.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast::<libc::c_char>(), buf.len()) } != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let raw = std::str::from_utf8(&buf[..end]).ok()?.trim();
+    let short = raw.split('.').next().unwrap_or(raw).trim();
+    (!short.is_empty()).then(|| short.to_string())
 }

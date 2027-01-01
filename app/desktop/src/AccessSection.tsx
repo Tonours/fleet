@@ -80,12 +80,15 @@ function Exact({ scope, selection: { row, at }, back, again }: { scope: Scope; s
         Cette fenêtre n’approuve rien.{' '}
         {row.project ? `Pour identifier le dépôt, lance sur ${host} :` : `Retrouve le projet et ses dépôts dans Fleet sur ${host}.`}
       </p>
-      {row.project && (
-        <>
-          <Command of="Identifier le dépôt" text={`fleet config show ${quoted(`projects/${row.project}.md`)}`} />
-          <p>Les dépôts y figurent dans l’ordre de la configuration. Celui-ci est le n° {row.repository.ordinal}.</p>
-        </>
-      )}
+      {row.project && (() => {
+        const config = quoted(`projects/${row.project}.md`);
+        return (
+          <>
+            {config && <Command of="Identifier le dépôt" text={`fleet config show ${config}`} />}
+            <p>Les dépôts y figurent dans l’ordre de la configuration. Celui-ci est le n° {row.repository.ordinal}.</p>
+          </>
+        );
+      })()}
       <p className="text-muted-foreground">
         La confiance se règle dans Claude Code, ouvert dans ce dépôt. L’état peut avoir changé depuis ce relevé.
       </p>

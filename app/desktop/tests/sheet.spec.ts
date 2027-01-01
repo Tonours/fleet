@@ -3440,7 +3440,13 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await card.getByRole('button', { name: /Envoyer/ }).click();
       await expect.poll(held.waiting).toBe(true);
 
-      await visit(page, where === 'list' ? 'Usine' : 'Mes PR');
+      if (where === 'list') await visit(page, 'Usine');
+      else {
+        await page.keyboard.press('Control+k');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('Terminé');
+        await page.keyboard.press('Enter');
+        await expect(sheet(page)).toBeHidden();
+      }
 
       if (end === 'rejected') held.release('rejected');
       else held.release({ version: 1, id: cause.id, state: 'conflict', revision: 'rev-2', questions: [] });

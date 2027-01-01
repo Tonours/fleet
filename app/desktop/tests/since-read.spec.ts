@@ -187,8 +187,10 @@ function makePullHandler({
 
 async function openPull(page: Page, title = 'Affiner les droits', fromPersonal = false) {
   if (fromPersonal) {
-    await visit(page, 'Mes PR');
-    await page.locator('[data-part=personal-desk]').getByRole('button', { name: new RegExp(title) }).click();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'Rechercher' });
+    await search.getByRole('searchbox').fill(title);
+    await search.getByRole('option', { name: new RegExp(`${title}.*Ta PR`) }).first().click();
   } else {
     await dayPage(page).getByRole('button', { name: new RegExp(title) }).click();
   }

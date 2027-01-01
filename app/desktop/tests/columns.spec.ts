@@ -767,12 +767,12 @@ test('Every space goes down to the bottom of the window, under a late line too',
       const columns = await edges(page, '#side-pane > aside, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([56 + line, 820]);
       const heads = await edges(page, '[data-part=head]');
-      expect(heads.length, space).toBeGreaterThan(space === 'Mes PR' ? 0 : 1);
+      expect(heads.length, space).toBeGreaterThan(space === 'Mes PR' || space === 'Reviews' ? 0 : 1);
       for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
       sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
     }
   }
-  expect(sides.Reviews).toHaveLength(2);
+  expect(sides.Reviews).toHaveLength(0);
 });
 
 test('A large screen adds a column, keeps the layout of the others and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {

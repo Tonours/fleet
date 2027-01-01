@@ -9,6 +9,7 @@ import { exchange } from './dialogue';
 import { shortName, wholeName } from './names';
 import { block, ProposalDetail, refusing } from './ProposalDetail';
 import { outcomeOf, restarts, type Proposal, type Verdict } from './proposals';
+import { vibrate } from './phone';
 import { continuesQueue, type QueueKind, type QueuePage, type QueueRow, type QueueSelection } from './queue';
 import { ended, useTraversal } from './traversal';
 import { Leaving, until, WaitingLine } from './waiting-line';
@@ -257,6 +258,12 @@ export function Queue({ scope, connection, sending, blocked, trust, decide, open
       else hold(became.text);
       return false;
     }
+    const accepted =
+      reply !== 'refused' &&
+      (verdict.act === 'reject'
+        ? after.status === 'rejected'
+        : !['pending', 'rejected', 'expired'].includes(after.status));
+    if (accepted) vibrate('confirm');
     refusing(scope, id).set(null);
     erase();
     // Settled, it opens no more: what was typed and may not have been kept has no other place.

@@ -13,8 +13,10 @@ on:
       - app/desktop/src/Entry.tsx
       - app/desktop/src/Pairing.tsx
       - app/desktop/src/back.ts
+      - app/desktop/src/keyboard.ts
       - app/desktop/src/leaving.ts
       - app/desktop/src/phone.ts
+      - app/desktop/src/place.ts
       - app/desktop/src/softKeyboard.ts
       - app/desktop/tests/android/**
       - crates/fleet/src/cli/phone.rs

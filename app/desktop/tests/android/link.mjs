@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Host, Pairing } from './host.mjs';
-import { APP, Page, adb, dismiss, enroll, finger, front, keep, lock, see, shell, unlock, until } from './phone.mjs';
+import { APP, Page, adb, dismiss, enroll, finger, front, ime, keep, lock, see, shell, shown, unlock, until } from './phone.mjs';
 
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'This takes the Fleet and the sshd of the machine: on a runner only');
 const [, , bin, apk, out] = process.argv;
@@ -163,7 +163,7 @@ async function closeKeyboard(release = false) {
       moving: !!document.querySelector('[data-clips]'),
       focused: document.activeElement?.matches('[data-part=composer] textarea'),
     })`);
-    if (seen.height >= seen.screen * 0.8 && !seen.moving) return true;
+    if (seen.height >= seen.screen * 0.8 && !seen.moving && !ime()) return true;
     // Let Android finish dismissing the keyboard after a blur. Only
     // press Back if the keyboard still takes room and no resize is moving.
     if (back < 3 && seen.height < seen.screen * 0.8 && !seen.moving && Date.now() >= nextBack) {
@@ -184,8 +184,9 @@ async function turnBack() {
     const field = document.querySelector('${message}');
     const pane = field.closest('.scroller');
     const composer = field.closest('[data-part=composer]');
+    const { top, bottom } = field.getBoundingClientRect();
     return { height: innerHeight, screen: screen.height, clips: !!document.querySelector('[data-clips]'),
-      folded: !!field.closest('[data-compact]'), top: field.getBoundingClientRect().top, held: document.activeElement === field,
+      folded: !!field.closest('[data-compact]'), top, bottom, held: document.activeElement === field,
       settling: composer.getAnimations({ subtree: true }).some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1),
       paneScroll: pane?.scrollTop, paneTop: pane?.getBoundingClientRect().top, pageScroll: scrollY,
       viewportTop: visualViewport?.offsetTop, viewportHeight: visualViewport?.height,
@@ -199,7 +200,7 @@ async function turnBack() {
     else if (!prior || now.height !== prior.height || Math.abs(now.top - prior.top) >= 1) [prior, since] = [now, Date.now()];
     return prior && Date.now() - since > 1000 && now;
   });
-  const full = before.height;
+  const { height: full, bottom: rest } = before;
   // The keyboard listener can fold the composer before the event reaches this observer.
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
@@ -230,9 +231,9 @@ async function turnBack() {
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
         const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
-        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height - 3 };
+        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: Math.min(top + height - 3, ${rest} - 3) };
       })()`);
-      /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
+      /** Aim near the lower edge without hitting the controls below the field at rest. */
       if (now.height === full && now.clips && now.top >= up.top + (movingFrom - up.top) * 0.75) return { x: now.x, y: now.y };
       if (now.height === full && !now.clips && sameTop(now.top, before.top)) return 'missed';
       throw new Error(JSON.stringify({ full, up, movingFrom, ...now }));
@@ -504,14 +505,15 @@ async function playPredictiveBack() {
 
   // 5. Leaving at the root (0 entries) moves the app to background and relaunching brings back the same process.
   const { pid } = page;
+  const left = () => !front()?.includes(APP) && !shown();
   shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
-  const leftApp = await until('app moved to background', () => !front()?.includes(APP), 6_000).catch(() => false);
+  const leftApp = await until('app moved to background', left, 10_000).catch(() => false);
   if (!leftApp) {
     shell('input keyevent BACK');
-    await until('app moved to background by BACK', () => !front()?.includes(APP), 15_000);
+    await until('app moved to background by BACK', left, 15_000);
   }
-  shell(`am start -W -n ${APP}/.MainActivity`);
-  await until('app back in front', () => front()?.includes(APP), 20_000);
+  shell(`am start -n ${APP}/.MainActivity`);
+  await until('app back in front', () => front()?.includes(APP) && shown(), 20_000);
   assert.equal(shell(`pidof ${APP}`), pid, 'app resumes in the same process after moveTaskToBack');
   await onDay();
 }

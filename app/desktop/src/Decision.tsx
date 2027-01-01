@@ -1,3 +1,4 @@
+import { arrive, riseFrom } from './motion';
 import { localStore } from './localKeys';
 import { usePoll } from './pollClock';
 import { OptionPreview, pictured, previewHeight, useOptionImages } from './OptionPreview';
@@ -25,6 +26,7 @@ import { useArrival } from './arrival';
 import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
+import { phone, useMedia } from './media';
 import { host, showField } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
@@ -704,7 +706,7 @@ const doubt = 'Réception à vérifier. Aucun renvoi automatique.';
 
 /** Where a question stands among those that wait, or in the decision that it came with. The reading can leave others out. */
 function standing(next: Waiting[], leftOut: number, step: number, count: number, reviewing: boolean) {
-  if (count > 1) return reviewing ? `Relecture · ${count} questions` : `Question ${step + 1} sur ${count}, envoyées ensemble`;
+  if (count > 1) return reviewing ? `${count} réponses, pas encore parties` : `Question ${step + 1} sur ${count}, envoyées ensemble`;
   const all = next.filter(({ question }) => question).length + leftOut + 1;
   return all > 1 ? `Question 1 sur ${all}` : 'La seule question';
 }
@@ -943,6 +945,8 @@ export function Decision({
 }: Props) {
   const subjects = useContext(ThreadLinks);
   const cardRef = useRef<HTMLDivElement>(null);
+  const thumb = useMedia(phone);
+  const answerPage = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   /** The title takes the keyboard, or only when what had it has left. */
   const moveFocus = useRef<boolean | 'left'>(false);
@@ -962,6 +966,10 @@ export function Decision({
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
   const [draft, setDraft] = useState<Draft>();
+  const latest = useRef(draft);
+  useLayoutEffect(() => {
+    latest.current = draft;
+  }, [draft]);
   const [conflict, setConflict] = useState<Detail>();
   const [receipt, setReceipt] = useState<Receipt>();
   const epoch = scope.board.desktop.feed.cursor.epoch;
@@ -1014,6 +1022,16 @@ export function Decision({
       moveFocus.current = true;
     }
   }
+
+  const previousStep = useRef(step);
+  useLayoutEffect(() => {
+    const before = previousStep.current;
+    previousStep.current = step;
+    const page = answerPage.current;
+    if (count < 2 || step === undefined || before === undefined || before === step || !page) return;
+    if (step < before) arrive(page, false);
+    else riseFrom(page, 24);
+  }, [step, count]);
 
   function save(d: Draft) {
     if (
@@ -1116,6 +1134,7 @@ export function Decision({
         forget(op);
         setProblem('Fleet n’a rien reçu. Recharge la question, puis envoie ta réponse à nouveau.');
       } else if (result.state === 'conflict') {
+        const draft = latest.current;
         /** It leaves with the reading that no longer has it. What the owner prepared for it, or opened besides, stays with what became of it. */
         if (quiet && item && over(result) && view && !prepared(draft) && !prepared(draft?.previous)) return;
         if (conflict?.revision !== result.revision) keepFocusInCard(false);
@@ -1413,7 +1432,7 @@ export function Decision({
         if (title || e.target.matches('input[data-option-input], button[data-option-other]')) keys?.current?.(e);
       }}
     >
-      <div className="grow">
+      <div ref={answerPage} data-part="answer-page" className="grow">
         <div data-part="asking">
           {asking && reviewing ? (
             <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
@@ -1508,16 +1527,18 @@ export function Decision({
               </div>
             </div>
           ) : asking && reviewing ? (
-            <div className="mt-4 grid max-w-(--answers) gap-2">
+            <div className="mt-4 max-w-(--answers) divide-y divide-border">
               {asking.detail.questions.map((q, i) => (
-                <section key={q.id} className={card}>
-                  <h3 data-part="request-text" className="m-0 text-sm/5 font-medium whitespace-pre-wrap">
-                    {q.text}
-                  </h3>
-                  <Response q={q} answer={asking.answers[i]} />
-                  <div className="mt-1">
+                <section key={q.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
+                  <div className="grid min-w-0 flex-[1_1_12rem] gap-1 wrap-anywhere">
+                    <h3 data-part="request-text" className="m-0 text-sm/5 font-normal whitespace-pre-wrap text-muted-foreground">
+                      {q.text}
+                    </h3>
+                    <Response q={q} answer={asking.answers[i]} />
+                  </div>
+                  <div className="ml-auto">
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       disabled={inFlight}
                       aria-label={'Modifier la réponse ' + (i + 1)}
                       onClick={firstClick(() => {
@@ -1578,8 +1599,18 @@ export function Decision({
           )}
         </Acts>
       ) : asking && reviewing ? (
-        <Acts {...line}>
-          <Go able={sendable} waiting={inFlight && 'Envoi…'} wait={wait} onClick={firstClick(() => void send())}>
+        <Acts
+          {...line}
+          stays={thumb || undefined}
+          hint={count > 1 && <p className={aside}>Si une des questions change d’ici là, rien ne part.</p>}
+        >
+          <Go
+            className="half:landscape:basis-auto!"
+            able={sendable}
+            waiting={inFlight && 'Envoi…'}
+            wait={wait}
+            onClick={firstClick(() => void send())}
+          >
             {count === 1 ? 'Envoyer la réponse' : `Envoyer les ${count} réponses`}
           </Go>
           {retryButton}

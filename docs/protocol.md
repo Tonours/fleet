@@ -219,7 +219,8 @@ base merged in or truncated commit list), `since` must be an ancestor of `head`
 inside the pull request or equal to, or an ancestor of, one of the last 20
 `HEAD_REF_FORCE_PUSHED_EVENT` `beforeCommit`s (checked with at most 5 ancestry
 compares), and strictly ahead of `base` (`ahead_by > 0`); otherwise, or if
-`since` is absent from this repository or GitHub returns HTTP 404, it answers
+`since` is absent from this repository or GitHub answers HTTP 404 to a
+comparison that names it, it answers
 `state: "gone"` with `head`, `base` and `since` and neither paths nor patches
 so the window falls back to the whole pull request.
 
@@ -274,7 +275,8 @@ failed check (including API check runs created under `github-actions`) returns
 `url` (or `null`), empty `failedSteps` and `lines`, and `truncated: false`.
 When several checks share that name on `head`, only failed ones are considered;
 if several failed, the latest GitHub Actions job (highest job ID) is chosen and
-`log.url` identifies which one. For a failed GitHub Actions job, `log.actions`
+`log.url` identifies which one. Only the first 100 checks of `head` are read: a
+match there is answered even when the list goes on. For a failed GitHub Actions job, `log.actions`
 is `true`, `step` names the first failed step, `failedSteps` lists up to 20
 failed step names in order, and `lines` holds the end of that step (from its
 last `##[error]` backwards, else its last lines) up to 120 lines and 16 KiB

@@ -75,7 +75,7 @@ const start = (page: Page, { orders = [session(), theme()], prepare, ...setup }:
 test('The menu leads to the page of a machine: how it is, what it works on, and how old each reading is', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const lines = (await menu(page)).getByRole('menuitem');
-  await expect(lines).toHaveText(['Tous les sujets', 'Ce posterépond', 'macbook-workpas lue', /^Lire à nouveau/, 'Raccourcis?']);
+  await expect(lines).toHaveText(['Tous les sujets', 'Ce posterépond', 'macbook-workpas lue', /^Lire à nouveau/, 'Appairer un téléphone', 'Raccourcis?']);
   await lines.filter({ hasText: 'Ce poste' }).click();
   await expect(title(page)).toHaveText('Ce poste');
   await expect(title(page)).toBeFocused();
@@ -1194,4 +1194,54 @@ test.describe('on a phone', () => {
     await expect(health(page).getByRole('button', { name: 'Lire à nouveau' })).toBeVisible();
     await expect(page.locator('header [aria-live]')).toHaveText('Relevé actualisé');
   });
+
+  test('A phone menu never offers to pair another phone', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page);
+    const lines = (await menu(page)).getByRole('menuitem');
+    await expect(lines.filter({ hasText: 'Appairer un téléphone' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k');
+    const dialog = page.getByRole('dialog', { name: 'Rechercher' });
+    await dialog.getByRole('searchbox').fill('Appairer');
+    await expect(dialog.getByRole('option', { name: 'Appairer un téléphone' })).toHaveCount(0);
+  });
+});
+
+test('The menu of a machine offers to pair a phone on a computer, with the command and its guards', { tag: '@flow' }, async ({ page }) => {
+  await page.addInitScript(() => {
+    const copied: string[] = [];
+    (window as unknown as { copied: string[] }).copied = copied;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void copied.push(text) },
+    });
+  });
+  await start(page);
+  await (await menu(page)).getByRole('menuitem', { name: 'Appairer un téléphone' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Appairer un téléphone' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('sur ce poste');
+  await expect(dialog).toContainText('fleet phone pair');
+  await expect(dialog).toContainText('une seule fois');
+  await expect(dialog).toContainText('deux minutes');
+  await expect(dialog).toContainText('même nombre');
+  await dialog.getByRole('button', { name: 'Copier' }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { copied: string[] }).copied)).toEqual(['fleet phone pair']);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(source(page)).toBeFocused();
+
+  await choose(page, 'macbook-work');
+  await expect(title(page)).toHaveText('macbook-work');
+  await (await menu(page)).getByRole('menuitem', { name: 'Appairer un téléphone' }).click();
+  await expect(dialog).toContainText('sur macbook-work');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  await page.keyboard.press('Control+k');
+  const finder = page.getByRole('dialog', { name: 'Rechercher' });
+  await finder.getByRole('searchbox').fill('Appairer');
+  await finder.getByRole('option', { name: 'Appairer un téléphone' }).click();
+  await expect(dialog).toBeVisible();
 });

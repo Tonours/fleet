@@ -1,7 +1,7 @@
 import { capital, point } from './names.ts';
 import { inWords } from './waiting.ts';
 
-export type Check = { name: string; status: string; url: string | null };
+export type Check = { name: string; rawName?: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
 export type ChangedFile = { path: string; previousPath?: string; status: string; patch: string | null; partial: boolean };
 

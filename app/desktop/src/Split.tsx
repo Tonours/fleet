@@ -145,6 +145,7 @@ export function Split({ columns, children }: { columns: boolean; children: React
       <div id="list-pane" />
       <div id="factory-pane" />
       <div id="day-pane" />
+      <div id="back-shade" aria-hidden="true" />
     </div>
   );
 }

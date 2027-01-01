@@ -131,7 +131,7 @@ export function AlertDialog({
         {/* Base UI draws no veil above another dialog by default. This one also covers the trigger at once. */}
         <Base.Backdrop ref={fades} forceRender className="veil fixed inset-0 z-50 bg-(--scrim)" />
         <Base.Popup ref={popup} initialFocus={!trigger && host ? popup : undefined} finalFocus={back} className="layer rises [--ground:var(--surface-subtle)] fixed inset-x-0 top-(--above) bottom-(--below) z-50 m-auto flex h-fit max-h-[calc(85vh-var(--above)-var(--below))] thin:max-h-[calc(100vh-var(--above)-var(--below))] w-[min(90vw,30rem)] [translate:0_var(--held,0)] flex-col rounded-lg border border-transparent text-foreground shadow-overlay upright:[translate:none] upright:border-x-0 upright:border-b-0">
-          <Back close={close} />
+          <Back close={close} gesture={{ kind: 'sheet', el: () => popup.current }} />
           <Keyboard />
           <Closes hand={hand} />
           <Grip close={close} />

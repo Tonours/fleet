@@ -2095,7 +2095,7 @@
     @media (min-width: 77.5rem) {
       &[data-wide] {
         grid-template: auto 1fr / minmax(0, 1fr) 17.5rem;
-        > .lone-main { grid-column: 1; grid-row: 1 / span 2; padding-bottom: 2.5rem }
+        > .lone-main { grid-column: 1; grid-row: 1 / span 2; padding: 0 0 2.5rem; border-left: 0 }
         > .lone-side { grid-column: 2; grid-row: 1; padding: 0 0 0 1.5rem; border-left: 1px solid var(--border) }
         > .lone-review { grid-column: 2; grid-row: 2; padding: 0 0 2.5rem 1.5rem; border-left: 1px solid var(--border) }
         &[data-feedback] {

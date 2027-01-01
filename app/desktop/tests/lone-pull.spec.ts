@@ -1130,6 +1130,10 @@ for (const width of [1440, 1240, 390])
     expect(firstTabStep).toBe('reviewing');
 
     await expect(pullSheet(page).locator('.order-steps [aria-current]')).toContainText('Le retour');
+
+    const left = (step: string) => pullSheet(page).locator(`[data-part=order-part][data-step=${step}]`).evaluate((part) => part.getBoundingClientRect().left);
+    expect(await left('building')).toBe(await left('reviewing'));
+    await expect(pullSheet(page).locator('.lone-main')).toHaveCSS('border-left-width', '0px');
   });
 
 test('M1 · A feedback that comes never moves the file one has the focus in, and goes first once one leaves it', { tag: '@flow' }, async ({ page }) => {

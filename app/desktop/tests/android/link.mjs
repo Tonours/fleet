@@ -128,6 +128,7 @@ async function turnBack() {
     return Date.now() - since > 1000;
   });
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
+  const rest = await page.evaluate(`document.querySelector('${message}').getBoundingClientRect().bottom`);
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
@@ -155,9 +156,9 @@ async function turnBack() {
     const point = await until('the field on its way down', async () => {
       const now = await page.evaluate(`(() => {
         const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
-        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height - 3 };
+        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: Math.min(top + height - 3, ${rest} - 3) };
       })()`);
-      /** It goes down: near its end, and by its lower edge, the finger has the longest before the field has left it. */
+      /** It goes down: near its end, and by its lower edge (kept above the resting controls under it), the finger has the longest before the field has left it. */
       if (now.height === full && now.clips && now.top >= up + (before - up) * 0.75) return { x: now.x, y: now.y };
       if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return 'missed';
       throw new Error(JSON.stringify({ full, up, before, ...now }));

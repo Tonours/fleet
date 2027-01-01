@@ -177,7 +177,7 @@ export class Page {
   async touch(role, name) {
     const { at } = await see('the page', ({ view }) => view === 'android.webkit.WebView');
     const from = await this.ask(role, name, function () {
-      this.scrollIntoView({ block: 'center' });
+      this.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const { left, top, width, height } = this.getBoundingClientRect();
       return [left + (width - innerWidth) / 2, top + (height - innerHeight) / 2].map((away) => Math.round(away * devicePixelRatio));
     });

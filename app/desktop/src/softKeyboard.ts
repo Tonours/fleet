@@ -110,14 +110,14 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   if (!field || words || !page.contains(field)) {
     const line = seen((foot ? place(foot).top : bottom) - 12);
     const mark = line && !foot?.contains(line) ? line : page.querySelector('[data-part=transcript]');
-    const whole = part(page, to + (rises.get(page)?.(by) ?? 0), mark ?? page);
+    const whole = part(page, Math.min(floor, to + (rises.get(page)?.(by) ?? 0)), mark ?? page);
     /** Beside the sheet of an order, its talk scrolls by itself over the field. */
     const talk = foot?.previousElementSibling;
     const own = talk && getComputedStyle(talk).overflowY !== 'visible' && rises.get(talk);
     return [
       whole,
       ...(foot ? [part(foot, floor, words ?? foot, whole)] : []),
-      ...(own ? [part(talk.lastElementChild as HTMLElement, to + own(by), talk.lastElementChild!, whole)] : []),
+      ...(own ? [part(talk.lastElementChild as HTMLElement, Math.min(floor, to + own(by)), talk.lastElementChild!, whole)] : []),
       ...pins(whole),
     ];
   }
@@ -129,7 +129,7 @@ function inPage(page: HTMLElement, field: Element | undefined, to: number, folde
   const under = (el: Element, room = read(el, 'scrollMarginBottom')) => place(el).bottom + room + over - to;
   const rowEnd = place(field.closest('.choice-row') ?? field).bottom;
   const need = Math.max(0, acts ? rowEnd + acts.offsetHeight + 4 + over - to : under(field), act && !stand ? under(act) : 0);
-  const whole = part(page, to + Math.max(0, Math.min(need, place(field).top - read(field, 'scrollMarginTop') - top)), field);
+  const whole = part(page, Math.min(to, bottom) + Math.max(0, Math.min(need, place(field).top - read(field, 'scrollMarginTop') - top)), field);
   return [
     whole,
     ...(stand ? [part(stand, place(stand).bottom, act, whole)] : []),
@@ -269,9 +269,12 @@ export function listenToKeyboard() {
     if (el?.matches(textField)) field = el;
     if (!field?.isConnected) field = undefined;
     const target = detail.held ?? detail.to;
-    if (target < innerHeight) {
+    if (target < innerHeight - 1) {
       if (!writing.length) full = innerHeight;
       writes(field);
+    } else if (detail.held === undefined && target <= innerHeight + 1) {
+      if (innerHeight >= full) writes();
+      return;
     }
     if (!moving()) {
       clearTimeout(wait);

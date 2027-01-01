@@ -695,12 +695,8 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
-      {!reading && (requests || followedReviews) && (
-        <div {...hand.list}>
-          {requests}
-          {followedReviews}
-        </div>
-      )}
+      {!reading && requests}
+      {!reading && followedReviews && <div {...hand.list}>{followedReviews}</div>}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

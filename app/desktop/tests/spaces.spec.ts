@@ -31,6 +31,7 @@ test('a space changed while hidden shows its new content', { tag: '@flow' }, asy
     now,
     prepare(chat) {
       chat.factory.enabled = true;
+      chat.factory.follows = true;
       chat.factory.orders = [order('o1', 'building', now, { title: 'Ancien titre' })];
     },
   });

@@ -1305,7 +1305,11 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   await expect(page.getByRole('radio').first()).toBeChecked();
   await awake(page);
   await expect(keys).toHaveCount(0);
-  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  /** Once out of view, the question leaves its name among its acts: the card takes one more line before the finger comes. */
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-part=request-acts] [data-variant=link]')).toBeVisible();
+  await row.tap();
   await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();
   await expect(keys).toHaveCount(0);
   await page.locator('[data-tab=day]').tap();

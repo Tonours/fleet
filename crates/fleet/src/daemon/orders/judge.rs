@@ -532,11 +532,11 @@ pub fn judge(
         .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
         .or_else(|| lost(&evidence, facts, pull, tried))
         .or_else(|| stalled(&evidence, facts, pull));
-    let long = pull.filter(|_| hold.is_none() && owes.is_empty());
+    let reviewed = Axis::ALL.iter().any(|axis| unended(facts, *axis).is_some());
+    let long = pull.filter(|_| hold.is_none() && owes.is_empty() && !reviewed);
     let long = long.and_then(long_wait);
     let waits_long = long.is_some();
     let hold = hold.or(long);
-    let reviewed = Axis::ALL.iter().any(|axis| unended(facts, *axis).is_some());
     let phase = match pull.map(|pull| pull.state.as_str()) {
         None if plan_digest(facts).is_some() => OrderPhase::Building,
         None => OrderPhase::Planning,

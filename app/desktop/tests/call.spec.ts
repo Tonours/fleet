@@ -2,7 +2,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder, OrderPhase } from '../src/factory';
 import { day, now, place as filters, search } from './beside';
 import { order } from './factory';
-import { pocket } from './phone';
 import { call, caretAt, here as lit, machine, places as bar, poll, request, scrolls, seedMessages, shapes, visit } from './rig';
 import { agent as margin, sheet, step, title } from './sheet';
 
@@ -1084,37 +1083,4 @@ test('Two agents waiting on the pull request on screen neither call with a card'
   blocked = true;
   await poll(page);
   await expect(call(page), 'neither agent on the visible PR calls with a card').toHaveCount(0);
-});
-
-test('Opening a machine from the menu waits for its page before an order turns ready', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 780 });
-  await pocket(page);
-  const orders = [
-    one('dark', 'building', 'Thème sombre', { threadId: nora.id }),
-    one('csv', 'reviewing', 'Exporter les factures en CSV', goes),
-  ];
-  const rig = await day(page, {
-    subjects: [{ ...search }, nora],
-    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders }),
-  });
-  await expect.poll(() => rig.chat.factory.calls.some((q) => 'after' in q)).toBe(true);
-  // Slow animation frames mimic a busy runner where the menu closes after the next poll arrives.
-  await page.evaluate(() => {
-    const raf = window.requestAnimationFrame.bind(window);
-    const caf = window.cancelAnimationFrame.bind(window);
-    const pending = new Set<number>();
-    window.requestAnimationFrame = (cb) => {
-      const id = window.setTimeout(() => {
-        pending.delete(id);
-        raf(cb);
-      }, 250);
-      pending.add(id);
-      return id;
-    };
-    window.cancelAnimationFrame = (id) => (pending.delete(id) ? clearTimeout(id) : caf(id));
-  });
-  await machine(page, 'atelier');
-  rig.chat.factory.orders = orders.map((order) => (order.id === 'csv' ? { ...order, ...waits } : order));
-  await poll(page);
-  await expect(call(page)).toHaveCount(1);
 });

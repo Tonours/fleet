@@ -242,6 +242,27 @@ test('pullFoot warns on partial checks, failing checks, open threads and announc
   assert.ok(foot.proved.includes('Plus aucun fichier à lire'));
 });
 
+test('pullFoot places base conflicts before unread files in folded foot order', () => {
+  const board = boardWith({ group: 'blocked', fact: 'Conflicts with base' });
+  const foot = pullFoot({
+    pr: board.prs.groups[0].items[0],
+    group: 'blocked',
+    board,
+    unread: 2,
+    held: 0,
+    omitted: false,
+    offline: false,
+    hasReviewRequest: false,
+  });
+  const briefs = foot.left.map(({ brief }) => brief);
+  assert.equal(briefs.indexOf('conflits avec la base') >= 0, true);
+  assert.equal(briefs.indexOf('2 fichiers à lire') >= 0, true);
+  assert.ok(
+    briefs.indexOf('conflits avec la base') < briefs.indexOf('2 fichiers à lire'),
+    `expected conflicts before unread files, got ${JSON.stringify(briefs)}`,
+  );
+});
+
 test('pullSteps puts Le retour first on feedback and tracks unread files and check tone', () => {
   const steps = pullSteps({
     group: 'feedback',

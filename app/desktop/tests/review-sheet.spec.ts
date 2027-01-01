@@ -437,6 +437,55 @@ test.describe('Phone back navigation for colleague PR', () => {
     await goBack(page);
     await expect(page.locator('[data-part=workspace][data-exchange]')).toBeVisible();
   });
+
+  test('Predictive back gesture from a colleague PR sheet opened from Aujourd’hui shows Aujourd’hui behind it', { tag: '@flow' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const head = sha('a');
+    await pocket(page);
+    await open(
+      page,
+      (board) => {
+        setupReview(board, { head, personalDetail: false });
+      },
+      true,
+      false,
+      { now, today: true },
+    );
+
+    const day = page.locator('[data-part=day]');
+    await expect(day).toBeVisible();
+    await day.locator('[data-work]').filter({ hasText: 'Corriger les exemples' }).getByRole('button').first().tap();
+    await expect(reviewSheet(page)).toBeVisible();
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'start', progress: 0, edge: 1, y: 300 } }));
+      window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'progress', progress: 0.5, edge: 1, y: 300 } }));
+    });
+    const mid = await page.evaluate(() => {
+      const front = document.querySelector<HTMLElement>('[data-layer=front]');
+      const under = document.querySelector<HTMLElement>('[data-layer=under]');
+      return {
+        frontId: front?.id ?? null,
+        underId: under?.id ?? null,
+        underHasDay: !!under?.querySelector('[data-part=day][data-peek-shown]'),
+        underHeight: under ? Math.round(under.getBoundingClientRect().height) : 0,
+      };
+    });
+    expect(mid.frontId).toBe('main-pane');
+    expect(mid.underId).toBe('day-pane');
+    expect(mid.underHasDay).toBe(true);
+    expect(mid.underHeight).toBeGreaterThan(300);
+
+    await page.evaluate(async () => {
+      await new Promise((told) => setTimeout(told, 250));
+      window.dispatchEvent(new CustomEvent('fleet:back', { detail: { phase: 'commit' } }));
+      const moved = new Promise((heard) => addEventListener('popstate', heard, { once: true }));
+      history.back();
+      await moved;
+    });
+    await expect(day).toBeVisible();
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
 });
 
 test('Sticky Steps buttons jump cleanly with page.mouse and a slow reply from another PR never leaks', { tag: '@flow' }, async ({ page }) => {
@@ -539,7 +588,7 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
         const handle = chat.handle;
         chat.handle = (q) => {
           if (q.personal) return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
-          if ('agentMessage' in q || ('message' in q && q.message)) sent.push(q);
+          if ('agent-message' in q || ('message' in q && q.message)) sent.push(q);
           return handle(q);
         };
       },
@@ -557,11 +606,14 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
   await ownSheet.locator('[data-remark] textarea').first().fill('Renomme cette variable');
   await expect(ownSheet.locator('[data-part=send-back]')).toBeVisible();
 
-  // Open the same PR from Reviews: margin must get no agent, no field, no correction, no Échange, no send key.
+  // Open the same PR from Reviews: margin must get no agent dialogue, no field, no correction, no Échange, no send key,
+  // and must name the agent holding the PR instead of falsely saying « Personne n’est dessus ».
   await visit(page, 'Reviews');
   await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
   const sheet = reviewSheet(page);
   await expect(sheet).toContainText('exemples/connexion.md');
+  await expect(sheet.locator('aside')).toContainText('Codex');
+  await expect(sheet.locator('aside')).not.toContainText('Personne n’est dessus');
   await expect(sheet.locator('textarea')).toHaveCount(0);
   await expect(sheet.locator('[data-part=send-back]')).toHaveCount(0);
   await expect(sheet.getByRole('button', { name: 'Échange', exact: true })).toHaveCount(0);
@@ -580,50 +632,121 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
   await expect(sheet.getByRole('button', { name: 'Échange', exact: true })).toHaveCount(0);
   expect(sent).toEqual([]);
 
-  // Returning to Mes PR still holds the kept correction untouched.
+  // Returning to Mes PR still holds the kept correction untouched, and sending it proves our interceptor catches agent-message.
   await page.setViewportSize({ width: 1440, height: 900 });
   await visit(page, 'Mes PR');
   await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
-  await expect(ownSheet.locator('[data-part=send-back]')).toBeVisible();
+  const sendBack = ownSheet.locator('[data-part=send-back]');
+  await expect(sendBack).toBeVisible();
+  await sendBack.click();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  expect(sent.some((q) => typeof q === 'object' && q !== null && 'agent-message' in q)).toBe(true);
 });
 
-test('Point 2 · unavailable requests never say Relue, preserve title and author with dated hour, and say Relue only on complete reading without request', { tag: '@flow' }, async ({ page }) => {
+test('Point 2 · unavailable requests keep tab word and warning tip, preserve 10:40 hour over 11:00 readAt, and never resurrect removed requests', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const head = sha('a');
+  const read1040 = '2026-12-15T09:40:00Z';
+  const read1100 = '2026-12-15T10:00:00Z';
   let requestsMode: 'present' | 'null' | 'empty' = 'present';
+  let readAt = read1040;
   await open(
     page,
     (board) => {
       setupReview(board, { head, personalDetail: false });
-      board.prs!.readAt = new Date(now - 5 * 60_000).toISOString();
+      board.at = readAt;
+      board.prs!.readAt = readAt;
       if (requestsMode === 'null') board.prs!.requests = null;
       else if (requestsMode === 'empty') board.prs!.requests = [];
     },
     true,
     false,
-    { now, today: true },
+    { now: Date.parse(read1100), today: true },
   );
   await visit(page, 'Reviews');
   await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
   const sheet = reviewSheet(page);
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Corriger les exemples');
 
-  // requests becomes null with fresh GitHub: must NOT say Relue or collapse title, must warn and date.
+  // requests becomes null at 11:00 after a 10:40 reading:
+  // sheet keeps 10:40 (not 11:00), tab keeps « À relire » (not Suivie/Introuvable/Relue) with warning tip.
   requestsMode = 'null';
+  readAt = read1100;
   await poll(page);
   await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Corriger les exemples');
   await expect(sheet).toContainText('Demandes GitHub indisponibles');
-  await expect(sheet).toContainText('état de');
+  await expect(sheet).toContainText('état de 10:40');
+  await expect(sheet).not.toContainText('état de 11:00');
   await expect(sheet).toContainText('Auteur de la PR : lea');
   await expect(sheet).not.toContainText(/\bRelue\b/);
   await expect(sheet).not.toContainText('Aucune alerte dans ce relevé');
-  await expect(page.locator('nav [aria-current=page]')).not.toContainText(/\bRelue\b/);
+  const activeTab = page.locator('nav [aria-current=page]');
+  await expect(activeTab).toContainText('À relire');
+  await expect(activeTab).not.toContainText(/\b(Relue|Suivie|Introuvable)\b/);
+  await expect(activeTab).toHaveAttribute('title', /demandes de review n’ont pas pu être lues/i);
 
   // Complete reading with empty requests: now Relue is truthful.
   requestsMode = 'empty';
   await poll(page);
   await expect(sheet).toContainText('Relue');
   await expect(sheet).not.toContainText('Demandes GitHub indisponibles');
+  await expect(activeTab).toContainText('Relue');
+});
+
+test('Point D1 & A · requests-only review keeps tab word on null, and once removed by a complete reading never comes back on a later null', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const read1040 = '2026-12-15T09:40:00Z';
+  const read1100 = '2026-12-15T10:00:00Z';
+  let requestsMode: 'present' | 'null' | 'empty' = 'present';
+  let readAt = read1040;
+  await open(
+    page,
+    (board) => {
+      board.desktop.personalDetail = false;
+      board.needsYou.questions.items = [];
+      board.desktop.watch = [];
+      board.desktop.history.items = [];
+      board.desktop.history.total = 0;
+      board.at = readAt;
+      board.prs!.readAt = readAt;
+      board.prs!.requests =
+        requestsMode === 'present'
+          ? [{ repo: 'atelier/docs', number: 17, title: 'Corriger les exemples', author: 'lea' }]
+          : requestsMode === 'empty'
+            ? []
+            : null;
+    },
+    true,
+    false,
+    { now: Date.parse(read1100), today: true },
+  );
+  await visit(page, 'Reviews');
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  const activeTab = page.locator('nav [aria-current=page]');
+  await expect(sheet).toContainText('Une relecture t’est demandée.');
+  await expect(activeTab).toContainText('À relire');
+
+  // First null after present: requests-only tab keeps « À relire » (not Introuvable) and sheet says 10:40.
+  requestsMode = 'null';
+  readAt = read1100;
+  await poll(page);
+  await expect(activeTab).toContainText('À relire');
+  await expect(activeTab).not.toContainText('Introuvable');
+  await expect(activeTab).toHaveAttribute('title', /demandes de review n’ont pas pu être lues/i);
+  await expect(sheet).toContainText('état de 10:40');
+
+  // Complete reading removes the request -> missing notice shown, sheet is hidden.
+  requestsMode = 'empty';
+  await poll(page);
+  await expect(page.locator('[data-part=missing-pull]')).toBeVisible();
+  await expect(page.getByText('Une relecture t’est demandée.')).not.toBeVisible();
+
+  // Later null reading MUST NOT resurrect « Une relecture t’est demandée ».
+  requestsMode = 'null';
+  await poll(page);
+  await expect(page.locator('[data-part=missing-pull]')).toBeVisible();
+  await expect(page.getByText('Une relecture t’est demandée.')).not.toBeVisible();
 });
 
 test('Point 3 · failed refresh after a good reading keeps files, dates the sheet, shows warning and Réessayer; changed head says Actualise Reviews', { tag: '@flow' }, async ({ page }) => {
@@ -654,12 +777,13 @@ test('Point 3 · failed refresh after a good reading keeps files, dates the shee
   const sheet = reviewSheet(page);
   await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
 
-  // Refresh fails with unavailable: files MUST stay, sheet warns and offers Réessayer, checks are dated.
+  // Refresh fails with unavailable: files MUST stay, sheet warns and offers exactly ONE Réessayer, checks are dated.
   mode = 'unavailable';
   await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
   await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
   await expect(sheet).toContainText(/Lecture GitHub incomplète/);
-  const retry = sheet.locator('.order-head').getByRole('button', { name: 'Réessayer' });
+  await expect(sheet.getByRole('button', { name: 'Réessayer' })).toHaveCount(1);
+  const retry = sheet.getByRole('button', { name: 'Réessayer' });
   await expect(retry).toBeVisible();
   await expect(sheet.locator('[data-to=checking]')).toHaveAttribute('aria-label', /lecture datée/);
   await expect(sheet.locator('[data-to=checking]')).not.toHaveAttribute('aria-label', /fait/);

@@ -285,7 +285,7 @@ function KnownPull({
             {pullHeading(known.title).subject}
           </p>
         )}
-        {problem && !stays ? (
+        {problem && !stays && !source ? (
           <>
             <p role="status" className="m-0 text-base">
               {problem === 'changed' ? (

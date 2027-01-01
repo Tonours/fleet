@@ -509,8 +509,9 @@ export function Reviews({
   const chosen = picked ? items.find((item) => pullKey('reviews', item.group) === picked) : undefined;
   const known = drawn.map(({ item }) => item).find((item) => pullKey('reviews', item.group) === picked);
   const sheetOpen = !!d.dialogue && !!tab;
-  // An unavailable requests poll cannot establish that an open review left the list.
-  const selected = !tab ? undefined : (chosen ?? (requestsUnavailable ? known : undefined));
+  // An unavailable requests poll cannot establish that an open review left the list,
+  // but a request already removed by a complete reading must never come back on a later null.
+  const selected = !tab ? undefined : (chosen ?? (requestsUnavailable && known && knownRequests.current.has(picked) ? known : undefined));
   const selection = selected && pullKey('reviews', selected.group);
   const removed = sheetOpen && !!picked && !selected;
   const showing = sheetOpen && selected ? pullKey('personal', selected.group) : undefined;
@@ -590,7 +591,7 @@ export function Reviews({
     const { group } = item;
     const cached = requestsUnavailable ? knownRequests.current.get(pullKey('reviews', group)) : undefined;
     const requested = group.requested ?? cached?.requested;
-    const requestsAt = requestsUnavailable ? (board.prs?.readAt ?? cached?.at ?? githubStaleAt(board) ?? board.at) : undefined;
+    const requestsAt = requestsUnavailable ? (cached?.at ?? board.prs?.readAt ?? githubStaleAt(board) ?? board.at) : undefined;
     const latestSha = item.candidates.length === 1 && isFullHead(item.candidates[0]) ? item.candidates[0] : null;
     const failed = item.observationFailed || item.current.some((r) => r.failed);
     const done =

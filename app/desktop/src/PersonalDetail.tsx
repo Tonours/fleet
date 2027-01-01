@@ -316,7 +316,8 @@ export const PersonalDetail = memo(
 
     // In review mode, cut agent ownership and corrections at one place so the margin never gets an agent, field, correction, or send key.
     const holds = (m: Member) => { const mp = memberPull(m); return !!mp && identity(mp) === identity(pr); };
-    const matches = isReview ? [] : scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const allMatches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const matches = isReview ? [] : allMatches;
     const holderCount = matches.length;
     const linkedMission = matches.length === 1 ? matches[0] : undefined;
     const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
@@ -334,13 +335,16 @@ export const PersonalDetail = memo(
     useLayoutEffect(() => {
       setAgentRef(undefined);
     }, [handDraft]);
-    const holderNames = matches.map((m) => shortName(m.name, scope.board));
-    const by = member
-      ? (member.pane?.harness ? providerLabel(member.pane.harness) : shortName(member.id, scope.board))
-      : holderCount > 0
+    const shownHolder = allMatches.length === 1
+      ? (allMatches[0].members.find((m) => holds(m) && !isFinished(m)) ?? allMatches[0].members.find(holds))
+      : undefined;
+    const holderNames = allMatches.map((m) => shortName(m.name, scope.board));
+    const by = shownHolder
+      ? (shownHolder.pane?.harness ? providerLabel(shownHolder.pane.harness) : shortName(shownHolder.id, scope.board))
+      : allMatches.length > 0
         ? holderNames.join(', ')
         : 'Personne';
-    const marginSub = holderCount === 0 ? 'n’est dessus' : undefined;
+    const marginSub = allMatches.length === 0 ? 'n’est dessus' : undefined;
 
     const seenPullObj = useMemo<SeenPull>(
       () => ({

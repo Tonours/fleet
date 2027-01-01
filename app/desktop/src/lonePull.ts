@@ -98,8 +98,8 @@ const groupMeta: Record<string, { word: string; mark: Tone }> = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
 
-/** Checks, open review threads, and unread files shared by owner and colleague PR sheets. */
-function detailFindings(detail: PullDetail | undefined, unread: number | undefined, warnEmpty: boolean) {
+/** Checks, open review threads, conflicts, and unread files shared by owner and colleague PR sheets. */
+function detailFindings(detail: PullDetail | undefined, unread: number | undefined, warnEmpty: boolean, conflicts = false) {
   const proved: string[] = [];
   const left: LoneLeft[] = [];
   if (detail) {
@@ -119,6 +119,7 @@ function detailFindings(detail: PullDetail | undefined, unread: number | undefin
     if (detail.partial || detail.comments.partial || detail.threads.some((t) => t.discussion.partial))
       left.push({ says: 'Discussions partielles', brief: 'discussions partielles', to: 'reviewing' });
   }
+  if (conflicts) left.push({ says: 'Conflits avec la branche de base', brief: 'conflits avec la base', to: 'building', tone: 'warning' });
   if (unread === 0) proved.push('Plus aucun fichier à lire');
   else if (unread !== undefined && unread > 0) left.push({ says: `${figure(unread)} ${unread > 1 ? 'fichiers à lire' : 'fichier à lire'}`, brief: `${figure(unread)} ${unread > 1 ? 'fichiers' : 'fichier'} à lire`, to: 'building' });
   return { proved, left };
@@ -213,8 +214,7 @@ export function pullFoot({
   const needsRead = group === 'merge' && !omitted && !offline && held === 0 && validHead && detailRead && !problem && headChanged;
   const canAskReview = group === 'announce' && hasReviewRequest && !omitted && !offline;
   const datedAt = githubStaleAt(board) ?? (offline || omitted ? board.at : undefined);
-  const { proved, left } = detailFindings(detail, unread, group === 'merge');
-  if (/Conflicts with base/i.test(pr.fact)) left.push({ says: 'Conflits avec la branche de base', brief: 'conflits avec la base', to: 'building', tone: 'warning' });
+  const { proved, left } = detailFindings(detail, unread, group === 'merge', /Conflicts with base/i.test(pr.fact));
   if (group === 'announce') left.push({ says: 'Personne n’a encore été prévenu', brief: 'relecture à demander', to: 'reviewing', tone: 'attention' });
 
   const base = (group ? groupMeta[group] : undefined) ?? { word: pullState(pr.fact, board), mark: 'resting' as Tone };

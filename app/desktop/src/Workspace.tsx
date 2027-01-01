@@ -833,6 +833,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     launched,
     unknown,
     followed,
+    requestsUnavailable: !completeRequests,
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,

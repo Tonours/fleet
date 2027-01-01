@@ -644,7 +644,7 @@ for (const folded of ['src/rates.ts', 'src/'])
     await expect(field(page, 1)).toBeFocused();
     for (const part of [number(line(page, 43)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
     expect(await bottom(box(page, 1))).toBeLessThanOrEqual(await top(foot(page)));
-    await page.keyboard.press('Home');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
     await leads(page, 2).click();
     await expect(field(page, 2)).toBeFocused();
     await leads(page, 1).click();
@@ -1006,7 +1006,7 @@ test('A correction that was withdrawn comes back with its words and its number, 
   await corrects(page, line(page, 43), 'Compte.', 3);
   await withdraws(page, 2);
   await field(page, 3).click();
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(field(page, 3)).not.toHaveValue('Compte.');
   await expect(boxes(page)).toHaveCount(1);
 });

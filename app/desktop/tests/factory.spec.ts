@@ -385,6 +385,28 @@ test('Fleet’s own command that does not run is one thing to mend, told once', 
   await expect(rows(page).first()).toHaveText(/^Corriger la redirection/);
 });
 
+test('An outage with structured install and machine shows only the command that repairs that install', { tag: '@flow' }, async ({ page }) => {
+  const structuredOutage = [
+    order('droits', 'building', now, {
+      title: 'Droits des invités',
+      who: 'owner',
+      hold: 'reworded outage sentence',
+      action: 'reworded outage sentence',
+      held: { kind: 'command', file: lost, machine: 'atelier', install: 'plugin' },
+      waitsSince: now - 8 * 60_000,
+    }),
+    { ...merge, waitsSince: now - 100 * 60_000 },
+  ];
+  await factory(page, structuredOutage);
+  await enter(page);
+  await rows(page).first().click();
+  await expect(cause(page)).toContainText(`${lost} n’est plus là.`);
+  await expect(cause(page)).toContainText('Lance sur ce poste :');
+  await expect(cause(page).getByRole('listitem')).toHaveText([
+    /^Installé avec le plugin de Herdr ?herdr plugin action invoke fleet-update --plugin fleet$/,
+  ]);
+});
+
 test('An order that Fleet’s command holds leads to what blocks it, with the keyboard too', { tag: '@flow' }, async ({ page }) => {
   await factory(page, outage);
   await viewSays(page, 'Usine', '2 pour toi');

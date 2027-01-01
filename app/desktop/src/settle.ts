@@ -1,4 +1,4 @@
-import { isContested, isGiven, isHalted, type FullOrder, type OrderRow } from './factory.ts';
+import { isContested, isGiven, isHalted, isPaused, type FullOrder, type OrderRow } from './factory.ts';
 import { asks, objections, owedOf } from './flow.ts';
 
 /** Fingerprint of one objection on one version and review round, computed from the list line alone. */
@@ -35,7 +35,7 @@ export const forgetsAside = (order: OrderRow, stamp: string) =>
   reviewRuns(order) ||
   objectionStamp(order) !== stamp ||
   (order.who !== 'owner' && !/^reads the PR again/.test(order.action)) ||
-  (order.who === 'owner' && objections(order) === 0 && !order.action.startsWith('Fleet is paused: ') && !isHalted(order));
+  (order.who === 'owner' && objections(order) === 0 && !isPaused(order) && !isHalted(order));
 
 /** Whether the last review says that the change contradicts what the owner asked. */
 export const contradicted = (order: OrderRow) =>

@@ -2183,3 +2183,48 @@ fn delegated_review_late_reply_after_manual_confirmation() {
         assert_eq!(c.posts().len(), 1);
     })
 }
+
+#[test]
+fn requested_colleague_pull_is_still_refused_on_review_requests_tracking_and_retirement() {
+    run(async {
+        // 1) Before any active review request: review preview/confirm on a colleague's requested PR refuses via remote().
+        let c0 = ready().await;
+        let mut pr = read(&c0.f);
+        pr["author"] = json!({"login": "colleague"});
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        write(&c0.f, &pr);
+        assert_eq!(c0.call(c0.preview("channel")).await["state"], "unavailable");
+        assert_eq!(c0.posts().len(), 0);
+
+        // 2) On an existing tracked review whose PR author is now a colleague with a direct review request:
+        // inspect, follow_reviews (observe_pull -> read_pull -> viewer_pull), and retire refuse with no writes.
+        let mut c = ready().await;
+        c.enable().await;
+        c.feedback();
+        let mut pr = read(&c.f);
+        pr["author"] = json!({"login": "colleague"});
+        pr["reviewRequests"] = json!({
+            "pageInfo": { "hasNextPage": false },
+            "nodes": [{ "requestedReviewer": { "__typename": "User", "login": "owner" } }]
+        });
+        write(&c.f, &pr);
+
+        let posts_before = c.posts().len();
+        assert_eq!(
+            c.call(json!({"action":"inspect","target":"send"})).await["state"],
+            "unavailable"
+        );
+        assert_eq!(
+            c.call(json!({"action":"retire","target":"send","preview":"any"}))
+                .await["state"],
+            "changed"
+        );
+        c.api.follow_reviews(&c.slack).await.unwrap();
+        assert_eq!(c.posts().len(), posts_before);
+        assert_eq!(calls(&c.f, "issues/7/comments"), 0);
+        assert!(c.assignment().await.is_null());
+    })
+}

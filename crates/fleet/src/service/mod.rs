@@ -8,3 +8,4 @@ pub mod setup;
 pub(crate) mod systemd;
 
 pub use agent::{daemon_log, watchdog_log};
+pub(crate) use herdr_pack::INSTALLED;

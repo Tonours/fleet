@@ -438,6 +438,66 @@ test.describe('predictive back gesture', () => {
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
   });
 
+  test('a finger that rests at the edge selects no text, and selects it elsewhere', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    /** Whether the page lets a text be selected while one finger stays at `x`. */
+    const selects = (x: number, of = 'h1') =>
+      page.evaluate(([x, of]) => {
+        const el = document.querySelector(of as string)!;
+        const touch = new Touch({ identifier: 1, target: el, clientX: x as number, clientY: 300 });
+        el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch], changedTouches: [touch] }));
+        const held = el.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch] }));
+        return held && el.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+      }, [x, of] as const);
+    const wide = page.viewportSize()!.width;
+    expect(await selects(4)).toBe(false);
+    expect(await selects(wide - 4)).toBe(false);
+    expect(await selects(wide / 2)).toBe(true);
+    expect(await selects(4, 'textarea')).toBe(true);
+  });
+
+  test('a gesture whose end is lost goes back to its place at the next touch', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    const entries = await page.evaluate(() => history.state?.entries ?? 0);
+    const front = page.locator('[data-layer=front]');
+
+    await page.evaluate(() => {
+      const touched = new PointerEvent('pointerdown', { bubbles: true });
+      const gesture = (phase: string, progress: number) => dispatchEvent(new CustomEvent('fleet:back', { detail: { phase, progress, edge: 1, y: 260 } }));
+      return new Promise<void>((done) => setTimeout(() => {
+        gesture('start', 0);
+        gesture('progress', 0.5);
+        document.body.dispatchEvent(touched);
+        done();
+      }, 50));
+    });
+    await expect(front).toHaveCount(1);
+
+    // What the owner saw under the finger stays there until it is pressed.
+    const moved = () => front.evaluate((el) => (el as HTMLElement).style.transform);
+    await page.evaluate(() => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(await moved()).toContain('scale');
+
+    await page.getByRole('textbox', { name: /Message direct à Nora/ }).tap();
+    await expect(front).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: /Message direct à Nora/ })).toBeFocused();
+    expect(await page.evaluate(() => history.state?.entries ?? 0)).toBe(entries);
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 260 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 260 });
+    await expect(front).toHaveCount(1);
+    await commitBack(page);
+    await expect(name(page)).toHaveCount(0);
+  });
+
   test('an abandoned gesture changes neither page, history, focus, lamps nor drafts', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await day(page, { ...afternoon(), today: true });

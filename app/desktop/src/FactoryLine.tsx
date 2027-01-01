@@ -104,8 +104,10 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   const moved = seen && stateOfRow(seen);
   useEffect(() => {
     const saved = sends.get(key);
-    if (saved?.problem && saved.at && moved && saved.at !== moved) set(nothing);
-  }, [key, moved]);
+    if (!saved?.problem || !moved) return;
+    if (!saved.at) void (shows && (saved.at = moved));
+    else if (saved.at !== moved) set(nothing);
+  }, [key, moved, shows, last.problem]);
   useEffect(() => {
     if (!shows) return;
     places.set(key, (places.get(key) ?? 0) + 1);
@@ -133,13 +135,11 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
         },
       });
       const read = (row && lastRead(scope)) || now.current;
-      const at = seen && stateOfRow(seen);
-      set(order ? (read ? { act, row, study, done: read } : nothing) : { act, label: name, at, problem: [`${refusal(refused ?? 'Fleet a refusé')}.`, before?.stays()].filter(Boolean).join(' '), refused: true });
+      set(order ? (read ? { act, row, study, done: read } : nothing) : { act, label: name, problem: [`${refusal(refused ?? 'Fleet a refusé')}.`, before?.stays()].filter(Boolean).join(' '), refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      const at = seen && stateOfRow(seen);
-      set({ act, label: name, at, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
+      set({ act, label: name, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }
@@ -319,7 +319,7 @@ export function useOrderMenu({ scope, orders, offline, acted, leads, work, askin
   const listed = orders?.find(({ id }) => id === work?.order);
   const menu = useAct(scope, acted, { row: listed, shows: false, label: (act) => (act.act === 'resume' ? 'Reprendre' : undefined) });
   const order = asked && (orders?.find(({ id }) => id === asked.order.id) ?? asked.order);
-  const dialog = useAct(scope, acted, { row: order, shows: open });
+  const dialog = useAct(scope, acted, { row: order, shows: open, label: (act) => stops.find((one) => one.act === act.act)?.name });
   const off = offline || menu.busy || !!menu.wait;
   const row = menu.row ?? listed;
   const can = (act: string) => !!row?.acts?.includes(act);

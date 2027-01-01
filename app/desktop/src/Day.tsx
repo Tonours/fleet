@@ -175,9 +175,12 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
       const free = texts().filter(({ style }) => !style.height);
       const tall = free.map((text) => text.getBoundingClientRect().height);
       free.forEach(({ style }, i) => void (style.height = `${tall[i]}px`));
-      const rowsFree = items().filter(({ style }) => !style.minHeight);
-      const rowsTall = rowsFree.map((row) => row.getBoundingClientRect().height);
-      rowsFree.forEach(({ style }, i) => void (style.minHeight = `${rowsTall[i]}px`));
+      const rowsNow = items();
+      const rowsTall = rowsNow.map((row) => row.getBoundingClientRect().height);
+      rowsNow.forEach(({ style }, i) => {
+        const had = parseFloat(style.minHeight) || 0;
+        if (rowsTall[i] > had) style.minHeight = `${rowsTall[i]}px`;
+      });
       if (turned) [at, wide] = [place(), rows.clientWidth];
       const moved = place() - at;
       if (moved < 0) {

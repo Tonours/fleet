@@ -1262,6 +1262,31 @@ test('A failure under a row and the button that checks it stay in sight under th
   expect((await group(page, 'Sans toi').getByRole('heading', { name: 'Sans toi' }).boundingBox())!.y).toBeGreaterThan(y + height);
 });
 
+test('A row that grew under a resting hand does not shrink when what was said under it leaves', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await start(page, [session(), contacts(), theme()], told(nothing));
+  const row = work(page, 'Importer les contacts');
+  const below = work(page, 'Thème sombre');
+  await row.press('Enter');
+  await expect(chosen(page)).toHaveText(/Importer les contacts/);
+  const held = rig.holdRequest('order');
+  await sheet(page).getByRole('button', { name: 'Relancer' }).press('Enter');
+  await expect.poll(held.calls).toBe(1);
+  await visit(page, 'Aujourd’hui');
+  await expect(pane(page)).toBeVisible();
+  await below.hover();
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  const before = (await below.boundingBox())!.y;
+  await page.clock.runFor(16_000);
+  await expect(row.locator('..').getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+  const grown = (await below.boundingBox())!.y;
+  expect(grown).toBeGreaterThan(before);
+  held.pass();
+  await expect(row.locator('..').locator('[data-part=waiting-line]')).toHaveCount(0);
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  expect((await below.boundingBox())!.y).toBe(grown);
+});
+
 test.describe('on a phone', () => {
   test.use(small);
 
@@ -1753,7 +1778,7 @@ test.describe('on a phone', () => {
     await goBack(page);
     await expect(menu(page)).toHaveCount(0);
     held.release('rejected');
-    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await expect(said).toHaveText('Suspendre : Pas parti : Fleet l’a refusé. Ta raison est gardée.');
     await press('Suspendre…');
     await expect(ask.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     expect(held.calls()).toBe(1);
@@ -1775,12 +1800,12 @@ test.describe('on a phone', () => {
     // Its own menu, then the one of another work.
     await stays(row);
     held.release('rejected');
-    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await expect(said).toHaveText('Suspendre : Pas parti : Fleet l’a refusé. Ta raison est gardée.');
     await goBack(page);
     await expect(menu(page)).toHaveCount(0);
     await stays(work(page, 'Thème sombre'));
     await expect(menu(page)).toHaveAccessibleName('Thème sombre du site vitrine');
-    await expect(said).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await expect(said).toHaveText('Suspendre : Pas parti : Fleet l’a refusé. Ta raison est gardée.');
   });
 
   test('A question leaves with its own answer, not with the one of another work', { tag: '@flow' }, async ({ page }) => {
@@ -2003,6 +2028,45 @@ test.describe('on a phone', () => {
     await expect(sheet(page)).toContainText('déjà terminé');
     await visit(page, 'Aujourd’hui');
     await expect(said).toHaveText('Relancer : Cet ordre est déjà terminé.');
+  });
+
+  test('A failure that arrives after its order has moved still shows, in its question, on its sheet and on the day', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends, holdRequest } = await acts(page);
+    const said = page.locator('[data-part=day] [data-work]').filter({ hasText: 'Importer les contacts' }).locator('[data-part=waiting-line]');
+    const move = (minutes: number, number: number) =>
+      void (chat.factory.orders = [session(), { ...contacts(), movedAt: now + minutes * minute, acts: ['suspend'], pr: pr('clients', number) }, theme()]);
+    // In its question from the menu.
+    await press('Suspendre…');
+    const first = await sends('Suspendre', 'Après la livraison.');
+    move(2, 89);
+    await expect(page.locator('[data-part=day] [data-work]').filter({ hasText: 'Importer les contacts' })).toContainText('#89');
+    first.release('rejected');
+    await expect(ask.getByRole('alert')).toHaveText('Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    await ask.getByRole('button', { name: 'Annuler' }).tap();
+    await expect(said).toHaveText('Suspendre : Pas parti : Fleet l’a refusé. Ta raison est gardée.');
+    // On its sheet, while the sheet stays open.
+    await row.tap();
+    await expect(chosen(page)).toHaveText(/Importer les contacts/);
+    const second = holdRequest('order');
+    await sheet(page).getByRole('button', { name: 'Relancer' }).tap();
+    await expect.poll(second.calls).toBe(1);
+    move(3, 90);
+    await expect(sheet(page)).toContainText('#90');
+    second.release('rejected');
+    await expect(sheet(page)).toContainText('Pas parti');
+    // On the day, after leaving the sheet while the act was in flight, then forgotten on a later move.
+    const third = holdRequest('order');
+    await sheet(page).getByRole('button', { name: 'Relancer' }).tap();
+    await expect.poll(third.calls).toBe(1);
+    await visit(page, 'Aujourd’hui');
+    await expect(row).toBeVisible();
+    move(4, 91);
+    await expect(row).toContainText('#91');
+    third.release('rejected');
+    await expect(said).toHaveText('Relancer : Pas parti : Fleet l’a refusé. Rien n’a changé.');
+    move(5, 92);
+    await expect(row).toContainText('#92');
+    await expect(said).toHaveCount(0);
   });
 
   test('A question that stands holds the day, even for an owner who comes back after 30 minutes', { tag: '@flow' }, async ({ page }) => {

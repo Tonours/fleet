@@ -1,7 +1,7 @@
 //! What a window shows of the orders: the ones that go on, the last ones that
 //! closed, and one of them in full with what its steps cost.
 
-use super::judge::{Judgement, judge};
+use super::judge::{HoldReason, Judgement, judge};
 use super::look::Pull;
 use super::signals::Readings;
 use super::{Asked, Judged, Orders, asked, last, review};
@@ -214,7 +214,7 @@ impl Orders {
     /// A window's line of an order, on one read of its record: the daemon answers
     /// nobody else meanwhile.
     fn row(&self, order: &Order, facts: &[OrderFact], judged: &Judged) -> CallResult<Value> {
-        let shown = self.summary_on(order, facts, judged)?;
+        let (shown, hold_reason) = self.summary_with_hold(order, facts, judged)?;
         let (judgement, pull) = judged;
         let closed = order.closed_at.is_some();
         let waits = shown["next"]["who"] == "owner";
@@ -224,6 +224,13 @@ impl Orders {
             (true, _) => vec![],
             (false, Some(_)) => vec!["resume"],
             (false, None) => vec!["suspend"],
+        };
+        let held = if closed {
+            None
+        } else {
+            hold_reason
+                .filter(HoldReason::is_whole)
+                .map(|reason| reason.into_held(self.machine.clone(), self.install))
         };
         let state =
             |piece: &super::judge::Piece| json!({ "name": piece.name, "state": piece.state });
@@ -239,6 +246,7 @@ impl Orders {
             "action": shown["next"]["action"],
             "waitsSince": if waits { self.waits_since(order, judgement, facts)? } else { None },
             "hold": if closed { Value::Null } else { shown["hold"].clone() },
+            "held": held,
             "suspended": if closed { Value::Null } else { shown["suspended"].clone() },
             "caution": shown["caution"],
             "expectations": shown["expectations"],

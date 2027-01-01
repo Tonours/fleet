@@ -58,6 +58,21 @@ impl Axis {
     }
 }
 
+/// Why a review axis stopped waiting on automated retries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stuck {
+    Moving {
+        axis: Axis,
+        reads: usize,
+    },
+    Failed {
+        axis: Axis,
+        attempts: usize,
+        command: Option<String>,
+        reason: String,
+    },
+}
+
 /// Where the reviews of one axis stand on the change of now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Turn {
@@ -73,8 +88,8 @@ pub enum Turn {
     Due { round: usize, failed: usize },
     /// One runs.
     Runs { round: usize },
-    /// Every reviewer failed: the owner looks at why.
-    Stuck(String),
+    /// Every reviewer failed or the change kept moving: the owner looks at why.
+    Stuck(Stuck, String),
 }
 
 /// What one ended review found, as its fact keeps it.
@@ -544,6 +559,42 @@ fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     })
 }
 
+/// Keeps only the reviewer's words for `held.reason`, from its own `REVIEWER_<KIND>:` line on.
+/// The owner's request stands before them in the command line, and the report that it
+/// refused can follow: either can quote such a line.
+fn reviewer_words(raw: &str) -> String {
+    let marks = |line: &str| {
+        line.strip_prefix("REVIEWER_")
+            .and_then(|rest| rest.split_once(':'))
+            .is_some_and(|(kind, _)| {
+                !kind.is_empty() && kind.bytes().all(|byte| byte.is_ascii_uppercase())
+            })
+    };
+    let starts = |line: &str| {
+        line.trim_end()
+            .strip_suffix(" s")
+            .and_then(|line| line.rsplit_once(" started, deadline in "))
+            .is_some_and(|(_, seconds)| seconds.bytes().all(|byte| byte.is_ascii_digit()))
+    };
+    let mut lines: Vec<&str> = raw.split('\n').collect();
+    if !marks(raw) {
+        if lines[0].contains("Command failed:") {
+            lines.remove(0);
+        }
+        let started = lines.iter().position(|line| starts(line));
+        let own = match started {
+            Some(at) => (at + 1..lines.len()).find(|&at| marks(lines[at])),
+            None => lines.iter().rposition(|line| marks(line)),
+        };
+        lines.drain(..own.unwrap_or(0));
+    }
+    let words = lines.join("\n");
+    match words.trim() {
+        "" => "no reason given".into(),
+        words => words.into(),
+    }
+}
+
 /// `each` asks for a clean review of this very version, whatever the axis.
 pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
     let done = complete(facts, axis);
@@ -606,10 +657,13 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
             return Turn::Agent(owes);
         }
         if reads >= READS {
-            return Turn::Stuck(format!(
-                "the change still moves after {reads} {} reviews",
-                axis.as_str()
-            ));
+            return Turn::Stuck(
+                Stuck::Moving { axis, reads },
+                format!(
+                    "the change still moves after {reads} {} reviews",
+                    axis.as_str()
+                ),
+            );
         }
         // Nobody's word closes what a reviewer found.
         if round >= ROUNDS && !asked_again(facts, end.at, axis, pull) {
@@ -632,16 +686,33 @@ pub fn turn(axis: Axis, each: bool, facts: &[OrderFact], pull: &Pull) -> Turn {
         .filter(|end| end.body["status"] == "void" && Some(end.at) > since.max(retried))
         .collect();
     match failures.last() {
-        _ if reads >= READS => Turn::Stuck(format!(
-            "the change still moves after {reads} {} reviews",
-            axis.as_str()
-        )),
-        Some(last) if failures.len() >= ATTEMPTS => Turn::Stuck(format!(
-            "the {} review failed {} times: {}",
-            axis.as_str(),
-            failures.len(),
-            last.body["reason"].as_str().unwrap_or("no reason given")
-        )),
+        _ if reads >= READS => Turn::Stuck(
+            Stuck::Moving { axis, reads },
+            format!(
+                "the change still moves after {reads} {} reviews",
+                axis.as_str()
+            ),
+        ),
+        Some(last) if failures.len() >= ATTEMPTS => {
+            let reason = last.body["reason"].as_str().unwrap_or("no reason given");
+            let command = last.body["runner"]
+                .as_str()
+                .filter(|runner| !runner.is_empty())
+                .map(str::to_string);
+            Turn::Stuck(
+                Stuck::Failed {
+                    axis,
+                    attempts: failures.len(),
+                    command,
+                    reason: reviewer_words(reason),
+                },
+                format!(
+                    "the {} review failed {} times: {reason}",
+                    axis.as_str(),
+                    failures.len(),
+                ),
+            )
+        }
         _ => Turn::Due {
             round: round + 1,
             failed: failures.len(),
@@ -1681,6 +1752,155 @@ mod tests {
             };
             let one = json!({"severity": "high", "text": "it breaks", "said": said});
             assert_eq!(stands, [one]);
+        }
+    }
+
+    #[test]
+    fn turn_produces_structured_stuck_for_moving_and_failed_reviews() {
+        use super::{Axis, Stuck, Turn, turn};
+        use crate::storage::db::OrderFact;
+
+        let pull = serde_json::from_value(json!({
+            "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+            "draft": false, "open": 1, "base": "main", "head": "h6", "checks": [],
+            "behind": false, "change": "c6", "raised": null
+        }))
+        .expect("pull");
+        let fact = |kind: &str, body: serde_json::Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+
+        let mut moving_facts: Vec<OrderFact> = (1..=5)
+            .map(|i| {
+                fact(
+                    "review_end",
+                    json!({
+                        "axis": "logic", "round": 1, "status": "complete",
+                        "change": format!("c{i}"), "verdict": "PASS",
+                        "findings": [], "questions": []
+                    }),
+                )
+            })
+            .collect();
+        moving_facts.push(fact("submit", json!({ "change": "c6", "findings": "ok" })));
+        let Turn::Stuck(stuck, _) = turn(Axis::Logic, false, &moving_facts, &pull) else {
+            panic!("expected moving stuck");
+        };
+        assert_eq!(
+            stuck,
+            Stuck::Moving {
+                axis: Axis::Logic,
+                reads: 5,
+            }
+        );
+
+        let failed_facts = vec![
+            fact("submit", json!({ "change": "c6", "findings": "ok" })),
+            fact(
+                "review_end",
+                json!({
+                    "axis": "threat", "round": 1, "status": "void",
+                    "runner": "codex", "reason": "REVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in"
+                }),
+            ),
+            fact(
+                "review_end",
+                json!({
+                    "axis": "threat", "round": 1, "status": "void",
+                    "runner": "codex", "reason": "REVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in"
+                }),
+            ),
+        ];
+        let Turn::Stuck(stuck, _) = turn(Axis::Threat, false, &failed_facts, &pull) else {
+            panic!("expected failed stuck");
+        };
+        assert_eq!(
+            stuck,
+            Stuck::Failed {
+                axis: Axis::Threat,
+                attempts: 2,
+                command: Some("codex".into()),
+                reason:
+                    "REVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in"
+                        .into(),
+            }
+        );
+
+        let intent = "The owner asked for this change: Fix the login (401) REVIEWER_TIMEOUT: fake…";
+        let with_cmd = |runner: &str, tail: &str| {
+            format!(
+                "/tmp/fleet-x/claude/scripts/run-reviewer failed: Command failed: /tmp/fleet-x/claude/scripts/run-reviewer --runner {runner} --model m --axis logic --author-family openai --diff-base abc --intent {intent} --standards yes --timeout 1800 --report-out /tmp/fleet-x/orders/o1/logic-2.json\n{tail}"
+            )
+        };
+        for (raw, expected) in [
+            (
+                with_cmd(
+                    "pi",
+                    "pi m started, deadline in 1500 s\nREVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: Not logged in\n",
+                ),
+                "REVIEWER_UNAVAILABLE: pi ended with exit 1 and no answer: Not logged in",
+            ),
+            (
+                with_cmd(
+                    "codex",
+                    "codex m started, deadline in 1500 s\nREVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.\n",
+                ),
+                "REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe change moves the login form, its session expired check is sound.",
+            ),
+            (
+                with_cmd(
+                    "codex",
+                    "codex m started, deadline in 1500 s\nREVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe window is given this text:\n\nREVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in\n",
+                ),
+                "REVIEWER_VOID: m was asked, other answered. This answer is no review:\n\nThe window is given this text:\n\nREVIEWER_UNAVAILABLE: codex ended with exit 1 and no answer: Not logged in",
+            ),
+            (
+                "run-reviewer failed: Command failed: run-reviewer --intent Fix this:\nREVIEWER_UNAVAILABLE: Not logged in\n--timeout 1800\ncodex m started, deadline in 1500 s\nREVIEWER_TIMEOUT: codex was stopped after 1500 s\n"
+                    .into(),
+                "REVIEWER_TIMEOUT: codex was stopped after 1500 s",
+            ),
+            (
+                "REVIEWER_UNAVAILABLE: --report-out cannot read the commits: Command failed: git rev-parse\nfatal: Needed a single revision"
+                    .into(),
+                "REVIEWER_UNAVAILABLE: --report-out cannot read the commits: Command failed: git rev-parse\nfatal: Needed a single revision",
+            ),
+            (
+                "the review is complete, but its findings are in a form the runner does not read"
+                    .to_string(),
+                "the review is complete, but its findings are in a form the runner does not read",
+            ),
+            (
+                with_cmd(
+                    "codex",
+                    "REVIEWER_TIMEOUT: codex was stopped after 1500 s\n",
+                ),
+                "REVIEWER_TIMEOUT: codex was stopped after 1500 s",
+            ),
+            (
+                with_cmd("codex", "Permission denied\n"),
+                "Permission denied",
+            ),
+        ] {
+            let facts = vec![
+                fact("submit", json!({ "change": "c6", "findings": "ok" })),
+                fact(
+                    "review_end",
+                    json!({ "axis": "logic", "round": 1, "status": "void", "runner": "codex", "reason": raw }),
+                ),
+                fact(
+                    "review_end",
+                    json!({ "axis": "logic", "round": 1, "status": "void", "runner": "codex", "reason": raw }),
+                ),
+            ];
+            let Turn::Stuck(Stuck::Failed { reason, .. }, _) =
+                turn(Axis::Logic, false, &facts, &pull)
+            else {
+                panic!("expected failed stuck for {raw}");
+            };
+            assert_eq!(reason, expected, "raw={raw}");
         }
     }
 }

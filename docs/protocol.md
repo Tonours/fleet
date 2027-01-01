@@ -398,6 +398,12 @@ GitHub nothing and moves nothing.
 - A row says `who` acts next (`agent`, `owner`, `fleet`, `github`, or `nobody` when it is closed or suspended) and on what in
   `action`. `hold` says why an order waits for its owner, `suspended` why its owner put it aside. `acts` has what this
   daemon can do of the order now, `suspend` or `resume`. Older daemons leave both out: offer neither.
+- `held` in a row gives the structured cause of a hold, only on `desktop-orders` (never on `order-show`, `order-status`,
+  logs or notifications): `kind` (`closed`, `several`, `unchecked`, `moving`, `unread`, `contested`, `command`, `reserved`,
+  `stalled`, `threadGone`, `threadResolved`, `threadFailed`, `terminal`, or `paused`), optional `machine` (short host name
+  of the daemon), `file` (missing command file or reserved path), `command` (reviewer runner), `install` (`clone`, `plugin`,
+  or `linked`, only on `command` holds when known), `count`, `axis`, `base`, `reason`, and `pulls` (`{ number, branch }` for
+  `several`). Older daemons leave `held` out, and an unknown `kind` or `install` falls back to the sentence and manual list.
 - `waitsSince` in a row dates the wait for the owner: the question, the agent that stopped, the pause of Fleet, what holds the
   order, or the first time this very change was ready. A new base that Fleet brings in does not start it again, taking up a
   suspended order does. It is null when somebody else acts next or when nothing dates it. Older daemons leave it out: take

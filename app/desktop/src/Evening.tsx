@@ -6,7 +6,7 @@ import { Button, firstClick, useFalls } from '#components/ui/button';
 import { dateLabel, dayAndHour } from './board';
 import { many, Rows, useHand, useMoves, useRowMenu, useRows, useStill } from './Day';
 import type { Scope } from './desktop';
-import type { OrderRow } from './factory';
+import { isRetryableHold, type OrderRow } from './factory';
 import { useAct, type WorkActs } from './FactoryLine';
 import { objections, stateOf } from './flow';
 import { doneToday, eveningAct, eveningTitle, willHalt } from './leave';
@@ -47,7 +47,7 @@ const canRetryOrder = (scope: Scope, order: OrderRow | undefined) =>
   order.closedAt === null &&
   order.who === 'owner' &&
   objections(order) === 0 &&
-  !!order.hold?.includes('`fleet order retry ');
+  isRetryableHold(order);
 
 const sameWork = (a: Pick<Work, 'key' | 'order'>, b: Pick<Work, 'key' | 'order'>) =>
   a.key === b.key || (!!a.order && a.order === b.order);

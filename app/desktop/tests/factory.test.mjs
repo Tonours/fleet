@@ -179,6 +179,20 @@ test('what Fleet’s own command holds is one outage for its owner, however many
   assert.equal(outageOf([held('i', 3, { who: 'fleet', action: 'reads the PR again; the last try failed: gh: HTTP 502' })]), undefined);
   // Put aside, an order waits for its owner to take it up again.
   assert.equal(outageOf([held('f', 3, { who: 'nobody', suspended: 'later', action: 'suspended, `fleet order resume f` takes it up again: later' })]), undefined);
+  // Structured hold data identifies a Fleet command outage without parsing the sentence.
+  const structured = held('j', 4, {
+    hold: 'reworded outage sentence',
+    action: 'reworded outage sentence',
+    held: { kind: 'command', machine: 'atelier', file: '/opt/fleet/bin/fleet', install: 'plugin' },
+  });
+  const structuredOutage = outageOf([structured]);
+  assert.equal(structuredOutage.file, '/opt/fleet/bin/fleet');
+  assert.equal(structuredOutage.failure, undefined);
+  assert.equal(structuredOutage.machine, 'atelier');
+  assert.equal(structuredOutage.install, 'plugin');
+  // An unknown future kind still falls back to the sentence for outage detection.
+  const futureOutage = held('k', 4, { held: { kind: 'futureHold', machine: 'atelier' } });
+  assert.equal(outageOf([futureOutage]).file, '/a.b/app/fleet');
 });
 
 test('an order that waits for Fleet’s own command is stopped where its agent is, and is not its owner’s to move', () => {

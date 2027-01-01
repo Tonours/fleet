@@ -142,7 +142,7 @@ fn mini(projects: Vec<ProjectSpec>, relays: bool) -> Rc<Mini> {
     let socket = dir.join("mini.sock");
     let ssh = dir.join("ssh");
     let script = format!(
-        "#!/bin/sh\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
+        "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\nFLEET_SOCKET='{}' exec '{}' machine serve\n",
         socket.display(),
         env!("CARGO_BIN_EXE_fleet"),
     );
@@ -1845,12 +1845,20 @@ impl Pair {
 
     /// The daemon of `mini`, then the hub that reaches it.
     async fn start(&self) -> [fleet::daemon::daemon::Daemon; 2] {
+        self.start_with("", |_| {}).await
+    }
+
+    async fn start_with(
+        &self,
+        ssh_setup: &str,
+        configure: impl FnOnce(&mut fleet::daemon::daemon::DaemonOptions),
+    ) -> [fleet::daemon::daemon::Daemon; 2] {
         use fleet::daemon::daemon::start_daemon;
         let mut options = self.mini.options();
         options.proc = Some(machines::proc(&self.file("there")));
         let there = start_daemon(options).await.unwrap();
         let script = format!(
-            "#!/bin/sh\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ head -n 1 | tee -a '{asked}' | '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; head -n 1 >> '{asked}'; cat '{say}'; exit 0; }}\nhead -n 1 | tee -a '{asked}' | '{fleet}' machine serve\n",
+            "#!/bin/sh\n[ \"$2\" = -V ] && exit 0\n{ssh_setup}\n[ -e '{}' ] && exit 255\nexport FLEET_SOCKET='{}'\n[ -e '{}' ] && {{ head -n 1 | tee -a '{asked}' | '{fleet}' machine serve 2>/dev/null | head -n 1; exit 0; }}\n[ -e '{say}' ] && {{ echo ready; head -n 1 >> '{asked}'; cat '{say}'; exit 0; }}\nhead -n 1 | tee -a '{asked}' | '{fleet}' machine serve\n",
             self.file("off").display(),
             there.socket_path.display(),
             self.file("lose").display(),
@@ -1863,6 +1871,7 @@ impl Pair {
         let mut options = self.hub.options();
         options.ssh = Some(self.file("ssh"));
         options.proc = Some(machines::proc(&self.file("here")));
+        configure(&mut options);
         [there, start_daemon(options).await.unwrap()]
     }
 
@@ -1877,6 +1886,88 @@ impl Pair {
     fn storage(setup: &common::support::Setup) -> Storage {
         common::database::open_storage(setup.data_dir().join("fleet.sqlite")).unwrap()
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn skips_a_silent_kept_login_until_a_placement_probe_answers() {
+    run(async {
+        let pair = Pair::new();
+        let login = pair.file("login");
+        let master = format!(
+            r#"case " $* " in
+    *" -M "*)
+        until [ "$1" = -S ]; do shift; done
+        until [ -e '{}' ]; do sleep 0.05; done
+        exec '{}' -e 'require("net").createServer().listen(process.argv[1])' "$2"
+        ;;
+esac"#,
+            login.display(),
+            platform::node_path().display(),
+        );
+        let lines = Rc::new(RefCell::new(Vec::new()));
+        let [there, here] = pair
+            .start_with(&master, |options| {
+                options.keep_injected_ssh = true;
+                let lines = Rc::clone(&lines);
+                options.log = Some(Rc::new(move |line| {
+                    lines.borrow_mut().push(line.to_owned())
+                }));
+            })
+            .await;
+
+        for slug in ["first", "second"] {
+            let reply = request(
+                &here.socket_path,
+                "thread-start",
+                json!({ "project": "p1", "slug": slug, "task": "Do it." }),
+            )
+            .await;
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        assert!(
+            Pair::storage(&pair.hub)
+                .open_dispatches()
+                .unwrap()
+                .is_empty()
+        );
+        let misses = lines
+            .borrow()
+            .iter()
+            .filter(|line| line.ends_with("mini takes nothing: SSH login still in progress"))
+            .count();
+        assert_eq!(misses, 1, "the second start skips the silent login");
+
+        fs::write(login, "").unwrap();
+        tokio::time::timeout(Duration::from_secs(16), async {
+            while !lines
+                .borrow()
+                .iter()
+                .any(|line| line.ends_with("mini answers placement reads for p1 again"))
+            {
+                sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a probe clears the login miss");
+        let reply = request(
+            &here.socket_path,
+            "thread-start",
+            json!({ "project": "p1", "slug": "third", "task": "Do it." }),
+        )
+        .await;
+        assert_eq!(reply["ok"], true, "{reply}");
+        assert_eq!(
+            Pair::storage(&pair.mini)
+                .live_threads(None, 9)
+                .unwrap()
+                .items[0]
+                .slug,
+            "third"
+        );
+        here.stop().await.unwrap();
+        there.stop().await.unwrap();
+    });
 }
 
 /// Starts `one` here, then `two`, which leaves for `mini`.

@@ -397,6 +397,19 @@ test('Ctrl with Enter sends from the box that one writes in, once, and Enter in 
   await expect(line(page, 43), 'the box that had the focus is no field any more').toBeFocused();
 });
 
+test('News of another window that comes late takes back nothing of what was written here since', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await corrects(page, line(page, 69), 'Garde');
+  const late = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) => key.includes(':corrections:') && key.endsWith(':draft'))!;
+    return { key, newValue: localStorage.getItem(key) };
+  });
+  await page.keyboard.type(' le jour');
+  await page.evaluate((late) => void dispatchEvent(new StorageEvent('storage', { ...late, storageArea: localStorage })), late);
+  await page.keyboard.type(' dans la clé.');
+  await expect(field(page, 1)).toHaveValue('Garde le jour dans la clé.');
+});
+
 test('While they leave they are read, another line can be corrected, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
   const rig = await two(page);
   await word(page).fill('Merci.');

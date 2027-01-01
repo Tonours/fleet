@@ -104,8 +104,9 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   const moved = seen && stateOfRow(seen);
   useEffect(() => {
     const saved = sends.get(key);
-    if (!saved?.problem || !moved) return;
-    if (!saved.at) void (shows && (saved.at = moved));
+    /** A page that is hidden can still have the order as it was before: it forgets nothing for the one that shows. */
+    if (!shows || !saved?.problem || !moved) return;
+    if (!saved.at) saved.at = moved;
     else if (saved.at !== moved) set(nothing);
   }, [key, moved, shows, last.problem]);
   useEffect(() => {

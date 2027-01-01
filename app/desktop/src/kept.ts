@@ -33,12 +33,12 @@ export function shared<T>(value: T) {
   };
 }
 
-const stores = new Map<string, Set<(text: string | null) => void>>();
+const stores = new Map<string, Set<() => void>>();
 if (typeof window !== 'undefined')
-  window.addEventListener('storage', ({ key, newValue, storageArea }) => {
+  window.addEventListener('storage', ({ key, storageArea }) => {
     if (storageArea && storageArea !== localStorage) return;
-    if (key === null) for (const set of stores.values()) set.forEach((hear) => hear(null));
-    else stores.get(key)?.forEach((hear) => hear(newValue));
+    if (key === null) for (const set of stores.values()) set.forEach((hear) => hear());
+    else stores.get(key)?.forEach((hear) => hear());
   });
 
 /** A choice of this machine. Writing `null` takes it back. */
@@ -56,13 +56,11 @@ export function saved<T>(name: string, read: (text: string | null) => T, write: 
   }
   const get = () => (held ??= stored()).value;
   const { watch, tell, use, useOf } = watched(get);
-  const hear = (text: string | null) => {
-    if (held && held.text === text) return;
-    try {
-      held = { value: read(text), text };
-    } catch {
-      held = { value: read(null) };
-    }
+  /** The event can tell of a text older than what this window wrote since: only what is stored now counts. */
+  const hear = () => {
+    const now = stored();
+    if (held && held.text === now.text) return;
+    held = now;
     refused = false;
     tell();
   };

@@ -183,7 +183,7 @@ export function useReviewArchive(
       number: group.number,
       title: group.requested?.title,
       author: group.requested?.author,
-      state: [headline, opinion, ...causes, ...current.flatMap((run) => [run.github, run.post, run.reactions])].filter(Boolean).join(' '),
+      state: [headline, opinion, ...causes, ...current.flatMap((run) => [(run.post || run.reactions) && 'Slack', run.github, run.post, run.reactions])].filter(Boolean).join(' '),
     }));
   }, [items, loaded]);
 

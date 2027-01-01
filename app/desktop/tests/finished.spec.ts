@@ -306,28 +306,6 @@ test('L6: loading the last page via keyboard moves focus to the first newly load
   await expect(finishedPage(page).getByRole('button', { name: /Clos 25/ })).toBeFocused();
 });
 
-test('Failed Plus anciens in Usine reports the error beside its button in the same words as Travaux finis', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 820 });
-  const manyClosed = Array.from({ length: 60 }, (_, i) =>
-    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
-      project: i % 2 ? 'factures' : 'portail',
-      title: `Clos ${i}`,
-      threadId: `t-u-${i}`,
-      closedAt: now - (i + 1) * minute,
-    }),
-  );
-  const rig = await start(page, { orders: manyClosed, pageSize: 25 });
-  const { handle } = rig.chat.factory;
-  rig.chat.factory.handle = (async (q: Parameters<typeof handle>[0]) => ('before' in q ? 'timeout' : handle(q))) as typeof handle;
-
-  await visit(page, 'Usine');
-  await page.getByRole('button', { name: 'Terminés' }).click();
-  await page.getByRole('button', { name: 'Plus anciens' }).click();
-  const err = page.locator('[data-part=more-error]');
-  await expect(err).toBeVisible();
-  await expect(err).toContainText('Impossible de charger les ordres plus anciens');
-});
-
 test('Chief conversation stays mounted beside Travaux finis with draft, caret, and scroll place intact', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const rig = await start(page, { seeded: 24 });

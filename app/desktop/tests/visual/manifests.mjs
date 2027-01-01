@@ -257,6 +257,13 @@ export const RETIRED_REVIEWS_SCENES = Object.freeze({
   }),
 });
 
+export const RETIRED_FACTORY_SCENES = Object.freeze({
+  factory: Object.freeze({
+    replacedBy: Object.freeze(['day']),
+    reason: 'The Usine space is retired; open orders, projects, new works, and outages live on Aujourd’hui and their own sheets.',
+  }),
+});
+
 export const FACTORY_SCENES = Object.freeze({
   factory: Object.freeze({
     replaces: Object.freeze([]),
@@ -281,6 +288,9 @@ const TRANSITIONS = Object.freeze({
   'in-hand -> no-personal-factory': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES }), added: FACTORY_SCENES }),
   'in-hand -> day-pulls': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: Object.freeze({}) }),
   'in-hand -> day-pulls-factory': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: FACTORY_SCENES }),
+  'day-pulls-factory -> day-pulls': Object.freeze({ retired: RETIRED_FACTORY_SCENES, added: Object.freeze({}) }),
+  'no-personal-factory -> day-pulls': Object.freeze({ retired: Object.freeze({ ...RETIRED_REVIEWS_SCENES, ...RETIRED_FACTORY_SCENES }), added: Object.freeze({}) }),
+  'chief-beside-factory -> day-pulls': Object.freeze({ retired: Object.freeze({ ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES, ...RETIRED_FACTORY_SCENES }), added: Object.freeze({}) }),
 });
 
 // Self-check the static transition maps at module load so drift fails immediately.

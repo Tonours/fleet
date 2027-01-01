@@ -119,7 +119,7 @@ Fleet Desktop is an optional window on the same daemon. Its interface is in Fren
 | **Aujourd’hui** | `0` | See what waits for you (questions, pull requests, and reviews), sorted by what you do of it, and what goes on without you. |
 | **Le Chief** | `F` | See what the chief handles for you and talk to it alongside the day. |
 
-**Aujourd’hui** comes first along the top, then each work (or pull request sheet) that you open. The other spaces are under **Autres vues** (including **Usine** on `U` when [orders](docs/factory.md) are enabled).
+**Aujourd’hui** comes first along the top, then each work (order, pull request, review, or agent sheet) that you open, beside **Nouveau travail** (`N`) when [orders](docs/factory.md) are enabled. Projects, finished works, and outages open on their own sheets beside the Chief.
 
 [Install it](#install-fleet-desktop) from the latest release. [Fleet Desktop](docs/desktop.md) is its guide, with a demo on synthetic data that runs without fleet installed.
 

@@ -15,7 +15,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
 const stopped = () => order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, acts: ['suspend'] });
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).or(projectPage(page));
+const view = (page: Page) => page.locator('[data-part=day], [data-part=project], [data-part=new-work-page]');
 const form = (page: Page) => view(page).getByRole('form', { name: 'Nouveau travail' });
 /** The page of the factory, or the order that stands in its place. */
 const here = (page: Page) => view(page).or(sheet(page));
@@ -36,9 +36,8 @@ async function factory(page: Page, orders: FullOrder[] = [stopped()], study?: St
   await page.clock.install({ time: now });
   const rig = await open(page, undefined, true, true, {
     now,
-    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, orders, study }),
+    prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, projects: ['web'], orders, study }),
   });
-  await visit(page, 'Usine');
   return rig;
 }
 /** The same on the sheet of its first order. */
@@ -99,7 +98,7 @@ const opened = (page: Page) => act(page).getByText('Son agent démarre.');
 /** A request that is ready to leave, and whose reply the test holds. */
 async function typed(page: Page) {
   const rig = await factory(page, []);
-  await button(page, 'Nouveau travail').click();
+  await page.locator('[data-part=new-work]').click();
   await form(page).getByLabel('Demande').fill(start.task);
   await expect(button(page, 'Lancer sur web')).toBeEnabled();
   await stop(page);
@@ -404,21 +403,24 @@ test('An act that is done takes no second press before the list is read again', 
 });
 
 test('The order that one acts on stays on the page, however the list ranks it since', { tag: '@flow' }, async ({ page }) => {
-  const { chat, holdRequest } = await onSheet(page, [stopped(), order('menu', 'reviewing', now + 60_000, { title: 'Ouvrir le menu', who: 'owner', hold: why, action: why })]);
-  const first = page.locator('[data-order]').first();
+  const { chat, holdRequest } = await factory(page, [stopped(), order('menu', 'reviewing', now + 60_000, { title: 'Ouvrir le menu', who: 'owner', hold: why, action: why })]);
+  await toProject(page);
+  const first = projectPage(page).locator('[data-work]').first();
   await expect(first).toContainText('Exporter');
+  await look(page, 'Exporter');
   await stop(page);
   const held = holdRequest('order');
   await button(page, 'Relancer la relecture').click();
   await expect.poll(held.calls).toBe(1);
   chat.factory.act({ act: 'retry', id: 'export' });
   await page.clock.runFor(21_000);
-  await expect(first).toContainText('Ouvrir le menu');
   await expect(title(page)).toHaveText('Exporter');
   await expect(button(page, check)).toBeFocused();
   held.release({ version: 1, order: 'export', refused: null });
   await offers(page, 'Suspendre');
   await expect(title(page)).toHaveText('Exporter');
+  await up(page);
+  await expect(first).toContainText('Ouvrir le menu');
 });
 
 test('An order that one leaves and comes back to still waits for what it was asked', { tag: '@flow' }, async ({ page }) => {
@@ -676,7 +678,7 @@ for (const [when, leaves] of [
   test(`A question that leaves by itself ${when} takes along the press that was meant for it`, { tag: '@flow' }, async ({ page }) => {
     await leaves(page);
     await closed(page);
-    const { x, y, width, height } = (await button(page, 'Usine').boundingBox())!;
+    const { x, y, width, height } = (await page.locator('[data-tab=day]').boundingBox())!;
     const press = () => page.mouse.click(x + width / 2, y + height / 2);
     await expect(button(page, 'Autres actions')).toBeFocused();
     await press();
@@ -719,7 +721,7 @@ test('A question closed by hand does not cover the page behind it', { tag: '@flo
   await stop(page);
   await inside(page, 'Annuler').click();
   await closed(page);
-  const { x, y, width, height } = (await button(page, 'Usine').boundingBox())!;
+  const { x, y, width, height } = (await page.locator('[data-tab=day]').boundingBox())!;
   await page.mouse.click(x + width / 2, y + height / 2);
   await expect(view(page)).toBeVisible();
 });
@@ -883,8 +885,7 @@ test('On a desk the line comes without moving the act that waits, nor any other'
   await expect(line(page)).toContainText('Pas parti');
   await expect.poll(places).toEqual(before);
 
-  await up(page);
-  await button(page, 'Nouveau travail').click();
+  await page.locator('[data-part=new-work]').click();
   await form(page).getByLabel('Demande').fill(start.task);
   await page.clock.runFor(1000);
   await expect(form(page)).toContainText('Fichiers et dossiers réservés');
@@ -946,7 +947,6 @@ for (const [what, name, act, over] of [
     const read = chat.factory.calls.length;
     await page.clock.runFor(21_000);
     await expect.poll(() => chat.factory.calls.length).toBeGreaterThan(read);
-    if (act.act === 'improve') await expect(page.locator('[data-projects]')).toContainText('1');
     chat.factory.failure = 'offline';
     await lose(page, held, () => chat.factory.calls.length);
     await expect(line(page).filter({ visible: true })).toHaveText(`Hors connexion. ${unsure}`);
@@ -996,11 +996,9 @@ test('In a study what waits is still there for who comes back, and is not asked 
   const act = { act: 'improve', id: 'i1-1' } as const;
   const { chat, holdRequest } = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found('i1-1', 'Dire comment lancer les tests'), found('i1-2', 'Raccourcir la consigne')] });
   const back = async () => {
-    await projectPage(page).getByRole('button', { name: 'Usine' }).press('Enter');
+    await projectPage(page).getByRole('button', { name: 'Aujourd’hui' }).press('Enter');
     await expect(projectPage(page)).toHaveCount(0);
-    await page.getByRole('button', { name: /^Projets/ }).press('Enter');
-    await page.clock.runFor(50);
-    await page.getByRole('menuitem').filter({ hasText: 'web' }).press('Enter');
+    await page.locator('[data-project-link=web]').press('Enter');
     await page.clock.runFor(50);
   };
   const next = view(page).getByRole('listitem').filter({ hasText: 'Raccourcir' }).getByRole('button', { name: 'Lancer sur web' });
@@ -1075,7 +1073,6 @@ for (const [who, { field, shown, sends, arrives }] of Object.entries(talks))
       await page.keyboard.press('Enter');
     }
     if (who === 'the agent of an order') {
-      await visit(page, 'Usine');
       await look(page, 'Exporter');
     }
     const box = page.getByRole('textbox', { name: field });
@@ -1211,7 +1208,6 @@ async function edited(page: Page, lines: Rig['chat']['factory']['lines'] = {}) {
   const rig = await open(page, undefined, true, true, {
     prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, lines, lessons: [{ ...lesson, add }] }),
   });
-  await visit(page, 'Usine');
   return { rig, within: await toProject(page) };
 }
 const refusedFields = 'Vérifie les champs et le format des captures.';

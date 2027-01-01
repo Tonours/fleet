@@ -1,16 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
-import { hide, open, visit } from './rig';
+import { hide, open } from './rig';
 import { act, look, other, sheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
-/** The marks of what goes on, not the ones of a press. */
-const marks = (page: Page) => view(page).locator('[data-part=turning]');
-const line = (page: Page, id: string) => view(page).locator(`[data-order=${id}] [data-part=turning]`);
 /** On a sheet, what its agent does. */
 const does = (page: Page) => sheet(page).getByRole('complementary').locator('header [data-part=turning]');
 
@@ -42,45 +38,13 @@ const factory = async (page: Page, ids = ['one', 'two', 'three']) => {
         ],
       }),
   });
-  await visit(page, 'Usine');
   return rig;
 };
 
 test('One mark turns on a page, in twelve steps, beside what matters most', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await factory(page, ['one', 'two', 'code']);
-  await expect(marks(page)).toHaveCount(3);
   const states = async (all: Locator) => (await Promise.all((await all.all()).map(turn))).map(([one]) => one.state);
-  const turning = () => states(marks(page));
-  await expect.poll(turning).toEqual(['paused', 'paused', 'running']);
-  const last = marks(page).last();
-  expect(await turn(last)).toEqual([expect.objectContaining({ ...slow, ...runs })]);
-
-  // Out of sight it rests, and the next one in sight takes its place.
-  await page.setViewportSize({ width: 1280, height: 260 });
-  await last.evaluate((el) => {
-    const box = el.closest('section')!;
-    box.scrollTop = 0;
-  });
-  await expect(last).not.toBeInViewport();
-  await expect.poll(async () => (await turning()).at(-1)).toBe('paused');
-  await expect.poll(async () => (await turning()).filter((state) => state === 'running')).toEqual(['running']);
-  // An edge of it is not enough. Its box grows and shrinks as it turns, its centre stays.
-  const show = (height: number) =>
-    last.evaluate((el, height) => {
-      const box = el.closest('section')!;
-      const seen = () => {
-        const mark = el.getBoundingClientRect();
-        return box.getBoundingClientRect().bottom - (mark.top + mark.bottom - parseFloat(getComputedStyle(el).height)) / 2;
-      };
-      box.scrollTop += height - seen();
-      return new Promise<number>((drawn) => requestAnimationFrame(() => requestAnimationFrame(() => drawn(seen()))));
-    }, height);
-  expect(await show(2)).toBeLessThan(4);
-  expect((await turning()).at(-1)).toBe('paused');
-  expect((await turning()).filter((state) => state === 'running')).toEqual(['running']);
-  expect(await show(40)).toBeGreaterThan(30);
-  await expect.poll(turning).toEqual(['paused', 'paused', 'running']);
 
   // On the sheet of an order, what its agent does says it better than its step.
   await page.setViewportSize({ width: 1280, height: 720 });
@@ -93,12 +57,13 @@ test('A mark rests when nobody looks, and news that draw it again wake nothing',
   await page.clock.install({ time: now });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const { chat } = await factory(page, ['one']);
-  const state = async (id = 'one') => (await turn(line(page, id))).map((one) => one.state);
+  await look(page, 'Ordre one');
+  const state = async () => (await turn(does(page))).map((one) => one.state);
   await expect.poll(state).toEqual(['running']);
   await hide(page, true);
   expect(await state()).toEqual(['paused']);
   await hide(page, false);
-  expect(await turn(line(page, 'one'))).toEqual([expect.objectContaining(runs)]);
+  expect(await turn(does(page))).toEqual([expect.objectContaining(runs)]);
 
   const point = (x: number) =>
     page.evaluate((x) => void document.body.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: 9, pointerType: 'mouse', bubbles: true })), x);
@@ -109,14 +74,13 @@ test('A mark rests when nobody looks, and news that draw it again wake nothing',
   expect(await state()).toEqual(['paused']);
   chat.factory.orders.push(order('two', 'admitted', now, { who: 'fleet', action: 'starts its agent' }));
   await page.clock.runFor(21_000);
-  await expect(line(page, 'two')).toBeInViewport();
   // A browser tells of a move at the same place when the page changes under the pointer: it is not a hand.
   await point(9);
   await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
-  expect([await state('one'), await state('two')]).toEqual([['paused'], ['paused']]);
+  expect(await state()).toEqual(['paused']);
   await point(10);
-  expect([await state('one'), await state('two')]).toEqual([['paused'], ['running']]);
-  expect(await turn(line(page, 'two'))).toEqual([expect.objectContaining(runs)]);
+  expect(await state()).toEqual(['running']);
+  expect(await turn(does(page))).toEqual([expect.objectContaining(runs)]);
 });
 
 test('The mark of a press turns three times as fast, and goes on when its owner has left', { tag: '@flow' }, async ({ page }) => {

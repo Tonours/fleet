@@ -785,8 +785,17 @@ for (const [where, today, width, height] of [
     await page.keyboard.insertText(lines.repeat(4));
     await expect.poll(() => written(page), 'a text longer than its field').toBe(true);
     await answers(page).last().hover();
+    /** The wheel goes on after the line has left: keys pressed before it has the page at its top would be scrolled away again. */
+    const wheel = await box(page).evaluateHandle((el) => ({
+      end: new Promise<void>((done) =>
+        document.addEventListener('scrollend', ({ target }) => {
+          if (target instanceof Element && target !== el && target.contains(el) && target.scrollTop === 0) done();
+        }, true),
+      ),
+    }));
     await page.mouse.wheel(0, -600);
     await expect.poll(() => written(page), 'the question is read again').toBe(false);
+    await wheel.evaluate(({ end }) => end);
     await page.keyboard.type(' et la suite');
     await expect.poll(() => written(page), 'then the text goes on').toBe(true);
   });

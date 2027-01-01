@@ -71,6 +71,23 @@ async function corrects(page: Page, on: Locator, words: string, n = 1) {
   await expect(field(page, n)).toBeFocused();
   await page.keyboard.type(words);
 }
+/** The first letter of a box also counts it at the foot, and the page is drawn once more after that. */
+const rests = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<void>((done) => {
+        let quiet = setTimeout(over, 200);
+        const drawn = new MutationObserver(() => {
+          clearTimeout(quiet);
+          quiet = setTimeout(over, 200);
+        });
+        function over() {
+          drawn.disconnect();
+          done();
+        }
+        drawn.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      }),
+  );
 
 test('A press on a line opens its box under it, to write there at once, and nothing above it moves', { tag: '@flow' }, async ({ page }) => {
   await start(page);
@@ -188,6 +205,7 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   await corrects(page, line(page, 45), 'Une phrase');
   await line(page, 9).click();
   await page.keyboard.type('Une');
+  await rests(page);
   await box(page, 2).evaluate((card) => {
     const seen: string[] = [];
     Object.assign(window, { seen });

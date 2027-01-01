@@ -159,8 +159,8 @@ test('the frozen audit counts factory activity independently from its sample and
   const question = db.prepare("INSERT INTO questions (id, text, status, answered_at, answered_by, answer_key) VALUES (?, 'Example', 'answered', ?, 'interlocutor', 'yes')");
   for (let i = 0; i < 9; i++) question.run(String(i), window.from);
   const expected = sampleDecisions(readDecisions(config, window), window);
-  const order = db.prepare(`INSERT INTO factory_orders VALUES (?, 'private request', 'private project', 'x',
-    'private repo', 'worker', 'normal', '{}', 'digest', ?, 1, '2026-10-25', ?)`);
+  const order = db.prepare(`INSERT INTO factory_orders VALUES (?, 'private request', 'private project', 'fix',
+    '/private/checkout', 'worker', 'normal', '{}', 'digest', ?, 1, '2026-10-25', ?)`);
   order.run('private id', 'delivered', window.from);
   order.run('b', 'abandoned', '2026-11-08T23:59:59.999Z');
   order.run('c', 'delivered', window.to);
@@ -172,14 +172,16 @@ test('the frozen audit counts factory activity independently from its sample and
     ('[]', 'running', '2026-11-08', NULL);
     INSERT INTO threads (id, project, slug, repo, created_at) VALUES ('worker', 'private project', 'fix', '/private/checkout', '${window.from}');
     INSERT INTO factory_improvements VALUES
-    ('i1', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}'),
+    ('i1', 1, '{"target":"private project","slug":"fix"}', 'started', 'private id', '${window.from}'),
     ('i2', 1, '{}', 'dismissed', NULL, '2026-11-05'),
     ('i3', 1, '{}', 'started', 'later', '${window.to}'),
-    ('i4', 3, '{}', 'open', NULL, NULL);`);
-  // Upgrading recovers the launch. The decision still counts once and the
-  // weekly report must keep the original work id and checkout private.
+    ('i4', 3, '{}', 'open', NULL, NULL),
+    ('i5', 1, '{"target":"private project","slug":"fix"}', 'started', 'worker', '${window.from}');`);
+  // Upgrading recovers the order launch. Both decisions count once and the
+  // weekly report keeps the original work ids and checkout private.
   factoryTables(db, ['learning']);
-  assert.equal(db.prepare("SELECT count(*) AS n FROM factory_learning WHERE kind='launch' AND improvement='i1'").get().n, 1);
+  const launches = db.prepare("SELECT improvement FROM factory_learning WHERE kind='launch'").all();
+  assert.deepEqual(launches.map(row => row.improvement), ['i1']);
   const fact = db.prepare('INSERT INTO factory_learning(order_id, improvement, kind, body, recorded_at) VALUES (?, ?, ?, ?, ?)');
   const record = (kind, body, at = '2026-11-05') =>
     fact.run(kind === 'outcome' ? 'private id' : null, kind === 'outcome' ? null : kind === 'dismiss' ? 'i2' : 'i1', kind, JSON.stringify(body), at);
@@ -197,8 +199,8 @@ test('the frozen audit counts factory activity independently from its sample and
   const { orders, studies, proposed, decisions, learning } = result.factory;
   assert.deepEqual(orders, { delivered: 1, abandoned: 1 });
   assert.deepEqual(studies, { complete: 1, failed: 1 });
-  assert.equal(proposed, 3);
-  assert.deepEqual(decisions, { started: 1, dismissed: 1 });
+  assert.equal(proposed, 4);
+  assert.deepEqual(decisions, { started: 2, dismissed: 1 });
   assert.deepEqual(learning.outcomes, { corrected: 0, reverted: 0, escaped: 1, clear: 0, unknown: 0 });
   assert.equal(learning.restarts, 1);
   assert.equal(learning.causes.plan, 1);

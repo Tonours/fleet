@@ -1273,7 +1273,12 @@ async function diffPositions(page: Page, skipped?: boolean) {
   await scroll.evaluate((pane) => { pane.scrollTop = 0; });
   if (skipped) await expect.poll(invisible).toEqual([false, true]);
   else if (skipped === false) expect(await invisible()).toEqual([false, false]);
-  const before = await geometry();
+  let before = await geometry();
+  await expect(async () => {
+    const last = before;
+    before = await geometry();
+    expect(before).toEqual(last);
+  }, 'the page has settled').toPass();
   for (const index of [2, 0]) {
     const positions = await scroll.evaluate(async (pane, index) => {
       const block = pane.querySelectorAll('.lines')[index];

@@ -48,12 +48,13 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
     const foot = el.closest<HTMLElement>('.foot')!;
     const box = el.closest<HTMLElement>('.composer-box')!;
     const top = box.getBoundingClientRect().top;
-    const { scrollTop, selectionEnd, clientWidth, value } = el;
+    const { scrollTop, selectionStart, selectionEnd, selectionDirection, clientWidth, value } = el;
+    const caret = selectionDirection === 'backward' ? selectionStart : selectionEnd;
     const end = scrollTop + el.clientHeight;
-    if (on) place.current = { top: scrollTop, at: selectionEnd, width: clientWidth, value };
+    if (on) place.current = { top: scrollTop, at: caret, width: clientWidth, value };
     const before = place.current;
     flushSync(() => set(on ? foot.offsetHeight : 0));
-    if (!on && before && before.value === value && before.at === selectionEnd && before.width === el.clientWidth) {
+    if (!on && before && before.value === value && before.at === caret && before.width === el.clientWidth) {
       el.scrollTop = before.top;
       return;
     }
@@ -103,21 +104,40 @@ export function useLarger(field: RefObject<HTMLTextAreaElement | null>, text: st
       if (tall && innerHeight !== tall) showLine(el);
       [high, tall] = [el.clientHeight, innerHeight];
     };
+    const isSheetBeside = () =>
+      page.matches('[data-part=sheet]') && matchMedia('(min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem)').matches;
+    let lockedTop = page.scrollTop;
+    /** Keeps the hidden page still even on engines without `scrollbar-gutter` or programmatic focus scroll. */
+    const holdScroll = () => {
+      if (isSheetBeside()) {
+        lockedTop = page.scrollTop;
+        return;
+      }
+      if (page.scrollTop !== lockedTop) page.scrollTop = lockedTop;
+    };
     /** What it covers cannot have the focus unseen. */
     const leaves = ({ target }: FocusEvent) => {
       if (!(target instanceof HTMLElement) || foot.contains(target)) return;
       if (!page.contains(target) && !(split && target.closest('#day-pane'))) return;
+      const covered = !isSheetBeside();
+      const jumped = covered && page.scrollTop !== lockedTop;
+      if (jumped) page.scrollTop = lockedTop;
       const [part, own] = [target, foot].map((one) => one.getBoundingClientRect());
-      if (part.left < own.right && part.right > own.left && !inView(target)) set(0);
+      if (jumped || (part.left < own.right && part.right > own.left && !inView(target))) {
+        flushSync(() => set(0));
+        target.scrollIntoView({ block: 'nearest' });
+      }
     };
     measure();
     const sizes = new ResizeObserver(measure);
     for (const one of [el, foot, page, head]) if (one) sizes.observe(one);
+    page.addEventListener('scroll', holdScroll, { passive: true });
     document.addEventListener('focusin', leaves);
     return () => {
       split?.style.removeProperty('--large-foot');
       place.current = undefined;
       sizes.disconnect();
+      page.removeEventListener('scroll', holdScroll);
       document.removeEventListener('focusin', leaves);
       foot.removeAttribute('data-raised');
       page.removeAttribute('data-covered');

@@ -21,6 +21,8 @@ import {
 import { draftAt } from './draft';
 import { useLarger } from './Larger';
 import { folded, useMedia } from './media';
+import { assemble, joinPastes, pastedLimit, readNextDraft, writeNextDraft, type NextDraft, type Paste } from './pasted';
+import { PastedRow, usePasted } from './PastedText';
 import { away, onReturn, onToField } from './phone';
 import type { Pull } from './proofs';
 import { inPlace } from './Remark';
@@ -28,8 +30,8 @@ import { SendBack } from './SendBack';
 import type { Entry } from './session';
 import { until, whyNot } from './waiting-line';
 import {
-  delivered, goingOn, inField, keepWriting, letter, propose, putAway, readWriting, sending as onItsWay, surplus, toSend, typed, uncovered,
-  type ChatReference, type Writing,
+  budgetOf, delivered, fullField, inField, keepWriting, letter, pastesOf, propose, putAway, readWriting, sending as onItsWay, surplus,
+  toSend, typed, uncovered, type ChatReference, type Writing,
 } from './writing';
 
 function saved(key: string) {
@@ -73,7 +75,7 @@ function waiting(key: string): Writing {
 function keep(key: string, next: Writing) {
   try {
     keepWriting(key, next);
-    if (next.own || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
+    if (next.own || next.pastes?.length || next.proposals.length > 0) localStore.setItem(key + ':rev', operationId());
     else localStore.removeItem(key + ':rev');
     memory.delete(key);
     return true;
@@ -84,7 +86,7 @@ function keep(key: string, next: Writing) {
 }
 
 /** The words that would show in it, or that wait under a proposal without a word. */
-export const agentDraft = (scope: Scope, target: AgentTarget) => inField(uncovered(waiting(threadKey(scope, target))));
+export const agentDraft = (scope: Scope, target: AgentTarget) => fullField(uncovered(waiting(threadKey(scope, target))));
 
 /** Whether the owner left something for it: words, or corrections on the lines of its pull request. */
 export function waitsFor(scope: Scope, target: AgentTarget) {
@@ -98,17 +100,22 @@ export function waitsFor(scope: Scope, target: AgentTarget) {
 /** Until its receipt, the message on its way stays on disk. Only what follows it belongs to the field. */
 export function hasAgentDraft(scope: Scope, target: AgentTarget) {
   const key = threadKey(scope, target);
-  const ahead = draftAt<string>(key + ':next:draft').get();
-  if (typeof ahead === 'string' && ahead.trim()) return true;
+  const ahead = readNextDraft(draftAt<NextDraft>(key + ':next:draft').get());
+  if (ahead.words.trim() || ahead.pastes.some((paste) => paste.text.trim())) return true;
   const writing = waiting(key);
-  return !(pendingOperation(key + ':pending') && letterOf(writing)) && !!inField(uncovered(writing)).trim();
+  return !(pendingOperation(key + ':pending') && letterOf(writing)) && !!fullField(uncovered(writing)).trim();
 }
 
 /** The same for a thread that this reading does not have: what waits for each agent that worked in it. */
 export function draftsOf(scope: Scope, thread: string) {
   const own = `${cachePrefix(scope)}agent:{"thread":${JSON.stringify(thread)},`;
-  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next)?:draft$/, '') : [])));
-  return [...keys].flatMap((key) => [inField(uncovered(waiting(key))), draftAt<string>(key + ':next:draft').get() ?? '']).filter((words) => words.trim());
+  const keys = new Set([...memory.keys(), ...localKeys()].flatMap((key) => (key.startsWith(own) ? key.replace(/(:about|:next|:pasted)?:draft$/, '') : [])));
+  return [...keys]
+    .flatMap((key) => {
+      const ahead = readNextDraft(draftAt<NextDraft>(key + ':next:draft').get());
+      return [fullField(uncovered(waiting(key))), assemble(ahead.words, ahead.pastes)];
+    })
+    .filter((words) => words.trim());
 }
 
 /** A commit can move a correction without changing the words that failed to leave. */
@@ -116,7 +123,7 @@ const contents = (state: Corrections, writing: Writing) =>
   JSON.stringify([unsentOf(state).map(({ id }) => [id, state.words[id]]), toSend(writing)]);
 
 /** What the send button sends. Null when it is too long. */
-const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), inField(writing));
+const letterOf = (writing: Writing) => letter(writing.proposals.at(-1), fullField(writing));
 
 /** A receipt that Fleet does not have, when the call itself is not there to say more. */
 const unheard = 'unheard';
@@ -227,20 +234,34 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
   }, [desk, waits, adds]);
   const about = writing.proposals.at(-1);
   const text = inField(writing);
+  const draftPastes = pastesOf(writing);
   const [pending, remember] = useState(() => (target ? pendingOperation(receipt) : null));
   /** What was sent stays in the discussion until its receipt, and the field goes on with what comes next. */
   const [sendingText, setSendingText] = useState(() => (pending && letterOf(writing)) || '');
   /** What the owner writes while a message leaves. It joins the field once the receipt says what stays there. */
-  const next = draftAt<string>(key + ':next:draft');
-  const ahead = next.use() ?? '';
+  const next = draftAt<NextDraft>(key + ':next:draft');
+  const { words: ahead, pastes: aheadPastes } = readNextDraft(next.use());
+  const hasAhead = !!ahead || aheadPastes.length > 0;
   const leaves = !!pending && !!sendingText;
+  const { words: written, pastes: activePastes } = leaves
+    ? { words: ahead, pastes: aheadPastes }
+    : pending
+      ? { words: text, pastes: draftPastes }
+      : joinPastes(text, draftPastes, ahead, aheadPastes);
   /** What goes over the word. It is told apart only near the limit of a message: before that, no letter of a correction changes this. */
   const over = desk.kept.useOf((state) => {
     const items = unsentOf(state);
     const short = pull && items.length ? told(items, state.words, pull.number, head, false) : '';
-    return short && surplus(about, text, short).says ? short : '';
+    return short && surplus(about, fullField(writing), short).says ? short : '';
   });
-  const limit = leaves ? surplus(undefined, ahead) : surplus(about, text, over);
+  const fullWritten = assemble(written, activePastes);
+  const fullLimit = leaves ? surplus(undefined, fullWritten) : surplus(about, fullWritten, over);
+  const { limit, over: overPastes } = pastedLimit(
+    written,
+    activePastes,
+    fullLimit,
+    leaves ? budgetOf(undefined) : budgetOf(about, over),
+  );
   const ready = leaves || (!!toSend(writing).trim() && !limit.past);
   const [missing, markMissing] = useState(false);
   const [unsaved, markUnsaved] = useState(() => memory.has(key));
@@ -265,6 +286,15 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     if (left.current) back();
     return () => void (left.current = true);
   }, []);
+  /** Another window updated this agent's draft: read what is stored now. */
+  useEffect(() => {
+    if (!target) return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key.startsWith(key + ':')) back();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [key, target]);
   const mission = target && board.desktop.missions.find((m) =>
     m.members.some((a) => a.id === target.thread && a.generation === target.generation),
   );
@@ -378,18 +408,19 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
   }
   useLayoutEffect(() => {
     /** Another view of this agent can be sending even while this one is at rest. */
-    if (!ahead || busy || pending || pendingOperation(receipt)) return;
+    if (!hasAhead || busy || pending || pendingOperation(receipt)) return;
     /** Gone first: a device that is full has the room for them once. */
     next.set(null);
     const kept = waiting(key);
-    write(typed(kept, goingOn(inField(kept), ahead)));
-  }, [ahead, busy, pending, shown]);
+    const combined = joinPastes(inField(kept), pastesOf(kept), ahead, aheadPastes);
+    write(typed(kept, combined.words, combined.pastes));
+  }, [ahead, aheadPastes.length, busy, pending, shown]);
   /** A message to verify is sent again as it was: a reference waits for its receipt. What is typed ahead goes under it. */
   useLayoutEffect(() => {
-    if (!reference || !target || pending || ahead || returns) return;
+    if (!reference || !target || pending || hasAhead || returns) return;
     write(propose(waiting(key), reference, []));
     onReferenced();
-  }, [reference, pending, ahead, returns]);
+  }, [reference, pending, hasAhead, returns]);
   function settle({ operation, message }: AgentMessage) {
     const back = desk.kept.get().leaving;
     if (back?.operation === operation)
@@ -437,7 +468,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       remember(operation);
     }
     sending.current = true;
-    if (!check) setSendingText(body ?? text);
+    if (!check) setSendingText(body ?? fullField(writing));
     wait(check ? 'check' : 'send');
     markMissing(false);
     warn('');
@@ -633,19 +664,26 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       else finish(undefined);
       again((n) => n + 1);
     },
+    key,
     text,
+    full: fullField(writing),
     /** The owner has something to send. */
     limit,
+    overPastes,
     ready,
     /** What waits here, even under a text that they emptied. */
-    kept: inField(uncovered(writing)).trim(),
-    edit(value: string) {
-      if (leaves) return next.set(value);
-      write(typed(writing, value));
+    kept: fullField(uncovered(writing)).trim(),
+    edit(value: string, pastes?: readonly Paste[]) {
+      if (leaves) {
+        next.set(writeNextDraft(value, pastes ?? readNextDraft(next.get()).pastes));
+        return;
+      }
+      write(typed(writing, value, pastes));
       warn('');
     },
     /** A message on its way is in the discussion. It comes back here when it could not leave. */
-    written: leaves ? ahead : pending ? text : goingOn(text, ahead),
+    written,
+    pastes: activePastes,
     proposals: leaves ? [] : writing.proposals,
     leaves,
     putAway() {
@@ -662,11 +700,13 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
       change(now);
       const left = uncovered(now);
       const words = inField(left);
-      if (!words.trim()) return;
+      const leftPastes = pastesOf(left);
+      if (!assemble(words, leftPastes).trim()) return;
       const top = left.proposals.at(-1);
       return {
         ...(top && { label: top.label, canonical: top.canonical, text: top.proposed, unfinished: top.unfinished }),
-        wrote: toSend(left) || (top && words !== top.proposed ? words : undefined),
+        wrote: toSend(left) || (top && words !== top.proposed ? words : undefined) ? words : undefined,
+        ...(leftPastes.length ? { pastes: leftPastes } : {}),
         note: agentFinished,
         taken() {
           const kept = uncovered(waiting(key));
@@ -674,7 +714,8 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
             saved(key + ':rev') !== rev ||
             (memory.has(key) && memory.get(key) !== now) ||
             kept.proposals.at(-1)?.canonical !== top?.canonical ||
-            inField(kept) !== words
+            inField(kept) !== words ||
+            JSON.stringify(pastesOf(kept)) !== JSON.stringify(leftPastes)
           )
             return;
           write(putAway(kept));
@@ -691,7 +732,7 @@ export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, 
     unsaved: unsaved || next.refused() || refused,
     desk,
     small,
-    foldsWord: small && !!waits.length && !adds && !text && !about && !ahead,
+    foldsWord: small && !!waits.length && !adds && !text && !draftPastes.length && !about && !hasAhead,
     pull,
     head,
     waits,
@@ -721,7 +762,7 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
  * these buttons can go. Nothing leaves while the whole discussion is `stopped`.
  */
 export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): ReactNode {
-  const { text, ready, waits, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
+  const { full, ready, waits, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
   const kept = dialogue.kept || waits.length > 0;
   const unkept = unsaved ? ['Brouillon en mémoire uniquement.'] : [];
   const way = (label: string, act: () => unknown, off = false) => (
@@ -732,9 +773,9 @@ export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): 
       {label}
     </Button>
   );
-  if (stopped) return <Stopped cause={[stopped, ...unkept].join(' ')} kept={!!kept && !unsaved} />;
+  if (stopped) return <Stopped cause={[stopped, ...(error ? [error] : []), ...unkept].join(' ')} kept={!!kept && !unsaved} />;
   if (pending && call !== 'send') {
-    const why = !missing ? '' : !text ? 'Le brouillon a été effacé.'
+    const why = !missing ? '' : !full ? 'Le brouillon a été effacé.'
       : closed ? 'Le destinataire est indisponible.' : '';
     return (
       <Stopped cause={[
@@ -744,7 +785,7 @@ export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): 
       ].join(' ')}>
         <div className="flex flex-wrap gap-x-4">
           {way('Vérifier le reçu', () => send(true), !!call)}
-          {missing && text && way('Réessayer le même envoi', () => send(false), locked || !ready)}
+          {missing && full && way('Réessayer le même envoi', () => send(false), locked || !ready)}
           {why && way('Quitter la vérification', () => {
             try {
               forget(pending);
@@ -789,13 +830,30 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
   /** The owner writes here from now on. */
   write: () => void;
 }) {
-  const { limit, ready, written, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves, waits, returns } = dialogue;
+  const { limit, overPastes, ready, written, pastes, proposals, putAway, edit, send, pending, unsaved, locked, closed, offered, leaves, waits, returns } = dialogue;
   const still = (!!pending && !leaves) || returns || closed || !offered;
   const off = locked || !!pending || !ready || unsaved;
   /** From the first box that opens, one act sends the corrections and what is written here. */
   const back = waits.length > 0;
   const act = useRef<HTMLButtonElement>(null);
   const completion = useCompletion({ scope: dialogue.scope, field, text: written, write: edit, harness: dialogue.harness, disabled: still });
+  const fullWritten = assemble(written, pastes);
+  const pasted = usePasted({
+    field,
+    words: written,
+    pastes,
+    change: ({ words: nextWords, pastes: nextPastes }) => edit(nextWords, nextPastes),
+    readOnly: still,
+    scope: `${dialogue.key}:${proposals.at(-1)?.canonical ?? ''}:${leaves ? 'leaves' : ''}`,
+    onFiles: (files) => {
+      const image = files.some((file) => file.type.startsWith('image/'));
+      dialogue.warn(
+        image
+          ? 'Un message à un agent ne prend pas d’image. Décris-la ici ou passe par le Chief.'
+          : 'Un message à un agent ne prend pas de fichier. Colle le texte ici ou passe par le Chief.',
+      );
+    },
+  });
   const larger = useLarger(field, written, () => {
     const last = proposals.length ? undefined : dialogue.entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
     return last && { who: name, when: dateLabel(last.time, dialogue.scope.board.at), body: last.body };
@@ -808,6 +866,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
         {halts(dialogue, () => onToField(field.current), stopped)}
         {line}
       </FootLine>
+      {pasted.ui}
       <div className="composer-box relative" hidden={dialogue.foldsWord} {...larger.box}>
         {larger.top}
         <About
@@ -815,9 +874,18 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
           proposals={proposals}
           disabled={!!pending || returns}
           putAway={() => {
+            pasted.reset();
             putAway();
             field.current?.focus({ preventScroll: true });
           }}
+        />
+        <PastedRow
+          pastes={pastes}
+          over={overPastes}
+          readOnly={still}
+          onOpen={pasted.open}
+          onRemove={pasted.remove}
+          className="px-2.75 pt-2.75 phone:px-3.5"
         />
         {completion.list}
         <Field
@@ -833,7 +901,17 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
           readOnly={still}
           aria-keyshortcuts="Enter Control+Enter Meta+Enter"
           onFocus={write}
+          onBlur={() => {
+            pasted.onBlur();
+            completion.field.onBlur();
+          }}
+          onPaste={pasted.onPaste}
+          onInput={(e) => {
+            pasted.onInput(e);
+            completion.field.onInput(e);
+          }}
           onKeyDown={(e) => {
+            if (pasted.onKeyDown(e)) return;
             if (completion.key(e)) return;
             if (back) {
               if (!submitsMessage(e.nativeEvent) || launches(e.nativeEvent)) return;
@@ -845,14 +923,14 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
               if (!e.repeat && !pending) void send(false);
             }
           }}
-          onChange={(e) => edit(e.target.value)}
+          onChange={(e) => pasted.onEdit(e.target.value)}
         />
         {(!back || larger.act) && (
           <div>
             {larger.act}
             {!back && (
               <>
-                  <MessageKeys text={written} stays={completion.takes || (off && !!written.trim())} />
+                  <MessageKeys text={written} stays={completion.takes || (off && !!fullWritten.trim())} />
                   <Button
                     variant={ready && !pending ? 'default' : 'outline'}
                     size="icon"

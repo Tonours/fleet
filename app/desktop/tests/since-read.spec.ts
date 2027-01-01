@@ -31,6 +31,9 @@ const sinceBtn = (page: Page) => switchGroup(page).getByRole('button', { name: /
 const allBtn = (page: Page) => switchGroup(page).getByRole('button', { name: /^Tout/ });
 const fileList = (page: Page) => sheet(page).getByRole('list', { name: 'Fichiers changés' });
 const fileRows = (page: Page) => fileList(page).locator('[data-row]:not([data-row$="/"])');
+const changeStep = (page: Page) =>
+  sheet(page).getByRole('navigation', { name: 'Dans ce travail' }).getByRole('button').filter({ hasText: /^Changement/ });
+const foot = (page: Page) => sheet(page).locator('[data-part=act]');
 
 function longFile(path: string, lines = 30): ChangedFile {
   const body = Array.from({ length: lines }, (_, i) => (i % 4 === 0 ? `+const line${i} = ${i};` : ` const keep${i} = ${i};`));
@@ -116,21 +119,30 @@ function makePullHandler({
   filesByHead,
   onSince,
   calls,
+  getBase = () => baseSha,
+  getHead,
+  getAt = () => now,
 }: {
   filesByHead: Record<string, ChangedFile[]>;
   onSince?: (req: PersonalRequest) => unknown;
   calls: PersonalRequest[];
+  getBase?: () => string;
+  getHead?: () => string;
+  getAt?: () => number;
 }) {
   return (req: PersonalRequest) => {
     calls.push(req);
+    const liveBase = getBase();
+    const liveHead = getHead?.();
+    if (liveHead && req.head !== liveHead) return { version: 1, state: 'changed' };
     if (req.since) {
       return (
         onSince?.(req) ?? {
           version: 1,
           state: 'ok',
-          at: new Date(now).toISOString(),
+          at: new Date(getAt()).toISOString(),
           head: req.head,
-          base: baseSha,
+          base: liveBase,
           since: req.since,
           rewritten: false,
           total: 0,
@@ -142,21 +154,22 @@ function makePullHandler({
     }
     const files = filesByHead[req.head] ?? [changed('src/a.ts'), changed('src/b.ts')];
     if (req.files) {
+      if (req.base && req.base !== liveBase) return { version: 1, state: 'changed' };
       const start = (req.files - 1) * 20;
       return {
         version: 1,
         state: 'ok',
-        at: new Date(now).toISOString(),
+        at: new Date(getAt()).toISOString(),
         head: req.head,
-        base: baseSha,
+        base: liveBase,
         files: files.slice(start, start + 20),
       };
     }
-    const base = personalPage(req, now);
+    const base = personalPage(req, getAt());
     if (!('detail' in base)) return base;
     return {
       ...base,
-      base: baseSha,
+      base: liveBase,
       detail: {
         ...base.detail,
         changed: files.length,
@@ -185,7 +198,10 @@ async function openPull(page: Page, title = 'Affiner les droits', fromPersonal =
 
 async function seedReadHeads(page: Page, entries: [string, string][]) {
   await page.addInitScript((pairs) => {
-    localStorage.setItem('fleet:read-heads', JSON.stringify(pairs));
+    if (!sessionStorage.getItem('since-seeded')) {
+      sessionStorage.setItem('since-seeded', '1');
+      localStorage.setItem('fleet:read-heads', JSON.stringify(pairs));
+    }
   }, entries);
 }
 
@@ -202,7 +218,24 @@ async function readStoredHeads(page: Page): Promise<[string, string][]> {
   });
 }
 
-test('older daemon and never-read PR keep today’s page unchanged; opening alone is not reading', { tag: '@flow' }, async ({ page }) => {
+const wholeC = changed('src/c.ts', {
+  patch: [
+    '@@ -1,3 +1,5 @@',
+    ' const a = 1;',
+    '-const gone = compute(1);',
+    '+const first = compute(1);',
+    '+const second = compute(2);',
+    '@@ -40,2 +42,3 @@ export function c()',
+    ' const keep = 1;',
+    '+const fresh = compute(3);',
+  ].join('\n'),
+});
+
+const deltaC = changed('src/c.ts', {
+  patch: ['@@ -41,2 +42,2 @@ export function c()', ' const keep = 1;', '-const older = compute(9);', '+const fresh = compute(3);'].join('\n'),
+});
+
+test('older daemon and unread or partially read PR keep today’s page; head is recorded only when whole change has no file left', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   const calls: PersonalRequest[] = [];
   let head = head1;
@@ -212,7 +245,11 @@ test('older daemon and never-read PR keep today’s page unchanged; opening alon
   attachPersonal(
     rig,
     makePullHandler({
-      filesByHead: { [head1]: [changed('src/a.ts'), changed('src/b.ts')], [head2]: [changed('src/a.ts'), changed('src/b.ts'), changed('src/c.ts')] },
+      filesByHead: {
+        [head1]: [changed('src/a.ts'), changed('src/b.ts')],
+        [head2]: [changed('src/a.ts'), changed('src/b.ts'), changed('src/c.ts')],
+        [head3]: [changed('src/a.ts'), changed('src/b.ts'), changed('src/c.ts'), changed('src/d.ts')],
+      },
       calls,
     }),
   );
@@ -222,12 +259,22 @@ test('older daemon and never-read PR keep today’s page unchanged; opening alon
   await expect(switchGroup(page)).toHaveCount(0);
   expect(await readStoredHeads(page)).toEqual([]);
 
+  await page.keyboard.press('l');
+  await expect(changeStep(page)).toHaveText('Changement, 1 à lire');
+  expect(await readStoredHeads(page)).toEqual([]);
+
   head = head2;
   await poll(page);
   await expect(fileRows(page)).toHaveCount(3);
   await expect(switchGroup(page)).toHaveCount(0);
 
   await page.keyboard.press('l');
+  await expect(changeStep(page)).toHaveText('Changement, 1 à lire');
+  expect(await readStoredHeads(page)).toEqual([]);
+
+  await page.keyboard.press('l');
+  await expect(changeStep(page)).toHaveText('Changement, tout lu');
+  await expect(foot(page)).toContainText('Plus aucun fichier à lire');
   await expect.poll(() => readStoredHeads(page)).toEqual([['atelier/portail#42', head2]]);
 
   sinceRead = false;
@@ -237,48 +284,43 @@ test('older daemon and never-read PR keep today’s page unchanged; opening alon
   expect(calls.filter((c) => c.since)).toEqual([]);
 });
 
-test('reading the change to its end records the head only once all pages are loaded', { tag: '@flow' }, async ({ page }) => {
+test('scrolling past folded files or reading only page 1 never records a head', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.clock.install({ time: now });
-  const calls: PersonalRequest[] = [];
-  const files22 = Array.from({ length: 22 }, (_, i) => longFile(`src/f-${String(i).padStart(2, '0')}.ts`, 18));
-  let head = head1;
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const files = Array.from({ length: 5 }, (_, i) => longFile(`src/f-${i}.ts`, 12));
 
-  const rig = await open(page, (b) => setupBoard(b, { head, sinceRead: true }), true, true, { now, today: true });
+  const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true }), true, true, { now, today: true });
   attachPersonal(
     rig,
     makePullHandler({
-      filesByHead: { [head1]: files22, [head2]: [...files22, changed('src/new.ts')] },
-      calls,
+      filesByHead: { [head2]: files },
+      calls: [],
     }),
   );
 
   await openPull(page);
-  await expect(fileRows(page)).toHaveCount(20);
-
-  await scrolls(sheet(page), 5000);
-  expect(await readStoredHeads(page)).toEqual([]);
-
-  await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
-  await expect(fileRows(page)).toHaveCount(22);
-  await scrolls(sheet(page), 6000);
-  await expect.poll(() => readStoredHeads(page)).toEqual([['atelier/portail#42', head1]]);
-
-  head = head2;
-  await poll(page);
+  await expect(fileRows(page)).toHaveCount(5);
   await expect(switchGroup(page)).toBeVisible();
-  await expect(allBtn(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(sinceBtn(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(fileList(page).locator('details[open]')).toHaveCount(0);
+
+  await scrolls(sheet(page), 4000);
+  await sheet(page).getByRole('button', { name: /^Contrôles/ }).click();
+  expect(await readStoredHeads(page)).toEqual([['atelier/portail#42', head1]]);
+
+  await page.reload();
+  await openPull(page);
+  await expect(switchGroup(page)).toBeVisible();
 });
 
-test('linear since-read shares FileChanges, marks « lu », anchors remarks, and does not remember choice across sheets', { tag: '@flow' }, async ({ page }) => {
+test('H1 & H2 · steps and merge foot reflect whole change, marks sync both ways, and unloaded whole pages load before offering marks', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await seedReadHeads(page, [
     ['atelier/portail#42', head1],
     ['atelier/portail#43', head1],
   ]);
   const calls: PersonalRequest[] = [];
-  const allFiles = [changed('src/a.ts'), changed('src/b.ts'), changed('src/c.ts')];
-  const deltaFiles = [changed('src/c.ts', { patch: '@@ -10,2 +10,3 @@ export function c()\n const keep = 1;\n-const old = 2;\n+const fresh = 3;\n+const extra = 4;' })];
+  const allFiles = [changed('src/a.ts'), changed('src/b.ts'), changed('src/d.ts'), wholeC];
 
   const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true, withAgent: true, secondPr: true }), true, true, { now, today: true });
   attachPersonal(
@@ -294,41 +336,45 @@ test('linear since-read shares FileChanges, marks « lu », anchors remarks, and
         base: baseSha,
         since: req.since,
         rewritten: false,
-        total: deltaFiles.length,
+        total: 1,
         more: false,
         truncated: false,
-        files: deltaFiles,
+        files: [deltaC],
       }),
     }),
   );
 
   await openPull(page, 'Affiner les droits', true);
-  await expect(fileRows(page)).toHaveCount(3);
-  await expect(allBtn(page)).toHaveText('Tout (3)');
+  await expect(fileRows(page)).toHaveCount(4);
+  await expect(changeStep(page)).toHaveText('Changement, 4 à lire');
+  await expect(foot(page)).toContainText('4 fichiers à lire');
+  await expect(allBtn(page)).toHaveText('Tout (4)');
   await expect(allBtn(page)).toHaveAttribute('aria-pressed', 'true');
-  await expect(sinceBtn(page)).toHaveText('Depuis ta lecture');
   expect(calls.filter((c) => c.since)).toEqual([]);
 
   await sinceBtn(page).click();
   await expect(sinceBtn(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (1)');
   await expect(fileRows(page)).toHaveCount(1);
-  await expect(fileRows(page).first()).toContainText('src/c.ts');
-  expect(calls.filter((c) => c.since)).toHaveLength(1);
-  expect(calls.find((c) => c.since)?.since).toBe(head1);
+  await expect(changeStep(page)).toHaveText('Changement, 4 à lire');
+  await expect(foot(page)).toContainText('4 fichiers à lire');
 
-  const addedLine = sheet(page).locator('[data-part=code-line][data-sign="+"]').first();
-  await expect(addedLine).toHaveAttribute('data-line', /\d+/);
-  await addedLine.click();
-  const remarkBox = sheet(page).getByRole('textbox', { name: /^Correction \d+, src\/c\.ts, ligne 11$/ });
-  await expect(remarkBox).toBeVisible();
-  await remarkBox.fill('Renomme cette variable.');
-  await remarkBox.press('Escape');
-
-  await sheet(page).getByRole('button', { name: /^Marquer lu, src\/c\.ts$/ }).click();
+  await sheet(page).getByRole('button', { name: 'Marquer lu, src/c.ts' }).click();
   await expect(fileRows(page).first()).toContainText('lu');
-  await expect(switchGroup(page)).toBeVisible();
-  await expect.poll(() => readStoredHeads(page)).toContainEqual(['atelier/portail#42', head2]);
+  await expect(changeStep(page)).toHaveText('Changement, 3 à lire');
+  await expect(foot(page)).toContainText('3 fichiers à lire');
+  await expect(foot(page)).not.toContainText('Plus aucun fichier à lire');
+  expect(await readStoredHeads(page)).toContainEqual(['atelier/portail#42', head1]);
+
+  await allBtn(page).click();
+  await expect(fileList(page).locator('[data-row="src/c.ts"] summary')).toContainText('lu');
+  await expect(fileList(page).locator('[data-row="src/a.ts"] summary')).toContainText('à lire');
+
+  await fileList(page).locator('[data-row="src/c.ts"] summary').click();
+  await sheet(page).getByRole('button', { name: 'Remettre à lire, src/c.ts' }).click();
+  await expect(changeStep(page)).toHaveText('Changement, 4 à lire');
+  await sinceBtn(page).click();
+  await expect(fileList(page).locator('[data-row="src/c.ts"] summary')).toContainText('à lire');
 
   await page.getByRole('button', { name: /^Aujourd’hui/ }).click();
   await openPull(page, 'Nettoyer les filtres');
@@ -336,10 +382,193 @@ test('linear since-read shares FileChanges, marks « lu », anchors remarks, and
   await expect(sinceBtn(page)).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('rewritten mode shows one-line notice, hides unknown line numbers, blocks remarks on unnumbered hunks, and renders absent neutrally', { tag: '@flow' }, async ({ page }) => {
+test('H2 · since view loads missing whole-change page before offering a mark for a file past page 1', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const files22 = Array.from({ length: 22 }, (_, i) => changed(`src/f-${String(i).padStart(2, '0')}.ts`));
+  const delta21 = changed('src/f-21.ts', { patch: '@@ -1,2 +1,2 @@\n-old delta\n+new delta' });
+  let releasePage2!: () => void;
+  const page2Gate = new Promise<void>((done) => {
+    releasePage2 = done;
+  });
+  let page2Requested = 0;
+
+  const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true }), true, true, { now, today: true });
+  const baseHandler = makePullHandler({
+    filesByHead: { [head2]: files22 },
+    calls: [],
+    onSince: (req) => ({
+      version: 1,
+      state: 'ok',
+      at: new Date(now).toISOString(),
+      head: req.head,
+      base: baseSha,
+      since: req.since,
+      rewritten: false,
+      total: 1,
+      more: false,
+      truncated: false,
+      files: [delta21],
+    }),
+  });
+  attachPersonal(rig, async (req) => {
+    if (!req.since && req.files === 2) {
+      page2Requested++;
+      await page2Gate;
+    }
+    return baseHandler(req);
+  });
+
+  await openPull(page);
+  await expect(fileRows(page)).toHaveCount(20);
+
+  await sinceBtn(page).click();
+  await expect(fileList(page).locator('[data-row="src/f-21.ts"]')).toBeVisible();
+  await expect.poll(() => page2Requested).toBe(1);
+  await expect(sheet(page).getByRole('button', { name: 'Marquer lu, src/f-21.ts' })).toHaveCount(0);
+
+  releasePage2();
+  const markBtn = sheet(page).getByRole('button', { name: 'Marquer lu, src/f-21.ts' });
+  await expect(markBtn).toBeVisible();
+  await markBtn.click();
+  await allBtn(page).click();
+  await expect(fileList(page).locator('[data-row="src/f-21.ts"] summary')).toContainText('lu');
+});
+
+test('M1 & M2 · linear since view says pas affichée ici for off-delta corrections and opens no correction on removed lines', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true, withAgent: true }), true, true, { now, today: true });
+  attachPersonal(
+    rig,
+    makePullHandler({
+      filesByHead: { [head2]: [wholeC] },
+      calls: [],
+      onSince: (req) => ({
+        version: 1,
+        state: 'ok',
+        at: new Date(now).toISOString(),
+        head: req.head,
+        base: baseSha,
+        since: req.since,
+        rewritten: false,
+        total: 1,
+        more: false,
+        truncated: false,
+        files: [deltaC],
+      }),
+    }),
+  );
+
+  await openPull(page, 'Affiner les droits', true);
+  const code = sheet(page).getByRole('group', { name: 'Changements de src/c.ts' });
+  await code.locator('[data-sign="+"]').first().click();
+  const remark = sheet(page).getByRole('textbox', { name: /^Correction/ });
+  await remark.fill('Sur une ligne toujours présente');
+  await remark.press('Escape');
+
+  await sinceBtn(page).click();
+  await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (1)');
+  const adrift = sheet(page).getByRole('region', { name: 'Une correction sans sa ligne' });
+  await expect(adrift).toContainText('pas affichée ici');
+  await expect(adrift).not.toContainText('disparue depuis');
+
+  const removedLine = code.locator('[data-part=code-line][data-sign="-"]').first();
+  await expect(removedLine).not.toHaveAttribute('data-line');
+  await removedLine.click();
+  await expect(fileList(page).getByRole('textbox', { name: /^Correction/ })).toHaveCount(0);
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction/ })).toHaveCount(1);
+
+  const addedLine = code.locator('[data-part=code-line][data-sign="+"]').first();
+  await expect(addedLine).toHaveAttribute('data-line', /\d+/);
+  await addedLine.click();
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction \d+, src\/c\.ts, ligne 43$/ })).toBeVisible();
+});
+
+test('H4 · base move keeps the active correction box while writing and keeps old since list until replacement arrives', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
+  let base = baseSha;
+  let minutes = 0;
   const calls: PersonalRequest[] = [];
+  let holdReplacement = false;
+  let releaseReplacement!: () => void;
+  const replacementGate = new Promise<void>((done) => {
+    releaseReplacement = done;
+  });
+
+  const rig = await open(
+    page,
+    (b) => {
+      setupBoard(b, { head: head2, sinceRead: true, withAgent: true });
+      b.at = new Date(now + minutes * 60_000).toISOString();
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  const inner = makePullHandler({
+    filesByHead: { [head2]: [wholeC] },
+    calls,
+    getBase: () => base,
+    getAt: () => now + minutes * 60_000,
+    onSince: async (req) => {
+      if (req.base && req.base !== base) return { version: 1, state: 'changed' };
+      if (holdReplacement && base === 'd'.repeat(40)) await replacementGate;
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now + minutes * 60_000).toISOString(),
+        head: req.head,
+        base,
+        since: req.since,
+        rewritten: false,
+        total: 1,
+        more: false,
+        truncated: false,
+        files: [base === 'd'.repeat(40) ? changed('src/after-base.ts') : deltaC],
+      };
+    },
+  });
+  attachPersonal(rig, inner);
+
+  await openPull(page, 'Affiner les droits', true);
+  await sinceBtn(page).click();
+  const code = sheet(page).getByRole('group', { name: 'Changements de src/c.ts' });
+  await expect(code).toBeVisible();
+  await code.locator('[data-sign="+"]').last().click();
+  const box = sheet(page).getByRole('textbox', { name: /^Correction/ });
+  await box.pressSequentially('abc');
+
+  await page.evaluate(() => {
+    const w = window as unknown as { boxRemoved: boolean };
+    w.boxRemoved = false;
+    const ta = document.activeElement!;
+    new MutationObserver(() => {
+      if (!ta.isConnected) w.boxRemoved = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+
+  base = 'd'.repeat(40);
+  minutes = 7;
+  holdReplacement = true;
+  const beforeCalls = calls.length;
+  await poll(page);
+  await expect.poll(() => calls.length).toBeGreaterThan(beforeCalls);
+
+  await page.keyboard.type('def');
+  expect(await box.inputValue()).toBe('abcdef');
+  expect(await page.evaluate(() => (window as unknown as { boxRemoved: boolean }).boxRemoved)).toBe(false);
+
+  await box.press('Escape');
+  await expect(fileList(page).locator('[data-row="src/c.ts"]')).toBeVisible();
+  releaseReplacement();
+  await expect(fileList(page).locator('[data-row="src/after-base.ts"]')).toBeVisible();
+});
+
+test('rewritten mode shows notice, hides unknown line numbers, blocks remarks on unnumbered hunks, and absent has no mark', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await seedReadHeads(page, [['atelier/portail#42', head1]]);
   const unnumberedPatch = [
     '@@ export function rates() {',
     ' const day = today();',
@@ -362,7 +591,7 @@ test('rewritten mode shows one-line notice, hides unknown line numbers, blocks r
     rig,
     makePullHandler({
       filesByHead: { [head2]: [changed('src/rates.ts'), changed('src/taxes.ts')] },
-      calls,
+      calls: [],
       onSince: (req) => ({
         version: 1,
         state: 'ok',
@@ -405,23 +634,25 @@ test('rewritten mode shows one-line notice, hides unknown line numbers, blocks r
 
   const absentRow = fileList(page).locator('[data-row="src/removed-from-diff.ts"]');
   await expect(absentRow).toContainText('plus dans le changement');
+  await expect(absentRow.locator('summary')).not.toContainText(/à lire|lu$/);
   await absentRow.locator('summary').click();
   await expect(absentRow).toContainText('Ce fichier ne figure plus dans le changement de cette PR.');
   await expect(absentRow).not.toContainText(/supprimé par|retiré par/i);
+  await expect(absentRow.getByRole('button', { name: /Marquer lu/ })).toHaveCount(0);
 });
 
-test('gone falls back to the whole change with its exact notice; truncated warns; empty offers Tout one press away', { tag: '@flow' }, async ({ page }) => {
+test('M4 · gone restores whole-change scroll place with its notice; truncated warns; empty offers Tout one press away', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await seedReadHeads(page, [['atelier/portail#42', head1]]);
-  const calls: PersonalRequest[] = [];
   let mode: 'gone' | 'truncated' | 'empty' | 'empty-truncated' = 'gone';
+  const eightFiles = Array.from({ length: 8 }, (_, i) => longFile(`src/f-${i}.ts`, 35));
 
   const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true }), true, true, { now, today: true });
   attachPersonal(
     rig,
     makePullHandler({
-      filesByHead: { [head2]: [changed('src/one.ts'), changed('src/two.ts')] },
-      calls,
+      filesByHead: { [head2]: eightFiles },
+      calls: [],
       onSince: (req) => {
         if (mode === 'gone') {
           return { version: 1, state: 'gone', at: new Date(now).toISOString(), head: req.head, base: baseSha, since: req.since };
@@ -438,7 +669,7 @@ test('gone falls back to the whole change with its exact notice; truncated warns
             total: 1,
             more: false,
             truncated: true,
-            files: [changed('src/one.ts')],
+            files: [eightFiles[0]],
           };
         }
         return {
@@ -459,9 +690,15 @@ test('gone falls back to the whole change with its exact notice; truncated warns
   );
 
   await openPull(page);
-  await sinceBtn(page).click();
+  await expect(fileRows(page)).toHaveCount(8);
+  await scrolls(sheet(page), 300);
+  const wasTop = await sheet(page).evaluate((el) => el.scrollTop);
+  expect(wasTop).toBeGreaterThanOrEqual(250);
+
+  await sinceBtn(page).evaluate((el) => (el as HTMLButtonElement).click());
   await expect(sheet(page).locator('[data-part=since-gone]')).toHaveText('La version que tu avais lue n’est plus dans cette PR.');
-  await expect(fileRows(page)).toHaveCount(2);
+  await expect(fileRows(page)).toHaveCount(8);
+  await expect.poll(() => sheet(page).evaluate((el) => el.scrollTop)).toBe(wasTop);
 
   mode = 'truncated';
   await page.reload();
@@ -477,10 +714,10 @@ test('gone falls back to the whole change with its exact notice; truncated warns
   await sinceBtn(page).click();
   await expect(sheet(page).locator('[data-part=since-empty]')).toContainText('Rien n’a changé depuis ta lecture.');
   await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (0)');
-  await sheet(page).getByRole('button', { name: 'Voir tout (2)' }).click();
+  await sheet(page).getByRole('button', { name: 'Voir tout (8)' }).click();
   await expect(allBtn(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(allBtn(page)).toBeFocused();
-  await expect(fileRows(page)).toHaveCount(2);
+  await expect(fileRows(page)).toHaveCount(8);
 
   mode = 'empty-truncated';
   await page.reload();
@@ -490,24 +727,27 @@ test('gone falls back to the whole change with its exact notice; truncated warns
   await expect(sheet(page).locator('[data-part=since-empty]')).toContainText('Aucun changement trouvé dans la partie lue.');
 });
 
-test('pages of 20 with more, retry after unavailable, and head moved meanwhile', { tag: '@flow' }, async ({ page }) => {
+test('M3 & L1 · pages of 20, retry focuses the switch, and changed with same head reloads detail without claiming a new commit', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await seedReadHeads(page, [['atelier/portail#42', head1]]);
   const calls: PersonalRequest[] = [];
   const sinceFiles = Array.from({ length: 23 }, (_, i) => changed(`src/s-${String(i).padStart(2, '0')}.ts`));
   let failPage1 = true;
   let failPage2 = true;
-  let respondChanged = false;
-  let head = head2;
+  let base = baseSha;
+  let liveHead = head2;
+  let boardHead = head2;
 
-  const rig = await open(page, (b) => setupBoard(b, { head, sinceRead: true }), true, true, { now, today: true });
+  const rig = await open(page, (b) => setupBoard(b, { head: boardHead, sinceRead: true }), true, true, { now, today: true });
   attachPersonal(
     rig,
     makePullHandler({
       filesByHead: { [head2]: sinceFiles, [head3]: [changed('src/v3.ts')] },
       calls,
+      getBase: () => base,
+      getHead: () => liveHead,
       onSince: (req) => {
-        if (respondChanged) return { version: 1, state: 'changed' };
+        if (req.base && req.base !== base) return { version: 1, state: 'changed' };
         const p = req.files ?? 1;
         if (p === 1 && failPage1) return { version: 1, state: 'unavailable' };
         if (p === 2 && failPage2) return { version: 1, state: 'unavailable' };
@@ -517,7 +757,7 @@ test('pages of 20 with more, retry after unavailable, and head moved meanwhile',
           state: 'ok',
           at: new Date(now).toISOString(),
           head: req.head,
-          base: baseSha,
+          base,
           since: req.since,
           rewritten: false,
           total: sinceFiles.length,
@@ -532,10 +772,13 @@ test('pages of 20 with more, retry after unavailable, and head moved meanwhile',
   await openPull(page);
   await sinceBtn(page).click();
 
-  await expect(sheet(page).locator('[data-part=since-problem]')).toContainText('Impossible de lire les changements depuis ta lecture.');
+  const retryBtn = sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' });
+  await expect(retryBtn).toBeVisible();
   failPage1 = false;
-  await sheet(page).locator('[data-part=since-problem]').getByRole('button', { name: 'Réessayer' }).click();
+  await retryBtn.focus();
+  await page.keyboard.press('Enter');
   await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (23)');
+  await expect(sinceBtn(page)).toBeFocused();
   await expect(fileRows(page)).toHaveCount(20);
   await expect(sheet(page)).toContainText('20 fichiers sur 23');
 
@@ -548,14 +791,25 @@ test('pages of 20 with more, retry after unavailable, and head moved meanwhile',
   await expect(fileRows(page)).toHaveCount(23);
   await expect(sheet(page).getByRole('button', { name: 'Fichiers suivants' })).toHaveCount(0);
 
-  respondChanged = true;
   await page.reload();
   await openPull(page);
+  await expect(fileRows(page)).toHaveCount(20);
+  base = 'd'.repeat(40);
   await sinceBtn(page).click();
-  await expect(sheet(page).locator('[data-part=since-changed]')).toContainText('Un nouveau commit vient d’arriver.');
+  await expect(sinceBtn(page)).toHaveText('Depuis ta lecture (23)');
+  await expect(sheet(page).locator('[data-part=since-changed]')).toHaveCount(0);
+  await expect(fileRows(page)).toHaveCount(20);
 
-  respondChanged = false;
-  head = head3;
+  base = 'e'.repeat(40);
+  await sheet(page).getByRole('button', { name: 'Fichiers suivants' }).click();
+  await expect(fileRows(page)).toHaveCount(20);
+  await expect(sheet(page).locator('[data-part=since-changed]')).toHaveCount(0);
+
+  liveHead = head3;
+  await page.reload();
+  await openPull(page);
+  await expect(sheet(page)).toContainText('La révision a changé');
+  boardHead = head3;
   await poll(page);
   await expect(allBtn(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(fileRows(page)).toHaveCount(1);
@@ -635,7 +889,6 @@ test('delayed loader waits 300 ms and reader scroll place is kept when switching
 test('keyboard navigation, phone viewports (390 px and 844×390), and reduced motion', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
   await seedReadHeads(page, [['atelier/portail#42', head1]]);
-  const calls: PersonalRequest[] = [];
   const sinceFiles: ChangedFile[] = [
     { path: 'src/rates.ts', status: 'modified', partial: false, patch: '@@ export function rates()\n-old\n+new' },
     { path: 'src/gone.ts', status: 'absent', partial: false, patch: null },
@@ -646,7 +899,7 @@ test('keyboard navigation, phone viewports (390 px and 844×390), and reduced mo
     rig,
     makePullHandler({
       filesByHead: { [head2]: [changed('src/rates.ts'), changed('src/other.ts')] },
-      calls,
+      calls: [],
       onSince: (req) => ({
         version: 1,
         state: 'ok',
@@ -702,14 +955,13 @@ test('touch targets are at least 44 px under a coarse pointer in both themes', {
   const page = await context.newPage();
   await page.clock.install({ time: now });
   await seedReadHeads(page, [['atelier/portail#42', head1]]);
-  const calls: PersonalRequest[] = [];
 
   const rig = await open(page, (b) => setupBoard(b, { head: head2, sinceRead: true }), true, true, { now, today: true });
   attachPersonal(
     rig,
     makePullHandler({
       filesByHead: { [head2]: [changed('src/rates.ts')] },
-      calls,
+      calls: [],
       onSince: (req) => ({
         version: 1,
         state: 'ok',
@@ -762,7 +1014,6 @@ test.describe('visual captures for manual inspection', () => {
         const page = await context.newPage();
         await page.clock.install({ time: now });
         await seedReadHeads(page, [['atelier/portail#42', head1]]);
-        const calls: PersonalRequest[] = [];
         const rewrittenFiles: ChangedFile[] = [
           { path: 'src/rates.ts', status: 'modified', partial: false, patch: '@@ export function rates() {\n const day = today();\n-  return oldRates(day);\n+  return newRates(day);' },
           { path: 'src/removed.ts', status: 'absent', partial: false, patch: null },
@@ -772,7 +1023,7 @@ test.describe('visual captures for manual inspection', () => {
           rig,
           makePullHandler({
             filesByHead: { [head2]: [changed('src/rates.ts'), changed('src/other.ts')] },
-            calls,
+            calls: [],
             onSince: (req) => ({
               version: 1,
               state: 'ok',

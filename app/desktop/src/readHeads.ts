@@ -82,7 +82,7 @@ export const readHeads = defaultStore.get;
 export const readHead = defaultStore.headOf;
 /** Subscribes to the last read commit SHA of one pull request. */
 export const useReadHead = defaultStore.useHead;
-/** Records the commit SHA on which the owner marked a file read or read the change to its end. */
+/** Records the commit SHA whose whole change had no file left to read. */
 export const recordReadHead = defaultStore.record;
 /** Whether this device refused to persist the latest read-head update. */
 export const readHeadsRefused = defaultStore.refused;

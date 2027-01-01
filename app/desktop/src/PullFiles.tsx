@@ -209,6 +209,8 @@ interface Corrects {
   desk: Desk;
   /** Whether what they write can leave: without that, no line is a way to it. */
   corrects: boolean;
+  /** In linear since-read mode, removed lines belong to an earlier commit and cannot open corrections. */
+  noRemoved?: boolean;
   /** The margin where it stands, level with its line. Without one it is under it. */
   margin?: HTMLElement | null;
 }
@@ -223,8 +225,10 @@ export type Came = { hand?: Version; keys?: Version; led?: Version };
 /** What holds the place of these corrections on the page, when it is their line. */
 const targetOf = (here: readonly Correction[]) => (here.length ? 'remark:' + (here.find((one) => !one.sent) ?? here[0]).id : undefined);
 
+const canCorrect = (line: Line | Same, noRemoved = false) => isLine(line) && (!noRemoved || line.sign !== '-');
+
 /** One line, with the numbers of what is asked there. One that can be corrected takes the focus. */
-const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = [], target?: string) =>
+const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, here: readonly Correction[] = [], target?: string, noRemoved = false) =>
   'same' in line ? (
     <span key={i} data-part="same">
       <span>
@@ -236,10 +240,10 @@ const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, he
       key={i}
       data-part="code-line"
       data-sign={line.sign?.trim() || undefined}
-      data-line={isLine(line) ? i : undefined}
+      data-line={canCorrect(line, noRemoved) ? i : undefined}
       data-target={target}
       data-corrected={here.length ? '' : undefined}
-      tabIndex={corrects && isLine(line) ? -1 : undefined}
+      tabIndex={corrects && canCorrect(line, noRemoved) ? -1 : undefined}
     >
       <span data-part="number">
         <span>{line.was}</span>
@@ -263,10 +267,11 @@ const drawn = (path: string, corrects: boolean, line: Line | Same, i: number, he
  * A snapshot draws the page again every few seconds, and the changes of a commit stay the same. A correction draws its line
  * alone, and its box under it.
  */
-const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }: { path: string; patch: string } & Corrects) {
+const Lines = memo(function Lines({ path, patch, head, desk, corrects, noRemoved = false, margin }: { path: string; patch: string } & Corrects) {
   const lines = useMemo(() => patchLines(patch), [patch]);
-  const all = useMemo(() => lines.map((line, i) => drawn(path, corrects, line, i)), [path, lines, corrects]);
-  const own = desk.useFile(path, head);
+  const all = useMemo(() => lines.map((line, i) => drawn(path, corrects, line, i, [], undefined, noRemoved)), [path, lines, corrects, noRemoved]);
+  const rawOwn = desk.useFile(path, head);
+  const own = useMemo(() => (noRemoved ? rawOwn.filter((one) => one.line.now !== undefined) : rawOwn), [rawOwn, noRemoved]);
   const under = useMemo(() => {
     const found = new Map<number, Correction[]>();
     for (const one of own) {
@@ -279,8 +284,8 @@ const Lines = memo(function Lines({ path, patch, head, desk, corrects, margin }:
     const here = under.get(i);
     if (!here) return line;
     return margin
-      ? drawn(path, corrects, lines[i], i, here, targetOf(here))
-      : [drawn(path, corrects, lines[i], i, here), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)];
+      ? drawn(path, corrects, lines[i], i, here, targetOf(here), noRemoved)
+      : [drawn(path, corrects, lines[i], i, here, undefined, noRemoved), ...here.map((one) => <Remark key={one.id} desk={desk} one={one} />)];
   });
 });
 
@@ -300,8 +305,8 @@ function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Co
 }
 
 /** The corrections of these files, in the margin of the page: the files are unfolded, and their lines are there. */
-function Levels({ files, head, desk, margin }: { files: ChangedFile[]; margin: HTMLElement } & Pick<Corrects, 'head' | 'desk'>) {
-  const own = desk.useAll(head).filter((one): one is LineCorrection => !isPoint(one));
+function Levels({ files, head, desk, margin, noRemoved = false }: { files: ChangedFile[]; margin: HTMLElement; noRemoved?: boolean } & Pick<Corrects, 'head' | 'desk'>) {
+  const own = desk.useAll(head).filter((one): one is LineCorrection => !isPoint(one) && (!noRemoved || one.line.now !== undefined));
   const all = files.flatMap(({ path, patch }) => {
     const lines = patchLines(patch ?? '');
     const here = own.filter(({ file }) => file === path).map((one) => ({ one, at: foundAt(lines, one) ?? -1 }));
@@ -474,6 +479,8 @@ export function FileChanges({
   files,
   total,
   incomplete = false,
+  versionKey,
+  reportCount = true,
   first,
   chosen,
   fold,
@@ -481,12 +488,11 @@ export function FileChanges({
   came,
   next,
   holder,
-  onMarkRead,
-  onReadEnd,
   ref,
   head,
   desk,
   corrects,
+  noRemoved = false,
   margin,
 }: {
   /** The pull request: a file of another one with the same changes is another file to read. */
@@ -499,6 +505,10 @@ export function FileChanges({
   total: number;
   /** Whether the list itself is incomplete (for example, a truncated since-read comparison). */
   incomplete?: boolean;
+  /** Optional version key resolver (used by the since-read view to share whole-change mark keys). */
+  versionKey?: (file: ChangedFile) => string | undefined;
+  /** Whether this list reports its unread count to `holder.left` (the steps and merge foot). */
+  reportCount?: boolean;
   /** How many files are unfolded at first. */
   first: number;
   /** What the owner folded and unfolded, by row. */
@@ -511,30 +521,44 @@ export function FileChanges({
   /** The way to the files that are not received yet. */
   next?: RefObject<HTMLElement | null>;
   holder?: Holder;
-  /** Called when the owner marks one or more files as read. */
-  onMarkRead?: () => void;
-  /** Called when the owner scrolls a complete change list to its end. */
-  onReadEnd?: () => void;
   ref?: Ref<HTMLElement>;
 } & Corrects) {
   const heading = useId();
   const letters = useSingleKeys();
   const read = useFilesRead();
-  const versions = useMemo(() => new Map(files.map((file) => [file, versionOf(file, id, compared)])), [files, id, compared]);
+  const versions = useMemo(
+    () =>
+      new Map(
+        files.map((file) => [
+          file,
+          file.status === 'absent' ? undefined : versionKey ? versionKey(file) : versionOf(file, id, compared),
+        ]),
+      ),
+    [files, id, compared, versionKey],
+  );
   const groups = useMemo(() => byFolder(files, total), [files, total]);
-  const own = groups.filter(({ made }) => !made).flatMap(({ files }) => files);
-  const isRead = (file: ChangedFile) => read.has(versions.get(file)!);
-  const open = unfolded(groups, first, isRead, chosen);
+  const nonTool = groups.filter(({ made }) => !made).flatMap(({ files }) => files);
+  const own = nonTool.filter((file) => versions.get(file) !== undefined);
+  const isRead = (file: ChangedFile) => {
+    const key = versions.get(file);
+    return key !== undefined && read.has(key);
+  };
+  const open = unfolded(groups, first, (file) => file.status === 'absent' || isRead(file), chosen);
   const left = own.filter((file) => !isRead(file)).length;
   const all = files.length === total && !incomplete;
-  const [before, unread, after] = filesSay({ total, received: files.length, made: files.length - own.length, left });
+  const hasUnkeyed = nonTool.some((file) => file.status !== 'absent' && versions.get(file) === undefined);
+  const onlyAbsent = nonTool.length > 0 && own.length === 0 && !hasUnkeyed;
+  const [before, unread, after] =
+    onlyAbsent || (hasUnkeyed && left === 0)
+      ? [`${figure(total)} fichier${total > 1 ? 's' : ''}`, '', '']
+      : filesSay({ total, received: files.length, made: files.length - nonTool.length, left });
 
   const list = useRef<HTMLUListElement>(null);
   const at = (row: string) => list.current!.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`);
   const groupOf = (file: ChangedFile) => groups.find(({ files }) => files.includes(file))!;
   /** From what this device keeps: a second press can come before the page has drawn the first one. */
-  const toRead = (among = own) => among.filter((file) => !filesRead().has(versions.get(file)!));
-  const now = (file: ChangedFile): Version => ({ file: `${id} ${file.path}`, version: versions.get(file)! });
+  const toRead = (among = own) => among.filter((file) => versions.get(file) !== undefined && !filesRead().has(versions.get(file)!));
+  const now = (file: ChangedFile): Version => ({ file: `${id} ${file.path}`, version: versions.get(file) ?? '' });
 
   /**
    * Unfolds a file by its row and gives the keyboard to its lines. Unless it already shows whole, the page starts at the
@@ -561,10 +585,14 @@ export function FileChanges({
 
   /** What was read folds, with its folder once nothing is left in it. The next one to read unfolds: the first one below, or else the first one. */
   function goOn(marked: ChangedFile[]) {
+    const keys = marked.flatMap((file) => {
+      const key = versions.get(file);
+      return key ? [key] : [];
+    });
+    if (!keys.length) return;
     const last = marked.at(-1)!;
     const group = groupOf(last);
-    markRead(marked.map((file) => versions.get(file)!), true);
-    onMarkRead?.();
+    markRead(keys, true);
     const rows = marked.map(({ path }): [string, undefined] => [path, undefined]);
     if (!toRead(group.files).length) rows.push([folderRow(group), undefined]);
     const rest = toRead();
@@ -573,22 +601,6 @@ export function FileChanges({
     flushSync(() => fold(rows));
     (next?.current ?? (at(last.path) ?? at(folderRow(group)))!.querySelector('summary')!).focus();
   }
-
-  const reachedEnd = useEffectEvent(() => onReadEnd?.());
-  useEffect(() => {
-    if (!active || !all || !files.length || !onReadEnd) return;
-    const ul = list.current;
-    const scroller = ul?.closest<HTMLElement>('.scroller');
-    if (!ul || !scroller) return;
-    const onScroll = (event: Event) => {
-      if (!event.isTrusted || scroller.scrollTop <= 0) return;
-      const box = ul.getBoundingClientRect();
-      const view = scroller.getBoundingClientRect();
-      if (box.height > 0 && box.bottom >= view.top && box.bottom <= view.bottom + 4) reachedEnd();
-    };
-    scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
-  }, [active, all, files.length, Boolean(onReadEnd)]);
 
   /**
    * A press counts for the version that was there when the hand or the keyboard came. What took its place since shows
@@ -705,6 +717,7 @@ export function FileChanges({
     const { path, patch } = file;
     const base = path.lastIndexOf('/') + 1;
     const inside = group.folder !== undefined;
+    const key = versions.get(file);
     const done = isRead(file);
     return (
       <Fold
@@ -722,15 +735,21 @@ export function FileChanges({
             {!open.has(path) && <Asked files={[file]} head={head} desk={desk} />}
           </>
         }
-        state={group.made ? !inside && <State left={false}>écrit par un outil</State> : <State left={!done}>{done ? 'lu' : 'à lire'}</State>}
+        state={
+          group.made ? (
+            !inside && <State left={false}>écrit par un outil</State>
+          ) : key !== undefined ? (
+            <State left={!done}>{done ? 'lu' : 'à lire'}</State>
+          ) : null
+        }
       >
-        {patch && <Diff path={path} patch={patch} head={head} desk={desk} corrects={corrects} margin={margin} />}
+        {patch && <Diff path={path} patch={patch} head={head} desk={desk} corrects={corrects} noRemoved={noRemoved} margin={margin} />}
         {!isWhole(file) && (
           <p className={cn('m-0 px-(--inset) py-2', !patch && 'border-t')}>
             <Rest file={file} url={url} />
           </p>
         )}
-        {!group.made && <div className="px-(--inset) pb-2">{mark(file)}</div>}
+        {!group.made && key !== undefined && <div className="px-(--inset) pb-2">{mark(file)}</div>}
       </Fold>
     );
   };
@@ -739,9 +758,10 @@ export function FileChanges({
   const count = left || (all && own.length) ? left : undefined;
   const tell = useEffectEvent((files?: number) => holder?.left(files));
   useLayoutEffect(() => {
+    if (!reportCount) return;
     tell(count);
     return () => tell();
-  }, [count]);
+  }, [reportCount, count]);
 
   const said = (
     <>
@@ -792,7 +812,8 @@ export function FileChanges({
         {groups.map((group) => {
           if (group.folder === undefined) return group.files.map(row(group));
           const name = folderRow(group);
-          const rest = group.made ? [] : group.files.filter((file) => !isRead(file));
+          const keyed = group.made ? [] : group.files.filter((file) => versions.get(file) !== undefined);
+          const rest = keyed.filter((file) => !isRead(file));
           const { length } = group.files;
           return (
             <Fold
@@ -810,7 +831,13 @@ export function FileChanges({
                   {!open.has(name) && <Asked files={group.files} head={head} desk={desk} />}
                 </>
               }
-              state={<State left={rest.length > 0}>{group.made ? 'ne se relisent pas' : rest.length ? figure(rest.length) + ' à lire' : 'lu'}</State>}
+              state={
+                group.made ? (
+                  <State left={false}>ne se relisent pas</State>
+                ) : keyed.length > 0 ? (
+                  <State left={rest.length > 0}>{rest.length ? figure(rest.length) + ' à lire' : 'lu'}</State>
+                ) : null
+              }
             >
               <ul className="m-0 list-none p-0">
                 {rest.length > 5 && (
@@ -831,6 +858,7 @@ export function FileChanges({
             files={groups.filter((group) => group.folder === undefined || open.has(folderRow(group))).flatMap(({ files }) => files).filter(({ path }) => open.has(path))}
             head={head}
             desk={desk}
+            noRemoved={noRemoved}
             margin={margin}
           />
         )}
@@ -846,11 +874,13 @@ const lost = { same: 'pas affichée ici', unknown: 'pas affichée ici', changed:
  * The corrections whose line does not show, over the files. Each one has the code that it is about, and is written and sent
  * as under its line.
  */
-export function Adrift({ items, files, all, desk }: {
+export function Adrift({ items, files, all, delta = false, desk }: {
   items: readonly LineCorrection[];
   files: readonly ChangedFile[];
   /** Every file is there. */
   all: boolean;
+  /** In the since-read view, off-delta lines stay « pas affichée ici » and never claim « disparue depuis ». */
+  delta?: boolean;
   desk: Desk;
 }) {
   const heading = useId();
@@ -877,7 +907,7 @@ export function Adrift({ items, files, all, desk }: {
         {items.map((one) => {
           const { id, file, line } = one;
           const base = file.lastIndexOf('/') + 1;
-          const { state } = became(one, files.find(({ path }) => path === file), all);
+          const { state } = delta ? { state: 'unknown' as const } : became(one, files.find(({ path }) => path === file), all);
           return (
             <li key={id} className="border-t">
               <p className="m-0 flex flex-wrap items-baseline gap-x-2.5 bg-(--band) px-(--inset) py-1.5 text-sm wrap-anywhere text-muted-foreground">

@@ -168,8 +168,8 @@ const reply = '[data-part=message]';
 test('an owner who goes up slowly while a reply is written stays there, until they are back at its end', { tag: '@flow' }, async ({ page }) => {
   await full(page);
   const main = page.getByRole('main');
-  for (const rest of [700, 0]) {
-    expect(await climb(main, reply, [2, 1], { rest })).toEqual({ by: 12, left: 12 + 2 * 28 });
+  for (const [rest, busy] of [[700, 0], [0, 0], [0, 600], [700, 600]]) {
+    expect(await climb(main, reply, [2, 1], { rest, busy }), `a rest of ${rest} ms, busy for ${busy} ms`).toEqual({ by: 12, left: 12 + 2 * 28 });
     await roll(main, 60, 5);
   }
   expect(await climb(main, reply, [0])).toEqual({ by: -28, left: 0 });

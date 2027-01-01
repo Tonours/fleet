@@ -30,6 +30,8 @@ export function hand() {
   let way = 0;
   /** When they last led the page up. */
   let rose = -Infinity;
+  /** The first wheel up since the page last went up: its step is still to be told. */
+  let awaits = -Infinity;
   /** How far up it has gone without a rest, and when it last did. */
   let risen = 0;
   let moved = -Infinity;
@@ -67,6 +69,8 @@ export function hand() {
     way = deltaY;
     peak = anew ? step : Math.max(0.9 * peak, step);
     rose = deltaY < 0 ? told : -Infinity;
+    if (deltaY > 0) awaits = -Infinity;
+    else if (told - awaits >= late) awaits = told;
     if (deltaY > 0) risen = Math.min(0, risen);
   };
   const draws = () => {
@@ -103,6 +107,7 @@ export function hand() {
       left = false;
       risen = -Infinity;
       ahead = 0;
+      awaits = -Infinity;
     },
     /** It left: the view follows it. What is refused leaves the page to its scroll. */
     leaves() {
@@ -119,9 +124,14 @@ export function hand() {
     /** The page went `up` by as much. It says so itself: what they scroll can be a box in it. */
     went(up: number) {
       if (up <= 0) return;
-      risen = (recent(moved) ? risen : Math.min(0, risen)) + up;
+      const now = performance.now();
+      /** A busy window tells of a step long after its wheel: it goes with the steps made around that wheel. */
+      const waited = now - awaits < late;
+      risen = ((waited ? awaits : now) - moved < slow ? risen : Math.min(0, risen)) + up;
+      if (waited) rose = now;
+      awaits = -Infinity;
       ahead = up;
-      moved = performance.now();
+      moved = now;
     },
     /** A key is about to take them up. Safari gives that up if something says where the page is before it goes. */
     get starts() {

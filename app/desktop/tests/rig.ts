@@ -242,11 +242,12 @@ export const roll = (box: Locator, from: number, steps: number, busy = false) =>
 
 /**
  * A mouse whose wheel is turned slowly up while a reply is written: a line comes at its end with the last notch of
- * each of these `turns`, before the browser tells of the scroll, or after a `rest`. How far down that reply went in the
- * window, and how far its end is then.
+ * each of these `turns`, before the browser tells of the scroll, or after a `rest`. When `busy`, the window does
+ * something else for as long after that notch, and tells of it late. How far down that reply went in the window, and
+ * how far its end is then.
  */
-export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, line = 28 } = {}) =>
-  box.evaluate(async (el, [reply, turns, rest, line]) => {
+export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, busy = 0, line = 28 } = {}) =>
+  box.evaluate(async (el, [reply, turns, rest, busy, line]) => {
     const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
     const last = [...el.querySelectorAll<HTMLElement>(reply)].at(-1)!;
     const { top } = last.getBoundingClientRect();
@@ -256,6 +257,7 @@ export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, 
         el.dispatchEvent(new WheelEvent('wheel', { deltaY: -4, bubbles: true }));
         el.scrollTop -= 4;
       }
+      for (const until = performance.now() + busy; performance.now() < until; );
       if (rest) await new Promise((done) => setTimeout(done, rest));
       last.style.paddingBottom = `${parseFloat(getComputedStyle(last).paddingBottom) + line}px`;
       await drawn();
@@ -264,7 +266,7 @@ export const climb = (box: Locator, reply: string, turns: number[], { rest = 0, 
       by: Math.round(last.getBoundingClientRect().top - top),
       left: Math.round(el.scrollHeight - el.clientHeight - el.scrollTop),
     };
-  }, [reply, turns, rest, line] as const);
+  }, [reply, turns, rest, busy, line] as const);
 
 /**
  * A key that leads up, pressed while a reply is written. A Mac takes the page up by these `steps`, from a moment later,

@@ -20,6 +20,13 @@ pub(crate) fn decision(method: &str, params: &Value) -> Option<String> {
             ));
         }
         (line::ACT, "improve", _) => "Lancer cette amélioration",
+        (line::ACT, "learn", _) => match params["change"]["kind"].as_str() {
+            Some("launch") => "Lancer cette amélioration",
+            Some("dismiss") => "Écarter cette amélioration",
+            Some("activate") => "Confirmer la mise en service",
+            Some("verdict") => "Enregistrer ce bilan",
+            _ => "Enregistrer cette observation",
+        },
         (line::ACT, "abandon", _) => "Abandonner cet ordre",
         (PLAN, _, "approve") => "Valider ce plan",
         (PLAN, _, "authorize") => "Autoriser la prise en charge Linear",
@@ -92,6 +99,7 @@ mod tests {
                 "desktop-order start",
                 "desktop-order abandon",
                 "desktop-order improve",
+                "desktop-order learn",
                 "approve",
                 "desktop-plan authorize",
                 "desktop-plan approve",

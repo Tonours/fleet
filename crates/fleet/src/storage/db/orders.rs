@@ -21,6 +21,11 @@ impl OrderPhase {
     }
 }
 
+pub(crate) enum OrderWindow<'a> {
+    Before(&'a studies::StudyBoundary, &'a Learning),
+    After(&'a Learning),
+}
+
 /// What an order start adds to its thread's row, in the same transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewOrder {
@@ -130,10 +135,12 @@ pub(super) fn admit_order_on(
     order: &NewOrder,
     thread: &NewThread,
     at: &str,
+    provenance: Option<&Value>,
+    checkout: Option<&str>,
 ) -> Res<()> {
     execute(
         conn,
-        "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?)",
+        "INSERT INTO factory_orders (id, request, project, slug, repo, thread, tier, recipe, recipe_digest, phase, seq, created_at, checkout) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?)",
         params![
             order.id,
             order.request,
@@ -145,7 +152,8 @@ pub(super) fn admit_order_on(
             order.recipe,
             order.recipe_digest,
             OrderPhase::Planning,
-            at
+            at,
+            checkout
         ],
     )?;
     // An order asks for its plan: a crash after this row must not lose that.
@@ -160,15 +168,86 @@ pub(super) fn admit_order_on(
         admitted[name] = text.clone();
     }
     add_fact(conn, &order.id, 1, "phase", "owner", &admitted, at)?;
-    add_fact(
-        conn,
-        &order.id,
-        2,
-        "phase",
-        "daemon",
-        &json!({"phase": OrderPhase::Planning, "thread": thread.id}),
-        at,
+    let mut planning = json!({"phase": OrderPhase::Planning, "thread": thread.id});
+    if let Some(snapshot) = provenance {
+        planning["provenance"] = snapshot.clone();
+        planning["provenance"]["requested"] = json!({
+            "model": thread.model, "effort": thread.effort,
+            "harness": thread.harness, "profile": thread.profile,
+        });
+    }
+    add_fact(conn, &order.id, 2, "phase", "daemon", &planning, at)
+}
+
+// Closure writes the final non-cost fact in the same transaction. An
+// accounting update never moves the order. Rows without facts come last,
+// in admission order, and still have a stable pagination key.
+const CLOSURES: &str = "SELECT o.id, o.rowid AS admitted,
+        COALESCE((SELECT MAX(seq) FROM factory_facts
+                  WHERE order_id = o.id AND kind <> 'cost'), 0) AS ended
+    FROM factory_orders o WHERE o.closed_at IS NOT NULL";
+
+/// A session tied to another admission rules out that question, even
+/// when its thread or project alone would still match.
+const COMPATIBLE_QUESTION: &str = "q.from_thread = o.thread AND (q.factory_order = o.id OR (
+    q.factory_order IS NULL AND (q.project IS NULL OR q.project = o.project)
+    AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.session_id AND s.thread = o.thread
+        AND s.factory_order IS NOT NULL AND s.factory_order <> o.id)))";
+const ADMITTED_THREAD: &str = "t.id = o.thread AND t.created_at = o.created_at
+    AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo";
+
+/// At pruning, a bound question can still add to the saved total when
+/// answered. At closure the fact is final, so even a bound open question
+/// makes the count unknown.
+fn owner_questions(pruning: bool) -> String {
+    let open = if pruning {
+        "q.factory_order IS NULL AND q.status = 'open'"
+    } else {
+        "q.status = 'open'"
+    };
+    format!(
+        "CASE WHEN EXISTS (SELECT 1 FROM questions q WHERE {COMPATIBLE_QUESTION}
+            AND ((q.factory_order IS NULL AND q.answered_by = 'owner') OR ({open})))
+         THEN NULL WHEN o.thread_pruned = 1 THEN o.pruned_owner_questions
+         ELSE (SELECT (SELECT count(*) FROM questions q WHERE q.from_thread = t.id
+                        AND q.factory_order = o.id AND q.answered_by = 'owner')
+               FROM threads t WHERE {ADMITTED_THREAD}) END"
     )
+}
+
+/// Record thread loss for every order. Open orders also keep their question
+/// count so later reuse of the thread id cannot replace that observation.
+pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn ToSql) -> Res<()> {
+    execute(
+        conn,
+        &format!(
+            "UPDATE factory_orders AS o SET thread_pruned = 1,
+                pruned_owner_questions = CASE WHEN o.closed_at IS NULL THEN {}
+                    ELSE o.pruned_owner_questions END
+             WHERE o.thread_pruned = 0 AND o.thread IN ({gone})
+               AND EXISTS (SELECT 1 FROM threads t WHERE {ADMITTED_THREAD})",
+            owner_questions(true)
+        ),
+        [value],
+    )?;
+    Ok(())
+}
+
+/// General pruning can leave an open question answerable. A delayed
+/// owner answer either adds to the saved total or makes it unknown.
+pub(super) fn keep_late_owner_answer(conn: &Connection, question: &str) -> Res<()> {
+    execute(
+        conn,
+        &format!(
+            "UPDATE factory_orders AS o SET pruned_owner_questions = CASE
+                 WHEN o.id = (SELECT factory_order FROM questions WHERE id = ?1)
+                 THEN o.pruned_owner_questions + 1 END
+             WHERE o.closed_at IS NULL AND o.pruned_owner_questions IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM questions q WHERE q.id = ?1 AND {COMPATIBLE_QUESTION})"
+        ),
+        [question],
+    )?;
+    Ok(())
 }
 
 impl Storage {
@@ -213,7 +292,11 @@ impl Storage {
         self.with("read order thread by request", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM threads WHERE id = (SELECT thread FROM factory_orders WHERE request = ? ORDER BY created_at DESC, rowid DESC LIMIT 1)",
+                &format!(
+                    "SELECT t.* FROM (SELECT * FROM factory_orders WHERE request = ?
+                        ORDER BY created_at DESC, rowid DESC LIMIT 1) o
+                     JOIN threads t ON {ADMITTED_THREAD} WHERE o.thread_pruned = 0"
+                ),
                 [request],
                 thread_row,
             )
@@ -269,12 +352,30 @@ impl Storage {
         })
     }
 
+    /// Session ownership is recorded at insertion. A retained pane of a
+    /// previous thread with the same id belongs to its original admission.
+    pub(crate) fn order_sessions(&self, order: &Order) -> Result<Vec<SessionRecord>, StorageError> {
+        self.with("read order sessions", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM sessions WHERE thread = ? AND factory_order = ?
+                 ORDER BY started_at, rowid",
+                params![order.thread, order.id],
+                session_row,
+            )
+        })
+    }
+
     /// The open order a thread works on.
     pub fn open_order_of(&self, thread: &str) -> Result<Option<Order>, StorageError> {
         self.with("read order by thread", |conn| {
             query_one(
                 conn,
-                "SELECT * FROM factory_orders WHERE thread = ? AND closed_at IS NULL",
+                &format!(
+                    "SELECT o.* FROM factory_orders o WHERE o.thread = ? AND o.closed_at IS NULL
+                       AND o.thread_pruned = 0 AND EXISTS (SELECT 1 FROM threads t WHERE {ADMITTED_THREAD})
+                     ORDER BY o.rowid DESC LIMIT 1"
+                ),
                 [thread],
                 order_row,
             )
@@ -287,6 +388,86 @@ impl Storage {
             query_all(
                 conn,
                 "SELECT * FROM factory_orders WHERE closed_at IS NULL ORDER BY created_at, rowid",
+                [],
+                order_row,
+            )
+        })
+    }
+
+    /// Scan nearest the boundary on each side, even after newer work
+    /// elsewhere has filled the main window. Only identified checkouts from
+    /// cited orders establish the scope. For migrated work, the owner can
+    /// also explicitly bind the checkout for post-activation evidence.
+    pub(crate) fn comparable_orders(
+        &self,
+        one: &Improvement,
+        window: OrderWindow<'_>,
+        limit: usize,
+        cited: Option<&[String]>,
+    ) -> Result<Vec<Order>, StorageError> {
+        self.with("read comparison window", |conn| {
+            let (record, through_order, through_fact) = match window {
+                OrderWindow::Before(boundary, record) => (record, boundary.through_order, boundary.through_fact),
+                OrderWindow::After(record) => (record, None, None),
+            };
+            let last = record.get("activate")["lastOrder"].as_str();
+            let (when, sort, at) = match window {
+                // Admission precedes the boundary and the order has already
+                // closed. A late cost reading does not move its closure.
+                // A timestamp tie needs fact sequences on both sides.
+                OrderWindow::Before(boundary, _) => (
+                    "(?6 IS NULL OR o.rowid <= (SELECT rowid FROM factory_orders WHERE id = ?6))
+                     AND (?7 IS NULL OR o.rowid <= ?7)
+                     AND COALESCE(
+                       (SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') <= ?8,
+                       o.closed_at < ?3)",
+                    "(SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') DESC,
+                     o.closed_at DESC, o.rowid DESC",
+                    Some(boundary.at.as_str()),
+                ),
+                OrderWindow::After(_) if last.is_some() => (
+                    "o.rowid > (SELECT rowid FROM factory_orders WHERE id = ?6)",
+                    "o.rowid",
+                    None,
+                ),
+                OrderWindow::After(_) => ("o.created_at > ?3", "o.created_at, o.rowid", record.at("activate")),
+            };
+            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            let launch = record.get("launch");
+            let confirmed = record.get("confirm");
+            let legacy = matches!(window, OrderWindow::After(_))
+                && (launch["confirmedLegacy"] == true
+                    || (confirmed["id"].as_str().is_some()
+                        && confirmed["id"] == launch["id"]
+                        && confirmed["binding"] == one.body["binding"]));
+            let legacy_project = legacy.then(|| launch["project"].as_str()).flatten();
+            let legacy_checkout = legacy.then(|| one.body["binding"].as_str()).flatten();
+            query_all(
+                conn,
+                &format!(
+                    "SELECT o.* FROM factory_orders o WHERE o.closed_at IS NOT NULL AND {when}
+                     AND o.id IS NOT ?2
+                     AND (?9 IS NULL OR o.id IN (SELECT value FROM json_each(?9)))
+                     AND o.id NOT IN (SELECT value FROM json_each((SELECT orders FROM factory_studies WHERE seq = ?1)))
+                     AND ((o.project, o.checkout) = (?10, ?11) OR (o.project, o.checkout) IN (
+                        SELECT q.project, q.checkout FROM factory_orders q
+                        JOIN json_each((SELECT body FROM factory_improvements WHERE id = ?4), '$.evidence') e
+                        ON q.id = json_extract(e.value, '$.order')))
+                     ORDER BY {sort} LIMIT ?5"
+                ),
+                params![one.study, one.work, at, one.id, limit, last, through_order, through_fact,
+                    cited.map(json_text).transpose()?, legacy_project, legacy_checkout],
+                order_row,
+            )
+        })
+    }
+
+    /// ADR 0066 counts planned orders in the first thirteen admissions.
+    pub fn pilot_orders(&self) -> Result<Vec<Order>, StorageError> {
+        self.with("read pilot orders", |conn| {
+            query_all(
+                conn,
+                "SELECT * FROM factory_orders ORDER BY rowid LIMIT 13",
                 [],
                 order_row,
             )
@@ -318,9 +499,13 @@ impl Storage {
         self.with("read closed orders", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL
-                    AND (?1 IS NULL OR (closed_at, rowid) < (SELECT closed_at, rowid FROM factory_orders WHERE id = ?1))
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
+                &format!(
+                    "WITH closed AS ({CLOSURES})
+                     SELECT o.* FROM closed c JOIN factory_orders o ON o.rowid = c.admitted
+                     WHERE ?1 IS NULL OR (c.ended, c.admitted) <
+                         (SELECT ended, admitted FROM closed WHERE id = ?1)
+                     ORDER BY c.ended DESC, c.admitted DESC LIMIT ?2"
+                ),
                 params![before, i64::try_from(limit).unwrap_or(i64::MAX)],
                 order_row,
             )
@@ -333,13 +518,37 @@ impl Storage {
         project: &str,
         limit: usize,
     ) -> Result<Vec<Order>, StorageError> {
+        Ok(self
+            .closed_order_history(project, limit)?
+            .into_iter()
+            .take(limit)
+            .map(|(_, order)| order)
+            .collect())
+    }
+
+    /// Suggestions use recent closures. A rule belongs to the line pinned at
+    /// admission, so take that window before limiting by closure sequence too.
+    /// A long-running order or a clock change can put the two apart.
+    pub(crate) fn closed_order_history(
+        &self,
+        project: &str,
+        limit: usize,
+    ) -> Result<Vec<(i64, Order)>, StorageError> {
         self.with("read closed orders of a project", |conn| {
             query_all(
                 conn,
-                "SELECT * FROM factory_orders o WHERE closed_at IS NOT NULL AND project = ?1
-                    ORDER BY closed_at DESC, rowid DESC LIMIT ?2",
+                &format!(
+                    "WITH closed AS ({CLOSURES} AND o.project = ?1), finished AS (
+                        SELECT admitted FROM closed ORDER BY ended DESC, admitted DESC LIMIT ?2
+                     ), started AS (
+                        SELECT admitted FROM closed ORDER BY admitted DESC LIMIT ?2
+                     )
+                     SELECT c.admitted, o.* FROM closed c JOIN factory_orders o ON o.rowid = c.admitted
+                     WHERE c.admitted IN (SELECT admitted FROM finished UNION SELECT admitted FROM started)
+                     ORDER BY c.ended DESC, c.admitted DESC"
+                ),
                 params![project, i64::try_from(limit).unwrap_or(i64::MAX)],
-                order_row,
+                |row| Ok((row.get(0)?, order_row(row)?)),
             )
         })
     }
@@ -378,8 +587,14 @@ impl Storage {
         self.with("read the mark of the orders", |conn| {
             Ok(conn.query_row(
                 "SELECT (SELECT COALESCE(MAX(seq), 0) FROM factory_facts)
+                    || '-' || (SELECT COALESCE(MAX(seq), 0) FROM factory_learning)
                     || '-' || (SELECT COALESCE(SUM(CASE status WHEN 'running' THEN 1 ELSE 2 END), 0) FROM factory_studies)
                     || '-' || (SELECT COALESCE(SUM(CASE state WHEN 'open' THEN 1 WHEN 'started' THEN 2 ELSE 3 END), 0) FROM factory_improvements)
+                    || '-' || COALESCE((SELECT group_concat(mark,'.') FROM (
+                        SELECT json_array(t.id, t.created_at, t.state, t.pr_state,
+                                          t.pr_number, t.pr_url, t.resolution) AS mark
+                        FROM factory_improvements i JOIN threads t ON t.id=i.work
+                        WHERE i.state='started' ORDER BY t.id)), '')
                     || '-' || COALESCE((SELECT group_concat(id || state, '.') FROM (
                         SELECT threads.id, threads.state FROM factory_orders JOIN threads ON threads.id = factory_orders.thread
                         WHERE factory_orders.closed_at IS NULL ORDER BY threads.id)), '')
@@ -472,6 +687,17 @@ impl Storage {
                 )?;
                 if moved != 1 {
                     return Ok(false);
+                }
+                if phase.closes() {
+                    let questions: Option<i64> = conn.query_row(
+                        &format!(
+                            "SELECT {} FROM factory_orders o WHERE o.id = ?",
+                            owner_questions(false)
+                        ),
+                        [&order.id],
+                        |r| r.get(0),
+                    )?;
+                    body["ownerQuestions"] = json!(questions);
                 }
                 add_fact(conn, &order.id, order.seq + 1, kind, producer, &body, &at)?;
                 Ok(true)

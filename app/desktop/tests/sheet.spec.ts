@@ -1022,12 +1022,15 @@ test('What stays in place takes the focus without moving the page', { tag: '@flo
 });
 
 test('Writing to the agent of an order moves nothing of its sheet, and one button is filled at a time', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
   await read(page, ready());
+  await expect(part(page, 'Changement')).toContainText('routes.ts');
   const merge = agent(page).getByRole('link', { name: 'Fusionner #241' });
   const send = agent(page).getByRole('button', { name: 'Envoyer à Claude' });
   const ink = await merge.evaluate((el) => getComputedStyle(el).backgroundColor);
   await expect(send).not.toHaveCSS('background-color', ink);
   await scrolls(sheet(page), 120);
+  await expect.poll(() => top(page), 'before focus').toBe(120);
   await field(page).focus();
   await expect(field(page)).toBeFocused();
   expect(await top(page), 'at the focus').toBe(120);
@@ -1866,8 +1869,10 @@ test.describe('Settling an objection on its sheet', () => {
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
     await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
     await card.getByRole('button', { name: 'Annuler' }).click();
-    await expect(card.locator('[data-choice=fix]')).toContainText('brouillon');
-    await card.locator('[data-choice=fix]').click();
+    const fix = card.locator('[data-choice=fix]');
+    await expect(fix).toHaveAttribute('aria-expanded', 'false');
+    await expect(fix).toContainText('brouillon');
+    await fix.click();
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
     await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
 

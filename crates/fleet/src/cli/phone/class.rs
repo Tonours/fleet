@@ -24,7 +24,7 @@ pub(super) fn class(method: &str, params: &Value) -> Option<Class> {
     Some(match (method, act, action) {
         ("hello" | "status", ..) => Class::Opening,
         ("approve" | "desktop-approve-advice", ..) => Class::Decision,
-        ("desktop-order", "start" | "improve" | "abandon", _) => Class::Decision,
+        ("desktop-order", "start" | "improve" | "learn" | "abandon", _) => Class::Decision,
         ("desktop-order", "retry" | "suspend" | "resume" | "study" | "dismiss", _) => {
             Class::Everyday
         }
@@ -344,6 +344,17 @@ mod tests {
             }
             assert_eq!(class(method, &json!({field: "other"})), None);
             assert_eq!(class(method, &json!({field: [names]})), None);
+        }
+    }
+
+    #[test]
+    fn every_factory_learning_write_uses_the_decision_key() {
+        for kind in [
+            "launch", "dismiss", "activate", "verdict", "outcome", "other",
+        ] {
+            let params = json!({"act":"learn","change":{"kind":kind}});
+            assert_eq!(class("desktop-order", &params), Some(Class::Decision));
+            assert_eq!(class("order-study", &params), None);
         }
     }
 

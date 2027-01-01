@@ -68,7 +68,9 @@ test('a refusal of what the window asks has its French words', () => {
     ...sentences(part('orders.rs', '    pub fn abandon(', '\n    }\n')),
     ...sentences(part('orders.rs', '    pub fn suspend(', '    /// What the agent of an order may know')),
     ...sentences(part('orders/study.rs', '    fn study(', '    /// What the script is told')).filter((text) => /refused/.test(text)),
-    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    async fn carry(')).filter((text) => /refused/.test(text)),
+    ...sentences(part('orders/study.rs', '    pub(super) fn study_now(', '    pub(super) fn set_aside(')).filter((text) => /refused|the target changed|the target is not bound/.test(text)),
+    ...sentences(part('orders/learning.rs', '    fn observe(', '    pub(super) fn assessment(')),
+    ...sentences(part('orders/follow.rs', '    pub(super) async fn assess_work(', '\n    }\n')),
   ].filter((text) => !/^the order closed while/.test(text));
   assert.ok(written.length >= 6, String(written.length));
   const left = written.map((text) => text.replace(/\{\w*\}/g, '3')).filter((text) => refusal(text) === text);
@@ -871,7 +873,143 @@ test('what an act left behind it is told from what was there before', () => {
   assert.deepEqual(['a', 'b', 'c', 'd'].map((id) => found('dismiss', id)), [undefined, 'b', undefined, undefined]);
 });
 
+test('a lost learning reply needs the matching decision on a newer revision', () => {
+  const found = (change, state, fields, revision = 7) => receiptOf(
+    { act: 'learn', id: 'i1-1', revision: 5, change },
+    { study: { improvements: [{ id: 'i1-1', state, work: state === 'started' ? 'work' : null, learning: { revision, ...fields } }] } },
+    1000,
+  );
+  const dismiss = { kind: 'dismiss', reason: 'later' };
+  assert.equal(found(dismiss, 'dismissed', { reason: 'costly' }), undefined);
+  assert.equal(found(dismiss, 'dismissed', { reason: 'later' }, 5), undefined);
+  assert.equal(found(dismiss, 'dismissed', { reason: 'later' }), 'i1-1');
+  assert.equal(found({ kind: 'launch' }, 'dismissed', { reason: 'later' }), undefined);
+  assert.equal(found({ kind: 'launch' }, 'started', { edited: false, reportIncluded: false }), 'work');
+  assert.equal(found({ kind: 'launch', request: 'My new brief' }, 'started', { edited: true, reportIncluded: false }), undefined);
+  assert.equal(found({ kind: 'launch', includeReport: true }, 'started', { edited: false, reportIncluded: false }), undefined);
+  assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: null }), undefined);
+  assert.equal(found({ kind: 'activate' }, 'started', { activatedAt: 900 }), 'i1-1');
+  const verdict = { value: 'helped', finding: 'Fewer calls', orders: ['one'] };
+  const change = { kind: 'verdict', verdict: verdict.value, finding: verdict.finding, orders: verdict.orders };
+  assert.equal(found(change, 'started', { verdict }), 'i1-1');
+  for (const other of [{ finding: 'Changed' }, { orders: [] }, { orders: ['two'] }, { value: 'harmed' }]) {
+    assert.equal(found(change, 'started', { verdict: { ...verdict, ...other } }), undefined);
+  }
+});
+
+test('a lost outcome reply can only be verified on the order with the matching owner observation', () => {
+  const change = { kind: 'outcome', cause: 'execution', outcome: 'escaped', pr: 7 };
+  const receipt = (fields, sent = change, id = 'o1', phase = 'delivered') => receiptOf(
+    { act: 'learn', id: 'o1', revision: 4, change: sent },
+    { order: { id, phase, facts: [], learning: { revision: 6, source: 'owner', ...change, ...fields } } }, 1000);
+  assert.equal(receipt({}), 'o1');
+  assert.equal(receipt({}, change, 'o2'), undefined);
+  for (const other of [{ revision: 4 }, { source: null }, { cause: 'unknown' }, { outcome: 'corrected' }, { pr: 8 }]) {
+    assert.equal(receipt(other), undefined);
+  }
+  const restart = { ...change, outcome: 'unknown', pr: undefined, restart: 'o2' };
+  const abandoned = { outcome: 'abandoned', pr: null, restart: 'o2', restartSource: 'owner' };
+  assert.equal(receipt(abandoned, restart, 'o1', 'abandoned'), 'o1');
+  assert.equal(receipt({ ...abandoned, restartSource: 'request' }, restart, 'o1', 'abandoned'), undefined);
+});
+
 test('the Chief is told to write an order as the window reads it', () => {
   const told = daemon('conversation.rs').match(/```ordre[^]*?```/)[0].replace(/\\n/g, '\n');
   assert.match(told, /^```ordre\nprojet: <[^>]+>\ndépôt: <[^>]+>\nnom: <[^>]+>\n\n</);
+});
+
+test('an absent denominator or partial cost never looks like a measured zero', async () => {
+  const { measure, interval, stageOf, awaitsReview } = await import('../src/learning.ts');
+  const none = { metrics: { check: { eligible: 0, affected: 0, unknown: 2 } }, cost: { whole: 0, tokens: 0, missing: 1, partial: 1 } };
+  assert.equal(measure('check', none), 'Non mesuré');
+  assert.equal(measure('cost', none), 'Non mesuré');
+  assert.equal(measure('plan', none), 'Non mesuré');
+  const some = { metrics: { check: { eligible: 4, affected: 0, interval: [0, 0.4899] } }, cost: { whole: 2, tokens: 32 } };
+  assert.equal(measure('check', some), '0 sur 4');
+  assert.equal(measure('cost', some), '16 par ordre');
+  assert.equal(interval('check', some), '0–49 %');
+  assert.equal(interval('plan', some), undefined);
+  const merged = { stage: 'merged', bound: true };
+  assert.equal(stageOf(merged), 'à activer');
+  assert.equal(awaitsReview(merged), true);
+  assert.equal(awaitsReview({ ...merged, bound: false }), false);
+  assert.equal(awaitsReview({ ...merged, bound: false, needsConfirmation: true }), true);
+  assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 9 } } }), false);
+  assert.equal(awaitsReview({ stage: 'observing', horizon: 10, comparison: { after: { orders: 10 } } }), true);
+  const active = { stage: 'observing', activatedAt: 1, horizon: 10 };
+  const day = 86_400_000;
+  assert.equal(awaitsReview(active, 29 * day + 1), false);
+  assert.equal(awaitsReview(active, 30 * day + 1), true);
+  assert.equal(awaitsReview({ ...active, activatedAt: null }, 60 * day), false);
+  assert.equal(awaitsReview({ ...active, comparison: { after: { orders: 1, scanned: 40 } } }, day), true);
+  assert.equal(awaitsReview({ ...active, comparison: { after: { orders: 0, truncated: true } } }, day), true);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: true }), true);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: false }), false);
+  assert.equal(awaitsReview({ stage: 'unknown', canVerify: true, bound: false, needsConfirmation: true }), true);
+  assert.equal(stageOf({ stage: 'evaluated', verdict: { value: 'harmed' } }), 'effet négatif');
+  assert.equal(awaitsReview(undefined), false);
+});
+
+test('owner feedback has a comprehensible refusal and never reuses a different thread with the same id', async () => {
+  const { improvingOf } = await import('../src/factory.ts');
+  const board = { desktop: { missions: [{ members: [{ id: 'old' }] }] } };
+  const legacy = { state: 'started', work: 'old', learning: { stage: 'unknown', workKind: null } };
+  assert.equal(improvingOf({ study: { improvements: [legacy] } }, board)[0]?.member.id, 'old');
+  for (const stage of ['merged', 'unknown', 'abandoned', 'observing', 'evaluated']) {
+    const one = { state: 'started', work: 'old', learning: { stage, workKind: 'thread' } };
+    assert.deepEqual(improvingOf({ study: { improvements: [one] } }, board), []);
+  }
+  assert.match(refusal('the assessment changed, read it again before deciding'), /changé/);
+  assert.match(refusal('the observations changed, repeat the experiment'), /essai/);
+});
+
+test('a newer board cannot substitute another project or generation for the launched thread', async () => {
+  const { improvingOf } = await import('../src/factory.ts');
+  const member = { id: 'reused', project: 'api', generation: 'first', state: 'working', pr: { state: 'OPEN', number: 12 } };
+  const board = { desktop: { missions: [{ members: [member] }] } };
+  for (const stage of ['working', 'blocked', 'unknown']) {
+    const learning = { stage, workKind: 'thread', pr: 12 };
+    const one = { state: 'started', target: 'web', work: member.id, learning };
+    const page = { study: { improvements: [one] } };
+    member.project = 'api';
+    assert.deepEqual(improvingOf(page, board), []);
+    member.project = 'web';
+    assert.equal(improvingOf(page, board)[0]?.member, member);
+    learning.workGeneration = 'first';
+    member.generation = 'second';
+    assert.deepEqual(improvingOf(page, board), []);
+    member.generation = 'first';
+    assert.equal(improvingOf(page, board)[0]?.member, member);
+  }
+});
+
+test('witness labels preserve the id for ambiguous names and missing metadata', async () => {
+  const { witnessName } = await import('../src/learning.ts');
+  const same = { slug: 'menu', project: 'web' };
+  const progress = { witnesses: { o1: same, o2: same, o3: { ...same, project: 'api' } } };
+  assert.equal(witnessName(progress, 'o1'), 'menu (web) · o1');
+  assert.equal(witnessName(progress, 'o2'), 'menu (web) · o2');
+  assert.equal(witnessName(progress, 'o3'), 'menu (api)');
+  assert.equal(witnessName(progress, 'o4'), 'o4');
+  assert.equal(witnessName({}, 'o4'), 'o4');
+});
+
+test('an ended thread with an outstanding PR remains visible and counts once alongside due reviews', async () => {
+  const { improvingOf } = await import('../src/factory.ts');
+  const member = { id: 'old', state: 'resolved', fact: 'done', pr: { state: 'OPEN', number: 12 } };
+  const board = { at: '2026-01-01T10:00:00Z', desktop: { missions: [{ members: [member] }] } };
+  const one = { id: 'a', state: 'started', work: 'old', learning: { stage: 'unknown', workKind: 'thread', bound: true, canVerify: true, pr: 12 } };
+  const closed = { id: 'b', state: 'started', work: 'prior', learning: { stage: 'merged', workKind: 'order', bound: true } };
+  const page = { study: { improvements: [one, closed] } };
+  assert.deepEqual(improvingOf(page, board).map((x) => x.one.id), ['a']);
+  assert.equal(waitingIn(page, board), 2);
+  const open = ['c', 'd', 'e'].map((id) => ({ ...order('building', halts('/app/fleet is gone')), id }));
+  assert.equal(waitingIn({ ...page, open }, board), 3, 'one outage plus two distinct decisions');
+  one.learning.canVerify = false;
+  assert.equal(waitingIn(page, board), 2);
+  one.learning.pruned = true;
+  assert.equal(waitingIn(page, board), 1);
+  assert.deepEqual(improvingOf(page, board), []);
+  closed.learning.stage = 'evaluated';
+  assert.equal(waitingIn(page, board), 0);
 });

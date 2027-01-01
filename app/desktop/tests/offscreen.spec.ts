@@ -145,6 +145,21 @@ test('messages at rest are not measured again', { tag: '@flow' }, async ({ page 
   expect(await times()).toBeLessThan(10);
 });
 
+test('one screen in either direction is ready before the next scroll event', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  await read(page);
+  await honest(page);
+  const deferred = await page.getByRole('main').evaluate((main) => {
+    const { top, bottom, height } = main.getBoundingClientRect();
+    return [...main.querySelectorAll('[data-part=transcript] > article')].filter((one) => {
+      const at = one.getBoundingClientRect();
+      return at.bottom > top - height && at.top < bottom + height && getComputedStyle(one).contentVisibility === 'auto';
+    }).map((one) => one.getAttribute('data-turn-seq'));
+  });
+  expect(deferred).toEqual([]);
+});
+
 for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
   test(`messages off screen are not drawn and move nothing, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -623,7 +638,7 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
 });
 
 test('the tint of a control goes past the edge of its message', { tag: '@flow' }, async ({ browser }) => {
-  const page = await browser.newPage(large);
+  const page = await browser.newPage({ ...large, reducedMotion: 'reduce' });
   await start(page, (turns) =>
     turns.forEach((one) => Object.assign(one, { reply: 'Fait.', steps: [{ id: 's', kind: 'tool', status: 'complete', title: 'ls', detail: 'un' }] })));
   const exchange = page.locator('[data-part=open-exchange]');
@@ -633,13 +648,16 @@ test('the tint of a control goes past the edge of its message', { tag: '@flow' }
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(fold).toBeFocused();
+  await expect.poll(() => fold.evaluate((el) => getComputedStyle(el, '::after').outlineStyle)).toBe('solid');
   await drawn(page);
-  const { x, y, height } = (await fold.boundingBox())!;
-  const edge = () => page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  const edge = async () => {
+    const { x, y, height } = (await fold.boundingBox())!;
+    return page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  };
   const cut = await edge();
   await page.addStyleTag({ content: '[data-part=transcript] > article { content-visibility: visible !important }' });
   await drawn(page);
-  expect(cut.equals(await edge())).toBe(true);
+  await expect.poll(async () => cut.equals(await edge())).toBe(true);
   await fold.evaluate((el) => el.blur());
   expect(cut.equals(await edge())).toBe(false);
 });

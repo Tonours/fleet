@@ -749,7 +749,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         &mut methods,
         &storage,
         &board_deps.fleet.projects,
-        Path::new(&config.homes.claude.clone().unwrap_or_else(homedir)).join(".claude.json"),
+        core.claude_trust.clone(),
     );
     blockage_methods(&mut methods, &storage, &panes);
     orders_slot.set(Rc::new(super::orders::Orders::new(

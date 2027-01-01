@@ -165,8 +165,6 @@ type Props = {
   onRevealed?: () => void;
   /** Unified Chief-of-Staff home mode: hides legacy mission history noise. */
   chiefHome?: boolean;
-  /** A search request can precede the first conversation page. */
-  alertsVisit?: number;
   /** Report resolved composer availability so the space header never contradicts the composer. */
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
@@ -185,8 +183,6 @@ type Props = {
   stopped?: ReactNode;
   /** The agents at work, when nothing waits. */
   atWork?: ReactNode;
-  /** Its field is at rest while the owner writes in another one. This brings it alive. */
-  wake?: () => void;
 };
 
 const said = 'm-0 text-base whitespace-pre-wrap text-foreground';
@@ -610,7 +606,6 @@ export function Conversation({
   revealComposer,
   onRevealed,
   chiefHome,
-  alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
   openExchange,
@@ -620,7 +615,6 @@ export function Conversation({
   chiefOps,
   stopped,
   atWork,
-  wake,
 }: Props) {
   const epoch = scope.board.desktop.feed.cursor.epoch;
   const prefix = cachePrefix(scope);
@@ -799,7 +793,6 @@ export function Conversation({
   const [holdRecovery, setHoldRecovery] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const atRest = useRef<HTMLButtonElement>(null);
   /** What was typed in this window and has not left, by what it is about: `undefined` is the text of the owner. */
   const wrote = useRef(new Set<string | undefined>());
   /** The receipt that the device had when this window opened: a send that was cut, whichever window made it. */
@@ -925,7 +918,7 @@ export function Conversation({
     write(typed(latest.current, text, pastes));
   }
   /** From a button that leaves once it is pressed: the next letter is for the message. */
-  const toMessage = () => (wake ? wake() : onToField(composerInput.current));
+  const toMessage = () => onToField(composerInput.current);
   function takeOut(file: string) {
     setAttachments((all) => all.filter((item) => item.id !== file));
     toMessage();
@@ -1532,8 +1525,6 @@ export function Conversation({
     dragDepth.current = 0;
     setDragging(false);
     if (!canStageFiles || !e.dataTransfer?.files?.length) return;
-    // The file is for the Chief: its field comes alive first, as with a click.
-    wake?.();
     void addFiles(e.dataTransfer.files);
   }
 
@@ -1805,7 +1796,7 @@ export function Conversation({
   /** An active silence stays in reach even once nothing is followed. */
   const tracked =
     !!page &&
-    (!chiefHome || !!alertsVisit || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
+    (!chiefHome || page.quiet || page.watches.length > 0 || (page.reviews?.length ?? 0) > 0);
   /**
    * On one page the opening comes after what was said when it was raised, and before what was said since. The answer
    * that raised it is under it on purpose, though it is older: the next request takes the very place of the one that
@@ -1918,10 +1909,10 @@ export function Conversation({
     disabled: busy || uncertain,
     active,
   });
-  const larger = useLarger(composerInput, wake ? '' : written, () => {
+  const larger = useLarger(composerInput, written, () => {
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
     return last && { who: 'Le Chief', when: dateLabel(last.finished ?? last.sent, poll.at), body: last.reply! };
-  }, !!wake);
+  }, false);
   collapseLarger.current = larger.sent;
   const words = toSend(writing);
   /** A file gets its path once it is saved. Until then it counts for its name and 200 characters. */
@@ -1979,7 +1970,6 @@ export function Conversation({
               {tracked && (
                 <Tracking
                   board={scope.board}
-                  alertsVisit={alertsVisit}
                   problem={feedback}
                   inspect={inspect}
                   consult={consult}
@@ -2081,7 +2071,7 @@ export function Conversation({
             className="absolute -top-10 right-[max(0.25rem,calc(var(--inset)-2.75rem))] flex size-8 cursor-pointer items-center justify-center rounded-md bg-popover text-foreground shadow-overlay hover:bg-surface-strong"
             onClick={() => {
               place.follow();
-              onToField(atRest.current ?? composerInput.current);
+              onToField(composerInput.current);
             }}
           >
             <ArrowDown aria-hidden className="size-4" />
@@ -2165,7 +2155,6 @@ export function Conversation({
             data-dragging={dragging ? 'true' : undefined}
             className={cn(
               'composer-box relative',
-              wake && 'isolate bg-transparent hover:border-muted-foreground has-[>button:focus-visible]:[--muted-foreground:var(--foreground)]',
               dragging && 'border-dashed border-foreground/50 bg-secondary/80',
             )}
             {...larger.box}
@@ -2184,19 +2173,9 @@ export function Conversation({
                 <span>Déposer des images ou fichiers pour les joindre</span>
               </div>
             )}
-            {wake && (
-              <button
-                ref={atRest}
-                type="button"
-                aria-label={'Message à Fleet' + (fullWritten && ' : ' + fullWritten)}
-                className="absolute inset-0 -z-1 cursor-text rounded-md"
-                onClick={wake}
-              />
-            )}
             <About
               id={subjectId}
               proposals={topics}
-              inert={!!wake}
               disabled={busy || uncertain}
               putAway={() => {
                 leaveField();
@@ -2205,7 +2184,6 @@ export function Conversation({
             />
             {(files.length > 0 || activePastes.length > 0) && (
               <PastedRow
-                inert={!!wake}
                 pastes={activePastes}
                 over={overPastes}
                 readOnly={(busy || uncertain) && !leaves}
@@ -2263,10 +2241,9 @@ export function Conversation({
             )}
             {completion.list}
             <Field
-              inert={!!wake}
               ref={composerInput}
               limit={limit}
-              aria-label="Message à Fleet"
+              aria-label="Message au Chief"
               aria-describedby={about ? subjectId : undefined}
               aria-keyshortcuts="Enter Control+Enter Meta+Enter"
               placeholder={
@@ -2319,7 +2296,7 @@ export function Conversation({
                 e.target.value = '';
               }}
             />
-            <div inert={!!wake}>
+            <div>
               <ToolMenu
                 side="top"
                 align="start"
@@ -2411,7 +2388,7 @@ export function Conversation({
               </MessageKeys>
               <Button
                 type="submit"
-                variant={sendable && !wake ? 'default' : 'outline'}
+                variant={sendable ? 'default' : 'outline'}
                 size="icon"
                 className={underThumb}
                 aria-label={queueing ? 'Mettre en file' : 'Envoyer'}

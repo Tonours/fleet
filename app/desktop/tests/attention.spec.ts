@@ -27,7 +27,7 @@ import type { Reading } from '../src/desktop';
 /** How fresh the reading of the machine is, on its button. */
 const fresh = (page: Page, state: string) =>
   expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + state);
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
 function makeMixed(b: Reading) {
   personal(b);

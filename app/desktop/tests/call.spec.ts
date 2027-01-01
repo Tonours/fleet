@@ -29,7 +29,7 @@ const row = (page: Page, words: string) => pane(page).locator('[data-item]').fil
 const place = (page: Page, name: string) => bar(page).locator('[data-tab]').filter({ hasText: name });
 /** The names of the places on a wash. */
 const washed = (page: Page) => bar(page).locator('.tab[data-calls] [data-part=tab-name]').allTextContents();
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const opens = (page: Page) => call(page).locator('[data-part=call-open]');
 const later = (page: Page) => call(page).getByRole('button', { name: /^Plus tard/ });
 /** A press of the mouse on what has just come falls: the owner looks at it first. */

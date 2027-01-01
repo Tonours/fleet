@@ -51,7 +51,7 @@ test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, asy
   await page.keyboard.press('Control+h');
   await expect(box).toBeChecked();
   await page.keyboard.press('0');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).pressSequentially('hh');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).pressSequentially('hh');
   await page.keyboard.press('Escape');
   await visit(page, 'Mes PR');
   await expect(box).toBeChecked();

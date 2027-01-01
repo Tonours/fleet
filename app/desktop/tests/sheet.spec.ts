@@ -1360,7 +1360,7 @@ for (const width of [1440, 2400])
     await expect(talk).not.toContainText('Envoi');
     expect(marks()).toBe(0);
     await visit(page, 'Aujourd’hui');
-    const chief = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const chief = page.getByRole('textbox', { name: 'Message au Chief' });
     await chief.fill('Où en est la recherche ?');
     await chief.press('Enter');
     await expect.poll(marks).toBe(1);

@@ -54,7 +54,6 @@ async function away(page: Page) {
 
 /** The field for the Chief, live or at rest. */
 const chief = (page: Page) => page.locator('[data-part=composer] textarea');
-const chiefAtRest = (page: Page) => page.getByRole('button', { name: /^Message à Fleet/ });
 /** What a finished agent offers for the text that it did not get. */
 const goesOn = (page: Page) => stop(page).getByRole('button', { name: 'Le reprendre avec le Chief' });
 const field = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
@@ -645,7 +644,10 @@ test('What stops an agent says that a draft waits under a text that the owner em
 
   host = {};
   await connected(rig, false);
-  await stops(page, 'Hors connexion · Discussion suspendue. Ton brouillon est gardé.');
+  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(stop(page)).toContainText(/Hors connexion depuis \d{2}:\d{2}\. Ton brouillon est gardé\./);
+  await expect(stop(page).getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  await expect(beside(page)).not.toContainText('Discussion suspendue');
   await expect(field(page), 'the field stays as the owner left it').toHaveValue('');
   await connected(rig, true);
   const nora = rig.subjects.findIndex(({ id }) => id === 't2');

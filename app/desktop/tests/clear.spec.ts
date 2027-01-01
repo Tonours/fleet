@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { journal, open, plus, seedMessages } from './rig';
 import type { Reading } from '../src/desktop';
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const turns = (page: Page) => page.locator('[data-part=message]');
 const marker = (page: Page) =>
   page.evaluate(() => {

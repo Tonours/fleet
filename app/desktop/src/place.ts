@@ -164,7 +164,6 @@ export function createPlace() {
     if (follows === 'end' && drawn > ended) return hold();
     const { top: first, bottom } = clearing(main);
     const last = news();
-    const waits = opening().querySelector('[data-part=priority]');
     const next = {
       /** Its button hangs over the field, 40 px high with its margin. */
       latest:
@@ -173,8 +172,8 @@ export function createPlace() {
         bottom - first >= 40 &&
         (last
           ? last.getBoundingClientRect().bottom > bottom + 1
-          : !pinned && !waits && opening().getBoundingClientRect().top > bottom - 40),
-      request: !pinned && !!waits && !says(waits),
+          : !pinned && opening().getBoundingClientRect().top > bottom - 40),
+      request: false,
     };
     if (next.latest === unseen.latest && next.request === unseen.request) return;
     unseen = next;
@@ -246,8 +245,7 @@ export function createPlace() {
      */
     away = owner.rests ? 0 : away + up;
     owner.went(up);
-    const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    const able = pinned || (!!news() && !answers);
+    const able = pinned || !!news();
     /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
     if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) {
       ended = Math.min(ended, goal);
@@ -352,7 +350,6 @@ export function createPlace() {
   /** What waits shows from its first line. With columns the conversation under it does not move. */
   function request() {
     if (hidden()) return;
-    opening().querySelector('[data-part=priority]')?.scrollTo(0, 0);
     if (!pinned) {
       follows = 'request';
       reach();

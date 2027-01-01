@@ -72,7 +72,7 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
 
   await page.getByRole('main').focus();
   await page.keyboard.press('/');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   const draft = 'Vérifie les droits d’export.\nPréviens-moi quand le correctif est prêt.';
   await input.fill(draft);

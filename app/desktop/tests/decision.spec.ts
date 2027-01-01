@@ -658,7 +658,7 @@ test(
     await page.emulateMedia({ reducedMotion: 'reduce' });
 
     // Preserve Chief draft and refusal across the entire decision flow.
-    const chiefComposer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const chiefComposer = page.getByRole('textbox', { name: 'Message au Chief' });
     await chiefComposer.fill('Brouillon Chief à préserver');
     await expect(page.getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
 

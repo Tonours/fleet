@@ -486,7 +486,7 @@ test('A question settled elsewhere takes the keyboard once: what fails later lea
     }).toPass();
   };
   await twice();
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.focus();
   fails = true;
   await twice();

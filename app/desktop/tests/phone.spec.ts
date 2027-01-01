@@ -9,7 +9,7 @@ import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const notes = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('À relire') };
 
 const words = {

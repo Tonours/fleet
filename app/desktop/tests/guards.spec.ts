@@ -230,7 +230,7 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   const send = page.getByRole('button', { name: 'Envoyer', exact: true });
   await expect(send).toBeVisible();
   expect(await filled(page)).toEqual(['M’en parler']);
@@ -315,7 +315,7 @@ for (const colorScheme of ['light', 'dark'] as const)
 test.describe('T5 · forms submit on purpose', { tag: '@flow' }, () => {
   test('message', async ({ page }) => {
     const { chat } = await open(page, undefined, true);
-    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const composer = page.getByRole('textbox', { name: 'Message au Chief' });
     const turns = page.locator('[data-part=message]');
     await composer.fill('Premier');
     await page.keyboard.press('Shift+Enter');
@@ -356,7 +356,7 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   await dialog.getByLabel('Message de review').fill('Merci de relire.');
   await page.keyboard.press('Escape');
   await page.keyboard.press('0');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('À finir');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('À finir');
   await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
   const prefix = 'fleet:dialogue:local:demo:';
   const head = prefix + 'proof:atelier/portail#42:1eea25e893388db5b4cb999009c2860dbabca7f9:';

@@ -957,7 +957,7 @@ for (const [who, reach] of Object.entries({
     expect(await topOf(field)).toBe(before);
   });
 
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 test('a large message stays open when its menu rises over it', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, true);
@@ -1066,7 +1066,7 @@ test('under the day, the message leaves its room to an answer, is still read, an
   await pocket(page);
   await bars(page);
   const [field] = await fields['a free answer from the day'](page);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect.poll(() => clear(message)).toBe(true);
   await field.tap();
   await type(page, lower);
@@ -1260,7 +1260,7 @@ test('the keyboard opens for the owner who writes, never for the one who reads',
   const { chat } = await open(page, adjust, true, true, { prepare: (chat) => seedMessages(chat, 12) });
   await page.getByRole('button', { name: 'Échange', exact: true }).tap();
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 11');
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 0));
   const last = page.getByRole('button', { name: 'Dernier message' });
   await last.tap();
@@ -1280,7 +1280,7 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   await pocket(page);
   const { chat } = await open(page, undefined, true, true);
   const calls = journal(chat);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Une ligne');
   await field.press('Enter');
   await field.pressSequentially('Une autre');

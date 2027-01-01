@@ -2186,7 +2186,7 @@ test('Returning to a started order while focus is in the Chief field does not cl
   // Release launch before the order enters the list, leave focus in #main-pane, then return to the started order as it arrives.
   held.release({ version: 1, order: started.id, refused: null });
   await page.getByRole('button', { name: /^Aujourd’hui/ }).click();
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
+  await page.getByRole('textbox', { name: 'Message au Chief' }).focus();
   chat.factory.orders = [started];
   // Returning via keyboard shortcut Alt+1 while focus is in #main-pane must open the started order rather than closing it.
   await page.keyboard.press('Alt+1');

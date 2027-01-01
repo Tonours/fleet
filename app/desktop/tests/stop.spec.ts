@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { addFile, holdFiles, journal, open, readFiles, seedMessages } from './rig';
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const stop = (page: Page) => page.getByRole('button', { name: /^(Arrêter la réponse|Arrêt…)$/ });
 const last = (page: Page) => page.locator('[data-part=message]').last();
 

@@ -207,7 +207,7 @@ test('Mine feedback sheet shows Le retour first, growing 4096-char agent handoff
   await box.fill('Un relecteur ne doit pas renommer un dossier. Corrige roles.ts.');
   await expect(send).toBeEnabled();
   await send.click();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue(
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveValue(
     'Un relecteur ne doit pas renommer un dossier. Corrige roles.ts.',
   );
 });
@@ -627,7 +627,7 @@ test('H4 [A2] · words added after a waiting handoff are not wiped when Chief ta
   await handoffBox(page).fill('Première demande, et la suite que j’ajoute');
   held.pass();
   await visit(page, 'Aujourd’hui');
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue('Première demande');
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveValue('Première demande');
   await page.locator('[data-part=tabs] [data-tab]').filter({ hasText: 'Affiner' }).click();
   await expect(handoffBox(page)).toHaveValue('Première demande, et la suite que j’ajoute');
 });

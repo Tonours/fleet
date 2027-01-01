@@ -325,7 +325,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
   const priorDispatches = rig.chat.state.dispatches;
   await rig.refresh();
 
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   const main = page.getByRole('main');
   const draft = 'Je dois confirmer la traduction de la page.';
   // The snapshot and the private conversation finish independently.
@@ -336,7 +336,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
   const measure = () =>
     page.evaluate(() => {
       const turn = document.querySelector('[data-turn-seq="9"]')!;
-      const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message à Fleet"]')!;
+      const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message au Chief"]')!;
       return {
         activeTag: document.activeElement?.tagName,
         activeLabel: document.activeElement?.getAttribute('aria-label'),
@@ -366,7 +366,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
 
     const after = await measure();
     expect(after.activeTag, mode).toBe('TEXTAREA');
-    expect(after.activeLabel, mode).toBe('Message à Fleet');
+    expect(after.activeLabel, mode).toBe('Message au Chief');
     expect(after.selection, mode).toEqual([3, 7]);
     expect(after.draft, mode).toBe(draft);
     expect(Math.abs(after.anchorTop - before.anchorTop), mode).toBeLessThanOrEqual(1);

@@ -79,7 +79,7 @@ test('N brings the sentence back in sight, from the end of a list and from the e
 
 test('N stays a letter where one writes, and opens nothing behind a dialog or once the single keys are off', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.press('n');
   await expect(message).toHaveValue('n');
   await page.getByRole('main').focus();
@@ -309,7 +309,7 @@ test('A work that starts takes no word away from who writes to the Chief meanwhi
   await page.keyboard.press('Control+Enter');
   await expect.poll(held.waiting).toBe(true);
   await view(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.click();
   held.pass();
   await expect(row(page, 'Trier la liste'), 'it is one line of the list').toBeVisible();
@@ -332,7 +332,7 @@ for (const writes of [false, true])
     await begin(page, 'Trier la liste de api');
     await page.keyboard.press('Control+Enter');
     await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
-    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const message = page.getByRole('textbox', { name: 'Message au Chief' });
     await expect(message, 'the Chief beside too').toBeVisible();
     if (writes) {
       await message.click();

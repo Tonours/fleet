@@ -479,7 +479,7 @@ test('G5c · a list that comes or leaves takes nothing from who writes', { tag: 
   const rig = await start(page, { checks: true, adjust: empty });
   await machine(page);
   await expect(access(page).locator('[data-reference]')).toHaveCount(1);
-  const draft = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const draft = page.getByRole('textbox', { name: 'Message au Chief' });
   await draft.fill('Toujours ici');
   for (const [list, peer] of [[view(page), rig.blockages], [access(page), rig.chat.access]] as const)
     for (const enabled of [false, true]) {
@@ -804,7 +804,7 @@ test('I2 review · empty roster reaches a dated check only by gesture, returning
   await expect(check).toBeVisible();
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 900, height: 650 });
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill('Mon brouillon');
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill('Tous les sujets');

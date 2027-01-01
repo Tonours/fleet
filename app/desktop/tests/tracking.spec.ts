@@ -64,7 +64,7 @@ async function start(
 }
 type Rig = Awaited<ReturnType<typeof open>>;
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const fontSize = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
 
 test('G9 · the closed summary tells an unconfirmed alert, and nothing more than the truth', { tag: '@component' }, async ({ page }) => {

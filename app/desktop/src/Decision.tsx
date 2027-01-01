@@ -89,8 +89,7 @@ function useKeys() {
   const letters = useSingleKeys();
   return cn(
     'invisible group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
-    letters &&
-      'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
+    letters && 'group-has-[:is(h1,h2):focus]/decision:visible',
   );
 }
 
@@ -613,7 +612,7 @@ function KeysOf({ q: { options, mode } }: { q: Prompt }) {
   const several = mode === 'multiple';
   const last = Math.min(9, options.length + (several ? 0 : 1));
   return (
-    <p className={cn(aside, acts, 'in-data-brief:hidden')}>
+    <p className={cn(aside, acts)}>
       {several
         ? `Une touche de 1 à ${last} pour cocher ou décocher.`
         : last === 2
@@ -1396,7 +1395,7 @@ export function Decision({
             {told}{' '}
           </span>
         )}
-        {!ended && <span className="in-data-brief:hidden">{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
+        {!ended && <span>{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
       </>
     ),
     aside: initialDetail && onDismiss && (

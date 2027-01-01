@@ -37,7 +37,7 @@ type Chat = Rig['chat'];
 
 const main = (page: Page) => page.getByRole('main');
 const dayPane = (page: Page) => page.locator('[data-part=day]');
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const card = (page: Page) => page.locator('[data-part=ask-decision]');
 const words = (page: Page) => request(page).getByRole('heading', { level: 2 });
 const option = (page: Page) => card(page).locator('[data-part=option]');
@@ -1846,7 +1846,7 @@ for (const [moment, adjust, exchanges] of [['usual morning', morning, 2], ['busy
       for (const text of seen.columns) expect(text.split(' ').length, `${at}: ${text}`).toBeLessThanOrEqual(height > 1000 ? 185 : 125);
       expect(seen.clicks.length, `${at}: ${seen.clicks.join(' | ')}`).toBeLessThanOrEqual(clicks);
       expect(seen.sizes.length, `${at}: ${seen.sizes}`).toBeLessThanOrEqual(5);
-      expect(seen.fields, at).toEqual(['Message à Fleet']);
+      expect(seen.fields, at).toEqual(['Message au Chief']);
       for (const measure of [shapes, tinted, unmarked]) expect(await measure(page), at).toEqual([]);
       expect((await attention(page)).filter((what) => what.startsWith('mots')), at).toEqual([]);
       expect(await faint(page, 'texts'), at).toEqual([]);

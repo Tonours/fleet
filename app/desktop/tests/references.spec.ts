@@ -182,7 +182,7 @@ test('From the middle of a long last message, « Dernier message » shows its en
     if (q.message) rig.chat.turns.at(-1)!.reply = Array.from({ length: 40 }, (_, i) => `Ligne ${i + 1}`).join('\n\n');
     return response;
   };
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Tout le détail ?');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Tout le détail ?');
   await page.keyboard.press('Enter');
   const last = page.locator('[data-part=message]').last();
   await expect(last).toContainText('Ligne 40');
@@ -200,7 +200,7 @@ test('Revealing the resume control never moves the reader', { tag: '@flow' }, as
   // An empty transcript cannot scroll, and the messages then open at the end: nobody has left it yet.
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 9');
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const composer = page.getByRole('textbox', { name: 'Message au Chief' });
   const resume = page.getByRole('button', { name: 'Dernier message' });
   const long = 'Ligne\n'.repeat(12);
   for (const [height, draft, file] of [[720, ''], [480, ''], [480, long], [480, long, 'notes.txt']] as const) {
@@ -248,7 +248,7 @@ test('Revealing a control of the foot or of the head leaves the reader in place 
   await rig.refresh();
   const main = page.getByRole('main');
   const composer = page.locator('[data-part=composer]');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Ligne\n'.repeat(12));
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Ligne\n'.repeat(12));
   await page.locator('input[type=file]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('x') });
   await expect(composer).toContainText('notes.txt');
   await composer.getByRole('textbox').blur();

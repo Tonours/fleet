@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, ty
 import { ArrowUp } from 'lucide-react';
 import { About, useItsEnd } from '#components/about';
 import { FootLine } from '#components/foot-line';
-import { Stopped } from '#components/stopped';
+import { Stopped, type Stop } from '#components/stopped';
 import { Button, firstClick, type Wait } from '#components/ui/button';
 import { MessageKeys, underThumb } from '#components/ui/kbd';
 import { Field } from '#components/ui/textarea';
@@ -780,7 +780,7 @@ export type Dialogue = ReturnType<typeof useAgentDialogue>;
  * What stops the owner first, for the line over the field of an agent. `focus` holds the focus: the line that has
  * these buttons can go. Nothing leaves while the whole discussion is `stopped`.
  */
-export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): ReactNode {
+export function halts(dialogue: Dialogue, focus: () => void, stopped?: string, hostStopped?: Stop, stale?: boolean): ReactNode {
   const { full, ready, waits, send, forget, warn, call, pending, missing, error, unsaved, readFailed, locked, closed, offered, retry } = dialogue;
   const kept = dialogue.kept || waits.length > 0;
   const unkept = unsaved ? ['Brouillon en mémoire uniquement.'] : [];
@@ -793,6 +793,15 @@ export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): 
     </Button>
   );
   if (stopped) return <Stopped cause={[stopped, ...(error ? [error] : []), ...unkept].join(' ')} kept={!!kept && !unsaved} />;
+  if (hostStopped) {
+    return (
+      <Stopped
+        {...hostStopped}
+        cause={[hostStopped.cause, ...(error ? [error] : []), ...unkept].join(' ')}
+        kept={!!kept && !unsaved}
+      />
+    );
+  }
   if (pending && call !== 'send') {
     const why = !missing ? '' : !full ? 'Le brouillon a été effacé.'
       : closed ? 'Le destinataire est indisponible.' : '';
@@ -818,7 +827,7 @@ export function halts(dialogue: Dialogue, focus: () => void, stopped?: string): 
   }
   if (error) return <Stopped cause={error} />;
   if (unsaved) return <Stopped cause={unkept[0]} />;
-  if (readFailed) {
+  if (readFailed && !stale) {
     return (
       <Stopped cause="Lecture du fil privé impossible." kept={!!kept}>
         {way('Actualiser le fil', retry)}
@@ -834,12 +843,16 @@ export const atRest = (waits: Dialogue['waits']) =>
   !waits.length ? 'Écrire à l’agent…' : waits.length > 1 ? 'Un mot avec tes corrections…' : 'Un mot avec ta correction…';
 
 /** The live field of an agent, and what stops the owner above it. */
-export function AgentField({ dialogue, name, field, stopped, line, held, staleVersion, onReadLatest, write }: {
+export function AgentField({ dialogue, name, field, stopped, hostStopped, stale, line, held, staleVersion, onReadLatest, write }: {
   dialogue: Dialogue;
   name: string;
   field: RefObject<HTMLTextAreaElement | null>;
   /** Why nothing leaves for now. One goes on writing. */
   stopped?: string;
+  /** The host is offline or paused: shown once above the field with timestamp and retry. */
+  hostStopped?: Stop;
+  /** The host is offline or paused. */
+  stale?: boolean;
   /** Said after what stops the owner. */
   line?: ReactNode;
   /** The corrections hold a merge that is ready. */
@@ -882,7 +895,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
   return (
     <>
       <FootLine>
-        {halts(dialogue, () => onToField(field.current), stopped)}
+        {halts(dialogue, () => onToField(field.current), stopped, hostStopped, stale)}
         {line}
       </FootLine>
       {pasted.ui}
@@ -983,7 +996,7 @@ export function AgentField({ dialogue, name, field, stopped, line, held, staleVe
           staleVersion={staleVersion}
           onReadLatest={onReadLatest}
           word={() => field.current?.focus({ preventScroll: true })}
-          off={!!stopped || locked || !!pending || unsaved}
+          off={!!stopped || !!stale || locked || !!pending || unsaved}
           leave={() => onToField(field.current)}
         />
       )}

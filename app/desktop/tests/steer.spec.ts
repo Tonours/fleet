@@ -3,7 +3,7 @@ import { about, journal, open, openCheck, request, seedMessages, stopped, visit 
 import { syntheticEligibleCapability, syntheticFingerprint } from './scenario';
 import type { MessageCapability, Reading } from '../src/desktop';
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const queue = (page: Page) => page.getByRole('region', { name: 'Messages en file' });
 
 /** The line above the field counts the messages that wait. « Voir » unfolds them. */

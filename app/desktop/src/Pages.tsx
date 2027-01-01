@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Page, type Arrival } from '#components/page';
 import { StatusLabel } from '#components/status-label';
+import type { Stop } from '#components/stopped';
 import { Button } from '#components/ui/button';
 import { Absent, type Gone } from './Absent';
 import { exactAgent, exactSubjectKey, type AgentExactRef, type ObservedRoster } from './agents';
@@ -306,6 +307,7 @@ export function Pages({
   onSent,
   openQueue,
   openBlockages,
+  stopped,
   read,
   drop,
   search,
@@ -329,6 +331,8 @@ export function Pages({
   /** Today's whole queue. */
   openQueue?: () => void;
   openBlockages?: () => void;
+  /** What stops Fleet, said once above the field of an agent. */
+  stopped?: Stop;
   /** Reads Fleet again, at once. */
   read: () => unknown;
   /** Closes the tab of a work. */
@@ -350,6 +354,7 @@ export function Pages({
           waits={waits}
           respond={waits ? reach(waits) : undefined}
           talk={talk && ref && item ? (words) => talk({ ...reference(ref, item.name, board), ...words }) : undefined}
+          hostStopped={stopped}
           onReferenced={referenced}
           shown={shown}
           close={() => close('subject')}

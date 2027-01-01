@@ -35,7 +35,7 @@
 @custom-variant upright {
   @media (pointer: coarse) and (width < 40rem), (pointer: coarse) and (width < 56.25rem) and (height > 35rem) { @slot }
 }
-/* Where what waits stays over the conversation: with two columns, beside the day/factory, and in phone « Échange ». */
+/* Where the opening stays pinned over the conversation: beside the day/factory, and in phone « Échange ». */
 @custom-variant overhead {
   @media (min-width: 75rem) and (min-height: 30rem) { @slot }
   @media (min-width: 75rem) and (min-height: 30rem) {
@@ -136,7 +136,6 @@
   --out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --in: cubic-bezier(0.4, 0, 1, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
-  --alone: 60rem; /* the conversation once the second column is hidden: its tables need more than a line */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
   --answers: 47.5rem; /* a question and its answers */
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
@@ -377,7 +376,7 @@
   /* A control that comes into view leaves room for its ring. That of what an action leads to stands further out. */
   :where(button, a, summary, input, textarea, select, [tabindex]) { scroll-margin-block: 0.25rem }
   :where([tabindex="-1"]) { scroll-margin-block: 0.375rem }
-  :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], pre) {
+  :where(main, aside, .scroller, [role=listbox], [role=dialog], [class*="overflow-y-auto"], pre) {
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
   }
@@ -743,7 +742,6 @@
   }
   [data-part=strut] { flex: none; height: 0; visibility: hidden }
   [data-part=room] { display: none }
-  [data-part=room]:has(+ [data-part=opening] [data-part=priority]) { display: block; float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* The day has a title already: a question that stands open in it is smaller. */
@@ -753,7 +751,6 @@
   }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
   [data-part=split]:is(
-      :not(:has(:is([data-factory], [data-day]))):has([data-part=priority] [data-variant=default]),
       :has([data-factory]):has(#factory-pane [data-variant=default]),
       :has([data-day]:not([data-exchange])):has(#day-pane > :not([hidden], [data-kept-hidden]) [data-variant=default])
     ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
@@ -835,7 +832,7 @@
     main:has(section:not([hidden]) [data-part=ask-decision] textarea:focus) { scroll-padding-bottom: calc(var(--foot, 0px) + 4.25rem) }
   }
   @media (not (pointer: coarse)) {
-    :is([data-part=day], [data-part=workspace] [data-part=priority]):has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
+    [data-part=day]:has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
     [data-part=ask-decision] .acts, [data-part=ask-decision] .acts * { scroll-margin-bottom: -4.25rem }
   }
   /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
@@ -867,24 +864,6 @@
         margin-inline: 0;
       }
       [data-part=opening] > [data-part=head] { position: relative }
-      [data-part=priority] {
-        position: relative;
-        min-height: 0;
-        overflow-y: auto;
-        scrollbar-gutter: stable;
-        overscroll-behavior: contain;
-        scroll-padding-block: 1.5rem;
-        @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
-        /* Its first words are on the line of the ones of the page beside, and it leaves the conversation its room: it is
-           lower than on the day. */
-        [data-part=request-from] { margin-top: 0.1875rem }
-        [data-part=reasons] { margin-top: 0.625rem }
-        [data-part=answers] { margin-top: 1rem }
-        .choice-row { padding-block: 0.5625rem }
-        /* What stays at its foot goes over its padding. */
-        .acts { bottom: -1rem; margin-top: 0.25rem }
-        [data-part=request-next] { margin-top: 0.5rem }
-      }
       [data-part=transcript] { display: flex; flex-direction: column }
       [data-part=transcript] > :not([data-part=opening]) { position: relative }
       [data-part=transcript] > [data-part=opening]:first-child + * { margin-top: auto }
@@ -916,12 +895,12 @@
   }
   :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   @media (min-width: 75rem) {
+    #side-pane > aside { --inset: max(var(--column), calc((100vw - var(--measure)) / 2)) }
     #side-pane > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
   [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
-  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) [data-part=priority] { display: none }
   @media (width < 75rem) {
     [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #main-pane { display: none }
   }

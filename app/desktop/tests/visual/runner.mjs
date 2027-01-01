@@ -300,7 +300,7 @@ export async function runComparison({
 
           const isFiveSpace = buildManifest.id === 'five-space';
           const bar = page.getByRole('navigation', { name: buildManifest.bar });
-          const inMenu = buildManifest.id === 'in-hand';
+          const inMenu = buildManifest.bar === 'Travaux ouverts';
           const desk = isFiveSpace && (!redesign || isCandidateLabel(label));
           if (desk) await expect(page.getByRole('button', { name: /Agrandir.*Griser/ })).toBeVisible();
           if (isFiveSpace && redesign && isCandidateLabel(label)) await mkdir(design, { recursive: true });
@@ -332,7 +332,7 @@ export async function runComparison({
             await expect(page.getByRole('main', { name: space.main })).toBeVisible();
             if (space.expectReturn) await expect(page.locator('[data-part=return]')).toBeVisible();
             if (space.expectComposer)
-              await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+              await expect(page.getByRole('textbox', { name: /^Message (à Fleet|au Chief)$/ })).toBeEditable();
             await photograph(page, dir, label, key, space, scenes, isFiveSpace);
             if (isFiveSpace && i && redesign) await unchanged(page, dir, label, key, scenes);
           }
@@ -455,7 +455,11 @@ export async function runComparison({
               }
             }
           } else {
-            await (inMenu ? page.keyboard.press('1') : bar.getByRole('button', { name: 'Fleet', exact: true }).click());
+            if (buildManifest.roleSet.has('chief')) {
+              await (inMenu ? page.keyboard.press('1') : bar.getByRole('button', { name: 'Fleet', exact: true }).click());
+            } else {
+              await page.keyboard.press('0');
+            }
             await compareChiefDecision(
               page,
               async (name) => {

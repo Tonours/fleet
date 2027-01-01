@@ -33,7 +33,7 @@ import {
 } from './scenario';
 
 const askCard = (page: Page) => page.locator('[data-part=ask-decision]');
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 /** Reads `gap` px above the end. With columns the question stays in view over what is read. */
 async function readAt(page: Page, gap: number) {
   await page.getByRole('main').evaluate((el, gap) => { el.scrollTop = el.scrollHeight - el.clientHeight - gap; }, gap);

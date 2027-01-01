@@ -40,7 +40,7 @@ test('AC-3 · with an older daemon the return recap starts collapsed and is ackn
   await expect(block(page)).toContainText('Depuis ton retour');
 
   // Typing in Chief chat and scrolling never silently acknowledges the return recap.
-  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const composer = page.getByRole('textbox', { name: 'Message au Chief' });
   await composer.fill('Point rapide');
   await page.mouse.move(450, 400);
   await page.mouse.wheel(0, 200);
@@ -384,7 +384,7 @@ test('I1 · failures lead the page without reordering the facts of a subject', {
 for (const moved of [false, true]) {
   test(`I1 · Lu keeps a visible reading focus after acknowledgement, moved=${moved}`, { tag: '@flow' }, async ({ page }) => {
     const { confirm, marks } = await start(page);
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await lu(page).press('Enter');
     await expect.poll(() => marks.length).toBe(1);
     if (moved) await input.focus();
@@ -503,7 +503,7 @@ for (const [width, height] of [[390, 844], [1512, 944]])
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height });
     await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(7)) });
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = page.getByRole('textbox', { name: 'Message au Chief' });
     await request(page).getByRole('radio').first().check();
     await field.fill('Un brouillon.');
     if (width < 900) await page.locator('[data-part=open-exchange]').click();

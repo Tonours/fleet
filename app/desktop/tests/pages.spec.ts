@@ -24,7 +24,7 @@ const afternoon = () => named(busy());
 type Day = Awaited<ReturnType<typeof day>>;
 type Chat = Day['chat'];
 
-const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const chief = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const live = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
 const atRest = (page: Page) => beside(page).getByRole('button', { name: /^Écrire à l’agent/ });
 const back = (page: Page) => page.getByRole('button', { name: 'Retour', exact: true });

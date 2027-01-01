@@ -137,9 +137,9 @@ function Facts({ project, since, until, at }: { project?: string | null; since?:
   );
   return (
     <>
-      {project && <span className="in-data-brief:hidden">{project} </span>}
+      {project && <span>{project} </span>}
       {(waits || due) && (
-        <span className={due ? undefined : 'in-data-brief:hidden'}>
+        <span>
           {waits}
           {waits && due && ', '}
           {due}{' '}

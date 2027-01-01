@@ -592,7 +592,7 @@ test('G4 · a late decision keeps a requested empty conversation and its send st
   await expect.poll(held.waiting).toBe(true);
   await openFirst(page);
   await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   held.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
   await expect(page.getByRole('radio').first()).toBeVisible();
@@ -608,7 +608,7 @@ test('G4 · a late decision keeps why nothing can be sent in view under a draft 
   await expect.poll(held.waiting).toBe(true);
   await openFirst(page);
   await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   await page.keyboard.type('Vérifie les droits d’export.');
   await page.keyboard.press('Shift+Enter');
@@ -629,7 +629,7 @@ test('G4 · a late decision does not move a reader who scrolled after the jump, 
   await expect.poll(held.waiting).toBe(true);
   await openFirst(page);
   await page.getByRole('button', { name: 'Préparer un brouillon' }).click();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   const main = page.getByRole('main');
   const top = () => main.evaluate((el) => el.scrollTop);
@@ -664,7 +664,7 @@ test('G4 · a deliberate jump reveals the draft and returns to the comment after
   await expect(sheet.getByText('Faut-il aussi masquer le raccourci ?', { exact: true })).toBeVisible();
   const origin = sheet.getByRole('button', { name: 'Préparer un brouillon' });
   await origin.press('Enter', { timeout: 2000 });
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   await expect(input).toBeEditable();
   await expect(input).toBeInViewport({ ratio: 1 });
@@ -703,7 +703,7 @@ test('G4 · a removed origin never silently opens its neighbour', { tag: '@flow'
   }, true, true);
   await openFirst(page);
   await page.getByRole('button', { name: 'En parler à Fleet' }).click();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill('Conserver cette note');
   removed = true;
   await rig.refresh();
@@ -771,7 +771,7 @@ for (const changed of [false, true]) {
     const original = await offset();
     await expect(paragraph).toBeInViewport({ ratio: 1 });
     await sheet.getByRole('button', { name: 'Préparer un brouillon' }).click();
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await input.fill('Revoir la remarque 16.');
     if (changed) {
       updated = true;

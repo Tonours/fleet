@@ -15,7 +15,7 @@ import { bubble } from '#components/answered';
 import { Dot } from '#components/dot';
 import { FootLine } from '#components/foot-line';
 import { Page, type Place } from '#components/page';
-import { Stopped } from '#components/stopped';
+import { Stopped, type Stop } from '#components/stopped';
 import { Button, firstClick } from '#components/ui/button';
 import { Kbd, underThumb } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
@@ -62,6 +62,8 @@ interface Props extends Place {
   respond?: () => void;
   /** Writes to the Chief about it, or goes on there with what the owner wrote here. */
   talk?: (words?: Partial<ChatReference>) => void;
+  /** What stops Fleet (offline with timestamp and retry, or paused), shown once above the field. */
+  hostStopped?: Stop;
   /** What the app proposes to tell it, until its field has it. */
   reference?: ChatReference;
   onReferenced: () => void;
@@ -238,6 +240,8 @@ function Exchange({
   reference,
   onReferenced,
   stopped,
+  hostStopped,
+  stale,
   finished,
   live,
   write,
@@ -269,6 +273,8 @@ function Exchange({
   reference?: ChatReference;
   onReferenced: () => void;
   stopped?: string;
+  hostStopped?: Stop;
+  stale?: boolean;
   finished: boolean;
   live: boolean;
   write: () => void;
@@ -360,7 +366,7 @@ function Exchange({
   const sent = call === 'send' && pending;
   const foot = useRef<HTMLDivElement>(null);
   const calls = useCall(shown && 'page');
-  const hasFoot = !!(calls || target || line || (finished && talk));
+  const hasFoot = !!(calls || target || line || hostStopped || (finished && talk));
   useLayoutEffect(() => {
     const el = foot.current;
     const scroller = el?.closest<HTMLElement>('[data-part=subject]');
@@ -385,7 +391,7 @@ function Exchange({
   return (
     <>
       <div className="text-base">
-        <div className="grid max-w-(--line) gap-2 py-6">
+        <div className="grid gap-2 py-6">
           {folds ? (
             <button
               type="button"
@@ -428,13 +434,13 @@ function Exchange({
             </div>
           )}
           {target ? (
-            <Notice dialogue={dialogue} some={!!top || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
+            <Notice dialogue={dialogue} some={!!top || since.length > 0} reads={reads} live={live} stopped={stopped ?? (stale ? 'stale' : undefined)} focus={focus} />
           ) : (
             !top && stopped && <p className="m-0 text-sm/6">{stopped}</p>
           )}
         </div>
         {top?.question && <OptionImages question={top.question} />}
-        <div className="grid max-w-(--line) gap-6 pb-6 empty:hidden [section+&]:pt-2">
+        <div className="grid gap-6 pb-6 empty:hidden [section+&]:pt-2">
           {under.map((entry) => (
             <div key={entry.key} className="appear min-w-0">
               <Said entry={entry} now={now} />
@@ -460,11 +466,13 @@ function Exchange({
         <div ref={foot} className="foot">
           {calls}
           {live ? (
-            <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} line={line} write={write} />
+            <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} hostStopped={hostStopped} stale={stale} line={line} write={write} />
           ) : (
             <FootLine>
               {finished ? (
-                pending ? halts(dialogue, focus) : kept && (
+                pending ? halts(dialogue, focus, undefined, hostStopped, stale) : hostStopped ? (
+                  <Stopped {...hostStopped} kept={!!kept && !unsaved} />
+                ) : kept && (
                   <Stopped cause="Cet agent a fini." kept>
                     {talk && (
                       <Button
@@ -481,8 +489,8 @@ function Exchange({
                     )}
                   </Stopped>
                 )
-              ) : stopped ? (
-                target && halts(dialogue, focus, stopped)
+              ) : stopped || hostStopped ? (
+                target ? halts(dialogue, focus, stopped, hostStopped, stale) : hostStopped && <Stopped {...hostStopped} />
               ) : (
                 pending && !call && <Stopped cause="Envoi à vérifier." />
               )}
@@ -502,7 +510,7 @@ function Exchange({
                     sends={!waits.length}
                   />}
                   {waits.length > 0 && (
-                    <SendBack dialogue={dialogue} name={name} act={act} word={write} off={!!stopped || locked || !!pending || unsaved} leave={focus} />
+                    <SendBack dialogue={dialogue} name={name} act={act} word={write} off={!!stopped || !!stale || locked || !!pending || unsaved} leave={focus} />
                   )}
                 </>
               )}
@@ -561,6 +569,7 @@ export const Subject = memo(
     waits,
     respond,
     talk,
+    hostStopped,
     reference,
     onReferenced,
     walked,
@@ -584,11 +593,9 @@ export const Subject = memo(
     const stopped =
       agent && !item
         ? gone
-        : roster.stale
-          ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.`
-          : target
-            ? undefined
-            : 'Discussion indisponible pour ce fil sur cet hôte.';
+        : target
+          ? undefined
+          : 'Discussion indisponible pour ce fil sur cet hôte.';
     /** Through an outage or a pause one goes on writing: only the sending waits. */
     const writable = !!target && stopped !== gone && !finished;
     const live = writable;
@@ -598,7 +605,7 @@ export const Subject = memo(
     const field = useRef<HTMLTextAreaElement>(null);
     const still = useStill(box);
     const stayed = useStays(walked && shows);
-    const reads = shows && (!walked || stayed) && !stopped && !!target;
+    const reads = shows && (!walked || stayed) && !stopped && !roster.stale && !!target;
 
     const enter = () => {
       field.current?.focus({ preventScroll: true });
@@ -696,6 +703,8 @@ export const Subject = memo(
               reference={reference}
               onReferenced={onReferenced}
               stopped={stopped}
+              hostStopped={roster.stale ? hostStopped : undefined}
+              stale={roster.stale}
               finished={finished}
               live={live}
               write={() => {

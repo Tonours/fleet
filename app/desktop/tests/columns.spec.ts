@@ -12,7 +12,7 @@ test.use({
 
 /** 08:12 in Paris: the made-up board has read GitHub at 08:10. */
 const now = Date.parse('2026-07-16T06:12:00Z');
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussion · Iris' });
 /** A space is whole once it draws what it reads on its own, after the board: a decision, a pull request. The reviews come with the board. */
 function whole(page: Page, space: string) {

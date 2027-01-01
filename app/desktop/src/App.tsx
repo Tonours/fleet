@@ -245,7 +245,7 @@ export default function App({ forgotten }: {
     />
   );
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
-  // The day and the page of the machine say it themselves.
+  // The day, the page of the machine and an agent page say it themselves.
   const over = board?.desktop && space && !today && !agent && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>

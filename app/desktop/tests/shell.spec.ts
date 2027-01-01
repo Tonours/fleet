@@ -176,7 +176,7 @@ test('a hint names a key only where that key works', { tag: '@flow' }, async ({ 
   await expect(choose).toBeVisible();
   await expect(proceed).toBeHidden();
   // In a text field, the keys are typed.
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).focus();
+  await page.getByRole('textbox', { name: 'Message au Chief' }).focus();
   await expect(choose).toBeHidden();
   await page.getByRole('main').focus();
   await expect(choose).toBeHidden();
@@ -248,7 +248,7 @@ test('help lists every shortcut that works', { tag: '@flow' }, async ({ page }) 
     ...['Ctrl/⌘ +', 'Ctrl/⌘ -', 'Ctrl/⌘ 0'],
   ]);
   await help.getByRole('button', { name: 'Fermer' }).click();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveAttribute('aria-keyshortcuts', /Enter/);
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveAttribute('aria-keyshortcuts', /Enter/);
 });
 
 test('G9 · help reads the keys first and shows them last', { tag: '@flow' }, async ({ page }) => {

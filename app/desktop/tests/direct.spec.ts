@@ -17,7 +17,6 @@ const working = 'En file · l’agent finit d’abord son travail';
 /** The field for Nora, alive, then at rest. */
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message direct à Nora' });
 const atRest = (page: Page) => beside(page).getByRole('button', { name: /^Écrire à l’agent/ });
-const chief = (page: Page) => page.getByRole('button', { name: /^Message à Fleet/ });
 const talk = (page: Page) => beside(page).getByRole('region', { name: 'Conversation de l’agent' });
 /** Where each message of the owner is. */
 const states = (page: Page) => talk(page).getByRole('article').getByRole('status');
@@ -442,7 +441,7 @@ test('A private message and its answer are on the page of their agent only', { t
   await expect(atRest(page)).toHaveCount(0);
   await both(1);
   await beside(page).getByRole('button', { name: 'Demander une suite au Chief…' }).click();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toBeFocused();
   await nowhere();
 });
 
@@ -599,7 +598,9 @@ test('A pause of Fleet leaves the field with its text and its caret, and says wh
   await caretAt(field(page), 1);
   paused = true;
   await poll(page);
-  await expect(beside(page)).toContainText('Fleet en pause · Discussion suspendue.');
+  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(beside(page)).toContainText('Fleet est en pause');
+  await expect(beside(page)).not.toContainText('Discussion suspendue');
   await expect(beside(page).getByRole('button', { name: 'Envoyer à Nora' })).toBeDisabled();
   await page.keyboard.press('Enter');
   paused = false;

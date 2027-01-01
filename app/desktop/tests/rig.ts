@@ -13,7 +13,7 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
-export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
+export const talk = (page: Page) => page.getByRole('region', { name: 'Le Chief' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
 export const source = (page: Page) => page.getByRole('button', { name: /^Machine : / });
@@ -507,7 +507,6 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
-  void today;
   await page.goto('https://fleet.test');
   if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */

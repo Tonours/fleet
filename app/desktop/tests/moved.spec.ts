@@ -19,7 +19,7 @@ async function showTalk(page: Page, width: number) {
 }
 /** Its sentences, without its signature. */
 const said = async (page: Page, part = opening(page)) => (await part.locator('p').allInnerTexts()).map((text) => text.trim());
-const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const chief = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const direct = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
 /** A page that a number or a name opens. */
 const opened = (page: Page, title: string) => page.getByRole('complementary', { name: title });

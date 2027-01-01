@@ -25,7 +25,7 @@ test.beforeEach(({ page }) => page.clock.install({ time: now }));
 
 type Day = Awaited<ReturnType<typeof day>>;
 
-const chief = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' }).and(page.locator(':not([inert], [inert] *)'));
+const chief = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' }).and(page.locator(':not([inert], [inert] *)'));
 const live = (page: Page) => page.getByRole('textbox', { name: /^Message direct à / });
 const back = (page: Page) => beside(page).getByRole('button', { name: 'Retour', exact: true });
 const choice = (page: Page, n: number) => request(page).getByRole('radio').nth(n - 1);
@@ -202,23 +202,27 @@ test('A session that cannot be read says so and can be read again, and an outage
   rig.state.offline = true;
   await poll(page);
   const foot = beside(page).locator('.foot');
-  await expect(foot).toContainText('Hors connexion · Discussion suspendue. Ton brouillon est gardé.');
+  await expect(page.locator('.notice')).toHaveCount(0);
+  await expect(foot).toContainText(/Hors connexion depuis \d{2}:\d{2}\. Ton brouillon est gardé\./);
+  await expect(foot.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  await expect(foot).not.toContainText('Discussion suspendue');
   rig.state.offline = false;
   rig.options.failure = 'timeout';
   await poll(page);
-  await expect(foot).toContainText('Fleet ne répond pas · Discussion suspendue. Ton brouillon est gardé.');
+  await expect(foot).toContainText(/Fleet ne répond pas depuis \d{2}:\d{2}\. Ton brouillon est gardé\./);
   await expect(beside(page)).toContainText('Lu au second essai.');
   await live(page).focus();
   await page.keyboard.type(' sans attendre.');
   await page.keyboard.press('Enter');
   await expect(live(page), 'nothing leaves').toHaveValue('Je finis ma phrase sans attendre.');
-  await expect(foot).toContainText('Discussion suspendue');
+  await expect(foot).toContainText(/Fleet ne répond pas depuis \d{2}:\d{2}\./);
 
   says(rig, 't0', 'La connexion est revenue.', now - 500);
   rig.options.failure = '';
   await page.clock.runFor(12_000);
   await expect(beside(page)).toContainText('La connexion est revenue.');
-  await expect(foot).not.toContainText('Discussion suspendue');
+  await expect(foot).not.toContainText('Hors connexion');
+  await expect(foot).not.toContainText('Fleet ne répond pas');
 });
 
 test('« Réessayer » reads the messages before when they are what could not be read', { tag: '@flow' }, async ({ page }) => {
@@ -294,13 +298,16 @@ for (const width of [1512, 900])
     await live(page).fill('Montre-moi ');
     rig.state.offline = true;
     await poll(page);
-    await expect(beside(page)).toContainText('Discussion suspendue');
+    await expect(page.locator('.notice')).toHaveCount(0);
+    await expect(beside(page)).toContainText(/Hors connexion depuis \d{2}:\d{2}\./);
+    await expect(beside(page).getByRole('button', { name: 'Réessayer' })).toBeVisible();
+    await expect(beside(page)).not.toContainText('Discussion suspendue');
     await expect(live(page)).toBeFocused();
     await expect(beside(page).getByRole('button', { name: /^Envoyer à/ })).toBeDisabled();
     await page.keyboard.type('les ');
     rig.state.offline = false;
     await poll(page);
-    await expect(beside(page)).not.toContainText('Discussion suspendue');
+    await expect(beside(page)).not.toContainText('Hors connexion');
     await page.keyboard.type('filtres.');
     await expect(live(page)).toHaveValue('Montre-moi les filtres.');
   });

@@ -987,7 +987,7 @@ test.describe('place', () => {
       await expect(sheet(page).getByRole('article')).toContainText('Introuvable à la dernière lecture');
       for (const act of ['Lire à nouveau', 'Chercher dans les travaux finis']) await expect(sheet(page).getByRole('button', { name: act })).toBeInViewport({ ratio: 1 });
       await expect(inUsine(page)).toBeHidden();
-      await expect(page.getByRole('textbox', { name: 'Message à Fleet' }), 'nor the Chief beside it').toBeHidden();
+      await expect(page.getByRole('textbox', { name: 'Message au Chief' }), 'nor the Chief beside it').toBeHidden();
     };
     await missing();
     await expect(lit(page)).toHaveText('Retirer l’ancien menuIntrouvable');
@@ -2311,7 +2311,7 @@ test.describe('undo', () => {
 });
 
 test.describe('keys', () => {
-  const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
   /** The same window on another computer. */
   const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
@@ -2741,7 +2741,7 @@ test.describe('thumb', () => {
 
   test('It leaves its room to the keyboard until the keyboard has gone, not until the field has', { tag: '@flow' }, async ({ page }) => {
     await phone(page);
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = page.getByRole('textbox', { name: 'Message au Chief' });
     await field.tap();
     await expect(bar(page)).toBeInViewport({ ratio: 1 });
     await page.setViewportSize({ width: 360, height: 456 });
@@ -2758,7 +2758,7 @@ test.describe('thumb', () => {
 
   test('A phone that turns as its keyboard comes or leaves tells one from the other', { tag: '@flow' }, async ({ page }) => {
     await phone(page);
-    await page.getByRole('textbox', { name: 'Message à Fleet' }).tap();
+    await page.getByRole('textbox', { name: 'Message au Chief' }).tap();
     for (const [width, height, keyboard] of [[780, 160, true], [360, 780, false], [360, 456, true], [780, 360, false]] as const) {
       await page.setViewportSize({ width, height });
       const seen = expect(bar(page), `${width} x ${height}`);

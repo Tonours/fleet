@@ -159,7 +159,7 @@ test('the back button goes back from a new order to the orders, with what was ty
 test('the back button closes the lists of the field, and keeps its text', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 2) });
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   for (let i = 0; i < 2; i++) {
     await page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }).tap();
     await expect(page.getByRole('option').first()).toBeVisible();
@@ -1555,6 +1555,41 @@ test.describe('predictive back gesture', () => {
     await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
     await expect(page.locator('#main-pane [data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
     await expect(targetTurn).toBeInViewport();
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    await expect(page.locator('[data-back-shade]')).toHaveCount(0);
+  });
+
+  test('predictive back from Tous les sujets opened over an agent reveals that agent behind, not the day', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await day(page, { ...afternoon(), today: true });
+
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.getByRole('searchbox').fill('Tous les sujets');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#side-pane > aside[data-list] [data-part=head] h2')).toHaveText('Tous les sujets');
+
+    await backEvent(page, { phase: 'start', progress: 0, edge: 1, y: 300 });
+    await backEvent(page, { phase: 'progress', progress: 0.5, edge: 1, y: 300 });
+    const mid = await page.evaluate(() => {
+      const front = document.querySelector<HTMLElement>('[data-layer=front]');
+      const under = document.querySelector<HTMLElement>('[data-layer=under]');
+      return {
+        frontList: front?.hasAttribute('data-list') ?? false,
+        underTag: under?.tagName ?? null,
+        underId: under?.id ?? null,
+        underHeading: under?.querySelector('h2')?.textContent?.trim() ?? null,
+      };
+    });
+    expect(mid.frontList).toBe(true);
+    expect(mid.underTag).toBe('ASIDE');
+    expect(mid.underId).not.toBe('day-pane');
+    expect(mid.underHeading).toBe('Nora');
+
+    await commitBack(page);
+    await expect(name(page)).toHaveText('Nora');
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     await expect(page.locator('[data-back-shade]')).toHaveCount(0);
   });

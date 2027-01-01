@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { personal } from './personal';
 import { about, appWindow, draftChoices, here, journal, open, seedMessages } from './rig';
 
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
 /** Keys pressed in one task: the page draws nothing between them. */
 const together = (page: Page, ...keys: string[]) =>
@@ -36,15 +36,15 @@ test('several moves at once end in the last space asked', { tag: '@flow' }, asyn
   await open(page, undefined, true, true);
   await together(page, 'p', 'r', '0');
   await expect(here(page)).toContainText('Aujourd’hui');
-  await expect(page.locator('section[aria-label="Fleet"]')).toBeVisible();
+  await expect(page.locator('section[aria-label="Le Chief"]')).toBeVisible();
   await together(page, 'p', 'r', '0', 'p');
   await expect(here(page)).toContainText('Mes PR');
   await expect(page.locator('section[aria-label="Mes PR"]')).toBeVisible();
-  await expect(page.locator('section[aria-label="Fleet"]')).toBeHidden();
+  await expect(page.locator('section[aria-label="Le Chief"]')).toBeHidden();
   await expect(page.locator('section[aria-label="Reviews"]')).toBeHidden();
   await together(page, 'r', '0');
   await expect(here(page)).toContainText('Aujourd’hui');
-  await expect(page.locator('section[aria-label="Fleet"]')).toBeVisible();
+  await expect(page.locator('section[aria-label="Le Chief"]')).toBeVisible();
   await expect(field(page)).toBeVisible();
 });
 
@@ -300,7 +300,7 @@ test('a scroll right after a move is kept', { tag: '@flow' }, async ({ page }) =
   await expect(here(page)).toContainText('Mes PR');
   const top = await page.evaluate(async () => {
     const main = document.querySelector('main')!;
-    const fleet = document.querySelector('section[aria-label="Fleet"]')!;
+    const fleet = document.querySelector('section[aria-label="Le Chief"]')!;
     const drawn = new Promise((resolve) => new MutationObserver(resolve).observe(fleet, { attributeFilter: ['hidden'] }));
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true, cancelable: true }));
     await drawn;
@@ -431,7 +431,7 @@ test('an answer read behind another space does not scroll it', { tag: '@flow' },
       // A still page may never call back on its own.
       await new Promise((resolve) => requestIdleCallback(resolve, { timeout: 1000 }));
       const main = document.querySelector('main')!;
-      const fleet = document.querySelector<HTMLElement>('section[aria-label="Fleet"]')!;
+      const fleet = document.querySelector<HTMLElement>('section[aria-label="Le Chief"]')!;
       let drawn = false;
       const watch = new MutationObserver(() => {
         if (fleet.hidden && fleet.querySelector('[data-part=message]')) drawn = true;
@@ -540,7 +540,7 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
   await expect(heading).toHaveText('Avis 5');
   await expect(heading).toBeFocused();
   await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
-  await page.keyboard.press('3');
+  await page.keyboard.press('r');
   await expect(filter).toHaveValue('');
   await expect(chosen).toBeVisible();
 });

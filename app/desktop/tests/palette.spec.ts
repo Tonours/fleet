@@ -69,7 +69,7 @@ async function unsettled(page: Page, shape = adjust) {
   const rig = await open(page, later, true, true, { prepare: (chat) => seedMessages(chat, 2) });
   rig.chat.state.failAck = true;
   const held = rig.holdRequest('operation');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill(pendingMessage);
   await input.press('Enter');
   await expect.poll(held.waiting).toBe(true);
@@ -191,7 +191,7 @@ async function deferred(page: Page, rig: Rig) {
 
 async function settled(page: Page, calls: ReturnType<typeof journal>) {
   await expect(talk(page).getByText('Envoi à vérifier')).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveValue('');
   expect(await storage(page)).not.toContain(pendingMessage);
   expect(calls.filter((q) => q.operation)).toHaveLength(1);
   expect(calls.filter((q) => q.message)).toEqual([]);
@@ -260,7 +260,7 @@ for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in
       const reply = handle(q);
       return silent && (q.message || q.operation) ? 'timeout' : reply;
     };
-    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const message = page.getByRole('textbox', { name: 'Message au Chief' });
     await message.fill('Où en est la démo ?');
     await message.press('Enter');
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
@@ -279,7 +279,7 @@ for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in
 
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.fill('Brouillon en cours');
   await page.getByRole('main').focus();
   await find(page, 'aujourd');
@@ -625,7 +625,7 @@ for (const key of ['p', 'r']) {
     await page.keyboard.press(key);
     await expect(here(page)).toContainText(key === 'p' ? 'Mes PR' : 'Reviews');
     await page.keyboard.press('/');
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await expect(input).toBeFocused();
     await page.keyboard.press('p');
     await expect(input).toHaveValue('p');

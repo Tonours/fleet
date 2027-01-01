@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { beside, day, morning, name } from './beside.ts';
-import { here, offered, open } from './rig.ts';
+import { afternoon, beside, day, morning, name, now, portal, search } from './beside.ts';
+import { order } from './factory.ts';
+import { here, offered, open, poll } from './rig.ts';
 
 const chiefComposer = (page: Page) => page.locator('#main-pane [data-part=composer] textarea');
 const agentField = (page: Page) => beside(page).getByRole('textbox');
@@ -193,4 +194,160 @@ test('Drafts and attached files for Chief and an agent survive layout change and
   await page.locator('[data-tab="thread:t2"]').click();
   await expect(agentField(page)).toHaveValue('Brouillon pour Nora');
   expect(rig.calls.filter((c) => c.message || c['agent-message'])).toHaveLength(0);
+});
+
+test('J, K and ArrowDown walk Tous les sujets right when it opens and Enter opens the focused agent', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, { ...afternoon(), today: true });
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill('Tous les sujets');
+  await page.keyboard.press('Enter');
+  const list = page.locator('#side-pane > aside[data-list]');
+  await expect(list.locator('[data-part=head] h2')).toHaveText('Tous les sujets');
+  await expect(list.locator('[data-part=head] h2')).toBeFocused();
+
+  await page.keyboard.press('j');
+  await expect(list.getByRole('button', { name: /^Oscar/ })).toBeFocused();
+  await page.keyboard.press('j');
+  await expect(list.getByRole('button', { name: /^Iris/ })).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(list.getByRole('button', { name: /^Oscar/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('button', { name: /^Iris/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(list.getByRole('button', { name: /^Nora/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Nora');
+});
+
+test('Chief beside Usine announces what waits with Voir lesquelles, and hides it beside Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const exporter = order('export', 'building', now, { title: 'Exporter', threadId: 't0' });
+  await day(page, {
+    ...afternoon(),
+    today: true,
+    prepare(chat) {
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['portail'], orders: [exporter] });
+    },
+  });
+
+  // Beside Aujourd’hui: « Le Chief », no « t’attendent » or « Voir lesquelles ».
+  const opening = page.locator('#main-pane [data-part=opening]');
+  await expect(opening.locator('h1')).toHaveText('Le Chief');
+  await expect(opening.getByRole('button', { name: /^Voir la?es?quelles?$/ })).toHaveCount(0);
+
+  // Beside Usine: main's waiting sentence + « Voir lesquelles » leading back to the waiting question on Aujourd’hui.
+  await page.keyboard.press('u');
+  await expect(here(page)).toHaveText(/^Usine/);
+  await expect(opening.locator('h1')).toContainText(/t’attendent\.$/);
+  const see = opening.getByRole('button', { name: 'Voir lesquelles' });
+  await expect(see).toBeVisible();
+  await see.click();
+  await expect(page.locator('[data-part=day]')).toBeVisible();
+  await expect(page.locator('[data-part=day] [data-part=ask-decision]')).toBeVisible();
+});
+
+test('Offline agent page on computer shows Hors connexion depuis HH:MM. with Réessayer and no second notice', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await day(page, { ...morning(), today: true });
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
+  await expect(name(page)).toHaveText('Nora');
+
+  rig.state.offline = true;
+  await poll(page);
+
+  await expect(page.locator('.notice')).toHaveCount(0);
+  const foot = beside(page).locator('.foot');
+  await expect(foot).toContainText(/Hors connexion depuis \d{2}:\d{2}\./);
+  await expect(foot.getByRole('button', { name: 'Réessayer' })).toBeVisible();
+  await expect(beside(page)).not.toContainText('Discussion suspendue');
+});
+
+test('Agent page centers its talk and message field at the same readable width across desktop sizes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await day(page, { ...morning(), today: true });
+  await page.locator('[data-part=day]').getByRole('button', { name: /Filtres de recherche/ }).click();
+  await expect(name(page)).toHaveText('Nora');
+
+  for (const [width, height] of [
+    [1200, 800],
+    [1440, 900],
+    [1920, 1080],
+    [2560, 1440],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const metrics = await page.evaluate(() => {
+      const talk = document.querySelector<HTMLElement>('[data-part=subject] [data-target=top]')!.getBoundingClientRect();
+      const field = document.querySelector<HTMLElement>('[data-part=subject] .composer-box')!.getBoundingClientRect();
+      return {
+        talkLeft: Math.round(talk.left),
+        talkWidth: Math.round(talk.width),
+        fieldLeft: Math.round(field.left),
+        fieldWidth: Math.round(field.width),
+        innerWidth,
+      };
+    });
+    expect(metrics.fieldWidth, `${width}px readable max width`).toBeLessThanOrEqual(720);
+    expect(Math.abs(metrics.talkLeft - metrics.fieldLeft), `${width}px aligned left`).toBeLessThanOrEqual(2);
+    expect(Math.abs(metrics.talkWidth - metrics.fieldWidth), `${width}px equal width`).toBeLessThanOrEqual(2);
+    const center = metrics.fieldLeft + metrics.fieldWidth / 2;
+    expect(Math.abs(center - metrics.innerWidth / 2), `${width}px centered`).toBeLessThanOrEqual(16);
+  }
+});
+
+test('Chief section and composer accessible names say Le Chief and Message au Chief, not Fleet', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, { ...morning(), today: true });
+
+  await expect(page.getByRole('region', { name: 'Le Chief' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Fleet', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveCount(0);
+});
+
+test('On an agent page asking a question with choices, a digit chooses that answer; without one, digits change pages', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, { ...morning(), today: true });
+
+  // Iris has a waiting question with choices -> pressing 1 selects option 1 and does not switch to Mes PR.
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill('Iris');
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Iris');
+  await expect(name(page)).toBeFocused();
+
+  await page.keyboard.press('1');
+  await expect(page.locator('[data-part=day] [data-part=ask-decision]')).toBeVisible();
+  const firstChoice = page.locator('[data-part=day] [data-part=ask-decision] input[data-option-input]').first();
+  await expect(firstChoice).toBeChecked();
+  await expect(firstChoice).toBeFocused();
+
+  // An agent without a waiting question -> pressing 1 switches to Mes PR.
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill('Nora');
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Nora');
+  await expect(name(page)).toBeFocused();
+
+  await page.keyboard.press('1');
+  await expect(here(page)).toHaveText(/^Mes PR/);
+});
+
+test('On an agent page asking a free-text question without choices, a digit still switches pages', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await day(page, {
+    subjects: [{ ...portal }, { ...search }],
+    asks: [{ id: 'free', of: 't0', text: 'Quel nom préfères-tu pour ce fichier ?' }],
+    today: true,
+  });
+
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.getByRole('searchbox').fill('Iris');
+  await page.keyboard.press('Enter');
+  await expect(name(page)).toHaveText('Iris');
+  await expect(name(page)).toBeFocused();
+
+  await page.keyboard.press('1');
+  await expect(here(page)).toHaveText(/^Mes PR/);
 });

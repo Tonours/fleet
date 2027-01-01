@@ -555,7 +555,7 @@ for (const [entry, width, height] of [['/', 1280, 420], ['a click', 900, 420]] a
     await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
     await expect(page.locator('[data-part=return]')).toBeAttached();
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     const button = page.getByRole('button', { name: 'Envoyer', exact: true });
     if (entry === '/') {
       // Its text shows already and its button does not: the focus alone moves nothing.
@@ -585,7 +585,7 @@ test('Typing within a line leaves the reader where they scrolled, a new line bri
   await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
   await expect(page.getByRole('radio').first()).toBeVisible();
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
@@ -614,7 +614,7 @@ for (const tall of [420, 900]) test(`A line removed leaves a reader near the end
   await expect(page.getByText('Tour 8')).toBeAttached();
   await expect(page.getByRole('radio').first()).toBeAttached();
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
@@ -636,7 +636,7 @@ for (const height of [420, 900])
     await expect(page.getByText('Tour 8')).toBeAttached();
     await expect(page.getByRole('radio').first()).toBeAttached();
     await expect(page.locator('[data-part=return]')).toBeAttached();
-    await page.getByRole('textbox', { name: 'Message à Fleet' }).click();
+    await page.getByRole('textbox', { name: 'Message au Chief' }).click();
     await page.keyboard.type('Vérifie les droits');
     /** The key has done its work but its frame has not come: the browser tells of the new line after the scroll. */
     const [place, then] = await page.getByRole('main').evaluate(async (main) => {
@@ -712,7 +712,7 @@ for (const [way, height] of [
     const rig = await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
     await expect(page.locator('[data-part=return]')).toBeAttached();
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await input.fill('Classe le dossier.\nPréviens-moi.');
     rig.chat.state.failAck = true;
     const held = rig.holdRequest('operation');
@@ -753,7 +753,7 @@ const kept = ['Classe le dossier.', 'Préviens-moi', 'quand c’est fait,', 'pui
 test('A kept draft of several lines does not move the page when Aujourd’hui opens', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill(kept);
   await page.reload();
   await expect(input).toHaveValue(kept);
@@ -765,7 +765,7 @@ test('A longer draft from another window does not move a reader who left the fie
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.clock.install();
   const rig = await open(page, personal, true, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill('Classe le dossier.');
   rig.chat.state.failAck = true;
   const held = rig.holdRequest('operation');
@@ -834,7 +834,7 @@ test('A decision put first from the day leaves navigation shortcuts to Aujourd�
 test('Keyboard focus draws one ring, around the whole message', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const form = page.locator('[data-part=composer] form');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await page.getByRole('main').focus();
   const [ring, ink] = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));

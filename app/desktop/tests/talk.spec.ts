@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages } from './rig';
 
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const fromEnd = (page: Page) =>
   page.getByRole('main').evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
 
@@ -1016,7 +1016,7 @@ test('A file can be dropped on the blank of the column, and the way there says s
     page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)!.closest('[data-part=message], [data-part=composer], [data-part=head]'), at);
   const overlay = page.locator('[data-part=drop-overlay]');
   const files = page.locator('[data-part=attachment-chip]');
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toBeEditable();
 
   // An empty conversation, in the middle of the Chief rail.
   const rail = (await page.getByRole('main').boundingBox())!;

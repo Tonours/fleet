@@ -528,7 +528,7 @@ test('a message whose receipt is lost waits off screen, and moves nothing once i
     if (q.message) arrive = () => void handle(q);
     return q.message || q.operation ? 'timeout' : handle(q);
   };
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Classe le dossier.\n'.repeat(12));
   await field.press('Enter');
   await expect(messages(page).last()).toContainText('À vérifier');

@@ -35,6 +35,17 @@ const daySpaces = [
   { key: 'day', label: 'Aujourd’hui', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=day]' },
   ...chiefSpaces,
 ];
+const retiredSpaces = [
+  { key: 'day', label: 'Aujourd’hui', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=day]' },
+  { key: 'personal', label: 'Mes PR', main: 'Fleet · Mes PR' },
+  { key: 'reviews', label: 'Reviews', main: 'Fleet · Reviews' },
+];
+const retiredFactorySpaces = [
+  retiredSpaces[0],
+  { key: 'factory', label: 'Usine', main: 'Conversation avec Fleet', expectComposer: true, scroller: '[data-part=factory]' },
+  retiredSpaces[1],
+  retiredSpaces[2],
+];
 const chiefTasks = [
   'help',
   'search',
@@ -99,6 +110,22 @@ export const MANIFESTS = Object.freeze({
     spaces: daySpaces,
     tasks: [...chiefTasks, 'works'],
   }),
+  'chief-beside': defineManifest({
+    id: 'chief-beside',
+    description: 'Fleet desktop with the Chief beside non-work pages and no Fleet space',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: retiredSpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
+  'chief-beside-factory': defineManifest({
+    id: 'chief-beside-factory',
+    description: 'Fleet desktop with Usine, the Chief beside non-work pages, and no Fleet space',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: retiredFactorySpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
 });
 
 export const RETIRED_SCENES = Object.freeze({
@@ -161,10 +188,27 @@ export const WORKS_SCENES = Object.freeze({
   }),
 });
 
+export const RETIRED_CHIEF_SCENES = Object.freeze({
+  chief: Object.freeze({
+    replacedBy: Object.freeze(['day', 'conversation']),
+    reason: 'The Fleet space is retired; decisions stand on the day and the Chief conversation stays beside non-work pages.',
+  }),
+});
+
+export const FACTORY_SCENES = Object.freeze({
+  factory: Object.freeze({
+    replaces: Object.freeze([]),
+    reason: 'Usine lists open orders beside the Chief conversation.',
+  }),
+});
+
 const TRANSITIONS = Object.freeze({
   'five-space -> three-space': Object.freeze({ retired: RETIRED_SCENES, added: ADDED_SCENES }),
   'three-space -> four-space': Object.freeze({ retired: Object.freeze({}), added: DAY_SCENES }),
   'four-space -> in-hand': Object.freeze({ retired: Object.freeze({}), added: WORKS_SCENES }),
+  'in-hand -> chief-beside': Object.freeze({ retired: RETIRED_CHIEF_SCENES, added: Object.freeze({}) }),
+  'in-hand -> chief-beside-factory': Object.freeze({ retired: RETIRED_CHIEF_SCENES, added: FACTORY_SCENES }),
+  'chief-beside -> chief-beside-factory': Object.freeze({ retired: Object.freeze({}), added: FACTORY_SCENES }),
 });
 
 // Self-check the static transition maps at module load so drift fails immediately.

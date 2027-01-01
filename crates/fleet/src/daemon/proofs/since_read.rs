@@ -3,9 +3,9 @@
 use super::github::{ReadPull, classify_readable_pull};
 use super::personal::{PERSONAL_READ, cut_bytes};
 use super::*;
-use crate::daemon::{gh, threads::env_with_gh};
-use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command_up_to};
+use crate::harness::run::READ_COMMAND_BYTES;
 use std::collections::{HashMap, HashSet};
+use tokio::time::Instant;
 
 const PAGE_SIZE: usize = 20;
 const MAX_COMPARE_FILES: usize = 300;
@@ -13,6 +13,8 @@ const MAX_COMPARE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PATCH_CHARS: usize = 4000;
 const MAX_PATH_BYTES: usize = 1024;
 const MAX_STATUS_BYTES: usize = 64;
+const MAX_FORCE_PUSH_EVENTS: usize = 20;
+const MAX_ANCESTRY_COMPARES: usize = 5;
 
 const SINCE_READ: &str =
     "query PersonalSince($owner:String!,$name:String!,$number:Int!,$since:GitObjectID!) {
@@ -23,6 +25,10 @@ const SINCE_READ: &str =
     pullRequest(number:$number) {
       id isDraft number state headRefOid baseRefOid headRefName
       headRepository { nameWithOwner } author { login }
+      commits { totalCount }
+      timelineItems(last:20, itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]) {
+        nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid } } }
+      }
       reviewRequests(first:50) {
         pageInfo { hasNextPage }
         nodes { requestedReviewer { __typename ... on User { login } } }
@@ -31,7 +37,10 @@ const SINCE_READ: &str =
   }
 }";
 
-const BASE_COMPARE_FILTER: &str = "{merge_base_sha:(.merge_base_commit.sha // null),files_count:((.files // []) | length),files:((.files // [])[:300] | map({filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}))}";
+const BASE_COMPARE_FILTER: &str = "{ahead_by,merge_base_sha:(.merge_base_commit.sha // null),files_count:((.files // []) | length),files:((.files // [])[:300] | map({filename,previous_filename,status,sha,additions,deletions,patch:(if (.patch | type) == \"string\" then .patch[:4001] else null end)}))}";
+
+const ANCESTRY_COMPARE_FILTER: &str =
+    "{status,behind_by,merge_base_sha:(.merge_base_commit.sha // null)}";
 
 enum CompareReply {
     Ok(Value),
@@ -125,30 +134,33 @@ fn is_not_found(err: &str) -> bool {
 }
 
 fn merge_base_sha(cmp: &Value) -> Option<&str> {
-    cmp["merge_base_sha"]
-        .as_str()
-        .or_else(|| cmp["merge_base_commit"]["sha"].as_str())
-        .filter(|s| strict_sha(s))
+    cmp["merge_base_sha"].as_str().filter(|s| strict_sha(s))
 }
 
 fn commit_parents_len(commit: &Value) -> Option<usize> {
     commit["parents"].as_array().map(Vec::len)
 }
 
-fn is_direct(cmp: &Value, since: &str, head: &str, base: &str) -> bool {
+fn is_ancestor(cmp: &Value, since: &str) -> bool {
+    match cmp["status"].as_str() {
+        Some("identical") => true,
+        Some("ahead") => cmp["behind_by"].as_u64() == Some(0) && merge_base_sha(cmp) == Some(since),
+        _ => false,
+    }
+}
+
+fn is_direct(cmp: &Value, since: &str, base: &str, pr_commit_count: u64) -> bool {
     match cmp["status"].as_str() {
         Some("identical") => true,
         Some("ahead") => {
-            if cmp["behind_by"].as_u64() != Some(0)
-                || merge_base_sha(cmp) != Some(since)
-                || head == base
-            {
+            if cmp["behind_by"].as_u64() != Some(0) || merge_base_sha(cmp) != Some(since) {
                 return false;
             }
             let Some(commits) = cmp["commits"].as_array() else {
                 return false;
             };
-            if cmp["total_commits"].as_u64() != Some(commits.len() as u64) {
+            let total = commits.len() as u64;
+            if cmp["total_commits"].as_u64() != Some(total) || total >= pr_commit_count {
                 return false;
             }
             commits.iter().all(|c| {
@@ -157,6 +169,31 @@ fn is_direct(cmp: &Value, since: &str, head: &str, base: &str) -> bool {
         }
         _ => false,
     }
+}
+
+fn force_pushed_before_commits(pr: &Value) -> Option<Vec<String>> {
+    let nodes = pr["timelineItems"]["nodes"].as_array()?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for node in nodes.iter().rev() {
+        if let Some(oid) = node["beforeCommit"]["oid"]
+            .as_str()
+            .filter(|s| strict_sha(s))
+            && seen.insert(oid)
+        {
+            out.push(oid.to_owned());
+            if out.len() >= MAX_FORCE_PUSH_EVENTS {
+                break;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn remaining_ms(deadline: Instant) -> Option<u64> {
+    let left = deadline.checked_duration_since(Instant::now())?;
+    let ms = left.as_millis();
+    (ms > 0).then_some(ms.min(u64::MAX as u128) as u64)
 }
 
 fn hunk_header_tail(line: &str) -> Option<&str> {
@@ -294,44 +331,66 @@ fn diff_rewritten(
 }
 
 impl Proofs {
-    async fn compare_api(&self, path: &str, filter: &str, max_bytes: usize) -> CompareReply {
-        if gh::paused() || self.threads.halted() {
-            return CompareReply::Unavailable;
-        }
-        let Some(gh_bin) = self.gh.as_deref() else {
+    async fn graphql_until(&self, body: Value, deadline: Instant) -> Option<Value> {
+        let timeout_ms = remaining_ms(deadline)?;
+        self.run_gh(
+            "graphql",
+            "POST",
+            Some(body),
+            None,
+            timeout_ms,
+            READ_COMMAND_BYTES,
+        )
+        .await
+        .ok()
+    }
+
+    async fn compare_until(
+        &self,
+        path: &str,
+        filter: &str,
+        max_bytes: usize,
+        deadline: Instant,
+    ) -> CompareReply {
+        let Some(timeout_ms) = remaining_ms(deadline) else {
             return CompareReply::Unavailable;
         };
-        let args = vec![
-            "api".into(),
-            path.into(),
-            "--method".into(),
-            "GET".into(),
-            "--jq".into(),
-            filter.into(),
-        ];
-        let data = read_command_up_to(
-            gh_bin,
-            &args,
-            12000,
-            max_bytes,
-            Some(&ReadCommandOptions {
-                health: self.db.health_recorder(),
-                cwd: None,
-                env: Some(env_with_gh()),
-                stdin: None,
-            }),
-        )
-        .await;
-        match gh::checked(data.map_err(|(err, _)| err), |_| {}) {
-            Ok(output) => {
-                serde_json::from_str(&output).map_or(CompareReply::Unavailable, CompareReply::Ok)
-            }
-            Err(err) if is_not_found(&err) => CompareReply::NotFound,
+        match self
+            .run_gh(path, "GET", None, Some(filter), timeout_ms, max_bytes)
+            .await
+        {
+            Ok(val) => CompareReply::Ok(val),
+            Err(Some(err)) if is_not_found(&err) => CompareReply::NotFound,
             Err(_) => CompareReply::Unavailable,
         }
     }
 
-    /// Reads the files changed between `since` and `head` on a readable pull request.
+    async fn belongs_to_former_head(
+        &self,
+        repo: &str,
+        since: &str,
+        former_heads: &[String],
+        deadline: Instant,
+    ) -> Result<bool, ()> {
+        if former_heads.iter().any(|h| h == since) {
+            return Ok(true);
+        }
+        for before in former_heads.iter().take(MAX_ANCESTRY_COMPARES) {
+            let path = format!("repos/{repo}/compare/{since}...{before}");
+            match self
+                .compare_until(&path, ANCESTRY_COMPARE_FILTER, READ_COMMAND_BYTES, deadline)
+                .await
+            {
+                CompareReply::Ok(val) if is_ancestor(&val, since) => return Ok(true),
+                CompareReply::Ok(_) | CompareReply::NotFound => continue,
+                CompareReply::Unavailable => return Err(()),
+            }
+        }
+        Ok(false)
+    }
+
+    /// Reads the files changed between `since` and `head` on a readable pull request
+    /// within one shared 30-second deadline.
     pub(super) async fn since_read(
         &self,
         k: &Pull,
@@ -343,14 +402,34 @@ impl Proofs {
         if !strict_sha(head) || !strict_sha(since) || base.is_some_and(|b| !strict_sha(b)) {
             return Err(invalid());
         }
+        let budget = self.since_deadline;
+        let deadline = Instant::now() + budget;
+        match tokio::time::timeout(
+            budget,
+            self.since_read_inner(k, head, base, since, page, deadline),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Ok(state("unavailable")),
+        }
+    }
+
+    async fn since_read_inner(
+        &self,
+        k: &Pull,
+        head: &str,
+        base: Option<&str>,
+        since: &str,
+        page: usize,
+        deadline: Instant,
+    ) -> CallResult<Value> {
         let Some((owner, name)) = k.repo.split_once('/') else {
             return Ok(state("unavailable"));
         };
         let Some(reply) = self
-            .filtered_api(
-                "graphql",
-                "POST",
-                Some(json!({
+            .graphql_until(
+                json!({
                     "query": SINCE_READ,
                     "variables": {
                         "owner": owner,
@@ -358,14 +437,14 @@ impl Proofs {
                         "number": k.number,
                         "since": since,
                     }
-                })),
-                None,
+                }),
+                deadline,
             )
             .await
         else {
             return Ok(state("unavailable"));
         };
-        let (remote, _) = match classify_readable_pull(&reply, k) {
+        let (remote, pr) = match classify_readable_pull(&reply, k) {
             ReadPull::Allowed(remote, pr) => (remote, pr),
             ReadPull::Refused => return Ok(state("refused")),
             ReadPull::Unavailable => return Ok(state("unavailable")),
@@ -386,6 +465,12 @@ impl Proofs {
             out["files"] = json!([]);
             return Ok(out);
         }
+        let Some(pr_commit_count) = pr["commits"]["totalCount"].as_u64() else {
+            return Ok(state("unavailable"));
+        };
+        let Some(former_heads) = force_pushed_before_commits(&pr) else {
+            return Ok(state("unavailable"));
+        };
         let since_present = reply["data"]["repository"]["sinceCommit"]["oid"]
             .as_str()
             .is_some_and(|oid| oid == since);
@@ -398,7 +483,7 @@ impl Proofs {
         let probe_path = format!("repos/{}/compare/{since}...{}", k.repo, remote.head);
         let probe_filter = probe_compare_filter(start, end);
         let probe = match self
-            .compare_api(&probe_path, &probe_filter, READ_COMMAND_BYTES)
+            .compare_until(&probe_path, &probe_filter, READ_COMMAND_BYTES, deadline)
             .await
         {
             CompareReply::Ok(val) => val,
@@ -407,7 +492,7 @@ impl Proofs {
         };
 
         let (rewritten, page_files, total, more, truncated) =
-            if is_direct(&probe, since, &remote.head, &remote.base) {
+            if is_direct(&probe, since, &remote.base, pr_commit_count) {
                 let Some((parsed, files_count)) = parse_files(&probe) else {
                     return Ok(state("unavailable"));
                 };
@@ -421,9 +506,19 @@ impl Proofs {
                 let more = start + list.len() < total;
                 (false, list, total, more, truncated)
             } else {
+                if !is_ancestor(&probe, since) {
+                    match self
+                        .belongs_to_former_head(&k.repo, since, &former_heads, deadline)
+                        .await
+                    {
+                        Ok(true) => {}
+                        Ok(false) => return Ok(gone_reply(&remote.head, &remote.base, since)),
+                        Err(()) => return Ok(state("unavailable")),
+                    }
+                }
                 let old_path = format!("repos/{}/compare/{}...{since}", k.repo, remote.base);
                 let old_cmp = match self
-                    .compare_api(&old_path, BASE_COMPARE_FILTER, MAX_COMPARE_BYTES)
+                    .compare_until(&old_path, BASE_COMPARE_FILTER, MAX_COMPARE_BYTES, deadline)
                     .await
                 {
                     CompareReply::Ok(val) => val,
@@ -432,10 +527,15 @@ impl Proofs {
                     }
                     CompareReply::Unavailable => return Ok(state("unavailable")),
                 };
+                match old_cmp["ahead_by"].as_u64() {
+                    Some(0) => return Ok(gone_reply(&remote.head, &remote.base, since)),
+                    Some(_) => {}
+                    None => return Ok(state("unavailable")),
+                }
                 let new_path =
                     format!("repos/{}/compare/{}...{}", k.repo, remote.base, remote.head);
                 let CompareReply::Ok(new_cmp) = self
-                    .compare_api(&new_path, BASE_COMPARE_FILTER, MAX_COMPARE_BYTES)
+                    .compare_until(&new_path, BASE_COMPARE_FILTER, MAX_COMPARE_BYTES, deadline)
                     .await
                 else {
                     return Ok(state("unavailable"));
@@ -469,7 +569,23 @@ impl Proofs {
                 (true, list, total, more, old_truncated || new_truncated)
             };
 
-        let after = match self.readable_pull(k, PERSONAL_READ, None).await {
+        let Some(after_reply) = self
+            .graphql_until(
+                json!({
+                    "query": PERSONAL_READ,
+                    "variables": {
+                        "owner": owner,
+                        "name": name,
+                        "number": k.number,
+                    }
+                }),
+                deadline,
+            )
+            .await
+        else {
+            return Ok(state("unavailable"));
+        };
+        let after = match classify_readable_pull(&after_reply, k) {
             ReadPull::Allowed(after, _) => after,
             ReadPull::Refused => return Ok(state("refused")),
             ReadPull::Unavailable => return Ok(state("unavailable")),
@@ -544,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_detection_rejects_merges_truncation_and_divergence() {
+    fn direct_detection_rejects_merges_truncation_divergence_and_base_ancestors() {
         let old = sha_of('1');
         let new = sha_of('2');
         let base = sha_of('0');
@@ -555,7 +671,8 @@ mod tests {
             "merge_base_sha": old,
             "commits": [{ "sha": new, "parents": [old] }]
         });
-        assert!(is_direct(&linear, &old, &new, &base));
+        assert!(is_direct(&linear, &old, &base, 2));
+        assert!(!is_direct(&linear, &old, &base, 1));
 
         let with_merge = json!({
             "status": "ahead",
@@ -564,7 +681,7 @@ mod tests {
             "merge_base_sha": old,
             "commits": [{ "sha": new, "parents": [old, base] }]
         });
-        assert!(!is_direct(&with_merge, &old, &new, &base));
+        assert!(!is_direct(&with_merge, &old, &base, 2));
 
         let truncated_commits = json!({
             "status": "ahead",
@@ -573,7 +690,7 @@ mod tests {
             "merge_base_sha": old,
             "commits": [{ "sha": new, "parents": [old] }]
         });
-        assert!(!is_direct(&truncated_commits, &old, &new, &base));
+        assert!(!is_direct(&truncated_commits, &old, &base, 400));
 
         let diverged = json!({
             "status": "diverged",
@@ -582,7 +699,7 @@ mod tests {
             "merge_base_sha": base,
             "commits": [{ "sha": new, "parents": [base] }]
         });
-        assert!(!is_direct(&diverged, &old, &new, &base));
+        assert!(!is_direct(&diverged, &old, &base, 2));
 
         let fast_forward_base = json!({
             "status": "ahead",
@@ -591,7 +708,7 @@ mod tests {
             "merge_base_sha": old,
             "commits": [{ "sha": base, "parents": [old] }]
         });
-        assert!(!is_direct(&fast_forward_base, &old, &new, &base));
+        assert!(!is_direct(&fast_forward_base, &old, &base, 2));
     }
 
     #[test]
@@ -640,5 +757,24 @@ mod tests {
         assert!(diff_rewritten(&old, &new, &same_blob, true, false, true).is_empty());
         let truncated = diff_rewritten(&old, &new, &empty, true, true, true);
         assert!(truncated.is_empty());
+    }
+
+    #[test]
+    fn force_pushed_before_commits_are_newest_first_unique_and_bounded_to_20() {
+        let nodes: Vec<Value> = (0..25)
+            .map(|i| json!({ "beforeCommit": { "oid": format!("{i:040x}") } }))
+            .collect();
+        let pr = json!({ "timelineItems": { "nodes": nodes } });
+        let heads = force_pushed_before_commits(&pr).unwrap();
+        assert_eq!(heads.len(), MAX_FORCE_PUSH_EVENTS);
+        assert_eq!(heads[0], format!("{:040x}", 24));
+        assert_eq!(heads[19], format!("{:040x}", 5));
+    }
+
+    #[test]
+    fn remaining_ms_returns_none_at_or_past_deadline() {
+        let now = Instant::now();
+        assert!(remaining_ms(now).is_none());
+        assert!(remaining_ms(now + Duration::from_secs(5)).is_some_and(|ms| ms > 0));
     }
 }

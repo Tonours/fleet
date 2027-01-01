@@ -2,7 +2,7 @@
 //! the generic transient-error path. Input goes through stdin.
 use super::*;
 use crate::daemon::{gh, threads::env_with_gh};
-use crate::harness::run::{ReadCommandOptions, read_command};
+use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command_up_to};
 use base64::prelude::*;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -138,8 +138,23 @@ impl Proofs {
         body: Option<Value>,
         filter: Option<&str>,
     ) -> Option<Value> {
-        if gh::paused() || self.threads.halted() {
-            return None;
+        self.run_gh(path, method, body, filter, 12000, READ_COMMAND_BYTES)
+            .await
+            .ok()
+    }
+
+    /// Runs `gh api` with explicit timeout and byte bounds, returning the command error when present.
+    pub(super) async fn run_gh(
+        &self,
+        path: &str,
+        method: &str,
+        body: Option<Value>,
+        filter: Option<&str>,
+        timeout_ms: u64,
+        max_bytes: usize,
+    ) -> Result<Value, Option<String>> {
+        if gh::paused() || self.threads.halted() || timeout_ms == 0 {
+            return Err(None);
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
         if let Some(filter) = filter {
@@ -148,10 +163,12 @@ impl Proofs {
         if body.is_some() {
             args.extend(["--input".into(), "-".into()]);
         }
-        let data = read_command(
-            self.gh.as_deref()?,
+        let gh_bin = self.gh.as_deref().ok_or(None)?;
+        let data = read_command_up_to(
+            gh_bin,
             &args,
-            12000,
+            timeout_ms,
+            max_bytes,
             Some(&ReadCommandOptions {
                 health: self.db.health_recorder(),
                 cwd: None,
@@ -160,8 +177,10 @@ impl Proofs {
             }),
         )
         .await;
-        let output = gh::checked(data, |_| {}).ok()?;
-        serde_json::from_str(&output).ok()
+        match gh::checked(data.map_err(|(err, _)| err), |_| {}) {
+            Ok(output) => serde_json::from_str(&output).map_err(|_| None),
+            Err(err) => Err(Some(err)),
+        }
     }
 
     pub(super) async fn remote(&self, k: &Pull) -> Option<Remote> {

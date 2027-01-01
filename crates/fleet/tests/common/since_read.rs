@@ -97,6 +97,7 @@ fn since_read_file_reverted_to_old_state_and_reverted_to_base() {
         let mut pr = read(&f);
         pr["headRefOid"] = json!(new);
         pr["baseRefOid"] = json!(base);
+        pr["timelineItems"] = json!({ "nodes": [{ "beforeCommit": { "oid": old } }] });
         write(&f, &pr);
 
         set_compares(
@@ -177,6 +178,7 @@ fn since_read_rename_in_direct_and_rewritten_modes() {
         let mut pr = read(&f);
         pr["headRefOid"] = json!(new);
         pr["baseRefOid"] = json!(base);
+        pr["timelineItems"] = json!({ "nodes": [{ "beforeCommit": { "oid": old } }] });
         write(&f, &pr);
 
         set_compares(
@@ -289,6 +291,7 @@ fn since_read_rebase_on_moved_base_without_and_with_real_change() {
         let mut pr = read(&f);
         pr["headRefOid"] = json!(new);
         pr["baseRefOid"] = json!(base_new);
+        pr["timelineItems"] = json!({ "nodes": [{ "beforeCommit": { "oid": old } }] });
         write(&f, &pr);
 
         set_compares(
@@ -677,6 +680,7 @@ fn since_read_binary_and_large_patch_handling() {
         let mut pr = read(&f);
         pr["headRefOid"] = json!(new);
         pr["baseRefOid"] = json!(base);
+        pr["timelineItems"] = json!({ "nodes": [{ "beforeCommit": { "oid": old } }] });
         write(&f, &pr);
 
         let huge_patch = "é".repeat(5_000);
@@ -833,6 +837,7 @@ fn since_read_same_head_rewritten_paging_mid_base_change_and_no_db_writes() {
         let mut pr = read(&f);
         pr["headRefOid"] = json!(new);
         pr["baseRefOid"] = json!(base);
+        pr["timelineItems"] = json!({ "nodes": [{ "beforeCommit": { "oid": old } }] });
         write(&f, &pr);
 
         let before_journal =
@@ -1332,5 +1337,214 @@ fn since_read_pages_past_300_rows_without_duplicates() {
         assert_eq!(p21["state"], "ok", "{p21}");
         assert_eq!(p21["more"], false);
         assert_eq!(p21["files"], json!([]));
+    });
+}
+
+#[test]
+fn since_read_foreign_branch_commit_returns_gone_without_leaking_paths() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("a.rs", &lines(5, "l"));
+        let base = repo.commit("init");
+        repo.git(&["checkout", "-qb", "other"]);
+        repo.put("private/acquisition-plan.md", "secret\n");
+        let foreign_since = repo.commit("other");
+        repo.git(&["checkout", "-qb", "pr", "main"]);
+        repo.put("mine.rs", "m\n");
+        let head = repo.commit("pr");
+
+        set_pr_revs(&f, &base, &head, 1, &[]);
+        set_compares(&f, &repo.compare_map(&base, &foreign_since, &head));
+
+        let v = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head, &foreign_since)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "gone", "{v}");
+        assert!(v.get("files").is_none());
+        assert!(!v.to_string().contains("acquisition-plan"));
+        assert_eq!(calls(&f, &format!("compare/{base}...{foreign_since}")), 0);
+    });
+}
+
+#[test]
+fn since_read_old_base_commit_returns_gone_even_with_force_push_history() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("a.rs", &lines(5, "l"));
+        let base_since = repo.commit("old_base");
+        repo.put("secret_base.rs", "base work\n");
+        repo.commit("secret_base");
+        repo.git(&["checkout", "-qb", "pr"]);
+        repo.put("mine.rs", "m\n");
+        let head = repo.commit("pr");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.put("later.rs", "l\n");
+        let base = repo.commit("later");
+
+        set_pr_revs(&f, &base, &head, 1, &[]);
+        set_compares(&f, &repo.compare_map(&base, &base_since, &head));
+        let linear = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &head, &base_since)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(linear["state"], "gone", "{linear}");
+        assert!(linear.get("files").is_none());
+        assert!(!linear.to_string().contains("secret_base"));
+
+        repo.git(&["checkout", "-q", "pr"]);
+        repo.put("mine.rs", "m2\n");
+        let prev_head = repo.commit("pr_prev");
+        repo.git(&["checkout", "-qB", "pr", "main"]);
+        repo.put("mine.rs", "m2\n");
+        let rebased_head = repo.commit("pr_rebased");
+        let mut map = repo.compare_map(&base, &base_since, &rebased_head);
+        map[format!("{base_since}...{prev_head}")] = repo.compare(&base_since, &prev_head);
+        set_pr_revs(&f, &base, &rebased_head, 1, &[&prev_head]);
+        set_compares(&f, &map);
+
+        let after_force_push = api
+            .call(
+                "desktop-personal",
+                None,
+                Some(since_req(&f, &rebased_head, &base_since)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_force_push["state"], "gone", "{after_force_push}");
+        assert!(after_force_push.get("files").is_none());
+    });
+}
+
+#[test]
+fn since_read_force_pushed_ancestor_is_allowed_and_ancestry_compares_are_bounded() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let repo = GitRepo::new();
+        repo.put("a.rs", "v0\n");
+        let base = repo.commit("init");
+        repo.git(&["checkout", "-qb", "pr"]);
+        repo.put("a.rs", "v1\n");
+        let c1 = repo.commit("c1");
+        repo.put("b.rs", "b1\n");
+        let c2 = repo.commit("c2");
+        repo.git(&["checkout", "-qB", "pr", "main"]);
+        repo.put("a.rs", "v1\n");
+        repo.put("b.rs", "b2\n");
+        let head = repo.commit("c3");
+
+        let mut map = repo.compare_map(&base, &c1, &head);
+        map[format!("{c1}...{c2}")] = repo.compare(&c1, &c2);
+        set_pr_revs(&f, &base, &head, 1, &[&c2]);
+        set_compares(&f, &map);
+
+        let allowed = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &c1)))
+            .await
+            .unwrap();
+        assert_eq!(allowed["state"], "ok", "{allowed}");
+        assert_eq!(allowed["rewritten"], true);
+        assert_eq!(allowed["total"], 1);
+        assert_eq!(allowed["files"][0]["path"], "b.rs");
+
+        let unrelated: Vec<String> = (1..=6)
+            .map(|i| {
+                repo.git(&["checkout", "-qb", &format!("u{i}"), "main"]);
+                repo.put(&format!("u{i}.rs"), "u\n");
+                repo.commit(&format!("u{i}"))
+            })
+            .collect();
+        for u in &unrelated {
+            map[format!("{c1}...{u}")] = repo.compare(&c1, u);
+        }
+        let mut events: Vec<&str> = vec![&c2];
+        events.extend(unrelated.iter().map(String::as_str));
+        set_pr_revs(&f, &base, &head, 1, &events);
+        set_compares(&f, &map);
+        let calls_before = fs::read_to_string(f.bin.join("calls"))
+            .unwrap()
+            .lines()
+            .count();
+        let bounded = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &c1)))
+            .await
+            .unwrap();
+        assert_eq!(bounded["state"], "gone", "{bounded}");
+        let log = fs::read_to_string(f.bin.join("calls")).unwrap();
+        let new_calls: Vec<&str> = log.lines().skip(calls_before).collect();
+        let ancestry_calls = new_calls
+            .iter()
+            .filter(|l| l.contains(&format!("compare/{c1}...")) && !l.ends_with(&head))
+            .count();
+        assert_eq!(ancestry_calls, 5, "{new_calls:?}");
+    });
+}
+
+#[test]
+fn since_read_shared_deadline_expires_across_multiple_gh_calls() {
+    run(async {
+        let (f, _l, e, _api) = setup().await;
+        let old = oid('1');
+        let new = oid('2');
+        let base = oid('0');
+        set_pr_revs(&f, &base, &new, 1, &[&old]);
+        set_compares(
+            &f,
+            &json!({
+                format!("{old}...{new}"): {
+                    "status": "diverged",
+                    "ahead_by": 1,
+                    "behind_by": 1,
+                    "total_commits": 1,
+                    "merge_base_commit": { "sha": base },
+                    "commits": [{ "sha": new, "parents": [{ "sha": base }] }],
+                    "files": []
+                },
+                format!("{base}...{old}"): {
+                    "ahead_by": 1,
+                    "merge_base_commit": { "sha": base },
+                    "files": []
+                },
+                format!("{base}...{new}"): {
+                    "ahead_by": 1,
+                    "merge_base_commit": { "sha": base },
+                    "files": []
+                }
+            }),
+        );
+        fs::write(f.bin.join("slow_ms"), "180").unwrap();
+        let asks = create_asks(AsksOptions::new(
+            e.storage.clone(),
+            FleetSpec {
+                timezone: "UTC".into(),
+                agents: vec![],
+                projects: vec![].into(),
+            },
+        ));
+        let tight = Rc::new(
+            Proofs::new(
+                e.storage.clone(),
+                e.threads.clone(),
+                asks,
+                Some(f.bin.join("gh").to_string_lossy().into()),
+                vec![],
+            )
+            .with_since_deadline(std::time::Duration::from_millis(300)),
+        );
+        let reply = tight
+            .call("desktop-personal", None, Some(since_req(&f, &new, &old)))
+            .await
+            .unwrap();
+        assert_eq!(reply["state"], "unavailable", "{reply}");
     });
 }

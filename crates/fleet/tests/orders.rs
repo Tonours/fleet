@@ -1490,8 +1490,9 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
         made.asleep(|_| wakes(&made.line.env).len() == 1).await;
         let event = &wakes(&made.line.env)[0];
         assert!(event.contains("review.spec"), "{event}");
-        // Two workflows have a job of the same name: one failed, the other runs.
-        for (other, woken) in [("", 1), ("SUCCESS", 2)] {
+        // Two workflows have a job of the same name: one failed, which is its own at once.
+        // Once the other ends, so is the rest.
+        for (other, woken) in [("", 2), ("SUCCESS", 3)] {
             let both = jobs(&[("test", 1, "FAILURE"), ("test", 2, other)]);
             let pull = made.line.pull(|pull| {
                 unruled(pull);
@@ -1502,7 +1503,60 @@ fn an_agent_is_left_alone_while_a_check_can_still_come() {
             let shown = made.asleep(|_| wakes(&made.line.env).len() >= woken).await;
             let left = action(&shown);
             assert!(left.ends_with("checks.required: test failed"), "{left}");
-            assert_eq!(wakes(&made.line.env).len(), woken, "{other}");
+            let wakes = wakes(&made.line.env);
+            assert_eq!(wakes.len(), woken, "{other}");
+            let last = wakes.last().expect("a wake");
+            assert!(last.contains("test failed"), "{last}");
+            assert_eq!(last.contains("review.spec"), !other.is_empty(), "{last}");
+        }
+    });
+}
+
+#[test]
+fn without_a_rule_only_a_failed_check_wakes_the_agent_while_the_ci_runs() {
+    run(async {
+        // The last job still runs, or only its workflow does.
+        for (lint, test, woken) in [
+            ("FAILURE", "", 1),
+            ("FAILURE", "SUCCESS", 1),
+            ("SUCCESS", "", 0),
+            ("SKIPPED", "", 0),
+            ("SKIPPED", "SUCCESS", 0),
+        ] {
+            // Nobody handed the version over, which waits for the end of the checks.
+            let made = Reviewed::new().await;
+            let env = &made.line.env;
+            let all = jobs(&[("lint", 1, lint), ("test", 1, test)]);
+            let pull = made.line.pull(|pull| {
+                unruled(pull);
+                set_runs(pull, all);
+            });
+            made.line.shows(pull, &[suite(1, 1, "")]);
+            made.asleep(|_| true).await;
+            let shown = made.asleep(|_| wakes(env).len() >= woken).await;
+            let who = if woken == 1 { "agent" } else { "github" };
+            assert_eq!(shown["next"]["who"], who, "{lint} {test}: {shown}");
+            // It rests for less than the second wake takes.
+            let mut rests = false;
+            for _ in 0..500 {
+                rests = made.line.sleeps(5);
+                if rests {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert!(rests, "{lint} {test}: the wake was never typed");
+            made.orders.sweep().await.expect("sweep");
+            let wakes = wakes(env);
+            assert_eq!(wakes.len(), woken, "{lint} {test}: {wakes:?}");
+            if let Some(event) = wakes.first() {
+                assert!(
+                    event.ends_with("\n  - checks.required: lint failed"),
+                    "{event}"
+                );
+                let left = action(&shown);
+                assert!(left.ends_with("checks.required: lint failed"), "{left}");
+            }
         }
     });
 }

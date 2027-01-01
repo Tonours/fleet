@@ -164,18 +164,20 @@ fn canceled(
 /// Required checks that could not all be read are its own once none is known to run.
 /// While GitHub runs required checks: one that failed or was skipped, and what does not
 /// depend on them.
+/// While it runs those of a base that requires none: only one that failed.
 pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
     let any = |state: CheckState| {
         pull.is_some_and(|pull| pull.checks.iter().any(|check| check.state == state))
     };
-    let runs = any(CheckState::Running) || pull.is_some_and(|pull| pull.awaited.is_some());
-    // Without a rule, each check that reported counts, and another can still come.
-    let unsettled = |pull: &Pull| {
-        let unruled = pull.unruled.as_ref();
-        unruled.is_some_and(|unruled| runs || unruled.waits)
-    };
+    let unruled = pull.and_then(|pull| pull.unruled.as_ref());
+    let runs = any(CheckState::Running)
+        || pull.is_some_and(|pull| pull.awaited.is_some())
+        || unruled.is_some_and(|unruled| unruled.waits);
     let now = |name: &str| match name {
         _ if !runs => true,
+        // Without a rule, each check that reported counts, and another can still come:
+        // only one that failed is its own meanwhile.
+        _ if unruled.is_some() => name == CHECKS && any(CheckState::Failed),
         CHECKS => any(CheckState::Failed) || any(CheckState::Skipped),
         // Fleet brings it in by itself once the checks passed, unless it conflicts.
         BASE => pull.is_some_and(|pull| pull.conflicts.is_some()),
@@ -193,7 +195,7 @@ pub fn owed(evidence: &[Piece], pull: Option<&Pull>) -> Vec<(String, String)> {
         Standing::Waiting => !red && !runs,
         _ => false,
     });
-    if others || pull.is_some_and(unsettled) {
+    if others {
         return Vec::new();
     }
     if pull.is_none() && !is(PLAN, Standing::Missing) {

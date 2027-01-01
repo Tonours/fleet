@@ -265,8 +265,9 @@ fn files(
                                         unlisted = true;
                                     }
                                 }
+                                Ok(_) => {}
                                 Err(error) if absent_directory(&agents, &error) => {}
-                                _ => unlisted = true,
+                                Err(_) => unlisted = true,
                             }
                         }
                     }

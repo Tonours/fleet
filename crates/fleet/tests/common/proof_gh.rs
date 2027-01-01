@@ -152,8 +152,115 @@ pub fn answer(root: &Path, call: &Call) -> Reply {
             }
             send(&body)
         }
-        _ => kept(root, path),
+        _ => {
+            if let Some(rest) = path.strip_prefix("actions/jobs/") {
+                method("GET");
+                return job_answer(root, rest, pull);
+            }
+            kept(root, path)
+        }
     }
+}
+
+/// Answers GitHub Actions job metadata and log endpoints for offline check-log tests.
+fn job_answer(root: &Path, rest: &str, mut pull: Value) -> Reply {
+    let has = |name: &str| root.join(name).exists();
+    if let Some(id) = rest.strip_suffix("/logs") {
+        if has("push_on_log") {
+            pull["headRefOid"] = json!("e".repeat(40));
+            save(root, "pull", &pull.to_string());
+        }
+        if has("withdraw_on_log") {
+            pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+            save(root, "pull", &pull.to_string());
+        }
+        if has("expired_log") {
+            return Reply {
+                stdout: json!({"message": "Gone"}).to_string(),
+                stderr: "gh: Gone (HTTP 410)\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("log_offline") || has("offline") {
+            return Reply {
+                stderr: "gh: HTTP 503\n".into(),
+                status: 1,
+                ..Reply::default()
+            };
+        }
+        if has("log_huge") {
+            let line = "2026-12-15T10:00:15.0000000Z verbose build output line 0123456789abcdef0123456789abcdef\n";
+            let mut out = String::with_capacity(3 * 1024 * 1024);
+            while out.len() < 3 * 1024 * 1024 {
+                out.push_str(line);
+            }
+            return Reply {
+                stdout: out,
+                ..Reply::default()
+            };
+        }
+        let raw_path = root.join(format!("log_raw_{id}"));
+        if raw_path.exists() {
+            return Reply {
+                raw_stdout: Some(fs::read(raw_path).expect("raw log bytes")),
+                ..Reply::default()
+            };
+        }
+        let text_path = root.join(format!("log_{id}"));
+        if text_path.exists() {
+            return Reply {
+                stdout: fs::read_to_string(text_path).expect("log text"),
+                ..Reply::default()
+            };
+        }
+        return Reply {
+            stdout: "2026-12-15T10:00:15.0000000Z test failed\n2026-12-15T10:00:16.0000000Z ##[error]Process completed with exit code 1.\n".into(),
+            ..Reply::default()
+        };
+    }
+    if has("job_offline") || has("offline") {
+        return failed();
+    }
+    let job_path = root.join(format!("job_{rest}"));
+    if job_path.exists() {
+        return send(&parsed(root, &format!("job_{rest}")));
+    }
+    let job_id: i64 = rest.parse().expect("numeric job id");
+    send(&json!({
+        "id": job_id,
+        "head_sha": pull["headRefOid"],
+        "status": "completed",
+        "conclusion": "failure",
+        "name": "tests",
+        "html_url": format!("https://github.com/acme/app/actions/runs/10/job/{job_id}"),
+        "steps": [
+            {
+                "name": "Set up job",
+                "status": "completed",
+                "conclusion": "success",
+                "number": 1,
+                "started_at": "2026-12-15T10:00:00Z",
+                "completed_at": "2026-12-15T10:00:05Z"
+            },
+            {
+                "name": "Run tests",
+                "status": "completed",
+                "conclusion": "failure",
+                "number": 2,
+                "started_at": "2026-12-15T10:00:10Z",
+                "completed_at": "2026-12-15T10:00:20Z"
+            },
+            {
+                "name": "Post Checkout",
+                "status": "completed",
+                "conclusion": "success",
+                "number": 3,
+                "started_at": "2026-12-15T10:00:25Z",
+                "completed_at": "2026-12-15T10:00:30Z"
+            }
+        ]
+    }))
 }
 
 /// What the calls above left behind.

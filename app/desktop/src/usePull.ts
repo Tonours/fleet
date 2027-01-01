@@ -25,6 +25,16 @@ export type PullDetail = {
   partial: boolean;
   checks: Checks;
 };
+export type CheckLog = {
+  name: string;
+  status: string;
+  url: string | null;
+  actions: boolean;
+  step: string | null;
+  failedSteps: string[];
+  lines: string[];
+  truncated: boolean;
+};
 type Detail = PullDetail;
 type Page = {
   state: string;
@@ -35,6 +45,7 @@ type Page = {
   files?: ChangedFile[];
   demo?: string | null;
   availability?: 'pending' | 'failed' | 'inactive' | null;
+  log?: CheckLog;
 };
 export type PersonalRead = [
   {
@@ -45,6 +56,7 @@ export type PersonalRead = [
     base?: string;
     files?: number;
     demo?: boolean;
+    check?: string;
   },
   Page,
 ];

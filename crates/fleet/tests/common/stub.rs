@@ -142,11 +142,15 @@ impl Call {
 
     /// The caller may be killed at any moment, so nothing checks that it reads.
     fn send(&mut self, what: &str, first: &str, second: &str) {
+        self.send_bytes(what, first.as_bytes(), second.as_bytes());
+    }
+
+    fn send_bytes(&mut self, what: &str, first: &[u8], second: &[u8]) {
         let head = format!("{what} {} {}\n", first.len(), second.len());
-        let _ = self
-            .caller
-            .get_mut()
-            .write_all([&head, first, second].concat().as_bytes());
+        let writer = self.caller.get_mut();
+        let _ = writer.write_all(head.as_bytes());
+        let _ = writer.write_all(first);
+        let _ = writer.write_all(second);
     }
 }
 
@@ -154,6 +158,7 @@ impl Call {
 #[derive(Default)]
 pub struct Reply {
     pub stdout: String,
+    pub raw_stdout: Option<Vec<u8>>,
     pub stderr: String,
     pub status: u8,
 }
@@ -190,7 +195,8 @@ impl Stub {
                 std::thread::spawn(move || {
                     if let Some(mut call) = Call::receive(stream) {
                         let told = reply(&mut call);
-                        call.send(&told.status.to_string(), &told.stdout, &told.stderr);
+                        let stdout = told.raw_stdout.as_deref().unwrap_or(told.stdout.as_bytes());
+                        call.send_bytes(&told.status.to_string(), stdout, told.stderr.as_bytes());
                     }
                 });
             }

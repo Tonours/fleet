@@ -182,6 +182,18 @@ impl Proofs {
         query: &str,
         filter: Option<&str>,
     ) -> ReadPull {
+        self.readable_pull_for(k, query, filter, false).await
+    }
+
+    /// Reads a PR allowed by `readable_pull`, or also a PR already recorded on a
+    /// Fleet order when `allow_order` is true.
+    pub(super) async fn readable_pull_for(
+        &self,
+        k: &Pull,
+        query: &str,
+        filter: Option<&str>,
+        allow_order: bool,
+    ) -> ReadPull {
         let Some((owner, name)) = k.repo.split_once('/') else {
             return ReadPull::Unavailable;
         };
@@ -225,7 +237,7 @@ impl Proofs {
             return ReadPull::Unavailable;
         }
         let own = author.eq_ignore_ascii_case(viewer);
-        if !own {
+        if !own && !allow_order {
             if !bounded(author, 256) || !bounded(branch, 512) {
                 return ReadPull::Unavailable;
             }

@@ -12,6 +12,8 @@ pub struct Request {
     base: Option<String>,
     files: Option<u32>,
     demo: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct View {
@@ -23,6 +25,20 @@ pub struct View {
     files: Option<Vec<File>>,
     demo: Option<String>,
     availability: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    log: Option<CheckLog>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckLog {
+    name: String,
+    status: String,
+    url: Option<String>,
+    actions: bool,
+    step: Option<String>,
+    failed_steps: Vec<String>,
+    lines: Vec<String>,
+    truncated: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 struct File {

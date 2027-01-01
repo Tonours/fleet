@@ -150,6 +150,8 @@ export interface Desktop {
   planning?: boolean;
   proofs?: boolean;
   personalDetail?: boolean;
+  /** Reading the bounded log excerpt of one failed check on `desktop-personal`. */
+  checkLog?: boolean;
   reviewRequest?: boolean;
   /** The owner's whole queue, negotiated apart from every other private method. */
   attention?: boolean;

@@ -214,6 +214,18 @@ async function launched(page: Page) {
   return { ...rig, held, arrives: () => rig.chat.factory.act({ act: 'start', project: 'api', slug: 'trier-la-liste-de-api', task: 'Trier la liste de api' }) };
 }
 
+test('An order opened before its confirmation still leads there when the owner returns to the launch', { tag: '@flow' }, async ({ page }) => {
+  const { held, arrives } = await launched(page);
+  arrives();
+  await view(page).getByRole('button', { name: 'En cours' }).click();
+  await row(page, 'Trier la liste').click();
+  await leads(page, 'Trier la liste de api');
+  await page.keyboard.press('n');
+  await expect(act(page)).toHaveAccessibleName('Lancement…');
+  held.pass();
+  await leads(page, 'Trier la liste de api');
+});
+
 test('A launch whose answer was lost has its page all the same, once Fleet has it', { tag: '@flow' }, async ({ page }) => {
   const { chat, held, arrives } = await launched(page);
   arrives();
@@ -312,24 +324,37 @@ test('A work that starts takes no word away from who writes to the Chief meanwhi
   await expect(message).toHaveValue('Où en est la liste ?');
 });
 
-test('Until what has just started is read, the page around its sentence stays', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const { chat } = await start(page);
-  let read = () => {};
-  const held = new Promise<void>((done) => (read = done));
-  const { handle } = chat.factory;
-  chat.factory.handle = async (q) => {
-    await held;
-    return handle(q);
-  };
-  await begin(page, 'Trier la liste de api');
-  await page.keyboard.press('Control+Enter');
-  await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' }), 'the Chief beside too').toBeVisible();
-  read();
-  await leads(page, 'Trier la liste de api');
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeHidden();
-});
+for (const writes of [false, true])
+  test(`Until what has just started is read, the page around its sentence stays${writes ? ', and after it for who writes to the Chief' : ''}`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { chat } = await start(page);
+    let read = () => {};
+    const held = new Promise<void>((done) => (read = done));
+    const { handle } = chat.factory;
+    chat.factory.handle = async (q) => {
+      await held;
+      return handle(q);
+    };
+    await begin(page, 'Trier la liste de api');
+    await page.keyboard.press('Control+Enter');
+    await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
+    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await expect(message, 'the Chief beside too').toBeVisible();
+    if (writes) {
+      await message.click();
+      await page.keyboard.type('Où en est');
+    }
+    read();
+    if (writes) {
+      await expect(row(page, 'Trier la liste')).toBeVisible();
+      await page.keyboard.type(' la liste ?');
+      await expect(message).toHaveValue('Où en est la liste ?');
+      await expect(places(page).locator('[data-tab]').filter({ hasText: 'Trier la liste de api' })).toBeVisible();
+      return;
+    }
+    await leads(page, 'Trier la liste de api');
+    await expect(message).toBeHidden();
+  });
 
 test('A launch from the name of the work goes on when the field of the name is left', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await start(page);

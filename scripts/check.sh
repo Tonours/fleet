@@ -49,6 +49,8 @@ step ./app/desktop 'npx playwright install --only-shell chromium'
 step ./app/desktop 'npm run build'
 step ./app/desktop 'npm run check'
 [ "$mac" = false ] || step ./app/desktop 'swift tests/layout.swift'
+[ "$mac" = false ] || step ./app/desktop 'npx playwright install webkit'
+[ "$mac" = false ] || step ./app/desktop 'npx playwright test tests/pull.spec.ts --browser=webkit --grep @diff'
 step ./app/desktop 'npm run test:built'
 
 window=true

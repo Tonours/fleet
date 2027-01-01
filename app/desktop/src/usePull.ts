@@ -78,6 +78,12 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     warn(undefined);
     wait(false);
   }, [pr.head]);
+  /** A late reply about a newer commit must not replace the files that are still being read. */
+  useLayoutEffect(() => {
+    if (!paused) return;
+    generation.current++;
+    wait(false);
+  }, [paused]);
   const detail = page?.head === pr.head ? page?.detail : undefined;
   /** With `keep`, a new detail leaves the files in place, unless their base or their number moved. */
   async function load(part: 'detail' | 'files' | 'demo', keep = false) {

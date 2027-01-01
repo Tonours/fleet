@@ -293,6 +293,22 @@ impl Storage {
         })
     }
 
+    /// Pull request URLs recorded on orders whose last observed PR has `number`.
+    pub fn order_pull_urls(&self, number: i64) -> Result<Vec<String>, StorageError> {
+        self.with("read order pull urls", |conn| {
+            query_all(
+                conn,
+                "SELECT json_extract(seen, '$.url') FROM factory_orders
+                 WHERE seen IS NOT NULL
+                   AND json_valid(seen)
+                   AND json_extract(seen, '$.number') = ?1
+                   AND json_type(seen, '$.url') = 'text'",
+                [number],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// The orders that closed, the last one first, from the one after `before`.
     pub fn closed_orders(
         &self,

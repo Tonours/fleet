@@ -193,7 +193,7 @@ impl Links {
         };
         let left = || limit.saturating_sub(began.elapsed());
         let login = || left().min(LOGIN);
-        let Some(master) = self.master(host)? else {
+        let Some(master) = self.master(host) else {
             return call_using(&self.ssh, host, method, &params, left(), None).await;
         };
         let warm = matches!(*master.state.borrow(), State::Ready);
@@ -220,7 +220,7 @@ impl Links {
         if !warm || left().is_zero() {
             return reply;
         }
-        let Some(master) = self.master(host)? else {
+        let Some(master) = self.master(host) else {
             return reply;
         };
         master.opened(login()).await?;
@@ -239,14 +239,12 @@ impl Links {
         retry
     }
 
-    fn master(&self, alias: &str) -> Result<Option<Rc<Master>>, LinkError> {
+    fn master(&self, alias: &str) -> Option<Rc<Master>> {
         let mut hosts = self.hosts.borrow_mut();
-        let Some(host) = hosts.get_mut(alias) else {
-            return Ok(None);
-        };
+        let host = hosts.get_mut(alias)?;
         if !host.eligible((self.minute)()) {
             host.suspend();
-            return Ok(None);
+            return None;
         }
         let mut tasks = self.tasks.borrow_mut();
         while tasks.try_join_next().is_some() {}
@@ -255,7 +253,7 @@ impl Links {
                 .prefix("fleet-ssh-")
                 .permissions(Permissions::from_mode(0o700))
                 .tempdir_in("/tmp")
-                .map_err(|why| LinkError::Local(why.to_string()))?;
+                .ok()?;
             let socket = dir.path().join("m");
             let (changed, state) = watch::channel(State::Starting);
             let (cancel, stopped) = oneshot::channel();
@@ -274,7 +272,7 @@ impl Links {
             }));
             host.warmed = true;
         }
-        Ok(host.master.clone())
+        host.master.clone()
     }
 
     /// Existing calls keep their master while new calls open its replacement.
@@ -302,6 +300,8 @@ impl Master {
         matches!(*self.state.borrow(), State::Closed(_)) || self.state.has_changed().is_err()
     }
 
+    /// Once SSH is running, a login that outlasts the read budget is a missed
+    /// reading, just as a one-shot SSH connection to a silent machine is.
     async fn opened(&self, limit: Duration) -> Result<(), LinkError> {
         let mut state = self.state.clone();
         let ready = timeout(limit, async {
@@ -469,6 +469,6 @@ mod tests {
             stopped.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
         );
-        assert!(links.master("mini").unwrap().is_none());
+        assert!(links.master("mini").is_none());
     }
 }

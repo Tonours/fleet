@@ -31,7 +31,7 @@ export interface Stand {
 }
 
 /** The view that has a page. */
-export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'factory' : page.to === 'agent' ? 'chief' : page.space);
+export const spaceOf = (page: Page): Space => (page.to === 'order' ? 'factory' : page.to === 'agent' ? 'agent' : page.space);
 
 /** The page of a work in a view: the one that its owner left there, else the one that tells it there. */
 export function pageIn({ page, order, pr }: Tab, space: Space): Page {

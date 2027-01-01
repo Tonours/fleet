@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useEffectEvent, useRef, type MouseEvent, type TouchEvent as Touched } from 'react';
 import { upright } from './media';
-import { moving, spring } from './motion';
+import { heed, moving, resists, slop, speedOf, spring, stiff } from './motion';
 import { vibrate } from './phone';
 
-/** Until then a finger can still press, in pixels. */
-const slop = 7;
+export { heed };
+
 /** Let go at this speed a sheet leaves from anywhere, in pixels for a millisecond. */
 const throws = 0.45;
 /** Past a third of its height it leaves too, unless the finger was bringing it back at this speed. */
 const returns = -0.15;
-/** Only the end of its way says how fast a finger went: one that has stopped throws nothing. In milliseconds. */
-const recent = 90;
 /** How hard the spring pulls a sheet: to its place, and out of the window. */
 const [home, away] = [0.024, 0.03];
 
@@ -72,9 +70,6 @@ export function sink(box: HTMLElement, timed: NonNullable<ReturnType<typeof movi
   return glide(box, spring(low, high + 24, by.speed, away), high, { delay: by.since - performance.now(), fill: 'forwards' });
 }
 
-/** Where it resists, a sheet goes this many times the root of the way of the finger. */
-const stiff = 1.6;
-const resists = (way: number) => Math.sign(way) * Math.sqrt(Math.abs(way)) * stiff;
 /** How far the finger went for a sheet to be there: over its place, further than it did. */
 const wayTo = (low: number) => (low < 0 ? -((low / stiff) ** 2) : low);
 
@@ -95,43 +90,6 @@ function scrolls(from: Element, box: HTMLElement, down: boolean) {
   return false;
 }
 
-/** A page that is late hears of few places: with a single one of late, it counts from the one before. */
-function speedOf(points: { y: number; at: number }[], now: number) {
-  const last = points.at(-1);
-  if (!last || now - last.at >= recent) return 0;
-  const from = points.find(({ at }) => now - at < recent && at < last.at) ?? points.at(-2);
-  return from && from.at < last.at ? (last.y - from.y) / (last.at - from.at) : 0;
-}
-
-/**
- * Follows a finger until it lifts, on what it touches: a list that is drawn again can take that away, and the page would
- * hear of the finger no more.
- */
-export function heed(
-  { target, identifier }: { target: EventTarget; identifier: number },
-  ends: (e: TouchEvent) => void,
-  moves?: (at: Touch, e: TouchEvent) => void,
-  passive = true,
-) {
-  const finger = new AbortController();
-  const { signal } = finger;
-  const on = target as HTMLElement;
-  const find = ({ touches }: TouchEvent) => Array.from(touches).find((one) => one.identifier === identifier);
-  const lifts = (e: TouchEvent) => {
-    if (find(e)) return;
-    finger.abort();
-    ends(e);
-  };
-  on.addEventListener('touchend', lifts, { signal });
-  on.addEventListener('touchcancel', lifts, { signal });
-  if (moves)
-    on.addEventListener('touchmove', (e) => {
-      const at = find(e);
-      if (at) moves(at, e);
-    }, { signal, passive });
-  return finger;
-}
-
 /**
  * A sheet under the finger: down it follows, upwards it resists, and what scrolls in it keeps its scroll. With words in
  * a box it resists both ways, and only a button puts it away.
@@ -148,7 +106,7 @@ function follow(box: HTMLElement, close: () => void) {
     /** Where the finger was when it began to drag. */
     let start: number | undefined;
     let draft = false;
-    const points = [{ y: clientY, at: timeStamp }];
+    const points = [{ v: clientY, at: timeStamp }];
     const moves = (point: Touch, e: TouchEvent) => {
       if (start === undefined) {
         const [x, y] = [point.clientX - clientX, point.clientY - clientY];
@@ -164,7 +122,7 @@ function follow(box: HTMLElement, close: () => void) {
         box.dispatchEvent(new Event('dragstart'));
       }
       e.preventDefault();
-      points.push({ y: point.clientY, at: e.timeStamp });
+      points.push({ v: point.clientY, at: e.timeStamp });
       const way = point.clientY - start;
       const to = wayTo(from) + way;
       put(box, draft ? from + resists(way) : to < 0 ? resists(to) : to, high);

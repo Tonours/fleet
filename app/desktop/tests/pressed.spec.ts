@@ -285,10 +285,10 @@ test('A line of a list turns beside its words, and none of them moves', { tag: '
   const held = holdRequest('attention');
   await rows.nth(1).click();
   await expect(rows.nth(1).locator('[data-part=turning]')).toBeVisible();
-  await expect(turning(page)).toHaveCount(1);
+  await expect(list.locator('button:not([data-to]) [data-part=turning]')).toHaveCount(1);
   expect(await words()).toEqual(before);
   // It keeps its own name: the words are still there.
   await expect(rows.nth(1)).not.toHaveAccessibleName('Un instant…');
   held.release('timeout');
-  await expect(turning(page)).toHaveCount(0);
+  await expect(list.locator('button:not([data-to]) [data-part=turning]')).toHaveCount(0);
 });

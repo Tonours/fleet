@@ -162,20 +162,16 @@ test('G6 · finds Iris at 900px and 2560px, lists the seven on demand and opens 
   await page.keyboard.press('Escape');
   await expect(subjects(page)).toHaveCount(0);
 
-  // Wide 2560px: the third column lists all 7, a direct click opens one in the second, and nothing else moves.
+  // Wide 2560px: « Tous les sujets » lists all 7 and opens Iris · App full-window, Escape returns to the list.
   await page.setViewportSize({ width: 2560, height: 1440 });
-  await expect(title(page)).toHaveText('Iris · Docs');
-  const transcript = page.locator('[data-part=transcript]');
-  const beforeBox = await transcript.boundingBox();
   const list = await every(page);
   await expect(list.getByRole('listitem')).toHaveCount(7);
   await list.getByRole('button', { name: /Iris · App/ }).click();
   await expect(title(page)).toHaveText('Iris · App');
-  await expect(list.getByRole('listitem')).toHaveCount(7);
-  expect(await transcript.boundingBox()).toEqual(beforeBox);
   await page.keyboard.press('Escape');
-  await expect(title(page)).toHaveText('Iris · Docs');
-  expect(await transcript.boundingBox()).toEqual(beforeBox);
+  await expect(list.getByRole('listitem')).toHaveCount(7);
+  await page.keyboard.press('Escape');
+  await expect(list).toHaveCount(0);
 
   expect(rig.chat.state.dispatches).toBe(0);
   expect(rig.chat.queue.calls).toHaveLength(0);
@@ -329,7 +325,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
   const priorDispatches = rig.chat.state.dispatches;
   await rig.refresh();
 
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   const main = page.getByRole('main');
   const draft = 'Je dois confirmer la traduction de la page.';
   // The snapshot and the private conversation finish independently.
@@ -340,7 +336,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
   const measure = () =>
     page.evaluate(() => {
       const turn = document.querySelector('[data-turn-seq="9"]')!;
-      const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message à Fleet"]')!;
+      const inp = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message au Chief"]')!;
       return {
         activeTag: document.activeElement?.tagName,
         activeLabel: document.activeElement?.getAttribute('aria-label'),
@@ -370,7 +366,7 @@ test('G6 · restores native textarea focus, selection [3,7], draft and 1px scrol
 
     const after = await measure();
     expect(after.activeTag, mode).toBe('TEXTAREA');
-    expect(after.activeLabel, mode).toBe('Message à Fleet');
+    expect(after.activeLabel, mode).toBe('Message au Chief');
     expect(after.selection, mode).toEqual([3, 7]);
     expect(after.draft, mode).toBe(draft);
     expect(Math.abs(after.anchorTop - before.anchorTop), mode).toBeLessThanOrEqual(1);
@@ -424,7 +420,7 @@ for (const mode of ['replace', 'reorder', 'keep'] as const)
     if (mode === 'replace') {
       expect(focusedText).not.toContain('Nova Docs');
       await expect(page.getByText('Vérification · Absent du dernier relevé')).toBeVisible();
-      await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
+      await expect(headline(page)).toContainText('Sept travaux t’attendent');
     } else {
       await expect(headline(page)).toBeFocused();
       await expect(request(page)).toContainText('Iris Docs, à vérifier\u00a0:');
@@ -568,8 +564,9 @@ test('G6 · Iris in the last rows, daemon restart, target switch, githubOrgs sco
   // Empty roster never claims rest.
   emptyMode = true;
   await tool(page, /^Lire à nouveau/);
-  await expect(list).toContainText('Aucun agent en cours');
-  await expect(list).toContainText(/ne prouve pas le repos/i);
+  const emptyList = await every(page);
+  await expect(emptyList).toContainText('Aucun agent en cours');
+  await expect(emptyList).toContainText(/ne prouve pas le repos/i);
 });
 
 test('G6 · legacy read-only peer without generation discovers agents in « Tous les sujets »', { tag: '@flow' }, async ({ page }) => {
@@ -740,7 +737,7 @@ test('Agent discussion follows only the chosen thread, keeps the place of a read
 
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await expect(title(page)).toHaveText('Iris · Docs');
+  await expect(pane(page)).toHaveCount(0);
   const finalCount = reads().length;
   await page.clock.fastForward(6000);
   expect(reads()).toHaveLength(finalCount);
@@ -804,7 +801,7 @@ for (const width of [1680, 900])
     const height = (await input.boundingBox())!.height;
     expect(height).toBeGreaterThan(90);
     const places = {
-      'another space': [() => page.keyboard.press('p'), () => page.keyboard.press('1')],
+      'another space': [() => page.keyboard.press('p'), () => page.locator('[data-tab]').nth(1).click()],
       'a list over it': [() => searches(page, 'Tous les sujets'), () => page.keyboard.press('Escape')],
     } as const;
     // Out of the field, whose keys are text.
@@ -1182,7 +1179,6 @@ test('A Chief reply opens the thread it names by slug or id, and leaves code blo
   await expect(transcript.getByRole('link', { name: /suivi-inconnu/ })).toHaveCount(0);
   await expect(transcript.locator('pre')).toHaveText('suivi-app');
   await expect(transcript.locator('pre').getByRole('link')).toHaveCount(0);
-  await expect(title(page)).toHaveText('Iris · Docs');
 
   for (const token of ['suivi-app', 't0']) {
     const link = transcript.getByRole('link', { name: 'Ouvrir le fil ' + token });
@@ -1190,63 +1186,10 @@ test('A Chief reply opens the thread it names by slug or id, and leaves code blo
     await expect(title(page)).toHaveText('Iris · App');
     await expect(title(page)).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(title(page)).toHaveText('Iris · Docs');
+    await expect(pane(page)).toHaveCount(0);
     await expect(link).toBeFocused();
   }
   expect(rig.chat.state.dispatches).toBe(0);
-});
-
-test('A thread opens in the second column, which has one width, and covers Fleet in a narrow window', { tag: '@flow' }, async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  // What older versions kept: the share that the owner had given to the pane.
-  await page.addInitScript(() => localStorage.setItem('fleet:agent-pane:share', '30'));
-  await page.setViewportSize({ width: 2560, height: 1440 });
-  await open(page, (b) => sevenAgentsBoard(b, 'wait'), true, true, { now, eligible: false });
-  const box = async (part: Locator) => (await part.boundingBox())!;
-  const list = await every(page);
-  const opener = list.getByRole('button', { name: /Iris · App/ });
-  const rest = await box(pane(page));
-  const reading = await box(page.getByRole('main'));
-  // Five parts for the conversation, six for what is read beside it, four for the list, from the bar to the bottom.
-  expect(rest.x).toBeCloseTo((2560 * 5) / 15, 0);
-  expect(rest.x + rest.width).toBeCloseTo((2560 * 11) / 15, 0);
-  expect(rest.y + rest.height).toBeCloseTo(1440, 0);
-  expect(reading.x + reading.width).toBeCloseTo(rest.x, 0);
-  expect((await box(list)).x).toBeCloseTo((2560 * 11) / 15, 0);
-  await expect(title(page)).toHaveText('Iris · Docs');
-
-  await opener.click();
-  await expect(title(page)).toHaveText('Iris · App');
-  expect(await box(pane(page))).toEqual(rest);
-  expect(await box(page.getByRole('main'))).toEqual(reading);
-  await expect(page.getByRole('separator', { name: /^Largeur/ })).toHaveCount(2);
-  expect(await unmarked(page)).toEqual([]);
-  await page.keyboard.press('Escape');
-  await expect(title(page)).toHaveText('Iris · Docs');
-  await expect(opener).toBeFocused();
-  expect(await box(pane(page))).toEqual(rest);
-  await opener.click();
-  await expect(title(page)).toBeFocused();
-
-  await page.setViewportSize({ width: 900, height: 650 });
-  await expect(page.getByRole('main')).toBeHidden();
-  const narrowMain = await box(page.locator('main'));
-  const narrowPane = await box(pane(page));
-  expect(narrowPane.x).toBe(narrowMain.x);
-  expect(narrowPane.width).toBeGreaterThanOrEqual(narrowMain.width);
-  const back = page.getByRole('button', { name: 'Retour', exact: true });
-  await back.click();
-  await expect(opener).toBeFocused();
-  await list.getByRole('button', { name: /Iris · Docs/ }).click();
-  await expect(title(page)).toHaveText('Iris · Docs');
-  await expect(title(page)).toBeFocused();
-  await expect(list).toHaveCount(0);
-  await back.click();
-  await expect(pane(page)).toHaveCount(0);
-  await back.click();
-  await expect(list).toHaveCount(0);
-  await expect(page.getByRole('main')).toBeVisible();
-  expect((await box(page.getByRole('main'))).width).toBe(narrowMain.width);
 });
 
 test('A pane swapped to another thread never carries the previous thread draft', { tag: '@flow' }, async ({ page }) => {

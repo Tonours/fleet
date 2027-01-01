@@ -287,6 +287,7 @@ export function reviewFoot({
   requestsAt,
   detailFailed = false,
   detailAt,
+  refused = false,
 }: {
   requested?: { title?: string; author?: string };
   causes: readonly string[];
@@ -300,6 +301,7 @@ export function reviewFoot({
   requestsAt?: string;
   detailFailed?: boolean;
   detailAt?: string;
+  refused?: boolean;
 }) {
   const datedAt =
     (requestsUnavailable ? requestsAt : undefined) ??
@@ -313,22 +315,25 @@ export function reviewFoot({
     ...detailLeft,
   ];
 
-  const word = requested
+  const activeRequest = !refused && requested;
+  const word = activeRequest
     ? 'À relire'
     : requestsUnavailable
       ? 'Demandes indisponibles'
       : causes.length > 0
         ? 'À vérifier'
-        : done
-          ? 'Relue'
-          : 'Suivie par Fleet';
+        : refused
+          ? 'Plus demandée'
+          : done
+            ? 'Relue'
+            : 'Suivie par Fleet';
   const mark: Tone = failed
     ? 'destructive'
     : causes.length > 0 || requestsUnavailable
       ? 'warning'
-      : requested
+      : activeRequest
         ? 'attention'
-        : done
+        : !refused && done
           ? 'success'
           : 'resting';
   return { word, mark, datedAt, canMerge: false as const, proved, left };
@@ -345,6 +350,7 @@ export function reviewSteps({
   unread,
   stale,
   requestsUnavailable = false,
+  refused = false,
 }: {
   requested: boolean;
   causes: readonly string[];
@@ -355,17 +361,20 @@ export function reviewSteps({
   unread?: number;
   stale: boolean;
   requestsUnavailable?: boolean;
+  refused?: boolean;
 }): LoneStep[] {
   const openThreads = detail?.threads.filter((t) => t.resolved === false).length ?? 0;
   const commentsTotal = (detail?.comments.items.length ?? 0) + (detail?.threads.length ?? 0);
   const alert = causes.length > 0 || requestsUnavailable;
-  const due = requested || openThreads > 0;
+  const activeRequest = !refused && requested;
+  const settled = !refused && done;
+  const due = activeRequest || openThreads > 0;
 
   const askStep: LoneStep = {
     id: 'ask',
     name: 'La demande',
-    look: stale ? 'muted' : failed ? 'destructive' : alert ? 'warning' : requested ? 'attention' : done ? 'success' : 'resting',
-    says: stale ? 'lecture datée' : alert ? 'à vérifier' : requested ? 'à toi' : done ? 'fait' : 'suivie',
+    look: stale ? 'muted' : failed ? 'destructive' : alert ? 'warning' : activeRequest ? 'attention' : settled ? 'success' : 'resting',
+    says: stale ? 'lecture datée' : alert ? 'à vérifier' : activeRequest ? 'à toi' : refused ? 'plus demandée' : settled ? 'fait' : 'suivie',
   };
   const changeStep = changeStepOf(unread, stale, 'à lire');
   const checksStep = checksStepOf(detail, stale);
@@ -380,15 +389,15 @@ export function reviewSteps({
     id: 'reviewing',
     name: 'Relecture',
     count: reviewCount,
-    look: stale ? 'muted' : failed ? 'destructive' : alert ? 'warning' : due ? 'attention' : done ? 'success' : 'next',
-    says: stale ? 'lecture datée' : alert ? 'à vérifier' : due ? 'à toi' : done ? 'fait' : 'en cours',
+    look: stale ? 'muted' : failed ? 'destructive' : alert ? 'warning' : due ? 'attention' : settled ? 'success' : 'next',
+    says: stale ? 'lecture datée' : alert ? 'à vérifier' : due ? 'à toi' : settled ? 'fait' : 'en cours',
   };
   const descriptionStep: LoneStep | undefined = detail ? { id: 'description', name: 'Description', look: 'next', says: '' } : undefined;
   const actStep: LoneStep = {
     id: 'ready',
     name: 'Ta relecture',
-    look: stale ? 'muted' : requested ? 'attention' : requestsUnavailable ? 'warning' : done ? 'success' : 'next',
-    says: stale ? 'lecture datée' : requested ? 'à toi' : requestsUnavailable ? 'à vérifier' : done ? 'fait' : 'suivie',
+    look: stale ? 'muted' : activeRequest ? 'attention' : requestsUnavailable ? 'warning' : settled ? 'success' : 'next',
+    says: stale ? 'lecture datée' : activeRequest ? 'à toi' : requestsUnavailable ? 'à vérifier' : refused ? 'sur GitHub' : settled ? 'fait' : 'suivie',
   };
   return [askStep, changeStep, checksStep, reviewStep, ...(descriptionStep ? [descriptionStep] : []), actStep];
 }

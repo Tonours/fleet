@@ -1136,7 +1136,8 @@ test('What leads to a part of a sheet takes the talk from over it', { tag: '@flo
   await write.click();
   await expect(field(page), 'ready to be written in').toBeFocused();
   await expect(part(page, 'Relecture')).toBeHidden();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=open-exchange]').click();
   await page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion, Relecture' }).click();
   await expect(part(page, 'Relecture').getByRole('heading', { level: 2 })).toBeFocused();
 
@@ -1204,7 +1205,7 @@ test('The way back to the list is there for who came from it, and the others go 
   await lineOf(page, 'redirection').click();
   const list = sheet(page).getByRole('button', { name: 'Usine' });
   await expect(list).toBeVisible();
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await inHand(page, 'Corriger la redirection').click();
   await expect(title(page)).toBeFocused();
   await expect(list).toHaveCount(0);
@@ -1271,7 +1272,6 @@ test('What one wrote to an agent from its own page meanwhile is on its sheet, wh
   await up(page);
   await find(page, 'Iris');
   const own = beside(page).getByRole('textbox', { name: 'Message direct à Iris' });
-  await beside(page).getByRole('button', { name: /Garde le tri$/ }).click();
   await expect(own).toHaveValue('Garde le tri');
   await own.fill('Garde aussi le filtre');
   await visit(page, 'Usine');
@@ -1365,20 +1365,6 @@ test('A column shorter than the window keeps its lines together', { tag: '@flow'
   await expect.poll(apart).toBeLessThan(32);
 });
 
-test('The widest window gives a sheet all its room, that of the third column too', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 2400, height: 1200 });
-  await works(page, [ready()]);
-  const third = page.locator('#list-pane');
-  await expect(third).toBeVisible();
-  await visit(page, 'Usine');
-  await lineOf(page, 'redirection').click();
-  await expect.poll(() => sheet(page).evaluate((el) => el.getBoundingClientRect().width)).toBe(2400);
-  await expect(third).toBeHidden();
-  await up(page);
-  await visit(page, 'Fleet');
-  await expect(third).toBeVisible();
-});
-
 for (const width of [1440, 2400])
   test(`What the Chief tells under a sheet is not read once a message leaves from it, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
@@ -1402,8 +1388,8 @@ for (const width of [1440, 2400])
     await expect(talk).toContainText('Garde aussi le tri dans l’adresse.');
     await expect(talk).not.toContainText('Envoi');
     expect(marks()).toBe(0);
-    await visit(page, 'Fleet');
-    const chief = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await visit(page, 'Aujourd’hui');
+    const chief = page.getByRole('textbox', { name: 'Message au Chief' });
     await chief.fill('Où en est la recherche ?');
     await chief.press('Enter');
     await expect.poll(marks).toBe(1);
@@ -1440,7 +1426,7 @@ for (const [link, read] of [['o7k2m9x4qa', 'Résultat'], ['o7k2m9x4qa:reviewing'
         } });
       },
     });
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).click();
     await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
     await source(page).press('Enter');
@@ -1489,7 +1475,8 @@ test.describe('on a phone', () => {
         Object.assign(chat.factory, { size: 1, lost: 'o7k2m9x4qa' });
       },
     });
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
+    await page.locator('[data-part=open-exchange]').tap();
     await page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' }).tap();
     const ways = sheet(page).getByRole('button');
     for (const [width, height] of [[390, 844], [360, 640], [844, 390]]) {
@@ -1655,7 +1642,8 @@ test.describe('on a phone', () => {
   test('What the Chief led to goes back to him at once', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
     await works(page, [ready()], { prepare: (chat) => void chat.turns.push(said('`redirection` attend ta fusion.', now)) });
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
+    await page.locator('[data-part=open-exchange]').tap();
     const link = page.getByRole('link', { name: 'Ouvrir l’ordre Corriger la redirection après la connexion' });
     await link.tap();
     await expect(title(page)).toBeFocused();

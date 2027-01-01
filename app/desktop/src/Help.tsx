@@ -7,9 +7,9 @@ import { setSingleKeys, useSingleKeys } from './singleKeys';
 /** `or` stands between two keys that do the same. */
 type Group = [string, [keys: string[], action: string, or?: boolean][]];
 
-const letters: Record<InBar, string> = { day: 'A', chief: 'F', factory: 'U', personal: 'P', reviews: 'R' };
+const letters: Record<InBar, string> = { day: 'A', factory: 'U', personal: 'P', reviews: 'R' };
 
-const groupsOf = (all: InBar[]): Group[] => [
+const groupsOf = (all: InBar[], dialogue: boolean): Group[] => [
   [
     'Travaux ouverts',
     [
@@ -26,9 +26,10 @@ const groupsOf = (all: InBar[]): Group[] => [
     [
       ...all.filter((space) => space !== 'day').map((space): Group[1][number] => [
         [keyOf(space, all), letters[space]],
-        space === 'chief' ? 'Fleet, puis ce qui t’attend' : spaces[space],
+        spaces[space],
         true,
       ]),
+      ...(dialogue ? [[['F'], 'Ce qu’il fait pour toi'] satisfies Group[1][number]] : []),
       [['J', 'K'], 'Nom ou élément suivant, précédent'],
     ],
   ],
@@ -48,7 +49,6 @@ const groupsOf = (all: InBar[]): Group[] => [
   [
     'Sujets',
     [
-      [['←', '→'], 'Colonne précédente, suivante'],
       [['↑', '↓'], 'Sujet précédent, suivant'],
       [['J', 'K'], 'Ligne modifiée suivante, précédente'],
       [['C'], 'Corriger la ligne sélectionnée'],
@@ -68,11 +68,11 @@ const groupsOf = (all: InBar[]): Group[] => [
     ],
   ],
   [
-    'Conversation avec Fleet',
+    'Le Chief',
     [
       [['Entrée'], 'Envoyer le message'],
       [['Maj Entrée'], 'Sauter une ligne'],
-      [['/'], 'Écrire à Fleet. Dans le message, proposer une commande ou un skill'],
+      [['/'], 'Écrire au Chief. Dans le message, proposer une commande ou un skill'],
       [['Ctrl/⌘ K'], 'Rechercher une décision, une PR ou un agent'],
       [['Ctrl/⌘ .'], 'Arrêter la réponse du Chief'],
       [['H'], 'Dans Mes PR, dernière heure seulement'],
@@ -89,7 +89,7 @@ const groupsOf = (all: InBar[]): Group[] => [
   ],
 ];
 
-export function Help({ all, close }: { all: InBar[]; close: () => void }) {
+export function Help({ all, dialogue = true, close }: { all: InBar[]; dialogue?: boolean; close: () => void }) {
   const letters = useSingleKeys();
   return (
     <Dialog
@@ -99,7 +99,7 @@ export function Help({ all, close }: { all: InBar[]; close: () => void }) {
       className="w-[min(94vw,40rem)]"
     >
       <div className="columns-[15rem] gap-6">
-        {groupsOf(all).map(([title, rows]) => (
+        {groupsOf(all, dialogue).map(([title, rows]) => (
           <section key={title} className="mb-6 break-inside-avoid last:mb-0">
             <h2 className="m-0 mb-1 text-xs/5">{title}</h2>
             <dl className="text-sm">

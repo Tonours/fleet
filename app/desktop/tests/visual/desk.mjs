@@ -128,7 +128,7 @@ const pictures = ':is([data-part=ask-decision], [data-part=subject]) button[aria
 export async function measureChiefDecision(page) {
   return page.evaluate((pictures) => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
-    const heading = '[data-part=priority] h2';
+    const heading = '[data-part=priority] h2, [data-part=lead] h2';
     return {
       header: rect('header'),
       card: rect('[data-part=ask-decision]'),
@@ -211,7 +211,7 @@ export async function conversationScene(page, dist, now, file, settle, isDark) {
   await read(page);
   await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(page.locator('[data-part=priority]')).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toBeEditable();
+  await expect(page.getByRole('textbox', { name: /^Message (à Fleet|au Chief)$/ })).toBeEditable();
   await settle(page);
   const geometry = await page.evaluate(() => {
     const rect = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();

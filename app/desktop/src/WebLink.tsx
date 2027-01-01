@@ -83,7 +83,9 @@ export function WebLink({ href, text, label, standalone = false, explicit = fals
         : 'inline cursor-pointer rounded-sm text-left font-medium text-foreground underline decoration-muted-foreground/60 underline-offset-[3px] hover:decoration-current'}
     >
       {card ? <Preview item={item} caption={caption} /> : caption ?? item.label}
-      {item.kind === 'web' && caption && !label && <span className="text-xs text-muted-foreground"> ↗ {item.host}</span>}
+      {item.kind === 'web' && caption && !label && (
+        <span className="text-xs text-muted-foreground"> ↗ <bdi>{item.host}</bdi></span>
+      )}
     </button>
   );
   return (
@@ -94,7 +96,7 @@ export function WebLink({ href, text, label, standalone = false, explicit = fals
           <Tooltip.Portal>
             <Tooltip.Positioner sideOffset={7} className="z-50 max-w-[min(21rem,var(--available-width))]">
               <Tooltip.Popup role="tooltip" className="reference-preview rounded-xl bg-popover p-3 text-xs wrap-anywhere whitespace-normal shadow-overlay">
-                {item.kind === 'web' ? item.url : <Preview item={item} />}
+                {item.kind === 'web' ? <bdi>{item.url}</bdi> : <Preview item={item} />}
               </Tooltip.Popup>
             </Tooltip.Positioner>
           </Tooltip.Portal>

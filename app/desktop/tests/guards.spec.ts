@@ -213,7 +213,11 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
   for (const [width, height, root] of [[360, 640, 16], ...enlarged]) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    const exchange = page.locator('[data-part=open-exchange]');
+    if (await exchange.isVisible()) await exchange.click();
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);
+    const close = page.locator('[data-part=close-exchange]');
+    if (await close.isVisible()) await close.click();
   }
 });
 
@@ -226,7 +230,7 @@ test('T3 · one filled action at most, always the expected one', { tag: '@flow' 
 
 test('T3 · talking or retrying leads when there is nothing to answer', { tag: '@flow' }, async ({ page }) => {
   const { state, refresh } = await open(page, undefined, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   const send = page.getByRole('button', { name: 'Envoyer', exact: true });
   await expect(send).toBeVisible();
   expect(await filled(page)).toEqual(['M’en parler']);
@@ -274,8 +278,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         await page.keyboard.press('Tab');
-        const orange = await attention(page);
-        const calls = await call(page).allTextContents();
+        const orange = await attention(page, '[data-part=call], [data-part=works] .work');
         const waiting = await page
           .getByRole('dialog', { name: 'Rechercher' })
           .getByRole('group', { name: 'À toi' })
@@ -283,7 +286,7 @@ for (const colorScheme of ['light', 'dark'] as const)
           .allTextContents();
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text) && !waiting.includes(text)),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !waiting.includes(text)),
             name,
           )
           .toEqual([]);
@@ -300,7 +303,7 @@ for (const colorScheme of ['light', 'dark'] as const)
       test.setTimeout(60000);
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
-        const cards = await page.locator('[data-part=priority]:visible').count();
+        const cards = await page.locator('[data-part=ask-decision]:visible').count();
         expect.soft(await tinted(page), name).toEqual([]);
         if (name === 'Fleet · décision') expect(cards).toBe(1);
       });
@@ -310,7 +313,7 @@ for (const colorScheme of ['light', 'dark'] as const)
 test.describe('T5 · forms submit on purpose', { tag: '@flow' }, () => {
   test('message', async ({ page }) => {
     const { chat } = await open(page, undefined, true);
-    const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const composer = page.getByRole('textbox', { name: 'Message au Chief' });
     const turns = page.locator('[data-part=message]');
     await composer.fill('Premier');
     await page.keyboard.press('Shift+Enter');
@@ -350,8 +353,8 @@ test('T7 · drafts keep their storage keys', { tag: '@flow' }, async ({ page }) 
   await dialog.getByText('Demander une review').click();
   await dialog.getByLabel('Message de review').fill('Merci de relire.');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('1');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('À finir');
+  await page.keyboard.press('0');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('À finir');
   await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
   const prefix = 'fleet:dialogue:local:demo:';
   const head = prefix + 'proof:atelier/portail#42:1eea25e893388db5b4cb999009c2860dbabca7f9:';

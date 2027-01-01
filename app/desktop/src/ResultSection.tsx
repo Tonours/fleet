@@ -513,6 +513,7 @@ export function ResultSection({
   const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
     if (!active || !hasPictures || e.key.toLowerCase() !== 'b' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
     if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    if (e.target.closest('[data-part=draft-change][data-open]')) return;
     e.preventDefault();
     if (!e.repeat) setWhen((current) => (current === 'after' ? 'before' : 'after'));
   });

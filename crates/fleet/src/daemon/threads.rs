@@ -16,6 +16,7 @@ mod resolve;
 mod rotation;
 mod sleep;
 mod start;
+mod status;
 mod sweep;
 mod wake;
 mod workers;
@@ -461,6 +462,8 @@ pub struct ThreadDeps {
     pub intake: Option<String>,
     /// The mode move rule; none: no session ever moves.
     pub moves: Option<Rc<super::modes::Moves>>,
+    /// Private runtime directory for temporary worktree status `GIT_DIR`s.
+    pub status_dir: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1152,6 +1155,7 @@ pub fn transient_kept(kept: &str) -> bool {
     if let Some(why) = kept.strip_prefix("worktree kept: ") {
         return !(why == "uncommitted changes"
             || why == "commits on no branch"
+            || why == "contains a submodule"
             || owner_worktree_keep(kept)
             || why.starts_with("PLAN.md ")
             || why.starts_with("docs/plan/")
@@ -2509,6 +2513,8 @@ pub struct Threads {
     start_grace_ms: i64,
     start_failures: RefCell<HashMap<String, (i64, i64, i64)>>,
     threads_root: String,
+    status_dir: Option<std::path::PathBuf>,
+    status_slots: std::sync::Arc<tokio::sync::Semaphore>,
     inflight: RefCell<HashSet<String>>,
     pending: RefCell<Vec<Done>>,
     last_errors: Seen,
@@ -2595,8 +2601,8 @@ enum StartMode {
     Now,
     Check,
     Item(String),
-    /// An order's thread, admitted with its order.
-    Order(Box<crate::storage::db::NewOrder>),
+    /// Work admitted with its order or the decision to launch it.
+    Factory(Box<crate::storage::db::FactoryWork>),
     PrEvent(Box<crate::storage::db::SpecialistStart>),
     /// The dispatch, and the `go` of the project relay it runs.
     Dispatch(String, Option<RelayGo>),
@@ -2692,6 +2698,9 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
             HashSet::new()
         }
     };
+    if let Some(dir) = deps.status_dir.as_deref() {
+        super::private_git::sweep_runtime_dir(dir);
+    }
     let projects = deps.fleet.projects;
     Rc::new(Threads {
         panes: SweepPanes::new(deps.panes, Rc::clone(&deps.storage)),
@@ -2737,6 +2746,8 @@ pub fn create_threads(deps: ThreadDeps) -> Rc<Threads> {
                 .to_string_lossy()
                 .into_owned()
         }),
+        status_dir: deps.status_dir,
+        status_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(status::STATUS_CONCURRENCY)),
         inflight: RefCell::new(HashSet::new()),
         pending: RefCell::new(Vec::new()),
         last_errors: RefCell::new(HashMap::new()),

@@ -3,6 +3,130 @@ use crate::{Failure, Target, desktop::Cursor};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 pub const STREAM: &str = "desktop-agent-stream";
+pub const CHANGE: &str = "desktop-agent-change";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentChangeFile {
+    path: String,
+    previous_path: Option<String>,
+    status: String,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    partial: bool,
+    patch: Option<String>,
+    binary: bool,
+    too_large: bool,
+    secret: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentChange {
+    version: u8,
+    state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uncommitted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<AgentChangeFile>>,
+}
+
+fn is_bidi(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+fn clean_inline(text: &str, max_bytes: usize) -> bool {
+    text.len() <= max_bytes && !text.chars().any(|c| c.is_control() || is_bidi(c))
+}
+
+fn clean_patch(text: &str) -> bool {
+    let mut chars = 0usize;
+    for c in text.chars() {
+        if c == '\r' || is_bidi(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
+            return false;
+        }
+        chars += 1;
+        if chars > 4000 {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_oid(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn agent_change(value: serde_json::Value) -> Result<AgentChange, Failure> {
+    let view: AgentChange = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
+    let valid_state = view.version == 1
+        && matches!(
+            view.state.as_str(),
+            "ok" | "refused" | "gone" | "unavailable"
+        );
+    if !valid_state {
+        return Err(Failure::Invalid);
+    }
+    if view.state != "ok" {
+        if view.at.is_some()
+            || view.base.is_some()
+            || view.head.is_some()
+            || view.uncommitted.is_some()
+            || view.page.is_some()
+            || view.total.is_some()
+            || view.more.is_some()
+            || view.partial.is_some()
+            || view.files.is_some()
+        {
+            return Err(Failure::Invalid);
+        }
+        return Ok(view);
+    }
+    if view.state == "ok" {
+        let Some(files) = &view.files else {
+            return Err(Failure::Invalid);
+        };
+        if !view.base.as_deref().is_some_and(is_oid)
+            || !view.head.as_deref().is_some_and(is_oid)
+            || !view.at.as_deref().is_some_and(|s| clean_inline(s, 64))
+            || view.uncommitted.is_none()
+            || !view.page.is_some_and(|p| (1..=150).contains(&p))
+            || !view.total.is_some_and(|t| t <= 3000)
+            || view.more.is_none()
+            || view.partial.is_none()
+            || files.len() > 20
+            || !files.iter().all(|f| {
+                clean_inline(&f.path, 1024)
+                    && f.previous_path
+                        .as_deref()
+                        .is_none_or(|p| clean_inline(p, 1024))
+                    && clean_inline(&f.status, 64)
+                    && f.patch.as_deref().is_none_or(clean_patch)
+                    && (!f.secret || f.patch.is_none())
+            })
+        {
+            return Err(Failure::Invalid);
+        }
+    }
+    Ok(view)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +262,13 @@ pub enum Request {
         epoch: String,
         target: AgentTarget,
         before: Option<String>,
+    },
+    #[serde(rename = "agent-change")]
+    AgentChange {
+        epoch: String,
+        thread: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<u32>,
     },
     #[serde(rename = "agent-history")]
     AgentHistory {
@@ -847,6 +978,7 @@ pub struct Fresh {
 #[serde(untagged)]
 pub enum Reply {
     AgentStream(Stream),
+    AgentChange(Box<AgentChange>),
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
     Queue(Box<crate::attention::Reply>),
@@ -892,6 +1024,9 @@ fn reading(result: serde_json::Value) -> Result<Reading, Failure> {
 
 pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
     let valid = match &request {
+        Request::AgentChange { thread, page, .. } => {
+            !thread.is_empty() && thread.len() <= 128 && page.is_none_or(|p| (1..=150).contains(&p))
+        }
         Request::Attention(request) => request.valid(),
         Request::Access(request) => request.valid(),
         Request::Blockages(request) => request.valid(),
@@ -921,6 +1056,9 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let result = crate::call(target, &method, params).await?;
     match request {
         Request::AgentStream { .. } => return stream(result).map(Reply::AgentStream),
+        Request::AgentChange { .. } => {
+            return agent_change(result).map(|view| Reply::AgentChange(Box::new(view)));
+        }
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
         Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
         Request::Attention(request) => {
@@ -1022,6 +1160,65 @@ mod tests {
         }))
         .expect("legacy reading deserializes");
         assert_eq!(legacy.autonomous, 0);
+    }
+
+    #[test]
+    fn agent_change_validates_states_and_file_bounds() {
+        for s in ["refused", "gone", "unavailable"] {
+            assert!(agent_change(json!({"version": 1, "state": s})).is_ok());
+        }
+        assert!(agent_change(json!({"version": 1, "state": "other"})).is_err());
+        let ok = json!({
+            "version": 1,
+            "state": "ok",
+            "at": "2026-12-31T00:00:00.000Z",
+            "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "uncommitted": true,
+            "page": 1,
+            "total": 1,
+            "more": false,
+            "partial": false,
+            "files": [{
+                "path": "src/a.rs",
+                "previousPath": null,
+                "status": "modified",
+                "additions": 1,
+                "deletions": 0,
+                "partial": false,
+                "patch": "@@ -1 +1,2 @@\n+x",
+                "binary": false,
+                "tooLarge": false,
+                "secret": false
+            }]
+        });
+        assert!(agent_change(ok.clone()).is_ok());
+        let mut oversized = ok.clone();
+        oversized["files"][0]["patch"] = json!("x".repeat(4001));
+        assert!(agent_change(oversized).is_err());
+        let mut bidi_path = ok.clone();
+        bidi_path["files"][0]["path"] = json!("src/\u{202E}a.rs");
+        assert!(agent_change(bidi_path).is_err());
+        let mut bidi_patch = ok.clone();
+        bidi_patch["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\u{2066}x");
+        assert!(agent_change(bidi_patch).is_err());
+        let mut ctrl_patch = ok.clone();
+        ctrl_patch["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\x1b[31mx");
+        assert!(agent_change(ctrl_patch).is_err());
+        let mut secret_leak = ok.clone();
+        secret_leak["files"][0]["secret"] = json!(true);
+        assert!(agent_change(secret_leak).is_err());
+        let mut unknown_top = ok.clone();
+        unknown_top["extra"] = json!(1);
+        assert!(agent_change(unknown_top).is_err());
+        let mut unknown_file = ok.clone();
+        unknown_file["files"][0]["extra"] = json!(1);
+        assert!(agent_change(unknown_file).is_err());
+        assert!(agent_change(json!({"version": 1, "state": "refused", "files": []})).is_err());
+        assert!(agent_change(json!({"version": 1, "state": "gone", "extra": true})).is_err());
+        let mut too_many = ok;
+        too_many["files"] = json!(vec![too_many["files"][0].clone(); 21]);
+        assert!(agent_change(too_many).is_err());
     }
 
     fn paged(facts: u64, more: bool) -> serde_json::Value {

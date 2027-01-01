@@ -13,6 +13,7 @@ import { correctionsOf, useLeftToSend } from './corrections';
 import { Decision, type AnswerKeys } from './Decision';
 import { draftOf, type Detail, type Draft, type Receipt } from './decisions';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
+import { OrderDraftChange } from './DraftChange';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
@@ -282,6 +283,7 @@ interface Props {
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
+  outcome?: ReactNode;
   /** Its line in the list, another object at each reading. */
   listing: OrderRow;
   /** The same as on its line. */
@@ -328,7 +330,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -965,6 +967,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           )}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
+              {outcome}
               {!started ? (
                 <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} />
               ) : (
@@ -981,7 +984,13 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                   onStatus={setResultStatus}
                 />
               )}
-              <Change step={code} order={version.order} head={known?.head} slot={hold}>
+              <Change
+                step={code}
+                order={version.order}
+                head={known?.head}
+                slot={hold}
+                draft={<OrderDraftChange scope={scope} order={order} member={member} opens={sided ? 1 : 0} />}
+              >
                 {change && (known || held || writing) ? (
                   <PullSection
                     scope={scope}

@@ -4,7 +4,7 @@ import { beside, day, every, morning } from './beside';
 import { order } from './factory';
 import { pocket } from './phone';
 import { entries } from './queue';
-import { caretAt, deaf, find, ink, lines, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
+import { caretAt, deaf, find, ink, lines, machine, open, poll, precision, projectPage, result, scrolls, seedMessages, today, toProject, visit } from './rig';
 import { act, agent, checking, look, other, read, ready } from './sheet';
 
 /** Somewhere the owner writes. */
@@ -64,10 +64,13 @@ async function unfold(text: Locator, by: Locator) {
 }
 
 async function pull(page: Page) {
-  await visit(page, 'Mes PR');
-  const result = page.getByRole('button', { name: 'Voir le résultat' });
-  await unfold(result, page.getByText('Affiner les droits'));
-  await result.click();
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
+  await entry.click();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -544,9 +547,12 @@ for (const name of ['a message to Fleet', 'an answer', 'an order'])
     expect(end.lines[0]).toBeLessThan(0.9);
     for (const one of end.lines.slice(1)) expect(one).toBeGreaterThan(0.99);
     for (let i = 0; i < 20; i++) await field.press('ArrowUp');
-    await expect.poll(() => goesOn(field)).toMatchObject({ over: true, under: true, drawn: true });
-    expect((await goesOn(field)).thread).toBeGreaterThan(40);
-    expect((await goesOn(field)).thread).toBeLessThan(80);
+    await expect(async () => {
+      const state = await goesOn(field);
+      expect(state).toMatchObject({ over: true, under: true, drawn: true });
+      expect(state.thread).toBeGreaterThan(40);
+      expect(state.thread).toBeLessThan(80);
+    }).toPass({ timeout: 5000 });
     expect(await inside(field)).toBeGreaterThanOrEqual(16);
 
     await field.evaluate((el) => (el.scrollTop = 0));
@@ -606,7 +612,8 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of ['Reviews', 'Aujourd’hui'] as const) await visit(page, name);
+    await machine(page);
+    await visit(page, 'Aujourd’hui');
     await is(4);
     await page.reload();
     await is();
@@ -759,46 +766,6 @@ async function put(page: Locator, field: Locator, head: Locator, to: number) {
   await expect.poll(() => under(field, head)).toBe(to);
 }
 
-/** Enough of them to be filtered, on a page longer than its window. */
-const lists: Parameters<typeof open>[1] = ({ prs }) => {
-  const [group] = prs!.groups!;
-  group.items = Array.from({ length: 14 }, (_, i) => ({ ...group.items[0], number: 300 + i }));
-  prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
-};
-
-test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
-  await field.fill('a');
-  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
-  await stays(field, (is) => late(page, rig, is));
-
-  /** With columns its head is pinned, and goes down with its page. */
-  await page.setViewportSize({ width: 1280, height: 820 });
-  const head = page.getByRole('region', { name: 'Mes PR' }).locator('[data-part=head]');
-  await put(page.getByRole('main'), field, head, 10);
-  await late(page, rig, true);
-  await expect.poll(() => under(field, head)).toBe(0);
-});
-
-test('A filter in Reviews stays where the owner writes it and clears the pinned head', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Reviews');
-  const field = page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true });
-  await field.fill('a');
-  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
-  await stays(field, (is) => late(page, rig, is));
-
-  await page.setViewportSize({ width: 1280, height: 820 });
-  const head = page.getByRole('region', { name: 'Reviews' }).locator('[data-part=head]');
-  await put(page.getByRole('main'), field, head, 10);
-  await late(page, rig, true);
-  await expect.poll(() => under(field, head)).toBe(0);
-});
-
 test('A page goes down under a strip, with its first lines, once nobody writes there', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const one = places['an order'];
@@ -893,11 +860,14 @@ test('the works stay under the finger while less than half of an answer shows ov
 
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
+  const rig = await open(page, ({ prs }) => {
+    const [group] = prs!.groups!;
+    group.items = Array.from({ length: 14 }, (_, i) => ({ ...group.items[0], number: 300 + i }));
+    prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
+  }, true, true);
+  await page.locator('[data-part=day] input[type=radio]').first().focus();
   await late(page, rig, true);
-  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('What the owner reads stays there too, far under what they write', { tag: '@flow' }, async ({ page }) => {
@@ -1194,9 +1164,8 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    await expect(resume).toBeEnabled();
-    /** A question that leaves by itself takes what is pressed for 300 ms. */
-    await page.waitForTimeout(300);
+    // Wait until the list enables Resume and the closing dialog uncovers it.
+    await resume.click({ trial: true });
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();

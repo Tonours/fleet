@@ -449,6 +449,9 @@ export function sourceFreshness(
   if (board.desktop && (board.desktop.watchMore > 0 || board.desktop.requestsMore > 0)) {
     partialReasons.push('Liste des reviews partielle.');
   }
+  if ((board.prs?.requests?.length ?? 0) >= 50) {
+    partialReasons.push('Demandes de relecture limitées aux 50 plus anciennes.');
+  }
   const told = { staleSources, partialReasons, confirmedIdle: false };
   // What the reading itself lacks. It is still said after a failure or a pause.
   const lines = staleSources.map((source) => late(source, board.at));

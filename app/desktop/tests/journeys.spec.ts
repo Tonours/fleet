@@ -61,8 +61,8 @@ test('2.1.4 · single-key shortcuts turn off, and stay off', { tag: '@flow' }, a
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('f');
+  await expect(here(page)).toContainText('Le Chief');
 });
 
 test('2.1.4 · without storage the shortcuts and the read-only view still work', { tag: '@flow' }, async ({ page }) => {
@@ -73,17 +73,17 @@ test('2.1.4 · without storage the shortcuts and the read-only view still work',
       },
     });
   });
-  await open(page);
+  await open(page, undefined, true, true);
   await expect(here(page)).toBeVisible();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('f');
+  await expect(here(page)).toContainText('Le Chief');
   await page.keyboard.press('?');
   await letters(page).uncheck();
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('2');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('0');
+  await expect(here(page)).toContainText('Le Chief');
 });
 
 test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' }, async ({ page }) => {
@@ -101,15 +101,15 @@ test('2.1.4 · a full storage does not keep the shortcuts on', { tag: '@flow' },
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('p');
+  await page.keyboard.press('f');
   await expect(here(page)).toContainText('Aujourd’hui');
   await tool(page, /^Raccourcis/);
   await letters(page).check();
   await page.keyboard.press('Escape');
   await expect(help(page)).toHaveCount(0);
   await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await expect(here(page)).toContainText('Mes PR');
+  await page.keyboard.press('f');
+  await expect(here(page)).toContainText('Le Chief');
 });
 
 test('2.4.7 · every tab stop of the message form is drawn', { tag: '@flow' }, async ({ page }) => {
@@ -262,12 +262,11 @@ test('4.1.3 · what starts to wait on the owner is said without a focus move', {
   await expect(input).toBeFocused();
 });
 
-test('2.4.7 · the ring of a review row is not cut', { tag: '@flow' }, async ({ page }) => {
+test('2.4.7 · the ring of a work row on Aujourd’hui is not cut', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('2');
+  await page.locator('[data-part=day] h1').focus();
   await page.keyboard.press('j');
-  const row = page.locator('.desk-row:focus-visible');
+  const row = page.locator('[data-part=day] .work:focus-visible');
   await expect(row).toBeVisible();
   // It is drawn inside the row.
   const { ring, asked } = await focusMark(page, row);

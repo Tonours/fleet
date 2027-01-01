@@ -839,6 +839,35 @@ for (const width of [900, 1280])
       await expect.poll(() => fromEnd(page)).toBeLessThan(2);
     });
 
+test('End follows a reply even when one scroll step passes its old end', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await open(page, clock(), true, true, { prepare: (chat) => seedMessages(chat, 14) });
+  await expect(page.locator('[data-part=message]')).toHaveCount(14);
+  const main = page.getByRole('main');
+  await main.focus();
+  for (const action of ['wheel', 'End then click', 'End']) {
+    const gap = await main.evaluate(async (el, action) => {
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const end = () => el.scrollHeight - el.clientHeight;
+      el.scrollTop = 0;
+      await drawn();
+      if (action === 'wheel') el.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+      else el.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+      el.scrollTop = end() / 2;
+      await drawn();
+      const more = document.createElement('p');
+      more.style.height = '120px';
+      [...el.querySelectorAll('[data-part=message]')].at(-1)!.append(more);
+      await drawn();
+      if (action === 'End then click') el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      el.scrollTop = end() - 35;
+      await drawn();
+      return end() - el.scrollTop;
+    }, action);
+    expect(gap, action).toBeCloseTo(action === 'End' ? 0 : 35, 0);
+  }
+});
+
 for (const width of [900, 1280])
   test(`a view that stays where it is, is not told to, ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
@@ -946,12 +975,23 @@ test('a reader back where the page ended stays there, after a key in the field, 
 });
 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
-  await open(page, undefined, true, true);
-  for (const key of ['1', '2', '3']) {
+  await open(page, undefined, true, true, {
+    prepare(chat) {
+      chat.factory.enabled = true;
+    },
+  });
+  for (const [key, pane] of [['0', '#day-pane'], ['f', '#day-pane'], ['u', '#factory-pane']] as const) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
-    await expect(page.locator('h1:visible'), key).toHaveCount(1);
+    await expect(page.locator('#main-pane h1:visible'), `${key} chief`).toHaveCount(1);
+    await expect(page.locator(`${pane} h1:visible`), `${key} ${pane}`).toHaveCount(1);
   }
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(page.locator('h1:visible'), 'personal PR sheet').toHaveCount(1);
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.locator('h1:visible'), 'review sheet').toHaveCount(1);
 });
 
 test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) => {

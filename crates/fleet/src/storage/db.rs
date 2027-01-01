@@ -280,9 +280,13 @@ mod migrations;
 pub use dispatches::{DispatchRecord, DispatchState, NewDispatch, Receipt};
 pub(crate) use threads::DispatchLink;
 mod orders;
+pub(crate) use orders::OrderWindow;
 pub use orders::{NewOrder, Order, OrderFact, OrderPhase};
+mod learning;
+pub(crate) use learning::{FactoryWork, Launch, ReplayBinding};
+pub use learning::{Learning, Subject};
 mod studies;
-pub use studies::{Improvement, ImprovementState, Study, StudyStatus};
+pub use studies::{Improvement, ImprovementState, Study, StudySnapshot, StudyStatus};
 pub(crate) mod proposals;
 mod questions;
 mod queue;
@@ -2087,14 +2091,51 @@ fn escalate_in(
     Ok(escalated)
 }
 
+/// A repeated question keeps its id, but its asking session can change.
+/// A retained session proves the order even after its thread is pruned.
+/// A sessionless question needs a live thread with only one recorded order.
+fn question_order(conn: &Connection, question: &NewQuestion) -> Res<Option<String>> {
+    let QuestionFrom::Thread(thread) = &question.from else {
+        return Ok(None);
+    };
+    query_one(
+        conn,
+        "SELECT o.id FROM factory_orders o
+         WHERE o.closed_at IS NULL AND o.thread = ?1 AND (?2 IS NULL OR o.project = ?2)
+             AND ((?3 IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM sessions s WHERE s.id = ?3
+                     AND s.thread = o.thread AND s.factory_order = o.id
+             )) OR (?3 IS NULL AND ?4 >= o.created_at AND o.thread_pruned = 0 AND EXISTS (
+                 SELECT 1 FROM threads t WHERE t.id = o.thread
+                     AND t.created_at = o.created_at AND t.project = o.project
+                     AND t.slug = o.slug AND t.repo = o.repo
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM factory_orders other WHERE other.thread = o.thread AND other.id <> o.id
+             )))
+         ORDER BY o.rowid DESC LIMIT 1",
+        params![thread, question.project, question.session_id, question.created_at],
+        |r| r.get(0),
+    )
+}
+
 fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(QuestionRecord, bool)> {
+    insert_question(conn, question, question_order(conn, question)?.as_deref())
+}
+
+fn insert_question(
+    conn: &Connection,
+    question: &NewQuestion,
+    order: Option<&str>,
+) -> Res<(QuestionRecord, bool)> {
     let (from_agent, from_thread) = match &question.from {
         QuestionFrom::Agent(agent) => (Some(agent.as_str()), None),
         QuestionFrom::Thread(thread) => (None, Some(thread.as_str())),
     };
     let changes = execute(
         conn,
-        "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest, session_id, text, options, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)",
+        "INSERT OR IGNORE INTO questions (id, from_agent, from_thread, project, chain, digest,
+             session_id, text, options, status, created_at, factory_order)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)",
         params![
             question.id,
             from_agent,
@@ -2106,6 +2147,7 @@ fn record_question_in(conn: &Connection, question: &NewQuestion) -> Res<(Questio
             question.text,
             json_text(&question.options)?,
             question.created_at,
+            order,
         ],
     )?;
     let row = match &question.from {
@@ -2159,6 +2201,9 @@ fn write_answer(
         )?,
     } == 1;
     if answered {
+        if by == Some("owner") {
+            orders::keep_late_owner_answer(conn, id)?;
+        }
         let thread: Option<String> = conn.query_row(
             "SELECT from_thread FROM questions WHERE id = ?",
             params![id],

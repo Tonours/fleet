@@ -21,8 +21,8 @@ export async function personalScenes(page, dist, now, dir, prefix, settle, captu
     false,
     { dist, now },
   );
-  await page.keyboard.press('p');
-  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  const dayRow = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  await dayRow.click();
   const panel = page.getByRole('region', { name: 'Détail GitHub' });
   await expect(panel.getByText('Les droits suivent le rôle.')).toBeVisible();
   const tabbed = (await panel.locator('[data-part=order-part]').count()) === 0;

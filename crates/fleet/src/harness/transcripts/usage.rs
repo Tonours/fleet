@@ -15,15 +15,14 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read as _, Seek as _};
+use std::io::{self, BufRead, BufReader, Read as _, Seek as _};
+use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 
 /// The default cap on the bytes read of one transcript.
 pub const FILE_BYTES: u64 = 256 * 1024 * 1024;
 /// The default cap on the bytes one cost request reads, probes included.
 pub const REQUEST_BYTES: u64 = 1024 * 1024 * 1024;
-/// The bytes an ownership probe reads at most (`head`).
-const PROBE_BYTES: u64 = 1024 * 1024;
 
 /// The bytes a cost request may still read.
 #[derive(Debug, Clone)]
@@ -98,7 +97,7 @@ pub fn read_usage(
     let forms = cwd_forms(cwd);
     let known: HashSet<String> = forms.iter().cloned().collect();
     let mut scan = Summary::default();
-    let (paths, unlisted) = files(kind, &forms, home, from_ms, codex_since_ms);
+    let (paths, unlisted) = files(kind, &forms, home, from_ms, codex_since_ms, None);
     read.partial = unlisted;
     for path in paths {
         let Ok(info) = fs::metadata(&path) else {
@@ -106,11 +105,7 @@ pub fn read_usage(
             continue;
         };
         if kind != TranscriptKind::Claude {
-            if !budget.take(info.len().min(PROBE_BYTES)) {
-                read.partial = true;
-                continue;
-            }
-            match owned(kind, &path, info.len(), &known) {
+            match owned(kind, &path, info.len(), &known, budget) {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(_) => {
@@ -151,18 +146,83 @@ pub fn read_usage(
     Some(read)
 }
 
-/// The names in `dir`; `None` when it exists but cannot be listed.
+/// The study shares usage discovery and ownership checks. A file outside
+/// the configured home or over budget makes the window incomplete. The
+/// reader still has to verify timestamps and disambiguate concurrent roots.
+pub(crate) fn study_files(
+    kind: TranscriptKind,
+    cwd: &str,
+    home: &str,
+    from: i64,
+    to: i64,
+    budget: &mut Budget,
+) -> Option<Vec<String>> {
+    if to < from {
+        return None;
+    }
+    let root = fs::canonicalize(home).ok()?;
+    let forms = cwd_forms(cwd);
+    let known: HashSet<_> = forms.iter().cloned().collect();
+    let (paths, partial) = files(kind, &forms, home, from as f64, from as f64, Some(to));
+    if partial || paths.len() > 4096 {
+        return None;
+    }
+    let mut matched = Vec::new();
+    for path in paths {
+        let absolute = fs::canonicalize(&path).ok()?;
+        if !absolute.starts_with(&root) || fs::symlink_metadata(&path).ok()?.is_symlink() {
+            return None;
+        }
+        let size = fs::metadata(&absolute).ok()?.len();
+        if kind != TranscriptKind::Claude && !owned(kind, &path, size, &known, budget).ok()? {
+            continue;
+        }
+        if size > budget.file_bytes || matched.len() >= 64 || !budget.take(size) {
+            return None;
+        }
+        matched.push(absolute.to_str()?.to_owned());
+    }
+    Some(matched)
+}
+
+/// A missing component is optional only under a reachable directory.
+/// `NotFound` also applies to a dangling link at the path or an ancestor.
+fn absent_directory(dir: &Path, error: &io::Error) -> bool {
+    if error.kind() != io::ErrorKind::NotFound {
+        return false;
+    }
+    for path in dir.ancestors() {
+        let path = if path.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            path
+        };
+        match fs::symlink_metadata(path) {
+            Ok(_) => return path != dir && fs::metadata(path).is_ok_and(|info| info.is_dir()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The names in `dir`; `None` when discovery could not list it.
 fn listing(dir: &str) -> Option<Vec<String>> {
     match fs::read_dir(dir) {
-        Ok(found) => Some(
-            found
-                .filter_map(Result::ok)
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect(),
-        ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Ok(found) => found
+            .map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect(),
+        Err(error) if absent_directory(Path::new(dir), &error) => Some(Vec::new()),
         Err(_) => None,
     }
+}
+
+/// A transcript can be resumed after the cutoff. Without a birth time,
+/// keep it for the reader to check event times under the usual limits.
+fn created_after(birth: Option<std::time::SystemTime>, end_ms: i64) -> bool {
+    birth
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|at| at.as_millis() as i128 > i128::from(end_ms))
 }
 
 /// The candidate transcripts of `kind` for the cwd `forms`, and whether a
@@ -173,6 +233,7 @@ fn files(
     home: &str,
     from_ms: f64,
     codex_since_ms: f64,
+    through_ms: Option<i64>,
 ) -> (Vec<String>, bool) {
     let mut unlisted = false;
     let mut dirs: Vec<String> = Vec::new();
@@ -182,26 +243,48 @@ fn files(
                 let folder = join(&[home, "projects", &claude_folder(form)]);
                 match fs::read_dir(&folder) {
                     Ok(entries) => {
-                        for entry in entries.flatten() {
-                            if entry
-                                .file_type()
-                                .is_ok_and(|kind| !kind.is_dir() && !kind.is_symlink())
-                            {
+                        for entry in entries {
+                            let Ok(entry) = entry else {
+                                unlisted = true;
                                 continue;
+                            };
+                            match entry.file_type() {
+                                Ok(kind) if kind.is_dir() || kind.is_symlink() => {}
+                                Ok(_) => continue,
+                                Err(_) => {
+                                    unlisted = true;
+                                    continue;
+                                }
                             }
                             let agents = entry.path().join("subagents");
-                            if fs::metadata(&agents).is_ok_and(|m| m.is_dir()) {
-                                dirs.push(agents.to_string_lossy().into_owned());
+                            match fs::metadata(&agents) {
+                                Ok(m) if m.is_dir() => {
+                                    if let Ok(path) = agents.into_os_string().into_string() {
+                                        dirs.push(path);
+                                    } else {
+                                        unlisted = true;
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(error) if absent_directory(&agents, &error) => {}
+                                Err(_) => unlisted = true,
                             }
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) if absent_directory(Path::new(&folder), &error) => {}
                     Err(_) => unlisted = true,
                 }
                 dirs.push(folder);
             }
         }
-        TranscriptKind::Codex => dirs = codex_day_dirs(home, codex_since_ms),
+        TranscriptKind::Codex => {
+            dirs = codex_day_dirs(home, codex_since_ms, through_ms, |dir| {
+                listing(dir).unwrap_or_else(|| {
+                    unlisted = true;
+                    Vec::new()
+                })
+            });
+        }
         TranscriptKind::Pi => {
             dirs = forms
                 .iter()
@@ -228,11 +311,21 @@ fn files(
                 continue;
             }
             let path = join(&[&dir, &name]);
-            if fs::metadata(&path)
-                .is_ok_and(|info| info.is_file() && mtime_ms(&info) >= from_ms - MTIME_SLACK_MS)
-            {
-                found.push(path);
+            let Ok(info) = fs::metadata(&path) else {
+                unlisted = true;
+                continue;
+            };
+            let modified = mtime_ms(&info);
+            if !info.is_file() || modified < from_ms - MTIME_SLACK_MS {
+                continue;
             }
+            if let Some(end) = through_ms
+                && modified.floor() > end as f64
+                && created_after(info.created().ok(), end)
+            {
+                continue;
+            }
+            found.push(path);
         }
     }
     found.sort();
@@ -240,33 +333,47 @@ fn files(
 }
 
 /// Whether a Codex or Pi transcript belongs to the cwd: its first line
-/// names it, and a Codex rollout is not a `codex exec` run. A first line
-/// longer than the probe cannot be judged: an error.
+/// names it, and a Codex rollout is not a `codex exec` run. Only a
+/// readable header can establish that a transcript belongs elsewhere.
 fn owned(
     kind: TranscriptKind,
     path: &str,
     len: u64,
     known: &HashSet<String>,
+    budget: &mut Budget,
 ) -> std::io::Result<bool> {
-    let (line, found_newline, bytes_read) = read_first_line(path, CHUNK_BYTES)?;
+    // Most foreign rollouts have a short first line. Charge only the
+    // chunks read while probing it, even when the file is very large.
+    let limit = budget.left.min(CHUNK_BYTES as u64) as usize;
+    let (line, found_newline, bytes_read) = read_first_line(path, limit).inspect_err(|_| {
+        budget.take(limit as u64);
+    })?;
+    budget.take(bytes_read as u64);
     if !found_newline && len > bytes_read as u64 {
         return Err(std::io::Error::other("first line longer than the probe"));
     }
-    let first = parse(&String::from_utf8_lossy(&line));
-    Ok(first.is_some_and(|meta| match kind {
-        TranscriptKind::Codex => {
-            str_of(&meta, "type") == Some("session_meta")
-                && object(meta.get("payload")).is_some_and(|payload| {
-                    str_of(payload, "cwd").is_some_and(|cwd| known.contains(cwd))
-                        && str_of(payload, "source") != Some("exec")
-                })
+    let invalid =
+        || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid transcript header");
+    let meta = std::str::from_utf8(&line)
+        .ok()
+        .and_then(parse)
+        .ok_or_else(invalid)?;
+    let session = match (kind, str_of(&meta, "type")) {
+        (TranscriptKind::Codex, Some("session_meta")) => {
+            let payload = object(meta.get("payload")).ok_or_else(invalid)?;
+            if str_of(payload, "source") == Some("exec") {
+                return Ok(false);
+            }
+            payload
         }
-        TranscriptKind::Pi => {
-            str_of(&meta, "type") == Some("session")
-                && str_of(&meta, "cwd").is_some_and(|cwd| known.contains(cwd))
-        }
-        TranscriptKind::Claude => true,
-    }))
+        (TranscriptKind::Pi, Some("session")) => &meta,
+        (TranscriptKind::Claude, _) => return Ok(true),
+        _ => return Err(invalid()),
+    };
+    let cwd = str_of(session, "cwd")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    Ok(known.contains(cwd))
 }
 
 pub(super) struct Key<'de>(pub(super) Cow<'de, str>);
@@ -976,4 +1083,234 @@ fn pi_usage(entry: &UsageLine<'_>, at_ms: i64) -> Option<UsageEntry> {
         cached,
         output: usage.output.unwrap_or(0),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_study_discovery_cannot_ignore_an_unreadable_subagent_directory() {
+        use std::os::unix::fs::symlink;
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home
+            .path()
+            .join("projects")
+            .join(claude_folder("/work"))
+            .join("session");
+        fs::create_dir_all(&dir).unwrap();
+        let end = parse_ms("2020-06-05T00:00:00.000Z").unwrap();
+        let mut budget = Budget {
+            file_bytes: 4096,
+            left: 4096,
+        };
+        let discover = |budget: &mut Budget| {
+            study_files(
+                TranscriptKind::Claude,
+                "/work",
+                home.path().to_str().unwrap(),
+                end,
+                end,
+                budget,
+            )
+        };
+        for target in ["subagents", "missing"] {
+            symlink(target, dir.join("subagents")).unwrap();
+            assert!(discover(&mut budget).is_none(), "{target}");
+            fs::remove_file(dir.join("subagents")).unwrap();
+            assert_eq!(discover(&mut budget), Some(Vec::new()));
+        }
+    }
+
+    #[test]
+    fn study_discovery_spends_nothing_on_files_known_to_be_later() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/--work--");
+        fs::create_dir_all(&dir).unwrap();
+        let end = parse_ms("2020-06-05T00:00:00.000Z").unwrap();
+        let line = b"{\"type\":\"session\",\"cwd\":\"/work\"}\n";
+        for (name, at, body) in [
+            ("before", end, line.as_slice()),
+            ("after", end + 1, b"broken\n"),
+        ] {
+            let file = dir.join(format!("{name}.jsonl"));
+            fs::write(&file, body).unwrap();
+            File::open(file)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(at as u64))
+                .unwrap();
+        }
+        let mut budget = Budget {
+            file_bytes: line.len() as u64,
+            left: line.len() as u64 * 2,
+        };
+        let files = study_files(
+            TranscriptKind::Pi,
+            "/work",
+            home.path().to_str().unwrap(),
+            end,
+            end,
+            &mut budget,
+        );
+        if dir
+            .join("after.jsonl")
+            .metadata()
+            .unwrap()
+            .created()
+            .is_err()
+        {
+            // The later write could be a resumption. Its broken header
+            // makes this window incomplete when we cannot rule it out.
+            assert!(files.is_none());
+            return;
+        }
+        assert_eq!(
+            files.unwrap(),
+            [dir.join("before.jsonl")
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap()]
+        );
+        assert_eq!(budget.left, 0);
+    }
+
+    #[test]
+    fn study_discovery_cannot_exclude_a_resumed_transcript_without_a_birth_time() {
+        use std::time::{Duration, UNIX_EPOCH};
+
+        assert!(!created_after(None, 100));
+        assert!(!created_after(
+            Some(UNIX_EPOCH + Duration::from_millis(100)),
+            100
+        ));
+        assert!(created_after(
+            Some(UNIX_EPOCH + Duration::from_millis(101)),
+            100
+        ));
+    }
+
+    #[test]
+    fn study_discovery_keeps_a_transcript_resumed_after_the_window() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/--work--");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("resumed.jsonl");
+        fs::write(&path, b"{\"type\":\"session\",\"cwd\":\"/work\"}\n").unwrap();
+        let file = File::open(&path).unwrap();
+        let born = file
+            .metadata()
+            .unwrap()
+            .created()
+            .unwrap_or_else(|_| std::time::SystemTime::now());
+        let end = born
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as i64;
+        file.set_modified(born + std::time::Duration::from_secs(60))
+            .unwrap();
+        let found = study_files(
+            TranscriptKind::Pi,
+            "/work",
+            home.path().to_str().unwrap(),
+            end,
+            end,
+            &mut Budget::default(),
+        )
+        .unwrap();
+        assert_eq!(found, [path.canonicalize().unwrap().to_str().unwrap()]);
+    }
+
+    #[test]
+    fn a_later_codex_directory_cannot_make_an_earlier_study_incomplete() {
+        let home = tempfile::tempdir().unwrap();
+        let sessions = home.path().join("sessions");
+        fs::create_dir(&sessions).unwrap();
+        fs::write(sessions.join("2026"), "").unwrap();
+        let end = parse_ms("2025-01-01T00:00:00.000Z").unwrap();
+        assert_eq!(
+            study_files(
+                TranscriptKind::Codex,
+                "/work",
+                home.path().to_str().unwrap(),
+                end,
+                end,
+                &mut Budget::default()
+            ),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn study_discovery_distinguishes_missing_and_unreadable_session_folders() {
+        use std::os::unix::fs::symlink;
+
+        for (kind, path) in [
+            (TranscriptKind::Codex, &["sessions", "2026", "11", "30"][..]),
+            (TranscriptKind::Pi, &["sessions", "--work--"][..]),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let read = || {
+                study_files(
+                    kind,
+                    "/work",
+                    home.path().to_str().unwrap(),
+                    0,
+                    parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
+                    &mut Budget::default(),
+                )
+            };
+            assert_eq!(read(), Some(vec![]));
+            let mut dir = home.path().to_path_buf();
+            for component in path {
+                dir.push(component);
+                // These fail to list even when the tests run as root.
+                fs::write(&dir, "").unwrap();
+                assert_eq!(read(), None, "file {dir:?}");
+                fs::remove_file(&dir).unwrap();
+                symlink("missing", &dir).unwrap();
+                assert_eq!(read(), None, "dangling link {dir:?}");
+                fs::remove_file(&dir).unwrap();
+                fs::create_dir(&dir).unwrap();
+                assert_eq!(read(), Some(vec![]));
+            }
+        }
+    }
+
+    #[test]
+    fn study_discovery_distinguishes_corrupt_headers_from_foreign_transcripts() {
+        for (kind, path, other) in [
+            (
+                TranscriptKind::Codex,
+                "sessions/2026/11/30/rollout-one.jsonl",
+                r#"{"type":"session_meta","payload":{"cwd":"/else","source":"cli"}}"#,
+            ),
+            (
+                TranscriptKind::Pi,
+                "sessions/--work--/one.jsonl",
+                r#"{"type":"session","cwd":"/else"}"#,
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let file = home.path().join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let read = || {
+                study_files(
+                    kind,
+                    "/work",
+                    home.path().to_str().unwrap(),
+                    0,
+                    parse_ms("2099-01-01T00:00:00.000Z").unwrap(),
+                    &mut Budget::default(),
+                )
+            };
+            fs::write(&file, other).unwrap();
+            assert_eq!(read(), Some(vec![]));
+            for header in ["broken", "", "{}"] {
+                fs::write(&file, format!("{header}\n{other}\n")).unwrap();
+                assert_eq!(read(), None, "{path}: {header}");
+            }
+        }
+    }
 }

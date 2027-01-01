@@ -142,7 +142,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Usine' | 'Mes PR' | 'Reviews';
+export type View = 'Usine';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -186,14 +186,14 @@ export const offered = (page: Page, views: View[]) =>
   inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
-// Wait for one real delivery after the app's existing resize observers.
+// Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.
 export async function afterWorkspaceResize(page: Page) {
-  await page.locator('[data-part=workspace]').evaluate(el => new Promise<void>(resolve => {
+  await page.evaluate(() => new Promise<void>(resolve => {
     const observer = new ResizeObserver(() => {
       observer.disconnect();
       resolve();
     });
-    observer.observe(el);
+    observer.observe(document.documentElement);
   }));
 }
 
@@ -484,6 +484,11 @@ export async function open(
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;
     if (chat.factory.acts) board.desktop.lines = true;
+    for (const member of chat.factory.threads) {
+      board.desktop.missions.push({
+        id: 'thread:' + member.id, name: member.project, fact: member.fact, members: [member], decisions: [],
+      });
+    }
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);
@@ -581,9 +586,11 @@ export async function reviewChoices(page: Page) {
 
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
-  await page.keyboard.press('p');
-  await page.locator('main').getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
   await entry.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
@@ -752,23 +759,17 @@ export async function tour(page: Page, visit: Visit) {
   rig.chat.decisions.flags.change = 'none';
 
   await page.getByRole('main').focus();
-  for (const [key, name] of [
-    ['p', 'Mes PR'],
-    ['r', 'Reviews'],
-  ]) {
-    await page.keyboard.press(key);
-    await visit(name, null);
-  }
   for (const key of ['?', 'Control+k']) {
     await page.keyboard.press(key);
     await visit(key === '?' ? 'Aide' : 'Recherche', null);
     await page.keyboard.press('Escape');
   }
 
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
-  await visit('Mes PR · détail', null);
-  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await visit('Ta PR · détail', null);
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  if (!(await entry.isVisible())) await page.locator('[data-part=sheet] .order-foot button').first().click();
+  await entry.click();
   await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
   await visit('Résultat', 'Préparer la section Vérifications');
   await dialog.getByText('Compléter', { exact: true }).click();
@@ -820,9 +821,24 @@ const settled = (page: Page) =>
     await Promise.allSettled(ending.map((one) => one.finished));
   });
 
+/** After the pointer leaves, the reading area needs a frame to take back the room of a card. */
+async function handsOff(page: Page) {
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-part=split] [data-part=opening]')]
+          .filter((el) => el.getClientRects().length)
+          .map((el) => [`${el.offsetHeight}px`, el.closest<HTMLElement>('[data-part=split]')!.style.getPropertyValue('--opening')])
+          .filter(([takes, given]) => takes !== given),
+      ),
+    )
+    .toEqual([]);
+}
+
 /** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   await settled(page);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -931,7 +947,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
  * only read has a line. A system that asks for more contrast gets the ring everywhere, in ink.
  */
 export async function unmarked(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   // A script moves the focus like the keyboard once a key was the last thing pressed.
   await page.keyboard.press('Shift');
   await settled(page);
@@ -1142,7 +1158,7 @@ export function shapes(page: Page) {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project], [data-part=sheet]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1272,11 +1288,14 @@ export function tinted(page: Page) {
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
       .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number], [data-part=call], [data-part=call-open]'))
       .filter((el) => {
-        const { width, height } = el.getBoundingClientRect();
-        if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+        const own = el.getBoundingClientRect();
         return ['', '::before', '::after'].some((part) => {
           const style = getComputedStyle(el, part);
-          return (!part || style.content !== 'none') && hued(style.backgroundColor);
+          if (part && style.content === 'none') return false;
+          const width = part ? parseFloat(style.width) : own.width;
+          const height = part ? parseFloat(style.height) : own.height;
+          if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+          return hued(style.backgroundColor);
         });
       })
       .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));

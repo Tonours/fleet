@@ -181,7 +181,7 @@ test('A name opens its subject, one that has finished too, and a number opens ex
   await page.keyboard.press('Escape');
   await expect(door('deux questions')).toBeFocused();
   await door('Une PR').click();
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 test('AC-3 · « Tranché pour toi » says who asked and when from the recorded name', { tag: '@flow' }, async ({ page }) => {
@@ -209,7 +209,7 @@ for (const width of [390, 1512] as const)
     await chief(page).fill('Un message que je garde');
     await chief(page).blur();
     await page.getByRole('main').focus();
-    for (const key of ['j', 'j', 'k', 'p', '0']) await page.keyboard.press(key);
+    for (const key of ['j', 'j', 'k', 'f', '0']) await page.keyboard.press(key);
     await showTalk(page, width);
     await opening(page).getByRole('button', { name: 'deux questions' }).click();
     await page.keyboard.press('Escape');

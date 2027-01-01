@@ -57,7 +57,7 @@ export function githubStaleAt(board: Snapshot): string | undefined {
   return github && observed(github) ? github.readAt! : undefined;
 }
 
-/** Which group of « Mes PR » currently holds this pull request. */
+/** Which group of `board.prs` currently holds this pull request. */
 export function groupOfPull(pr: Pick<Personal, 'repo' | 'number'>, board: Snapshot): string | undefined {
   const key = pullKey('personal', pr);
   return board.prs?.groups?.find((g) => g.items.some((item) => pullKey('personal', item) === key))?.key;
@@ -232,6 +232,8 @@ export function pullSteps({
   canMerge,
   stale,
   result,
+  snapshotOnly = false,
+  showReview = true,
 }: {
   group?: string;
   detail?: PullDetail;
@@ -239,6 +241,8 @@ export function pullSteps({
   canMerge: boolean;
   stale: boolean;
   result?: { shown: boolean; step?: [Look, string] };
+  snapshotOnly?: boolean;
+  showReview?: boolean;
 }): LoneStep[] {
   const openThreads = detail?.threads.filter((t) => t.resolved === false).length ?? 0;
   const commentsTotal = (detail?.comments.items.length ?? 0) + (detail?.threads.length ?? 0);
@@ -268,6 +272,11 @@ export function pullSteps({
   const mergeStep: LoneStep = { id: 'ready', name: 'Fusion', look: canMerge ? (stale ? 'muted' : 'attention') : 'next', says: canMerge ? 'à toi' : 'à venir' };
 
   const headSteps = resultStep ? [resultStep, changeStep] : [changeStep];
+  if (snapshotOnly) {
+    return hasFeedback
+      ? [reviewStep, ...headSteps, mergeStep]
+      : [...headSteps, ...(showReview ? [reviewStep] : []), mergeStep];
+  }
   return hasFeedback
     ? [reviewStep, ...headSteps, checksStep, descriptionStep, demoStep, mergeStep]
     : [...headSteps, checksStep, reviewStep, descriptionStep, demoStep, mergeStep];

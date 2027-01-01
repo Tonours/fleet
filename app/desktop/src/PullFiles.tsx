@@ -304,6 +304,20 @@ function Diff({ path, patch, ...corrects }: { path: string; patch: string } & Co
   );
 }
 
+/** Read-only diff lines rendered with the shared file-change viewer, without remarks or read marks. */
+export const ReadOnlyDiff = memo(function ReadOnlyDiff({ path, patch }: { path: string; patch: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const lines = useMemo(() => patchLines(patch), [patch]);
+  useLayoutEffect(() => watchDiff(ref.current!), [patch]);
+  return (
+    <div className="lines">
+      <pre ref={ref} role="group" tabIndex={0} aria-label={'Changements de ' + showBidi(path)}>
+        <code>{lines.map((line, i) => drawn(path, false, line, i))}</code>
+      </pre>
+    </div>
+  );
+});
+
 /** The corrections of these files, in the margin of the page: the files are unfolded, and their lines are there. */
 function Levels({ files, head, desk, margin, noRemoved = false }: { files: ChangedFile[]; margin: HTMLElement; noRemoved?: boolean } & Pick<Corrects, 'head' | 'desk'>) {
   const own = desk.useAll(head).filter((one): one is LineCorrection => !isPoint(one) && (!noRemoved || one.line.now !== undefined));
@@ -371,7 +385,7 @@ function State({ left, children }: { left: boolean; children: ReactNode }) {
 }
 
 /** A row that unfolds, from one edge of its column to the other. */
-function Fold({ row, open, fold, head, state, inside, children }: {
+export function Fold({ row, open, fold, head, state, inside, targetPrefix = 'file:', children }: {
   /** Its path, or the one of its folder. */
   row: string;
   open: boolean;
@@ -380,11 +394,13 @@ function Fold({ row, open, fold, head, state, inside, children }: {
   state: ReactNode;
   /** It is in a folder. */
   inside?: boolean;
+  /** Prefix for `data-target` on file rows so two viewers on the same sheet stay distinct. */
+  targetPrefix?: string;
   children: ReactNode;
 }) {
   return (
     /** A file holds the page at its place. The row of a folder holds those of its files: it says nothing of theirs. */
-    <li data-row={row} data-target={row.endsWith('/') ? undefined : 'file:' + row} className={cn('border-t', !inside && 'appear')}>
+    <li data-row={row} data-target={row.endsWith('/') ? undefined : targetPrefix + row} className={cn('border-t', !inside && 'appear')}>
       <details
         open={open}
         /** The keyboard folds it in the page itself. */
@@ -413,7 +429,7 @@ function Fold({ row, open, fold, head, state, inside, children }: {
   );
 }
 
-const Name = ({ folder, title, children }: { folder?: string; title?: string; children: string }) => (
+export const Name = ({ folder, title, children }: { folder?: string; title?: string; children: string }) => (
   <span title={title}>
     {folder}
     <span className="font-medium text-foreground">{children}</span>
@@ -617,6 +633,7 @@ export function FileChanges({
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (!active || e.key.toLowerCase() !== 'l' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
     if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    if (e.target.closest('[data-part=draft-change][data-open]')) return;
     const rest = toRead();
     if (!rest.length) return;
     e.preventDefault();

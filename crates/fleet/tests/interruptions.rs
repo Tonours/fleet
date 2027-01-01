@@ -857,7 +857,7 @@ fn notifies_a_thread_pane_idle_30_min_while_its_thread_works_and_closes_it_when_
             .expect("state");
         // Fleet itself wakes the agent of an order.
         let database = seeded._dir.path().join("fleet.sqlite");
-        common::orders::carry(&database, "o1", "t3", "/repo", "feat/t3");
+        common::orders::carry(&database, "o1", "t3", "/r", "feat/t3");
         let rig = rig(storage);
         for id in ["ex", "p-t1", "p-t2", "p-t3"] {
             rig.set(id, State::Status(AgentStatus::Idle));

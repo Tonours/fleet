@@ -1022,12 +1022,15 @@ test('What stays in place takes the focus without moving the page', { tag: '@flo
 });
 
 test('Writing to the agent of an order moves nothing of its sheet, and one button is filled at a time', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
   await read(page, ready());
+  await expect(part(page, 'Changement')).toContainText('routes.ts');
   const merge = agent(page).getByRole('link', { name: 'Fusionner #241' });
   const send = agent(page).getByRole('button', { name: 'Envoyer à Claude' });
   const ink = await merge.evaluate((el) => getComputedStyle(el).backgroundColor);
   await expect(send).not.toHaveCSS('background-color', ink);
   await scrolls(sheet(page), 120);
+  await expect.poll(() => top(page), 'before focus').toBe(120);
   await field(page).focus();
   await expect(field(page)).toBeFocused();
   expect(await top(page), 'at the focus').toBe(120);
@@ -1866,8 +1869,10 @@ test.describe('Settling an objection on its sheet', () => {
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
     await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
     await card.getByRole('button', { name: 'Annuler' }).click();
-    await expect(card.locator('[data-choice=fix]')).toContainText('brouillon');
-    await card.locator('[data-choice=fix]').click();
+    const fix = card.locator('[data-choice=fix]');
+    await expect(fix).toHaveAttribute('aria-expanded', 'false');
+    await expect(fix).toContainText('brouillon');
+    await fix.click();
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
     await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
 
@@ -3428,6 +3433,13 @@ test.describe('Answering a question inside the sheet of an order', () => {
         subjects: [{ ...portal, state: 'working' }, { ...guests, state: 'working' }],
         asks: [{ ...rule, id: 'rule', of: guests.id }, cause],
         today: true,
+        adjust(b) {
+          if (where === 'pr')
+            b.prs = {
+              total: 1, read: 1, readAt: b.at, requests: [],
+              groups: [{ key: 'feedback', items: [{ repo: 'atelier/web', number: 42, title: 'Affiner les droits', fact: 'Changes requested', head: 'a'.repeat(40), updatedAt: b.at, forYou: true }] }],
+            };
+        },
         prepare({ factory }) {
           Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
         },
@@ -3440,7 +3452,13 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await card.getByRole('button', { name: /Envoyer/ }).click();
       await expect.poll(held.waiting).toBe(true);
 
-      await visit(page, where === 'list' ? 'Usine' : 'Mes PR');
+      if (where === 'list') await visit(page, 'Usine');
+      else {
+        await page.keyboard.press('Control+k');
+        await page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox').fill('affiner');
+        await page.getByRole('option', { name: /^Affiner les droits/ }).click();
+        await expect(page.locator('[data-part=sheet]:visible').getByRole('heading', { level: 1 })).toHaveText('Affiner les droits');
+      }
 
       if (end === 'rejected') held.release('rejected');
       else held.release({ version: 1, id: cause.id, state: 'conflict', revision: 'rev-2', questions: [] });

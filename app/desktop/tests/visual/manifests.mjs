@@ -46,6 +46,22 @@ const retiredFactorySpaces = [
   retiredSpaces[1],
   retiredSpaces[2],
 ];
+const noPersonalSpaces = [
+  retiredSpaces[0],
+  retiredSpaces[2],
+];
+const noPersonalFactorySpaces = [
+  retiredSpaces[0],
+  retiredFactorySpaces[1],
+  retiredSpaces[2],
+];
+const dayPullsSpaces = [
+  retiredSpaces[0],
+];
+const dayPullsFactorySpaces = [
+  retiredSpaces[0],
+  retiredFactorySpaces[1],
+];
 const chiefTasks = [
   'help',
   'search',
@@ -126,6 +142,38 @@ export const MANIFESTS = Object.freeze({
     spaces: retiredFactorySpaces,
     tasks: [...chiefTasks, 'works'],
   }),
+  'no-personal': defineManifest({
+    id: 'no-personal',
+    description: 'Fleet desktop without Mes PR: lone PRs open from Aujourd’hui on their sheet',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: noPersonalSpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
+  'no-personal-factory': defineManifest({
+    id: 'no-personal-factory',
+    description: 'Fleet desktop with Usine and without Mes PR: lone PRs open from Aujourd’hui on their sheet',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: noPersonalFactorySpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
+  'day-pulls': defineManifest({
+    id: 'day-pulls',
+    description: 'Fleet desktop without Mes PR or Reviews: all PRs and reviews open from Aujourd’hui on their sheet',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: dayPullsSpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
+  'day-pulls-factory': defineManifest({
+    id: 'day-pulls-factory',
+    description: 'Fleet desktop with Usine and without Mes PR or Reviews: all PRs and reviews open from Aujourd’hui on their sheet',
+    bar: 'Travaux ouverts',
+    fontSelectors: ['[data-part=lead] h2', '[data-part=lead] p'],
+    spaces: dayPullsFactorySpaces,
+    tasks: [...chiefTasks, 'works'],
+  }),
 });
 
 export const RETIRED_SCENES = Object.freeze({
@@ -195,6 +243,20 @@ export const RETIRED_CHIEF_SCENES = Object.freeze({
   }),
 });
 
+export const RETIRED_PERSONAL_SCENES = Object.freeze({
+  personal: Object.freeze({
+    replacedBy: Object.freeze(['day', 'personal-pr']),
+    reason: 'The Mes PR space is retired; lone pull requests appear on Aujourd’hui and open on their sheet.',
+  }),
+});
+
+export const RETIRED_REVIEWS_SCENES = Object.freeze({
+  reviews: Object.freeze({
+    replacedBy: Object.freeze(['day']),
+    reason: 'The Reviews space is retired; reviews appear on Aujourd’hui or under folded tracked reviews and open on their sheet.',
+  }),
+});
+
 export const FACTORY_SCENES = Object.freeze({
   factory: Object.freeze({
     replaces: Object.freeze([]),
@@ -209,6 +271,16 @@ const TRANSITIONS = Object.freeze({
   'in-hand -> chief-beside': Object.freeze({ retired: RETIRED_CHIEF_SCENES, added: Object.freeze({}) }),
   'in-hand -> chief-beside-factory': Object.freeze({ retired: RETIRED_CHIEF_SCENES, added: FACTORY_SCENES }),
   'chief-beside -> chief-beside-factory': Object.freeze({ retired: Object.freeze({}), added: FACTORY_SCENES }),
+  'chief-beside -> no-personal': Object.freeze({ retired: RETIRED_PERSONAL_SCENES, added: Object.freeze({}) }),
+  'chief-beside-factory -> no-personal-factory': Object.freeze({ retired: RETIRED_PERSONAL_SCENES, added: Object.freeze({}) }),
+  'no-personal -> day-pulls': Object.freeze({ retired: RETIRED_REVIEWS_SCENES, added: Object.freeze({}) }),
+  'no-personal-factory -> day-pulls-factory': Object.freeze({ retired: RETIRED_REVIEWS_SCENES, added: Object.freeze({}) }),
+  'chief-beside -> day-pulls': Object.freeze({ retired: Object.freeze({ ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: Object.freeze({}) }),
+  'chief-beside-factory -> day-pulls-factory': Object.freeze({ retired: Object.freeze({ ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: Object.freeze({}) }),
+  'in-hand -> no-personal': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES }), added: Object.freeze({}) }),
+  'in-hand -> no-personal-factory': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES }), added: FACTORY_SCENES }),
+  'in-hand -> day-pulls': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: Object.freeze({}) }),
+  'in-hand -> day-pulls-factory': Object.freeze({ retired: Object.freeze({ ...RETIRED_CHIEF_SCENES, ...RETIRED_PERSONAL_SCENES, ...RETIRED_REVIEWS_SCENES }), added: FACTORY_SCENES }),
 });
 
 // Self-check the static transition maps at module load so drift fails immediately.

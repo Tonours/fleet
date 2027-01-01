@@ -12,7 +12,7 @@ const ago = (minutes: number) => now - minutes * 60_000;
 const iso = (minutes: number) => new Date(ago(minutes)).toISOString();
 
 /** A thread and the agent that works in it. */
-export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note' | 'pr' | 'base' | 'activity' | 'pane'>> {
+export interface Subject extends Partial<Pick<Member, 'state' | 'stage' | 'note' | 'pr' | 'base' | 'branch' | 'kept' | 'activity' | 'pane'>> {
   id: string;
   agent: string;
   project: string;
@@ -123,7 +123,9 @@ export async function day(
         agentStream: true,
         agents: [],
         others: [],
-        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, activity = null, pane, run = '' }, i) => ({
+        watch: [],
+        history: { ...board.desktop.history, items: [], next: null, total: 0 },
+        missions: subjects.map(({ id, agent, slug, project, state, note = null, pr = null, branch, kept, activity = null, pane, run = '' }, i) => ({
           id: 'thread:' + id,
           name: slug,
           fact: asked(id) ? 'Answer question' : thread(subjects[i]).fact,
@@ -131,6 +133,8 @@ export async function day(
           members: [
             {
               ...{ id, project, slug, note, pr },
+              ...(branch !== undefined ? { branch } : {}),
+              ...(kept !== undefined ? { kept } : {}),
               ...thread(subjects[i]),
               generation: createHash('sha256').update(id + run).digest('hex'),
               privateRoot: 'parent',

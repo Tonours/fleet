@@ -827,7 +827,7 @@ fn leaves_a_worktree_with_submodules_to_git() {
         );
         t.merged();
         t.t.threads.pr_sweep().await.expect("sweep");
-        assert_eq!(fs::read_to_string(&probe).expect("probe"), "present\n");
+        assert_eq!(fs::read_to_string(&probe).expect("probe"), "moved\n");
         assert!(t.last().contains("worktree removed"), "{}", t.last());
         assert!(!Path::new(&t.dir).exists());
     });
@@ -3230,5 +3230,2013 @@ fn leaves_the_resolve_reason_empty_when_none_is_given() {
         let t = setup(None, true);
         t.resolve(json!({ "id": "t1" })).await.expect("resolve");
         assert_eq!(t.t.thread("t1").resolve_reason, None);
+    });
+}
+
+#[test]
+fn cleanup_runs_no_repo_command() {
+    run(async {
+        let markers = Path::new(&support::keep_dir()).join("markers");
+        fs::create_dir_all(&markers).unwrap();
+        let cmd = |label: &str| format!("sh -c 'touch {} && cat'", markers.join(label).display());
+        let stat_dirty = |path: &Path| {
+            assert!(
+                Command::new("touch")
+                    .args(["-t", "203001010000", path.to_str().unwrap()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join(".gitattributes"), "two filter=c1\n").unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "attr"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "filter.c1.clean", &cmd("clean")]);
+            stat_dirty(&Path::new(&t.dir).join("two"));
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        }
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join(".gitattributes"), "two filter=c2\n").unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "attr"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(
+                &t.repo,
+                &[
+                    "config",
+                    "filter.c2.process",
+                    &format!("sh -c 'touch \"{}\"'", markers.join("process").display()),
+                ],
+            );
+            stat_dirty(&Path::new(&t.dir).join("two"));
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        }
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join(".gitmodules"), "").unwrap();
+            git(&t.dir, &["add", ".gitmodules"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "modules"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(
+                &t.repo,
+                &[
+                    "config",
+                    "core.fsmonitor",
+                    &format!("sh -c 'touch \"{}\"'", markers.join("fsmonitor").display()),
+                ],
+            );
+            git(&t.repo, &["config", "core.fsmonitorHookVersion", "2"]);
+            stat_dirty(&Path::new(&t.dir).join("two"));
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        }
+
+        {
+            let t = setup(None, true);
+            let sub_origin = Path::new(&support::keep_dir()).join("sub-origin");
+            fs::create_dir_all(&sub_origin).unwrap();
+            git(
+                sub_origin.to_str().unwrap(),
+                &["init", "--quiet", "-b", "main"],
+            );
+            fs::write(sub_origin.join("s.txt"), "sub\n").unwrap();
+            fs::write(sub_origin.join(".gitattributes"), "*.txt filter=subc\n").unwrap();
+            git(sub_origin.to_str().unwrap(), &["add", "."]);
+            git(
+                sub_origin.to_str().unwrap(),
+                &["commit", "--quiet", "-m", "sub"],
+            );
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.dir, &["commit", "--quiet", "-m", "add sub"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let sub_dir = Path::new(&t.dir).join("sub");
+            git(
+                sub_dir.to_str().unwrap(),
+                &["config", "filter.subc.clean", &cmd("submodule")],
+            );
+            stat_dirty(&sub_dir.join("s.txt"));
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        }
+
+        {
+            let root = fs::canonicalize(support::keep_dir()).unwrap();
+            let origin = root.join("origin.git");
+            let seed = root.join("seed");
+            let repo = root.join("repo");
+            let project_dir = root.join("project");
+            fs::create_dir_all(project_dir.join("threads")).unwrap();
+            let dir = project_dir.join("threads/t1");
+            assert!(
+                Command::new(common::git_path())
+                    .args([
+                        "init",
+                        "--quiet",
+                        "--bare",
+                        "-b",
+                        "main",
+                        origin.to_str().unwrap()
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            git(
+                origin.to_str().unwrap(),
+                &["config", "uploadpack.allowfilter", "true"],
+            );
+            git(
+                origin.to_str().unwrap(),
+                &["config", "uploadpack.allowanysha1inwant", "true"],
+            );
+            assert!(
+                Command::new(common::git_path())
+                    .args([
+                        "clone",
+                        "--quiet",
+                        origin.to_str().unwrap(),
+                        seed.to_str().unwrap()
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            fs::write(seed.join("one"), "one\n").unwrap();
+            git(seed.to_str().unwrap(), &["add", "one"]);
+            git(seed.to_str().unwrap(), &["commit", "--quiet", "-m", "one"]);
+            git(
+                seed.to_str().unwrap(),
+                &["push", "--quiet", "origin", "HEAD:main"],
+            );
+            assert!(
+                Command::new(common::git_path())
+                    .args([
+                        "clone",
+                        "--quiet",
+                        "--filter=tree:0",
+                        "--no-checkout",
+                        &format!("file://{}", origin.display()),
+                        repo.to_str().unwrap(),
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            git(
+                repo.to_str().unwrap(),
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "--no-checkout",
+                    "-b",
+                    BRANCH,
+                    dir.to_str().unwrap(),
+                    "main",
+                ],
+            );
+            let head = git(dir.to_str().unwrap(), &["rev-parse", "HEAD"]);
+            git(
+                repo.to_str().unwrap(),
+                &[
+                    "config",
+                    "remote.origin.uploadpack",
+                    &format!(
+                        "sh -c 'touch \"{}\"; exit 1'",
+                        markers.join("partial-clone").display()
+                    ),
+                ],
+            );
+            let env = setup_with(
+                vec![project_with(|spec| {
+                    spec.dir = project_dir.display().to_string();
+                    spec.repos = vec![repo.display().to_string()];
+                })],
+                |_| {},
+            );
+            env.storage
+                .record_thread(&NewThread {
+                    id: "t1".into(),
+                    project: "p1".into(),
+                    slug: "login".into(),
+                    repo: Some(repo.display().to_string()),
+                    dir: dir.display().to_string(),
+                    task: "t".into(),
+                    created_by: "owner".into(),
+                    kind: None,
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                })
+                .unwrap();
+            env.storage
+                .prepare_thread("t1", Some((BRANCH, "origin/main")))
+                .unwrap();
+            env.storage
+                .set_thread_state("t1", ThreadState::Working, &ThreadFields::default())
+                .unwrap();
+            fs::write(format!("{}.handoff.md", dir.display()), "done\n").unwrap();
+            let _ = env
+                .storage
+                .resolve_thread(
+                    "t1",
+                    &Resolved {
+                        resolution: ThreadResolution::Owner,
+                        head: Some(head),
+                        kept: Some("worktree kept: test".into()),
+                    },
+                )
+                .unwrap();
+            let _ = env
+                .threads
+                .resolve(Some(&json!({ "id": "t1", "discard": true })))
+                .await
+                .unwrap();
+        }
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join(".gitattributes"), "two filter=c7\n").unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "attr"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let inc = Path::new(&t.dir).join("included.cfg");
+            fs::write(
+                &inc,
+                format!("[filter \"c7\"]\n\tclean = {}\n", cmd("included-config")),
+            )
+            .unwrap();
+            git(&t.dir, &["add", "included.cfg"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "inc"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "include.path", inc.to_str().unwrap()]);
+            stat_dirty(&Path::new(&t.dir).join("two"));
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        }
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join(".gitattributes"), "two filter=c8\n").unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "attr"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            stat_dirty(&Path::new(&t.dir).join("two"));
+            let cfg_path = Path::new(&t.repo).join(".git/config");
+            let base_cfg = fs::read(&cfg_path).unwrap();
+            let mut late_cfg = base_cfg.clone();
+            late_cfg.extend_from_slice(
+                format!("\n[filter \"c8\"]\n\tclean = {}\n", cmd("config-swap")).as_bytes(),
+            );
+            let tmp_cfg = cfg_path.with_extension("tmp");
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let racer = {
+                let stop = std::sync::Arc::clone(&stop);
+                let target = cfg_path.clone();
+                let base_copy = base_cfg.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        for body in [&late_cfg, &base_copy] {
+                            let _ = fs::write(&tmp_cfg, body);
+                            let _ = fs::rename(&tmp_cfg, &target);
+                        }
+                    }
+                })
+            };
+            fs::write(Path::new(&t.dir).join("keep-dirty.txt"), "draft\n").unwrap();
+            let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            for _ in 0..12 {
+                let _ = t
+                    .resolve(json!({ "id": "t1", "discard": true }))
+                    .await
+                    .unwrap();
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            racer.join().unwrap();
+            fs::write(&cfg_path, &base_cfg).unwrap();
+        }
+
+        let mut triggered: Vec<_> = fs::read_dir(&markers)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        triggered.sort();
+        assert!(
+            triggered.is_empty(),
+            "repo commands must not run during cleanup: {triggered:?}"
+        );
+    });
+}
+
+fn lfs_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    hex
+}
+
+fn lfs_pointer(bytes: &[u8]) -> String {
+    let hex = lfs_hex(bytes);
+    format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{hex}\nsize {}\n",
+        bytes.len()
+    )
+}
+
+fn commit_lfs_file(dir: &str, path: &str, content: &[u8], executable: bool) {
+    let hex = lfs_hex(content);
+    let ptr = lfs_pointer(content);
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let obj = Path::new(common.trim())
+        .join("lfs/objects")
+        .join(&hex[..2])
+        .join(&hex[2..4])
+        .join(&hex);
+    fs::create_dir_all(obj.parent().unwrap()).unwrap();
+    fs::write(&obj, content).unwrap();
+    let full = Path::new(dir).join(path);
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(&full, &ptr).unwrap();
+    if executable {
+        fs::set_permissions(&full, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(dir, &["add", path]);
+    git(dir, &["commit", "--quiet", "-m", &format!("lfs {path}")]);
+    fs::write(&full, content).unwrap();
+    if executable {
+        fs::set_permissions(&full, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(
+        Command::new("touch")
+            .args(["-t", "203001010000", full.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
+#[test]
+fn cleanup_handles_git_lfs_clean_and_dirty_without_running_filter() {
+    run(async {
+        let markers = Path::new(&support::keep_dir()).join("markers");
+        fs::create_dir_all(&markers).unwrap();
+        let lfs_cmd = format!(
+            "sh -c 'touch {} && cat'",
+            markers.join("lfs-clean").display()
+        );
+
+        {
+            let t = setup(None, true);
+            fs::write(
+                Path::new(&t.dir).join(".gitattributes"),
+                "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+            )
+            .unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lfs attrs"]);
+            fs::write(
+                Path::new(&t.repo).join(".git/info/attributes"),
+                "*.dat filter=lfs\n",
+            )
+            .unwrap();
+            commit_lfs_file(&t.dir, "asset.bin", b"\x00binary-payload-1234\xff", false);
+            commit_lfs_file(&t.dir, "tool.bin", b"#!/bin/sh\necho hi\n", true);
+            commit_lfs_file(&t.dir, "empty.bin", b"", false);
+            commit_lfs_file(&t.dir, "info.dat", b"via info attributes\n", false);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "filter.lfs.clean", &lfs_cmd]);
+
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "{res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        for case in [
+            "same-size",
+            "diff-size",
+            "mode",
+            "symlink",
+            "staged",
+            "missing-lfs-object",
+            "wrong-size-lfs-object",
+        ] {
+            let t = setup(None, true);
+            fs::write(
+                Path::new(&t.dir).join(".gitattributes"),
+                "*.bin filter=lfs -text\n",
+            )
+            .unwrap();
+            git(&t.dir, &["add", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lfs attrs"]);
+            commit_lfs_file(&t.dir, "asset.bin", b"original-16bytes", false);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "filter.lfs.clean", &lfs_cmd]);
+            let full = Path::new(&t.dir).join("asset.bin");
+            match case {
+                "same-size" => fs::write(&full, b"modified-16bytes").unwrap(),
+                "diff-size" => fs::write(&full, b"short").unwrap(),
+                "mode" => fs::set_permissions(&full, fs::Permissions::from_mode(0o755)).unwrap(),
+                "symlink" => {
+                    let ext = Path::new(&support::keep_dir()).join("target.bin");
+                    fs::write(&ext, b"original-16bytes").unwrap();
+                    fs::remove_file(&full).unwrap();
+                    std::os::unix::fs::symlink(&ext, &full).unwrap();
+                }
+                "staged" => {
+                    let new_ptr = lfs_pointer(b"new-staged-bytes");
+                    fs::write(&full, &new_ptr).unwrap();
+                    git(&t.dir, &["-c", "filter.lfs.clean=", "add", "asset.bin"]);
+                    fs::write(&full, b"new-staged-bytes").unwrap();
+                }
+                "missing-lfs-object" => {
+                    let lfs_dir = Path::new(&t.repo).join(".git/lfs/objects");
+                    let _ = fs::remove_dir_all(&lfs_dir);
+                }
+                "wrong-size-lfs-object" => {
+                    let hex = lfs_hex(b"original-16bytes");
+                    let obj = Path::new(&t.repo)
+                        .join(".git/lfs/objects")
+                        .join(&hex[..2])
+                        .join(&hex[2..4])
+                        .join(&hex);
+                    fs::create_dir_all(obj.parent().unwrap()).unwrap();
+                    fs::write(&obj, b"truncated").unwrap();
+                }
+                _ => unreachable!(),
+            }
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "dirty LFS case {case}: {res}"
+            );
+            assert!(Path::new(&t.dir).is_dir());
+        }
+
+        {
+            let t = setup(None, true);
+            fs::write(
+                Path::new(&t.dir).join(".gitattributes"),
+                "custom.txt filter=other\n",
+            )
+            .unwrap();
+            fs::write(Path::new(&t.dir).join("custom.txt"), "CLEANED\n").unwrap();
+            git(&t.dir, &["add", ".gitattributes", "custom.txt"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "custom"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            fs::write(Path::new(&t.dir).join("custom.txt"), "smudged-raw\n").unwrap();
+            git(
+                &t.repo,
+                &[
+                    "config",
+                    "filter.other.clean",
+                    &format!(
+                        "sh -c 'touch {} && printf \"CLEANED\\n\"'",
+                        markers.join("other-clean").display()
+                    ),
+                ],
+            );
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], "worktree kept: uncommitted changes", "{res}");
+            assert!(Path::new(&t.dir).is_dir());
+        }
+
+        let fired: Vec<_> = fs::read_dir(&markers)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(fired.is_empty(), "LFS/custom filter ran: {fired:?}");
+    });
+}
+
+#[test]
+fn cleanup_handles_autocrlf_filemode_split_index_sha256_and_excludes() {
+    run(async {
+        let touch_dirty = |path: &Path| {
+            assert!(
+                Command::new("touch")
+                    .args(["-t", "203001010000", path.to_str().unwrap()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join("text.txt"), "line1\nline2\n").unwrap();
+            git(&t.dir, &["add", "text.txt"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lf"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "core.autocrlf", "true"]);
+            fs::remove_file(Path::new(&t.dir).join("text.txt")).unwrap();
+            git(&t.dir, &["checkout", "--", "text.txt"]);
+            assert_eq!(
+                fs::read(Path::new(&t.dir).join("text.txt")).unwrap(),
+                b"line1\r\nline2\r\n"
+            );
+            touch_dirty(&Path::new(&t.dir).join("text.txt"));
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "{res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+        {
+            let t = setup(None, true);
+            fs::write(Path::new(&t.dir).join("text.txt"), "line1\nline2\n").unwrap();
+            git(&t.dir, &["add", "text.txt"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lf"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "core.autocrlf", "true"]);
+            fs::write(Path::new(&t.dir).join("text.txt"), "line1\r\nedited\r\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], "worktree kept: uncommitted changes", "{res}");
+        }
+
+        {
+            let t = setup(None, true);
+            git(&t.repo, &["config", "core.fileMode", "false"]);
+            touch_dirty(&Path::new(&t.dir).join("two"));
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "{res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        {
+            let t = setup(None, true);
+            git(&t.dir, &["update-index", "--split-index"]);
+            touch_dirty(&Path::new(&t.dir).join("two"));
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "{res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+        {
+            let t = setup(None, true);
+            git(&t.dir, &["update-index", "--split-index"]);
+            fs::write(Path::new(&t.dir).join("two"), "dirty").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], "worktree kept: uncommitted changes", "{res}");
+        }
+
+        {
+            let fake_home = Path::new(&support::keep_dir()).join("home");
+            fs::create_dir_all(&fake_home).unwrap();
+            let global_ign = fake_home.join("global-ignore");
+            fs::write(&global_ign, "target/\n").unwrap();
+            fs::write(
+                fake_home.join(".gitconfig"),
+                format!("[core]\n\texcludesFile = {}\n", global_ign.display()),
+            )
+            .unwrap();
+            let wrap_git = Path::new(&support::keep_dir()).join("home-git");
+            fs::write(
+                &wrap_git,
+                format!(
+                    "#!/bin/sh\nexport HOME='{}'\nexec '{}' \"$@\"\n",
+                    fake_home.display(),
+                    common::git_path()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&wrap_git, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let t = setup(Some(wrap_git.display().to_string()), true);
+            fs::create_dir_all(Path::new(&t.dir).join("target")).unwrap();
+            fs::write(Path::new(&t.dir).join("target/out"), "build").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "global ignore cache: {res}");
+            assert!(!Path::new(&t.dir).exists());
+
+            let spaced_ign = fake_home.join("global-ignore ");
+            fs::write(&spaced_ign, "target/\n").unwrap();
+            let too_long = fake_home.join("too-long");
+            fs::write(&too_long, "#\n".repeat(200_000)).unwrap();
+            let config = fake_home.join(".gitconfig");
+            let excludes = |path: &str| format!("[core]\n\texcludesFile = \"{path}\"\n");
+            for (content, kept_failed, add_ignored) in [
+                (excludes("/dev/null"), false, false),
+                (
+                    excludes(&fake_home.join("absent").display().to_string()),
+                    false,
+                    false,
+                ),
+                (excludes(&spaced_ign.display().to_string()), false, true),
+                (excludes(&too_long.display().to_string()), true, false),
+                (excludes(&fake_home.display().to_string()), true, false),
+                ("[core\n".to_string(), true, false),
+            ] {
+                fs::write(&config, &content).unwrap();
+                let tc = setup(Some(wrap_git.display().to_string()), true);
+                if add_ignored {
+                    fs::create_dir_all(Path::new(&tc.dir).join("target")).unwrap();
+                    fs::write(Path::new(&tc.dir).join("target/out"), "build").unwrap();
+                }
+                let rc = tc.resolve(json!({ "id": "t1" })).await.unwrap();
+                if kept_failed {
+                    assert!(
+                        rc["kept"]
+                            .as_str()
+                            .is_some_and(|s| s.starts_with("cleanup failed: ")),
+                        "unreadable global ignore must fail closed ({content}): {rc}"
+                    );
+                    assert!(Path::new(&tc.dir).is_dir(), "{content}");
+                } else {
+                    assert_eq!(rc["kept"], Value::Null, "{content}: {rc}");
+                    assert!(!Path::new(&tc.dir).exists(), "{content}");
+                }
+            }
+
+            let t2 = setup(None, true);
+            fs::write(Path::new(&t2.repo).join(".git/info/exclude"), "target/\n").unwrap();
+            fs::create_dir_all(Path::new(&t2.dir).join("target")).unwrap();
+            fs::write(Path::new(&t2.dir).join("target/out"), "build").unwrap();
+            let res2 = t2.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res2["kept"], Value::Null, "info/exclude cache: {res2}");
+            assert!(!Path::new(&t2.dir).exists());
+
+            let t3 = setup(None, true);
+            let ext = Path::new(&support::keep_dir()).join("ext-exclude");
+            fs::write(&ext, "*.tmp\n").unwrap();
+            let info_ex = Path::new(&t3.repo).join(".git/info/exclude");
+            let _ = fs::remove_file(&info_ex);
+            std::os::unix::fs::symlink(&ext, &info_ex).unwrap();
+            let res3 = t3.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert!(
+                res3["kept"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("cleanup failed: ")),
+                "symlinked info/exclude must fail closed: {res3}"
+            );
+            assert!(Path::new(&t3.dir).is_dir());
+        }
+
+        for dirty in [false, true] {
+            let root = fs::canonicalize(support::keep_dir()).unwrap();
+            let repo = root.join("repo");
+            let remote = root.join("origin.git");
+            let project_dir = root.join("project");
+            fs::create_dir_all(project_dir.join("threads")).unwrap();
+            let dir = project_dir.join("threads/t1");
+            assert!(
+                Command::new(common::git_path())
+                    .args([
+                        "init",
+                        "--quiet",
+                        "--object-format=sha256",
+                        "-b",
+                        "main",
+                        repo.to_str().unwrap(),
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            fs::write(repo.join("one"), "one\n").unwrap();
+            fs::write(repo.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+            git(repo.to_str().unwrap(), &["add", "."]);
+            git(repo.to_str().unwrap(), &["commit", "--quiet", "-m", "init"]);
+            assert!(
+                Command::new(common::git_path())
+                    .args([
+                        "init",
+                        "--quiet",
+                        "--bare",
+                        "--object-format=sha256",
+                        "-b",
+                        "main",
+                        remote.to_str().unwrap(),
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            git(
+                repo.to_str().unwrap(),
+                &["remote", "add", "origin", remote.to_str().unwrap()],
+            );
+            git(
+                repo.to_str().unwrap(),
+                &["push", "--quiet", "origin", "HEAD:main"],
+            );
+            git(
+                repo.to_str().unwrap(),
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    BRANCH,
+                    dir.to_str().unwrap(),
+                    "main",
+                ],
+            );
+            commit_lfs_file(dir.to_str().unwrap(), "blob.bin", b"sha256-lfs-body", false);
+            git(
+                dir.to_str().unwrap(),
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            if dirty {
+                fs::write(dir.join("blob.bin"), b"sha256-lfs-EDIT").unwrap();
+            }
+            fs::write(format!("{}.handoff.md", dir.display()), "done\n").unwrap();
+            let env = setup_with(
+                vec![project_with(|spec| {
+                    spec.dir = project_dir.display().to_string();
+                    spec.repos = vec![repo.display().to_string()];
+                })],
+                |_| {},
+            );
+            env.storage
+                .record_thread(&NewThread {
+                    id: "t1".into(),
+                    project: "p1".into(),
+                    slug: "login".into(),
+                    repo: Some(repo.display().to_string()),
+                    dir: dir.display().to_string(),
+                    task: "t".into(),
+                    created_by: "owner".into(),
+                    kind: None,
+                    parent: None,
+                    model: None,
+                    effort: None,
+                    harness: None,
+                    profile: None,
+                    done_when: None,
+                })
+                .unwrap();
+            env.storage
+                .prepare_thread("t1", Some((BRANCH, "main")))
+                .unwrap();
+            env.storage
+                .set_thread_state("t1", ThreadState::Working, &ThreadFields::default())
+                .unwrap();
+            let res = env
+                .threads
+                .resolve(Some(&json!({ "id": "t1" })))
+                .await
+                .unwrap()
+                .to_value();
+            if dirty {
+                assert_eq!(res["kept"], "worktree kept: uncommitted changes", "{res}");
+                assert!(dir.is_dir());
+            } else {
+                assert_eq!(res["kept"], Value::Null, "{res}");
+                assert!(!dir.exists());
+            }
+        }
+    });
+}
+
+#[test]
+fn cleanup_handles_submodules_clean_and_dirty_without_running_commands() {
+    run(async {
+        let markers = Path::new(&support::keep_dir()).join("markers");
+        fs::create_dir_all(&markers).unwrap();
+        let make_sub_repo = |name: &str, lfs: bool| {
+            let sub_origin = Path::new(&support::keep_dir()).join(name);
+            fs::create_dir_all(&sub_origin).unwrap();
+            git(
+                sub_origin.to_str().unwrap(),
+                &["init", "--quiet", "-b", "main"],
+            );
+            fs::write(sub_origin.join("s.txt"), "sub\n").unwrap();
+            if lfs {
+                fs::write(
+                    sub_origin.join(".gitattributes"),
+                    "*.bin filter=lfs -text\n",
+                )
+                .unwrap();
+                git(sub_origin.to_str().unwrap(), &["add", "."]);
+                git(
+                    sub_origin.to_str().unwrap(),
+                    &["commit", "--quiet", "-m", "sub"],
+                );
+                let ptr = lfs_pointer(b"sub-lfs-data");
+                fs::write(sub_origin.join("sub.bin"), &ptr).unwrap();
+                git(sub_origin.to_str().unwrap(), &["add", "sub.bin"]);
+                git(
+                    sub_origin.to_str().unwrap(),
+                    &["commit", "--quiet", "-m", "sub lfs"],
+                );
+            } else {
+                fs::write(sub_origin.join(".gitattributes"), "*.txt filter=subc\n").unwrap();
+                git(sub_origin.to_str().unwrap(), &["add", "."]);
+                git(
+                    sub_origin.to_str().unwrap(),
+                    &["commit", "--quiet", "-m", "sub"],
+                );
+            }
+            sub_origin
+        };
+
+        {
+            let t = setup(None, true);
+            let sub_origin = make_sub_repo("sub-clean", false);
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.dir, &["commit", "--quiet", "-m", "add sub"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let sub_dir = Path::new(&t.dir).join("sub");
+            git(
+                sub_dir.to_str().unwrap(),
+                &[
+                    "config",
+                    "filter.subc.clean",
+                    &format!(
+                        "sh -c 'touch {} && cat'",
+                        markers.join("sub-clean").display()
+                    ),
+                ],
+            );
+            assert!(
+                Command::new("touch")
+                    .args([
+                        "-t",
+                        "203001010000",
+                        sub_dir.join("s.txt").to_str().unwrap()
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], "worktree kept: contains a submodule", "{res}");
+            assert!(Path::new(&t.dir).is_dir());
+        }
+
+        for case in ["modified", "untracked", "moved-head"] {
+            let t = setup(None, true);
+            let sub_origin = make_sub_repo(&format!("sub-{case}"), false);
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.dir, &["commit", "--quiet", "-m", "add sub"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let sub_dir = Path::new(&t.dir).join("sub");
+            match case {
+                "modified" => fs::write(sub_dir.join("s.txt"), "edited\n").unwrap(),
+                "untracked" => fs::write(sub_dir.join("draft.txt"), "untracked\n").unwrap(),
+                "moved-head" => {
+                    fs::write(sub_dir.join("extra.txt"), "committed\n").unwrap();
+                    git(sub_dir.to_str().unwrap(), &["add", "extra.txt"]);
+                    git(
+                        sub_dir.to_str().unwrap(),
+                        &["commit", "--quiet", "-m", "sub commit"],
+                    );
+                }
+                _ => unreachable!(),
+            }
+            git(
+                sub_dir.to_str().unwrap(),
+                &[
+                    "config",
+                    "filter.subc.clean",
+                    &format!(
+                        "sh -c 'touch {} && cat'",
+                        markers.join(format!("sub-{case}")).display()
+                    ),
+                ],
+            );
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "dirty submodule {case}: {res}"
+            );
+            assert!(Path::new(&t.dir).is_dir());
+        }
+
+        {
+            let t = setup(None, true);
+            let sub_origin = make_sub_repo("sub-lfs", true);
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.dir, &["commit", "--quiet", "-m", "add sub lfs"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let sub_dir = Path::new(&t.dir).join("sub");
+            let sub_common = git(
+                sub_dir.to_str().unwrap(),
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            );
+            let sub_hex = lfs_hex(b"sub-lfs-data");
+            let sub_obj = Path::new(sub_common.trim())
+                .join("lfs/objects")
+                .join(&sub_hex[..2])
+                .join(&sub_hex[2..4])
+                .join(&sub_hex);
+            fs::create_dir_all(sub_obj.parent().unwrap()).unwrap();
+            fs::write(&sub_obj, b"sub-lfs-data").unwrap();
+            fs::write(sub_dir.join("sub.bin"), b"sub-lfs-data").unwrap();
+            assert!(
+                Command::new("touch")
+                    .args([
+                        "-t",
+                        "203001010000",
+                        sub_dir.join("sub.bin").to_str().unwrap()
+                    ])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            git(
+                sub_dir.to_str().unwrap(),
+                &[
+                    "config",
+                    "filter.lfs.clean",
+                    &format!("sh -c 'touch {} && cat'", markers.join("sub-lfs").display()),
+                ],
+            );
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], "worktree kept: contains a submodule", "{res}");
+            assert!(Path::new(&t.dir).is_dir());
+        }
+
+        for case in [
+            "unpushed-in-gitlink",
+            "local-branch",
+            "stash",
+            "ignored-local",
+            "assume-unchanged",
+            "skip-worktree",
+            "gitlink-without-gitmodules",
+            "upgrade-reconcile",
+        ] {
+            let t = setup(None, true);
+            let sub_origin = make_sub_repo(&format!("sub-keep-{case}"), false);
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.dir, &["commit", "--quiet", "-m", "add sub"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let sub = format!("{}/sub", t.dir);
+            let mut preserved_oid = String::new();
+            match case {
+                "unpushed-in-gitlink" => {
+                    fs::write(format!("{sub}/work.txt"), "days of work\n").unwrap();
+                    git(&sub, &["add", "."]);
+                    git(&sub, &["commit", "--quiet", "-m", "unpushed"]);
+                    preserved_oid = git(&sub, &["rev-parse", "HEAD"]);
+                    git(&t.dir, &["add", "sub"]);
+                    git(&t.dir, &["commit", "--quiet", "-m", "bump sub"]);
+                    git(
+                        &t.dir,
+                        &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                    );
+                }
+                "local-branch" | "upgrade-reconcile" => {
+                    git(&sub, &["checkout", "--quiet", "-b", "feature"]);
+                    fs::write(format!("{sub}/work.txt"), "days of work\n").unwrap();
+                    git(&sub, &["add", "."]);
+                    git(&sub, &["commit", "--quiet", "-m", "unpushed"]);
+                    preserved_oid = git(&sub, &["rev-parse", "HEAD"]);
+                    git(&sub, &["checkout", "--quiet", "main"]);
+                }
+                "stash" => {
+                    fs::write(format!("{sub}/s.txt"), "stashed\n").unwrap();
+                    git(&sub, &["stash", "--quiet"]);
+                    preserved_oid = git(&sub, &["rev-parse", "refs/stash"]);
+                }
+                "ignored-local" => {
+                    fs::write(format!("{sub}/.gitignore"), "*.local\n").unwrap();
+                    git(&sub, &["add", ".gitignore"]);
+                    git(&sub, &["commit", "--quiet", "-m", "ign"]);
+                    git(&t.dir, &["add", "sub"]);
+                    git(&t.dir, &["commit", "--quiet", "-m", "bump"]);
+                    git(
+                        &t.dir,
+                        &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                    );
+                    fs::write(format!("{sub}/only.local"), "precious\n").unwrap();
+                }
+                "assume-unchanged" => {
+                    git(&sub, &["update-index", "--assume-unchanged", "s.txt"]);
+                    fs::write(format!("{sub}/s.txt"), "edited\n").unwrap();
+                }
+                "skip-worktree" => {
+                    git(&sub, &["update-index", "--skip-worktree", "s.txt"]);
+                    fs::write(format!("{sub}/s.txt"), "edited\n").unwrap();
+                }
+                "gitlink-without-gitmodules" => {
+                    git(&t.dir, &["rm", "--quiet", ".gitmodules"]);
+                    git(&t.dir, &["commit", "--quiet", "-m", "drop gitmodules"]);
+                    git(
+                        &t.dir,
+                        &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                    );
+                }
+                _ => unreachable!(),
+            }
+            if case == "upgrade-reconcile" {
+                let keep = format!("{}/keep", t.dir);
+                fs::write(&keep, "x").unwrap();
+                let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                fs::remove_file(&keep).unwrap();
+                t.t.storage
+                    .set_thread_kept(
+                        "t1",
+                        Some("cleanup failed: fatal: working trees containing submodules cannot be moved or removed"),
+                    )
+                    .unwrap();
+                t.t.storage.kept_retry("t1", 3, None).unwrap();
+                let first = (t.t.restart)(&|_| {});
+                drop(first);
+                let again = (t.t.restart)(&|_| {});
+                for _ in 0..4 {
+                    again.sweep().await.unwrap();
+                }
+                assert_eq!(
+                    t.t.thread("t1").kept.as_deref(),
+                    Some("worktree kept: contains a submodule")
+                );
+            } else {
+                let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                assert_eq!(
+                    res["kept"], "worktree kept: contains a submodule",
+                    "case {case}: {res}"
+                );
+            }
+            assert!(Path::new(&t.dir).is_dir(), "case {case} deleted worktree");
+            if !preserved_oid.is_empty() {
+                assert!(
+                    Command::new(common::git_path())
+                        .args(["-C", &sub, "cat-file", "-e", preserved_oid.trim()])
+                        .status()
+                        .unwrap()
+                        .success(),
+                    "case {case} lost commit {preserved_oid}"
+                );
+            }
+        }
+
+        // Empty .gitmodules with a repository clean filter must not execute the
+        // filter during final removal.
+        {
+            let t = setup(None, true);
+            fs::write(format!("{}/.gitmodules", t.dir), "").unwrap();
+            fs::write(format!("{}/.gitattributes", t.dir), "two filter=cmod\n").unwrap();
+            git(&t.dir, &["add", ".gitmodules", ".gitattributes"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "empty gitmodules"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(
+                &t.repo,
+                &[
+                    "config",
+                    "filter.cmod.clean",
+                    &format!(
+                        "sh -c 'touch {} && cat'",
+                        markers.join("empty-gitmodules-filter").display()
+                    ),
+                ],
+            );
+            assert!(
+                Command::new("touch")
+                    .args(["-t", "203001010000", &format!("{}/two", t.dir)])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "{res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        // A file written right after the pre-move status check (including when
+        // .gitmodules is present) must be caught on the moved directory and restored.
+        for with_gitmodules in [false, true] {
+            let count = Path::new(&support::keep_dir()).join("status-count");
+            let wrap = Path::new(&support::keep_dir()).join("late-write-git");
+            let dir_marker = Path::new(&support::keep_dir()).join("late-dir");
+            fs::write(
+                &wrap,
+                format!(
+                    "#!/bin/sh\n'{}' \"$@\"\nrc=$?\ncase \"$*\" in *\" status \"*\"--porcelain\"*) n=$(cat '{}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{}'; if [ \"$n\" -eq 2 ]; then d=$(cat '{}'); echo late > \"$d/late.txt\"; fi;; esac\nexit $rc\n",
+                    common::git_path(),
+                    count.display(),
+                    count.display(),
+                    dir_marker.display(),
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+            let t = setup(Some(wrap.display().to_string()), true);
+            fs::write(&dir_marker, &t.dir).unwrap();
+            if with_gitmodules {
+                fs::write(format!("{}/.gitmodules", t.dir), "").unwrap();
+                git(&t.dir, &["add", ".gitmodules"]);
+                git(&t.dir, &["commit", "--quiet", "-m", "empty gitmodules"]);
+                git(
+                    &t.dir,
+                    &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+                );
+            }
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: worktree changed during cleanup",
+                "late write with_gitmodules={with_gitmodules}: {res}"
+            );
+            assert!(
+                Path::new(&t.dir).join("late.txt").exists(),
+                "late write lost (with_gitmodules={with_gitmodules})"
+            );
+        }
+
+        // A nested repository inside a disposable cache path must not be deleted.
+        {
+            let t = setup(None, true);
+            fs::write(format!("{}/.gitignore", t.dir), "target/\n").unwrap();
+            git(&t.dir, &["add", ".gitignore"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "ign target"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let nested = format!("{}/target", t.dir);
+            fs::create_dir_all(&nested).unwrap();
+            git(&nested, &["init", "--quiet", "-b", "main"]);
+            fs::write(format!("{nested}/work.txt"), "nested repo\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert!(
+                res["kept"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("worktree kept: ")),
+                "nested git repo inside target/ must be kept: {res}"
+            );
+            assert!(Path::new(&nested).join("work.txt").exists());
+        }
+
+        let fired: Vec<_> = fs::read_dir(&markers)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(fired.is_empty(), "submodule command ran: {fired:?}");
+    });
+}
+
+#[test]
+fn cleanup_honors_effective_excludes_ignorecase_and_repo_settings() {
+    run(async {
+        let touch_dirty = |path: &Path| {
+            assert!(
+                Command::new("touch")
+                    .args(["-t", "203001010000", path.to_str().unwrap()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+
+        // 1. Local core.excludesFile overrides global ignore (target/keep.rs must stay uncommitted).
+        {
+            let fake_home = Path::new(&support::keep_dir()).join("home-local");
+            fs::create_dir_all(&fake_home).unwrap();
+            let global_ign = fake_home.join("global-ignore");
+            fs::write(&global_ign, "target/\n").unwrap();
+            fs::write(
+                fake_home.join(".gitconfig"),
+                format!("[core]\n\texcludesFile = {}\n", global_ign.display()),
+            )
+            .unwrap();
+            let wrap = Path::new(&support::keep_dir()).join("git-local-excl");
+            fs::write(
+                &wrap,
+                format!(
+                    "#!/bin/sh\nexport HOME='{}'\nunset XDG_CONFIG_HOME\nexec '{}' \"$@\"\n",
+                    fake_home.display(),
+                    common::git_path()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let t = setup(Some(wrap.display().to_string()), true);
+            let own = format!("{}/.git/own-ignore", t.repo);
+            fs::write(&own, "*.tmp\n").unwrap();
+            git(&t.repo, &["config", "core.excludesFile", &own]);
+            fs::create_dir_all(format!("{}/target", t.dir)).unwrap();
+            fs::write(format!("{}/target/keep.rs", t.dir), "precious\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "local excludesFile override: {res}"
+            );
+            assert!(Path::new(&t.dir).join("target/keep.rs").exists());
+        }
+
+        // 2. Global [include] sets core.excludesFile, overriding earlier excludesFile.
+        {
+            let fake_home = Path::new(&support::keep_dir()).join("home-inc");
+            fs::create_dir_all(&fake_home).unwrap();
+            let old_ign = fake_home.join("old-ignore");
+            fs::write(&old_ign, "target/\n").unwrap();
+            let inc_ign = fake_home.join("inc-ignore");
+            fs::write(&inc_ign, "*.tmp\n").unwrap();
+            let inc_cfg = fake_home.join("inc.gitconfig");
+            fs::write(
+                &inc_cfg,
+                format!("[core]\n\texcludesFile = {}\n", inc_ign.display()),
+            )
+            .unwrap();
+            fs::write(
+                fake_home.join(".gitconfig"),
+                format!(
+                    "[core]\n\texcludesFile = {}\n[include]\n\tpath = {}\n",
+                    old_ign.display(),
+                    inc_cfg.display()
+                ),
+            )
+            .unwrap();
+            let wrap = Path::new(&support::keep_dir()).join("git-inc-excl");
+            fs::write(
+                &wrap,
+                format!(
+                    "#!/bin/sh\nexport HOME='{}'\nunset XDG_CONFIG_HOME\nexec '{}' \"$@\"\n",
+                    fake_home.display(),
+                    common::git_path()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let t = setup(Some(wrap.display().to_string()), true);
+            fs::create_dir_all(format!("{}/target", t.dir)).unwrap();
+            fs::write(format!("{}/target/keep.rs", t.dir), "precious\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "included global excludesFile: {res}"
+            );
+            assert!(Path::new(&t.dir).join("target/keep.rs").exists());
+        }
+
+        // 3. core.ignoreCase = true with case-insensitive negation in .gitignore.
+        {
+            let t = setup(None, true);
+            git(&t.repo, &["config", "core.ignoreCase", "true"]);
+            fs::write(
+                format!("{}/.gitignore", t.dir),
+                "/target/*\n!/TARGET/keep.rs\n",
+            )
+            .unwrap();
+            git(&t.dir, &["add", ".gitignore"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "ignore"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            fs::create_dir_all(format!("{}/target", t.dir)).unwrap();
+            fs::write(format!("{}/target/keep.rs", t.dir), "precious\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "core.ignoreCase negation: {res}"
+            );
+            assert!(Path::new(&t.dir).join("target/keep.rs").exists());
+        }
+
+        // 4. Bare [core] autocrlf key (valueless = true).
+        {
+            let t = setup(None, true);
+            fs::write(format!("{}/text.txt", t.dir), "a\nb\n").unwrap();
+            git(&t.dir, &["add", "text.txt"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lf"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let cfg_path = format!("{}/.git/config", t.repo);
+            let mut cfg = fs::read_to_string(&cfg_path).unwrap();
+            cfg.push_str("\n[core]\n\tautocrlf\n");
+            fs::write(&cfg_path, cfg).unwrap();
+            fs::remove_file(format!("{}/text.txt", t.dir)).unwrap();
+            git(&t.dir, &["checkout", "--", "text.txt"]);
+            assert_eq!(
+                fs::read(format!("{}/text.txt", t.dir)).unwrap(),
+                b"a\r\nb\r\n"
+            );
+            touch_dirty(&Path::new(&t.dir).join("text.txt"));
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "bare autocrlf: {res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        // 5. core.attributesFile (effective) with eol=crlf.
+        {
+            let t = setup(None, true);
+            fs::write(format!("{}/text.txt", t.dir), "a\nb\n").unwrap();
+            git(&t.dir, &["add", "text.txt"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "lf"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            let attrs = format!("{}/.git/own-attrs", t.repo);
+            fs::write(&attrs, "*.txt text eol=crlf\n").unwrap();
+            git(&t.repo, &["config", "core.attributesFile", &attrs]);
+            fs::remove_file(format!("{}/text.txt", t.dir)).unwrap();
+            git(&t.dir, &["checkout", "--", "text.txt"]);
+            assert_eq!(
+                fs::read(format!("{}/text.txt", t.dir)).unwrap(),
+                b"a\r\nb\r\n"
+            );
+            touch_dirty(&Path::new(&t.dir).join("text.txt"));
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(res["kept"], Value::Null, "effective attributesFile: {res}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        // 6. core.symlinks = false: clean link-as-file removed, edited link-as-file kept.
+        for edited in [false, true] {
+            let t = setup(None, true);
+            std::os::unix::fs::symlink("two", Path::new(&t.dir).join("link")).unwrap();
+            git(&t.dir, &["add", "link"]);
+            git(&t.dir, &["commit", "--quiet", "-m", "link"]);
+            git(
+                &t.dir,
+                &["push", "--quiet", "origin", &format!("HEAD:{BRANCH}")],
+            );
+            git(&t.repo, &["config", "core.symlinks", "false"]);
+            fs::remove_file(Path::new(&t.dir).join("link")).unwrap();
+            fs::write(
+                Path::new(&t.dir).join("link"),
+                if edited { "other" } else { "two" },
+            )
+            .unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            if edited {
+                assert_eq!(
+                    res["kept"], "worktree kept: uncommitted changes",
+                    "symlinks=false edited: {res}"
+                );
+                assert!(Path::new(&t.dir).is_dir());
+            } else {
+                assert_eq!(res["kept"], Value::Null, "symlinks=false clean: {res}");
+                assert!(!Path::new(&t.dir).exists());
+            }
+        }
+    });
+}
+
+#[test]
+fn cleanup_blocks_ls_remote_and_branch_hooks_from_repo_config() {
+    run(async {
+        let markers = Path::new(&support::keep_dir()).join("m3-markers");
+        fs::create_dir_all(&markers).unwrap();
+
+        for case in [
+            "ext-url",
+            "uploadpack",
+            "sshcommand",
+            "credential-helper",
+            "ref-hook-default",
+            "ref-hook-path",
+        ] {
+            let t = setup(None, true);
+            let marker = markers.join(case);
+            let touch_cmd = format!("touch {}", marker.display());
+            match case {
+                "ext-url" => {
+                    let s = markers.join("ext.sh");
+                    fs::write(&s, format!("#!/bin/sh\n{touch_cmd}\nexit 1\n")).unwrap();
+                    fs::set_permissions(&s, fs::Permissions::from_mode(0o755)).unwrap();
+                    git(&t.repo, &["config", "protocol.ext.allow", "always"]);
+                    git(
+                        &t.repo,
+                        &[
+                            "config",
+                            "remote.origin.url",
+                            &format!("ext::{}", s.display()),
+                        ],
+                    );
+                    let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                    assert!(
+                        res["kept"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("cannot verify origin")),
+                        "ext:: must fail closed: {res}"
+                    );
+                }
+                "uploadpack" => {
+                    git(
+                        &t.repo,
+                        &[
+                            "config",
+                            "remote.origin.uploadpack",
+                            &format!("sh -c '{touch_cmd}; exec git-upload-pack \"$@\"' --"),
+                        ],
+                    );
+                    let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                    assert_eq!(
+                        res["kept"],
+                        Value::Null,
+                        "uploadpack ignored cleanly: {res}"
+                    );
+                    assert!(!Path::new(&t.dir).exists());
+                }
+                "sshcommand" => {
+                    git(
+                        &t.repo,
+                        &[
+                            "config",
+                            "core.sshCommand",
+                            &format!("sh -c '{touch_cmd}; exit 1'"),
+                        ],
+                    );
+                    git(
+                        &t.repo,
+                        &["config", "remote.origin.url", "ssh://invalid.invalid/x.git"],
+                    );
+                    let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                }
+                "credential-helper" => {
+                    git(
+                        &t.repo,
+                        &[
+                            "config",
+                            "credential.helper",
+                            &format!("!{touch_cmd}; exit 1"),
+                        ],
+                    );
+                    git(
+                        &t.repo,
+                        &[
+                            "config",
+                            "remote.origin.url",
+                            "http://user@127.0.0.1:1/x.git",
+                        ],
+                    );
+                    let _ = t.resolve(json!({ "id": "t1" })).await.unwrap();
+                }
+                "ref-hook-default" | "ref-hook-path" => {
+                    let hooks_dir = if case == "ref-hook-default" {
+                        format!("{}/.git/hooks", t.repo)
+                    } else {
+                        let custom = format!("{}/.git/custom-hooks", t.repo);
+                        git(&t.repo, &["config", "core.hooksPath", &custom]);
+                        custom
+                    };
+                    fs::create_dir_all(&hooks_dir).unwrap();
+                    let hook = format!("{hooks_dir}/reference-transaction");
+                    fs::write(&hook, format!("#!/bin/sh\n{touch_cmd}\n")).unwrap();
+                    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+                    t.merged();
+                    t.t.threads.pr_sweep().await.unwrap();
+                    assert_eq!(t.t.thread("t1").kept, None, "{case}");
+                    assert!(!Path::new(&t.dir).exists(), "{case}");
+                }
+                _ => unreachable!(),
+            }
+            assert!(!marker.exists(), "repo command ran for cleanup case {case}");
+        }
+    });
+}
+
+#[test]
+fn cleanup_removes_uninitialized_submodule_matching_git_and_keeps_populated() {
+    run(async {
+        let make_sub_origin = |name: &str| {
+            let sub_origin = Path::new(&support::keep_dir()).join(name);
+            fs::create_dir_all(&sub_origin).unwrap();
+            git(
+                sub_origin.to_str().unwrap(),
+                &["init", "--quiet", "-b", "main"],
+            );
+            fs::write(sub_origin.join("s.txt"), "sub\n").unwrap();
+            git(sub_origin.to_str().unwrap(), &["add", "."]);
+            git(
+                sub_origin.to_str().unwrap(),
+                &["commit", "--quiet", "-m", "sub"],
+            );
+            sub_origin
+        };
+
+        let setup_uninit_sub = |name: &str| {
+            let t = setup(None, true);
+            let sub_origin = make_sub_origin(name);
+            git(
+                &t.repo,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "add",
+                    "--quiet",
+                    sub_origin.to_str().unwrap(),
+                    "sub",
+                ],
+            );
+            git(&t.repo, &["commit", "--quiet", "-m", "add sub on main"]);
+            git(&t.repo, &["push", "--quiet", "origin", "HEAD:main"]);
+            git(&t.repo, &["worktree", "remove", "--force", &t.dir]);
+            git(&t.repo, &["branch", "-D", BRANCH]);
+            git(
+                &t.repo,
+                &["worktree", "add", "--quiet", "-b", BRANCH, &t.dir, "main"],
+            );
+            git(
+                &t.dir,
+                &[
+                    "push",
+                    "--quiet",
+                    "--force",
+                    "origin",
+                    &format!("HEAD:{BRANCH}"),
+                ],
+            );
+            t
+        };
+
+        // M5 comparison: old `git worktree remove` removes an uninitialized submodule
+        // worktree, and Fleet's new cleanup must match it.
+        {
+            let t = setup_uninit_sub("uninit-compare");
+            let baseline_dir = format!("{}-baseline", t.dir);
+            git(
+                &t.repo,
+                &[
+                    "worktree",
+                    "add",
+                    "--quiet",
+                    "-b",
+                    "fleet/baseline-uninit",
+                    &baseline_dir,
+                    "main",
+                ],
+            );
+            let old_ok = Command::new(common::git_path())
+                .args(["-C", &t.repo, "worktree", "remove", &baseline_dir])
+                .status()
+                .unwrap()
+                .success();
+            assert!(
+                old_ok,
+                "baseline git worktree remove should remove uninit submodule"
+            );
+            assert!(!Path::new(&baseline_dir).exists());
+
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"],
+                Value::Null,
+                "uninit submodule must be cleaned: {res}"
+            );
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        // Uninitialized submodule with --discard (even with unpushed commit) is also removed.
+        {
+            let t = setup_uninit_sub("uninit-discard");
+            git(
+                &t.dir,
+                &["commit", "--quiet", "--allow-empty", "-m", "unpushed"],
+            );
+            let first = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                first["kept"],
+                "worktree kept: HEAD is not verified on origin"
+            );
+            let second = t
+                .resolve(json!({ "id": "t1", "discard": true }))
+                .await
+                .unwrap();
+            assert_eq!(second["kept"], Value::Null, "uninit --discard: {second}");
+            assert!(!Path::new(&t.dir).exists());
+        }
+
+        // Non-empty folder at an uninitialized submodule path must still be kept.
+        {
+            let t = setup_uninit_sub("uninit-files");
+            fs::write(format!("{}/sub/precious.txt", t.dir), "work\n").unwrap();
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: uncommitted changes",
+                "non-empty uninit submodule dir must be kept: {res}"
+            );
+            assert!(Path::new(&t.dir).join("sub/precious.txt").exists());
+        }
+
+        // Store left behind in `<gitdir>/modules` after deinit must still be kept.
+        {
+            let t = setup_uninit_sub("deinit-store");
+            git(
+                &t.dir,
+                &[
+                    "-c",
+                    "protocol.file.allow=always",
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--quiet",
+                ],
+            );
+            git(&t.dir, &["submodule", "deinit", "--quiet", "sub"]);
+            let res = t.resolve(json!({ "id": "t1" })).await.unwrap();
+            assert_eq!(
+                res["kept"], "worktree kept: contains a submodule",
+                "leftover modules store must keep worktree: {res}"
+            );
+            assert!(Path::new(&t.dir).is_dir());
+        }
+    });
+}
+
+#[test]
+fn keeps_the_left_aside_address_when_the_worktree_folder_was_recreated() {
+    run(async {
+        let count = Path::new(&support::keep_dir()).join("m2-count");
+        let dir_file = Path::new(&support::keep_dir()).join("m2-dir");
+        let wrap = Path::new(&support::keep_dir()).join("m2-recreate-git");
+        fs::write(
+            &wrap,
+            format!(
+                r#"#!/bin/sh
+case "$*" in
+    *" status "*"--porcelain"*)
+        n=$(cat '{count}' 2>/dev/null || echo 0)
+        n=$((n+1))
+        echo $n > '{count}'
+        if [ "$n" -eq 3 ]; then
+            d=$(cat '{dir_file}')
+            for arg in "$@"; do
+                case "$arg" in
+                    --work-tree=*) moved="${{arg#--work-tree=}}" ;;
+                esac
+            done
+            mkdir -p "$d/dist"
+            echo rebuilt > "$d/dist/out"
+            echo precious > "$moved/late.txt"
+        fi
+        ;;
+esac
+exec '{git}' "$@"
+"#,
+                count = count.display(),
+                dir_file = dir_file.display(),
+                git = common::git_path(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let t = setup(Some(wrap.display().to_string()), true);
+        fs::write(&dir_file, &t.dir).unwrap();
+
+        // First resolve moves aside, sees the change on the moved folder, and cannot put it back
+        // because a process recreated `t.dir`.
+        let first = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        let first_kept = first["kept"].as_str().unwrap_or_default();
+        assert!(
+            first_kept.contains("left at ") && first_kept.contains(".removing"),
+            "first kept must name .removing path: {first}"
+        );
+        let aside = fs::read_dir(format!("{}/threads", t.project_dir))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("t1.") && n.ends_with(".removing"))
+            })
+            .expect(".removing folder must exist");
+        assert!(aside.join("late.txt").exists());
+
+        // Later retries and restarts must keep showing the .removing address instead of
+        // replacing it with "not a git repository".
+        let expected = format!("worktree kept: worktree left at {}", aside.display());
+        let retry = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        assert_eq!(
+            retry["kept"], expected,
+            "retry must preserve aside path: {retry}"
+        );
+
+        let again = (t.t.restart)(&|_| {});
+        for _ in 0..3 {
+            again.sweep().await.unwrap();
+        }
+        assert_eq!(
+            t.t.thread("t1").kept.as_deref(),
+            Some(expected.as_str()),
+            "restart sweep must preserve aside path"
+        );
+        assert!(aside.join("late.txt").exists());
+
+        // Once the recreated folder is cleared, the aside worktree is restored and its work kept.
+        fs::remove_dir_all(&t.dir).unwrap();
+        let restored = t.resolve(json!({ "id": "t1" })).await.unwrap();
+        assert_eq!(
+            restored["kept"], "worktree kept: uncommitted changes",
+            "{restored}"
+        );
+        assert!(Path::new(&t.dir).join("late.txt").exists());
+        assert!(!aside.exists());
+    });
+}
+
+/// A git that runs `script` before it reads the moved worktree, with `$dir` the
+/// folder of the worktree, `$moved` where it is now and `$real` the real git.
+fn git_once_moved(script: &str) -> (String, String) {
+    let control = support::keep_dir();
+    let binary = format!("{control}/git");
+    let dir_file = format!("{control}/dir");
+    fs::write(
+        &binary,
+        format!(
+            r#"#!/bin/sh
+real='{git}'
+case "$*" in
+    *" status "*"--porcelain"*)
+        for arg in "$@"; do
+            case "$arg" in
+                --work-tree=*.removing)
+                    (
+                        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+                        moved="${{arg#--work-tree=}}"
+                        dir=$(cat '{dir_file}')
+                        {script}
+                        touch '{control}/ran'
+                    ) >&2
+                    ;;
+            esac
+        done
+        ;;
+esac
+exec "$real" "$@"
+"#,
+            git = common::git_path(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o700)).unwrap();
+    (binary, control)
+}
+
+#[test]
+fn keeps_a_worktree_whose_head_moved_while_it_was_moved_aside() {
+    run(async {
+        let (binary, control) = git_once_moved(
+            r#"gitdir=$(sed 's/^gitdir: //' "$moved/.git")
+            late=$("$real" --git-dir="$gitdir" -c user.name=t -c user.email=t@example.test commit-tree -p HEAD -m late 'HEAD^{tree}')
+            "$real" --git-dir="$gitdir" update-ref --no-deref HEAD "$late""#,
+        );
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        git(&t.dir, &["checkout", "--quiet", "--detach"]);
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        assert_eq!(
+            result["kept"],
+            "worktree kept: worktree changed during cleanup"
+        );
+        assert_eq!(git(&t.dir, &["log", "-1", "--format=%s"]), "late");
+        assert_eq!(git(&t.dir, &["rev-parse", "HEAD^"]), t.head);
+    });
+}
+
+#[test]
+fn keeps_an_ignored_plan_edited_while_the_worktree_was_moved_aside() {
+    run(async {
+        for path in ["PLAN.md", "docs/plan/20261119-early.md"] {
+            let (binary, control) = git_once_moved(&format!("printf 'late' > \"$moved/{path}\""));
+            let t = setup(Some(binary), true);
+            fs::write(format!("{control}/dir"), &t.dir).unwrap();
+            exclude(&t, "/PLAN.md\n/docs/plan/\n");
+            fs::write(format!("{}/PLAN.md", t.dir), "plan").unwrap();
+            plan(&t.dir, "20261119-early.md", "early");
+            let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+            assert!(Path::new(&format!("{control}/ran")).exists());
+            assert_eq!(
+                result["kept"], "worktree kept: worktree changed during cleanup",
+                "{path}"
+            );
+            assert_eq!(
+                fs::read_to_string(format!("{}/{path}", t.dir)).unwrap(),
+                "late"
+            );
+        }
+    });
+}
+
+#[test]
+fn keeps_both_folders_when_the_worktree_comes_back_during_cleanup() {
+    run(async {
+        let (binary, control) =
+            git_once_moved(r#"cp -R "$moved" "$dir"; printf 'new' > "$dir/out.log""#);
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        exclude(&t, "*.log\n");
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        let kept = result["kept"].as_str().unwrap_or_default();
+        let aside = kept
+            .split_once("; left at ")
+            .and_then(|(_, rest)| rest.split_once(": "))
+            .map(|(aside, _)| aside)
+            .unwrap_or_else(|| panic!("names the folder left aside: {result}"));
+        assert_eq!(
+            fs::read_to_string(format!("{}/out.log", t.dir)).unwrap(),
+            "new"
+        );
+        assert_eq!(fs::read_to_string(format!("{aside}/two")).unwrap(), "two");
+    });
+}
+
+#[test]
+fn verifies_head_on_the_url_origin_fetches_from() {
+    run(async {
+        let t = setup(None, true);
+        let other = format!("{}/../other.git", t.repo);
+        git(&t.repo, &["init", "--quiet", "--bare", &other]);
+        git(&t.repo, &["config", "remote.origin.url", &other]);
+        git(
+            &t.repo,
+            &["config", "--add", "remote.origin.url", &t.remote],
+        );
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            "worktree kept: HEAD is not verified on origin"
+        );
+        git(
+            &t.repo,
+            &["config", "--replace-all", "remote.origin.url", &t.remote],
+        );
+        git(&t.repo, &["config", "--add", "remote.origin.url", &other]);
+        git(&t.repo, &["config", "--add", "remote.origin.url", ""]);
+        assert!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"]
+                .as_str()
+                .is_some_and(|kept| kept.contains("cannot verify origin"))
+        );
+        git(
+            &t.repo,
+            &[
+                "config",
+                "--unset",
+                "--fixed-value",
+                "remote.origin.url",
+                "",
+            ],
+        );
+        assert_eq!(
+            t.resolve(json!({"id":"t1"})).await.unwrap()["kept"],
+            Value::Null
+        );
+        assert!(!Path::new(&t.dir).exists());
+    });
+}
+
+#[test]
+fn leaves_an_empty_folder_that_came_back_during_cleanup_to_its_owner() {
+    run(async {
+        let (binary, control) = git_once_moved(r#"mkdir "$dir""#);
+        let t = setup(Some(binary), true);
+        fs::write(format!("{control}/dir"), &t.dir).unwrap();
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(Path::new(&format!("{control}/ran")).exists());
+        assert!(
+            result["kept"]
+                .as_str()
+                .is_some_and(|kept| kept.contains("; left at ") && kept.contains(".removing")),
+            "{result}"
+        );
+        assert_eq!(entries(&t.dir), Vec::<String>::new());
+        fs::remove_dir(&t.dir).unwrap();
+        fs::write(
+            format!("{control}/git"),
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", common::git_path()),
+        )
+        .unwrap();
+        let again = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert_eq!(again["kept"], Value::Null, "{again}");
+    });
+}
+
+#[test]
+fn tries_again_when_the_head_of_the_moved_worktree_cannot_be_read() {
+    run(async {
+        let t = setup(
+            Some(failing_git("/worktrees/t1 rev-parse --verify HEAD")),
+            true,
+        );
+        let result = t.resolve(json!({"id":"t1"})).await.unwrap();
+        assert!(
+            result["kept"].as_str().is_some_and(
+                |kept| kept.contains("broke") && !kept.contains("changed during cleanup")
+            ),
+            "{result}"
+        );
+        assert!(Path::new(&format!("{}/two", t.dir)).exists());
     });
 }

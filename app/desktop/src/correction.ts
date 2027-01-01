@@ -79,19 +79,57 @@ export const inShort = (subject: string) =>
 export const sentSubject = (reference: string) =>
   inShort(reference.replace(/^(?:question|check|thread|order):\S+ /, '').replace(/^(?:pr|review):/, 'la PR '));
 
-/** What the owner asks to change on a line of a pull request. */
-export interface Correction {
+/** The width of the picture where a correction point was put. */
+export type PictureWidth = 'desk' | 'phone';
+
+/** A point on a picture of the result, kept as shares (0..1) of the full picture width and height. */
+export interface Point {
+  /** Picture form when known (`'desk'` or `'phone'`), omitted when ambiguous. */
+  width?: PictureWidth;
+  /** Stable key of the proof scenario. */
+  scenario: string;
+  /** Title of the scenario, when known. */
+  title?: string;
+  /** Share of full picture width and height, each in [0, 1]. */
+  at: readonly [number, number];
+  /** SHA-256 digest of the picture when the point was placed. */
+  digest?: string;
+}
+
+interface BaseCorrection {
   id: string;
   /** Given once: it stays while the others leave. */
   n: number;
+  /** The commit where it was seen last. */
+  head: string;
+  /** The same, once it has left. */
+  sent?: string;
+}
+
+/** What the owner asks to change on a line of a pull request. */
+export interface LineCorrection extends BaseCorrection {
   file: string;
   line: Line;
   /** The code over it and under it. */
   near: readonly [string | null, string | null];
-  /** The commit where its line was seen last. */
-  head: string;
-  /** The same, once it has left. */
-  sent?: string;
+}
+
+/** What the owner asks to change at a point of a result picture. */
+export interface PointCorrection extends BaseCorrection {
+  point: Point;
+}
+
+/** What the owner asks to change on a line or on a picture of a pull request. */
+export type Correction = LineCorrection | PointCorrection;
+
+/** Whether a correction sits on a picture rather than on a line of code. */
+export const isPoint = (one: Correction): one is PointCorrection => 'point' in one;
+
+/** Where a point is on its picture, in plain French. */
+export function pointLabel({ width, title, at: [x, y] }: Point) {
+  const form = width === 'phone' ? ' téléphone' : width === 'desk' ? ' ordinateur' : '';
+  const where = `${Math.round(x * 100)} %, ${Math.round(y * 100)} %`;
+  return `image${form}${title ? `, ${title}` : ''} (${where})`;
 }
 
 /** The corrections of a pull request that this device keeps. The words are apart: a letter changes no line. */
@@ -126,7 +164,7 @@ export const numberOf = (line: Line) => line[side(line)] ?? 0;
 export const isLine = (line: Line | Same): line is Line => 'text' in line && (line.now ?? line.was) !== undefined;
 
 /** The code over a line and under it, in the same version of the file, as far as the change shows it. */
-export function nearOf(lines: readonly (Line | Same)[], index: number): Correction['near'] {
+export function nearOf(lines: readonly (Line | Same)[], index: number): LineCorrection['near'] {
   const line = lines[index];
   const next = (step: 1 | -1) => {
     for (let at = index + step; isLine(line) && lines[at]; at += step) {
@@ -144,7 +182,7 @@ const alike = (one: string | null, other: string | null) => one?.trim() === othe
 const says = (code: string) => code.replace(/[^\p{L}\p{N}]/gu, '').length > 5;
 
 /** Where the code of a corrected line is in other changes, and how much of what was around it is still there. */
-const likely = (lines: readonly (Line | Same)[], { line, near }: Correction) =>
+const likely = (lines: readonly (Line | Same)[], { line, near }: LineCorrection) =>
   lines.flatMap((one, index) => {
     if (!isLine(one) || side(one) !== side(line) || !alike(one.text, line.text)) return [];
     const now = nearOf(lines, index);
@@ -157,7 +195,7 @@ const likely = (lines: readonly (Line | Same)[], { line, near }: Correction) =>
  * Where a corrected line is in other changes of its file: by its code, then by what is around it, then by its number.
  * What is everywhere, as a brace, is only known by what is around it.
  */
-export function foundAt(lines: readonly (Line | Same)[], one: Correction) {
+export function foundAt(lines: readonly (Line | Same)[], one: LineCorrection) {
   const [first, second] = likely(lines, one).sort((a, b) => b.near - a.near || a.away - b.away);
   if (!first) return;
   return first.near || first.still || (says(one.line.text) && !second) ? first.index : undefined;
@@ -165,8 +203,9 @@ export function foundAt(lines: readonly (Line | Same)[], one: Correction) {
 
 /** Those whose line is in these files, with that line as it is there. */
 export function placed(items: readonly Correction[], files: readonly ChangedFile[]) {
-  const found = new Map<string, Pick<Correction, 'line' | 'near'>>();
+  const found = new Map<string, Pick<LineCorrection, 'line' | 'near'>>();
   for (const one of items) {
+    if (isPoint(one)) continue;
     const lines = patchLines(files.find(({ path }) => path === one.file)?.patch ?? '');
     const at = foundAt(lines, one);
     if (at !== undefined) found.set(one.id, { line: lines[at] as Line, near: nearOf(lines, at) });
@@ -176,12 +215,14 @@ export function placed(items: readonly Correction[], files: readonly ChangedFile
 
 /** Those that wait follow their lines to this commit. One that has left stays as its agent has it. */
 export function followed(state: Corrections, found: ReturnType<typeof placed>, head: string): Corrections {
-  const goes = ({ id, sent, head: seen }: Correction) => !sent && seen !== head && found.has(id);
-  return state.items.some(goes) ? { ...state, items: state.items.map((one) => (goes(one) ? { ...one, ...found.get(one.id), head } : one)) } : state;
+  const goes = (one: Correction) => !isPoint(one) && !one.sent && one.head !== head && found.has(one.id);
+  return state.items.some(goes)
+    ? { ...state, items: state.items.map((one) => (goes(one) ? { ...one, ...found.get(one.id), head } : one)) }
+    : state;
 }
 
 /** What stands now where a line was: beside one of its neighbours, when that one says enough to be known. */
-function instead(lines: readonly (Line | Same)[], { line, near }: Correction) {
+function instead(lines: readonly (Line | Same)[], { line, near }: LineCorrection) {
   if (side(line) === 'was') return;
   const file = lines.flatMap((one, index) => (isLine(one) && side(one) === 'was' ? [] : [{ one, index }]));
   for (const [i, step] of [[0, 1], [1, -1]] as const) {
@@ -199,7 +240,7 @@ function instead(lines: readonly (Line | Same)[], { line, near }: Correction) {
  * What a commit made of a line that was corrected: it is as it was, something stands in its place, or it is gone. What
  * nothing proves is not known.
  */
-export function became(one: Correction, file: ChangedFile | undefined, whole: boolean): { state: 'same' | 'changed'; number: number; index: number } | { state: 'gone' | 'unknown' } {
+export function became(one: LineCorrection, file: ChangedFile | undefined, whole: boolean): { state: 'same' | 'changed'; number: number; index: number } | { state: 'gone' | 'unknown' } {
   const lines = patchLines(file?.patch ?? '');
   const is = (state: 'same' | 'changed', index: number) => ({ state, number: numberOf(lines[index] as Line), index });
   const found = foundAt(lines, one);
@@ -290,10 +331,21 @@ export function handed(state: Corrections): Corrections {
 
 const holds = (one: unknown, kinds: Record<string, string>) =>
   !!one && typeof one === 'object' && Object.entries(kinds).every(([key, kind]) => typeof Reflect.get(one, key) === kind);
-const isCorrection = (one: unknown): one is Correction =>
+const isShare = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1;
+const isLineCorrection = (one: unknown): one is LineCorrection =>
   holds(one, { id: 'string', n: 'number', file: 'string', line: 'object', near: 'object', head: 'string' }) &&
   holds(Reflect.get(one as object, 'line'), { text: 'string' }) &&
   Array.isArray(Reflect.get(one as object, 'near'));
+const isPointCorrection = (one: unknown): one is PointCorrection => {
+  if (!holds(one, { id: 'string', n: 'number', point: 'object', head: 'string' })) return false;
+  const point = Reflect.get(one as object, 'point') as Record<string, unknown> | null;
+  if (!point || typeof point.scenario !== 'string') return false;
+  if (point.width !== undefined && point.width !== 'desk' && point.width !== 'phone') return false;
+  if (point.title !== undefined && typeof point.title !== 'string') return false;
+  if (point.digest !== undefined && typeof point.digest !== 'string') return false;
+  return Array.isArray(point.at) && point.at.length === 2 && isShare(point.at[0]) && isShare(point.at[1]);
+};
+const isCorrection = (one: unknown): one is Correction => isLineCorrection(one) || isPointCorrection(one);
 
 /** What this device kept, without the boxes where nothing was written. */
 export function readCorrections(text: string | null): Corrections {
@@ -336,10 +388,17 @@ const commit = (head: string) => 'au commit ' + head.slice(0, 7);
 
 /** What a message says of these corrections, on the version that is read. `whole` is with the code of their lines. */
 export function told(items: readonly Correction[], words: Corrections['words'], pull: number, head: string, whole = true) {
-  const says = items.map(({ id, n, file, line, head: seen }) => {
+  const says = items.map((one) => {
+    const { id, n, head: seen } = one;
+    const text = (words[id] ?? '').trim().split(/\r?\n/).map((said) => said && '   ' + said);
+    if (isPoint(one)) {
+      const start = [`${n}. ${pointLabel(one.point)}`, seen !== head && `(${commit(seen)})`].filter(Boolean).join(' ');
+      return [start, ...text].join('\n');
+    }
+    const { file, line } = one;
     const where = [line.now === undefined && 'ligne retirée', seen !== head && commit(seen)].filter(Boolean).join(', ');
     const start = [`${n}. ${file}:${numberOf(line)}`, where && `(${where})`, whole && quoted(line.text)].filter(Boolean).join(' ');
-    return [start, ...(words[id] ?? '').trim().split(/\r?\n/).map((said) => said && '   ' + said)].join('\n');
+    return [start, ...text].join('\n');
   });
   return [`Correction${items.length > 1 ? 's' : ''} sur la PR ${pull}, ${commit(head)} :`, ...says].join('\n\n');
 }

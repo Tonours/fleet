@@ -10,8 +10,9 @@ import { Field } from '#components/ui/textarea';
 import type { AgentExactRef } from './agents';
 import { dateLabel, inSentence, unsent } from './board';
 import { useCompletion } from './Completion';
-import { agentFinished, handed, leftToSend, letterBack, told, unsentOf, type Corrections } from './correction';
+import { agentFinished, handed, isPoint, leftToSend, letterBack, told, unsentOf, type Corrections } from './correction';
 import { correctionsOf } from './corrections';
+import { livePictureFor, pointMoved } from './result';
 import { hears, memberPull, type Scope } from './desktop';
 import {
   cachePrefix, exchange, launches, memory, operationId, submitsMessage,
@@ -161,12 +162,16 @@ async function directHistory(
  * What the owner reads of an agent, and writes to it. It holds for one exact agent: another one has its own.
  * Its session is read once when its page shows, and again when it moved.
  */
-export function useAgentDialogue({ scope, target, pull, name, moved, shown, reads, often, onSent, reference, onReferenced }: {
+export function useAgentDialogue({ scope, target, pull, seenHead, staleVersion, name, moved, shown, reads, often, onSent, reference, onReferenced }: {
   scope: Scope;
   /** None when this host gives no way to it. */
   target: AgentTarget | null;
   /** Its pull request, with the commit that is read. What the owner corrects on its lines leaves with their next words. */
   pull?: (Pull & { known?: { head: string } }) | null;
+  /** The exact commit currently shown on the sheet, when known apart from `pull.known`. */
+  seenHead?: string;
+  /** A newer version arrived on the sheet while reading this one: never send for an unseen version. */
+  staleVersion?: boolean;
   name: string;
   /** Changes when the snapshot says that the agent moved. */
   moved: string;
@@ -195,7 +200,7 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
   const flight = desk.flight.use();
   /** They are on their way to this agent. Until it is known whether it has them, what goes with them stays as it was. */
   const returns = leaving?.to === key ? leaving : undefined;
-  const head = pull?.known?.head ?? waits.at(-1)?.head ?? '';
+  const head = seenHead || pull?.known?.head || waits.at(-1)?.head || '';
   const busy = !!call || !!flight;
   const [error, warn] = useState('');
   const [messages, show] = useState<AgentMessage[]>([]);
@@ -527,6 +532,10 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     if (letterOf(kept) !== letterOf(writing)) return warn('Ce brouillon a changé sur ce poste. Rouvre le fil avant de poursuivre.');
     warn('');
     const seen = desk.kept.get();
+    const pictures = desk.pictures.get();
+    const pendingItems = unsentOf(seen);
+    if (staleVersion && pendingItems.some(isPoint)) return;
+    if (pendingItems.some((one) => isPoint(one) && pointMoved(one, head, livePictureFor(one, head, pictures)))) return;
     const letter = letterBack(seen, kept, pull.number, head);
     if (!letter?.ids.length) return;
     const { body, told, ids } = letter;
@@ -684,6 +693,7 @@ export function useAgentDialogue({ scope, target, pull, name, moved, shown, read
     small,
     foldsWord: small && !!waits.length && !adds && !text && !about && !ahead,
     pull,
+    head,
     waits,
     returns: !!returns,
     sendBack: () => desk.exclusive(sendBack),
@@ -764,7 +774,7 @@ export const atRest = (waits: Dialogue['waits']) =>
   !waits.length ? 'Écrire à l’agent…' : waits.length > 1 ? 'Un mot avec tes corrections…' : 'Un mot avec ta correction…';
 
 /** The live field of an agent, and what stops the owner above it. */
-export function AgentField({ dialogue, name, field, stopped, line, held, write }: {
+export function AgentField({ dialogue, name, field, stopped, line, held, staleVersion, onReadLatest, write }: {
   dialogue: Dialogue;
   name: string;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -774,6 +784,8 @@ export function AgentField({ dialogue, name, field, stopped, line, held, write }
   line?: ReactNode;
   /** The corrections hold a merge that is ready. */
   held?: boolean;
+  staleVersion?: boolean;
+  onReadLatest?: () => void;
   /** The owner writes here from now on. */
   write: () => void;
 }) {
@@ -867,6 +879,8 @@ export function AgentField({ dialogue, name, field, stopped, line, held, write }
           name={name}
           act={act}
           held={held}
+          staleVersion={staleVersion}
+          onReadLatest={onReadLatest}
           word={() => field.current?.focus({ preventScroll: true })}
           off={!!stopped || locked || !!pending || unsaved}
           leave={() => onToField(field.current)}

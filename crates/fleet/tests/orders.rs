@@ -8380,6 +8380,43 @@ fn another_check_to_fix_gives_more_wakes_and_one_that_passes_gives_none() {
     });
 }
 
+/// An earlier Fleet named the checks in the first state alone: one in another state has
+/// its own three wakes.
+#[test]
+fn a_wake_of_an_earlier_fleet_told_only_of_the_checks_in_the_first_state() {
+    run(async {
+        let made = handed_to_macos().await;
+        let env = &made.line.env;
+        let all = [("macos", 15, "FAILURE"), ("lint", 15, "SKIPPED")];
+        made.line
+            .answer(&[needs(&made.line, &["macos", "lint"], &all)]);
+        made.asleep(|shown| !shown["hold"].is_null()).await;
+        assert_eq!(wakes(env).len(), 3);
+
+        let unnamed = "DROP TRIGGER factory_facts_fixed; UPDATE factory_facts SET body = json_remove(body, '$.checks') WHERE kind IN ('wake', 'stalled')";
+        db(env).execute_batch(unnamed).expect("an earlier Fleet");
+        made.asleep(|_| wakes(env).len() == 6).await;
+        let held = async || {
+            let shown = made
+                .asleep(|shown| wakes(env).len() > 6 || !shown["hold"].is_null())
+                .await;
+            let all = wakes(env);
+            assert_eq!(all.len(), 6, "{shown}");
+            let named = |wake: &String| wake.contains("lint was skipped");
+            assert!(all[3..].iter().all(named), "{all:?}");
+            let hold = shown["hold"].as_str().expect("hold");
+            assert!(hold.contains("brought nothing new"), "{hold}");
+        };
+        held().await;
+
+        // The three first ones told of macos: it has none left.
+        let all = [("macos", 15, "FAILURE"), ("lint", 15, "SUCCESS")];
+        made.line
+            .answer(&[needs(&made.line, &["macos", "lint"], &all)]);
+        held().await;
+    });
+}
+
 /// A conflict came and went. Its agent got nothing new of it, unless the wake was typed
 /// or an earlier Fleet kept no key of it: that wake then ends the stall before it.
 #[test]

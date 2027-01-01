@@ -81,19 +81,30 @@ fn last_read(facts: &[OrderFact]) -> Result<Option<Pull>, serde_json::Error> {
         .transpose()
 }
 
+/// The checks that an earlier Fleet named in a wake, with the PR as it read it: those in
+/// the first state alone, and none while another ran, was unread or could still come.
+fn told_earlier(pull: &Pull) -> Vec<Check> {
+    let mut states = pull.checks.iter().map(|check| check.state);
+    let unsettled = states.any(|state| matches!(state, CheckState::Running | CheckState::Unread))
+        || pull.unruled.as_ref().is_some_and(|unruled| unruled.waits);
+    let first = actionable(pull).into_iter().next().filter(|_| !unsettled);
+    let held = first.map(|(_, held)| held).unwrap_or_default();
+    held.into_iter().cloned().collect()
+}
+
 /// Whether the wake or the stall at this place told of the check in that state. One of an
-/// earlier Fleet kept no check: it told of those of the PR as read before it, and of any
-/// when nothing says which.
+/// earlier Fleet kept no check: the PR as read before it says which. It told of none when
+/// nothing says so.
 fn told_of(facts: &[OrderFact], at: usize) -> impl Fn(&Check) -> bool {
-    let kept = facts[at].body.get("checks");
-    let told: Option<Vec<Check>> = match kept {
+    let told: Option<Vec<Check>> = match facts[at].body.get("checks") {
         Some(kept) => Vec::deserialize(kept).ok(),
-        None => last_read(&facts[..at]).ok().flatten().map(|pull| {
-            let own = actionable(&pull).into_iter();
-            own.flat_map(|(_, held)| held).cloned().collect()
-        }),
+        None => last_read(&facts[..at])
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(told_earlier),
     };
-    move |check| told.as_ref().is_none_or(|told| told.contains(check))
+    move |check| told.as_ref().is_some_and(|told| told.contains(check))
 }
 
 /// How many wakes in a row asked for all that is left of this change: for its checks, as
@@ -457,8 +468,60 @@ impl Orders {
 #[cfg(test)]
 mod tests {
     use super::super::judge::{BASE, CHECKS, Piece, Standing, contested};
-    use super::owed;
-    use serde_json::json;
+    use super::{OrderFact, WAKE, owed, told_of};
+    use crate::daemon::orders::look::{Check, CheckState};
+    use serde_json::{Value, json};
+
+    /// The checks, by name, that a wake told of when it kept none and the PR was last
+    /// read as `pull` before it.
+    fn told(pull: Value, asked: &[(&str, CheckState)]) -> Vec<String> {
+        let fact = |kind: &str, body: Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let facts = [
+            fact("pull", json!({ "pull": pull })),
+            fact(WAKE, json!({"lacks": [CHECKS], "change": "c"})),
+        ];
+        let told = told_of(&facts, 1);
+        let of = |&(name, state): &(&str, CheckState)| Check {
+            name: name.into(),
+            app: None,
+            state,
+        };
+        let known = asked.iter().map(of).filter(|check| told(check));
+        known.map(|check| check.name).collect()
+    }
+
+    #[test]
+    fn a_wake_that_kept_no_check_told_of_those_in_the_first_state_of_a_settled_read() {
+        use CheckState::{Failed, Missing, Running, Skipped, Unread};
+        let pull = |checks: &[(&str, CheckState)]| {
+            let checks: Vec<Value> = checks
+                .iter()
+                .map(|(name, state)| json!({"name": name, "app": null, "state": state}))
+                .collect();
+            json!({"number": 1, "url": "u", "state": "OPEN", "draft": true, "open": 1,
+                "base": "main", "head": "h", "checks": checks, "behind": false, "change": "c", "raised": null})
+        };
+        let red = [("lint", Skipped), ("macos", Failed), ("linux", Failed)];
+        assert_eq!(told(pull(&red), &red), ["macos", "linux"]);
+        let rest = [("build", Missing), ("lint", Skipped)];
+        assert_eq!(told(pull(&rest), &rest), ["lint"]);
+        assert_eq!(told(pull(&rest[..1]), &rest), ["build"]);
+        for state in [Running, Unread] {
+            let open = [("macos", Failed), ("linux", state)];
+            assert!(told(pull(&open), &open).is_empty(), "{state:?}");
+        }
+        let mut open = pull(&red);
+        open["unruled"] = json!({"head": 1, "since": 1, "waits": true});
+        assert!(told(open, &red).is_empty());
+        for unknown in [Value::Null, json!({"number": "none"})] {
+            assert!(told(unknown, &red).is_empty());
+        }
+    }
 
     /// Each piece in each state that it has: given, missing, waiting, or its owner's.
     #[test]

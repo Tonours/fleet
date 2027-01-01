@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, type MouseEvent, type TouchEvent as Touched } from 'react';
 import { upright } from './media';
 import { moving, spring } from './motion';
+import { vibrate } from './phone';
 
 /** Until then a finger can still press, in pixels. */
 const slop = 7;
@@ -248,7 +249,10 @@ export function useHold<What>(takes: (what: What, on: HTMLElement) => void) {
       let stayed = false;
       const answers = () => {
         stayed = true;
-        if (!rolls(currentTarget, timeStamp)) takes(what, currentTarget);
+        if (!rolls(currentTarget, timeStamp)) {
+          vibrate('long_press');
+          takes(what, currentTarget);
+        }
       };
       let soon = setTimeout(() => (soon = setTimeout(answers, listens)), stays - listens);
       const off = () => clearTimeout(soon);

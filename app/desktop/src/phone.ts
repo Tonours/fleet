@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { reveal, showRemark } from './inView.ts';
 
 /** What Fleet runs on: null on a computer. A phone reads Fleet through the computer that it is paired with. */
@@ -78,4 +79,20 @@ export function onReturn(back: () => void) {
     document.removeEventListener('visibilitychange', returned);
     window.removeEventListener('online', returned);
   };
+}
+
+/** The two vibrations of the phone, and nowhere else: a long press that took, and an answer that Fleet received. */
+export type Vibration = 'long_press' | 'confirm';
+
+/**
+ * Asks the Android shell for one of the two vibrations. On a computer, in a browser, or on an older app without the
+ * command, nothing happens and nothing goes to the log.
+ */
+export function vibrate(kind: Vibration) {
+  if (!host || typeof window === 'undefined') return;
+  const internals = (window as { __TAURI_INTERNALS__?: { invoke?: unknown } }).__TAURI_INTERNALS__;
+  if (typeof internals?.invoke !== 'function') return;
+  try {
+    void Promise.resolve(invoke('phone_vibrate', { kind })).catch(() => {});
+  } catch {}
 }

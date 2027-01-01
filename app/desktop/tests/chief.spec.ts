@@ -235,6 +235,7 @@ test('AC-4 · Mes PR and Reviews say what the message is about, in a line that l
   // From Reviews → En parler à Fleet → send with canonical header.
   await page.getByRole('main').focus();
   await page.keyboard.press('3');
+  await page.locator('[data-part=reviews-desk] button[data-item]').first().click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   await expect(about(page)).toContainText(/À propos de la PR \S+ #\d+/);
 

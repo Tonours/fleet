@@ -3,7 +3,7 @@ import { afternoon, beside, day, every, night } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
 import { awake, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, recall, seedMessages, today, tool, tour, unmarked, visit } from './rig';
-import { bars, enlarge, large, pocket, small, unfit } from './phone';
+import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
 import { act, agent, checking, contested, other, read, ready } from './sheet';
 import { syntheticProfileOption } from './scenario';
 
@@ -831,6 +831,65 @@ for (const [who, reach] of Object.entries({
   });
 
 const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+test('a large message stays open when its menu rises over it', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await field(page).fill('Un\nDeux\nTrois');
+  await page.getByRole('button', { name: 'Agrandir le champ' }).tap();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: /^Joindre un fichier,/ }).tap();
+  await expect(page.getByRole('menu')).toBeInViewport();
+  await expect(page.locator('.composer-box[data-larger]')).toBeVisible();
+});
+
+test('the grip of a large message over the day keeps the keyboard until a second pull down', { tag: '@flow' }, async ({ page }) => {
+  await pocket(page);
+  await open(page, undefined, true, true);
+  await today(page).tap();
+  const text = field(page);
+  const words = 'La ligne\n'.repeat(40) + 'La fin';
+  await text.fill(words);
+  const grip = page.locator('[data-part=grip]').filter({ visible: true });
+  const button = page.getByRole('button', { name: 'Agrandir le champ' });
+  await expect.poll(() => button.evaluate((el: HTMLButtonElement) => [el.offsetWidth, el.offsetHeight])).toEqual([44, 44]);
+  const hand = await finger(page);
+  const pull = async (by: number, cancelled = false) => {
+    await expect(grip).toBeInViewport();
+    const { x, y, width, height } = (await grip.boundingBox())!;
+    await hand.down({ x: x + width / 2, y: y + height / 2 });
+    await hand.by(by, 4);
+    await (cancelled ? hand.lost() : hand.up());
+  };
+  const day = page.locator('#day-pane');
+  const height = await day.evaluate((el) => el.clientHeight);
+  await pull(-60, true);
+  await expect(button).toBeVisible();
+  await pull(-60);
+  await expect.poll(() => lines(text)).toBeGreaterThan(15);
+  await expect.poll(() => day.evaluate((el) => el.clientHeight)).toBe(height);
+  await expect(text).toBeFocused();
+  await page.setViewportSize({ width: 360, height: 500 });
+  await expect.poll(() => lines(text)).toBeGreaterThan(8);
+  await expect.poll(() => text.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2);
+  await pull(60);
+  await expect(button).toBeVisible();
+  await expect(text).toBeFocused();
+  await pull(60);
+  await expect(text).not.toBeFocused();
+  await page.setViewportSize(small.viewport);
+  await pull(-60);
+  await expect(text).not.toBeFocused();
+  await goBack(page);
+  await expect(button).toBeVisible();
+  await pull(-60);
+  await expect(button).toBeHidden();
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(grip).toBeHidden();
+  await expect(page.locator('[data-larger]')).toHaveCount(0);
+  await expect(button).toBeHidden();
+  await expect(text).toHaveValue(words);
+});
+
 for (const [what, says, reach] of [
   ['what waits for the owner', 'Huit décisions t’attendent.', async (page) => {
     await open(page, undefined, true, true);

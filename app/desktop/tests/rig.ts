@@ -824,9 +824,24 @@ export const settled = (page: Page) =>
     await Promise.allSettled(ending.map((one) => one.finished));
   });
 
+/** The pointer leaves the page. A card that kept its height under it gives it back, and the reading area has that room a frame or two later. */
+async function handsOff(page: Page) {
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-part=split] [data-part=opening]')]
+          .filter((el) => el.getClientRects().length)
+          .map((el) => [`${el.offsetHeight}px`, el.closest<HTMLElement>('[data-part=split]')!.style.getPropertyValue('--opening')])
+          .filter(([takes, given]) => takes !== given),
+      ),
+    )
+    .toEqual([]);
+}
+
 /** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   await settled(page);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -935,7 +950,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
  * only read has a line. A system that asks for more contrast gets the ring everywhere, in ink.
  */
 export async function unmarked(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   // A script moves the focus like the keyboard once a key was the last thing pressed.
   await page.keyboard.press('Shift');
   await settled(page);

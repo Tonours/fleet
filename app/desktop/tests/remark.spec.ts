@@ -574,7 +574,8 @@ test('After its agent started again Fleet is asked what the one before it got, a
   };
   const first = await lost(page, rig, () => act(page, 'Renvoyer 2 corrections').click(), 'offline');
   await restarts('2');
-  await expect(says(page)).toHaveText('Pas parti : Fleet ne l’a pas reçu. Tes corrections restent ici.');
+  const lostIt = says(page).filter({ hasText: 'Pas parti : Fleet ne l’a pas reçu. Tes corrections restent ici.' });
+  await expect.poll(async () => (await page.clock.runFor(500), lostIt.count())).toBe(1);
   expect(await pending(page)).toBeUndefined();
 
   const sent = rig.holdRequest('agent-message');
@@ -596,7 +597,7 @@ test('What the agent got before it started again counts as sent', { tag: '@flow'
   rig.chat.direct.push({ seq: 1, operation, mission: 'parent', thread: iris.id, generation, message: both, sent: now, received: null, answered: null, reply: null });
   iris.run = '2';
   await page.reload();
-  await expect(gone(page)).toHaveCount(2);
+  await expect.poll(async () => (await page.clock.runFor(500), gone(page).count())).toBe(2);
   await expect(says(page)).toBeHidden();
   expect(has(rig)).toEqual([both]);
 });

@@ -234,7 +234,7 @@ export const PersonalDetail = memo(
     const [resultStatus, setResultStatus] = useState<ResultStatus>({ shown: false });
     const [commentHead, setCommentHead] = useState<string>();
     const [handFocused, setHandFocused] = useState(false);
-    const [reviewFocused, setReviewFocused] = useState(false);
+    const [bodyFocused, setBodyFocused] = useState(false);
     const [agentRef, setAgentRef] = useState<{ targetKey: string; ref: ChatReference }>();
     const swallowDouble = useRef<() => void>(undefined);
     useLayoutEffect(() => () => swallowDouble.current?.(), []);
@@ -363,7 +363,7 @@ export const PersonalDetail = memo(
     const partialDiscussion = detail?.partial || detail?.comments.partial || threads.some((t) => t.discussion.partial);
     const hasFeedback = group === 'feedback' || openThreads > 0;
     const [domFeedback, setDomFeedback] = useState(hasFeedback);
-    if (!reviewFocused && !handFocused && domFeedback !== hasFeedback) setDomFeedback(hasFeedback);
+    if (!bodyFocused && !handFocused && domFeedback !== hasFeedback) setDomFeedback(hasFeedback);
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
     useLayoutEffect(() => {
       const focusedEl = document.activeElement;
@@ -700,14 +700,7 @@ export const PersonalDetail = memo(
       </div>
     );
     const reviewColumn = (
-      <div
-        key="review"
-        className="lone-review"
-        onFocus={() => setReviewFocused(true)}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setReviewFocused(false);
-        }}
-      >
+      <div key="review" className="lone-review">
         {reviewBlock}
       </div>
     );
@@ -803,7 +796,15 @@ export const PersonalDetail = memo(
 
             {valid && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
 
-            <div className="order-body lone-body" data-wide={!!detail || resultStatus.shown || undefined} data-feedback={hasFeedback || undefined}>
+            <div
+              className="order-body lone-body"
+              data-wide={!!detail || resultStatus.shown || undefined}
+              data-feedback={hasFeedback || undefined}
+              onFocus={() => setBodyFocused(true)}
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setBodyFocused(false);
+              }}
+            >
               {domFeedback ? [reviewColumn, mainColumn, sideColumn] : [mainColumn, sideColumn, reviewColumn]}
             </div>
             {valid && <Withdrawn scope={scope} pull={seenPullObj} shown={active} />}

@@ -39,6 +39,7 @@ test('every sentence of the daemon about an order has its French words', () => {
       .replace('merge {} on GitHub{look}{waivers}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
       .replace(/^(; .*?)(: )?$/, (_, tail, names) => `merge x on GitHub${tail}${names ? ': lint' : ''}`)
       .replace('woken {times}', 'woken 3 times')
+      .replace('{says}, and some still run', 'is among too many checks to read, and some still run')
       .replace('blocking {objections}', 'blocking objections')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
       .replace(/the (?:\{\}) (?=review)|(?<=\{\} |last )\{\}(?= review)/g, (found) => (found.startsWith('the') ? 'the logic ' : 'logic'))

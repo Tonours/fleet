@@ -3,7 +3,7 @@ import { inWords } from './waiting.ts';
 
 export type Check = { name: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
-export type ChangedFile = { path: string; status: string; patch: string | null; partial: boolean };
+export type ChangedFile = { path: string; previousPath?: string; status: string; patch: string | null; partial: boolean };
 
 /** Red, still running, green, over without a result, then what had nothing to do. */
 export const checkRank = (status: string) => {

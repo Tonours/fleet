@@ -57,6 +57,66 @@ fn requested_by_viewer(pr: &Value, viewer: &str) -> Option<bool> {
     }
 }
 
+/// Classifies a live GraphQL pull request reply under the `desktop-personal` guard:
+/// allows the viewer's own PR or an open, non-draft PR directly requested for the viewer.
+pub(super) fn classify_readable_pull(reply: &Value, k: &Pull) -> ReadPull {
+    if !reply["errors"].is_null() {
+        return ReadPull::Unavailable;
+    }
+    let Some(viewer) = reply["data"]["viewer"]["login"].as_str() else {
+        return ReadPull::Unavailable;
+    };
+    let repo = &reply["data"]["repository"];
+    let pr = &repo["pullRequest"];
+    let (Some(head), Some(base), Some(branch), Some(author), Some(pr_state)) = (
+        pr["headRefOid"].as_str(),
+        pr["baseRefOid"].as_str(),
+        pr["headRefName"].as_str(),
+        pr["author"]["login"].as_str(),
+        pr["state"].as_str(),
+    ) else {
+        return ReadPull::Unavailable;
+    };
+    if !sha(head)
+        || !sha(base)
+        || pr["number"].as_i64() != Some(k.number)
+        || !repo["nameWithOwner"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(&k.repo))
+    {
+        return ReadPull::Unavailable;
+    }
+    let own = author.eq_ignore_ascii_case(viewer);
+    if !own {
+        if !bounded(author, 256) || !bounded(branch, 512) {
+            return ReadPull::Unavailable;
+        }
+        let Some(is_draft) = pr["isDraft"].as_bool() else {
+            return ReadPull::Unavailable;
+        };
+        if pr_state != "OPEN" || is_draft {
+            return ReadPull::Refused;
+        }
+        match requested_by_viewer(pr, viewer) {
+            Some(true) => {}
+            Some(false) => return ReadPull::Refused,
+            None => return ReadPull::Unavailable,
+        }
+    }
+    ReadPull::Allowed(
+        Box::new(ReadablePull {
+            own,
+            pull: pr["id"].as_str().map(str::to_owned),
+            head: head.into(),
+            base: base.into(),
+            branch: branch.into(),
+            author: if own { viewer.into() } else { author.into() },
+            body: pr["body"].as_str().map(str::to_owned),
+        }),
+        pr.clone(),
+    )
+}
+
 pub(super) const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
     viewer { login } repository(owner:$owner,name:$name) {
         id nameWithOwner visibility pullRequest(number:$number) {
@@ -198,61 +258,7 @@ impl Proofs {
         else {
             return ReadPull::Unavailable;
         };
-        if !reply["errors"].is_null() {
-            return ReadPull::Unavailable;
-        }
-        let Some(viewer) = reply["data"]["viewer"]["login"].as_str() else {
-            return ReadPull::Unavailable;
-        };
-        let repo = &reply["data"]["repository"];
-        let pr = &repo["pullRequest"];
-        let (Some(head), Some(base), Some(branch), Some(author), Some(pr_state)) = (
-            pr["headRefOid"].as_str(),
-            pr["baseRefOid"].as_str(),
-            pr["headRefName"].as_str(),
-            pr["author"]["login"].as_str(),
-            pr["state"].as_str(),
-        ) else {
-            return ReadPull::Unavailable;
-        };
-        if !sha(head)
-            || !sha(base)
-            || pr["number"].as_i64() != Some(k.number)
-            || !repo["nameWithOwner"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(&k.repo))
-        {
-            return ReadPull::Unavailable;
-        }
-        let own = author.eq_ignore_ascii_case(viewer);
-        if !own {
-            if !bounded(author, 256) || !bounded(branch, 512) {
-                return ReadPull::Unavailable;
-            }
-            let Some(is_draft) = pr["isDraft"].as_bool() else {
-                return ReadPull::Unavailable;
-            };
-            if pr_state != "OPEN" || is_draft {
-                return ReadPull::Refused;
-            }
-            match requested_by_viewer(pr, viewer) {
-                Some(true) => {}
-                Some(false) => return ReadPull::Refused,
-                None => return ReadPull::Unavailable,
-            }
-        }
-        ReadPull::Allowed(
-            Box::new(ReadablePull {
-                own,
-                pull: pr["id"].as_str().map(str::to_owned),
-                head: head.into(),
-                base: base.into(),
-                branch: branch.into(),
-                author: if own { viewer.into() } else { author.into() },
-                body: pr["body"].as_str().map(str::to_owned),
-            }),
-            pr.clone(),
-        )
+        classify_readable_pull(&reply, k)
     }
 
     pub(super) async fn verify_file(

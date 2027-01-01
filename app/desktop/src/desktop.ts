@@ -150,6 +150,7 @@ export interface Desktop {
   planning?: boolean;
   proofs?: boolean;
   personalDetail?: boolean;
+  sinceRead?: boolean;
   reviewRequest?: boolean;
   /** The owner's whole queue, negotiated apart from every other private method. */
   attention?: boolean;

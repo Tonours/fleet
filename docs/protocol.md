@@ -201,7 +201,29 @@ while names, branches and paths are passed verbatim without rewriting:
 A file request reads 20 paths per page and up to 4,000 characters of patch per
 path from the pull request's repository (including for forks), checking both
 revisions and review-request authorization before and after the read. A missing
-patch is distinct from an empty file. The demo lookup (viewer's own pull
+patch is distinct from an empty file.
+
+When `desktop.sinceRead` is true, `desktop-personal` also accepts `since` (a
+strict 40-character lowercase hexadecimal commit SHA that the owner previously
+read) with optional `files` page (`1` to `150`, default `1`) and optional
+`base`, mutually exclusive with `demo`. Older daemons omit `desktop.sinceRead`
+and older windows ignore it. The handler enforces the same repository, org and
+live review-request guards before and after the read, never queries another
+repository and writes nothing to the database. If `since` is absent from the
+pull request's repository or is not a commit (or GitHub returns HTTP 404), it
+answers `state: "gone"` with `head`, `base` and `since` so the window falls
+back to the whole pull request. For linear commits added on top with no merge
+commits, it compares `since...head` directly (`rewritten: false`). When history
+was rewritten (rebase, force-push, base merged in, or truncated commit list),
+it compares each version against its own base (`base...since` vs `base...head`)
+file by file, normalizing hunk line coordinates when the merge-base moved, and
+returns only files whose patch differs (marking files dropped back to base as
+`status: "reverted"`) with `rewritten: true`. Replies carry `total`, `more`
+(pages of 20 files), `truncated` (true when GitHub's 300-file comparison cap is
+reached) and `files` with optional `previousPath` on renames and the same
+4,000-character patch and colleague text bounds.
+
+The demo lookup (viewer's own pull
 requests only) considers the last deployment of this commit in Preview,
 preview, Demo or demo. It offers an HTTPS link only for an active deployment
 with a successful latest status. Otherwise `availability` distinguishes
@@ -512,7 +534,7 @@ version. Parameters below are required unless marked optional. Use the
 | `context` | `any` | Optional `project`, `thread`, `event`, `proposal` or `question` selector; give at most one. `index: true` can accompany a project. `memory: true` is a standalone selector. A `question` selector reads an open question from any open session; a closed one only for its author and controllers. `ids` (1 to 10 comma-separated record IDs) takes only an optional `project`; it filters the context's listed threads and open questions and returns `{threads, questions}`. | Context, index, recalled source event, proposal or question, or memory visible to the caller. A selected question includes `seen`, `decisions` (group id, state and ordered member ids and statuses) and, when eligible, `grouping` guidance. | `internal` |
 | `day` | `any` | Optional `since`, `specialist` | `since`, `specialists` with activity and decisions in the window | `internal` |
 | `escalate` | `owner` | `id`, `text` and one of `recommend` or `recommendText` | Updated question record with current `seen`, `decisions` as in `context` and, when eligible, `grouping` guidance | `internal` |
-| `desktop-personal` | `owner-terminal` | Journal epoch, repo, number, head. Optional base, files (page 1 to 150 with base) or demo flag (viewer's own PRs only) | State (`ok`, `changed`, `refused`, `unavailable`), read time, head and base, plus detail, files or demo for this revision; reads the viewer's own PRs or open non-draft colleague PRs directly requested from the viewer | `internal` |
+| `desktop-personal` | `owner-terminal` | Journal epoch, repo, number, head. Optional base, files (page 1 to 150; requires base without `since`), `since` (40-hex commit SHA; requires `desktop.sinceRead`) or demo flag (viewer's own PRs only) | State (`ok`, `gone`, `changed`, `refused`, `unavailable`), read time, head and base, plus detail, files, since-read diff (`since`, `rewritten`, `total`, `more`, `truncated`, `files`) or demo for this revision; reads the viewer's own PRs or open non-draft colleague PRs directly requested from the viewer | `internal` |
 | `desktop-proof` | `owner-terminal` | Journal epoch, repo, number and action. Read `detail` with optional before, or `operation` by key. Use head and seen for `record`, `correct`, `prepare` (pair), `preview` (section), `share` or `publish`. Writes require an operation key, external writes the corresponding preview token. A publication lookup returning `notObserved` offers a token for explicit `release` with that same operation, head and seen. This rechecks the PR and never writes to GitHub | [Current and previous checks](desktop.md#pr-results), publication state, Markdown or a scoped receipt. Version 1 | `internal` |
 | `desktop-review` | `owner-terminal` | Epoch, repo, number and action. Local `detail` with optional before. The newest unpaged entry may contain `earlierChoice` with prior request, question ID, text and preview. Owner `retire` takes target and preview, rechecks that exact obsolete choice locally, and atomically withdraws it with a `retired` activity referencing its ID. Only a matching receipt replays after stop. Check history on reply loss. Older clients ignore the optional field. Local `operation` by key. `preview` takes head, seen, route and text. `confirm` adds preview and operation. `check` takes target request and optional Slack ts. `revoke` takes target and its own operation key | Version 1 [outgoing request](desktop.md#first-review-request), exact preview, history or receipt. Delivery and withdrawal are independent. Only confirm can post the first request. Optional watch and activity accompany history. `activity` takes target and before. With a target, `inspect` reads the next manual item and returns a reference and preview. Supplying the preview records that exact source version as handled locally after a fresh read. The preview also serves as its idempotency key. Scope 2 binds an enabled follow-up to a specific plan and audience | `internal` |
 | `desktop-proof-file` | `owner-terminal` | Action `file`, epoch, repo, number, proof id, side, digest and byte offset at a 48 KiB boundary | One base64 chunk with total bytes, side, offset and SHA-256 | `internal` |

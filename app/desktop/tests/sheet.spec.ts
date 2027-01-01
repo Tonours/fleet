@@ -2430,3 +2430,69 @@ test.describe('Settling an objection on its sheet', () => {
     });
   });
 });
+
+test('A paused version with its detail but no file still shows the link to GitHub', { tag: '@flow' }, async ({ page }) => {
+  const first = ready();
+  const rig = await works(page, [first], {
+    adjust(board) {
+      board.desktop.personalDetail = true;
+    },
+  });
+  let detailDone = false;
+  let releaseFiles!: () => void;
+  const filesHeld = new Promise<void>((resolve) => {
+    releaseFiles = resolve;
+  });
+  const baseHandle = rig.chat.handle;
+  rig.chat.handle = (q) => {
+    if (q.personal && q.personal.files) {
+      return filesHeld.then(() => ({ version: 1, state: 'ok', head: '1'.repeat(40), base: 'main', at: new Date(now).toISOString(), files: [] }));
+    }
+    if (q.personal) {
+      detailDone = true;
+      return {
+        version: 1,
+        state: 'ok',
+        head: '1'.repeat(40),
+        base: 'main',
+        at: new Date(now).toISOString(),
+        detail: { body: '', author: 'iris', branch: 'fix', baseBranch: 'main', changed: 2, comments: { partial: false, items: [] }, threads: [], partial: false, checks: [] },
+      };
+    }
+    return baseHandle(q);
+  };
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  await expect.poll(() => detailDone).toBe(true);
+  // A newer version arrives before files load: this version becomes past with detail loaded and 0 files.
+  rig.chat.factory.orders = [{ ...first, movedAt: now + 1, pr: { ...first.pr!, head: '2'.repeat(40) }, tally: { ...first.tally, versions: 2 } }];
+  await poll(page);
+  await expect(part(page, 'Changement').getByRole('link', { name: /Lire les fichiers de la PR 241 sur GitHub/ })).toBeVisible();
+  releaseFiles();
+});
+
+test('A paused version that could not be read still shows the link to GitHub', { tag: '@flow' }, async ({ page }) => {
+  const first = ready();
+  const rig = await works(page, [first], {
+    adjust(board) {
+      board.desktop.personalDetail = true;
+    },
+  });
+  const { handle } = rig.chat;
+  rig.chat.handle = (q) => (q.personal ? Promise.resolve('unavailable') : handle(q));
+  await visit(page, 'Usine');
+  await lineOf(page, 'redirection').click();
+  const change = part(page, 'Changement');
+  await expect(change.getByText('La lecture de cette PR a échoué.')).toBeVisible();
+  rig.chat.factory.orders = [{ ...first, movedAt: now + 1, pr: { ...first.pr!, head: '2'.repeat(40) }, tally: { ...first.tally, versions: 2 } }];
+  await poll(page);
+  await expect(change.getByRole('link', { name: /Lire les fichiers de la PR 241 sur GitHub/ })).toHaveCount(1);
+});
+
+test('An order sheet act row does not set data-writes when nobody writes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pocket(page);
+  await read(page, ready());
+  await expect(act(page).locator('[data-part=does]')).toBeVisible();
+  await expect(page.locator('[data-writes]')).toHaveCount(0);
+});

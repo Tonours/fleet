@@ -1519,7 +1519,7 @@
       padding-block: 0.875rem;
       &[data-left] { opacity: 0.5 }
     }
-    .chief-way > [data-variant] { min-width: min(100%, 9.375rem) }
+    .chief-way > [data-variant] { min-width: 9.375rem }
     .chief-way + .chief-way { border-top: 1px solid var(--border) }
     .chief-thin { padding-block: 0.625rem }
     .chief-followup {
@@ -1533,7 +1533,7 @@
       }
       .chief-way {
         grid-template-columns: minmax(0, 1fr);
-        > [data-variant] { justify-self: start; margin-top: 0.5rem }
+        > [data-variant] { justify-self: start; min-width: min(100%, 9.375rem); margin-top: 0.5rem }
       }
     }
   }
@@ -2665,7 +2665,7 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 0.5rem;
       container: does / inline-size;
-      &[data-writes] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }
+      &[data-pen] { grid-template-columns: auto minmax(0, 1fr); > :nth-child(n + 3) { grid-column: 1 / -1 } }
     }
   }
 }
@@ -2719,9 +2719,9 @@
   /* An act stays on one line. Without the room for it, that it leads to GitHub is heard, and its arrow shows it. */
   [data-part=does] [data-part=where] {
     @container does (width < 17rem) { @apply sr-only }
-    [data-writes] & { @container does (width < 20.5rem) { @apply sr-only } }
+    [data-pen] & { @container does (width < 20.5rem) { @apply sr-only } }
   }
-  [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-writes] > &:first-child { width: 3rem } }
+  [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-pen] > &:first-child { width: 3rem } }
   /* Without a connection nothing says that an order still goes on. */
   [data-part=sheet][data-offline] {
     [data-part=turning] {

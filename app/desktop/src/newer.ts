@@ -14,7 +14,7 @@ export function useNewer(notes: RefObject<HTMLElement | null>, entries: readonly
   const seen = useRef(new Set<string>());
   const look = () => {
     const talk = notes.current!;
-    const said = entries.filter(({ kind }) => kind === 'said' || kind === 'reply');
+    const said = entries.filter(({ kind }) => kind === 'said' || kind === 'reply' || kind === 'peer');
     const read = new Set<string>();
     const foot = open && talk.nextElementSibling!.getClientRects()[0];
     let below = false;

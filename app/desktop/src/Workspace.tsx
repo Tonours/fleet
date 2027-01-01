@@ -746,14 +746,16 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [personalRead, readPersonal] = useState<string>();
   const [reviewRead, readReview] = useState<string>();
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
-  const visible = works.waits.find((work) =>
-    space === 'chief' ? pages.thread && work.thread === pages.thread && (pages.opened || !work.asks.length) : pull && work.pr === pull,
-  );
+  const visible = works.waits
+    .filter((work) =>
+      space === 'chief' ? pages.thread && work.thread === pages.thread && (pages.opened || !work.asks.length) : pull && work.pr === pull,
+    )
+    .map(({ key }) => key);
   const exchangeOpen = exchange && sheet && !sided && !!d.dialogue;
   exchangeRef.current = exchangeOpen;
   if (exchange && (!sheet || !d.dialogue)) setExchange(false);
   const inHand = useInHand(props.target, works, {
-    visible: visible?.key,
+    visible,
     today: day && !exchangeOpen,
     tab,
     /** In Fleet the app can show another subject than the one that its owner opened. */
@@ -764,10 +766,20 @@ export const Workspace = memo(function Workspace(props: Props) {
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
-    drafted(thread) {
+    drafted(thread, work) {
       if (space === 'chief' && thread === pages.thread) return false;
-      const to = targetOf(props, pages.find(thread));
-      return !!to && hasAgentDraft(props, to);
+      const ref = (work?.leads.to === 'agent' ? work.leads.ref : undefined) ?? pages.find(thread);
+      if (ref) {
+        const to = targetOf(props, ref);
+        return !!to && hasAgentDraft(props, to);
+      }
+      return board.desktop.missions.some((mission) =>
+        mission.members.some((member) => {
+          if (member.id !== thread || !member.generation || !member.privateRoot) return false;
+          const to = targetOf(props, { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot });
+          return !!to && hasAgentDraft(props, to);
+        }),
+      );
     },
   });
   const [listed, list] = useState(false);
@@ -2237,7 +2249,10 @@ export const Workspace = memo(function Workspace(props: Props) {
               begin(id, name);
               if (!left && !closed) acts.current.openOrder({ id, starts: true }, name);
             }}
-            chose={chose}
+            chose={() => {
+              /** Once they have left it, what was drawn there last moves nobody. */
+              if (shown.current === 'factory') chose();
+            }}
             onward={{
               next: upNext && {
                 key: upNext.key,

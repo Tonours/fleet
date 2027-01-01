@@ -1449,7 +1449,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   };
   const barSwipe: BarSwipeSpec = {
     lit: () => lit,
-    blocked: () => modalOpen() || listed || lit === 'apart',
+    blocked: () => roomy || pages.columns || modalOpen() || listed || lit === 'apart',
     target(side) {
       const places: ('day' | string)[] = ['day', ...inHand.tabs.map(({ id }) => id)];
       const i = places.indexOf(lit);

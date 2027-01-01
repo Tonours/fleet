@@ -809,7 +809,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
       if (e.cancelable) e.preventDefault();
 
       const curSpec = getSpec();
-      const canceled = e.type === 'touchcancel' || !curSpec || curSpec.blocked() || backBusy();
+      const canceled = e.type === 'touchcancel' || e.touches.length > 0 || !curSpec || curSpec.blocked() || backBusy();
       const speed = canceled ? 0 : speedOf(points, e.timeStamp);
       const wide = activeLayers?.wide || innerWidth;
       // Re-verify live bar state right before commit: a reading may have merged, closed, emptied, or replaced a tab under the finger.

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { afternoon, cause, day, portal } from './beside';
 import { order } from './factory';
-import { goBack, pocket, small } from './phone';
+import { finger, goBack, pocket, small } from './phone';
 import { here, open, poll } from './rig';
 
 const now = Date.parse('2026-12-15T10:00:00Z');
@@ -820,6 +820,59 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await page.waitForTimeout(350);
     await expect(page.getByRole('heading', { level: 1, name: 'Exporter les factures' })).toBeVisible();
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+  });
+
+  test('a second finger on the page gives the swipe up, whichever finger leaves first', { tag: '@flow' }, async ({ page }) => {
+    await setupPhone(page);
+    await openWorksFromDay(page, ['Exporter les factures']);
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
+    await expect(page.locator('#main-pane')).toHaveAttribute('style', /translateX\(-/);
+    await page.evaluate(() => {
+      const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
+      const aside = document.querySelector<HTMLElement>('[data-part=day]')!;
+      const r = bar.getBoundingClientRect();
+      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+      const on = document.elementFromPoint(x, y) ?? bar;
+      const first = new Touch({ identifier: 1, target: on, clientX: x - 190, clientY: y });
+      const second = new Touch({ identifier: 2, target: aside, clientX: 100, clientY: 300 });
+      const send = (type: string, target: Element, touches: Touch[], changed: Touch) =>
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches, targetTouches: touches.filter((t) => t.target === target), changedTouches: [changed] }));
+      send('touchstart', aside, [first, second], second);
+      send('touchend', on, [second], first);
+      send('touchend', aside, [], second);
+    });
+    await page.waitForTimeout(350);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
+    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+  });
+
+  test('a finger that swipes from a tab or from « + » presses neither', { tag: '@flow' }, async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'only Chromium plays a whole finger');
+    await setupPhone(page);
+    await openWorksFromDay(page, ['Exporter les factures', 'Thème sombre']);
+    const hand = await finger(page);
+    for (const from of ['[data-tab="order:theme"]', '[data-part=new-work]']) {
+      const box = (await page.locator(`nav[data-part=thumb] ${from}`).boundingBox())!;
+      await hand.down({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      await hand.by(0, 6, -60);
+      hand.rest(200);
+      await hand.by(0, 1, -1);
+      await hand.up();
+      await page.waitForTimeout(350);
+      await expect(here(page)).toHaveText(/^Aujourd’hui/);
+      await expect(page.locator('[data-back-leave]')).toHaveCount(0);
+    }
+  });
+
+  test('columns stay in place under a swipe of the bar', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await setupPhone(page);
+    await openWorksFromDay(page, ['Exporter les factures']);
+    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -600, steps: 6, stepMs: 16, release: false });
+    await expect(page.locator('#main-pane')).not.toHaveAttribute('style', /translateX/);
+    await releaseTouch(page, 'nav[data-part=thumb]', -600);
+    await page.waitForTimeout(350);
+    await expect(here(page)).toHaveText(/^Aujourd’hui/);
   });
 
   test('swiping on page content never switches works, and bar tap and close cross still work', { tag: '@flow' }, async ({ page }) => {

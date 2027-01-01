@@ -1492,23 +1492,15 @@ impl Orders {
         Err(of(Unread::later(why.into())))
     }
 
-    /// The checks of `pull` as they are now, and whether one still runs, all asked at
-    /// once with the PRs of the order, the base and what that asks for. None when one of
-    /// these moved.
+    /// The checks of `pull` as they are now, and whether one still runs, asked at once
+    /// with the base and what that asks for. The PRs of the order come last: another one
+    /// can open while the checks are read. None when one of these moved.
     async fn rest_now(
         &self,
         rest: &Rest<'_>,
         order: &Order,
         pull: &Pull,
     ) -> Result<Option<(Pull, bool)>, Unread> {
-        let listed = async {
-            let mut lists = Lists::default();
-            for branch in &order.branches {
-                let prs = own(&rest.prs(branch).await?, &order.created_at)?;
-                lists.add(order, branch, Ok(prs));
-            }
-            Ok::<_, Unread>(lists)
-        };
         let reported = async {
             let (commit, turns) = rest.commit(&pull.head).await?;
             let suites = match pull.unruled {
@@ -1517,8 +1509,13 @@ impl Orders {
             };
             Ok::<_, Unread>((commit, suites))
         };
-        let (lists, base, reported) = tokio::join!(listed, rest.base(&pull.base), reported);
-        let (mut lists, base, (commit, suites)) = (lists?, base?, reported?);
+        let (base, reported) = tokio::join!(rest.base(&pull.base), reported);
+        let (base, (commit, suites)) = (base?, reported?);
+        let mut lists = Lists::default();
+        for branch in &order.branches {
+            let prs = own(&rest.prs(branch).await?, &order.created_at)?;
+            lists.add(order, branch, Ok(prs));
+        }
         let at = |pr: &&Value| {
             pr["number"] == pull.number
                 && pr["state"] == *pull.state

@@ -861,7 +861,7 @@ impl Line {
     fn pull(&self, change: impl FnOnce(&mut Value)) -> Value {
         let head = self.head();
         let mut pull = json!({
-            "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+            "id": "PR_7", "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
             "isDraft": true, "isCrossRepository": false, "headRefOid": head, "baseRefName": "main",
             "headRefName": self.branch,
             "mergeCommit": null, "createdAt": "2999-01-01T00:00:00Z",
@@ -1713,6 +1713,8 @@ fn a_base_that_requires_checks_costs_one_request() {
             .calls()
             .iter()
             .filter(|call| call["argv"][1] == "graphql")
+            // Fleet then asks for the PR by its number, to take it out of draft.
+            .filter(|call| call["argv"][2] != "-F" && call["argv"][3] != "id=PR_7")
             .count();
         assert_eq!(reads, 1);
         let shown = show(&orders, &line.id);
@@ -9081,6 +9083,7 @@ fn changes_during_the_last_reads(again: bool) {
             "last checks",
             "last folder",
             "second PR",
+            "late second PR",
         ] {
             let line = Line::new(HANDED).await;
             line.hand_plan();
@@ -9111,7 +9114,7 @@ fn changes_during_the_last_reads(again: bool) {
                     (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
                 }
                 // The newest comes first, and a branch has one PR at most to each base.
-                "second PR" => {
+                "second PR" | "late second PR" => {
                     let mut second = pull.clone();
                     second["number"] = json!(8);
                     second["base"]["ref"] = json!("next");
@@ -9164,6 +9167,7 @@ fn changes_during_the_last_reads(again: bool) {
                 "last checks" => turns_after(&mut now, "check-runs", 2),
                 // Each read lists the PRs before the checks, and again after them.
                 "second PR" => turns_after(&mut now, "/pulls?", 4),
+                "late second PR" => turns_after(&mut now, "/actions/runs", 3),
                 _ => {}
             }
             line.gh.set(&json!({ "routes": now }));

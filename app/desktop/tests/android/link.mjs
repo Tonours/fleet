@@ -140,24 +140,36 @@ async function turnBack() {
     throw new Error(JSON.stringify({ full, ...now }));
   });
   shell('input keyevent BACK');
-  await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
-  await page.touch('textbox', /^Message à Fleet$/);
-  await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
-    !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
-      .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
-  const up = await top();
-  shell('input keyevent BACK');
-  const point = await until('the field on its way down', async () => {
-    const now = await page.evaluate(`(() => {
-      const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
-      return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height / 2 };
-    })()`);
-    if (now.height === full && now.clips && now.top >= (up + before) / 2) return { x: now.x, y: now.y };
-    throw new Error(JSON.stringify({ full, up, before, ...now }));
-  });
-  await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-  await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await until('the field back above the keyboard', async () => (await typing()) && Math.abs(await top() - up) < 2);
+  /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
+  const tapped = async () => {
+    await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
+    await page.touch('textbox', /^Message à Fleet$/);
+    await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
+      !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
+        .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
+    const up = await top();
+    shell('input keyevent BACK');
+    const point = await until('the field on its way down', async () => {
+      const now = await page.evaluate(`(() => {
+        const { left, top, width, height } = document.querySelector('${message}').getBoundingClientRect();
+        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top, x: left + width / 2, y: top + height / 2 };
+      })()`);
+      if (now.height === full && now.clips && now.top >= (up + before) / 2) return { x: now.x, y: now.y };
+      throw new Error(JSON.stringify({ full, up, before, ...now }));
+    });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    return until('the field back above the keyboard, or a tap that missed it', async () => {
+      const now = await page.evaluate(`(() => {
+        const field = document.querySelector('${message}');
+        return { height: innerHeight, screen: screen.height, top: field.getBoundingClientRect().top, held: document.activeElement === field };
+      })()`);
+      if (!now.held) return 'missed';
+      if (now.height < now.screen * 0.8 && Math.abs(now.top - up) < 2) return 'back';
+      throw new Error(JSON.stringify({ up, before, ...now }));
+    });
+  };
+  for (let left = 3; (await tapped()) === 'missed'; left--) assert.ok(left > 1, 'three taps fell beside the field');
 }
 
 if (draws)

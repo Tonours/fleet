@@ -185,6 +185,10 @@ fn job_answer(root: &Path, call: &Call, rest: &str, mut pull: Value) -> Reply {
             pull["headRefOid"] = json!("e".repeat(40));
             save(root, "pull", &pull.to_string());
         }
+        if has("base_on_log") {
+            pull["baseRefOid"] = json!("d".repeat(40));
+            save(root, "pull", &pull.to_string());
+        }
         if has("withdraw_on_log") {
             pull["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
             save(root, "pull", &pull.to_string());

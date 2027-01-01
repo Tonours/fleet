@@ -224,19 +224,26 @@ head, returns `refused`. A moved head or optional base returns `changed`.
 An unreachable GitHub, incomplete check list or expired log returns
 `unavailable`.
 
-Only GitHub Actions jobs have a log: any other failed check returns `state: "ok"`
-with `log.actions: false`, its `name`, `status`, sanitized HTTPS `url` (or
-`null`), empty `failedSteps` and `lines`, and `truncated: false`. For a failed
-GitHub Actions job, `log.actions` is `true`, `step` names the first failed step,
-`failedSteps` lists up to 20 failed step names in order, and `lines` holds the
-end of that step (from its last `##[error]` backwards, else its last lines) up
-to 120 lines and 16 KiB total, each line cut at 512 bytes. The download stops
-at 2 MiB with the 12 s timeout of its siblings. Timestamps and ANSI/control
+Only GitHub Actions jobs (check runs owned by `github-actions` whose
+`detailsUrl` points to `/actions/runs/<run>/job/<job>`) have a log: any other
+failed check (including API check runs created under `github-actions`) returns
+`state: "ok"` with `log.actions: false`, its `name`, `status`, sanitized HTTPS
+`url` (or `null`), empty `failedSteps` and `lines`, and `truncated: false`.
+When several checks share that name on `head`, only failed ones are considered;
+if several failed, the latest GitHub Actions job (highest job ID) is chosen and
+`log.url` identifies which one. For a failed GitHub Actions job, `log.actions`
+is `true`, `step` names the first failed step, `failedSteps` lists up to 20
+failed step names in order, and `lines` holds the end of that step (from its
+last `##[error]` backwards, else its last lines) up to 120 lines and 16 KiB
+total, each line cut at 512 bytes. The stream stops at 32 MiB with the 12 s
+timeout of its siblings; reaching either limit before the failing step ends
+returns `unavailable` rather than a middle excerpt. Timestamps and ANSI/control
 sequences are removed, tabs expand to four spaces, invalid UTF-8 becomes U+FFFD,
 bidirectional marks are rendered visibly as `[U+XXXX]`, and `truncated` reports
-whether the download or excerpt was cut. Log text is untrusted and is never
-written to SQLite, a file, the daemon log, an event or an agent, nor cached
-beyond the single reply.
+whether lines or characters of the failing step were omitted (or whether
+same-name steps overlapped in time). Log text is untrusted and is never written
+to SQLite, a file, the daemon log, an event or an agent, nor cached beyond the
+single reply.
 
 ## Decision data
 

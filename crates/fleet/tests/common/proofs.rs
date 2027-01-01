@@ -2430,3 +2430,206 @@ fn check_log_retries_without_escape_flag_on_older_gh() {
         assert_eq!(calls(&f, "actions/jobs/401/logs"), 3);
     });
 }
+
+#[test]
+fn check_log_github_actions_non_job_check_keeps_name_and_link() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        set_checks(
+            &mut pr,
+            json!([
+                {
+                    "__typename": "CheckRun",
+                    "databaseId": 777,
+                    "name": "junit-report",
+                    "status": "COMPLETED",
+                    "conclusion": "FAILURE",
+                    "detailsUrl": "https://github.com/acme/app/runs/777",
+                    "checkSuite": {
+                        "app": { "slug": "github-actions" },
+                        "workflowRun": { "databaseId": 10 }
+                    }
+                },
+                {
+                    "__typename": "CheckRun",
+                    "databaseId": 778,
+                    "name": "mismatched-job",
+                    "status": "COMPLETED",
+                    "conclusion": "FAILURE",
+                    "detailsUrl": "https://github.com/acme/app/actions/runs/10/job/999",
+                    "checkSuite": {
+                        "app": { "slug": "github-actions" },
+                        "workflowRun": { "databaseId": 10 }
+                    }
+                }
+            ]),
+            false,
+        );
+        write(&f, &pr);
+
+        let report = get(check_log_req(&f, &pr, "junit-report")).await.unwrap();
+        assert_eq!(report["state"], "ok", "{report}");
+        assert_eq!(report["log"]["actions"], false);
+        assert_eq!(report["log"]["name"], "junit-report");
+        assert_eq!(report["log"]["url"], "https://github.com/acme/app/runs/777");
+        assert_eq!(report["log"]["lines"], json!([]));
+
+        let mismatched = get(check_log_req(&f, &pr, "mismatched-job")).await.unwrap();
+        assert_eq!(mismatched["state"], "ok", "{mismatched}");
+        assert_eq!(mismatched["log"]["actions"], false);
+        assert_eq!(
+            mismatched["log"]["url"],
+            "https://github.com/acme/app/actions/runs/10/job/999"
+        );
+
+        let log = fs::read_to_string(f.bin.join("calls")).unwrap();
+        assert!(!log.contains("actions/jobs/"), "unexpected job call: {log}");
+    });
+}
+
+#[test]
+fn check_log_guards_order_repo_job_id_rollup_oid_base_and_latest_check() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let get = |q| api.call("desktop-personal", None, Some(q));
+
+        let mut pr = read(&f);
+        let head = pr["headRefOid"].clone();
+        set_checks(
+            &mut pr,
+            json!([actions_check(401, "tests", "FAILURE")]),
+            false,
+        );
+        pr["author"] = json!({"login": "fleet-bot"});
+        pr["isDraft"] = json!(true);
+        pr["reviewRequests"] = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        write(&f, &pr);
+
+        let thread = NewThread {
+            id: "t-other-repo".into(),
+            project: "other".into(),
+            slug: "other-repo".into(),
+            repo: Some(f._dir.path().to_string_lossy().into()),
+            dir: f._dir.path().to_string_lossy().into(),
+            task: "other repo order".into(),
+            created_by: "owner".into(),
+            kind: None,
+            parent: None,
+            harness: None,
+            profile: None,
+            model: None,
+            effort: None,
+            done_when: None,
+        };
+        let order = NewOrder {
+            id: "o-other-repo".into(),
+            request: "req-other-repo".into(),
+            tier: "standard".into(),
+            recipe: "{}".into(),
+            recipe_digest: "d".into(),
+            expectations: serde_json::Map::new(),
+        };
+        f.storage.record_order_thread(&thread, &order).unwrap();
+        let saved = f.storage.order("o-other-repo").unwrap().unwrap();
+        let seen = json!({
+            "number": 7,
+            "url": "https://github.com/other/repo/pull/7",
+            "head": head
+        })
+        .to_string();
+        f.storage
+            .observe_order(&saved, OrderPhase::Checking, Some(&seen), &json!({}))
+            .unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "refused"
+        );
+
+        pr["author"] = json!({"login": "owner"});
+        pr["isDraft"] = json!(false);
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("job_401"),
+            json!({
+                "id": 999,
+                "head_sha": head,
+                "status": "completed",
+                "conclusion": "failure",
+                "name": "tests",
+                "steps": []
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        fs::remove_file(f.bin.join("job_401")).unwrap();
+
+        let mut bad_rollup = pr.clone();
+        bad_rollup["commits"]["nodes"][0]["commit"]["oid"] = json!("f".repeat(40));
+        write(&f, &bad_rollup);
+        assert_eq!(
+            get(check_log_req(&f, &pr, "tests")).await.unwrap()["state"],
+            "unavailable"
+        );
+        write(&f, &pr);
+
+        fs::write(f.bin.join("base_on_log"), "").unwrap();
+        let moved_base = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(moved_base["state"], "changed", "{moved_base}");
+        assert!(moved_base.get("log").is_none());
+        fs::remove_file(f.bin.join("base_on_log")).unwrap();
+        write(&f, &pr);
+
+        fs::write(
+            f.bin.join("log_401"),
+            "2026-12-15T10:00:15.0000000Z ##[error]older run\n",
+        )
+        .unwrap();
+        fs::write(
+            f.bin.join("log_409"),
+            "2026-12-15T10:00:15.0000000Z ##[error]latest run\n",
+        )
+        .unwrap();
+
+        set_checks(
+            &mut pr,
+            json!([
+                actions_check(410, "tests", "SUCCESS"),
+                actions_check(401, "tests", "FAILURE"),
+            ]),
+            false,
+        );
+        write(&f, &pr);
+        let failed_only = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+        assert_eq!(failed_only["state"], "ok", "{failed_only}");
+        assert_eq!(failed_only["log"]["lines"], json!(["##[error]older run"]));
+
+        for pair in [
+            json!([
+                actions_check(401, "tests", "FAILURE"),
+                actions_check(409, "tests", "FAILURE"),
+            ]),
+            json!([
+                actions_check(409, "tests", "FAILURE"),
+                actions_check(401, "tests", "FAILURE"),
+            ]),
+        ] {
+            set_checks(&mut pr, pair, false);
+            write(&f, &pr);
+            let latest = get(check_log_req(&f, &pr, "tests")).await.unwrap();
+            assert_eq!(latest["state"], "ok", "{latest}");
+            assert_eq!(
+                latest["log"]["url"],
+                "https://github.com/acme/app/actions/runs/10/job/409"
+            );
+            assert_eq!(latest["log"]["lines"], json!(["##[error]latest run"]));
+        }
+    });
+}

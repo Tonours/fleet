@@ -2,7 +2,7 @@
 //! request's exact head commit. Untrusted text stays in memory for the single
 //! reply and is never persisted, logged, or forwarded to an agent.
 use super::github::ReadPull;
-use super::personal::{PERSONAL_READ, cut_bytes, https_url, is_bidi};
+use super::personal::{PERSONAL_READ, https_url, is_bidi};
 use super::*;
 use crate::daemon::{gh, threads::env_with_gh};
 use crate::exec::spawn;
@@ -21,7 +21,6 @@ const MAX_DOWNLOAD_BYTES: usize = 32 * 1024 * 1024;
 const MAX_STDERR_BYTES: usize = 4 * 1024;
 const MAX_FAILED_STEPS: usize = 20;
 const MAX_STEP_NAME_BYTES: usize = 256;
-const MORE_PAGES: usize = 9;
 const LOG_TIMEOUT_MS: u64 = 12_000;
 
 const CHECK_READ: &str = "query PersonalCheck($owner:String!,$name:String!,$number:Int!) {
@@ -37,34 +36,12 @@ const CHECK_READ: &str = "query PersonalCheck($owner:String!,$name:String!,$numb
       commits(last:1) { nodes { commit {
         oid
         statusCheckRollup { contexts(first:100) {
-          pageInfo { hasNextPage endCursor }
+          pageInfo { hasNextPage }
           nodes {
             __typename
             ... on CheckRun {
               databaseId name status conclusion detailsUrl
-              checkSuite { app { slug } workflowRun { databaseId } }
-            }
-            ... on StatusContext { context state targetUrl }
-          }
-        }}
-      }}}
-    }
-  }
-}";
-
-const CHECK_MORE: &str =
-    "query PersonalCheckMore($owner:String!,$name:String!,$number:Int!,$after:String!) {
-  repository(owner:$owner,name:$name) {
-    pullRequest(number:$number) {
-      commits(last:1) { nodes { commit {
-        oid
-        statusCheckRollup { contexts(first:100,after:$after) {
-          pageInfo { hasNextPage endCursor }
-          nodes {
-            __typename
-            ... on CheckRun {
-              databaseId name status conclusion detailsUrl
-              checkSuite { app { slug } workflowRun { databaseId } }
+              checkSuite { app { slug } }
             }
             ... on StatusContext { context state targetUrl }
           }
@@ -145,10 +122,6 @@ impl LineBuffer {
         self.error_snapshot.is_some()
     }
 
-    fn is_empty(&self) -> bool {
-        self.tail.is_empty() && self.error_snapshot.is_none()
-    }
-
     fn finalize(self, ambiguous: bool) -> Excerpt {
         let (source, dropped_before, dropped_after) = match self.error_snapshot {
             Some(snapshot) => (
@@ -189,11 +162,9 @@ struct LogCollector {
     raw_line: Vec<u8>,
     raw_line_overflow: bool,
     first_line: bool,
-    saw_any_ts: bool,
     current_ts: Option<i64>,
     stopped_at_step_end: bool,
     step_lines: LineBuffer,
-    fallback_lines: LineBuffer,
 }
 
 impl LogCollector {
@@ -203,11 +174,9 @@ impl LogCollector {
             raw_line: Vec::new(),
             raw_line_overflow: false,
             first_line: true,
-            saw_any_ts: false,
             current_ts: None,
             stopped_at_step_end: false,
             step_lines: LineBuffer::default(),
-            fallback_lines: LineBuffer::default(),
         }
     }
 
@@ -259,7 +228,6 @@ impl LogCollector {
         }
         let (ts, rest) = strip_timestamp(line);
         if let Some(ms) = ts {
-            self.saw_any_ts = true;
             self.current_ts = Some(ms);
         }
         let (clean, cut) = sanitize_line(rest, MAX_LINE_BYTES);
@@ -268,10 +236,6 @@ impl LogCollector {
             self.step_lines.push(clean, line_cut);
             return;
         };
-        if !self.saw_any_ts {
-            self.fallback_lines.push(clean, line_cut);
-            return;
-        }
         let Some(ts) = self.current_ts else {
             return;
         };
@@ -294,12 +258,7 @@ impl LogCollector {
             self.finish_line();
         }
         let ambiguous = self.window.as_ref().is_some_and(|w| w.ambiguous);
-        let chosen = if self.window.is_some() && !self.saw_any_ts && self.step_lines.is_empty() {
-            self.fallback_lines
-        } else {
-            self.step_lines
-        };
-        chosen.finalize(ambiguous)
+        self.step_lines.finalize(ambiguous)
     }
 }
 
@@ -313,50 +272,13 @@ fn starts_next_step(clean: &str, next_name: Option<&str>) -> bool {
 /// Strips a leading GitHub Actions UTC ISO-8601 timestamp and optional single
 /// separating space, returning the parsed Unix millisecond timestamp.
 fn strip_timestamp(line: &str) -> (Option<i64>, &str) {
-    let bytes = line.as_bytes();
-    if bytes.len() < 20 {
-        return (None, line);
-    }
-    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
-    if !digits(0..4)
-        || bytes[4] != b'-'
-        || !digits(5..7)
-        || bytes[7] != b'-'
-        || !digits(8..10)
-        || bytes[10] != b'T'
-        || !digits(11..13)
-        || bytes[13] != b':'
-        || !digits(14..16)
-        || bytes[16] != b':'
-        || !digits(17..19)
+    let (head, rest) = line.split_once(' ').unwrap_or((line, ""));
+    if head.ends_with('Z')
+        && let Some(ms) = parse_ms(head)
     {
-        return (None, line);
+        return (Some(ms), rest);
     }
-    let mut idx = 19;
-    if bytes.get(idx) == Some(&b'.') {
-        idx += 1;
-        let frac_start = idx;
-        while bytes.get(idx).is_some_and(u8::is_ascii_digit) {
-            idx += 1;
-        }
-        let frac_len = idx - frac_start;
-        if !(1..=9).contains(&frac_len) {
-            return (None, line);
-        }
-    }
-    if bytes.get(idx) != Some(&b'Z') {
-        return (None, line);
-    }
-    let end = idx + 1;
-    let rest = match bytes.get(end) {
-        None => "",
-        Some(&b' ') => &line[end + 1..],
-        Some(_) => return (None, line),
-    };
-    match parse_ms(&line[..end]) {
-        Some(ms) => (Some(ms), rest),
-        None => (None, line),
-    }
+    (None, line)
 }
 
 /// Removes ANSI/terminal escape sequences and control characters, expands tabs
@@ -404,10 +326,8 @@ fn strip_ansi(input: &str) -> String {
         Plain,
         Esc,
         Csi,
-        Osc,
-        OscEsc,
-        StringSeq,
-        StringEsc,
+        StringSeq { bel_ends: bool },
+        StringEsc { bel_ends: bool },
         EscIntermediate,
     }
     let mut out = String::with_capacity(input.len());
@@ -417,14 +337,16 @@ fn strip_ansi(input: &str) -> String {
             Mode::Plain => match ch {
                 '\x1b' => mode = Mode::Esc,
                 '\u{009B}' => mode = Mode::Csi,
-                '\u{009D}' => mode = Mode::Osc,
-                '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => mode = Mode::StringSeq,
+                '\u{009D}' => mode = Mode::StringSeq { bel_ends: true },
+                '\u{0090}' | '\u{0098}' | '\u{009E}' | '\u{009F}' => {
+                    mode = Mode::StringSeq { bel_ends: false };
+                }
                 _ => out.push(ch),
             },
             Mode::Esc => match ch {
                 '[' => mode = Mode::Csi,
-                ']' => mode = Mode::Osc,
-                'P' | 'X' | '^' | '_' => mode = Mode::StringSeq,
+                ']' => mode = Mode::StringSeq { bel_ends: true },
+                'P' | 'X' | '^' | '_' => mode = Mode::StringSeq { bel_ends: false },
                 '\x20'..='\x2F' => mode = Mode::EscIntermediate,
                 '\x30'..='\x7E' => mode = Mode::Plain,
                 '\x1b' => mode = Mode::Esc,
@@ -442,25 +364,16 @@ fn strip_ansi(input: &str) -> String {
                 '\x1b' => mode = Mode::Esc,
                 _ => mode = Mode::Plain,
             },
-            Mode::Osc => match ch {
-                '\x07' | '\u{009C}' => mode = Mode::Plain,
-                '\x1b' => mode = Mode::OscEsc,
-                _ => {}
-            },
-            Mode::OscEsc => match ch {
-                '\\' => mode = Mode::Plain,
-                '\x1b' => mode = Mode::OscEsc,
-                _ => mode = Mode::Osc,
-            },
-            Mode::StringSeq => match ch {
+            Mode::StringSeq { bel_ends } => match ch {
                 '\u{009C}' => mode = Mode::Plain,
-                '\x1b' => mode = Mode::StringEsc,
+                '\x07' if bel_ends => mode = Mode::Plain,
+                '\x1b' => mode = Mode::StringEsc { bel_ends },
                 _ => {}
             },
-            Mode::StringEsc => match ch {
+            Mode::StringEsc { bel_ends } => match ch {
                 '\\' => mode = Mode::Plain,
-                '\x1b' => mode = Mode::StringEsc,
-                _ => mode = Mode::StringSeq,
+                '\x1b' => mode = Mode::StringEsc { bel_ends },
+                _ => mode = Mode::StringSeq { bel_ends },
             },
         }
     }
@@ -468,8 +381,7 @@ fn strip_ansi(input: &str) -> String {
 }
 
 fn sanitize_label(raw: &str, max_bytes: usize) -> String {
-    let (clean, _) = sanitize_line(raw, max_bytes);
-    cut_bytes(&clean, max_bytes).0.to_owned()
+    sanitize_line(raw, max_bytes).0
 }
 
 fn is_failed_conclusion(conclusion: &str) -> bool {
@@ -517,12 +429,7 @@ fn extract_steps(job: &Value) -> (Option<String>, Vec<String>, Option<StepWindow
                 .filter(|name| !name.is_empty())
         })
         .collect();
-    let target_idx = failed_indices.first().copied().or_else(|| {
-        steps
-            .iter()
-            .position(|step| step["status"].as_str() == Some("in_progress"))
-    });
-    let Some(idx) = target_idx else {
+    let Some(&idx) = failed_indices.first() else {
         return (None, failed_steps, None);
     };
     let target = steps[idx];
@@ -583,7 +490,38 @@ fn extract_steps(job: &Value) -> (Option<String>, Vec<String>, Option<StepWindow
     (step_name, failed_steps, window)
 }
 
-fn collect_matching_check(nodes: &[Value], wanted: &str, best: &mut Option<MatchedCheck>) {
+/// Matches a real GitHub Actions job URL for `repo` and `job_id`, excluding
+/// API-created check runs owned by the `github-actions` app that have no job.
+fn is_actions_job_url(url: &Value, repo: &str, job_id: i64) -> bool {
+    let Some(raw) = url.as_str() else {
+        return false;
+    };
+    let Some(after_scheme) = raw.strip_prefix("https://") else {
+        return false;
+    };
+    let Some((host, path)) = after_scheme.split_once('/') else {
+        return false;
+    };
+    if !host.eq_ignore_ascii_case("github.com") {
+        return false;
+    }
+    let path = path.split(['?', '#']).next().unwrap_or(path);
+    let parts: Vec<&str> = path.split('/').collect();
+    let [owner, name, "actions", "runs", run_id, "job", id] = parts.as_slice() else {
+        return false;
+    };
+    format!("{owner}/{name}").eq_ignore_ascii_case(repo)
+        && !run_id.is_empty()
+        && run_id.bytes().all(|b| b.is_ascii_digit())
+        && id.parse::<i64>().ok() == Some(job_id)
+}
+
+fn collect_matching_check(
+    nodes: &[Value],
+    repo: &str,
+    wanted: &str,
+    best: &mut Option<MatchedCheck>,
+) {
     for node in nodes {
         let is_check_run =
             node["__typename"].as_str() == Some("CheckRun") || node["name"].is_string();
@@ -598,13 +536,12 @@ fn collect_matching_check(nodes: &[Value], wanted: &str, best: &mut Option<Match
                 continue;
             }
             let url = https_url(&node["detailsUrl"]);
-            let app_slug = node["checkSuite"]["app"]["slug"].as_str();
-            let has_workflow_run = node["checkSuite"]["workflowRun"]["databaseId"]
-                .as_i64()
-                .is_some();
-            let is_actions = matches!(app_slug, Some("github-actions"))
-                || (app_slug.is_none() && has_workflow_run);
-            if is_actions && let Some(job_id) = node["databaseId"].as_i64().filter(|&id| id > 0) {
+            let is_actions_app =
+                node["checkSuite"]["app"]["slug"].as_str() == Some("github-actions");
+            if is_actions_app
+                && let Some(job_id) = node["databaseId"].as_i64().filter(|&id| id > 0)
+                && is_actions_job_url(&url, repo, job_id)
+            {
                 let replace = match best {
                     Some(MatchedCheck::Actions {
                         job_id: prev_id, ..
@@ -780,13 +717,7 @@ async fn stream_bounded_log(
 }
 
 impl Proofs {
-    async fn find_failed_check(
-        &self,
-        k: &Pull,
-        pr: &Value,
-        head: &str,
-        wanted: &str,
-    ) -> CheckLookup {
+    fn find_failed_check(repo: &str, pr: &Value, head: &str, wanted: &str) -> CheckLookup {
         let commit = &pr["commits"]["nodes"][0]["commit"];
         if commit["oid"].as_str() != Some(head) {
             return CheckLookup::Unavailable;
@@ -800,51 +731,8 @@ impl Proofs {
             return CheckLookup::Unavailable;
         };
         let mut best = None;
-        collect_matching_check(nodes, wanted, &mut best);
-        let mut has_next = contexts["pageInfo"]["hasNextPage"].as_bool() != Some(false);
-        let mut cursor = contexts["pageInfo"]["endCursor"]
-            .as_str()
-            .map(str::to_owned);
-        let Some((owner, name)) = k.repo.split_once('/') else {
-            return CheckLookup::Unavailable;
-        };
-        let mut pages = 0;
-        while has_next && pages < MORE_PAGES {
-            let Some(after) = cursor.take() else {
-                return CheckLookup::Unavailable;
-            };
-            let Some(reply) = self
-                .api(
-                    "graphql",
-                    "POST",
-                    Some(json!({
-                        "query": CHECK_MORE,
-                        "variables": { "owner": owner, "name": name, "number": k.number, "after": after }
-                    })),
-                )
-                .await
-            else {
-                return CheckLookup::Unavailable;
-            };
-            if !reply["errors"].is_null() {
-                return CheckLookup::Unavailable;
-            }
-            let page_commit =
-                &reply["data"]["repository"]["pullRequest"]["commits"]["nodes"][0]["commit"];
-            if page_commit["oid"].as_str() != Some(head) {
-                return CheckLookup::Unavailable;
-            }
-            let page_ctx = &page_commit["statusCheckRollup"]["contexts"];
-            let Some(page_nodes) = page_ctx["nodes"].as_array() else {
-                return CheckLookup::Unavailable;
-            };
-            collect_matching_check(page_nodes, wanted, &mut best);
-            has_next = page_ctx["pageInfo"]["hasNextPage"].as_bool() != Some(false);
-            cursor = page_ctx["pageInfo"]["endCursor"]
-                .as_str()
-                .map(str::to_owned);
-            pages += 1;
-        }
+        collect_matching_check(nodes, repo, wanted, &mut best);
+        let has_next = contexts["pageInfo"]["hasNextPage"].as_bool() != Some(false);
         match best {
             Some(found) => CheckLookup::Found(found),
             None if has_next => CheckLookup::Unavailable,
@@ -868,7 +756,7 @@ impl Proofs {
         if head != remote.head || base.is_some_and(|b| b != remote.base) {
             return Ok(state("changed"));
         }
-        let matched = match self.find_failed_check(k, &pr, &remote.head, wanted).await {
+        let matched = match Self::find_failed_check(&k.repo, &pr, &remote.head, wanted) {
             CheckLookup::Found(found) => found,
             CheckLookup::Refused => return Ok(state("refused")),
             CheckLookup::Unavailable => return Ok(state("unavailable")),

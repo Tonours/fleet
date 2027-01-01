@@ -113,7 +113,7 @@ pub(super) fn https_url(v: &Value) -> Value {
     Value::String(u.to_owned())
 }
 
-pub(super) fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
+fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
         return (s, false);
     }

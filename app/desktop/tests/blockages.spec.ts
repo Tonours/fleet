@@ -414,7 +414,7 @@ test('G5c · the menu leads to both observations by the page of their machine, a
   const items = page.getByRole('menuitem');
   await source(page).focus();
   await page.keyboard.press('Enter');
-  await expect(items).toHaveText(['Tous les sujets', /^Ce poste/, /^macbook-work/, /^Lire à nouveau/, /^Raccourcis/]);
+  await expect(items).toHaveText(['Tous les sujets', /^Ce poste/, /^macbook-work/, /^Lire à nouveau/, 'Appairer un téléphone', /^Raccourcis/]);
   await expect(items.nth(0)).toBeFocused();
   // Opening it or leaving it reads nothing, and no letter leaves the space.
   await page.keyboard.press('p');

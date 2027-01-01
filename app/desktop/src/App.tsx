@@ -227,7 +227,7 @@ export default function App({ forgotten }: {
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
   const factory = !!board?.desktop && space === spaces.factory;
-  const today = !!board?.desktop && (space === spaces.day || space === spaces.machine);
+  const today = !!board?.desktop && (space === spaces.day || space === spaces.machine || space === spaces.settled);
   const beside = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
   const typing = useKeyboard();

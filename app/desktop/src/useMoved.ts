@@ -39,6 +39,8 @@ export function useMoved(
     mark(told.reading);
   }
 
+  const ownDecided = present?.decided;
+  const hasOwnDecided = !!ownDecided && (ownDecided.items.length > 0 || ownDecided.proposals > 0);
   const shown = (messages: readonly Telling[]) => (column ? messages.filter(({ opening }) => !opening) : messages);
   return {
     /** The conversation, or the third column, tells this opening: a later reading that fails takes nothing from it. */
@@ -61,6 +63,9 @@ export function useMoved(
     threads: lists === null ? [] : lists?.visit === visit && present ? present.threads : null,
     /** The moved subjects with mission identity, failures first. */
     subjects: lists === null ? [] : lists?.visit === visit && present ? present.subjects : null,
+    /** What was decided for the owner: matches the Chief's link even after a quiet return. */
+    decided: hasOwnDecided ? ownDecided : (told?.decided?.decided ?? ownDecided),
+    decidedBoard: hasOwnDecided ? held?.last.board : (told?.decided?.board ?? held?.last.board),
     act,
   };
 }

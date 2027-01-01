@@ -36,6 +36,7 @@ import {
   type ReviewRun,
 } from './reviewState';
 import { githubDate } from './Work';
+import { useHand } from './Day';
 import { ReviewTracking } from './ReviewTracking';
 
 export { followedReviews } from './reviewState';
@@ -255,11 +256,30 @@ export function FollowedReviews({
   const d = board.desktop;
   const { items, archive, next, gaps, busy, error, load } = data;
   const requestsUnavailable = !board.prs?.requests;
-  const followed = items
-    .filter((item) => !item.group.requested && !shown.has(pullKey('personal', item.group)))
-    .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0));
+  const followed = useMemo(
+    () =>
+      items
+        .filter((item) => !item.group.requested && !shown.has(pullKey('personal', item.group)))
+        .sort((a, b) => Number(b.causes.length > 0) - Number(a.causes.length > 0)),
+    [items, shown],
+  );
   const alertedCount = followed.filter((item) => item.causes.length > 0).length;
   const [expanded, setExpanded] = useState(() => unfolded.current.includes('followed-reviews'));
+  const foldHand = useHand(`${expanded}:${archive.length}`);
+  const [drawn, setDrawn] = useState(followed);
+  const scroller = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('#day-pane [data-part=day]') : null;
+  const freeze = foldHand.on && (scroller?.scrollTop ?? 0) === 0;
+  const visibleItems = useMemo(() => {
+    if (!freeze) return followed;
+    const byKey = new Map(followed.map((item) => [pullKey('reviews', item.group), item]));
+    return drawn.map((old) => byKey.get(pullKey('reviews', old.group)) ?? old);
+  }, [freeze, followed, drawn]);
+  useLayoutEffect(() => {
+    if (!freeze && drawn !== followed) setDrawn(followed);
+  }, [freeze, followed, drawn]);
+  const pendingCount = freeze
+    ? followed.filter((item) => !drawn.some((old) => pullKey('reviews', old.group) === pullKey('reviews', item.group))).length
+    : 0;
   if (!followed.length && !requestsUnavailable && !gaps.length && !next && !error && !archive.length) return null;
 
   const hintParts = [
@@ -300,9 +320,9 @@ export function FollowedReviews({
             Relevé incomplet · {gaps.join(' · ')}
           </p>
         )}
-        {followed.length > 0 && (
-          <div className="divide-y divide-border">
-            {followed.map((item) => {
+        {visibleItems.length > 0 && (
+          <div className="divide-y divide-border" {...foldHand.list}>
+            {visibleItems.map((item) => {
               const rowKey = pullKey('reviews', item.group);
               return (
                 <Button
@@ -336,6 +356,11 @@ export function FollowedReviews({
         )}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
           <p className="m-0">{d.history.total} enregistrements conservés</p>
+          {pendingCount > 0 && (
+            <Button variant="link" className="h-auto border-0 px-0 py-1 text-xs no-underline" onClick={foldHand.release}>
+              {pendingCount} relecture{pendingCount > 1 ? 's' : ''} de plus
+            </Button>
+          )}
           {error && <p role="status" className="m-0 text-foreground">{error}</p>}
           {next && (
             <Button

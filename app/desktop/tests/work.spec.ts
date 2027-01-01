@@ -586,12 +586,13 @@ test('A review that arrives above leaves the row under the eyes where it is', { 
   const list = day(page);
   await list.getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /\d+ autres/ }).click();
   const row = list.getByRole('button', { name: /Page 12\b/ });
-  await row.focus();
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(list).not.toHaveAttribute('data-hand');
   const before = (await row.boundingBox())!.y;
   more = 6;
   await poll(page);
-  await expect(list.getByRole('button', { name: '6 travaux de plus' })).toBeVisible();
+  await expect(list.getByRole('button', { name: /Nouvelle 0\b/ })).toBeAttached();
   expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThan(2);
 });

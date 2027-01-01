@@ -116,26 +116,32 @@ export function useSnapshot() {
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = clearing(main).top;
-      const columnAnchors = main.querySelectorAll(
-        '[data-part=workspace] > :not([hidden]) [data-part=day] [data-part=followed-reviews] button[data-pull]',
+      const candidates = Array.from(
+        main.querySelectorAll(
+          '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
+        ),
       );
-      const candidates = columnAnchors.length
-        ? Array.from(columnAnchors)
-        : Array.from(
-            main.querySelectorAll(
-              '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
-            ),
-          );
       const anchor = main.scrollTop > 0
         ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
         : undefined;
       const offset = anchor?.getBoundingClientRect().top;
+      const dayPane = document.querySelector<HTMLElement>('#day-pane [data-part=day]');
+      const dayTop = dayPane ? clearing(dayPane).top : 0;
+      const dayRows = dayPane && dayPane.scrollTop > 0
+        ? Array.from(
+            dayPane.querySelectorAll<HTMLElement>(
+              '[data-part=works] button.work, [data-part=followed-reviews] button[data-pull]',
+            ),
+          )
+        : [];
+      const dayAnchor = dayRows.find((el) => el.matches(':hover')) ??
+        dayRows.find((el) => el.getBoundingClientRect().bottom > dayTop);
+      const dayOffset = dayAnchor?.getBoundingClientRect().top;
       const tracking = trackingPlace(main);
       if (next && main.querySelector('[data-part=empty] button:focus')) main.focus({ preventScroll: true });
       if (terminal || (next && !next.desktop)) context.current = {};
       const commit = () => {
         if (next) clock.publish(next.at);
-        // The last-hour filter can remove a row even on a clock-only poll.
         if (unchanged) return;
         if (next?.desktop?.feed.reset) bump((n) => n + 1);
         setReading((previous) => ({ board: terminal ? null : (next ?? previous.board), error }));
@@ -146,11 +152,14 @@ export function useSnapshot() {
         const { denyPrivate, stop } = actions;
         const scope = { target, board: { ...next, desktop: next.desktop }, disabled: false, lost: null, denyPrivate, stop };
         drawWithFirstDecision(scope, () => flushSync(commit));
-      } else if (anchor || next) flushSync(commit);
+      } else if (anchor || dayAnchor || next) flushSync(commit);
       else commit();
       if (tracking !== undefined) holdTracking(main, tracking);
       else if (anchor?.isConnected && offset !== undefined) {
         main.scrollTop += anchor.getBoundingClientRect().top - offset;
+      }
+      if (dayPane && dayAnchor?.isConnected && dayOffset !== undefined) {
+        dayPane.scrollTop += dayAnchor.getBoundingClientRect().top - dayOffset;
       }
       pending = false;
       asked.end();

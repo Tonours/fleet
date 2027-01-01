@@ -316,3 +316,66 @@ test('M5 · unrequested review alerts stay visible without inflating pour toi co
   await fold.locator('summary').click();
   await expect(fold.locator('button[data-pull$="#100"]')).toContainText('Publication non confirmée');
 });
+
+for (const mode of ['scrolled-mouse', 'scrolled-touch', 'unscrolled-mouse', 'unscrolled-touch'] as const)
+  test(`B2 · arriving reviews never move an aimed row in the fold (${mode})`, { tag: '@flow' }, async ({ page }) => {
+    const now = Date.parse('2026-12-15T10:00:00Z');
+    const iso = (min: number) => new Date(now - min * 60_000).toISOString();
+    const scrolled = mode.startsWith('scrolled');
+    const touch = mode.endsWith('touch');
+    let more = 0;
+    let extraReq = 0;
+    await page.setViewportSize(scrolled ? { width: 1440, height: 700 } : { width: 1440, height: 960 });
+    await open(
+      page,
+      (b) => {
+        b.needsYou.questions = { items: [], more: 0 };
+        b.desktop.missions = [];
+        b.desktop.agents = [];
+        b.desktop.watch = [];
+        b.prs!.groups = [];
+        b.prs!.requests = Array.from({ length: extraReq }, (_, i) => ({
+          repo: 'atelier/docs',
+          number: 500 + i,
+          title: 'Nouvelle demande ' + i,
+          author: 'Camille',
+        }));
+        const count = scrolled ? 20 : 3;
+        b.desktop.history = {
+          version: 1,
+          epoch: 'demo',
+          reset: false,
+          total: count + more,
+          next: null,
+          items: [
+            ...Array.from({ length: more }, (_, i) => attempt('n' + i, 'atelier/portail', 300 + i, 'b'.repeat(40), iso(1))),
+            ...Array.from({ length: count }, (_, i) => attempt('q' + i, 'atelier/portail', 100 + i, 'b'.repeat(40), iso(60 + i))),
+          ],
+        };
+      },
+      true,
+      true,
+      { now, today: true },
+    );
+    const fold = page.locator('[data-part=followed-reviews]');
+    await fold.locator('summary').click();
+    const targetNum = scrolled ? 110 : 101;
+    const row = fold.locator(`button[data-pull$="#${targetNum}"]`);
+    if (scrolled) await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    const box = (await row.boundingBox())!;
+    const at = { x: box.x + 60, y: box.y + box.height / 2 };
+    if (touch) {
+      await row.dispatchEvent('touchstart', {
+        changedTouches: [{ identifier: 1, clientX: at.x, clientY: at.y }],
+      });
+    } else {
+      await page.mouse.move(at.x, at.y);
+    }
+    more = 1;
+    extraReq = 1;
+    await poll(page);
+    if (scrolled) await expect(fold.locator('button[data-pull$="#300"]')).toHaveCount(1);
+    expect(Math.abs((await row.boundingBox())!.y - box.y)).toBeLessThanOrEqual(1);
+    await page.mouse.click(at.x, at.y);
+    await expect(here(page)).toContainText(`#${targetNum}`);
+  });

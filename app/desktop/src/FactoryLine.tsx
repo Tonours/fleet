@@ -381,6 +381,8 @@ interface OfWork {
   order: OrderRow;
   /** A question says it already. */
   quiet: boolean;
+  /** False while its page only peeks behind a back gesture. */
+  shows?: boolean;
 }
 
 /** What a work says, unless what its order was asked is on its way. */
@@ -397,8 +399,8 @@ export function Sending({ scope, order, quiet, children }: OfWork & { children: 
 }
 
 /** Under it, what its order was asked: for how long, how to check it, why it did not leave. */
-export function Asked({ scope, order, quiet }: OfWork) {
-  const { wait, problem, label } = useAct(scope, () => {}, { row: order });
+export function Asked({ scope, order, quiet, shows = true }: OfWork) {
+  const { wait, problem, label } = useAct(scope, () => {}, { row: order, shows });
   if (quiet || (!wait && !problem)) return null;
   const says = problem && label ? `${label} : ${problem}` : problem;
   return (

@@ -74,7 +74,7 @@ export async function finger(which) {
 }
 
 /** What Android has in front, if it is there yet. */
-const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+export const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
 
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {

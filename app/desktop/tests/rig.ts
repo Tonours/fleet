@@ -51,7 +51,9 @@ export const choose = async (page: Page, name: string) =>
 /** The page of a machine, from the menu. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  return page.getByRole('region', { name, exact: true });
+  const region = page.getByRole('region', { name, exact: true });
+  await region.waitFor();
+  return region;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */
@@ -590,7 +592,7 @@ export async function reviewChoices(page: Page) {
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
   await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('main').getByText('Affiner les droits').click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
   await entry.focus();
   await page.keyboard.press('Enter');

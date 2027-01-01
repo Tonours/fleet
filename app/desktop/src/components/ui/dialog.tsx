@@ -46,8 +46,8 @@ export function Dialog({
   children: ReactNode;
 }) {
   useReturnFocus();
-  useBack(true, close, true);
   const [popup, setPopup] = useState<HTMLDivElement | null>(null);
+  useBack(true, close, true, { kind: 'sheet', el: () => popup });
   const [whole, setWhole] = useState(false);
   const hasHeader = header != null;
   const hasFooter = !!footer;

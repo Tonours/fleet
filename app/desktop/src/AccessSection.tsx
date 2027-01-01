@@ -7,7 +7,7 @@ import { dated, dateLabel, hostOf } from './board';
 import type { Scope } from './desktop';
 import { exchange } from './dialogue';
 import { quoted } from './holds';
-import { ListSection, Rest, Unchanged, type ListProps } from './ListSection';
+import { ListSection, Reads, Rest, Unchanged, type ListProps } from './ListSection';
 import { ended, useTraversal } from './traversal';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? many : one}`;
@@ -108,7 +108,7 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
   /** The act that waits for its answer, a row by its reference. */
   const [pressed, press] = useState('first');
   const reading = useTraversal<AccessPage, AccessSelection>(connection, () => void first(), { asks });
-  const { list, exact, note, busy, erase, ask, hold, open, extend, show, back } = reading;
+  const { list, exact, note, busy, asked, erase, ask, hold, open, extend, show, back } = reading;
 
   async function first() {
     if (busy || !connection) return;
@@ -151,6 +151,7 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
   }
 
   if (!offered) return null;
+  const wait = (act: string) => busy && pressed === act && { since: asked, says: 'Fleet vérifie les accès.' };
   const checked = list?.source === 'read' && list.counts.checked;
   return (
     <ListSection
@@ -158,6 +159,7 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
       part="access"
       words={{ reads: 'Vérification des accès…', none: 'Aucune vérification possible pour l’instant.', again: 'Vérifier à nouveau', during: 'Vérification…' }}
       reading={reading}
+      wait={wait('first')}
       can={!!connection}
       first={first}
       unchanged={pressed === 'first' && note}
@@ -190,12 +192,13 @@ export function Access({ scope, connection, offered, asks, led, turn, openQueue 
                 </span>
               </Button>
               <Unchanged note={pressed === row.reference && note} />
+              <Reads wait={wait(row.reference)} />
             </li>
           ))}
         </ul>
       )}
       <Unchanged note={pressed === 'next' && note} />
-      {list?.next && <Rest shown={`${plural(list.rows.length, 'affiché', 'affichés')} sur ${list.counts.notTrusted}`} busy={busy} next={next} />}
+      {list?.next && <Rest shown={`${plural(list.rows.length, 'affiché', 'affichés')} sur ${list.counts.notTrusted}`} busy={busy} wait={wait('next')} next={next} />}
     </ListSection>
   );
 }

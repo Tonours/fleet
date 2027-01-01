@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { changes, mistakes, receiptOf, refusal, slugOf, troubleOf, written } from '../src/line.ts';
-import { age, draftOf, factText, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, costIn, costOf, say, span, studyState, waitingIn } from '../src/factory.ts';
-import { cautionOf, detailed, flowOf, heardOf, optionalOf, owedOf, remarksLeft, rereads, stateOf } from '../src/flow.ts';
+import { age, costIn, costOf, draftOf, factText, factTone, fails, isContested, outageOf, ranked, readBy, restsOn, sameAs, say, span, studyState, waitingIn } from '../src/factory.ts';
+import { briefly, cautionOf, detailed, flowOf, heardOf, leftOf, optionalOf, owedOf, provedOf, rereads, stateOf } from '../src/flow.ts';
 import { causeOf } from '../src/holds.ts';
 import { cases, evidence, halts, order as whole, row } from './factory.ts';
 
@@ -369,42 +369,150 @@ test('what goes on is one sentence, then what comes next and that its owner has 
   assert.match(told(order('building'), 'Codex').join(' '), /^Codex écrit le code\. Ensuite : .* Tu n’as rien à faire\.$/);
 });
 
-test('who merges or settles an objection reads what the change does to its tests and to its CI', () => {
-  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less';
-  const hold = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again, or merge the PR as it is';
-  const five = ['a', 'b', 'c', 'd', 'e'].map((name) => `${name}.test.ts`);
-  for (const [weakened, says] of [
-    [['tests/login.test.ts (deleted)'], 'Cette version supprime un fichier de tests : tests/login.test.ts.'],
-    [['a.test.ts (deleted)', 'b.test.ts (deleted)'], 'Cette version supprime 2 fichiers de tests : a.test.ts, b.test.ts.'],
-    [['src/a.rs (adds `#[ignore`)', 'a.test.ts (adds `test.only`)'], 'Cette version ajoute de quoi empêcher des tests de tourner : src/a.rs (#[ignore), a.test.ts (test.only).'],
-    [[...five.map((name) => `${name} (deleted)`), '3 more'], `Cette version supprime 5 fichiers de tests : ${five.join(', ')}. Elle compte 3 autres points de ce genre.`],
-    [['a.test.ts (deleted)', '1 more'], 'Cette version supprime un fichier de tests : a.test.ts. Elle compte 1 autre point de ce genre.'],
-    [
-      ['a.test.ts (deleted)', 'marks not looked for: its diff cannot be read'],
-      'Cette version supprime un fichier de tests : a.test.ts. Elle n’a pas pu être lue en entier : regarde si elle empêche des tests de tourner.',
-    ],
-    [['.github/workflows/ci.yml (CI)', '2 more (CI)'], 'Cette version change sa CI : .github/workflows/ci.yml et 2 de plus.'],
-    [
-      ['a.test.ts (deleted)', 'b.test.ts (adds `it.skip`)', 'Jenkinsfile (CI)'],
-      'Cette version supprime un fichier de tests : a.test.ts. Elle ajoute de quoi empêcher des tests de tourner : b.test.ts (it.skip). Elle change sa CI : Jenkinsfile.',
-    ],
-    [['a word of a newer daemon'], 'Cette version touche à ce qui la vérifie : a word of a newer daemon.'],
+/** An order that its owner can merge, with what each of these changes of it. */
+const merging = (own) => order('ready', { who: 'owner', action: 'merge x on GitHub', evidence: evidence(), ...own });
+/** What is left to look at, as one reads it. */
+const left = (one, files) => leftOf(one, files).map((it) => ({ ...it, says: it.says.replaceAll('\u00a0', ' ') }));
+const lines = (one, files) => left(one, files).map(({ says }) => says);
+const settles = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again, or merge the PR as it is';
+
+test('a merge is offered on the word of the daemon, and never on the phase alone', () => {
+  assert.equal(stateOf(merging(), 'Claude').act, 'Fusionner');
+  /** The phase can predate the decision the daemon makes when it reads the order. */
+  for (const [action, act, own] of [
+    ['PR #7 is closed: reopen it or abandon the order', 'Débloquer'],
+    ['its thread is gone: `fleet order abandon x --reason <text>`, then start it again', 'Débloquer'],
+    ['answer its question: `fleet answer x`', 'Répondre'],
+    ['Fleet is paused: `fleet resume` has its question answered', undefined],
+    [settles, 'Trancher', { hold: settles }],
   ]) {
-    const merge = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr: { weakened } });
-    assert.equal(told(merge)[1], `${says} Commence par là.`);
-    const settle = order('reviewing', { who: 'owner', action: hold, hold, caution, pr: { weakened } });
-    assert.equal(told(settle)[1], `Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle. ${says}`);
-    for (const one of [merge, settle]) assert.doesNotMatch(cautionOf(one), /sa CI/);
+    const one = merging({ action, remarks: 2, ...own });
+    const { word, act: offered } = stateOf(one, 'Claude');
+    assert.equal(offered, act, action);
+    assert.doesNotMatch(word, /^Prêt/, action);
+    if (!own) assert.deepEqual([leftOf(one), provedOf(one)], [[], []], action);
   }
 });
 
-test('the remarks that the reviews leave are told wherever the owner can merge, and nowhere else', () => {
-  const says = (own) => remarksLeft(order('ready', { who: 'owner', action: 'merge x on GitHub', remarks: 3, ...own }));
-  assert.equal(says(), '3 remarques à lire dans Relecture');
-  assert.equal(says({ remarks: 1 }), '1 remarque à lire dans Relecture');
-  assert.equal(says({ phase: 'reviewing', hold: '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again' }), '3 remarques à lire dans Relecture');
-  for (const own of [{ remarks: 0 }, { remarks: undefined }, { who: 'fleet' }, { phase: 'reviewing' }, { phase: 'delivered', who: 'nobody', closedAt: 1 }])
-    assert.equal(says(own), undefined, JSON.stringify(own));
+test('who merges or settles an objection reads what the change does to its tests and to its CI, and where', () => {
+  const five = ['a', 'b', 'c', 'd', 'e'].map((name) => `${name}.test.ts`);
+  for (const [weakened, says, brief] of [
+    [['tests/login.test.ts (deleted)'], ['La PR supprime un fichier de tests : tests/login.test.ts'], 'Un fichier de tests supprimé'],
+    [['a.test.ts (deleted)', 'b.test.ts (deleted)'], ['La PR supprime 2 fichiers de tests : a.test.ts, b.test.ts'], '2 fichiers de tests supprimés'],
+    [['src/a.rs (adds `#[ignore`)', 'a.test.ts (adds `test.only`)'], ['La PR ajoute de quoi empêcher des tests de tourner : src/a.rs (#[ignore), a.test.ts (test.only)'], 'Des tests empêchés de tourner'],
+    [
+      [...five.map((name) => `${name} (deleted)`), '3 more'],
+      [`La PR supprime 5 fichiers de tests : ${five.join(', ')}`, 'La PR compte 3 autres points de ce genre'],
+      '5 fichiers de tests supprimés, 3 autres points de ce genre',
+    ],
+    [['a.test.ts (deleted)', '1 more'], ['La PR supprime un fichier de tests : a.test.ts', 'La PR compte 1 autre point de ce genre'], 'Un fichier de tests supprimé, 1 autre point de ce genre'],
+    [
+      ['a.test.ts (deleted)', 'marks not looked for: its diff cannot be read'],
+      ['La PR supprime un fichier de tests : a.test.ts', 'La PR n’a pas pu être lue en entier : regarde si elle empêche des tests de tourner'],
+      'Un fichier de tests supprimé, une PR lue en partie',
+    ],
+    [['.github/workflows/ci.yml (CI)', '2 more (CI)'], ['La PR change sa CI : .github/workflows/ci.yml et 2 de plus'], 'Une CI changée'],
+    [
+      ['a.test.ts (deleted)', 'b.test.ts (adds `it.skip`)', 'Jenkinsfile (CI)'],
+      ['La PR supprime un fichier de tests : a.test.ts', 'La PR ajoute de quoi empêcher des tests de tourner : b.test.ts (it.skip)', 'La PR change sa CI : Jenkinsfile'],
+      'Un fichier de tests supprimé, des tests empêchés de tourner, une CI changée',
+    ],
+    [['a word of a newer daemon'], ['La PR touche à ce qui la vérifie : a word of a newer daemon'], 'Ses vérifications touchées'],
+  ]) {
+    for (const one of [merging({ pr: { weakened } }), order('reviewing', { who: 'owner', action: settles, hold: settles, pr: { weakened } })]) {
+      assert.deepEqual(lines(one), says);
+      assert.equal(briefly(left(one)), brief);
+      for (const { to, tone } of left(one)) assert.deepEqual([to, tone], ['building', 'warning'], 'its files are there');
+    }
+    assert.equal(word(merging({ pr: { weakened } })), 'Prêt, à regarder');
+  }
+});
+
+test('what nothing proves of a merge is named, the gravest first, each with the part that tells it', () => {
+  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less';
+  const expects = (...states) => states.map((state, i) => ({ name: i ? 'mustNotChange' : 'expected', text: `Point ${i + 1}.`, state, place: null }));
+  const optional = { failed: ['visuel'], more: 0, running: false, whole: true };
+  /** What is to look at, its few words, its part, and whether it is to look at before. */
+  for (const [own, says, brief, to, first] of [
+    [{ expectations: expects('contradicted', 'shown') }, 'Contredit par la relecture : Point 1', 'Une attente contredite', 'result', true],
+    [{ expectations: expects('contradicted', 'contradicted') }, 'Contredit par la relecture : Point 1 ; Point 2', '2 attentes contredites', 'result', true],
+    [{ expectations: expects('shown', 'unchecked') }, 'Non vérifié : Point 2', 'Une attente non vérifiée', 'result', true],
+    [{ expectations: expects('unchecked', 'unchecked') }, 'Non vérifié : Point 1 ; Point 2', '2 attentes non vérifiées', 'result', true],
+    [{ action: 'merge x on GitHub; includes 1 Chief-approved waiver' }, 'Le Chief a levé une objection grave', 'Une objection levée par le Chief', 'reviewing', true],
+    [{ action: 'merge x on GitHub; includes 3 Chief-approved waivers; others still run' }, 'Le Chief a levé 3 objections graves', '3 objections levées par le Chief', 'reviewing', true],
+    [{ caution }, 'main n’exige aucun contrôle', 'Aucun contrôle exigé', 'checking', true],
+    [{ caution: 'a word of a newer daemon' }, 'a word of a newer daemon', 'Une preuve plus faible', 'checking', true],
+    [{ pr: { weakened: [], checks: [{ name: 'build', state: 'passed' }, { name: 'tests', state: 'failed' }] } }, 'Contrôles exigés, 1 réussi sur 2', '1 contrôle exigé en défaut', 'checking', true],
+    [{ pr: { weakened: [], optional } }, 'Contrôle facultatif en échec : visuel', 'Visuel en échec', 'checking', true],
+    [{ pr: { weakened: [], optional: { ...optional, failed: ['a', 'b', 'c'], more: 2 } } }, 'Contrôles facultatifs en échec : a, b, c et 2 de plus', '5 contrôles facultatifs en échec', 'checking', true],
+    [{ pr: { weakened: [], optional: { ...optional, failed: [], whole: false } } }, 'Ses contrôles facultatifs n’ont pas tous été lus', 'Des contrôles facultatifs non lus', 'checking', true],
+    [{ pr: { weakened: [], optional: { ...optional, failed: [], running: true } } }, 'Des contrôles facultatifs sont encore en cours', 'Des contrôles facultatifs en cours', 'checking', false],
+    [{ remarks: 1 }, '1 remarque à lire', '1 remarque à lire', 'reviewing', false],
+    [{ remarks: 3 }, '3 remarques à lire', '3 remarques à lire', 'reviewing', false],
+    [{ evidence: evidence({ 'review.threat': { state: 'declared' } }) }, 'Pas de relecture de sécurité : son agent la dit inutile', 'Pas de relecture de sécurité', 'reviewing', false],
+    [{ evidence: evidence({ 'review.attack_tests': { state: 'declared' } }) }, 'Tests d’attaque gardés : seul son agent le dit', 'Tests d’attaque non vérifiés', 'reviewing', false],
+  ]) {
+    const one = merging(own);
+    assert.deepEqual(left(one).map(({ says, to, tone }) => [says, to, !!tone]), [[says, to, first]]);
+    assert.equal(briefly(left(one)), brief);
+    assert.equal(word(one), first ? 'Prêt, à regarder' : 'Prêt à fusionner', says);
+    assert.equal(stateOf(one, 'Claude').mark, first ? 'warning' : 'attention');
+  }
+  const all = merging({
+    caution, remarks: 2, expectations: expects('contradicted', 'unchecked'), action: 'merge x on GitHub; includes 1 Chief-approved waiver', evidence: evidence({ 'review.threat': { state: 'declared' } }),
+    pr: { weakened: ['a.test.ts (deleted)'], optional },
+  });
+  assert.equal(
+    briefly(leftOf(all, { left: 2, apart: false })),
+    'Une attente contredite, un fichier de tests supprimé, une objection levée par le Chief, aucun contrôle exigé, une attente non vérifiée, visuel en échec, 2 remarques à lire, 2 fichiers à lire, pas de relecture de sécurité',
+  );
+  assert.equal(briefly([]), '');
+});
+
+test('nothing is said to be left where its owner decides of nothing', () => {
+  const own = { remarks: 3, expectations: [{ name: 'expected', text: 'Point.', state: 'unchecked', place: null }], pr: { weakened: ['a.test.ts (deleted)'] } };
+  assert.equal(leftOf(merging(own)).length, 3);
+  assert.equal(leftOf(order('reviewing', { who: 'owner', action: settles, hold: settles, ...own })).length, 3);
+  for (const more of [{ who: 'fleet', action: 'reads the PR again after its start' }, { phase: 'reviewing' }, { phase: 'delivered', who: 'nobody', closedAt: 1 }, { suspended: 'later' }, { action: 'answer its question: `fleet context --question q1`' }])
+    assert.deepEqual(leftOf(merging({ ...own, ...more })), [], JSON.stringify(more));
+  assert.deepEqual(leftOf(merging({ remarks: 0 })), []);
+});
+
+test('what proves a merge is told from what was read, and never more', () => {
+  const checks = (...states) => ({ weakened: [], checks: states.map((state, i) => ({ name: `c${i}`, state })) });
+  const caution = 'main requires no check on GitHub, so every one that reports on the PR counts instead. This proves less';
+  const both = 'Relecture : rien de bloquant';
+  assert.deepEqual(provedOf(merging({ pr: checks('passed', 'passed', 'passed') })), ['Contrôles exigés, 3 sur 3', both]);
+  assert.deepEqual(provedOf(merging({ pr: { weakened: [] } })), ['Contrôles exigés réussis', both], 'an older daemon names none of them');
+  assert.deepEqual(provedOf(merging({ pr: checks('passed', 'failed') })), [both]);
+  assert.deepEqual(provedOf(merging({ caution, pr: checks('passed') })), ['1 contrôle a tourné et passe', both]);
+  assert.deepEqual(provedOf(merging({ caution, pr: checks('passed', 'passed', 'skipped') })), ['2 contrôles ont tourné et passent', both]);
+  assert.deepEqual(provedOf(merging({ caution, pr: { weakened: [] } })), ['Les contrôles qui ont tourné passent', both]);
+  const without = (...names) => evidence().filter(({ name }) => !names.includes(name));
+  assert.deepEqual(provedOf(merging({ evidence: evidence({ 'review.threat': { state: 'declared' } }) })), ['Contrôles exigés réussis', 'Relecture de la logique : rien de bloquant']);
+  assert.deepEqual(provedOf(merging({ evidence: without('review.logic', 'review.threat') })), ['Contrôles exigés réussis'], 'nobody reviewed it');
+  assert.deepEqual(provedOf(merging({ action: 'merge x on GitHub; includes 1 Chief-approved waiver' })), ['Contrôles exigés réussis', 'Relecture : rien d’autre de bloquant'], 'the review said that it was');
+  assert.deepEqual(provedOf(merging({ evidence: without('checks.required') })), [both]);
+  assert.deepEqual(provedOf(order('reviewing', { who: 'owner', action: settles, hold: settles, pr: checks('passed'), evidence: evidence({ 'review.logic': { state: 'missing' } }) })), ['Contrôles exigés, 1 sur 1'], 'one still objects');
+  for (const own of [{ phase: 'delivered', who: 'nobody', closedAt: 1 }, { who: 'fleet', action: 'reads the PR again after its start' }]) assert.deepEqual(provedOf(merging(own)), []);
+});
+
+test('nothing is left to read of a change once all its files are, and only those of the version that is merged', () => {
+  const one = merging({});
+  assert.deepEqual(lines(one), [], 'nobody knows');
+  assert.deepEqual(lines(one, { left: 1, apart: false }), ['1 fichier à lire']);
+  assert.deepEqual(lines(one, { left: 3, apart: false }), ['3 fichiers à lire']);
+  assert.ok(!provedOf(one, { left: 3, apart: false }).some((says) => /lire/.test(says)));
+  assert.deepEqual(lines(one, { left: 0, apart: false }), []);
+  assert.ok(provedOf(one, { left: 0, apart: false }).includes('Plus aucun fichier à lire'), 'what a tool wrote is not to read, and is not said to be');
+  assert.deepEqual(leftOf(one, { apart: false }), [{ says: 'Fichiers pas tous lus ici', brief: 'fichiers pas tous lus ici', to: 'building' }], 'they are on their way, or on GitHub alone');
+  assert.ok(!provedOf(one, { apart: false }).some((says) => /lire/.test(says)));
+  for (const n of [undefined, 0, 3]) {
+    assert.deepEqual(leftOf(one, { left: n, apart: true }), [
+      { says: 'Les fichiers affichés sont ceux d’une autre version', brief: 'fichiers d’une autre version', to: 'building', tone: 'warning' },
+    ]);
+    assert.ok(!provedOf(one, { left: n, apart: true }).some((says) => /lire/.test(says)));
+  }
 });
 
 test('an order whose base requires no check says that its proof is weaker', () => {
@@ -417,12 +525,10 @@ test('an order whose base requires no check says that its proof is weaker', () =
     'Preuve plus faible : main n’exige aucun contrôle sur GitHub. Fleet compte tous ceux qui tournent sur la PR, mais ne verrait pas qu’elle en retire ou en désactive un.',
   );
   assert.match(cautionOf(order('checking', { caution, pr })), / Cette PR change sa CI\u00a0: \.github\/workflows\/ci\.yml\.$/);
-  // Once it is ready, its last sentence names them.
-  const ready = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr });
+  /** Once the order is ready, the foot names the files. */
+  const ready = merging({ caution, pr });
   assert.doesNotMatch(cautionOf(ready), /change sa CI/);
-  assert.equal(told(ready)[1], 'Cette version supprime un fichier de tests : a.test.ts. Elle change sa CI : .github/workflows/ci.yml. Commence par là.');
-  const proven = order('ready', { who: 'owner', action: 'merge x on GitHub', caution, pr: { weakened: [] } });
-  assert.equal(told(proven)[1], 'Le plan, les contrôles et la relecture sont acquis sur cette version de la PR.');
+  assert.deepEqual(lines(ready), ['La PR supprime un fichier de tests : a.test.ts', 'La PR change sa CI : .github/workflows/ci.yml', 'main n’exige aucun contrôle']);
   // Before Fleet takes it out of draft, put aside, or while its agent asks something else, nothing else does.
   const hold = '1 blocking objection that only its agent answered: `fleet order retry x` has the change checked again';
   for (const other of [
@@ -449,20 +555,19 @@ test('the checks that nothing requires are told beside the merge, and nowhere el
   const says = (optional, more) => optionalOf(merge(optional, more));
   assert.equal(says(undefined), undefined, 'an older daemon');
   assert.equal(says(read()), undefined);
-  assert.deepEqual(says(read({ failed: ['compare'] })), { tone: 'attention', words: 'Contrôle facultatif en échec : compare' });
+  assert.deepEqual(says(read({ failed: ['compare'] })), { tone: 'attention', words: 'Contrôle facultatif en échec : compare', brief: 'compare en échec' });
   assert.deepEqual(says(read({ failed: ['a', 'b', 'c', 'd', 'e'], more: 2, running: true })), {
     tone: 'attention', words: 'Contrôles facultatifs en échec : a, b, c, d, e et 2 de plus. Des contrôles facultatifs sont encore en cours',
+    brief: '7 contrôles facultatifs en échec, des contrôles facultatifs en cours',
   });
-  assert.deepEqual(says(read({ running: true })), { tone: undefined, words: 'Des contrôles facultatifs sont encore en cours' });
-  assert.deepEqual(says(read({ whole: false })), { tone: 'attention', words: 'Ses contrôles facultatifs n’ont pas tous été lus' });
+  assert.deepEqual(says(read({ running: true })), { tone: undefined, words: 'Des contrôles facultatifs sont encore en cours', brief: 'des contrôles facultatifs en cours' });
+  assert.deepEqual(says(read({ whole: false })), { tone: 'attention', words: 'Ses contrôles facultatifs n’ont pas tous été lus', brief: 'des contrôles facultatifs non lus' });
   const merged = { phase: 'delivered', who: 'nobody', closedAt: 1 };
-  assert.deepEqual(says(read({ failed: ['compare'], running: true, whole: false }), merged), {
-    tone: 'warning',
-    words: 'Contrôle facultatif en échec : compare. Ses contrôles facultatifs n’ont pas tous été lus. Des contrôles facultatifs étaient encore en cours',
-  });
+  const over = says(read({ failed: ['compare'], running: true, whole: false }), merged);
+  assert.equal(over.tone, 'warning');
+  assert.equal(over.words, 'Contrôle facultatif en échec : compare. Ses contrôles facultatifs n’ont pas tous été lus. Des contrôles facultatifs étaient encore en cours');
   for (const more of [{ who: 'fleet', action: 'reads the PR again after its start' }, { phase: 'abandoned', who: 'nobody', closedAt: 1 }])
     assert.equal(says(read({ failed: ['compare'] }), more), undefined, more.who);
-  assert.match(told(merge(read()))[1], /les contrôles exigés et la relecture sont acquis/);
   assert.equal(
     say('merge x on GitHub; look first at a.test.ts; look first at its optional checks that failed: compare, lint and 2 more; others still run'),
     'Fusionne la PR sur GitHub. Regarde d’abord a.test.ts. Contrôles facultatifs en échec : compare, lint et 2 de plus. Des contrôles facultatifs sont encore en cours',
@@ -487,7 +592,7 @@ test('lengths and facts are said in words', () => {
     [0, 1, 'rien de bloquant, 1 remarque'],
     [0, 3, 'rien de bloquant, 3 remarques'],
   ])
-    assert.equal(ended(blocking, remarks), `Relecture de sécurité rendue, tour 2 : ${says}`);
+    assert.equal(ended(blocking, remarks), `Relecture de sécurité, tour 2 : ${says}`);
 });
 
 test('a list, which gives no why, still tells which step sent the change back', () => {
@@ -516,6 +621,18 @@ const contested = (n, evidence) => {
 /** The line of a list, as `page.rs` writes it: a piece is its name and its state alone. */
 const listed = (one) => ({ ...one, evidence: one.evidence.map(({ name, state }) => ({ name, state })) });
 
+test('a fact has the sign of what it changes', () => {
+  const tone = (kind, more) => factTone({ kind, by: 'daemon', at: 0, ...more });
+  const ended = (blocking, status = 'complete') => tone('review_end', { axis: 'logic', round: 1, status, blocking });
+  assert.deepEqual([ended(0), ended(1), ended(undefined, 'void'), ended(undefined)], ['success', 'destructive', 'warning', 'next'], 'an older daemon does not say what it found');
+  assert.deepEqual(['reviewing', 'ready', 'delivered'].map((phase) => tone('pull', { phase })), ['success', 'success', 'success']);
+  assert.deepEqual(['admitted', 'planning', 'building', 'checking'].map((phase) => tone('phase', { phase })), ['next', 'next', 'next', 'next']);
+  assert.equal(tone('plan', { phase: 'building' }), 'success');
+  assert.equal(tone('phase', { phase: 'abandoned' }), 'muted');
+  assert.deepEqual(['stalled', 'lost', 'back'].map((kind) => tone(kind)), ['warning', 'destructive', 'success']);
+  assert.deepEqual(['review', 'wake', 'retry', 'suspend', 'resume', 'what a later daemon says'].map((kind) => tone(kind)), Array(6).fill('next'));
+});
+
 test('what a review left is one of four things, the same in the list, the sentences, the evidence and the journal', () => {
   const review = (state, why) => [{ name: 'review.logic', state, why }];
   const ended = (round, blocking) => ({ kind: 'review_end', by: 'daemon', at: 0, axis: 'logic', round, status: 'complete', blocking });
@@ -524,14 +641,14 @@ test('what a review left is one of four things, the same in the list, the senten
   for (const [name, one, list, now, then, why, fact, journal] of [
     [
       'favourable', order('ready', { who: 'owner', action: 'merge https://github.com/acme/web/pull/7 on GitHub', evidence: review('given') }),
-      'Prêt à fusionner', 'Il ne manque que ta fusion.', / et la relecture sont acquis sur cette version de la PR\.$/, undefined,
-      ended(1, 0), 'Relecture de la logique rendue, tour 1 : rien de bloquant',
+      'Prêt à fusionner', 'Il ne manque que ta fusion.', /^$/, undefined,
+      ended(1, 0), 'Relecture de la logique, tour 1 : rien de bloquant',
     ],
     [
       'answered', contested(1, [answered()]),
       'Une objection', 'Seul son agent a répondu à 1 objection grave.', /^Fais vérifier sa réponse, ou fusionne la PR sur GitHub telle quelle\.$/,
       'Le tour 2 de la relecture de la logique a 1 objection grave, et seul son agent y a répondu',
-      ended(2, 1), 'Relecture de la logique rendue, tour 2 : 1 objection grave',
+      ended(2, 1), 'Relecture de la logique, tour 2 : 1 objection grave',
     ],
     [
       'PR not read', order('reviewing', { who: 'fleet', action: 'reads the PR again after its start', evidence: review('unread') }),
@@ -581,7 +698,7 @@ test('an order to arbitrate names the checks that nothing requires beside what i
   const held = contested(1, [answered()]);
   const optional = { failed: ['compare'], more: 0, running: false, whole: true };
   const one = { ...held, action: `${held.hold}; look first at its optional checks that failed: compare`, pr: { weakened: [], optional } };
-  assert.deepEqual(optionalOf(one), { tone: 'attention', words: 'Contrôle facultatif en échec : compare' });
+  assert.deepEqual(lines(one), ['Contrôle facultatif en échec : compare']);
   assert.deepEqual(told(one), told(held));
   assert.equal(word(one), word(held));
 });
@@ -600,6 +717,8 @@ test('an order merged before its review was given says so, in the list as on its
     const merged = order('delivered', { who: 'nobody', evidence: [review, plan] });
     for (const one of [merged, listed(merged)]) assert.equal(marks(one), `done done done ${mark} done`, `${review.name} ${review.state}`);
   }
+  const red = order('delivered', { who: 'nobody', evidence: [{ name: 'checks.required', state: 'missing', why: 'tests failed' }, logic('given')] });
+  for (const one of [red, listed(red)]) assert.equal(marks(one), 'done done stopped done done', 'nor did it wait for its checks');
   const ready = order('ready', { who: 'fleet', action: 'reads the PR again after its start', evidence: [logic('unread')] });
   assert.equal(marks(listed(ready)), 'done done done done now', 'given, for the PR as last read');
 });
@@ -608,7 +727,8 @@ test('the list says when Fleet reads the PR again, and not that a review goes on
   const says = (phase, action) => word(order(phase, { who: 'fleet', action }));
   assert.equal(says('ready', 'reads the PR again after its start'), 'Relit la PR');
   assert.equal(says('reviewing', 'reads the PR again; the last try failed: gh: HTTP 502'), 'Relit la PR');
-  assert.equal(says('reviewing', 'review.logic: round 3 runs'), 'En relecture');
+  assert.equal(says('reviewing', 'review.logic: round 1 runs'), 'En relecture');
+  assert.equal(says('reviewing', 'review.logic: round 3 runs'), 'Relecture, tour 3', 'one that found something came before');
   assert.equal(says('ready', 'takes https://github.com/acme/web/pull/7 out of draft'), 'Fleet s’en occupe');
 });
 

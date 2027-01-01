@@ -156,7 +156,7 @@ export const cases: { phases: OrderPhase[]; own: Partial<FullOrder>; word: strin
   { phases: ['reviewing'], own: { who: 'fleet', action: 'review.logic: round 1 runs' }, word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.' },
   {
     phases: ['reviewing'], own: { who: 'fleet', action: 'review.threat: round 2 runs', evidence: evidence({ 'review.logic': only('logic'), 'review.threat': runs(2) }) },
-    word: 'En relecture', mark: 'running', now: 'Un autre agent relit le changement.',
+    word: 'Relecture, tour 2', mark: 'running', now: 'Un autre agent relit le changement.',
     then: 'Seul Claude a répondu à 1 objection grave. Ensuite, sans autre défaut : ta décision sur l’objection. Tu n’as rien à faire.',
     listed: 'Tu n’as rien à faire.',
   },

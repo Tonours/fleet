@@ -24,6 +24,7 @@ import { Details } from './AgentDetail';
 import { inFull, standing, toldApart, type AgentExactRef, type ObservedAgent, type ObservedRoster } from './agents';
 import { movement, type Asking } from './beside';
 import { dated, dateLabel } from './board';
+import { useCall } from './Call';
 import type { AnswerKeys } from './Decision';
 import type { Scope } from './desktop';
 import { composing, directOnly, exchange, type AgentTarget } from './dialogue';
@@ -367,7 +368,8 @@ function Exchange({
   /** A message on its way leads to the end, wherever the owner reads, and its answer shows there. */
   const sent = call === 'send' && pending;
   const foot = useRef<HTMLDivElement>(null);
-  const hasFoot = !!(target || line || (finished && talk));
+  const calls = useCall(shown && 'page');
+  const hasFoot = !!(calls || target || line || (finished && talk));
   useLayoutEffect(() => {
     const el = foot.current;
     const scroller = el?.closest<HTMLElement>('[data-part=subject]');
@@ -463,6 +465,7 @@ function Exchange({
       {children}
       {hasFoot && (
         <div ref={foot} className="foot">
+          {calls}
           {live ? (
             <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} line={line} write={write} />
           ) : (

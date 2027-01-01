@@ -197,6 +197,7 @@ test('A button that asked first waits for what was confirmed, and has the focus 
   const ask = page.getByRole('alertdialog');
   await ask.getByLabel('Pourquoi').fill('Plus utile');
   await ask.getByRole('button', { name: 'Abandonner' }).click();
+  await ask.getByRole('button', { name: 'Fermer' }).click();
   await expect(ask).toHaveCount(0);
   await expect(turning(page)).toBeVisible();
   await expect(waits(page)).toHaveAccessibleName('Abandon…');

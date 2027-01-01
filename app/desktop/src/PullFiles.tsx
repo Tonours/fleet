@@ -43,7 +43,7 @@ import { named } from './useWalk';
 import { WebLink } from './WebLink';
 
 /** Whether a letter has another meaning there: in a field, in a list, and in the answers of a question, but for its title and the names in it. */
-const taken = (at: Element) =>
+export const taken = (at: Element) =>
   !!at.closest('input, textarea, select, [role=combobox], [role=listbox], [role=menu], [contenteditable=true]') ||
   (!!at.closest('[data-part=ask-decision]') && !at.matches('h2, h3') && !at.closest(named));
 

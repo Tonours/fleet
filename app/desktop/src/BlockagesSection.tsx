@@ -117,7 +117,7 @@ export function Blockages({ scope, connection, offered, asks, led, turn, openQue
   const { epoch } = board.desktop.feed.cursor;
   const [pressed, press] = useState<'first' | 'next'>('first');
   const reading = useTraversal<BlockagePage<SeenBlockage>, never>(connection, () => void (turn.current = first()), { asks });
-  const { list, note, busy, erase, ask, hold, open, extend } = reading;
+  const { list, note, busy, asked, erase, ask, hold, open, extend } = reading;
 
   async function first() {
     if (busy || !connection) return;
@@ -142,6 +142,7 @@ export function Blockages({ scope, connection, offered, asks, led, turn, openQue
   }
 
   if (!offered) return null;
+  const wait = (act: typeof pressed) => busy && pressed === act && { since: asked, says: 'Fleet relève l’état des agents.' };
   const words = states[list?.rows[0]?.state ?? 'blocked'];
   return (
     <ListSection
@@ -149,6 +150,7 @@ export function Blockages({ scope, connection, offered, asks, led, turn, openQue
       part="blockages"
       words={{ reads: 'Relevé des agents…', none: 'Aucun relevé possible pour l’instant.', again: 'Relever à nouveau', during: 'Relevé…' }}
       reading={reading}
+      wait={wait('first')}
       can={!!connection}
       first={first}
       unchanged={pressed === 'first' && note}
@@ -165,7 +167,7 @@ export function Blockages({ scope, connection, offered, asks, led, turn, openQue
         </ul>
       )}
       <Unchanged note={pressed === 'next' && note} />
-      {list?.next && <Rest shown={`${plural(list.rows.length, 'affichée', 'affichées')} sur ${list.counts.blocked}`} busy={busy} next={next} />}
+      {list?.next && <Rest shown={`${plural(list.rows.length, 'affichée', 'affichées')} sur ${list.counts.blocked}`} busy={busy} wait={wait('next')} next={next} />}
     </ListSection>
   );
 }

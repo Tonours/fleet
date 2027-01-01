@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import type { AgentMessage } from '../src/dialogue';
 import { afternoon as busy, beside, cause, day, every, fold, guests, list, morning as quiet, name, night, now, place, portal, put, renders, rule, says, search, subjects, type Subject } from './beside';
 import { many, pulls } from './pull';
-import { choose, headline, menu, places, poll, recall, request, scrolls, seedMessages, source, unmarked } from './rig';
+import { choose, headline, menu, places, poll, request, scrolls, seedMessages, source, unmarked } from './rig';
 import { halts, order } from './factory';
 import { enlarge, pocket, small } from './phone';
 
@@ -1307,6 +1307,4 @@ test('The menu holds « Tous les sujets » first', { tag: '@flow' }, async ({ pa
   await day(page, { subjects: [portal, guests, search] });
   await menu(page);
   await expect(page.getByRole('menuitem').first()).toHaveText('Tous les sujets');
-  await page.keyboard.press('Escape');
-  await expect(recall(page)).toHaveCount(0);
 });

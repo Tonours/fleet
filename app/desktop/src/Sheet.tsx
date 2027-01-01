@@ -9,14 +9,14 @@ import { dated } from './board';
 import type { DiscussionAction } from './Conversation';
 import type { Member, Scope } from './desktop';
 import { composing } from './dialogue';
-import { costIn, costOf, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
+import { costIn, costOf, isGiven, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { cautionOf, flowOf, heardOf, markSays, objections, rereads, type Mark, type State, type Step, type StepPhase } from './flow';
+import { briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { Choose, heldBy, Holding, Silent } from './Holding';
-import { Act, actOf, adrift, Margin } from './Margin';
+import { Act, actOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
-import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look, type Place } from './OrderFlow';
+import { Change, Checks, Course, Plan, Result, Reviews, Sigil, standOf, type Look } from './OrderFlow';
 import { moving, rise } from './motion';
 import { onToField } from './phone';
 import { figure } from './pull';
@@ -237,6 +237,8 @@ interface Props {
   skew: number;
   /** While nothing is read, nothing is told as going on. */
   offline: boolean;
+  /** The hour of the reading that its line is of, when it is not the last one. */
+  late?: string;
   /** The space is on screen. */
   shown: boolean;
   /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
@@ -251,6 +253,7 @@ interface Props {
   start?: () => void;
   /** Back to the page of its space that led to it, when one did. */
   up?: () => void;
+  onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
   /** It shows, and takes the focus of what led to it. */
@@ -263,7 +266,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, shown, recalled, answer, blocked, work, start, up, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, shown, recalled, answer, blocked, work, start, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -290,7 +293,6 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const closed = order.closedAt !== null;
   const started = !!pr || tally.versions > 0;
   const objected = objections(order);
-  const decides = state.act === 'Fusionner' || state.act === 'Trancher';
   /** What others say of the change has its own column once there is some of it, or once its owner needs it. */
   const wide = started && (order.who === 'owner' || review.mark !== 'next' || tally.logic + tally.threat > 0 || checks.mark === 'bad');
   const seen = member && seenPull(member, scope.board);
@@ -339,6 +341,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     }
     const part = box.current!.querySelector<HTMLElement>(`[data-part=order-part][data-step=${step}]`);
     if (!part) return;
+    /** An open foot covers what it leads to. */
+    if (told) flushSync(() => tell(false));
     part.scrollIntoView({ block: 'start' });
     contents.current!.ask(step);
     still.hold();
@@ -361,18 +365,20 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     open(to);
     tell(false);
   };
-  const covered = useRef(whole);
+  const layout = useRef({ whole, sided });
   useLayoutEffect(() => {
-    if (covered.current === whole) return;
-    covered.current = whole;
-    if (!whole) still.toTop(sided ? box.current!.scrollTop : left.current);
-  }, [whole]);
+    const was = layout.current;
+    layout.current = { whole, sided };
+    if (!was.whole) return;
+    if (!whole || (!was.sided && sided)) still.toTop(was.sided ? box.current!.scrollTop : left.current);
+    else if (was.sided && !sided) still.toEnd();
+  }, [whole, sided]);
   /** The field can leave with the talk: who wrote in it goes on from the title. */
   const close = () => {
     flushSync(() => talking(false));
     if (adrift()) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && whole, close);
+  useBack(shown && whole, close, 'sheet');
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
   const freed = useRef(false);
@@ -398,7 +404,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   });
   /** What stops it is asked from its menu: it waits in the foot, unless one of the ways out has it. */
   const apart = !cause || ((acts.waits || !!acts.problem) && !holds!.ways.some(({ does }) => (does?.act === 'hint' ? 'retry' : does?.act) === acts.about));
-  const button = apart && (!cause || acts.waits) ? actOf({ order, state, acts, recalled, answer, blocked }) : undefined;
+  const button = apart && (!cause || acts.waits) ? actOf({ order, state, acts, recalled, answer, blocked, next: onward.next }) : undefined;
   const chooses = !apart && folds;
   const write = member && (() => {
     flushSync(() => talking(true));
@@ -416,6 +422,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     e.preventDefault();
   }
 
+  /** Its own reading says what its merge did not wait for, or that nothing was noted. Until it comes, what is not given does. */
+  const lacked = full?.phase === 'delivered' ? full.missingAtMerge : order.evidence.filter((piece) => !isGiven(piece)).map(({ name }) => name);
+  const missing = (order.phase === 'delivered' && lacked) || [];
   const arrivedAt = full?.facts.filter(({ kind }) => kind === 'submit').at(-1)?.at;
   const last = full?.facts.at(-1);
   /** Since when it is held, or since when it goes on again, takes the place of its version. */
@@ -495,16 +504,17 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={order} caution={decides ? undefined : cautionOf(order)} />
+              <Checks step={checks} order={order} caution={cautionOf(order)} />
               <Reviews step={review} order={order} full={full} />
             </div>
-            <Course flow={flow} order={order} full={full} now={now} started={started} />
+            <Course flow={flow} order={order} started={started} />
           </div>
         </div>
         <Margin
           scope={scope}
           title={title}
           order={order}
+          full={full}
           state={state}
           member={member}
           by={by}
@@ -521,7 +531,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           field={field}
           head={pinned.who}
           foot={pinned.foot}
-          toEnd={() => !sided && still.toEnd()}
+          hold={(comes, keep) => !sided && still.hold(comes, keep)}
+          toEnd={(asks) => !sided && still.toEnd(asks)}
+          lead={(row) => !sided && still.lead(row)}
         >
           {chooses && <Choose box={box} go={() => go('ways')} write={write} />}
           {apart && (
@@ -529,20 +541,24 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               order={order}
               state={state}
               acts={acts}
-              missing={order.phase === 'delivered' ? full?.missingAtMerge : undefined}
+              files={{ left: unread, apart: !!known && !!pr?.head && known.head !== pr.head }}
+              missing={missing}
+              late={late}
+              at={now}
               button={button}
+              drop={onward.drop}
               offline={offline}
               folds={folds}
               open={told}
               unfold={tell}
-              read={() => go('reviewing')}
+              go={go}
               write={write}
             />
           )}
         </Margin>
       </article>
       <p role="status" className="sr-only">
-        {title} : {state.now}
+        {title} : {state.now} {[briefly(leftOf(order)), late && `État ${dated('de', late, now)}`].filter(Boolean).join('. ')}
       </p>
       {acts.asks}
       {spent && <Spent order={order} title={title} close={() => show(false)} />}

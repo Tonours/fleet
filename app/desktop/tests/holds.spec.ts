@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { FullOrder, OrderFact, Piece } from '../src/factory';
 import { day, now } from './beside';
-import { find, open, openCheck, request } from './rig';
+import { find, open, openCheck, poll, request } from './rig';
 import { evidence, order } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { act, agent, other, part, passed, pr, read, second, sheet, step, stepsAre, title, worker } from './sheet';
@@ -122,6 +122,28 @@ test('A hint that did not leave stays, and one that arrived never leaves twice',
   await expect.poll(() => rig.chat.factory.acted).toEqual([{ act: 'retry', id: 'redirection' }]);
 });
 
+test('A hint leaves again for the agent that took the place of the one that had it', { tag: '@flow' }, async ({ page }) => {
+  const rig = await read(page, stalled(), hears);
+  await hint(page).fill('Regarde login.spec.ts.');
+  const retry = rig.holdRequest('order');
+  await relaunch(page).click();
+  await expect.poll(retry.waiting).toBe(true);
+  retry.release('rejected');
+  const said = way(page, 'Donner un indice et relancer');
+  await expect(said).toContainText('ne partira pas deux fois');
+
+  rig.subjects.find(({ id }) => id === worker.id)!.run = '2';
+  await poll(page);
+  await expect(said).not.toContainText('Il a déjà ton indice');
+  await expect(hint(page)).toHaveValue('Regarde login.spec.ts.');
+  await relaunch(page).click();
+  await expect(ways(page)).toHaveCount(0);
+  const [first, second] = rig.chat.direct;
+  expect([first.message, second.message]).toEqual(Array(2).fill('Regarde login.spec.ts.'));
+  expect(second.generation).not.toBe(first.generation);
+  expect(second.operation).not.toBe(first.operation);
+});
+
 test('A lost hint reply is checked before retrying the order', { tag: '@flow' }, async ({ page }) => {
   const rig = await read(page, stalled(), hears);
   rig.chat.state.failAck = true;
@@ -207,6 +229,7 @@ test('A work that goes on by itself leaves to its owner what they were writing',
   await expect(written.getByRole('button', { name: 'Retirer' })).toBeDisabled();
   sent.pass();
   await expect(ways(page)).toHaveCount(0);
+  await expect(title(page), 'who sent it goes on from the title').toBeFocused();
   await expect.poll(() => letters(rig)).toEqual(['Regarde login.']);
   await expect.poll(() => rig.chat.factory.acted).toEqual([]);
 });

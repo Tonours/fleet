@@ -88,8 +88,9 @@ async function holds(field: Locator, text: string) {
 async function opens(page: Page, agent: string) {
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill(agent);
-  await expect(page.getByRole('option')).toHaveCount(1);
-  await page.keyboard.press('Enter');
+  const found = page.getByRole('group', { name: 'Agents' }).getByRole('option');
+  await expect(found).toHaveCount(1);
+  await found.click();
   await expect(name(page)).toHaveText(agent);
   await expect(name(page)).toBeFocused();
 }

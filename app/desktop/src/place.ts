@@ -78,6 +78,8 @@ export function createPlace() {
   let waits = 0;
   let unseen: Unseen = { latest: false, request: false };
   let tell = (_: Unseen) => {};
+  /** The Chief's summary already placed from its first line, so scrolling down in it is not undone. */
+  let placed: Element | null = null;
 
   const hidden = () => !list?.getClientRects().length;
   const opening = () => list.querySelector<HTMLElement>(':scope > [data-part=opening]')!;
@@ -184,11 +186,24 @@ export function createPlace() {
     if (Math.abs(to - main.scrollTop) >= 1) main.scrollTop = to;
   }
 
+  /** The Chief's summary when nothing came after it: on a low screen its first line stays in view. */
+  function summary() {
+    const last = list.lastElementChild;
+    return last?.matches('[data-part=return]') ? last : null;
+  }
+
   function reach() {
     support.yields();
     const last = news();
+    const recap = pinned && follows === 'end' ? summary() : null;
     if (follows === 'request') go(top(opening()));
-    else if (pinned || follows === 'end') go(end());
+    else if (recap) {
+      const first = Math.max(0, main.scrollTop + recap.getBoundingClientRect().top - clearing(main).top);
+      if (recap !== placed || main.scrollTop <= first + 1) {
+        placed = recap;
+        go(Math.min(end(), first));
+      } else go(end());
+    } else if (pinned || follows === 'end') go(end());
     else if (last) {
       const view = clearing(main);
       const { top: first, bottom } = last.getBoundingClientRect();
@@ -348,6 +363,7 @@ export function createPlace() {
   /** A new opening: the first line of the request, and with columns the end of the conversation under it. */
   function start() {
     if (hidden()) return;
+    placed = null;
     make();
     pinned = isPinned(opening());
     if (pinned) {

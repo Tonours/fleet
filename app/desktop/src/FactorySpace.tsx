@@ -527,7 +527,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
                 }>
                   {projects.map((name) => {
                     const n = (page?.lessons[name] ?? 0) + (study?.improvements.filter((one) => one.state === 'open' && one.target === name).length ?? 0);
-                    return <ToolLine key={name} tool={{ label: name, detail: n ? `${n} proposition${n > 1 ? 's' : ''}` : undefined, open: () => setLine(name) }} />;
+                    return <ToolLine key={name} tool={{ label: name, detail: n ? `${n} proposition${n > 1 ? 's' : ''}` : undefined, open: () => (chose(), setLine(name)) }} />;
                   })}
                 </ToolMenu>
               )}

@@ -1648,6 +1648,31 @@ fn respects_global_and_repo_ignores_tagbase_and_split_index() {
             !raw_json.contains("CANARY_INFO_EXCL"),
             "info/exclude missed: {reply}"
         );
+        assert_eq!(reply["result"]["partial"], false, "{reply}");
+
+        let config = fake_home.join(".gitconfig");
+        let excludes = |path: &str| format!("[core]\n\texcludesFile = {path}\n");
+        let too_long = fake_home.join("too-long");
+        fs::write(&too_long, "#\n".repeat(200_000)).unwrap();
+        for (content, partial) in [
+            (excludes("/dev/null"), false),
+            (
+                excludes(&fake_home.join("absent").display().to_string()),
+                false,
+            ),
+            (excludes(&too_long.display().to_string()), true),
+            (excludes(&fake_home.display().to_string()), true),
+            ("[core\n".to_string(), true),
+        ] {
+            fs::write(&config, &content).unwrap();
+            let reply = call(
+                &socket,
+                json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-ign"}}),
+            )
+            .await;
+            assert_eq!(reply["result"]["state"], "ok", "{content}: {reply}");
+            assert_eq!(reply["result"]["partial"], partial, "{content}: {reply}");
+        }
         assert_scratch_empty(&setup.data_dir().join("draft-change"));
         daemon.stop().await.unwrap();
     });

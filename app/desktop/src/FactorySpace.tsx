@@ -18,6 +18,8 @@ import { ProjectLearnt } from './ProjectLearnt';
 import { asks, briefly, detailed, flowOf, leftOf, markSays, optionalOf, stateOf, type Step, type StepPhase } from './flow';
 import type { Onward } from './Margin';
 import { NewWork, useLaunch } from './NewWork';
+import { asideOf } from './Objection';
+import { withAside } from './settle';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
@@ -184,7 +186,8 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
     loses(gone);
     if (gone && lacks.current) arrived(lacks.current);
   }, [gone]);
-  const listing = its ?? (older ? read?.order : undefined);
+  const asideMap = asideOf(scope).use();
+  const listing = its ?? (older && read ? withAside(read.order, asideMap) : undefined);
   const row = listing && detailed(listing, read?.order);
   /** The hour of its line, once the reading that gives it is not the last one. */
   const late = older ? (recalled ? read?.at : undefined) : offline || orders.failure ? page?.at : undefined;
@@ -574,6 +577,7 @@ export function Factory({ scope, connection, orders, shown, answer, work, order,
               skew={skew}
               offline={offline}
               late={late}
+              lost={!!lost}
               shown={shown}
               recalled={recalled}
               answer={answer(row.threadId)}

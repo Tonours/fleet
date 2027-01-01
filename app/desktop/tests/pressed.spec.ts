@@ -184,6 +184,9 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
       test(`An act that leads to a page says at once what goes on: ${name}`, { tag: '@flow' }, async ({ page }) => {
         const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
         await look(page, 'Exporter');
+        if (name === 'Faire vérifier') {
+          await sheet(page).locator('[data-part=objection]').getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+        }
         holdRequest('order');
         await sheet(page).getByRole('button', { name, exact: true }).click();
         await expect(waits(page)).toHaveAccessibleName(word);

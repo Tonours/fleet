@@ -220,6 +220,8 @@ for (const width of [1512, 900])
     for (const [rest, busy] of [[0, 0], [700, 0], [0, 600], [700, 600]]) {
       expect((await climb(talk(page), '[data-target]', [2, 1], { rest, busy })).by, `a rest of ${rest} ms, busy for ${busy} ms`).toBe(12);
       await roll(talk(page), 60, 5);
+      /** A last step down that is still to be told would take the first notch up with it. */
+      await view();
     }
     expect(await lift(talk(page), '[data-target]', [0])).toEqual({ by: -28, left: 0 });
     expect((await lift(talk(page), '[data-target]', [0, 1, 9, 30, 60])).by).toBe(100);

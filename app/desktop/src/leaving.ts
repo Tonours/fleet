@@ -45,7 +45,7 @@ export const leaveSteps = (from: number, edge: 1 | -1, wide: number, speed: numb
 export const sheetCancelSteps = (p: number) => spring(sheetDrop(p), 0, 0, 0.03);
 
 /** Where Android starts a back gesture, in pixels from each side. */
-const edgeWidth = 24;
+const edgeWidth = 30;
 
 /** Only the last 90 ms of finger travel count for throw speed. */
 const recent = 90;

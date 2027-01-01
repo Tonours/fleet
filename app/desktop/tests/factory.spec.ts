@@ -2235,6 +2235,16 @@ test('Factory learning shows the plan pilot before the first order closes', { ta
   await expect(study.getByRole('table')).toHaveCount(0);
 });
 
+test('Factory learning keeps the trace study available when there are no project pages', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], (peer) => {
+    peer.projects = [];
+    peer.study = { every: 10, unread: 2, last: null, improvements: [] };
+  });
+  await enter(page);
+  await expect(view(page).getByRole('button', { name: /^Projets/ })).toHaveCount(0);
+  await expect(studyPage(page).getByRole('button', { name: 'Analyser maintenant' })).toBeVisible();
+});
+
 test('Factory learning opens a verified order beyond the first page of history', { tag: '@flow' }, async ({ page }) => {
   const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });
   const { chat } = await factory(page, [over, old], (peer) => {
@@ -3155,11 +3165,11 @@ test('Factory learning keeps the edited order in hand before the next list arriv
   const list = holdRequest('orders');
   await first.getByRole('button', { name: 'Lancer sur web' }).click();
   const tabs = places(page).locator('[data-part=tab-name]');
-  await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'web']);
   await expect(here(page)).toContainText('web');
   list.pass();
   await expect(proposals(page)).toHaveCount(2);
-  await expect(tabs).toHaveText(['Aujourd’hui', name, 'Usine']);
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'web']);
   await tabs.filter({ hasText: name }).click();
   await expect(title(page)).toHaveText(name);
 });

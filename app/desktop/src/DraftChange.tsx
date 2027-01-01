@@ -261,10 +261,17 @@ export function DraftChange({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (!open || e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent)) return;
-    closeDraft();
-    e.preventDefault();
-    e.stopPropagation();
+    if (!open || e.defaultPrevented || composing(e.nativeEvent)) return;
+    if (e.key === 'Escape') {
+      closeDraft();
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!e.altKey && !e.ctrlKey && !e.metaKey && /^[ljkcb]$/i.test(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   };
 
   const files = data?.files ?? [];

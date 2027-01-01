@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import { day, now, type Subject } from './beside';
 import { draftFile, type DraftBehavior } from './draftChange';
 import { unfit } from './phone';
 import { poll, visit } from './rig';
-import { agent, lineOf, mending, planning, read, ready, sheet, starting, worker } from './sheet';
+import { agent, lineOf, mending, part, planning, pr, read, ready, sheet, starting, worker } from './sheet';
 
 const baseSha = 'a'.repeat(40);
 const headSha = 'b'.repeat(40);
@@ -158,6 +159,125 @@ test('published version with agent writing the next one keeps Brouillon discreet
   expect(chat.draftChange.calls).toHaveLength(1);
 
   // Ready order (waiting on owner merge, not agent writing) hides Brouillon.
+});
+
+test('PR shortcuts (L, J, K, C, B, Ctrl+Enter) never act on the published PR from inside Brouillon', { tag: '@flow' }, async ({ page }) => {
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+    'base64',
+  );
+  const sha = createHash('sha256').update(png).digest('hex');
+  const imageRef = { digest: sha, bytes: png.length };
+  let sentToAgent = 0;
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await read(page, mending(), {
+    adjust(board) {
+      board.desktop.agentChange = true;
+      board.desktop.proofs = true;
+    },
+    prepare(chat) {
+      chat.draftChange.byThread.set(worker.id, {
+        uncommitted: true,
+        files: [
+          draftFile('src/auth/afterLogin.ts', {
+            additions: 1,
+            deletions: 0,
+            patch: '@@ -1,1 +1,2 @@\n export const ok = true;\n+export const draftNext = true;',
+          }),
+          draftFile('src/only-in-draft.ts', {
+            additions: 2,
+            deletions: 0,
+            patch: '@@ -0,0 +1,2 @@\n+export const localDraft = 1;\n+export const more = 2;',
+          }),
+        ],
+      });
+      const original = chat.handle;
+      chat.handle = (q) => {
+        if (q.send) sentToAgent += 1;
+        if (q.proof && q.proof.number === pr.number && q.proof.action === 'detail') {
+          return {
+            version: 1,
+            state: 'ok',
+            visibility: 'PRIVATE',
+            head: pr.head,
+            seen: pr.head + '-seen',
+            base: '0'.repeat(40),
+            current: [
+              {
+                id: 1,
+                head: pr.head,
+                role: 'verification',
+                at: new Date(now).toISOString(),
+                images: [imageRef, imageRef],
+                check: {
+                  scenario: 'login-desk',
+                  title: 'Redirection après connexion',
+                  kind: 'ui',
+                  result: 'passed',
+                  steps: 'Ouvrir connexion.',
+                  base: '0'.repeat(40),
+                  data: 'jeu de test',
+                  before: 'Avant.',
+                  after: 'Après.',
+                },
+              },
+            ],
+            previous: [],
+            other: [],
+          } as unknown as ReturnType<typeof original>;
+        }
+        if (q['proof-file'] && q['proof-file'].number === pr.number) {
+          return {
+            version: 1,
+            state: 'ok',
+            visibility: 'PRIVATE',
+            head: pr.head,
+            seen: pr.head + '-seen',
+            ...q['proof-file'],
+            bytes: png.length,
+            chunk: png.toString('base64'),
+          } as unknown as ReturnType<typeof original>;
+        }
+        return original(q);
+      };
+    },
+  });
+
+  const result = part(page, 'Résultat');
+  await expect(result.getByRole('button', { name: 'Après' })).toHaveAttribute('aria-pressed', 'true');
+
+  const change = sheet(page).locator('[data-part=order-part][data-step=building]');
+  const published = change.locator('[data-part=agent-pull]');
+  await expect(published.locator('[data-part=code-line][tabindex]').first()).toBeVisible();
+
+  // Leave one unsent line correction on the published PR so Ctrl+Enter would send if not blocked.
+  await published.locator('[data-part=code-line][tabindex]').first().click();
+  const remarkField = sheet(page).locator('[data-part=remark] textarea').first();
+  await remarkField.fill('Note PR en attente.');
+  await remarkField.press('Escape');
+  await expect(sheet(page).getByRole('button', { name: /Renvoyer/ })).toBeVisible();
+
+  const draft = change.locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(draft.locator('[data-row="src/auth/afterLogin.ts"] pre')).toBeVisible();
+  await draft.locator('[data-row="src/only-in-draft.ts"] summary').click();
+  await expect(draft.locator('[data-row="src/only-in-draft.ts"] pre')).toBeVisible();
+
+  for (const rowPath of ['src/auth/afterLogin.ts', 'src/only-in-draft.ts']) {
+    const pre = draft.locator(`[data-row="${rowPath}"] pre`);
+    await pre.focus();
+    await expect(pre).toBeFocused();
+    for (const key of ['l', 'j', 'k', 'c', 'b', 'Control+Enter']) {
+      await page.keyboard.press(key);
+      await expect(pre).toBeFocused();
+    }
+  }
+
+  expect(await page.evaluate(() => localStorage.getItem('fleet:files-read'))).toBeNull();
+  await expect(result.getByRole('button', { name: 'Après' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(sheet(page).locator('[data-part=remark]')).toHaveCount(1);
+  expect(sentToAgent).toBe(0);
 });
 
 test('ready order waiting to merge does not offer Brouillon', { tag: '@component' }, async ({ page }) => {

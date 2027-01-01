@@ -633,6 +633,7 @@ export function FileChanges({
   const key = useEffectEvent((e: KeyboardEvent) => {
     if (!active || e.key.toLowerCase() !== 'l' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
     if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    if (e.target.closest('[data-part=draft-change]')) return;
     const rest = toRead();
     if (!rest.length) return;
     e.preventDefault();

@@ -1150,7 +1150,7 @@
       border-left: 1px solid var(--border);
     }
   }
-  /* Android 14+ predictive back gesture: two isolated layers above the still bar, with its own shade box between them. */
+  /* Android 14+ predictive back gesture and phone bar swipe: isolated layers above the still bar. */
   [data-part=split]:is([data-leaving], [data-flying]) {
     overflow: hidden;
     background: var(--background);
@@ -1232,6 +1232,7 @@
     isolation: isolate;
     pointer-events: none;
     animation: none !important;
+    will-change: transform;
   }
   #day-pane[data-layer=under] {
     display: grid !important;
@@ -1247,6 +1248,14 @@
     background: var(--background);
     border-radius: 1.625rem;
     box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgb(0 0 0 / 0.18);
+    will-change: transform;
+  }
+  [data-layer=swipe-card] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
     will-change: transform;
   }
   [data-layer=gone] {
@@ -1380,6 +1389,7 @@
     display: flex;
     flex: 1 1 0;
     min-width: 0;
+    touch-action: pan-y;
     .tab > :is([data-tab], [data-ghost]) { min-height: 3.625rem; padding: 0.25rem 0.625rem }
     > .tab {
       flex: 1 1 0;

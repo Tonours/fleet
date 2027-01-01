@@ -96,3 +96,59 @@ export function riseFrom(page: HTMLElement, from: number) {
   const move = page.animate([{ opacity: 0.6, translate: `0 ${Math.min(140, Math.max(24, from))}px` }, {}], timed('pass', 'out'));
   move.onfinish = move.oncancel = () => void place.style.removeProperty('overflow-y');
 }
+
+/** Until then a finger can still press, in pixels. */
+export const slop = 7;
+/** Only the end of its way says how fast a finger went: one that has stopped throws nothing. In milliseconds. */
+export const recent = 90;
+/** Where it resists, a sheet or a bar swipe goes this many times the root of the way of the finger. */
+export const stiff = 1.6;
+
+/** Damped resistance past a boundary (`sign(way) * sqrt(|way|) * 1.6`). */
+export const resists = (way: number) => {
+  const n = typeof way === 'number' && Number.isFinite(way) ? way : 0;
+  if (!n) return 0;
+  const out = Number((Math.sign(n) * Math.sqrt(Math.abs(n)) * stiff).toFixed(4));
+  return Object.is(out, -0) ? 0 : out;
+};
+
+/** A page that is late hears of few places: with a single one of late, it counts from the one before. */
+export function speedOf(points: { v: number; at: number }[], now: number) {
+  const last = points.at(-1);
+  if (!last || now - last.at >= recent) return 0;
+  const from = points.find(({ at }) => now - at < recent && at < last.at) ?? points.at(-2);
+  return from && from.at < last.at ? (last.v - from.v) / (last.at - from.at) : 0;
+}
+
+/**
+ * Follows a finger until it lifts, on what it touches: a list that is drawn again can take that away, and the page would
+ * hear of the finger no more.
+ */
+export function heed(
+  { target, identifier }: { target: EventTarget; identifier: number },
+  ends: (e: TouchEvent) => void,
+  moves?: (at: Touch, e: TouchEvent) => void,
+  passive = true,
+) {
+  const finger = new AbortController();
+  const { signal } = finger;
+  const on = target as HTMLElement;
+  const find = ({ touches }: TouchEvent) => Array.from(touches).find((one) => one.identifier === identifier);
+  const lifts = (e: TouchEvent) => {
+    if (find(e)) return;
+    finger.abort();
+    ends(e);
+  };
+  on.addEventListener('touchend', lifts, { signal });
+  on.addEventListener('touchcancel', lifts, { signal });
+  if (moves)
+    on.addEventListener(
+      'touchmove',
+      (e) => {
+        const at = find(e);
+        if (at) moves(at, e);
+      },
+      { signal, passive },
+    );
+  return finger;
+}

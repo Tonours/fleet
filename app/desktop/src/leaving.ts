@@ -1,5 +1,5 @@
 import { onBackHooks, topGesture, type Peek } from './back.ts';
-import { moving, spring } from './motion.ts';
+import { heed, moving, resists, slop, speedOf, spring } from './motion.ts';
 
 /** Event payload sent by `Back.kt` from Android 14+ predictive back callbacks. */
 export interface BackDetail {
@@ -47,13 +47,43 @@ export const sheetCancelSteps = (p: number) => spring(sheetDrop(p), 0, 0, 0.03);
 /** Where Android starts a back gesture, in pixels from each side. */
 const edgeWidth = 30;
 
-/** Only the last 90 ms of finger travel count for throw speed. */
-const recent = 90;
-function velocityOf(points: { x: number; at: number }[], now: number) {
-  const last = points.at(-1);
-  if (!last || now - last.at >= recent) return 0;
-  const from = points.find(({ at }) => now - at < recent && at < last.at) ?? points.at(-2);
-  return from && from.at < last.at ? (last.x - from.x) / (last.at - from.at) : 0;
+/** Whether a horizontal swipe on the phone bar commits: past 40 % of width (unless thrown back) or a quick throw. */
+export const swipeCommits = (dx: number, wide: number, speed: number, side: 1 | -1) => {
+  const toward = -side * finite(speed);
+  return toward > 0.35 || (Math.abs(finite(dx)) > Math.max(1, finite(wide)) * 0.4 && toward > -0.15);
+};
+
+/** Critically damped spring steps for a bar swipe returning to 0 (`pull = 0.03`) or gliding to the next work (`pull = 0.024`). */
+export const swipeSteps = (from: number, to: number, speed: number) => spring(finite(from), finite(to), finite(speed), to === 0 ? 0.03 : 0.024);
+
+/** Surfaces revealed and moved by a horizontal swipe on the phone bottom bar. */
+export interface BarSwipeLayers {
+  container: HTMLElement;
+  front: HTMLElement;
+  /** Second surface moving with `front` (e.g. `#main-pane` Chief strip/column when leaving `Aujourd'hui`). */
+  frontExtra?: HTMLElement;
+  /** Already-warm surface sliding in edge-to-edge beside `front`, or `null` for plain window ground. */
+  under: HTMLElement | null;
+  /** Warm hidden child inside `under` whose `opacity` is raised to `1` during the swipe (zero style recalc). */
+  underPage?: HTMLElement | null;
+  /** Second warm behind surface moving with `under` (e.g. warm `#main-pane` Chief strip/column when returning to `Aujourd'hui`). */
+  extra?: HTMLElement;
+  fromDay?: boolean;
+  /** True when `Aujourd'hui` stays warm behind the destination on Android, so its live panes can glide out without cloning. */
+  keepWarmDay?: boolean;
+  /** Holds `daySnapshot` on while a warm `Aujourd'hui` with an active question glides out, then releases it. */
+  freezeDay?: (on: boolean) => void;
+  close: () => void;
+}
+
+/** Hooks supplied by `Workspace` to drive horizontal work swipes along the phone bottom bar. */
+export interface BarSwipeSpec {
+  lit: () => string;
+  target: (side: 1 | -1) => string | undefined;
+  open: (to: string | undefined) => BarSwipeLayers | null;
+  go: (to: string) => void;
+  arrived: (to: string) => HTMLElement[];
+  blocked: () => boolean;
 }
 
 const veilOf = (box: Element) =>
@@ -63,8 +93,11 @@ const veilOf = (box: Element) =>
 const scrollers =
   '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
 
+/** Monotonic tag identifying the exit pictures created by one gesture so cleanup never removes another gesture's picture. */
+let nextPictureTag = 0;
+
 /** Clones only the visible branch of the leaving surface as an inert exit picture, stripping `name`/`id`/`role`. */
-function takePicture(front: HTMLElement, container: HTMLElement) {
+function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' | 'swipe-card' = 'front', tag = '') {
   const style = getComputedStyle(front);
   const paneHost = front.id === 'factory-pane' || front.id === 'day-pane';
   const picture = (paneHost ? front.cloneNode(false) : front.cloneNode(true)) as HTMLElement;
@@ -90,8 +123,8 @@ function takePicture(front: HTMLElement, container: HTMLElement) {
 
   picture.inert = true;
   picture.setAttribute('aria-hidden', 'true');
-  picture.setAttribute('data-back-leave', '');
-  picture.dataset.layer = 'front';
+  picture.setAttribute('data-back-leave', tag);
+  picture.dataset.layer = layer;
   picture.style.pointerEvents = 'none';
   picture.style.display = style.display;
   if (style.display === 'flex') picture.style.flexDirection = style.flexDirection;
@@ -105,38 +138,48 @@ function takePicture(front: HTMLElement, container: HTMLElement) {
   }
   if (style.backgroundColor) picture.style.backgroundColor = style.backgroundColor;
 
-  for (const shade of picture.querySelectorAll('[data-back-shade], #back-shade')) shade.remove();
-  // Strip `name` before inserting into the document so cloned radio buttons never untick the live ones.
-  for (const attr of ['id', 'role', 'name'])
-    for (const one of [picture, ...picture.querySelectorAll(`[${attr}]`)]) one.removeAttribute(attr);
-
-  const clonedFields = [
-    ...picture.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select'),
-  ];
-  fields.forEach((src, i) => {
-    const dst = clonedFields[i];
-    if (!dst) return;
-    if (src instanceof HTMLInputElement && dst instanceof HTMLInputElement && (src.type === 'checkbox' || src.type === 'radio')) {
-      dst.checked = src.checked;
-    } else {
-      dst.value = src.value;
+  // Strip `name`, `id`, `role` and any shade before inserting into the document so cloned radios never untick live ones.
+  for (const one of [picture, ...picture.querySelectorAll('[id], [role], [name], [data-back-shade]')]) {
+    if (one.hasAttribute('data-back-shade') || one.id === 'back-shade') {
+      one.remove();
+      continue;
     }
-  });
+    one.removeAttribute('id');
+    one.removeAttribute('role');
+    one.removeAttribute('name');
+  }
+
+  if (fields.length > 0) {
+    const clonedFields = [
+      ...picture.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select'),
+    ];
+    fields.forEach((src, i) => {
+      const dst = clonedFields[i];
+      if (!dst) return;
+      if (src instanceof HTMLInputElement && dst instanceof HTMLInputElement && (src.type === 'checkbox' || src.type === 'radio')) {
+        dst.checked = src.checked;
+      } else {
+        dst.value = src.value;
+      }
+    });
+  }
 
   container.append(picture);
-  const dstRoot = paneHost ? (Array.from(picture.children) as HTMLElement[]) : [picture];
-  const dstScrollers = dstRoot.flatMap((el) => [
-    ...(el.matches(scrollers) ? [el] : []),
-    ...el.querySelectorAll<HTMLElement>(scrollers),
-  ]);
-  scrolls.forEach(([top, left], i) => {
-    if (!top && !left) return;
-    const dst = dstScrollers[i];
-    if (dst) {
-      dst.scrollTop = top;
-      dst.scrollLeft = left;
-    }
-  });
+  if (scrolls.some(([top, left]) => top || left)) {
+    const dstRoot = paneHost ? (Array.from(picture.children) as HTMLElement[]) : [picture];
+    const dstScrollers = dstRoot.flatMap((el) => [
+      ...(el.matches(scrollers) ? [el] : []),
+      ...el.querySelectorAll<HTMLElement>(scrollers),
+    ]);
+    scrolls.forEach(([top, left], i) => {
+      if (!top && !left) return;
+      const dst = dstScrollers[i];
+      if (dst) {
+        dst.scrollTop = top;
+        dst.scrollLeft = left;
+      }
+    });
+  }
   return picture;
 }
 
@@ -155,18 +198,21 @@ type PageSession = {
   dy: number;
   edge: 1 | -1;
   y0: number;
-  points: { x: number; at: number }[];
+  points: { v: number; at: number }[];
 };
 
 type Session =
-  | { kind: 'sheet'; el: HTMLElement; veil: HTMLElement | null; p: number; edge: 1 | -1; y0: number; points: { x: number; at: number }[] }
-  | { kind: 'menu'; el: HTMLElement; p: number; edge: 1 | -1; y0: number; points: { x: number; at: number }[] }
+  | { kind: 'sheet'; el: HTMLElement; veil: HTMLElement | null; p: number; edge: 1 | -1; y0: number; points: { v: number; at: number }[] }
+  | { kind: 'menu'; el: HTMLElement; p: number; edge: 1 | -1; y0: number; points: { v: number; at: number }[] }
   | PageSession;
 
 let listens = false;
 let suppressArrive = false;
 let suppressScrollIntoView = false;
 let abortNow: (() => void) | undefined;
+let abortSwipe: (() => void) | undefined;
+let backBusy = () => false;
+let swipingCommit = false;
 
 /** Consumed once by `Workspace` in its arrival effect so `arrive()` does not replay after a committed back gesture. */
 export function consumeLeft() {
@@ -184,7 +230,9 @@ export function consumeBackScroll() {
 
 /** Immediately ends any in-progress gesture when navigation or a dialog changes the page on its own. */
 export function cancelLeaving() {
+  if (swipingCommit) return;
   abortNow?.();
+  abortSwipe?.();
 }
 
 /**
@@ -260,10 +308,12 @@ export function listenToLeaving() {
     clearActive();
     releasePendingCommit();
   };
+  backBusy = () => !!active || !!pendingCommit;
 
   function begin(detail: BackDetail) {
     // While a committed swipe waits for its `popstate`, never release it or start a second visual gesture.
     if (pendingCommit) return;
+    abortSwipe?.();
     flushSettling();
     clearActive();
     if (!moving()) return;
@@ -272,7 +322,7 @@ export function listenToLeaving() {
     const edge: 1 | -1 = detail.edge === -1 ? -1 : 1;
     const p = clamp(detail.progress ?? 0);
     const y0 = finite(detail.y, 0);
-    const points = [{ x: p * innerWidth * 0.62, at: performance.now() }];
+    const points = [{ v: p * innerWidth * 0.62, at: performance.now() }];
 
     if (gesture.kind === 'sheet') {
       const el = gesture.el();
@@ -347,7 +397,7 @@ export function listenToLeaving() {
     if (!active) return;
     const p = clamp(detail.progress ?? active.p);
     active.p = p;
-    active.points.push({ x: p * innerWidth * 0.62, at: performance.now() });
+    active.points.push({ v: p * innerWidth * 0.62, at: performance.now() });
 
     if (active.kind === 'sheet') {
       active.el.style.translate = `0 ${sheetDrop(p)}px`;
@@ -468,7 +518,7 @@ export function listenToLeaving() {
       return;
     }
 
-    const speed = velocityOf(session.points, performance.now());
+    const speed = speedOf(session.points, performance.now());
     const wide = session.container.clientWidth || innerWidth;
     const from = session.edge * session.p * 18;
     const y = round(session.dy * 0.04 * session.p);
@@ -477,37 +527,47 @@ export function listenToLeaving() {
     const duration = (steps.length - 1) * 16;
 
     if (session.container.getAttribute('data-stack') === 'plain') session.container.setAttribute('data-stack', '');
-    const picture = takePicture(session.front, session.container);
-    picture.style.transform = `translate(${round(from)}px, ${y}px) scale(${scale})`;
-
-    // Keep the behind page mounted and the real front hidden until the render after `popstate` finishes (H1).
-    session.front.style.transform = '';
-    session.front.setAttribute('data-layer', 'gone');
-    session.container.setAttribute('data-flying', '');
-    pendingCommit = session;
-    window.clearTimeout(pendingTimer);
-    pendingTimer = window.setTimeout(releasePendingCommit, 2000);
-
-    suppressArrive = true;
-    suppressScrollIntoView = true;
-    window.clearTimeout(resetTimer);
-    resetTimer = window.setTimeout(() => {
-      suppressArrive = false;
-      suppressScrollIntoView = false;
-    }, 2500);
-
-    const a = picture.animate(
-      steps.map((x) => ({ transform: `translate(${round(x)}px, ${y}px) scale(${scale})` })),
-      { duration, fill: 'forwards' },
-    );
-    const b = session.shade?.animate([{ opacity: shadeOf(session.p) }, { opacity: 0 }], { duration, fill: 'forwards' });
+    const tag = String(++nextPictureTag);
+    let a: Animation | undefined;
+    let b: Animation | undefined;
     const finish = () => {
-      a.cancel();
+      a?.cancel();
       b?.cancel();
-      picture.remove();
+      for (const pic of session.container.querySelectorAll(`[data-back-leave="${tag}"]`)) pic.remove();
       releaseShade(session);
       session.container.removeAttribute('data-flying');
     };
+    try {
+      const picture = takePicture(session.front, session.container, 'front', tag);
+      picture.style.transform = `translate(${round(from)}px, ${y}px) scale(${scale})`;
+
+      // Keep the behind page mounted and the real front hidden until the render after `popstate` finishes (H1).
+      session.front.style.transform = '';
+      session.front.setAttribute('data-layer', 'gone');
+      session.container.setAttribute('data-flying', '');
+      pendingCommit = session;
+      window.clearTimeout(pendingTimer);
+      pendingTimer = window.setTimeout(releasePendingCommit, 2000);
+
+      suppressArrive = true;
+      suppressScrollIntoView = true;
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        suppressArrive = false;
+        suppressScrollIntoView = false;
+      }, 2500);
+
+      a = picture.animate(
+        steps.map((x) => ({ transform: `translate(${round(x)}px, ${y}px) scale(${scale})` })),
+        { duration, fill: 'forwards' },
+      );
+      b = session.shade?.animate([{ opacity: shadeOf(session.p) }, { opacity: 0 }], { duration, fill: 'forwards' });
+    } catch (err) {
+      finish();
+      if (pendingCommit === session) releasePendingCommit();
+      else releasePage(session);
+      throw err;
+    }
     settling = finish;
     void a.finished.catch(() => {}).finally(() => {
       if (settling === finish) {
@@ -580,4 +640,332 @@ export function listenToLeaving() {
     else if (detail.phase === 'cancel') cancel();
     else if (detail.phase === 'commit') commit();
   });
+}
+
+/** Pins cloned exit pictures at their exact boxes inside `container`, reading all rects before any DOM mutation. */
+function pinPictures(srcs: HTMLElement[], container: HTMLElement, tag: string) {
+  const base = container.getBoundingClientRect();
+  const boxes = srcs.map((src) => src.getBoundingClientRect());
+  return srcs.map((src, i) => {
+    const box = boxes[i];
+    const pic = takePicture(src, container, 'swipe-card', tag);
+    Object.assign(pic.style, {
+      position: 'absolute',
+      inset: 'auto',
+      gridArea: 'auto',
+      margin: '0',
+      left: `${round(box.left - base.left)}px`,
+      top: `${round(box.top - base.top)}px`,
+      width: `${round(box.width)}px`,
+      height: `${round(box.height)}px`,
+    });
+    return pic;
+  });
+}
+
+/**
+ * Attaches horizontal work-switching swipe listeners to the phone bottom bar (`nav[data-part=thumb]`).
+ * Shares `takePicture`, `consumeLeft`, `cancelLeaving`, `heed`, `resists`, `speedOf`, and `spring`; inactive on computers.
+ */
+export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | undefined) {
+  let finger = new AbortController();
+  let settling: (() => void) | undefined;
+  let activeLayers: { layers: BarSwipeLayers; wide: number } | undefined;
+
+  function flushSettling() {
+    const done = settling;
+    settling = undefined;
+    done?.();
+  }
+
+  function releaseLayers() {
+    if (!activeLayers) return;
+    const { layers } = activeLayers;
+    activeLayers = undefined;
+    layers.front.style.transform = '';
+    if (layers.frontExtra) layers.frontExtra.style.transform = '';
+    if (layers.under) {
+      layers.under.style.transform = '';
+      layers.under.style.opacity = '';
+    }
+    if (layers.underPage) layers.underPage.style.opacity = '';
+    if (layers.extra) {
+      layers.extra.style.transform = '';
+      layers.extra.style.opacity = '';
+    }
+    layers.close();
+  }
+
+  function openLayers(spec: BarSwipeSpec, to: string | undefined) {
+    releaseLayers();
+    const layers = spec.open(to);
+    if (!layers) return undefined;
+    // Use viewport width without forcing layout; cancel any running animations before mutating styles.
+    const wide = innerWidth;
+    for (const part of [layers.front, layers.frontExtra]) {
+      if (!part) continue;
+      for (const anim of part.getAnimations()) anim.cancel();
+    }
+    // Warm behind panes (`#day-pane` and `#main-pane` strip) are already kept `inert` by `Workspace`.
+    if (layers.under) {
+      layers.under.style.opacity = '1';
+      if (layers.underPage) layers.underPage.style.opacity = '1';
+      if (layers.extra) layers.extra.style.opacity = '1';
+    }
+    activeLayers = { layers, wide };
+    return layers;
+  }
+
+  function restoreFocus() {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[inert], [hidden], [aria-hidden=true]')) {
+      bar.querySelector<HTMLElement>('[data-lit] [data-tab]')?.focus({ preventScroll: true });
+    }
+  }
+
+  const abort = () => {
+    finger.abort();
+    flushSettling();
+    releaseLayers();
+  };
+  abortSwipe = abort;
+
+  const onTouchStart = (startEvent: TouchEvent) => {
+    if (startEvent.touches.length !== 1 || !(startEvent.target instanceof Element)) return;
+    if (!matchMedia('(pointer: coarse)').matches || backBusy()) return;
+    const spec = getSpec();
+    if (!spec || spec.blocked()) return;
+
+    finger.abort();
+    const first = startEvent.touches[0];
+    const [x0, y0] = [first.clientX, first.clientY];
+    const moves = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let startX: number | undefined;
+    let fromLit: string | undefined;
+    let side: 1 | -1 | 0 = 0;
+    let to: string | undefined;
+    let dx = 0;
+    let at = 0;
+    const points = [{ v: 0, at: startEvent.timeStamp }];
+
+    const onMove = (point: Touch, e: TouchEvent) => {
+      if (backBusy()) {
+        abort();
+        return;
+      }
+      if (startX === undefined) {
+        const [mx, my] = [point.clientX - x0, point.clientY - y0];
+        if (Math.hypot(mx, my) < slop) return;
+        if (!e.cancelable || Math.abs(mx) <= Math.abs(my) * 1.4) {
+          finger.abort();
+          return;
+        }
+        startX = point.clientX;
+        fromLit = getSpec()?.lit();
+        flushSettling();
+        // Release any `data-press` state on the touched tab, matching `drag.ts`.
+        bar.dispatchEvent(new Event('dragstart', { bubbles: true }));
+      }
+      if (e.cancelable) e.preventDefault();
+      dx = point.clientX - startX;
+      const nextSide: 1 | -1 = (dx || point.clientX - x0) < 0 ? 1 : -1;
+      points.push({ v: dx, at: e.timeStamp });
+
+      if (nextSide !== side) {
+        const curSpec = getSpec();
+        if (!curSpec) {
+          abort();
+          return;
+        }
+        side = nextSide;
+        to = curSpec.target(side);
+        if (moves) {
+          const opened = openLayers(curSpec, to);
+          if (!opened) {
+            finger.abort();
+            return;
+          }
+        }
+      }
+
+      if (!moves || !activeLayers) return;
+      const { layers, wide } = activeLayers;
+      at = to ? dx : resists(dx);
+      const tf = `translateX(${round(at)}px)`;
+      layers.front.style.transform = tf;
+      if (layers.frontExtra) layers.frontExtra.style.transform = tf;
+      if (layers.under) {
+        const underTf = `translateX(${round(at + side * wide)}px)`;
+        layers.under.style.transform = underTf;
+        if (layers.extra) layers.extra.style.transform = underTf;
+      }
+    };
+
+    const onEnd = (e: TouchEvent) => {
+      if (startX === undefined || side === 0) return;
+      if (e.cancelable) e.preventDefault();
+
+      const curSpec = getSpec();
+      const canceled = e.type === 'touchcancel' || !curSpec || curSpec.blocked() || backBusy();
+      const speed = canceled ? 0 : speedOf(points, e.timeStamp);
+      const wide = activeLayers?.wide || innerWidth;
+      // Re-verify live bar state right before commit: a reading may have merged, closed, emptied, or replaced a tab under the finger.
+      const validTarget = !!to && !!curSpec && curSpec.lit() === fromLit && curSpec.target(side) === to;
+      const shouldCommit = !canceled && validTarget && swipeCommits(dx, wide, speed, side);
+
+      if (!moves) {
+        releaseLayers();
+        if (shouldCommit && to && curSpec) {
+          suppressScrollIntoView = to === 'day';
+          swipingCommit = true;
+          try {
+            curSpec.go(to);
+            restoreFocus();
+          } finally {
+            swipingCommit = false;
+            suppressScrollIntoView = false;
+          }
+        }
+        return;
+      }
+
+      if (!activeLayers) return;
+      const { layers } = activeLayers;
+      const dir = side;
+
+      if (!shouldCommit || !to || !curSpec) {
+        if (!layers.front.isConnected) {
+          releaseLayers();
+          return;
+        }
+        const steps = swipeSteps(at, 0, validTarget ? speed : 0);
+        const duration = (steps.length - 1) * 16;
+        layers.front.style.transform = '';
+        if (layers.frontExtra) layers.frontExtra.style.transform = '';
+        if (layers.under) layers.under.style.transform = '';
+        if (layers.extra) layers.extra.style.transform = '';
+        const anims: Animation[] = [];
+        const finish = () => {
+          for (const a of anims) a.cancel();
+          releaseLayers();
+        };
+        try {
+          anims.push(layers.front.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
+          if (layers.frontExtra?.isConnected) {
+            anims.push(layers.frontExtra.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
+          }
+          if (layers.under?.isConnected) {
+            anims.push(layers.under.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+          }
+          if (layers.extra?.isConnected) {
+            anims.push(layers.extra.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+          }
+        } catch (err) {
+          finish();
+          throw err;
+        }
+        settling = finish;
+        void anims[0].finished.catch(() => {}).finally(() => {
+          if (settling === finish) {
+            settling = undefined;
+            finish();
+          }
+        });
+        return;
+      }
+
+      // Commit: tag every exit picture with this gesture's ID so cleanup always removes all of them and never another gesture's.
+      const container = layers.container;
+      const tag = String(++nextPictureTag);
+      const steps = swipeSteps(at, -dir * wide, speed);
+      const duration = (steps.length - 1) * 16;
+      const anims: Animation[] = [];
+      let warmDayPage: HTMLElement | null = null;
+      let frozeDay = false;
+      const finish = () => {
+        for (const a of anims) a.cancel();
+        for (const pic of container.querySelectorAll(`[data-back-leave="${tag}"]`)) pic.remove();
+        if (warmDayPage) warmDayPage.style.opacity = '';
+        if (frozeDay) {
+          frozeDay = false;
+          layers.freezeDay?.(false);
+        }
+        container.removeAttribute('data-flying');
+      };
+
+      try {
+        if (!layers.keepWarmDay) {
+          const taken = layers.fromDay
+            ? pinPictures([layers.front, ...(layers.frontExtra ? [layers.frontExtra] : [])], container, tag)
+            : [takePicture(layers.front, container, 'swipe-card', tag)];
+          for (const pic of taken) pic.style.transform = `translateX(${round(at)}px)`;
+        }
+
+        releaseLayers();
+        container.setAttribute('data-flying', '');
+        if (layers.keepWarmDay && layers.freezeDay) {
+          layers.freezeDay(true);
+          frozeDay = true;
+        }
+        suppressArrive = true;
+        suppressScrollIntoView = to === 'day';
+        swipingCommit = true;
+        try {
+          curSpec.go(to);
+          restoreFocus();
+        } finally {
+          swipingCommit = false;
+          suppressArrive = false;
+          suppressScrollIntoView = false;
+        }
+
+        if (layers.keepWarmDay && container.querySelector('[data-part=workspace][data-warm-day="strip"]')) {
+          warmDayPage = layers.front.querySelector<HTMLElement>('[data-part=day]');
+          if (warmDayPage) warmDayPage.style.opacity = '1';
+          const outKeyframes = steps.map((x) => ({ opacity: 1, transform: `translateX(${round(x)}px)` }));
+          for (const el of [layers.front, layers.frontExtra]) {
+            if (el?.isConnected) anims.push(el.animate(outKeyframes, { duration }));
+          }
+        } else {
+          for (const pic of container.querySelectorAll<HTMLElement>(`[data-back-leave="${tag}"]`)) {
+            anims.push(pic.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration, fill: 'forwards' }));
+          }
+        }
+        const incoming = curSpec.arrived(to);
+        for (const el of incoming) {
+          anims.push(el.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration, fill: 'forwards' }));
+        }
+      } catch (err) {
+        finish();
+        releaseLayers();
+        throw err;
+      }
+
+      if (anims.length === 0) {
+        finish();
+        return;
+      }
+      settling = finish;
+      void anims[0].finished.catch(() => {}).finally(() => {
+        if (settling === finish) {
+          settling = undefined;
+          finish();
+        }
+      });
+    };
+
+    const target = first.target instanceof EventTarget ? first.target : bar;
+    finger = heed({ target, identifier: first.identifier }, onEnd, onMove, false);
+    window.addEventListener('touchstart', abort, { capture: true, passive: true, signal: finger.signal });
+  };
+
+  const asks = () => {};
+  bar.addEventListener('touchstart', onTouchStart, { passive: true });
+  bar.addEventListener('touchmove', asks, { passive: false });
+  return () => {
+    abort();
+    if (abortSwipe === abort) abortSwipe = undefined;
+    bar.removeEventListener('touchstart', onTouchStart);
+    bar.removeEventListener('touchmove', asks);
+  };
 }

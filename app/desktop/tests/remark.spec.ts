@@ -186,10 +186,17 @@ test('The keyboard goes from one changed line to the next, corrects one, and com
 test('A letter redraws its box alone, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
   const { holdRequest } = await start(page);
   await corrects(page, line(page, 45), 'Une phrase');
-  /** What is read again by itself meanwhile redraws the page too. */
-  for (const read of ['snapshot', 'agent-history']) holdRequest(read);
+  /** What is read again by itself redraws the page too: both reads come late, and are over before the letters that count. */
+  const reads = ['snapshot', 'agent-history'].map((read) => holdRequest(read, true));
   await line(page, 9).click();
   await page.keyboard.type('Une');
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1_000);
+      return reads.every((read) => read.calls() === 1);
+    })
+    .toBe(true);
+  for (const read of reads) read.pass();
   /** The first letter counts one more correction: the day is drawn again, then the hidden views once the window has time. */
   await box(page, 2).evaluate(async (card) => {
     const seen: string[] = [];

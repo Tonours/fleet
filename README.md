@@ -111,7 +111,7 @@ On Linux, the window reads the daemon of the machine or a Mac over SSH. The app 
 Fleet Desktop is an optional window on the same daemon. Its interface is in French.
 
 <p align="center">
-  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: the Fleet space lists what needs you first, and you answer a question there; Mes PR shows each of your pull requests with its checks and reviews; from there you ask for a review, reread the message and send it to Slack." width="100%">
+  <img src="assets/docs/desktop-tour.gif" alt="Animated tour of Fleet Desktop: answering a question, inspecting a pull request with its checks and reviews, and asking for a review." width="100%">
 </p>
 
 | Space | Key | What you do there |

@@ -226,6 +226,7 @@ export function useSnapshot() {
               dialogue: false,
               agentDialogue: false,
               agentStream: false,
+              agentChange: false,
               agentSend: false,
               advice: false,
               approveAdvice: false,

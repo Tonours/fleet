@@ -986,12 +986,12 @@ test('each space has one title', { tag: '@component' }, async ({ page }) => {
     await expect(page.locator('#main-pane h1:visible'), `${key} chief`).toHaveCount(1);
     await expect(page.locator(`${pane} h1:visible`), `${key} ${pane}`).toHaveCount(1);
   }
-  await page.getByRole('main').focus();
-  await page.keyboard.press('r');
-  await expect(page.locator('h1:visible'), 'r').toHaveCount(1);
   await page.keyboard.press('0');
   await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.locator('h1:visible'), 'personal PR sheet').toHaveCount(1);
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(page.locator('h1:visible'), 'review sheet').toHaveCount(1);
 });
 
 test('T24 · stopping a watch asks first', { tag: '@flow' }, async ({ page }) => {

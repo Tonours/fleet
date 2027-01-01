@@ -54,7 +54,7 @@ interface Props {
   reading: boolean;
   /** Every source of the day answered. */
   whole: boolean;
-  /** The waiting count is a lower bound (e.g. partial PR list). */
+  /** The waiting count is a lower bound (e.g. partial PR list or 50-request cap). */
   atLeast?: boolean;
   /** Counts the visits: another one starts without a hand on the list. */
   visit: number;
@@ -70,8 +70,10 @@ interface Props {
   strip?: ReactNode;
   /** What this reading leaves out, and what became of the last answer. */
   notes?: ReactNode;
-  /** Existing review requests not already reachable from a PR row on this page. */
-  requests?: ReactNode;
+  /** Existing review requests not already reachable from a PR row on this page, given the rows that it shows. */
+  requests?: (rows: readonly Work[]) => ReactNode;
+  /** Quiet tracked reviews, GitHub completeness gaps, and archive pagination kept folded on the day. */
+  followedReviews?: (rows: readonly Work[]) => ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
@@ -230,6 +232,7 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
  * When the owner scrolled past `over` (headline and leading request) without holding a hand on the list,
  * any height change in `over` (a taller/shorter request or the last request leaving) would yank the rows
  * under their eyes. Shift `scrollTop` by the exact uncompensated delta so what is being read stays put.
+ * A line that comes over the request does the same to its words, under a pointer that rests on them.
  */
 function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
@@ -240,7 +243,17 @@ function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElemen
     let height = top.offsetHeight;
     let bottom = top.getBoundingClientRect().bottom;
     let viewTop = clearing(scroller).top;
+    const placeOf = (el: HTMLElement) => {
+      const at = el.getBoundingClientRect().top;
+      return { el, at, within: at - top.getBoundingClientRect().top };
+    };
+    const standing = () => {
+      const el = top.querySelector<HTMLElement>('[data-part=lead]');
+      return el ? placeOf(el) : undefined;
+    };
+    let lead = standing();
     const note = () => {
+      lead = standing();
       wide = scroller.clientWidth;
       height = top.offsetHeight;
       bottom = top.getBoundingClientRect().bottom;
@@ -258,6 +271,11 @@ function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElemen
           const by = Math.sign(delta) * Math.min(Math.abs(delta), Math.abs(shift));
           scroller.scrollTop = Math.max(0, scroller.scrollTop + by);
         }
+      } else if (scroller.scrollTop > 0 && lead?.el.matches(':hover')) {
+        const now = placeOf(lead.el);
+        const grown = now.within - lead.within;
+        const shift = now.at - lead.at;
+        if (Math.sign(shift) === Math.sign(grown)) scroller.scrollTop += Math.sign(shift) * Math.min(Math.abs(grown), Math.abs(shift));
       }
       note();
     };
@@ -556,7 +574,7 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, followedReviews, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -740,7 +758,8 @@ export const Today = memo(function Today({ day, acts, skew, offline, reading, wh
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
-      {!reading && requests}
+      {!reading && requests?.(shown)}
+      {!reading && followedReviews && <div {...hand.list}>{followedReviews(shown)}</div>}
       {!reading && links && links.length > 0 && (
         <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
           {links.map(({ label, open }) => (

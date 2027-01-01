@@ -150,11 +150,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     expect(await faint(page, 'texts'), 'while pressed').toEqual([]);
     await page.mouse.move(0, 0);
     await page.mouse.up();
-    await page.getByRole('main').focus();
-    await page.keyboard.press('r');
-    const reviewRow = page.locator('[data-part=reviews-desk] [data-item]').first();
+    const reviewRow = page.locator('[data-part=day] .work').first();
     await reviewRow.hover();
-    await expect.poll(() => relief(reviewRow), 'Liste des reviews').toBeGreaterThanOrEqual(8);
+    await expect.poll(() => relief(reviewRow), 'Ligne d’Aujourd’hui').toBeGreaterThanOrEqual(8);
   });
 
   test(`G2 · the keyboard shows in a message and on what the pointer covers, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
@@ -216,12 +214,12 @@ test(
     // The opacity counts, not only the colour.
     await page.addStyleTag({ content: 'textarea::placeholder {opacity: 0.6 !important}' });
     expect(await faint(page, 'texts')).toEqual([expect.stringContaining('Écrire au Chief…')]);
-    await page.keyboard.press('r');
-    const filter = page.getByPlaceholder('Filtrer les reviews…');
+    await page.keyboard.press('Control+k');
+    const filter = page.getByRole('searchbox', { name: 'Rechercher une destination' });
     await expect(filter).toBeVisible();
     expect(await faint(page)).toEqual([]);
     await filter.evaluate((el) => (el.style.borderColor = 'var(--border)'));
-    expect(await faint(page)).toEqual([expect.stringContaining('Filtrer les reviews')]);
+    expect(await faint(page)).toEqual([expect.stringContaining('Rechercher')]);
   },
 );
 
@@ -301,11 +299,11 @@ test(
       '#spaces > button { flex: none !important; width: 11rem !important; margin: 0 !important } #spaces::after { content: ""; flex: none; width: 5rem }';
     expect(await fault(goesOn, unmarked)).toEqual(['Chercher · anneau coupé', 'Chercher · anneau coupé']);
     // The ring of a line is drawn over it, past its two sides.
-    expect(await fault('.bleed::after { opacity: 0.5 !important }', unmarked)).toEqual([expect.stringMatching(/ · anneau pâle 2\.\d+$/)]);
-    const over = '.bleed { background: #b4b4b4 !important; outline-color: var(--foreground) !important } .bleed::after { opacity: 0.55 !important }';
+    expect(await fault('[data-part=return] .bleed::after { opacity: 0.5 !important }', unmarked)).toEqual([expect.stringMatching(/ · anneau pâle 2\.\d+$/)]);
+    const over = '[data-part=return] .bleed { background: #b4b4b4 !important; outline-color: var(--foreground) !important } [data-part=return] .bleed::after { opacity: 0.55 !important }';
     expect(await fault(over, unmarked), 'read over the ground of its line, not over a paler one').toEqual([]);
     const cut = expect.stringMatching(/ · anneau coupé$/);
-    expect(await fault('.bleed { overflow: hidden !important }', unmarked)).toEqual([cut, cut]);
+    expect(await fault('[data-part=return] .bleed { overflow: hidden !important }', unmarked)).toEqual([cut, cut]);
     expect(await fault('[data-part=split] > *::before { content: none !important }', unmarked)).toEqual([
       'Conversation avec Fleet · rien ne change',
     ]);
@@ -389,7 +387,11 @@ test('A dialog rises, a menu comes from the edge it hangs on, and both can be re
 
 test('The place that shows has the ground of its page at once, and nothing arrives twice', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await open(page);
+  await open(page, undefined, false, false, {
+    prepare(chat) {
+      chat.factory.enabled = true;
+    },
+  });
   /** What moves is not the shade of the press, which goes back on the place that is left too. */
   const lit = () =>
     places(page).evaluate((bar) => ({
@@ -397,7 +399,7 @@ test('The place that shows has the ground of its page at once, and nothing arriv
       moves: bar.getAnimations({ subtree: true }).filter((one) => (one.effect as KeyframeEffect).target!.closest('.tab') && Reflect.get(one, 'transitionProperty') !== '--shade').length,
     }));
   for (const act of ['click', 'press'] as const) {
-    await visit(page, 'Reviews');
+    await visit(page, 'Usine');
     expect(await lit(), 'the day, then a view').toEqual({ grounds: [false, true], moves: 0 });
     await (act === 'click' ? today(page).click() : today(page).press('Enter'));
     expect(await lit(), `the day after a ${act}`).toEqual({ grounds: [true], moves: 0 });
@@ -406,7 +408,7 @@ test('The place that shows has the ground of its page at once, and nothing arriv
   }
   await visit(page, 'Aujourd’hui');
   await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);
-  await visit(page, 'Reviews');
+  await visit(page, 'Usine');
   await visit(page, 'Aujourd’hui');
   const arriving = () =>
     page.evaluate(() => document.getAnimations().filter((one) => one instanceof CSSAnimation && one.animationName === 'appear').length);

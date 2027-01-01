@@ -116,17 +116,11 @@ export function useSnapshot() {
       // A wrapped status or a reordered board can move the first visible
       // block. Commit between measurements so user input cannot interleave.
       const top = clearing(main).top;
-      const columnAnchors = main.querySelectorAll(
-        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor], ' +
-          '[data-part=workspace] > :not([hidden]) [data-part=reviews-desk]:not([hidden]) button[data-pull]',
+      const candidates = Array.from(
+        main.querySelectorAll(
+          '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
+        ),
       );
-      const candidates = columnAnchors.length
-        ? Array.from(columnAnchors)
-        : Array.from(
-            main.querySelectorAll(
-              '[data-part=board] > *, [data-part=workspace] > :not([hidden]) > [data-anchor]',
-            ),
-          );
       const anchor = main.scrollTop > 0
         ? candidates.find((el) => el.getBoundingClientRect().bottom > top)
         : undefined;
@@ -138,8 +132,8 @@ export function useSnapshot() {
         ? Array.from(
             dayPane.querySelectorAll<HTMLElement>(
               dayHeld
-                ? '[data-part=works] button.work, [data-part=requests] [data-pull]'
-                : '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull]',
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button'
+                : '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
             ),
           )
         : [];
@@ -147,8 +141,8 @@ export function useSnapshot() {
         ? Array.from(
             dayPane.querySelectorAll<HTMLElement>(
               dayHeld
-                ? '[data-part=works] button.work, [data-part=requests] [data-pull]'
-                : '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull]',
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button'
+                : '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull], [data-part=followed-reviews] button',
             ),
           )
         : [];
@@ -167,7 +161,6 @@ export function useSnapshot() {
       if (terminal || (next && !next.desktop)) context.current = {};
       const commit = () => {
         if (next) clock.publish(next.at);
-        // The last-hour filter can remove a row even on a clock-only poll.
         if (unchanged) return;
         if (next?.desktop?.feed.reset) bump((n) => n + 1);
         setReading((previous) => ({ board: terminal ? null : (next ?? previous.board), error }));

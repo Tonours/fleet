@@ -83,6 +83,13 @@ function untouched() {
   return () => !acts.signal.aborted;
 }
 
+/** The way to its files where Fleet does not read them. */
+export const ToFiles = ({ pull: { number, url } }: { pull: { number: number; url: string } }) => (
+  <p className="m-0">
+    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} />
+  </p>
+);
+
 /** Its key holds the commit, so another PR or another commit starts from nothing. */
 function KnownPull({
   scope,
@@ -286,12 +293,12 @@ function KnownPull({
               )}
             </p>
           )
+        ) : reading ? (
+          <p role="status" className="m-0 text-base">
+            Lecture en cours…
+          </p>
         ) : (
-          reading && (
-            <p role="status" className="m-0 text-base">
-              Lecture en cours…
-            </p>
-          )
+          holder && <ToFiles pull={pull} />
         )}
       </div>
       {handled && (holder ? holder.handled && createPortal(handled, holder.handled) : <div className="px-(--inset) pb-6">{handled}</div>)}
@@ -356,7 +363,7 @@ function KnownPull({
  * The PR of an agent, under its words: its state, its checks in one sentence, its files with their
  * changes. `opens` is how many files are unfolded at first, `title` is the one of the page. One line
  * and its link remain when the snapshot does not give the last commit, or when the daemon does not read a PR.
- * In a `holder` only its files show, or what keeps them from being read.
+ * In a `holder` only its files show, or what keeps them from being read. Of a commit that is `past` nothing more is read.
  */
 export function PullSection({
   scope,
@@ -364,6 +371,7 @@ export function PullSection({
   opens,
   active,
   corrects,
+  past,
   title,
   holder,
 }: {
@@ -373,6 +381,7 @@ export function PullSection({
   active: boolean;
   /** What the owner writes on its lines can leave for its agent. */
   corrects: boolean;
+  past?: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
 }) {
@@ -474,7 +483,7 @@ export function PullSection({
           holder={holder}
           desk={desk}
           writes={writes}
-          behind={behind}
+          behind={behind || !!past}
           corrects={corrects && !closed}
           held={held}
           came={came}

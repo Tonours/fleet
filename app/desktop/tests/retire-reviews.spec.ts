@@ -538,3 +538,80 @@ test('L6 · missing review sheet keeps inset and 44px link target on phone', { t
   const link = page.getByRole('link', { name: /#99/ });
   expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
+
+test('M2 · search finds reviews by author and failure cause', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.requests = [{ repo: 'atelier/docs', number: 42, title: 'Corriger le guide', author: 'Camille' }];
+      b.desktop.watch = [
+        { repo: 'atelier/portail', number: 19, sha: 'a'.repeat(40), seenSha: 'a'.repeat(40), seenAt: '2026-12-12T09:00:00Z', updatedAt: null, state: 'failed' },
+      ];
+    },
+    true,
+    true,
+  );
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  const input = search.getByRole('searchbox');
+  await input.fill('Camille');
+  await expect(search.getByRole('option', { name: /Corriger le guide/ }).first()).toBeVisible();
+  await input.fill('Échec');
+  await expect(search.getByRole('option', { name: /#19/ }).first()).toBeVisible();
+  await search.getByRole('option', { name: /#19/ }).first().click();
+  await expect(page.getByRole('region', { name: 'Détail de la review' })).toContainText('#19');
+});
+
+test('M4 · quiet review held by a finished agent remains findable in Suivi des relectures', { tag: '@flow' }, async ({ page }) => {
+  await open(
+    page,
+    (b) => {
+      b.needsYou.questions = { items: [], more: 0 };
+      b.prs!.groups = [];
+      b.prs!.requests = [];
+      b.desktop.watch = [];
+      b.desktop.agents = [];
+      b.desktop.missions = [
+        {
+          id: 'm-done',
+          name: 'Tâche finie',
+          project: 'portail',
+          state: 'done',
+          decisions: [],
+          members: [
+            {
+              id: 't-done',
+              slug: 'agent-fini',
+              project: 'portail',
+              state: 'done',
+              stage: 'done',
+              fact: 'Merged',
+              note: null,
+              generation: 'g-done',
+              session: 's-done',
+              wake: null,
+              pane: null,
+              activity: null,
+              pr: { number: 88, state: 'MERGED', url: 'https://github.com/atelier/portail/pull/88' },
+            },
+          ],
+        },
+      ];
+      b.desktop.history = {
+        version: 1,
+        epoch: 'demo',
+        reset: false,
+        total: 1,
+        next: null,
+        items: [attempt('q88', 'atelier/portail', 88, 'a'.repeat(40), '2026-12-12T09:05:00Z')],
+      };
+    },
+    true,
+    true,
+  );
+  const fold = page.locator('[data-part=followed-reviews]');
+  await expect(fold).toBeVisible();
+  await fold.locator('summary').click();
+  await expect(fold.locator('button[data-pull="atelier/portail#88"]')).toBeVisible();
+});

@@ -110,7 +110,7 @@ import { named, useWalk } from './useWalk';
 import { useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { Personal } from './Work';
-import { dayOf, inTerminal, worksIn, type Mine, type Work } from './works';
+import { dayOf, inTerminal, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -2324,7 +2324,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     });
   }, [inspect, works]);
   const shownPulls = useMemo(
-    () => new Set(worksIn(works).flatMap((work) => (work.pr ? [work.pr] : []))),
+    () => new Set([...works.waits, ...works.going, ...works.halted].flatMap((work) => (work.pr ? [work.pr] : []))),
     [works],
   );
   const ofOrders: WorkActs = {

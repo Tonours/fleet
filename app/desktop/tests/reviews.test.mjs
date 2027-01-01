@@ -160,6 +160,83 @@ test('M1 + L2 · 50-request cap and partial observations mark reviewPartial, tit
   assert.equal(reviewPartial(watchPartial), true);
 });
 
+test('M6 + L1 · review alerts surface on held and own PR rows without double counting', () => {
+  const board = boardOf({
+    prs: {
+      total: 1,
+      read: 1,
+      readAt: '2026-12-12T09:10:00Z',
+      groups: [
+        {
+          key: 'merge',
+          label: 'À fusionner',
+          items: [
+            {
+              repo: 'atelier/portail',
+              number: 55,
+              title: 'Ma PR prête',
+              fact: 'Prête à fusionner',
+              forYou: true,
+              mine: true,
+            },
+          ],
+        },
+      ],
+      requests: [],
+    },
+    desktop: {
+      ...boardOf().desktop,
+      watch: [
+        { repo: 'atelier/portail', number: 55, sha: 'aaaa1111', seenSha: 'aaaa1111', seenAt: '2026-12-12T09:00:00Z', state: 'failed' },
+        { repo: 'atelier/docs', number: 77, sha: 'bbbb2222', seenSha: 'bbbb2222', seenAt: '2026-12-12T09:00:00Z', state: 'failed' },
+      ],
+      missions: [
+        {
+          id: 'm-1',
+          name: 'Mission',
+          project: 'docs',
+          state: 'running',
+          decisions: [],
+          members: [
+            {
+              id: 't-77',
+              slug: 'agent-77',
+              project: 'docs',
+              state: 'working',
+              stage: 'progress',
+              fact: 'Working',
+              note: null,
+              generation: 'g-77',
+              session: 's-77',
+              wake: null,
+              activity: null,
+              pr: { repo: 'atelier/docs', number: 77, state: 'OPEN', url: 'https://github.com/atelier/docs/pull/77' },
+              pane: { agent: null, harness: 'Codex', state: 'working' },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const agents = [
+    {
+      key: 't-77',
+      project: 'docs',
+      pull: { repo: 'atelier/docs', number: 77 },
+      thread: { member: 't-77' },
+      exactRef: { target: 'local', connection: 'c1', epoch: 'demo', mission: 'm-1', member: 't-77' },
+    },
+  ];
+  const day = dayOf({ board, agents, waits: [], orders: [] });
+  const own = day.waits.find((w) => w.pr === 'personal:atelier/portail#55');
+  assert.ok(own);
+  assert.match(own.says, /Échec de la relecture/);
+
+  const held = [...day.waits, ...day.going].filter((w) => w.pr === 'personal:atelier/docs#77');
+  assert.equal(held.length, 1);
+  assert.match(held[0].says, /Échec de la relecture/);
+});
+
 test('reviewPartial and told never report a review as lost when requestsMore > 0', () => {
   const full = boardOf();
   assert.equal(reviewPartial(full), false);

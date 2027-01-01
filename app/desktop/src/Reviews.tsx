@@ -177,10 +177,12 @@ export function useReviewArchive(
   const gaps = useMemo(() => reviewGaps(d, !!next, reviewRequestsCapped(board)), [board, d, next]);
 
   useLayoutEffect(() => {
-    loaded.current = items.map(({ group }) => ({
+    loaded.current = items.map(({ group, headline, opinion, causes, current }) => ({
       repo: group.repo,
       number: group.number,
       title: group.requested?.title,
+      author: group.requested?.author,
+      state: [headline, opinion, ...causes, ...current.map((run) => run.github)].filter(Boolean).join(' '),
     }));
   }, [items, loaded]);
 

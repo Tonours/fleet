@@ -318,6 +318,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
       continue;
     }
     threads.add(member.id);
+    if (item.pull) pulls.add(prOf(item.pull));
     const listed = listedPull(item.pull, board);
     if (listed) pulls.add(prOf(listed.row));
     const review = reviewOf(item.pull);
@@ -377,6 +378,15 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     });
   }
 
+  if (reviewAlerts.size) {
+    for (const work of [...day.waits, ...day.going, ...day.halted]) {
+      if (!work.pr || work.key.startsWith('pull:reviews:')) continue;
+      const alert = reviewAlerts.get(work.pr.replace(/^personal:/, 'reviews:'));
+      if (!alert) continue;
+      const note = alert.causes.join(' · ');
+      if (!work.says.includes(note)) work.says = work.says ? `${work.says} · ${note}` : note;
+    }
+  }
   if (corrections?.size) {
     for (const work of worksIn(day)) {
       const n = work.pr && corrections.get(work.pr);

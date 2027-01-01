@@ -209,19 +209,35 @@ read) with optional `files` page (`1` to `150`, default `1`) and optional
 `base`, mutually exclusive with `demo`. Older daemons omit `desktop.sinceRead`
 and older windows ignore it. The handler enforces the same repository, org and
 live review-request guards before and after the read, never queries another
-repository and writes nothing to the database. If `since` is absent from the
-pull request's repository or is not a commit (or GitHub returns HTTP 404), it
-answers `state: "gone"` with `head`, `base` and `since` so the window falls
-back to the whole pull request. For linear commits added on top with no merge
-commits, it compares `since...head` directly (`rewritten: false`). When history
-was rewritten (rebase, force-push, base merged in, or truncated commit list),
-it compares each version against its own base (`base...since` vs `base...head`)
-file by file, normalizing hunk line coordinates when the merge-base moved, and
-returns only files whose patch differs (marking files dropped back to base as
-`status: "reverted"`) with `rewritten: true`. Replies carry `total`, `more`
-(pages of 20 files), `truncated` (true when GitHub's 300-file comparison cap is
-reached) and `files` with optional `previousPath` on renames and the same
-4,000-character patch and colleague text bounds.
+repository, writes nothing to the database, spawns at most 10 `gh` calls and
+enforces one shared 30-second deadline (past it: `unavailable`).
+
+`since` must belong to this pull request. For linear commits added on top with
+no merge commits and `total_commits < commits.totalCount`, it compares
+`since...head` directly (`rewritten: false`). Otherwise (rebase, force-push,
+base merged in or truncated commit list), `since` must be an ancestor of `head`
+inside the pull request or equal to, or an ancestor of, one of the last 20
+`HEAD_REF_FORCE_PUSHED_EVENT` `beforeCommit`s (checked with at most 5 ancestry
+compares), and strictly ahead of `base` (`ahead_by > 0`); otherwise, or if
+`since` is absent from this repository or GitHub returns HTTP 404, it answers
+`state: "gone"` with `head`, `base` and `since` and neither paths nor patches
+so the window falls back to the whole pull request.
+
+In rewritten mode (`rewritten: true`), it compares `base...since` against
+`base...head` file by file and returns each differing file's whole pull request
+patch against the current base (not the delta since `since`). A file of
+`base...since` missing from `base...head` is dropped when its blob at `head`
+equals its blob at `since`; otherwise it is listed with `status: "absent"`
+(no longer in the pull request diff, without asserting who removed it). When
+the merge-base moved, hunk coordinates are stripped while keeping the heading
+after `@@`: moving the same edit to an identical block inside one function
+stays undetectable, and a file may be listed even without an author edit when
+the base edits a line beside the hunk or renames its heading. A file mode
+change alone is not detected because GitHub's compare file fields carry no
+mode. Replies carry `total`, `more` (pages of 20 files), `truncated` (true
+when GitHub's 300-file comparison cap is reached) and `files` with optional
+`previousPath` on renames and the same 4,000-character patch and colleague text
+bounds.
 
 The demo lookup (viewer's own pull
 requests only) considers the last deployment of this commit in Preview,

@@ -1548,3 +1548,164 @@ fn since_read_shared_deadline_expires_across_multiple_gh_calls() {
         assert_eq!(reply["state"], "unavailable", "{reply}");
     });
 }
+
+#[test]
+fn since_read_mid_read_pr_identity_change_returns_changed() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let old = oid('1');
+        let new = oid('2');
+        let base = oid('0');
+        set_pr_revs(&f, &base, &new, 2, &[]);
+        set_compares(
+            &f,
+            &json!({
+                format!("{old}...{new}"): {
+                    "status": "ahead",
+                    "ahead_by": 1,
+                    "behind_by": 0,
+                    "total_commits": 1,
+                    "merge_base_commit": { "sha": old },
+                    "commits": [{ "sha": new, "parents": [{ "sha": old }] }],
+                    "files": [file_entry("src/app.rs", "modified", Some("@@ -1 +1 @@\n-a\n+b"), &oid('a'))]
+                }
+            }),
+        );
+        fs::write(f.bin.join("id_on_files"), "").unwrap();
+        let v = api
+            .call("desktop-personal", None, Some(since_req(&f, &new, &old)))
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "changed", "{v}");
+        assert!(v.get("files").is_none());
+    });
+}
+
+#[test]
+fn since_read_same_base_twin_inside_one_function_is_detected() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let chunk = "    p();\n    q();\n    a();\n    b();\n    let x = 1;\n    c();\n    d();\n    e();\n    f();\n";
+        let body = format!("fn same() {{\n{chunk}{chunk}}}\n");
+        let repo = GitRepo::new();
+        repo.put("f.rs", &body);
+        let base = repo.commit("init");
+        repo.git(&["checkout", "-qb", "pr"]);
+        repo.put("f.rs", &body.replacen("let x = 1", "let x = 2", 1));
+        let since = repo.commit("v1");
+        repo.git(&["checkout", "-qB", "pr", "main"]);
+        let mid = body.find("let x = 1").unwrap() + 10;
+        let moved = format!(
+            "{}{}",
+            &body[..mid],
+            body[mid..].replacen("let x = 1", "let x = 2", 1)
+        );
+        repo.put("f.rs", &moved);
+        let head = repo.commit("v2");
+
+        set_pr_revs(&f, &base, &head, 1, &[&since]);
+        set_compares(&f, &repo.compare_map(&base, &since, &head));
+        let v = api
+            .call("desktop-personal", None, Some(since_req(&f, &head, &since)))
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "ok", "{v}");
+        assert_eq!(v["rewritten"], true);
+        assert_eq!(v["total"], 1, "{v}");
+        assert_eq!(v["files"][0]["path"], "f.rs");
+    });
+}
+
+#[test]
+fn since_read_rewritten_reports_truncated_when_either_side_hits_cap() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let old = oid('1');
+        let new = oid('2');
+        let base = oid('0');
+        set_pr_revs(&f, &base, &new, 1, &[&old]);
+        let many: Vec<Value> = (0..300)
+            .map(|i| {
+                file_entry(
+                    &format!("src/f_{i:03}.rs"),
+                    "added",
+                    Some("@@ -0,0 +1 @@\n+x"),
+                    &format!("{i:040x}"),
+                )
+            })
+            .collect();
+        let probe = json!({
+            "status": "diverged",
+            "ahead_by": 1,
+            "behind_by": 1,
+            "total_commits": 1,
+            "merge_base_commit": { "sha": base },
+            "commits": [{ "sha": new, "parents": [{ "sha": base }] }],
+            "files": []
+        });
+
+        set_compares(
+            &f,
+            &json!({
+                format!("{old}...{new}"): probe,
+                format!("{base}...{old}"): { "ahead_by": 1, "merge_base_commit": { "sha": base }, "files": many },
+                format!("{base}...{new}"): { "ahead_by": 1, "merge_base_commit": { "sha": base }, "files": [] }
+            }),
+        );
+        let old_cap = api
+            .call("desktop-personal", None, Some(since_req(&f, &new, &old)))
+            .await
+            .unwrap();
+        assert_eq!(old_cap["state"], "ok", "{old_cap}");
+        assert_eq!(old_cap["rewritten"], true);
+        assert_eq!(old_cap["truncated"], true);
+
+        set_compares(
+            &f,
+            &json!({
+                format!("{old}...{new}"): probe,
+                format!("{base}...{old}"): { "ahead_by": 1, "merge_base_commit": { "sha": base }, "files": [] },
+                format!("{base}...{new}"): { "ahead_by": 1, "merge_base_commit": { "sha": base }, "files": many }
+            }),
+        );
+        let new_cap = api
+            .call("desktop-personal", None, Some(since_req(&f, &new, &old)))
+            .await
+            .unwrap();
+        assert_eq!(new_cap["state"], "ok", "{new_cap}");
+        assert_eq!(new_cap["rewritten"], true);
+        assert_eq!(new_cap["truncated"], true);
+    });
+}
+
+#[test]
+fn since_read_base_to_since_404_returns_gone() {
+    run(async {
+        let (f, _l, _e, api) = setup().await;
+        let old = oid('1');
+        let new = oid('2');
+        let base = oid('0');
+        set_pr_revs(&f, &base, &new, 1, &[&old]);
+        set_compares(
+            &f,
+            &json!({
+                format!("{old}...{new}"): {
+                    "status": "diverged",
+                    "ahead_by": 1,
+                    "behind_by": 1,
+                    "total_commits": 1,
+                    "merge_base_commit": { "sha": base },
+                    "commits": [{ "sha": new, "parents": [{ "sha": base }] }],
+                    "files": []
+                },
+                format!("{base}...{old}"): "404"
+            }),
+        );
+        let v = api
+            .call("desktop-personal", None, Some(since_req(&f, &new, &old)))
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "gone", "{v}");
+        assert!(v.get("files").is_none());
+    });
+}

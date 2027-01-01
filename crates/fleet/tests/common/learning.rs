@@ -1587,7 +1587,9 @@ fn closing_an_order_keeps_owner_questions_before_either_prune_path() {
             answered(&line, "prior", 1, [None, Some("prior answer")], "owner");
             if late {
                 asks(&line, "late-owner", |q| q.session_id = Some("s1".into()));
-                asks(&line, "late-other", |_| {});
+                asks(&line, "late-other", |q| {
+                    q.created_at = order.created_at.clone()
+                });
             }
             // Questions from before the upgrade must keep their association too.
             if !general {
@@ -1760,14 +1762,16 @@ fn questions_belong_to_the_live_thread_after_a_legacy_id_is_reused() {
 #[test]
 fn clock_rollback_questions_stay_unknown_through_pruning() {
     run(async {
-        for prune in [false, true] {
+        for (migrate, prune) in [(false, false), (false, true), (true, false), (true, true)] {
             let line = Line::new(RECIPE).await;
             let storage = &line.env.storage;
             let order = storage.order(&line.id).unwrap().unwrap();
             asks(&line, "earlier", |q| {
                 q.created_at = "2001-01-01T00:00:00.000Z".into();
             });
-            upgrade_learning(&line.env);
+            if migrate {
+                upgrade_learning(&line.env);
+            }
             if prune {
                 line.env
                     .end_session("s1", fleet::storage::db::SessionOutcome::Gone);

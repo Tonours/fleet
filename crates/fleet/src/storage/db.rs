@@ -2093,6 +2093,7 @@ fn escalate_in(
 
 /// A repeated question keeps its id, but its asking session can change.
 /// A retained session proves the order even after its thread is pruned.
+/// A sessionless question needs a matching live thread and a date within its admission.
 fn question_order(conn: &Connection, question: &NewQuestion) -> Res<Option<String>> {
     let QuestionFrom::Thread(thread) = &question.from else {
         return Ok(None);
@@ -2104,13 +2105,13 @@ fn question_order(conn: &Connection, question: &NewQuestion) -> Res<Option<Strin
              AND ((?3 IS NOT NULL AND EXISTS (
                  SELECT 1 FROM sessions s WHERE s.id = ?3
                      AND s.thread = o.thread AND s.factory_order = o.id
-             )) OR (?3 IS NULL AND o.pruned_owner_questions IS NULL AND EXISTS (
+             )) OR (?3 IS NULL AND ?4 >= o.created_at AND o.pruned_owner_questions IS NULL AND EXISTS (
                  SELECT 1 FROM threads t WHERE t.id = o.thread
                      AND t.created_at = o.created_at AND t.project = o.project
                      AND t.slug = o.slug AND t.repo = o.repo
              )))
          ORDER BY o.rowid DESC LIMIT 1",
-        params![thread, question.project, question.session_id],
+        params![thread, question.project, question.session_id, question.created_at],
         |r| r.get(0),
     )
 }

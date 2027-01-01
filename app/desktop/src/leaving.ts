@@ -731,10 +731,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
   abortSwipe = abort;
 
   const onTouchStart = (startEvent: TouchEvent) => {
-    if (startEvent.touches.length !== 1 || !(startEvent.target instanceof Element)) {
-      if (startEvent.touches.length > 1) abort();
-      return;
-    }
+    if (startEvent.touches.length !== 1 || !(startEvent.target instanceof Element)) return;
     if (!matchMedia('(pointer: coarse)').matches || backBusy()) return;
     const spec = getSpec();
     if (!spec || spec.blocked()) return;
@@ -752,7 +749,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
     const points = [{ v: 0, at: startEvent.timeStamp }];
 
     const onMove = (point: Touch, e: TouchEvent) => {
-      if (backBusy() || e.touches.length > 1) {
+      if (backBusy()) {
         abort();
         return;
       }
@@ -809,7 +806,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
       if (e.cancelable) e.preventDefault();
 
       const curSpec = getSpec();
-      const canceled = e.type === 'touchcancel' || e.touches.length > 0 || !curSpec || curSpec.blocked() || backBusy();
+      const canceled = e.type === 'touchcancel' || !curSpec || curSpec.blocked() || backBusy();
       const speed = canceled ? 0 : speedOf(points, e.timeStamp);
       const wide = activeLayers?.wide || innerWidth;
       // Re-verify live bar state right before commit: a reading may have merged, closed, emptied, or replaced a tab under the finger.
@@ -959,6 +956,7 @@ export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | u
 
     const target = first.target instanceof EventTarget ? first.target : bar;
     finger = heed({ target, identifier: first.identifier }, onEnd, onMove, false);
+    window.addEventListener('touchstart', abort, { capture: true, passive: true, signal: finger.signal });
   };
 
   const asks = () => {};

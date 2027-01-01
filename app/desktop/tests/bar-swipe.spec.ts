@@ -822,29 +822,35 @@ test.describe('bar swipe on a phone (motion on)', () => {
     await expect(page.locator('[data-back-leave]')).toHaveCount(0);
   });
 
-  test('a second finger on the page gives the swipe up, whichever finger leaves first', { tag: '@flow' }, async ({ page }) => {
-    await setupPhone(page);
-    await openWorksFromDay(page, ['Exporter les factures']);
-    await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
-    await expect(page.locator('#main-pane')).toHaveAttribute('style', /translateX\(-/);
-    await page.evaluate(() => {
-      const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
-      const aside = document.querySelector<HTMLElement>('[data-part=day]')!;
-      const r = bar.getBoundingClientRect();
-      const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
-      const on = document.elementFromPoint(x, y) ?? bar;
-      const first = new Touch({ identifier: 1, target: on, clientX: x - 190, clientY: y });
-      const second = new Touch({ identifier: 2, target: aside, clientX: 100, clientY: 300 });
-      const send = (type: string, target: Element, touches: Touch[], changed: Touch) =>
-        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches, targetTouches: touches.filter((t) => t.target === target), changedTouches: [changed] }));
-      send('touchstart', aside, [first, second], second);
-      send('touchend', on, [second], first);
-      send('touchend', aside, [], second);
+  for (const last of ['the page', 'the bar'])
+    test(`a second finger on the page gives the swipe up: ${last} is left last`, { tag: '@flow' }, async ({ page }) => {
+      await setupPhone(page);
+      await openWorksFromDay(page, ['Exporter les factures']);
+      await touchSwipe(page, 'nav[data-part=thumb]', { dx: -190, steps: 5, stepMs: 16, release: false });
+      await expect(page.locator('#main-pane')).toHaveAttribute('style', /translateX\(-/);
+      await page.evaluate((last) => {
+        const bar = document.querySelector<HTMLElement>('nav[data-part=thumb]')!;
+        const aside = document.querySelector<HTMLElement>('[data-part=day]')!;
+        const r = bar.getBoundingClientRect();
+        const [x, y] = [r.left + r.width / 2, r.top + r.height / 2];
+        const on = document.elementFromPoint(x, y) ?? bar;
+        const first = new Touch({ identifier: 1, target: on, clientX: x - 190, clientY: y });
+        const second = new Touch({ identifier: 2, target: aside, clientX: 100, clientY: 300 });
+        const send = (type: string, target: Element, touches: Touch[], changed: Touch) =>
+          target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true, touches, targetTouches: touches.filter((t) => t.target === target), changedTouches: [changed] }));
+        send('touchstart', aside, [first, second], second);
+        if (last === 'the page') {
+          send('touchend', on, [second], first);
+          send('touchend', aside, [], second);
+        } else {
+          send('touchend', aside, [first], second);
+          send('touchend', on, [], first);
+        }
+      }, last);
+      await page.waitForTimeout(350);
+      await expect(here(page)).toHaveText(/^Aujourd’hui/);
+      await expect(page.locator('[data-back-leave]')).toHaveCount(0);
     });
-    await page.waitForTimeout(350);
-    await expect(here(page)).toHaveText(/^Aujourd’hui/);
-    await expect(page.locator('[data-back-leave]')).toHaveCount(0);
-  });
 
   test('a finger that swipes from a tab or from « + » presses neither', { tag: '@flow' }, async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'only Chromium plays a whole finger');

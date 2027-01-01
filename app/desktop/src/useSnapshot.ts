@@ -1,7 +1,7 @@
 import { createClock } from './pollClock';
 import { holdTracking, trackingPlace } from './ReviewTracking';
 import type { Cursor } from './desktop';
-import { clearing } from './inView';
+import { clearing, leads } from './inView';
 import { useMemo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { drawWithFirstDecision } from './firstDecision';
@@ -133,24 +133,29 @@ export function useSnapshot() {
       const offset = anchor?.getBoundingClientRect().top;
       const dayPane = document.querySelector<HTMLElement>('#day-pane [data-part=day]');
       const dayView = dayPane ? clearing(dayPane) : undefined;
+      const dayHeld = !!dayPane?.hasAttribute('data-hand');
       const dayTargets = dayPane && dayPane.scrollTop > 0
         ? Array.from(
             dayPane.querySelectorAll<HTMLElement>(
-              '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull]',
+              dayHeld
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull]'
+                : '[data-part=top] .choice-row, [data-part=top] textarea, [data-part=top] input, [data-part=works] button.work, [data-part=requests] [data-pull]',
             ),
           )
         : [];
       const dayBlocks = dayPane && dayPane.scrollTop > 0
         ? Array.from(
             dayPane.querySelectorAll<HTMLElement>(
-              '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull]',
+              dayHeld
+                ? '[data-part=works] button.work, [data-part=requests] [data-pull]'
+                : '[data-part=top], [data-part=works] button.work, [data-part=requests] [data-pull]',
             ),
           )
         : [];
       const inDayView = (el: HTMLElement) => {
         if (!dayView) return false;
         const r = el.getBoundingClientRect();
-        return r.bottom > dayView.top && r.top < dayView.bottom;
+        return r.bottom > dayView.top && r.top < dayView.bottom && (!el.matches('textarea') || leads(el, dayView.bottom));
       };
       const dayAnchor =
         [...dayTargets].reverse().find((el) => el.matches(':hover')) ??

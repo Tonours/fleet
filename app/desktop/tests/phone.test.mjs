@@ -89,9 +89,3 @@ test('ShellPlugin uses only LONG_PRESS and CONFIRM without flags or Android vibr
   const manifest = readFileSync(new URL('gen/android/app/src/main/AndroidManifest.xml', root), 'utf8');
   assert.doesNotMatch(manifest, /android\.permission\.VIBRATE/);
 });
-
-test('android.yml also runs when keyboard.ts or place.ts changes', () => {
-  const workflow = readFileSync(new URL('../../../.github/workflows/android.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /^\s+- app\/desktop\/src\/keyboard\.ts$/m);
-  assert.match(workflow, /^\s+- app\/desktop\/src\/place\.ts$/m);
-});

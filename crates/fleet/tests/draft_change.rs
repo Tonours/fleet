@@ -1797,14 +1797,20 @@ fn tracks_submodules_without_children_and_reads_sha256_and_sparse() {
         assert!(
             Command::new(git_path())
                 .args([
-                    "clone",
+                    "init",
                     "--quiet",
-                    s256_origin.to_str().unwrap(),
+                    "--object-format=sha256",
+                    "-b",
+                    "main",
                     s256_repo.to_str().unwrap()
                 ])
                 .status()
                 .unwrap()
                 .success()
+        );
+        git(
+            s256_repo.to_str().unwrap(),
+            &["remote", "add", "origin", s256_origin.to_str().unwrap()],
         );
         fs::write(s256_repo.join("a.txt"), "one\n").unwrap();
         fs::write(s256_repo.join(".env"), "CANARY_256_SECRET\n").unwrap();

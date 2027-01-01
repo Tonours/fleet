@@ -271,7 +271,7 @@ for (const [width, height] of forms) {
     await page.reload();
     await visit(page, 'Usine');
     await lineOf(page, 'redirection').click();
-    await expect(field(page).or(agent(page).getByRole('button', { name: /^Écrire à son agent/ })).first()).toBeVisible();
+    await expect(field(page), 'a reload').toBeVisible();
     await expect(field(page), 'a reload').toHaveValue('Garde aussi le tri');
   });
 
@@ -426,8 +426,10 @@ test('A long answer that arrives after a later event opens on its first line', {
   const rig = await talks(page, ready({ facts: [{ kind: 'wake', at: now + 5, by: 'daemon' }] }));
   await expect(row(page, 'Agent réveillé')).toBeInViewport();
   says(rig, worker.id, 'En détail. ' + long.repeat(8), now + 1);
-  await expect(row(page, 'En détail.')).toBeVisible();
+  await expect(row(page, 'En détail.')).toBeInViewport();
   await expect.poll(() => from(page, row(page, 'En détail.'))).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => from(page, row(page, 'En détail.'))).toBeLessThan(60);
+  await expect.poll(() => under(page)).toBeGreaterThan(0);
 });
 
 test('A first message taller than the empty thread opens at the top', { tag: '@flow' }, async ({ page }) => {
@@ -436,8 +438,10 @@ test('A first message taller than the empty thread opens at the top', { tag: '@f
   await expect(field(page)).toBeEditable();
   await expect(rows(page)).toHaveCount(0);
   says(rig, worker.id, 'En détail. ' + long.repeat(8), now + 1);
-  await expect(row(page, 'En détail.')).toBeVisible();
+  await expect(row(page, 'En détail.')).toBeInViewport();
   await expect.poll(() => from(page, row(page, 'En détail.'))).toBeGreaterThanOrEqual(0);
+  await expect.poll(() => from(page, row(page, 'En détail.'))).toBeLessThan(60);
+  await expect.poll(() => under(page)).toBeGreaterThan(0);
 });
 
 test('Messages from the same hour count separately, even across readings', { tag: '@flow' }, async ({ page }) => {
@@ -453,7 +457,6 @@ test('Messages from the same hour count separately, even across readings', { tag
 test('The thread follows its end in both directions as a phone turns', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 844, height: 390 });
   const rig = await talks(page);
-  await scrolls(talk(page), 200);
   await page.setViewportSize({ width: 390, height: 844 });
   await atEnd(page);
   says(rig, worker.id, 'Après la rotation.', now + 1);
@@ -508,4 +511,59 @@ test('A first reading that succeeds on retry opens on the latest message', { tag
   await expect(agent(page)).toContainText('Son dernier message n’a pas pu être lu.');
   await expect(row(page, 'Étape 14.')).toBeVisible();
   await atEnd(page);
+});
+
+test('Turning a phone with the exchange open keeps a higher reading place and the latest sheet scroll', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await talks(page);
+  await scrolls(sheet(page), 260);
+  await scrolls(talk(page), 320);
+  const read = await rows(page).evaluateAll((all) => {
+    const top = all[0]!.closest('.order-notes')!.getBoundingClientRect().top;
+    return all.find((el) => el.getBoundingClientRect().bottom > top + 8)?.textContent?.match(/Étape \d+\./)?.[0];
+  });
+  expect(read).toBeTruthy();
+
+  // Landscape -> portrait: stays near the read message instead of jumping to the end.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(row(page, read!)).toBeInViewport();
+  await expect.poll(() => under(page), 'stays above the end in portrait').toBeGreaterThan(20);
+
+  // Portrait -> landscape: stays near the read message, and restores the latest sheet scroll (260).
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(row(page, read!)).toBeInViewport();
+  await expect.poll(() => under(page), 'stays above the end in landscape').toBeGreaterThan(20);
+  await expect.poll(() => sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(200);
+
+  // Scroll sheet further in landscape, turn twice: the newer sheet scroll wins over the older one.
+  await scrolls(sheet(page), 520);
+  const target = await sheet(page).evaluate((el) => el.scrollTop);
+  expect(target).toBeGreaterThan(350);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect.poll(() => sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(target - 20);
+});
+
+test('Turning a phone after a press at the end of the exchange keeps what was read, and not what came since', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const rig = await talks(page);
+  says(rig, worker.id, 'La preuve est dans https://example.com/preuve ici.', now);
+  await poll(page);
+  const proof = row(page, 'La preuve est dans');
+  await expect(proof).toBeInViewport();
+  await proof.getByRole('link').or(proof.getByRole('button')).first().evaluate((link: HTMLElement) => link.click());
+  says(rig, worker.id, `La suite. ${long} ${long} ${long} ${long} ${long} ${long}`, now + 1);
+  await poll(page);
+  await expect(row(page, 'La suite.')).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(proof).toBeInViewport();
+  await expect.poll(() => under(page), 'it stays above the end').toBeGreaterThan(20);
+});
+
+test('A message from another agent counts among new messages under what is read', { tag: '@flow' }, async ({ page }) => {
+  const rig = await talks(page);
+  await scrolls(talk(page), 600);
+  rig.chat.stream.push({ thread: worker.id, id: 'peer-1', source: 'incoming', at: now + 1, text: 'Le correctif est vérifié.' });
+  await expect(row(page, 'Le correctif est vérifié.')).toBeVisible();
+  await expect(newer(page)).toHaveText('Un nouveau message');
 });

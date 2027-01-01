@@ -8272,21 +8272,10 @@ fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
         for (then, lint, macos, test, kept) in [
             ("one of them passes", "", "FAILURE", "SUCCESS", true),
             ("one of them runs again", "", "FAILURE", "", true),
+            ("another one is skipped", "SKIPPED", "FAILURE", "", false),
             ("both pass", "", "SUCCESS", "SUCCESS", false),
-            (
-                "another one fails too",
-                "FAILURE",
-                "FAILURE",
-                "FAILURE",
-                false,
-            ),
-            (
-                "another one fails instead",
-                "FAILURE",
-                "SUCCESS",
-                "SUCCESS",
-                false,
-            ),
+            ("another one fails too", "FAILURE", "FAILURE", "", false),
+            ("another one fails instead", "FAILURE", "SUCCESS", "", false),
             (
                 "one of them is skipped instead",
                 "",
@@ -8349,6 +8338,12 @@ fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
                 ThreadState::Sleeping
             };
             assert_eq!(made.line.thread().state, state, "{then}");
+            if then == "another one is skipped" {
+                made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+                let told = &wakes(&made.line.env)[0];
+                let both = "checks.required: macos failed; lint was skipped, which is no pass";
+                assert!(told.contains(both), "{told}");
+            }
         }
     });
 }

@@ -135,68 +135,79 @@ impl Judgement {
     }
 }
 
-/// The required checks that the piece speaks of: those in the first state that holds it.
-pub fn spoken(pull: &Pull) -> Option<(CheckState, Vec<&Check>)> {
-    let of = |state: CheckState| -> Vec<&Check> {
-        // Nobody asked for one that was skipped when the base requires none.
-        if state == CheckState::Skipped && pull.unruled.is_some() {
-            return Vec::new();
-        }
-        let all = pull.checks.iter();
-        all.filter(|check| check.state == state).collect()
+/// The required checks in this state.
+fn in_state(pull: &Pull, state: CheckState) -> Vec<&Check> {
+    // Nobody asked for one that was skipped when the base requires none.
+    if state == CheckState::Skipped && pull.unruled.is_some() {
+        return Vec::new();
+    }
+    let all = pull.checks.iter();
+    all.filter(|check| check.state == state).collect()
+}
+
+/// The required checks that the agent can act on now, by state. One that failed or was
+/// skipped is its own at once, any other only when none is known to run.
+pub fn actionable(pull: &Pull) -> Vec<(CheckState, Vec<&Check>)> {
+    let runs = pull.awaited.is_some() || !in_state(pull, CheckState::Running).is_empty();
+    let states: &[CheckState] = if runs {
+        &[CheckState::Failed, CheckState::Skipped]
+    } else {
+        &[
+            CheckState::Failed,
+            CheckState::Skipped,
+            CheckState::Unread,
+            CheckState::Missing,
+        ]
     };
+    let all = states.iter().map(|state| (*state, in_state(pull, *state)));
+    all.filter(|(_, held)| !held.is_empty()).collect()
+}
+
+/// The checks that the piece speaks of while the agent can act on none: those in the
+/// first state that holds one.
+fn waited(pull: &Pull) -> Option<(CheckState, Vec<&Check>)> {
     // Those that run are then among what the missing ones wait for.
-    let both = pull
-        .awaited
-        .as_ref()
-        .is_some_and(|wait| !wait.runs.is_empty() && !of(CheckState::Missing).is_empty());
-    let states = [
-        CheckState::Failed,
-        CheckState::Skipped,
-        CheckState::Unread,
-        CheckState::Running,
-        CheckState::Missing,
-    ];
+    let both = pull.awaited.as_ref().is_some_and(|wait| {
+        !wait.runs.is_empty() && !in_state(pull, CheckState::Missing).is_empty()
+    });
+    let states = [CheckState::Unread, CheckState::Running, CheckState::Missing];
     let mut held = states
         .into_iter()
         .filter(|state| !(both && *state == CheckState::Running))
-        .map(|state| (state, of(state)));
+        .map(|state| (state, in_state(pull, state)));
     held.find(|(_, checks)| !checks.is_empty())
 }
 
 fn checks(pull: &Pull) -> (Standing, Option<String>) {
-    if let Some((state, held)) = spoken(pull) {
-        let says = match state {
-            CheckState::Failed => "failed",
-            CheckState::Skipped => "was skipped, which is no pass",
-            CheckState::Unread => "is among too many checks to read",
-            CheckState::Running => "runs",
-            CheckState::Missing | CheckState::Passed => "has not run on this commit",
-        };
-        let names: Vec<&str> = held.iter().map(|check| check.name.as_str()).collect();
-        let names = names.join(", ");
+    let own = actionable(pull);
+    if !own.is_empty() {
+        let each: Vec<String> = own.iter().map(|(state, held)| says(*state, held)).collect();
+        return (Standing::Missing, Some(each.join("; ")));
+    }
+    if let Some((state, held)) = waited(pull) {
         let since = pull.awaited.as_ref().map(|wait| iso_string(wait.since));
+        let said = says(state, &held);
         let (standing, why) = match (state, &pull.awaited, since) {
             (CheckState::Missing, Some(wait), Some(since)) => (
                 Standing::Waiting,
                 format!(
-                    "{names} waits for earlier checks on this commit: {}; awaited since {since}",
+                    "{} waits for earlier checks on this commit: {}; awaited since {since}",
+                    names(&held),
                     wait.runs.join(", ")
                 ),
             ),
             (CheckState::Unread, Some(wait), Some(since)) => (
                 Standing::Waiting,
                 format!(
-                    "{names} {says}, and some still run: {}; awaited since {since}",
+                    "{said}, and some still run: {}; awaited since {since}",
                     wait.runs.join(", ")
                 ),
             ),
-            (CheckState::Running, _, Some(since)) => (
-                Standing::Waiting,
-                format!("{names} runs; awaited since {since}"),
-            ),
-            (CheckState::Running, ..) => (Standing::Waiting, format!("{} {says}", names)),
-            _ => (Standing::Missing, format!("{} {says}", names)),
+            (CheckState::Running, _, Some(since)) => {
+                (Standing::Waiting, format!("{said}; awaited since {since}"))
+            }
+            (CheckState::Running, ..) => (Standing::Waiting, said),
+            _ => (Standing::Missing, said),
         };
         return (standing, Some(why));
     }
@@ -229,6 +240,23 @@ fn checks(pull: &Pull) -> (Standing, Option<String>) {
         );
     }
     (Standing::Given, None)
+}
+
+/// What became of these checks, as each message says it.
+fn says(state: CheckState, held: &[&Check]) -> String {
+    let says = match state {
+        CheckState::Failed => "failed",
+        CheckState::Skipped => "was skipped, which is no pass",
+        CheckState::Unread => "is among too many checks to read",
+        CheckState::Running => "runs",
+        CheckState::Missing | CheckState::Passed => "has not run on this commit",
+    };
+    format!("{} {says}", names(held))
+}
+
+fn names(held: &[&Check]) -> String {
+    let names: Vec<&str> = held.iter().map(|check| check.name.as_str()).collect();
+    names.join(", ")
 }
 
 /// Whether the agent handed over the very change of `pull`, and what it said at `said`.

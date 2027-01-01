@@ -1,7 +1,7 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, judge, spoken};
+use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, actionable, judge};
 use super::look::{Check, CheckState, Pull};
 use super::review::{Axis, cut, unended};
 use super::{Order, Orders, WAKES, asked, asked_with};
@@ -121,9 +121,13 @@ pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
         // The reason names each check, so it changes with every one that passes.
         let mut named: Vec<Check> = Vec::new();
         if let Some((_, why)) = owed.iter_mut().find(|(name, _)| name == CHECKS)
-            && let Some((_, checks)) = pull.as_ref().and_then(spoken)
+            && let Some(own) = pull.as_ref().map(actionable).filter(|own| !own.is_empty())
         {
-            named = checks.into_iter().cloned().collect();
+            named = own
+                .into_iter()
+                .flat_map(|(_, held)| held)
+                .cloned()
+                .collect();
             why.clear();
         }
         let version = pull.map(|pull| (pull.number, pull.head, pull.change));

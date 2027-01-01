@@ -281,7 +281,7 @@ const pieces: Record<string, string> = {
 export const isGiven = ({ state }: Piece) => state === 'given' || state === 'declared';
 /** Something went wrong, against what is only yet to come. */
 export const fails = ({ state, why = '' }: Piece) =>
-  state === 'missing' && (/ (?:failed|was skipped, which is no pass)$/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
+  state === 'missing' && (/ (?:failed|was skipped, which is no pass)(?:; |$)/.test(why) || / has \d+ blocking: |, which no order may: /.test(why));
 /** How much this review objects to that was answered by the agent alone: nobody else says that it is mended. */
 export const contestedIn = ({ why = '' }: Piece) => Number(/ has (\d+) blocking, which only its agent answered$/.exec(why)?.[1] ?? 0);
 export const isContested = (piece: Piece) => contestedIn(piece) > 0;
@@ -413,6 +413,10 @@ const said: [RegExp, (...values: string[]) => string][] = [
   [/^sleeps until Fleet wakes it for (.+)$/s, (work) => `En veille. Fleet le réveillera pour ceci : ${lower(say(work))}`],
   [/^([a-z]+\.[a-z0-9_-]+): (.+)$/s, (name, why) => `${pieceName(name)} : ${lower(say(why))}`],
   // Why a piece is missing.
+  [
+    /^(.+ (?:failed|was skipped, which is no pass|is among too many checks to read)); (.+ (?:was skipped, which is no pass|is among too many checks to read|has not run on this commit))$/,
+    (some, others) => `${say(some)} ; ${say(others)}`,
+  ],
   [/^no READY plan was handed over with `.+`$/, () => 'Aucun plan prêt n’est remis'],
   [/^the branch has no PR$/, () => 'Pas encore de PR'],
   [/^this version was not handed over with `.+`$/, () => 'L’agent n’a pas encore remis cette version'],

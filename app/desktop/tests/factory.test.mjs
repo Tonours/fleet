@@ -32,14 +32,15 @@ test('every sentence of the daemon about an order has its French words', () => {
     ...sentences(part('orders/look.rs', '    pub fn told(', '\n    }\n')),
   ];
   // They only join others, or stand inside one.
-  const pieces = [', ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', ' and {} more', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
+  const pieces = [', ', '; ', '{woken} times', '{}: {}', '{}: {why}', '{action}; its PR was not read: {why}', 'no reason given', '; look first at {}', ' and {} more', '{} {says}', '`fleet order abandon {} --reason <text>`, then start it again', '{why}. Mend it, then `fleet order retry <id>`', ', which gives for each a test that failed on the commit reviewed and passes now, or what was tried'];
   // What stands in the place of each value.
   const filled = (text) =>
     text
       .replace('merge {} on GitHub{look}{waivers}{others}', 'merge https://github.com/acme/web/pull/7 on GitHub')
       .replace(/^(; .*?)(: )?$/, (_, tail, names) => `merge x on GitHub${tail}${names ? ': lint' : ''}`)
       .replace('woken {times}', 'woken 3 times')
-      .replace('{says}, and some still run', 'is among too many checks to read, and some still run')
+      .replace('{said}, and some still run', '3 is among too many checks to read, and some still run')
+      .replace('{said}; awaited since', '3 runs; awaited since')
       .replace('blocking {objections}', 'blocking objections')
       .replace('takes {}', 'takes https://github.com/acme/web/pull/7')
       .replace(/the (?:\{\}) (?=review)|(?<=\{\} |last )\{\}(?= review)/g, (found) => (found.startsWith('the') ? 'the logic ' : 'logic'))
@@ -133,6 +134,10 @@ test('a sentence inside another one is said in French too', () => {
   assert.match(refused('/a.b/app/fleet is gone'), /^La commande de Fleet ne se lance plus\. .+ Remets ce fichier en place, l’ordre repartira seul : \/a\.b\/app\/fleet$/);
   assert.match(refused('fleet timed out after 10000 ms'), /^La commande de Fleet ne se lance plus\. .+ L’ordre repartira seul dès qu’elle marchera : fleet timed out after 10000 ms$/);
   assert.match(say(`${english('/a/fleet is gone')}; its PR was not read: gh: HTTP 502`), /seul : \/a\/fleet\. Sa PR n’a pas pu être lue : gh: HTTP 502$/);
+  assert.equal(
+    say('checks.required: macos failed; lint, test was skipped, which is no pass; docs has not run on this commit'),
+    'Contrôles de GitHub : macos en échec ; lint, test a été sauté, ce qui ne prouve rien ; docs n’a pas tourné sur ce commit',
+  );
   const since = '2026-12-31T16:07:49.981Z';
   assert.match(
     say(`checks.required: macos waits for earlier checks on this commit: test (1), lint, 2 more; awaited since ${since}`),
@@ -201,6 +206,7 @@ test('the open PRs that hold an order are named, with the one that carries it', 
 test('a piece that failed is told from one that is only to come', () => {
   const piece = (why, state = 'missing') => ({ name: 'checks.required', state, why });
   assert.ok(fails(piece('build failed')));
+  assert.ok(fails(piece('build failed; lint has not run on this commit')));
   assert.ok(fails(piece('round 1 of the logic review has 2 blocking: fix')));
   assert.ok(!fails(piece('the branch has no PR')));
   assert.ok(!fails(piece('build failed', 'waiting')));

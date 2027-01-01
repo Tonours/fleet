@@ -545,9 +545,12 @@ for (const name of ['a message to Fleet', 'an answer', 'an order'])
     expect(end.lines[0]).toBeLessThan(0.9);
     for (const one of end.lines.slice(1)) expect(one).toBeGreaterThan(0.99);
     for (let i = 0; i < 20; i++) await field.press('ArrowUp');
-    await expect.poll(() => goesOn(field)).toMatchObject({ over: true, under: true, drawn: true });
-    expect((await goesOn(field)).thread).toBeGreaterThan(40);
-    expect((await goesOn(field)).thread).toBeLessThan(80);
+    await expect
+      .poll(async () => {
+        const at = await goesOn(field);
+        return { ...at, midway: at.thread !== undefined && at.thread > 40 && at.thread < 80 };
+      })
+      .toMatchObject({ over: true, under: true, drawn: true, midway: true });
     expect(await inside(field)).toBeGreaterThanOrEqual(16);
 
     await field.evaluate((el) => (el.scrollTop = 0));

@@ -576,8 +576,7 @@ test('M4 · quiet review held by a finished agent remains findable in Suivi des 
         {
           id: 'm-done',
           name: 'Tâche finie',
-          project: 'portail',
-          state: 'done',
+          fact: '',
           decisions: [],
           members: [
             {

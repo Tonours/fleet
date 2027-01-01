@@ -2303,6 +2303,7 @@ test.describe('on a phone', () => {
     await page.getByRole('menuitem', { name: 'Oublier cet ordinateur' }).tap();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Oublier' }).tap();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(page.locator('body > .fixed.inset-0.z-50')).toHaveCount(0);
     await touch(page, 'Débloquer');
     const places = await heights(pane(page));
     refuses();

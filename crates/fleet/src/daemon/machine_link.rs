@@ -116,7 +116,7 @@ pub async fn call(
     limit: Duration,
 ) -> Result<Value, LinkError> {
     let ssh = Ssh::new(ssh.into());
-    call_using(&ssh, host, method, &params, limit, None).await.0
+    call_using(&ssh, host, method, &params, limit, None).await
 }
 
 async fn call_using(
@@ -126,10 +126,9 @@ async fn call_using(
     params: &Value,
     limit: Duration,
     control: Option<(&Path, Duration)>,
-) -> (Result<Value, LinkError>, bool) {
+) -> Result<Value, LinkError> {
     let request = format!("{}\n", json!({ "method": method, "params": params }));
     let sent = Cell::new(false);
-    let stalled = Cell::new(false);
     let said = RefCell::default();
     let exchange = async {
         let mut command = ssh.foreground().await.map_err(|error| error.to_string())?;
@@ -142,7 +141,7 @@ async fn call_using(
             command.args(["-S", "none"]);
         }
         command.args([host, REMOTE]);
-        let ready_limit = control.map(|(_, limit)| (limit, &stalled));
+        let ready_limit = control.map(|(_, limit)| limit);
         ask(command, &request, &sent, &said, ready_limit).await
     };
     let reply = timeout(limit, exchange)
@@ -155,7 +154,7 @@ async fn call_using(
             })
         })
         .and_then(|line| serde_json::from_slice(&line).map_err(|error| error.to_string()));
-    (outcome(reply, sent.get()), stalled.get())
+    outcome(reply, sent.get())
 }
 
 fn outcome(reply: Result<Value, String>, sent: bool) -> Result<Value, LinkError> {
@@ -184,7 +183,7 @@ async fn ask(
     request: &str,
     sent: &Cell<bool>,
     said: &RefCell<Vec<u8>>,
-    ready_limit: Option<(Duration, &Cell<bool>)>,
+    ready_limit: Option<Duration>,
 ) -> Result<Vec<u8>, String> {
     command
         .stdin(Stdio::piped())
@@ -204,8 +203,7 @@ async fn ask(
         let mut line = Vec::new();
         let ready = replies.read_until(b'\n', &mut line);
         match ready_limit {
-            Some((limit, stalled)) => timeout(limit, ready).await.map_err(|_| {
-                stalled.set(true);
+            Some(limit) => timeout(limit, ready).await.map_err(|_| {
                 io::Error::new(io::ErrorKind::TimedOut, "the machine did not say ready")
             })??,
             None => ready.await?,

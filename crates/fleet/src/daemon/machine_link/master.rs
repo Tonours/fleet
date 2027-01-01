@@ -193,9 +193,7 @@ impl Links {
             }
         });
         let Some(sessions) = sessions else {
-            return call_using(&self.ssh, host, method, &params, limit, None)
-                .await
-                .0;
+            return call_using(&self.ssh, host, method, &params, limit, None).await;
         };
         let acquire = async {
             let start = if method == START {
@@ -210,50 +208,48 @@ impl Links {
             return Err(LinkError::Busy);
         };
         let left = || limit.saturating_sub(began.elapsed());
-        let ready_by = Instant::now() + left().min(LOGIN);
-        let before_ready = || ready_by.saturating_duration_since(Instant::now());
-        let Some(master) = self.master(host, before_ready()).await? else {
-            return call_using(&self.ssh, host, method, &params, left(), None)
-                .await
-                .0;
+        let login = || left().min(LOGIN);
+        let Some(master) = self.master(host, login()).await? else {
+            return call_using(&self.ssh, host, method, &params, left(), None).await;
         };
         let warm = matches!(*master.state.borrow(), State::Ready);
-        master.opened(before_ready()).await?;
-        let ready = if warm {
-            before_ready().min(read) / 2
-        } else {
-            before_ready()
+        let reply = match master.opened(login()).await {
+            Ok(()) => {
+                let ready = if warm { login().min(read) / 2 } else { read };
+                call_using(
+                    &self.ssh,
+                    host,
+                    method,
+                    &params,
+                    left(),
+                    Some((&master.socket, ready)),
+                )
+                .await
+            }
+            Err(error) if !warm => return Err(error),
+            Err(error) => Err(error),
         };
-        let (reply, stalled) = call_using(
-            &self.ssh,
-            host,
-            method,
-            &params,
-            left(),
-            Some((&master.socket, ready)),
-        )
-        .await;
-        if !master.should_replace(&reply, stalled) {
+        if !matches!(reply, Err(LinkError::NotSent(_))) {
             return reply;
         }
         self.retire(host, master);
-        if !warm || before_ready().is_zero() {
+        if !warm || left().is_zero() {
             return reply;
         }
-        let Some(master) = self.master(host, before_ready()).await? else {
+        let Some(master) = self.master(host, login()).await? else {
             return reply;
         };
-        master.opened(before_ready()).await?;
-        let (retry, stalled) = call_using(
+        master.opened(login()).await?;
+        let retry = call_using(
             &self.ssh,
             host,
             method,
             &params,
             left(),
-            Some((&master.socket, before_ready())),
+            Some((&master.socket, read)),
         )
         .await;
-        if master.should_replace(&retry, stalled) {
+        if matches!(retry, Err(LinkError::NotSent(_))) {
             self.retire(host, master);
         }
         retry
@@ -346,11 +342,6 @@ impl Master {
             State::Closed(reason) => Err(LinkError::NotSent(reason.clone())),
             _ => Ok(()),
         }
-    }
-
-    fn should_replace(&self, reply: &Result<Value, LinkError>, stalled: bool) -> bool {
-        matches!(reply, Err(LinkError::NotSent(_)))
-            && (stalled || self.state.has_changed().is_err() || !self.socket.exists())
     }
 }
 

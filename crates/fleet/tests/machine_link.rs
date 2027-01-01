@@ -40,6 +40,10 @@ fi
 if [ -f stale ] && [ "$(cat stale)" = "$socket" ]; then
     exec sleep 60
 fi
+if [ -f fail-ready ] && [ "$(cat fail-ready)" = "$socket" ]; then
+    echo 'channel open failed' >&2
+    exit 255
+fi
 if [ -f unready ]; then
     echo waiting
 else
@@ -400,6 +404,59 @@ fn a_forwarded_call_uses_its_own_deadline_to_replace_a_stale_link() {
 }
 
 #[test]
+fn replaces_a_warm_master_when_its_channel_closes_before_ready() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (warm, (pid, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        fs::write(
+            dir.path().join("fail-ready"),
+            socket.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+        let sent = dir.path().join("requests");
+        fs::remove_file(&sent).unwrap();
+        let (reply, replacement) = tokio::join!(
+            links.call("mini", "machine-start", json!({}), LIMIT, READ),
+            timeout(READ * 3, next_master(dir.path(), 1))
+        );
+        assert_eq!(reply, Ok(json!(7)));
+        assert!(replacement.is_ok());
+        assert!(fleet::peer::native::kill(pid, 0).is_err());
+        assert_eq!(fs::read_to_string(sent).unwrap().lines().count(), 1);
+        links.stop().await;
+    });
+}
+
+#[test]
+fn the_replacement_login_gets_a_fresh_five_seconds_within_the_caller_limit() {
+    run(async {
+        let dir = temp_dir();
+        let links = Links::new(kept(dir.path()), ["mini".to_owned()]);
+        let (warm, (_, socket, _listener)) =
+            tokio::join!(read_link(&links), next_master(dir.path(), 0));
+        assert_eq!(warm, Ok(json!(7)));
+        fs::write(
+            dir.path().join("stale"),
+            socket.as_os_str().as_encoded_bytes(),
+        )
+        .unwrap();
+        let read = Duration::from_secs(5);
+        let call = links.call("mini", "machine-call", json!({}), LIMIT, read);
+        let login = async {
+            let (_, replacement) = master_started(dir.path(), 1).await;
+            sleep(Duration::from_secs(3)).await;
+            UnixListener::bind(replacement).unwrap()
+        };
+        let (reply, _listener) = tokio::join!(call, login);
+        assert_eq!(reply, Ok(json!(7)));
+        links.stop().await;
+    });
+}
+
+#[test]
 fn sends_a_start_only_after_ready_and_never_replays_a_lost_reply() {
     run(async {
         let dir = temp_dir();
@@ -412,11 +469,12 @@ fn sends_a_start_only_after_ready_and_never_replays_a_lost_reply() {
         assert!(!requests.exists());
 
         fs::remove_file(dir.path().join("unready")).unwrap();
-        assert_eq!(read_link(&links).await, Ok(json!(7)));
+        let (warm, _replacement) = tokio::join!(read_link(&links), next_master(dir.path(), 1));
+        assert_eq!(warm, Ok(json!(7)));
         fs::remove_file(&requests).unwrap();
         fs::write(dir.path().join("lost"), "").unwrap();
         let accept_replay = async {
-            let (_, _, _listener) = next_master(dir.path(), 1).await;
+            let (_, _, _listener) = next_master(dir.path(), 2).await;
             std::future::pending::<()>().await;
         };
         let after = tokio::select! {

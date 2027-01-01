@@ -131,6 +131,7 @@ export function DraftChange({
   const pendingFocusRef = useRef<{ kind: 'row'; row: string; inPre: boolean } | { kind: 'heading' } | null>(null);
   const closeFallbackRef = useRef<HTMLElement | null>(null);
   const restoreOnCloseRef = useRef(false);
+  const focusOnOpenRef = useRef(false);
 
   useLayoutEffect(() => {
     disabledRef.current = scope.disabled;
@@ -142,7 +143,14 @@ export function DraftChange({
   }, [data, loading]);
 
   useLayoutEffect(() => {
-    if (open || !restoreOnCloseRef.current) return;
+    if (open) {
+      if (focusOnOpenRef.current) {
+        focusOnOpenRef.current = false;
+        headingRef.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (!restoreOnCloseRef.current) return;
     restoreOnCloseRef.current = false;
     const fallback = closeFallbackRef.current;
     closeFallbackRef.current = null;
@@ -188,9 +196,13 @@ export function DraftChange({
     if (document.activeElement !== document.body && rootRef.current?.contains(document.activeElement)) return;
     if (target.kind === 'row') {
       const rowEl = rootRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
+      const folderKey = target.row.includes('/') ? `${target.row.slice(0, target.row.lastIndexOf('/'))}/` : '';
+      const folderEl =
+        !rowEl && folderKey ? rootRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(folderKey)}"]`) : null;
       const nextEl =
         (target.inPre ? rowEl?.querySelector<HTMLElement>('pre') : null) ??
         rowEl?.querySelector<HTMLElement>('summary') ??
+        folderEl?.querySelector<HTMLElement>('summary') ??
         headingRef.current;
       nextEl?.focus({ preventScroll: true });
     } else {
@@ -257,6 +269,7 @@ export function DraftChange({
           if (!interpreted.data.more) break;
         }
         if (stale() || !combined) return;
+        const hadData = dataRef.current !== null;
         const active = document.activeElement;
         if (active instanceof Element && rootRef.current?.contains(active)) {
           const rowEl = active.closest<HTMLElement>('[data-row]');
@@ -266,11 +279,13 @@ export function DraftChange({
               row: rowEl.dataset.row,
               inPre: active.tagName === 'PRE' || !!active.closest('pre'),
             };
+          } else if (active.closest('[data-part=draft-problem]') || active.closest('[data-part=draft-drifted]')) {
+            pendingFocusRef.current = { kind: 'heading' };
           }
         }
         setData(combined);
         setDrifted(pageDrifted);
-        if (kind === 'open') {
+        if (kind === 'open' || !hadData) {
           setChosen(initialOpenRows(combined.files, combined.total, initialOpens));
         } else {
           setChosen((prev) => syncDraftOpenRows(prev, combined.files, combined.total));
@@ -312,6 +327,14 @@ export function DraftChange({
         setProblem(null);
         return;
       }
+      const mergedFiles = mergeDraftPage(data.files, interpreted.data.files);
+      if (
+        document.activeElement?.closest('[data-part=draft-more]') &&
+        (!interpreted.data.more || mergedFiles.length >= MAX_DRAFT_FILES)
+      ) {
+        const firstNew = interpreted.data.files[0]?.path;
+        pendingFocusRef.current = firstNew ? { kind: 'row', row: firstNew, inPre: false } : { kind: 'heading' };
+      }
       setData((current) =>
         current
           ? {
@@ -334,6 +357,7 @@ export function DraftChange({
   const openDraft = () => {
     if (openRef.current) return;
     openRef.current = true;
+    focusOnOpenRef.current = true;
     setOpen(true);
     setData(null);
     setDrifted(false);

@@ -567,6 +567,87 @@ test('Relire keeps open files unfolded and focused when folder grouping appears 
   await expect(draft.locator('[data-row="src/mod/f-05.ts"] pre')).toBeFocused();
 });
 
+test('keyboard open, Escape, last Lire la suite and retry from unavailable keep focus inside Brouillon', { tag: '@flow' }, async ({ page }) => {
+  const many25 = Array.from({ length: 25 }, (_, i) =>
+    draftFile(`src/mod/f-${String(i + 1).padStart(2, '0')}.ts`, {
+      additions: 2,
+      deletions: 0,
+      patch: `@@ -0,0 +1,2 @@\n+const k${i + 1} = 1;\n+export { k${i + 1} };`,
+    }),
+  );
+  let available = false;
+  await openOrderDraft(page, building(), {
+    behavior(query) {
+      if (!available) return { version: 1, state: 'unavailable' };
+      const pageNum = query.page ?? 1;
+      const start = (pageNum - 1) * 20;
+      const slice = many25.slice(start, start + 20);
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now).toISOString(),
+        base: baseSha,
+        head: headSha,
+        uncommitted: true,
+        page: pageNum,
+        total: many25.length,
+        more: start + slice.length < many25.length,
+        partial: false,
+        files: slice,
+      };
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  const openBtn = draft.getByRole('button', { name: 'Voir le brouillon' });
+  await openBtn.focus();
+  await page.keyboard.press('Enter');
+
+  // 1. Opening by keyboard keeps focus inside the draft even while unavailable, and Escape closes draft before sheet.
+  await expect(draft.locator('[data-part=draft-problem]')).toBeVisible();
+  await expect(draft.getByRole('heading', { name: 'Brouillon' })).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(openBtn).toBeFocused();
+
+  // 2. Reopen by keyboard, recover via Relire inside the problem panel: focus stays in draft and first file auto-unfolds.
+  await page.keyboard.press('Enter');
+  const problem = draft.locator('[data-part=draft-problem]');
+  await expect(problem).toBeVisible();
+  available = true;
+  await problem.getByRole('button', { name: 'Relire' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('25 fichiers');
+  await expect(draft.locator('pre')).toHaveCount(1);
+  const focusAfterRetry = await page.evaluate(() => {
+    const active = document.activeElement;
+    return active !== document.body && !!active?.closest('[data-part=draft-change]');
+  });
+  expect(focusAfterRetry).toBe(true);
+
+  // Tab from the draft heading reaches Relire.
+  await draft.getByRole('heading', { name: 'Brouillon' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(draft.getByRole('button', { name: 'Relire' })).toBeFocused();
+
+  // 3. Pressing Enter on the last Lire la suite keeps focus inside the draft (never BODY), and Escape closes draft first.
+  const more = draft.getByRole('button', { name: 'Lire la suite' });
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(more).toHaveCount(0);
+  await expect(draft.locator('[data-row="src/mod/f-21.ts"]')).toBeVisible();
+  const focusAfterMore = await page.evaluate(() => {
+    const active = document.activeElement;
+    return active !== document.body && !!active?.closest('[data-part=draft-change]');
+  });
+  expect(focusAfterMore).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toBeVisible();
+  await expect(openBtn).toBeFocused();
+});
+
 test('per-file notices explain secret (name only), binary, tooLarge, truncated patch and partial list', { tag: '@component' }, async ({ page }) => {
   await openOrderDraft(page, building(), {
     behavior: {

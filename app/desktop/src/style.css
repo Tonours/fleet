@@ -64,6 +64,7 @@
   --chip: #f1f1f3; /* a key */
   --switched: #ffffff; /* the chosen half of a switch */
   --surface-subtle: #f5f5f6; /* the bar, the foot of a dialog, a block of code */
+  --well: #f5f5f6; /* the ground around the picture of the result */
   --surface-strong: #e6e6ea; /* the line of a menu that Enter would choose */
   --press: rgb(20 20 30 / 0.07); /* over the ground of what is pressed */
   --press-main: rgb(255 255 255 / 0.2); /* the same, over the filled button */
@@ -106,6 +107,7 @@
   --card-line: 0 0 0 1px #dcdce1, 0 1px 2px rgb(20 20 30 / 0.05); /* around a card */
   /* The edge of a control is a hairline over what is behind it. Its depth is a pixel, never the shadow of a box. */
   --control-edge: #dedee3;
+  --picture-line: rgb(20 20 30 / 0.09); /* around a picture and its well */
   --off-edge: #e4e4e8; /* an act that cannot be done yet */
   --control-depth: 0 1px 1px -1px rgb(20 20 30 / 0.04);
   --main-depth: 0 1px 2px rgb(20 20 30 / 0.1); /* the filled button */
@@ -169,6 +171,7 @@
     --chip: #303035;
     --switched: #303035;
     --surface-subtle: #0b0b0d;
+    --well: #0e0e10;
     --surface-strong: #303035;
     --press: rgb(255 255 255 / 0.08);
     --press-main: rgb(0 0 0 / 0.16);
@@ -205,6 +208,7 @@
     --overlay: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 60px -12px rgb(0 0 0 / 0.8);
     --card-line: 0 0 0 1px rgb(255 255 255 / 0.1), inset 0 1px rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
     --control-edge: rgb(255 255 255 / 0.1);
+    --picture-line: rgb(255 255 255 / 0.1);
     --off-edge: #2a2a2f;
     --control-depth: inset 0 1px rgb(255 255 255 / 0.04);
     --main-depth: 0 0 transparent;
@@ -1306,6 +1310,18 @@
     /* With the edge of its card, 12 px from what covers the page. */
     > textarea { scroll-margin-bottom: 0.8125rem }
     > small { grid-column: 2; padding-bottom: var(--pad) }
+    > [data-part=moved] {
+      grid-column: 2 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.25rem 0.625rem;
+      padding: 0 0.75rem var(--pad) 0;
+      font-size: 0.78125rem;
+      line-height: 1.125rem;
+      color: var(--warning);
+      &[data-tone=muted] { color: var(--muted-foreground) }
+    }
     /* Once it has left its lines break where they did, and what is said of it ends the last one when there is room. */
     &[data-sent] {
       --out: 1.875rem;
@@ -1974,11 +1990,213 @@
     > :first-child {
       display: flex;
       flex-wrap: wrap;
-      align-items: baseline;
-      gap: 0.125rem 0.75rem;
+      align-items: center;
+      gap: 0.375rem 0.75rem;
       > p { margin: 0; color: var(--muted-foreground); text-wrap: pretty }
     }
     @variant under { .order-body > :first-child > &:first-child { padding-top: 1rem } }
+  }
+  /* The picture of the result: framed on what changed, sliding under a finger at computer width. */
+  .result-controls {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+    @variant under { flex-basis: 100%; order: 2 }
+  }
+  .result-tail {
+    display: inline-flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+    max-width: 100%;
+    margin-left: auto;
+    @variant beside { order: 2 }
+  }
+  .result-seg {
+    display: inline-flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    padding: 2px;
+    border-radius: var(--radius-control);
+    background: var(--secondary);
+    > button {
+      height: 1.75rem;
+      padding: 0 0.625rem;
+      border: 0;
+      border-radius: calc(var(--radius-control) - 2px);
+      background: transparent;
+      color: var(--muted-foreground);
+      font: 400 0.78125rem/1 var(--font-sans);
+      white-space: nowrap;
+      cursor: pointer;
+      @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
+      @variant hover { color: var(--foreground) }
+      &[aria-pressed="true"] {
+        background: var(--switched);
+        color: var(--foreground);
+        box-shadow: var(--switched-depth);
+        font-weight: var(--font-weight-medium);
+      }
+      &:focus-visible { outline-offset: -2px }
+    }
+  }
+  .result-well {
+    position: relative;
+    overflow: hidden;
+    padding: 0.875rem;
+    border-radius: var(--radius-card);
+    background: var(--well);
+    box-shadow: inset 0 0 0 1px var(--picture-line);
+    &[data-fold] { padding-bottom: 0 }
+    &.result-framed::after {
+      content: "";
+      position: absolute;
+      inset: auto 1px 2.125rem;
+      height: 1.25rem;
+      background: linear-gradient(transparent, var(--well) 88%);
+      pointer-events: none;
+      @media (pointer: coarse) { bottom: 2.75rem }
+    }
+  }
+  [data-part=refresh-error] {
+    position: absolute;
+    z-index: 4;
+    inset: 0.5rem 0.5rem auto auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: calc(100% - 1rem);
+    padding: 0.25rem 0.625rem;
+    border-radius: var(--radius-control);
+    background: var(--popover);
+    color: var(--muted-foreground);
+    font-size: 0.78125rem;
+    line-height: 1.125rem;
+    box-shadow: var(--overlay);
+  }
+  .result-pan {
+    &[data-width="desk"] {
+      @media (width < 40rem), (pointer: coarse) {
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        padding-bottom: 0.125rem;
+        &[data-before], &[data-after] {
+          mask: linear-gradient(to right, transparent, currentColor var(--before, 0px), currentColor calc(100% - var(--after, 0px)), transparent);
+        }
+        &[data-before] { --before: 4rem }
+        &[data-after] { --after: 4rem }
+        .result-shot { width: 65rem; max-width: none }
+      }
+    }
+  }
+  .result-shot {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-control);
+    background: var(--background);
+    box-shadow: 0 0 0 1px var(--picture-line), var(--control-depth);
+    &[data-corrects] { cursor: crosshair }
+    &[data-width="phone"] {
+      width: min(100%, 18.75rem);
+      margin: 0.25rem auto;
+      border-radius: 0.875rem;
+      @variant phone { width: min(100%, 15.5rem) }
+    }
+  }
+  .result-canvas { position: relative; width: 100% }
+  [data-part=aim] {
+    position: absolute;
+    z-index: 3;
+    width: 1.5rem;
+    height: 1.5rem;
+    transform: translate(-50%, -50%);
+    border: 2px solid var(--primary);
+    border-radius: 9999px;
+    box-shadow: 0 0 0 2px var(--background);
+    pointer-events: none;
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      inset: 50% auto auto 50%;
+      background: var(--primary);
+      transform: translate(-50%, -50%);
+    }
+    &::before { width: 0.625rem; height: 2px }
+    &::after { width: 2px; height: 0.625rem }
+  }
+  [data-part=pin] {
+    position: absolute;
+    z-index: 2;
+    transform: translate(-50%, -50%);
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    cursor: pointer;
+    > [data-part=figure] { box-shadow: 0 0 0 2px var(--background) }
+    &[data-moved] > [data-part=figure] { background: var(--warning); color: var(--primary-foreground) }
+    @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem }
+  }
+  .result-fold {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.125rem;
+    padding: 0.375rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground);
+    font: 400 0.78125rem/1.125rem var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+    @media (pointer: coarse) { min-height: 2.75rem }
+    @variant hover { color: var(--foreground) }
+    &:focus-visible { outline-offset: -2px }
+  }
+  .result-broken {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 8rem;
+    padding: 1.5rem;
+    border-radius: var(--radius-control);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    text-align: center;
+    &[data-state="loading"] {
+      aspect-ratio: 16 / 9;
+      min-height: min(24rem, 56vw);
+      max-height: 26rem;
+    }
+    &[data-width="phone"] {
+      width: min(100%, 18.75rem);
+      margin-inline: auto;
+      @variant phone { width: min(100%, 15.5rem) }
+      &[data-state="loading"] {
+        aspect-ratio: 9 / 16;
+        min-height: 22rem;
+        max-height: 33rem;
+        @variant phone { max-height: 27.5rem }
+      }
+    }
+  }
+  .result-remarks {
+    display: grid;
+    gap: 0.5rem;
   }
   .order-facts {
     display: grid;

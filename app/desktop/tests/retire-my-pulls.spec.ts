@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { day, night } from './beside';
 import { personal } from './personal';
-import { here, machine, offered, open, otherViews, visit } from './rig';
+import { here, machine, offered, open, otherViews, poll, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -82,7 +82,6 @@ test('Demandes existantes never repeats a PR already shown on an agent row', { t
         number: 42,
         url: 'https://github.com/atelier/portail/pull/42',
         state: 'OPEN',
-        reviewDecision: 'REVIEW_REQUIRED',
       };
     },
     true,
@@ -126,7 +125,7 @@ test('Older daemon without personalDetail opens a lone PR on its snapshot-only s
 test('Search finds own PRs by state, and missing or snapshot-only PR links stay inset and 44 px tall on a phone', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   let gone = false;
-  const rig = await open(
+  await open(
     page,
     (b) => {
       b.desktop.personalDetail = false;
@@ -150,7 +149,7 @@ test('Search finds own PRs by state, and missing or snapshot-only PR links stay 
   expect((await filesLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 
   gone = true;
-  await rig.refresh();
+  await poll(page);
   const missing = page.locator('[data-part=missing-pull]');
   await expect(missing).toBeVisible();
   expect((await missing.boundingBox())!.x).toBeGreaterThanOrEqual(12);

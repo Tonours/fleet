@@ -1367,7 +1367,7 @@ impl From<crate::storage::db::StorageError> for Look {
 }
 
 /// The question that stops the agent of an order until its owner answers it.
-fn question(
+pub(super) fn question(
     storage: &Storage,
     order: &Order,
     thread: Option<ThreadState>,

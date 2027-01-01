@@ -1,5 +1,5 @@
 use super::*;
-use crate::daemon::orders::drive;
+use crate::daemon::orders::{self, drive};
 use crate::storage::db::Order;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
@@ -131,16 +131,16 @@ impl Threads {
             if let Some((_, order)) = wake.key.split_once(":order:")
                 && let Some((order, at)) = order.rsplit_once(':')
             {
-                let open = self.storage.open_order_of(id)?;
                 let facts = self.storage.order_facts(order)?;
                 let at = at.parse().unwrap_or(0);
-                let due = |open: Order| open.id == order && drive::still_due(&open, &facts, at);
-                if !open.is_some_and(due) {
+                let due = |open: &Order| open.id == order && drive::still_due(open, &facts, at);
+                let Some(open) = self.storage.open_order_of(id)?.filter(due) else {
                     self.storage.drop_wake(&wake.key)?;
                     continue;
-                }
-                // As `rests` has it, an agent that asked is left alone until the answer.
-                if self.storage.open_thread_question(id)?.is_some() {
+                };
+                // Its owner answers first, as `next` says.
+                let state = thread.as_ref().map(|thread| thread.state);
+                if orders::question(&self.storage, &open, state)?.is_some() {
                     continue;
                 }
             }

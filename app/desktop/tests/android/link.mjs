@@ -162,15 +162,17 @@ async function turnBack() {
     if (point === 'missed') return point;
     await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
     await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const left = Date.now();
     return until('the field back above the keyboard, or a tap that missed it', async () => {
       const now = await page.evaluate(`(() => {
         const field = document.querySelector('${message}');
         return { height: innerHeight, screen: screen.height, top: field.getBoundingClientRect().top, held: document.activeElement === field };
       })()`);
-      if (!now.held) return 'missed';
-      if (now.height < now.screen * 0.8 && Math.abs(now.top - up) < 2) return 'back';
+      /** The focus comes after the tap, by seconds here. */
+      if (!now.held && Date.now() - left > 10_000) return 'missed';
+      if (now.held && now.height < now.screen * 0.8 && Math.abs(now.top - up) < 2) return 'back';
       throw new Error(JSON.stringify({ up, before, ...now }));
-    });
+    }, 40_000);
   };
   for (let tries = 1; (await tapped()) === 'missed'; tries++)
     if (tries === 3) return console.log('not tested: three taps missed the field on its way down, this emulator draws too slowly');

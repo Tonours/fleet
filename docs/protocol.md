@@ -298,7 +298,7 @@ Every reply has `version` 1 and a `state`.
 - A check has 3 seconds, the wait for another check included. The daemon then verifies again
   that the caller is the owner, before it returns a result or an error.
 - Keep the sending side of the connection open until the reply arrives. Closing it cancels the
-  check with an `error`. `desktop-blockages` and `desktop-agent-stream` do the same. Other methods still accept a closed
+  check with an `error`. `desktop-blockages`, `desktop-agent-stream` and `desktop-agent-change` do the same. Other methods still accept a closed
   sending side.
 
 ## Orders
@@ -481,6 +481,35 @@ In `decided` and `answers`:
 
 The desktop bridge drops a malformed list and keeps the rest of the answer.
 
+## Draft worktree change
+
+`desktop-agent-change` reads the committed and uncommitted change in one thread's worktree before
+its push, on demand only. It writes nothing to the worktree, index, database, logs or events,
+sends nothing to any agent, and never polls.
+
+Pass `epoch`, exact `thread` id and optional `page` (`1` to `150`, default `1`). The thread must
+have been started and still be held by Fleet (live, or resolved with a kept worktree); a thread
+placed on another machine is forwarded through `machine-call`. Anything else returns `state:
+"refused"` without details. A held thread whose worktree was removed returns `state: "gone"`. A
+remote machine that does not answer, runs an older daemon without the method, or a local read that
+exceeds its time or process budget returns `state: "unavailable"`.
+
+When `state` is `"ok"`, the reply includes `version` (`1`), `at`, `base` (merge-base commit SHA
+with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted` (boolean),
+`page`, `total` (capped at 3,000), `more`, `partial` and up to 20 `files`. Each file has `path`
+(up to 1,024 UTF-8 bytes), `previousPath` (on renames and copies, else `null`), `status`
+(`added`, `modified`, `removed`, `renamed`, `copied`, `changed` or `untracked`), `additions`,
+`deletions`, `partial`, `patch` (unified diff hunks up to 4,000 characters, `null` when omitted),
+`binary`, `tooLarge` and `secret`. Untracked non-ignored files are listed; ignored files never are.
+Bidirectional marks and control characters are stripped from paths and patches (keeping `\n` and
+`\t` in patches). Symbolic links are never followed outside the worktree, secret paths (`.env`,
+private keys, credential files) return only their name with `secret: true` and `patch: null`, and
+Git runs with `GIT_OPTIONAL_LOCKS=0` and all repository-configured hooks, filters, external diff,
+textconv, pager, fsmonitor and submodule commands disabled.
+
+Clients negotiate `desktop-agent-change` from `hello.methods`, so older windows, daemons and
+remote machines continue to operate without it.
+
 ## Methods
 
 `stable` methods are supported for external clients under protocol 1.
@@ -533,6 +562,7 @@ version. Parameters below are required unless marked optional. Use the
 | `desktop-stop` | `owner-terminal` | Epoch and operation | Version and the turn, `interrupted` with what was written until then as its reply, possibly empty. Its run ends and may no longer act. What it did stays done. A turn that has ended comes back as it is. An advice turn is refused | `internal` |
 | `desktop-skills` | `owner-terminal` | Nothing | The skills a person can call on this host: name and description, for `claude`, `codex` and `pi`. User skills only, not those of a project or a plugin. Version 1 | `internal` |
 | `desktop-fresh` | `owner-terminal` | Epoch and conversation | Version and the last turn left out of the Chief's context. Refused while a turn is pending | `internal` |
+| `desktop-agent-change` | `owner-terminal` | `epoch`, exact `thread` id, optional `page` (`1` to `150`, default `1`) | [Draft worktree change](#draft-worktree-change): `version` 1, `state` (`ok`, `refused`, `gone`, `unavailable`), and on `ok` `at`, `base`, `head`, `uncommitted`, `page`, `total`, `more`, `partial` and up to 20 `files` | `internal` |
 | `desktop-agent-stream` | `owner-terminal` | Epoch, exact thread target, optional before line id | Dated task, harness text and peer exchanges, more, partial and matched | `internal` |
 | `desktop-agent-history` | `owner-terminal` | Epoch, optional target, optional before and eventBefore sequences | Threads or messages and events, more, earlier and live | `internal` |
 | `desktop-agent-message` | `owner-terminal` | Epoch, target, operation, optional message | Operation receipt or null | `internal` |
@@ -553,7 +583,7 @@ version. Parameters below are required unless marked optional. Use the
 | `item` | `owner` | `id` | `kind` and either `question` (with `seen`, the hash of what it draws and of its opening) or `proposal`; the handler further limits reads to the owner and chief-of-staff | `internal` |
 | `job-stop` | `any` | `id` | `job`, `stopped` | `internal` |
 | `jump` | `owner` | Optional `session` inside `params` selects the destination | Focused `session`, `name` | `internal` |
-| `machine-call` | `owner-terminal` | `fleet` as read, `dispatch`, `method` and its `params`. `method` is `thread-steer`, `thread-resolve`, `thread-sleep`, `thread-cost`, `context` with only `thread`, `question` or `proposal`, `item`, `answer-question`, `approve`, `reject` or `settle`, on the exact id of the thread of that dispatch, or of a question or a proposal it left to the owner | The reply of `method` | `internal` |
+| `machine-call` | `owner-terminal` | `fleet` as read, `dispatch`, `method` and its `params`. `method` is `thread-steer`, `thread-resolve`, `thread-sleep`, `thread-cost`, `context` with only `thread`, `question` or `proposal`, `item`, `answer-question`, `approve`, `reject`, `settle` or `desktop-agent-change`, on the exact id of the thread of that dispatch, or of a question or a proposal it left to the owner | The reply of `method` | `internal` |
 | `machine-read` | `owner-terminal` | `project` that a start is for | `fleet`, the identity of this database, and `target` with this machine's CPUs, memory, disk, `paused`, `running` threads and the project's repos as `owner/name` | `internal` |
 | `machine-settle` | `owner-terminal` | `fleet` as read, `dispatches`, 64 ids at most | `threads` by dispatch, each with `thread`, `held`, `state`, `error`, `session`, `dir`, `branch`, `base` and `profile`. A dispatch that is absent has no thread, and is refused for good from then on | `internal` |
 | `machine-start` | `owner-terminal` | `fleet` as read, `dispatch`, then `project`, `slug`, `task`, and optional `repo` as `owner/name`, `discussion`, `model`, `effort` and `harness` | Exactly one of `started`, the reply of `thread-start`, `receipt`, a thread as in `machine-settle`, or `refused`, why there is no thread. One dispatch starts one thread at most | `internal` |

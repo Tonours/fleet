@@ -452,6 +452,7 @@ fn repeats(method: &str, params: &Value) -> bool {
         | "desktop-agent-history"
         | "desktop-decision"
         | conversation::STREAM
+        | conversation::CHANGE
         | attention::METHOD => true,
         // With `open` it creates the conversation.
         "desktop-conversation" => params["open"].is_null(),
@@ -564,6 +565,7 @@ async fn exchange(
     let [history_method, send_method] = conversation::AGENT;
     let agent_dialogue = supported && hello["methods"][history_method] == "owner-terminal";
     let agent_stream = agent_dialogue && hello["methods"][conversation::STREAM] == "owner-terminal";
+    let agent_change = supported && hello["methods"][conversation::CHANGE] == "owner-terminal";
     let agent_send = agent_dialogue && hello["methods"][send_method] == "owner-terminal";
     let [ask_method, approve_method] = conversation::ADVICE;
     let advice = dialogue && hello["methods"][ask_method] == "owner-terminal";
@@ -609,6 +611,7 @@ async fn exchange(
         || (missions::METHODS.contains(&method) && !missions)
         || (method == history_method && !agent_dialogue)
         || (method == conversation::STREAM && !agent_stream)
+        || (method == conversation::CHANGE && !agent_change)
         || (method == send_method && !agent_send)
         || (method == ask_method && !advice)
         || (method == approve_method && !approve_advice)
@@ -636,6 +639,7 @@ async fn exchange(
             result["desktop"]["chiefActions"] = json!(chief_actions);
             result["desktop"]["agentDialogue"] = json!(agent_dialogue);
             result["desktop"]["agentStream"] = json!(agent_stream);
+            result["desktop"]["agentChange"] = json!(agent_change);
             result["desktop"]["agentSend"] = json!(agent_send);
             result["desktop"]["advice"] = json!(advice);
             result["desktop"]["approveAdvice"] = json!(approve_advice);
@@ -747,6 +751,7 @@ async fn request(
             Some("invalid")
                 if conversation::METHODS.contains(&method)
                     || method == conversation::STREAM
+                    || method == conversation::CHANGE
                     || conversation::AGENT.contains(&method)
                     || conversation::ADVICE.contains(&method)
                     || method == conversation::FRESH
@@ -850,6 +855,56 @@ mod tests {
             assert_eq!(board["desktop"]["agentDialogue"], available > 0);
             assert_eq!(board["desktop"]["agentSend"], available == 2);
             assert_eq!(board["desktop"]["agentStream"], available == 2);
+            assert_eq!(board["desktop"]["agentChange"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_change_capability_negotiates_independently_for_older_daemons() {
+        let mut methods = json!({
+            "status":"public","board":"any","desktop-snapshot":"any","desktop-feed":"any","desktop-reviews":"any"
+        });
+        let snapshot = json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1}}});
+        let peer = |methods: &Value, reply: Value| {
+            format!(
+                "{}\n{}\n{}\n",
+                json!({"id":"hello","ok":true,"result":{"protocol":1,"methods":methods}}),
+                json!({"id":"status","ok":true,"result":{"pid":1,"paused":false}}),
+                reply
+            )
+        };
+        let params = json!({"epoch":"e","thread":"t1","page":1});
+        let ok_reply = json!({"version":1,"state":"gone"});
+        for able in [false, true] {
+            if able {
+                methods[conversation::CHANGE] = json!("owner-terminal");
+            }
+            let board = read_board(
+                peer(&methods, snapshot.clone()).as_bytes(),
+                Vec::new(),
+                "desktop-snapshot",
+                json!({}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(board["desktop"]["agentChange"], able);
+            let result = read_board(
+                peer(
+                    &methods,
+                    json!({"id":conversation::CHANGE,"ok":true,"result":ok_reply}),
+                )
+                .as_bytes(),
+                Vec::new(),
+                conversation::CHANGE,
+                params.clone(),
+            )
+            .await;
+            let expected = if able {
+                Ok(ok_reply.clone())
+            } else {
+                Err(Failure::Incompatible)
+            };
+            assert_eq!(result, expected);
         }
     }
 

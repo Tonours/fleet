@@ -662,6 +662,19 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
         );
     }
     {
+        let draft = Rc::new(super::draft_change::DraftChange::new(
+            Rc::clone(&storage),
+            Rc::clone(&dispatcher),
+            config.binaries.git.clone(),
+        ));
+        methods.insert(
+            super::draft_change::METHOD.into(),
+            async_method(Access::OwnerTerminal, move |params, ctx| {
+                Rc::clone(&draft).call(params, ctx.signal)
+            }),
+        );
+    }
+    {
         let core = Rc::clone(&core);
         let db = Rc::clone(&storage);
         methods.insert(

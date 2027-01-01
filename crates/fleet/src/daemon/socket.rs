@@ -781,6 +781,7 @@ impl Inner {
             super::desktop_access::METHOD
                 | super::desktop_blockages::METHOD
                 | super::conversation::stream::METHOD
+                | super::draft_change::METHOD
         ) {
             return reply;
         }

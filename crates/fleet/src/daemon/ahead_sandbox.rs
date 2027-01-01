@@ -281,35 +281,36 @@ pub fn entry_bytes(root: &Path, path: &str, mode: &str, expected: u64) -> Result
     Ok(bytes)
 }
 
+pub(crate) const CREDENTIAL_NAMES: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".azure",
+    ".gnupg",
+    ".config/gh",
+    ".config/gcloud",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".cargo/config",
+    ".cargo/config.toml",
+    ".netrc",
+    ".git-credentials",
+    ".gitconfig",
+    ".config/git",
+    ".docker",
+    ".kube",
+    ".config/op",
+    "Library/Logs/fleet",
+    ".npmrc",
+    ".pypirc",
+    "Library/Keychains",
+    ".local/share/keyrings",
+    ".claude",
+    ".claude.json",
+    ".codex",
+    ".pi",
+];
+
 pub fn credential_paths(homes: &[PathBuf]) -> Vec<PathBuf> {
-    let names = [
-        ".ssh",
-        ".aws",
-        ".azure",
-        ".gnupg",
-        ".config/gh",
-        ".config/gcloud",
-        ".cargo/credentials",
-        ".cargo/credentials.toml",
-        ".cargo/config",
-        ".cargo/config.toml",
-        ".netrc",
-        ".git-credentials",
-        ".gitconfig",
-        ".config/git",
-        ".docker",
-        ".kube",
-        ".config/op",
-        "Library/Logs/fleet",
-        ".npmrc",
-        ".pypirc",
-        "Library/Keychains",
-        ".local/share/keyrings",
-        ".claude",
-        ".claude.json",
-        ".codex",
-        ".pi",
-    ];
     let state: &[&str] = if cfg!(target_os = "linux") {
         &[".local/state/fleet"]
     } else {
@@ -317,6 +318,11 @@ pub fn credential_paths(homes: &[PathBuf]) -> Vec<PathBuf> {
     };
     homes
         .iter()
-        .flat_map(|home| names.iter().chain(state).map(move |name| home.join(name)))
+        .flat_map(|home| {
+            CREDENTIAL_NAMES
+                .iter()
+                .chain(state)
+                .map(move |name| home.join(name))
+        })
         .collect()
 }

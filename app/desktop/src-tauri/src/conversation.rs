@@ -3,6 +3,76 @@ use crate::{Failure, Target, desktop::Cursor};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 pub const STREAM: &str = "desktop-agent-stream";
+pub const CHANGE: &str = "desktop-agent-change";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChangeFile {
+    path: String,
+    previous_path: Option<String>,
+    status: String,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    partial: bool,
+    patch: Option<String>,
+    binary: bool,
+    too_large: bool,
+    secret: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentChange {
+    state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uncommitted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<AgentChangeFile>>,
+}
+
+fn agent_change(value: serde_json::Value) -> Result<AgentChange, Failure> {
+    let view: AgentChange = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
+    let valid_state = matches!(
+        view.state.as_str(),
+        "ok" | "refused" | "gone" | "unavailable"
+    );
+    if !valid_state {
+        return Err(Failure::Invalid);
+    }
+    if view.state == "ok" {
+        let Some(files) = &view.files else {
+            return Err(Failure::Invalid);
+        };
+        if view.base.is_none()
+            || view.head.is_none()
+            || view.uncommitted.is_none()
+            || files.len() > 20
+            || !files.iter().all(|f| {
+                f.path.len() <= 1024
+                    && f.previous_path.as_ref().is_none_or(|p| p.len() <= 1024)
+                    && f.status.len() <= 64
+                    && f.patch.as_ref().is_none_or(|p| p.chars().count() <= 4000)
+            })
+        {
+            return Err(Failure::Invalid);
+        }
+    }
+    Ok(view)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +208,13 @@ pub enum Request {
         epoch: String,
         target: AgentTarget,
         before: Option<String>,
+    },
+    #[serde(rename = "agent-change")]
+    AgentChange {
+        epoch: String,
+        thread: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page: Option<u32>,
     },
     #[serde(rename = "agent-history")]
     AgentHistory {
@@ -847,6 +924,7 @@ pub struct Fresh {
 #[serde(untagged)]
 pub enum Reply {
     AgentStream(Stream),
+    AgentChange(Box<AgentChange>),
     AgentHistory(AgentHistory),
     AgentMessage(Box<AgentReceipt>),
     Queue(Box<crate::attention::Reply>),
@@ -892,6 +970,9 @@ fn reading(result: serde_json::Value) -> Result<Reading, Failure> {
 
 pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure> {
     let valid = match &request {
+        Request::AgentChange { thread, page, .. } => {
+            !thread.is_empty() && thread.len() <= 128 && page.is_none_or(|p| (1..=150).contains(&p))
+        }
         Request::Attention(request) => request.valid(),
         Request::Access(request) => request.valid(),
         Request::Blockages(request) => request.valid(),
@@ -921,6 +1002,9 @@ pub async fn exchange(target: Target, request: Request) -> Result<Reply, Failure
     let result = crate::call(target, &method, params).await?;
     match request {
         Request::AgentStream { .. } => return stream(result).map(Reply::AgentStream),
+        Request::AgentChange { .. } => {
+            return agent_change(result).map(|view| Reply::AgentChange(Box::new(view)));
+        }
         Request::AgentHistory { .. } => serde_json::from_value(result).map(Reply::AgentHistory),
         Request::AgentMessage { .. } => serde_json::from_value(result).map(Reply::AgentMessage),
         Request::Attention(request) => {
@@ -1022,6 +1106,45 @@ mod tests {
         }))
         .expect("legacy reading deserializes");
         assert_eq!(legacy.autonomous, 0);
+    }
+
+    #[test]
+    fn agent_change_validates_states_and_file_bounds() {
+        for s in ["refused", "gone", "unavailable"] {
+            assert!(agent_change(json!({"version": 1, "state": s})).is_ok());
+        }
+        assert!(agent_change(json!({"version": 1, "state": "other"})).is_err());
+        let ok = json!({
+            "version": 1,
+            "state": "ok",
+            "at": "2026-12-31T00:00:00.000Z",
+            "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "uncommitted": true,
+            "page": 1,
+            "total": 1,
+            "more": false,
+            "partial": false,
+            "files": [{
+                "path": "src/a.rs",
+                "previousPath": null,
+                "status": "modified",
+                "additions": 1,
+                "deletions": 0,
+                "partial": false,
+                "patch": "@@ -1 +1,2 @@\n+x",
+                "binary": false,
+                "tooLarge": false,
+                "secret": false
+            }]
+        });
+        assert!(agent_change(ok.clone()).is_ok());
+        let mut oversized = ok.clone();
+        oversized["files"][0]["patch"] = json!("x".repeat(4001));
+        assert!(agent_change(oversized).is_err());
+        let mut too_many = ok;
+        too_many["files"] = json!(vec![too_many["files"][0].clone(); 21]);
+        assert!(agent_change(too_many).is_err());
     }
 
     fn paged(facts: u64, more: bool) -> serde_json::Value {

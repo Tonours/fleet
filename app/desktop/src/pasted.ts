@@ -42,7 +42,7 @@ export function pasteLabel(text: string) {
 /** Whether `caret` sits inside an unclosed fenced code block (` ``` ` or `~~~`). */
 export function inOpenFence(text: string, caret: number) {
   const before = text.slice(0, caret).split('\n');
-  before.pop();
+  const current = before.pop()!;
   let open: { char: string; len: number } | null = null;
   for (const line of before) {
     if (!open) {
@@ -52,6 +52,12 @@ export function inOpenFence(text: string, caret: number) {
       const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
       if (close && close[1][0] === open.char && close[1].length >= open.len) open = null;
     }
+  }
+  if (open) {
+    const end = text.indexOf('\n', caret);
+    const after = text.slice(caret, end === -1 ? undefined : end);
+    const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(current);
+    if (close && close[1][0] === open.char && close[1].length >= open.len && /^[ \t]*$/.test(after)) open = null;
   }
   return open !== null;
 }

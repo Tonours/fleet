@@ -15,6 +15,7 @@ import {
   ChevronDown,
   FileText,
   ListPlus,
+  MessageSquare,
   Plus,
   Square,
   Upload,
@@ -170,6 +171,8 @@ type Props = {
   onMessageAvailabilityChange?: (available: boolean) => void;
   /** Report whether a local conversation draft (text, attachment or reference) is currently held. */
   onDraftChange?: (hasDraft: boolean) => void;
+  /** Opens the full conversation over a narrow page (phone « Échange »). */
+  openExchange?: () => void;
   /** Opens « Ce qu’il fait pour toi » from the Chief's menu. */
   openChiefPage?: () => void;
   /** « Ce qu’il fait pour toi » is showing now. */
@@ -610,6 +613,7 @@ export function Conversation({
   alertsVisit,
   onMessageAvailabilityChange,
   onDraftChange,
+  openExchange,
   openChiefPage,
   onChiefPage,
   onAttention,
@@ -627,6 +631,8 @@ export function Conversation({
   /** The first turn of each page that the owner left behind on the way to older ones. */
   const [before, setBefore] = useState<Turn[]>([]);
   const [revision, reload] = useState(0);
+  const [booted, setBooted] = useState(active);
+  if (active && !booted) setBooted(true);
   const [asked] = useState(presses);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -991,8 +997,18 @@ export function Conversation({
     onReferenced?.();
   }, [reference, page, busy, uncertain, hasAhead]);
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const deferredRef = useRef(deferred);
+  deferredRef.current = deferred;
+  const uncertainRef = useRef(uncertain);
+  uncertainRef.current = uncertain;
+  const missed = useRef(false);
   useEffect(() => {
-    if (!active || scope.disabled || busy || (!id.current && paused)) return asked.end();
+    if (!booted || !activeRef.current || scope.disabled || busy || (!id.current && paused)) {
+      if (booted && !activeRef.current) missed.current = true;
+      return asked.end();
+    }
     const n = ++sequence.current;
     const current = () => alive.current && sequence.current === n;
     async function load() {
@@ -1092,7 +1108,7 @@ export function Conversation({
       setUncertain(true);
       setMissingPending(undefined);
       setConflictingPending((old) => old === pending ? old : undefined);
-      if (deferred || holdRecovery) return;
+      if (deferredRef.current || holdRecovery) return;
       const request = parsePendingMessage(pending);
       if (!request || request.epoch !== epoch || request.conversation !== data.id) {
         setConflictingPending(pending);
@@ -1138,16 +1154,41 @@ export function Conversation({
       if (loadingSeq.current === n) loading.current = false;
       sequence.current++;
     };
-  }, [active, revision, offset, before, scope.disabled, busy, paused, deferred, outbox?.latest?.operation]);
+  }, [booted, revision, offset, before, scope.disabled, busy, paused, outbox?.latest?.operation]);
+
+  const wasDeferred = useRef(deferred);
+  useEffect(() => {
+    const resumed = wasDeferred.current && !deferred;
+    wasDeferred.current = deferred;
+    if (!resumed || !uncertainRef.current) return;
+    if (!activeRef.current) missed.current = true;
+    else if (!loading.current) reload((n) => n + 1);
+  }, [deferred]);
 
   // A slow operation lookup must finish even when snapshots arrive faster.
   const poll = usePoll(active);
+  const lastPoll = useRef(poll);
+  const wasActive = useRef(active);
   useEffect(() => {
-    if (loading.current || scope.disabled || busy) return;
+    const ticked = poll !== lastPoll.current;
+    const returning = !wasActive.current && active;
+    lastPoll.current = poll;
+    wasActive.current = active;
+    if (!active) {
+      if (booted && ticked) missed.current = true;
+      return;
+    }
+    const stale = missed.current || (returning && ticked);
+    if (!ticked && !stale) return;
+    missed.current = false;
+    if ((!stale && loading.current) || scope.disabled || busy) return;
     if (following.current === sequence.current) overdue.current = true;
     else reload((n) => n + 1);
-  }, [poll]);
-  useEffect(() => onReturn(() => reload((n) => n + 1)), []);
+  }, [active, poll]);
+  useEffect(() => onReturn(() => {
+    if (!activeRef.current) missed.current = true;
+    else reload((n) => n + 1);
+  }), []);
 
   function forgetTracking() {
     const key = prefix + page?.id + ':pending';
@@ -1873,6 +1914,7 @@ export function Conversation({
       ...(stoppable ? [{ name: 'stop', says: 'Arrêter la réponse', run: () => void halt() }] : []),
     ],
     disabled: busy || uncertain,
+    active,
   });
   const larger = useLarger(composerInput, wake ? '' : written, () => {
     const last = about ? undefined : told.flatMap((item) => ('turn' in item && item.turn.reply ? item.turn : [])).at(-1);
@@ -2333,6 +2375,17 @@ export function Conversation({
                 <small className="truncate text-xs text-muted-foreground">
                   {subject ? shortName(subject.label, scope.board) : 'Conversation générale'}
                 </small>
+              )}
+              {alone && openExchange && (
+                <Button
+                  variant="ghost"
+                  data-part="open-exchange"
+                  className="shrink-0 gap-1.5 px-2 text-xs font-normal phone:min-h-11"
+                  onClick={openExchange}
+                >
+                  <MessageSquare aria-hidden className="size-4 shrink-0" />
+                  <span>Échange</span>
+                </Button>
               )}
               {larger.act}
               <MessageKeys text={written} stays={completion.takes || (off && (!!fullWritten.trim() || files.length > 0))}>

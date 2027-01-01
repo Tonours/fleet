@@ -1,5 +1,6 @@
 //! Observations are append-only. Only the owner can turn a local check
 //! into an external effect, and then only against the reviewed PR head.
+mod check_log;
 mod github;
 mod media;
 pub(super) use media::decode as decode_png;
@@ -197,6 +198,14 @@ impl Proofs {
                 (n == number && repo? == repo_name).then_some((issue, thread))
             })
             .collect())
+    }
+
+    pub(super) fn is_order_pull(&self, k: &Pull) -> CallResult<bool> {
+        Ok(self
+            .db
+            .order_pull_urls(k.number)?
+            .into_iter()
+            .any(|url| pr_ref(&url) == Some((k.number, Some(k.repo.clone())))))
     }
 
     fn implementations(&self, issue: &str, grant: &str) -> CallResult<Vec<ThreadRecord>> {

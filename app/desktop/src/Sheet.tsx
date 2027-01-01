@@ -758,7 +758,17 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
+              <Checks
+                step={checks}
+                order={version.order}
+                caution={cautionOf(version.order)}
+                scope={scope}
+                newer={
+                  waits
+                    ? { label: newer ? `Lire la version ${newer}` : 'Lire le nouveau commit', act: toLatest }
+                    : { label: 'Actualiser l’ordre', act: acted, disabled: offline }
+                }
+              />
               <Reviews
                 step={review}
                 order={version.order}

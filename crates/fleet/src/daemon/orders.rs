@@ -1494,6 +1494,10 @@ fn next(
         Some(ThreadState::Sleeping) if storage.paused()? => {
             format!("Fleet is paused: `fleet resume` wakes its agent for {work}")
         }
+        // Nothing wakes it for what it lacks before that review ends.
+        Some(ThreadState::Sleeping | ThreadState::Working) if judgement.review.is_some() => {
+            return Ok(("fleet", judgement.review.clone().unwrap_or_default()));
+        }
         Some(ThreadState::Sleeping) => {
             return Ok(("agent", format!("sleeps until Fleet wakes it for {work}")));
         }

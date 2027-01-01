@@ -3,7 +3,7 @@
 
 use super::drive::{self, lost, stalled, suspended};
 use super::look::{Check, CheckState, Pull};
-use super::review::{Axis, Turn, attack_tests, turn, unended};
+use super::review::{Axis, Turn, attack_tests, runs, turn};
 use super::workflow::step_of;
 use super::{Evidence, WAY_OUT, last, plan_digest};
 use crate::storage::db::{OrderFact, OrderPhase};
@@ -75,8 +75,9 @@ pub struct Judgement {
     /// Why its owner put it aside. Nothing holds it then: it waits for nobody.
     pub suspended: Option<String>,
     pub evidence: Vec<Piece>,
-    /// The names of what its agent can give now, whatever checks run. None while a review
-    /// runs, even one of an earlier version: nothing wakes the agent before it ends.
+    /// The review that runs, even of an earlier version: its agent is not woken before it ends.
+    pub review: Option<String>,
+    /// The names of what its agent can give now, whatever checks run. None while a review runs.
     pub owes: Vec<String>,
     /// Whether the change is worth a reviewer: an open PR the owner need not
     /// look at, whose required checks passed, of an order nobody put aside.
@@ -532,8 +533,8 @@ pub fn judge(
         .or_else(|| (blocking > 0).then(|| arbitration(blocking)))
         .or_else(|| lost(&evidence, facts, pull, tried))
         .or_else(|| stalled(&evidence, facts, pull));
-    let reviewed = Axis::ALL.iter().any(|axis| unended(facts, *axis).is_some());
-    let long = pull.filter(|_| hold.is_none() && owes.is_empty() && !reviewed);
+    let review = runs(facts);
+    let long = pull.filter(|_| hold.is_none() && owes.is_empty() && review.is_none());
     let long = long.and_then(long_wait);
     let waits_long = long.is_some();
     let hold = hold.or(long);
@@ -555,7 +556,8 @@ pub fn judge(
         stuck,
         suspended,
         evidence,
-        owes: if reviewed { Vec::new() } else { owes },
+        owes: if review.is_some() { Vec::new() } else { owes },
+        review,
         reviewable,
     }
 }

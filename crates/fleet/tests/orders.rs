@@ -4592,11 +4592,53 @@ fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
             .stdin(std::process::Stdio::piped())
             .spawn()
             .expect("a reviewer");
-        made.asleep(|_| true).await;
-        assert!(wakes(&made.line.env).is_empty(), "a review runs");
+        let shown = made.asleep(|_| true).await;
+        assert!(wakes(env).is_empty(), "a review runs");
+        assert_eq!(state_of(&shown, "checks.required"), "missing");
+        let runs = json!({"who": "fleet", "action": "review.logic: round 1 runs"});
+        assert_eq!(shown["next"], runs);
+        let status = made.orders.status(&made.line.thread()).expect("status");
+        assert_eq!(status["next"], runs);
+
+        // What its agent asks the owner goes before the review.
+        db(env)
+            .execute(
+                "INSERT INTO questions (id, chain, digest, text, options, status, created_at, from_thread) VALUES ('q7', ?, 'd', 'Go?', '[]', 'open', '2026-01-01T00:00:00.000Z', ?)",
+                [format!("thread:{}", thread.id), thread.id.clone()],
+            )
+            .expect("question");
+        let handed = env
+            .storage
+            .escalate_question("q7", "Go?", None, "2026-01-01T00:05:00.000Z");
+        assert!(handed.expect("handed over"));
+        let as_state = |state| {
+            let set = env
+                .storage
+                .set_thread_state(&thread.id, state, &ThreadFields::default());
+            set.expect("state");
+            show(&made.orders, &made.line.id)["next"].clone()
+        };
+        assert_eq!(
+            as_state(ThreadState::Blocked),
+            json!({"who": "owner", "action": "answer its question: `fleet context --question q7`"})
+        );
+        db(env)
+            .execute(
+                "UPDATE questions SET status = 'answered', delivered_at = '2026-01-01T00:10:00.000Z' WHERE id = 'q7'",
+                [],
+            )
+            .expect("answered");
+        assert_eq!(as_state(ThreadState::Working), runs);
+        assert_eq!(as_state(ThreadState::Failed)["who"], "owner");
+
         alive.kill().expect("killed");
         alive.wait().expect("ended");
-        made.asleep(|_| wakes(&made.line.env).len() == 1).await;
+        let shown = made.asleep(|_| wakes(env).len() == 1).await;
+        assert_eq!(shown["next"]["who"], "agent", "{shown}");
+        assert!(
+            action(&shown).contains("checks.required: test failed"),
+            "{shown}"
+        );
         let told = &wakes(&made.line.env)[0];
         assert!(told.contains("checks.required: test failed"), "{told}");
         assert!(!told.contains("review.logic"), "{told}");

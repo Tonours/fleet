@@ -489,6 +489,14 @@ pub fn unended(facts: &[OrderFact], axis: Axis) -> Option<&Value> {
         .then_some(started.body)
 }
 
+/// The review that runs, of any version: nothing wakes the agent before it ends.
+pub fn runs(facts: &[OrderFact]) -> Option<String> {
+    Axis::ALL.iter().find_map(|axis| {
+        let round = round_of(unended(facts, *axis)?);
+        Some(format!("{}: round {round} runs", axis.evidence()))
+    })
+}
+
 /// What the agent handed over for the change of `pull`, and where in the record.
 fn handed<'a>(facts: &'a [OrderFact], pull: &Pull) -> Option<Ended<'a>> {
     let mut all = facts.iter().enumerate();

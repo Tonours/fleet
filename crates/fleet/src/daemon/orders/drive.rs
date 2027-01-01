@@ -3,7 +3,7 @@
 
 use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, actionable, judge};
 use super::look::{Check, CheckState, Pull};
-use super::review::{Axis, cut, unended};
+use super::review::cut;
 use super::{Order, Orders, WAKES, asked, asked_with};
 use crate::daemon::socket::CallResult;
 use crate::harness::run::{ReadCommandOptions, read_command};
@@ -238,10 +238,7 @@ impl Orders {
         let mut body = about(&owed, pull.as_ref());
         let wakes = asked(&order.recipe).map_or(WAKES, |asked| asked.added.wakes.unwrap_or(WAKES));
         // Red checks do not hide a review of the version before.
-        if Axis::ALL
-            .iter()
-            .any(|axis| unended(&facts, *axis).is_some())
-        {
+        if judgement.review.is_some() {
             return Ok(());
         }
         let mut got = Vec::new();

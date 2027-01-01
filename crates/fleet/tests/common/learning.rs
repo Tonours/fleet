@@ -2034,14 +2034,21 @@ fn a_replacement_thread_does_not_inherit_the_pruned_open_order() {
         let line = Line::new(RECIPE).await;
         let storage = &line.env.storage;
         let order = storage.order(&line.id).unwrap().unwrap();
+        let conn = db(&line.env);
+        let request: String = conn
+            .query_row(
+                "SELECT request FROM factory_orders WHERE id=?",
+                [&order.id],
+                |row| row.get(0),
+            )
+            .unwrap();
         let current = || storage.open_order_of(&order.thread).unwrap();
-        let requested = || storage.order_thread_for(&order.request).unwrap();
+        let requested = || storage.order_thread_for(&request).unwrap();
         assert_eq!(current().unwrap().id, order.id);
         assert_eq!(requested().unwrap().id, order.thread);
 
         line.env
             .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
-        let conn = db(&line.env);
         conn.execute(
             "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
             [&order.thread],

@@ -2852,6 +2852,8 @@ test.describe('move', () => {
     expect(onClose).toContainEqual(expect.objectContaining({ duration: 120, keys: expect.arrayContaining([expect.arrayContaining(['opacity'])]) }));
     expect(onClose).toContainEqual(expect.objectContaining({ duration: 180, keys: expect.arrayContaining([expect.arrayContaining(['translate'])]) }));
 
+    /** One taken back while its neighbour has not moved yet has nothing to make room for. */
+    await bar(page).evaluate((nav) => Promise.all(nav.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().duration === 180).map((a) => a.finished)));
     // Taking it back while staying on Thème sombre: restored tab fades in (180 ms), neighbour glides (180 ms).
     const undoBtn = page.getByRole('button', { name: 'Annuler' });
     await expect(undoBtn).toBeVisible();

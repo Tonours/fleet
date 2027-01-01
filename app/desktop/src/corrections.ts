@@ -22,8 +22,8 @@ function desk(key: string) {
   const behind = shared(false);
   /** What their act says while this window waits for the reply to their message, or for its receipt. */
   const flight = shared<{ says: string; wait?: Wait } | undefined>(undefined);
-  /** Why a message did not leave, for as long as the same one (`still`) would. With the same `body` it is the same operation. */
-  const failed = shared<{ operation: string; body?: string; still?: string; why: string } | undefined>(undefined);
+  /** Why a message did not leave, for as long as the same one (`still`) would. To the same agent, with the same `body`, it is the same operation. */
+  const failed = shared<{ operation: string; to: string; body?: string; still?: string; why: string } | undefined>(undefined);
   const lists = new Map<string, readonly Correction[]>();
 
   /** The same list for as long as it holds the same ones: a letter changes none of them. */

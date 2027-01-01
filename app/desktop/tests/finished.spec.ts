@@ -6,6 +6,8 @@ import {
   faint,
   filled,
   focusMark,
+  journal,
+  scrolls,
   seedMessages,
   shapes,
   tinted,
@@ -26,11 +28,13 @@ async function start(
     orders: extraOrders,
     pageSize = 25,
     failOrders = false,
+    seeded = 4,
     adjust,
   }: {
     orders?: ReturnType<typeof order>[];
     pageSize?: number;
     failOrders?: boolean;
+    seeded?: number;
     adjust?: Parameters<typeof day>[1]['adjust'];
   } = {},
 ) {
@@ -76,7 +80,7 @@ async function start(
         orders: closed,
         ...(failOrders ? { failure: 'timeout' } : {}),
       });
-      seedMessages(chat, 4);
+      seedMessages(chat, seeded);
     },
   });
 }
@@ -302,6 +306,86 @@ test('L6: loading the last page via keyboard moves focus to the first newly load
   await expect(finishedPage(page).getByRole('button', { name: /Clos 25/ })).toBeFocused();
 });
 
+test('Failed Plus anciens in Usine reports the error beside its button in the same words as Travaux finis', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const manyClosed = Array.from({ length: 60 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: i % 2 ? 'factures' : 'portail',
+      title: `Clos ${i}`,
+      threadId: `t-u-${i}`,
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  const rig = await start(page, { orders: manyClosed, pageSize: 25 });
+  const { handle } = rig.chat.factory;
+  rig.chat.factory.handle = (async (q: Parameters<typeof handle>[0]) => ('before' in q ? 'timeout' : handle(q))) as typeof handle;
+
+  await visit(page, 'Usine');
+  await page.getByRole('button', { name: 'Terminés' }).click();
+  await page.getByRole('button', { name: 'Plus anciens' }).click();
+  const err = page.locator('[data-part=more-error]');
+  await expect(err).toBeVisible();
+  await expect(err).toContainText('Impossible de charger les ordres plus anciens');
+});
+
+test('Chief conversation stays mounted beside Travaux finis with draft, caret, and scroll place intact', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const rig = await start(page, { seeded: 24 });
+  const calls = journal(rig.chat);
+  const field = page.locator('#main-pane [data-part=composer] textarea');
+  const main = page.locator('#main-pane main');
+  await expect(main).toContainText('Tour 23');
+
+  await field.fill('Bonjour le Chief');
+  await field.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7);
+    el.dispatchEvent(new Event('select'));
+  });
+  await scrolls(main, 360);
+  const savedTop = await main.evaluate((el) => el.scrollTop);
+  expect(savedTop).toBeGreaterThan(250);
+  const convReadsBefore = calls.filter((q) => q.conversation).length;
+
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+  await expect(finishedPage(page)).toBeVisible();
+  await expect(field).toHaveValue('Bonjour le Chief');
+  expect(await field.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+  expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(4);
+  expect(calls.filter((q) => q.conversation).length).toBe(convReadsBefore);
+});
+
+test('Desk Back from an order opened from Travaux finis restores project filter, row focus, and scroll place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 520 });
+  const manyClosed = Array.from({ length: 40 }, (_, i) =>
+    order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+      project: i % 2 ? 'factures' : 'portail',
+      title: `Clos ${i}`,
+      threadId: `t-db-${i}`,
+      pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+      closedAt: now - (i + 1) * minute,
+    }),
+  );
+  await start(page, { orders: manyClosed, pageSize: 25 });
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
+  await finishedPage(page).getByRole('group', { name: 'Projet' }).getByRole('button', { name: 'factures' }).click();
+  await expect(finishedPage(page).locator('h1')).toHaveText(/dans factures/);
+
+  const target = finishedPage(page).getByRole('button', { name: /Clos 23/ });
+  await target.scrollIntoViewIfNeeded();
+  const savedTop = await finishedPage(page).evaluate((el) => el.scrollTop);
+  expect(savedTop).toBeGreaterThan(0);
+  await target.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: 'Clos 23' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(finishedPage(page)).toBeVisible();
+  await expect(finishedPage(page).locator('h1')).toHaveText(/dans factures/);
+  await expect(finishedPage(page).getByRole('button', { name: /Clos 23/ })).toBeFocused();
+  expect(Math.abs((await finishedPage(page).evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(4);
+});
+
 test('Responsive, both themes, keyboard, reduced motion and rig checks hold on Travaux finis', { tag: '@component' }, async ({ page }) => {
   await start(page);
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).click();
@@ -379,5 +463,38 @@ test.describe('Phone touch targets and back gesture on Travaux finis', () => {
     await expect(finishedPage(page).locator('h1')).toHaveText(/dans factures/);
     await expect(finishedPage(page).getByRole('button', { name: /Clos 23/ })).toBeInViewport();
     await expect(finishedPage(page).getByRole('button', { name: /Clos 23/ })).toBeFocused();
+  });
+
+  test('phone foot field and Échange cover Travaux finis, and Back returns to Travaux finis at its place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const manyClosed = Array.from({ length: 25 }, (_, i) =>
+      order(`done-${i}`, 'delivered', now - (i + 2) * hour, {
+        project: i % 2 ? 'factures' : 'portail',
+        title: `Clos ${i}`,
+        threadId: `t-pe-${i}`,
+        pr: { number: 300 + i, url: `https://github.com/atelier/portail/pull/${300 + i}`, weakened: [] },
+        closedAt: now - (i + 1) * minute,
+      }),
+    );
+    await start(page, { orders: manyClosed, pageSize: 25, seeded: 16 });
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'Travaux finis' }).tap();
+    await expect(finishedPage(page)).toBeVisible();
+    await expect(page.locator('#main-pane [data-part=composer] textarea')).toBeVisible();
+    const exchangeBtn = page.locator('#main-pane [data-part=open-exchange]');
+    await expect(exchangeBtn).toBeVisible();
+
+    await scrolls(finishedPage(page), 140);
+    const savedTop = await finishedPage(page).evaluate((el) => el.scrollTop);
+    expect(savedTop).toBeGreaterThan(0);
+
+    await exchangeBtn.tap();
+    await expect(page.locator('#main-pane [data-part=transcript]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
+
+    await goBack(page);
+    await expect(finishedPage(page)).toBeVisible();
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    expect(Math.abs((await finishedPage(page).evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(2);
   });
 });

@@ -47,7 +47,7 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 pub(super) const COMMAND_TIMEOUT_MS: u64 = 15_000;
-const ORIGIN: &str = ".fleet-origin";
+pub(crate) const ORIGIN: &str = ".fleet-origin";
 const LOCK_STALE_MS: u128 = 600_000;
 const STATUS_TIMEOUT_MS: u64 = 3000;
 pub(super) const PER_SHELL: &str = "fnm_multishells";

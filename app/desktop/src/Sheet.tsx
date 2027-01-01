@@ -125,12 +125,13 @@ export function Steps<T extends string = Place>({ ref, row, box, all, go }: { re
     const edge = el.getBoundingClientRect().top + 130;
     const parts = [...el.querySelectorAll<HTMLElement>('[data-part=order-part][data-step]')].map((part) => ({ step: part.dataset.step, place: part.getBoundingClientRect() }));
     if (!parts.length) return;
-    /** What stands beside the first column is not under it; order by visual top when CSS moves a section. */
+    /** What stands beside the first column is not under it; prefer the first column in visual top order. */
     const leftEdge = Math.min(...parts.map(({ place }) => place.left));
-    const passed = parts
-      .filter(({ place }) => place.top < edge && place.left < leftEdge + 8)
+    const leftCol = parts
+      .filter(({ place }) => place.left < leftEdge + 8)
       .sort((a, b) => a.place.top - b.place.top);
-    const firstVisual = [...parts].sort((a, b) => a.place.top - b.place.top)[0];
+    const passed = leftCol.filter(({ place }) => place.top < edge);
+    const firstVisual = leftCol[0] ?? [...parts].sort((a, b) => a.place.top - b.place.top)[0];
     const step = asked.current?.step ?? passed.at(-1)?.step ?? firstVisual?.step;
     if (all.some(({ id }) => id === step)) read(step as T);
   };

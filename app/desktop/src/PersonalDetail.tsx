@@ -234,7 +234,10 @@ export const PersonalDetail = memo(
     const [resultStatus, setResultStatus] = useState<ResultStatus>({ shown: false });
     const [commentHead, setCommentHead] = useState<string>();
     const [handFocused, setHandFocused] = useState(false);
-    const [agentRef, setAgentRef] = useState<ChatReference>();
+    const [reviewFocused, setReviewFocused] = useState(false);
+    const [agentRef, setAgentRef] = useState<{ targetKey: string; ref: ChatReference }>();
+    const swallowDouble = useRef<() => void>(undefined);
+    useLayoutEffect(() => () => swallowDouble.current?.(), []);
     const [seenHead, setSeenHead] = useState<string | undefined>(pr.head ?? undefined);
     const wasHidden = useRef(hidden);
     useLayoutEffect(() => {
@@ -279,8 +282,16 @@ export const PersonalDetail = memo(
       ? (linkedMission.members.find((m) => holds(m) && !isFinished(m)) ?? linkedMission.members.find(holds))
       : undefined;
     const target = addressOf(scope, member);
+    const targetKey = JSON.stringify(target);
     const liveAgent = !!member && !isFinished(member) && !!target;
-    const corrects = liveAgent && hears(member) && !!scope.board.desktop.agentSend;
+    const canMessageAgent = liveAgent && hears(member) && !!scope.board.desktop.agentSend;
+    const corrects = canMessageAgent;
+    useLayoutEffect(() => {
+      setAgentRef((was) => (was && canMessageAgent && was.targetKey === targetKey ? was : undefined));
+    }, [targetKey, canMessageAgent]);
+    useLayoutEffect(() => {
+      setAgentRef(undefined);
+    }, [handDraft]);
     const holderNames = matches.map((m) => shortName(m.name, scope.board));
     const by = member
       ? (member.pane?.harness ? providerLabel(member.pane.harness) : shortName(member.id, scope.board))
@@ -351,6 +362,8 @@ export const PersonalDetail = memo(
     const unknownThreads = threads.length - resolved - openThreads;
     const partialDiscussion = detail?.partial || detail?.comments.partial || threads.some((t) => t.discussion.partial);
     const hasFeedback = group === 'feedback' || openThreads > 0;
+    const [domFeedback, setDomFeedback] = useState(hasFeedback);
+    if (!reviewFocused && !handFocused && domFeedback !== hasFeedback) setDomFeedback(hasFeedback);
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
     useLayoutEffect(() => {
       const focusedEl = document.activeElement;
@@ -454,6 +467,32 @@ export const PersonalDetail = memo(
         }`
       : undefined;
 
+    /** After « Reprendre », swallow the second click of a double-click so it cannot hit whatever slid under the pointer. */
+    function guardDoubleHandoff() {
+      swallowDouble.current?.();
+      const stop = () => {
+        for (const ev of ['mousedown', 'mouseup', 'click', 'dblclick'] as const)
+          window.removeEventListener(ev, onMouse, true);
+        window.removeEventListener('keydown', stop, true);
+        window.clearTimeout(timer);
+        swallowDouble.current = undefined;
+      };
+      const onMouse = (e: Event) => {
+        const count = 'detail' in e ? (e as MouseEvent).detail : 0;
+        if (count >= 2 || e.type === 'dblclick') {
+          e.preventDefault();
+          e.stopPropagation();
+        } else if (e.type === 'mousedown' && count === 1) {
+          stop();
+        }
+      };
+      const timer = window.setTimeout(stop, 400);
+      for (const ev of ['mousedown', 'mouseup', 'click', 'dblclick'] as const)
+        window.addEventListener(ev, onMouse, true);
+      window.addEventListener('keydown', stop, true);
+      swallowDouble.current = stop;
+    }
+
     const reviewBlock = (
       <Part step="reviewing" name={hasFeedback ? 'Le retour' : 'Relecture'} says={reviewSays}>
         {commentHead && commentHead !== pr.head && (
@@ -513,14 +552,18 @@ export const PersonalDetail = memo(
             pr={pr}
             url={prUrl}
             talkAbout={talkAbout}
-            agentName={liveAgent ? by : undefined}
-            onHandToAgent={liveAgent ? (wrote, taken) => {
+            agentName={canMessageAgent ? by : undefined}
+            onHandToAgent={canMessageAgent ? (wrote, taken) => {
+              guardDoubleHandoff();
               flushSync(() => {
                 setAgentRef({
-                  label: `la PR #${pr.number} · ${pr.repo}`,
-                  canonical: `pr:${pr.repo}#${pr.number}`,
-                  wrote,
-                  taken,
+                  targetKey,
+                  ref: {
+                    label: `la PR #${pr.number} · ${pr.repo}`,
+                    canonical: `pr:${pr.repo}#${pr.number}`,
+                    wrote,
+                    taken,
+                  },
                 });
                 if (folds) open(true);
               });
@@ -575,6 +618,98 @@ export const PersonalDetail = memo(
           </div>
         )}
       </>
+    );
+
+    const mainColumn = (
+      <div key="main" className="lone-main">
+        <ResultSection
+          scope={scope}
+          pull={valid ? seenPullObj : null}
+          head={pr.head ?? undefined}
+          heard="never"
+          active={active && (sided || !whole)}
+          corrects={corrects}
+          margin={sided && !whole ? levels : null}
+          autoDemo={false}
+          onStatus={setResultStatus}
+        />
+        <Part step="building" name="Changement" slot={hold}>
+          {fileTime && <p className="m-0 text-xs text-muted-foreground">Dernière page lue {dated('à', fileTime, now)}</p>}
+          {valid && scope.board.desktop.personalDetail ? (
+            <PullSection
+              scope={scope}
+              pull={seenPullObj}
+              opens={sided ? Infinity : 0}
+              active={active && (sided || !whole)}
+              corrects={corrects}
+              title={heading}
+              holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
+              source={pull}
+            />
+          ) : (
+            <ToFiles pull={{ number: pr.number, url: prUrl }} />
+          )}
+        </Part>
+        <Part step="description" name="Description">
+          {detail ? (
+            detail.body.trim() ? <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" /> : <p className="m-0 text-sm text-muted-foreground">Aucune description.</p>
+          ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Description non lue.</p>}
+        </Part>
+        <Part step="demo" name="Démo">
+          {demo?.at && (
+            <p className="m-0 text-sm">
+              {dateLabel(demo.at, now)} ·{' '}
+              {demo.demo?.startsWith('https://') ? (
+                <CopyButton label="Copier le lien de la démo" value={demo.demo} />
+              ) : (
+                <>
+                  {demo.availability === 'pending' ? 'Déploiement en cours.'
+                    : demo.availability === 'failed' ? 'Échec du déploiement.'
+                    : demo.availability === 'inactive' ? 'Démo inactive.'
+                    : 'Aucune démo confirmée.'}{' '}
+                  Consulte les captures dans les preuves Fleet si elles sont disponibles.
+                </>
+              )}
+            </p>
+          )}
+          <div>
+            <Button variant="outline" disabled={blocked} during="Recherche…" onClick={() => load('demo')}>Chercher une démo</Button>
+          </div>
+        </Part>
+      </div>
+    );
+    const sideColumn = (
+      <div key="side" className="lone-side">
+        <Part step="checking" name="Contrôles" says={detail ? ciCounts || sample : undefined}>
+          {detail ? (
+            <>
+              {detail.checks.partial ? (
+                <StatusLabel as="p" tone="warning" className="m-0 text-sm">Contrôles partiels · {sample} · 50 au maximum</StatusLabel>
+              ) : (
+                <p className="m-0 text-sm text-muted-foreground">{sample} · {detail.checks.summary ? checkLabel(detail.checks.summary) : 'Bilan inconnu'}</p>
+              )}
+              {activeChecks.length > 0 && <CheckList items={activeChecks} label="Contrôles GitHub" />}
+              {skippedChecks.length > 0 && (
+                <Disclosure className="border-t border-b-0 pt-1" summary={`${skippedChecks.length} contrôle${skippedChecks.length > 1 ? 's' : ''} ignoré${skippedChecks.length > 1 ? 's' : ''}`}>
+                  <CheckList items={skippedChecks} label="Contrôles ignorés" muted />
+                </Disclosure>
+              )}
+            </>
+          ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Contrôles non lus.</p>}
+        </Part>
+      </div>
+    );
+    const reviewColumn = (
+      <div
+        key="review"
+        className="lone-review"
+        onFocus={() => setReviewFocused(true)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setReviewFocused(false);
+        }}
+      >
+        {reviewBlock}
+      </div>
     );
 
     const footActions = (openResult || (openChief && !target)) && (
@@ -669,82 +804,7 @@ export const PersonalDetail = memo(
             {valid && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
 
             <div className="order-body lone-body" data-wide={!!detail || resultStatus.shown || undefined} data-feedback={hasFeedback || undefined}>
-              <div className="lone-main">
-                <ResultSection
-                  scope={scope}
-                  pull={valid ? seenPullObj : null}
-                  head={pr.head ?? undefined}
-                  heard="never"
-                  active={active && (sided || !whole)}
-                  corrects={corrects}
-                  margin={sided && !whole ? levels : null}
-                  autoDemo={false}
-                  onStatus={setResultStatus}
-                />
-                <Part step="building" name="Changement" slot={hold}>
-                  {fileTime && <p className="m-0 text-xs text-muted-foreground">Dernière page lue {dated('à', fileTime, now)}</p>}
-                  {valid && scope.board.desktop.personalDetail ? (
-                    <PullSection
-                      scope={scope}
-                      pull={seenPullObj}
-                      opens={sided ? Infinity : 0}
-                      active={active && (sided || !whole)}
-                      corrects={corrects}
-                      title={heading}
-                      holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
-                      source={pull}
-                    />
-                  ) : (
-                    <ToFiles pull={{ number: pr.number, url: prUrl }} />
-                  )}
-                </Part>
-                <Part step="description" name="Description">
-                  {detail ? (
-                    detail.body.trim() ? <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" /> : <p className="m-0 text-sm text-muted-foreground">Aucune description.</p>
-                  ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Description non lue.</p>}
-                </Part>
-                <Part step="demo" name="Démo">
-                  {demo?.at && (
-                    <p className="m-0 text-sm">
-                      {dateLabel(demo.at, now)} ·{' '}
-                      {demo.demo?.startsWith('https://') ? (
-                        <CopyButton label="Copier le lien de la démo" value={demo.demo} />
-                      ) : (
-                        <>
-                          {demo.availability === 'pending' ? 'Déploiement en cours.'
-                            : demo.availability === 'failed' ? 'Échec du déploiement.'
-                            : demo.availability === 'inactive' ? 'Démo inactive.'
-                            : 'Aucune démo confirmée.'}{' '}
-                          Consulte les captures dans les preuves Fleet si elles sont disponibles.
-                        </>
-                      )}
-                    </p>
-                  )}
-                  <div>
-                    <Button variant="outline" disabled={blocked} during="Recherche…" onClick={() => load('demo')}>Chercher une démo</Button>
-                  </div>
-                </Part>
-              </div>
-              <div className="lone-side">
-                <Part step="checking" name="Contrôles" says={detail ? ciCounts || sample : undefined}>
-                  {detail ? (
-                    <>
-                      {detail.checks.partial ? (
-                        <StatusLabel as="p" tone="warning" className="m-0 text-sm">Contrôles partiels · {sample} · 50 au maximum</StatusLabel>
-                      ) : (
-                        <p className="m-0 text-sm text-muted-foreground">{sample} · {detail.checks.summary ? checkLabel(detail.checks.summary) : 'Bilan inconnu'}</p>
-                      )}
-                      {activeChecks.length > 0 && <CheckList items={activeChecks} label="Contrôles GitHub" />}
-                      {skippedChecks.length > 0 && (
-                        <Disclosure className="border-t border-b-0 pt-1" summary={`${skippedChecks.length} contrôle${skippedChecks.length > 1 ? 's' : ''} ignoré${skippedChecks.length > 1 ? 's' : ''}`}>
-                          <CheckList items={skippedChecks} label="Contrôles ignorés" muted />
-                        </Disclosure>
-                      )}
-                    </>
-                  ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Contrôles non lus.</p>}
-                </Part>
-              </div>
-              <div className="lone-review">{reviewBlock}</div>
+              {domFeedback ? [reviewColumn, mainColumn, sideColumn] : [mainColumn, sideColumn, reviewColumn]}
             </div>
             {valid && <Withdrawn scope={scope} pull={seenPullObj} shown={active} />}
           </div>
@@ -777,9 +837,9 @@ export const PersonalDetail = memo(
             toEnd={(asks) => !sided && still.toEnd(asks)}
             lead={(row) => !sided && still.lead(row)}
             talkAt={talkAt}
-            reference={agentRef}
+            reference={agentRef && agentRef.targetKey === targetKey ? agentRef.ref : undefined}
             onReferenced={() => {
-              agentRef?.taken?.();
+              agentRef?.ref.taken?.();
               setAgentRef(undefined);
             }}
           >

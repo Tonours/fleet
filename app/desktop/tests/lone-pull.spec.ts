@@ -1087,3 +1087,234 @@ test.describe('Phone · Échange and Back with lone PR sheet', () => {
     await expect(targetTurn).toBeInViewport();
   });
 });
+
+for (const width of [1440, 1240, 390])
+  test(`M1 & L1 · Le retour is first in DOM/Tab order and active at top of a feedback PR at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await page.clock.install({ time: now });
+    const rig = await open(page, (b) => loneBoard(b, { group: 'feedback', fact: 'Changes requested' }), true, true, { now });
+    attachCommitPull(rig.chat, { openThread: true });
+    await visit(page, 'Mes PR');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await expect(pullSheet(page).getByText('fichier-de-a.ts').first()).toBeVisible();
+
+    const steps = await pullSheet(page).evaluate((el) =>
+      [...el.querySelectorAll<HTMLElement>('[data-part=order-part]')].map((p) => p.dataset.step),
+    );
+    expect(steps[0]).toBe('reviewing');
+
+    await pullSheet(page).locator('.order-steps button').last().focus();
+    await page.keyboard.press('Tab');
+    const firstTabStep = await page.evaluate(() => document.activeElement?.closest<HTMLElement>('[data-part=order-part]')?.dataset.step);
+    expect(firstTabStep).toBe('reviewing');
+
+    await expect(pullSheet(page).locator('.order-steps [aria-current]')).toContainText('Le retour');
+  });
+
+for (const kind of ['noSend', 'starting'] as const)
+  test(`L2 · Reprendre pour agent is hidden when the agent cannot receive messages (${kind})`, { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    let agentArrived = false;
+    const rig = await open(
+      page,
+      (b) => {
+        loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+        if (agentArrived) {
+          b.desktop.agentSend = kind !== 'noSend';
+          b.desktop.agentDialogue = true;
+          Object.assign(b.desktop.missions[0].members[0], {
+            state: kind === 'starting' ? 'starting' : 'working',
+            stage: 'active',
+            pane: { agent: 'codex', state: 'waiting', harness: 'codex' },
+            generation: 'g1',
+            privateRoot: '/tmp/agent-root',
+            pr: { number: 42, url: 'https://github.com/atelier/portail/pull/42', state: 'OPEN' },
+          });
+        }
+      },
+      true,
+      true,
+      { now },
+    );
+    attachCommitPull(rig.chat, { openThread: true });
+    await visit(page, 'Mes PR');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await handoffBox(page).fill('Un brouillon gardé');
+    agentArrived = true;
+    await poll(page);
+    await expect(pullSheet(page).getByRole('button', { name: /Reprendre pour/ })).toHaveCount(0);
+    await expect(handoffBox(page)).toHaveValue('Un brouillon gardé');
+  });
+
+test('L3 · pending Reprendre never leaks to a later agent or duplicates an edited draft', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  let generation: string | null = null;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      if (generation) {
+        b.desktop.agentSend = true;
+        b.desktop.agentDialogue = true;
+        Object.assign(b.desktop.missions[0].members[0], {
+          state: 'working',
+          stage: 'active',
+          pane: { agent: 'codex', state: 'waiting', harness: 'codex' },
+          generation,
+          privateRoot: '/tmp/agent-root',
+          pr: { number: 42, url: 'https://github.com/atelier/portail/pull/42', state: 'OPEN' },
+        });
+      }
+    },
+    true,
+    true,
+    { now },
+  );
+  attachCommitPull(rig.chat, { openThread: true });
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await handoffBox(page).fill('Un long brouillon');
+
+  // Agent g1 takes the PR and starts sending a message while Reprendre is pressed.
+  generation = 'g1';
+  await poll(page);
+  const agentField = pullSheet(page).getByRole('textbox', { name: 'Message direct à Codex' });
+  await expect(agentField).toBeVisible();
+  await agentField.fill('Autre chose');
+  const held = rig.holdRequest('agent-message');
+  await agentField.press('Enter');
+  await expect.poll(held.calls).toBe(1);
+  await pullSheet(page).getByRole('button', { name: 'Reprendre pour Codex' }).click();
+
+  // Case 1: user edits the draft while the send is still in flight; settling must not dump the old text or duplicate it.
+  await handoffBox(page).fill('Un long brouillon, complété');
+  held.pass();
+  await expect(agentField).toHaveValue('');
+  await pullSheet(page).getByRole('button', { name: 'Reprendre pour Codex' }).click();
+  await expect(agentField).toHaveValue('Un long brouillon, complété');
+  expect((await agentField.inputValue()).split('Un long brouillon').length).toBe(2);
+
+  // Case 2: Reprendre queued for g1 never leaks to a different agent g2 after g1 leaves.
+  await agentField.fill('Encore');
+  const held2 = rig.holdRequest('agent-message');
+  await agentField.press('Enter');
+  await expect.poll(held2.calls).toBe(1);
+  generation = null;
+  await poll(page);
+  await handoffBox(page).fill('Texte pour g1');
+  generation = 'g1';
+  await poll(page);
+  await pullSheet(page).getByRole('button', { name: 'Reprendre pour Codex' }).click();
+  generation = null;
+  await poll(page);
+  await handoffBox(page).fill('');
+  generation = 'g2';
+  await poll(page);
+  await expect(agentField).toHaveValue('');
+  held2.pass();
+});
+
+test('L4 · closing ResultDialog after a partial reading omits the PR keeps focus on the scrolled comment', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.clock.install({ time: now });
+  let omitted = false;
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'merge', fact: 'Ready to merge', proofs: true });
+      if (omitted) {
+        b.prs!.groups = [];
+        b.prs!.read = 0;
+        b.prs!.total = 2;
+      }
+    },
+    true,
+    true,
+    { now },
+  );
+  const base = rig.chat.handle.bind(rig.chat);
+  rig.chat.handle = (q) => {
+    if (!q.personal) return base(q);
+    const r = personalPage(q.personal, now);
+    if ('detail' in r && r.detail) {
+      r.detail.comments = {
+        partial: false,
+        items: Array.from({ length: 14 }, (_, i) => ({
+          author: 'Pierre',
+          at: '2026-07-16T06:00:00Z',
+          text: `Remarque ${i} sur le menu, avec assez de mots pour tenir une ligne entière.`,
+          url: null,
+        })),
+      };
+    }
+    return r;
+  };
+  await visit(page, 'Mes PR');
+  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const comment = pullSheet(page).locator('[data-part=pr-comment]').nth(5);
+  await expect(comment).toBeVisible();
+  await comment.evaluate((el) => {
+    const sc = el.closest<HTMLElement>('.scroller')!;
+    sc.scrollTop += el.getBoundingClientRect().top - 180;
+  });
+  await page.clock.fastForward(400);
+  await pullSheet(page).locator('[data-part=pr-result]').click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  omitted = true;
+  await poll(page);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null;
+      const rect = el?.getBoundingClientRect();
+      return {
+        inComment: !!el?.closest('[data-part=pr-comment]'),
+        inView: !!rect && rect.top >= 0 && rect.bottom <= innerHeight,
+      };
+    }),
+  ).toEqual({ inComment: true, inView: true });
+});
+
+for (const width of [1440, 1024, 800, 390])
+  test(`L5 · double click on Reprendre pour Codex at ${width} px keeps focus in the agent field without hitting underneath`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.clock.install({ time: now });
+    let agentArrived = false;
+    const rig = await open(
+      page,
+      (b) => {
+        loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+        if (agentArrived) {
+          b.desktop.agentSend = true;
+          b.desktop.agentDialogue = true;
+          Object.assign(b.desktop.missions[0].members[0], {
+            state: 'working',
+            stage: 'active',
+            pane: { agent: 'codex', state: 'waiting', harness: 'codex' },
+            generation: 'g1',
+            privateRoot: '/tmp/agent-root',
+            pr: { number: 42, url: 'https://github.com/atelier/portail/pull/42', state: 'OPEN' },
+          });
+        }
+      },
+      true,
+      true,
+      { now },
+    );
+    attachCommitPull(rig.chat, { openThread: true });
+    const browser = await links(page);
+    await visit(page, 'Mes PR');
+    await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+    await handoffBox(page).fill('Un long brouillon');
+    agentArrived = true;
+    await poll(page);
+    const btn = pullSheet(page).getByRole('button', { name: 'Reprendre pour Codex' });
+    await btn.scrollIntoViewIfNeeded();
+    await btn.dblclick();
+    const agentField = pullSheet(page).getByRole('textbox', { name: 'Message direct à Codex' });
+    await expect(agentField).toBeVisible();
+    await expect(agentField).toHaveValue('Un long brouillon');
+    await expect(agentField).toBeFocused();
+    expect(browser.opened).toEqual([]);
+  });

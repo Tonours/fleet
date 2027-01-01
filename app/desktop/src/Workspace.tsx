@@ -401,8 +401,11 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [result, openResult] = useState<Pull & { review?: boolean }>();
   const resultPosition = useRef<Position | undefined>(undefined);
   const inspect = d.proofs ? (pr: Pull) => {
-    const opener = document.activeElement;
-    if (main.current && opener instanceof HTMLElement && opener.matches('[data-part=pr-result]')) {
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active.matches('[data-part=pr-result]')
+      ? active
+      : main.current?.querySelector<HTMLElement>('[data-part=sheet]:not([hidden]) [data-part=pr-result]') ?? null;
+    if (main.current && opener) {
       const position = remember(main.current, opener);
       if (position.anchor?.closest('[data-part=pr-comment]')) resultPosition.current = position;
     }
@@ -412,7 +415,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     if (result || !resultPosition.current) return;
     const pos = resultPosition.current;
     resultPosition.current = undefined;
-    if (main.current && pos.focus?.isConnected) restore(main.current, pos);
+    if (main.current && (pos.focus?.isConnected || (!!pos.anchor?.getClientRects().length && pos.top > 0))) restore(main.current, pos);
   }, [result, main]);
   const consult = d.reviewRequest ? (pr: Pull) => openResult({ ...pr, review: true }) : undefined;
   const readable = d.proofs || d.reviewRequest;

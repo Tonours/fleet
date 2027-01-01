@@ -240,8 +240,8 @@ export function ResultSection({
     if (inFlightRef.current === readContext || fetchedProofRef.current === proofSlot) return;
     const myEra = eraRef.current;
     const myContext = readContext;
+    const mySlot = proofSlot;
     inFlightRef.current = myContext;
-    fetchedProofRef.current = proofSlot;
     const contextChanged = prevContext.current !== readContext;
     prevContext.current = readContext;
 
@@ -262,6 +262,7 @@ export function ResultSection({
         if (!mountedRef.current || myEra !== eraRef.current) return;
         if (inFlightRef.current === myContext) inFlightRef.current = null;
         if (res.state === 'unlinked' || res.state === 'ambiguous') {
+          fetchedProofRef.current = mySlot;
           setRead({ status: 'unlinked' });
           return;
         }
@@ -273,6 +274,7 @@ export function ResultSection({
           }));
           return;
         }
+        fetchedProofRef.current = mySlot;
         setRead((current) =>
           current.status === 'ok' && current.view.head === res.head && current.view.seen === res.seen
             ? current
@@ -290,13 +292,13 @@ export function ResultSection({
       });
   }, [active, readContext, proofSlot, scope.board.desktop.proofs, past, scope.disabled, poll]);
 
-  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head` and once per version. */
+  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head` and marked only once kept. */
   const demoSlot = `${pullKey}@${head ?? ''}#${epoch}`;
   useEffect(() => {
     if (!autoDemo || !active || !scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
     if (fetchedDemoRef.current === demoSlot) return;
-    fetchedDemoRef.current = demoSlot;
     let alive = true;
+    const mySlot = demoSlot;
     void exchange(scope, 'personal', {
       repo: pull.repo,
       number: pull.number,
@@ -306,14 +308,15 @@ export function ResultSection({
     })
       .then((res) => {
         if (!alive) return;
-        if (res.state === 'ok' && res.head === head && res.demo) setDemo({ head, url: res.demo });
-        else setDemo(null);
-      })
-      .catch(() => {
-        if (alive) {
-          fetchedDemoRef.current = null;
+        if (res.state === 'ok' && res.head === head) {
+          fetchedDemoRef.current = mySlot;
+          setDemo(res.demo ? { head, url: res.demo } : null);
+        } else {
           setDemo(null);
         }
+      })
+      .catch(() => {
+        if (alive) setDemo(null);
       });
     return () => {
       alive = false;

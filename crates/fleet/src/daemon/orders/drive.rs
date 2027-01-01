@@ -1,8 +1,8 @@
 //! What keeps an order moving: its agent, once at rest, is woken with what is
 //! left for it to give. No model decides it, and it ends by itself.
 
-use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, judge};
-use super::look::{CheckState, Pull};
+use super::judge::{ARCHIVE, BASE, CHECKS, PLAN, Piece, RESERVED, Standing, judge, spoken};
+use super::look::{Check, CheckState, Pull};
 use super::review::{Axis, cut, unended};
 use super::{Order, Orders, WAKES, asked, asked_with};
 use crate::daemon::socket::CallResult;
@@ -104,7 +104,8 @@ pub fn stalled(evidence: &[Piece], facts: &[OrderFact], pull: Option<&Pull>) -> 
 }
 
 /// Whether a wake asked for when the record held `at` facts still says what is left: its
-/// agent owes the same of the same version, for the same reasons. What else GitHub tells
+/// agent owes the same of the same version, for the same reasons. Of the checks that it
+/// named, one that is left is enough, and no other may be added. What else GitHub tells
 /// meanwhile changes nothing, such as a check that passed or a base that moved and
 /// conflicts as before, nor does the time aside.
 pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
@@ -116,14 +117,26 @@ pub fn still_due(order: &Order, facts: &[OrderFact], at: usize) -> bool {
         let pull: Option<Pull> = pull.map(Pull::deserialize).transpose().ok()?;
         let asked = asked_with(&order.recipe, facts).ok()?;
         let judged = judge(&asked.owed(pull.as_ref()), facts, pull.as_ref(), false);
-        let owed = owed(&judged.evidence, pull.as_ref());
+        let mut owed = owed(&judged.evidence, pull.as_ref());
+        // The reason names each check, so it changes with every one that passes.
+        let mut named: Vec<Check> = Vec::new();
+        if let Some((_, why)) = owed.iter_mut().find(|(name, _)| name == CHECKS)
+            && let Some((_, checks)) = pull.as_ref().and_then(spoken)
+        {
+            named = checks.into_iter().cloned().collect();
+            why.clear();
+        }
         let version = pull.map(|pull| (pull.number, pull.head, pull.change));
-        (judged.hold.is_none() && !owed.is_empty()).then_some((owed, version))
+        (judged.hold.is_none() && !owed.is_empty()).then_some((owed, version, named))
     };
     let (known, since) = facts.split_at(at.min(facts.len()));
     let mut kinds = since.iter().map(|fact| fact.kind.as_str());
     kinds.all(|kind| ["pull", WAKE].contains(&kind) || ASIDE.contains(&kind))
-        && left(known).is_some_and(|known| left(facts) == Some(known))
+        && left(known)
+            .zip(left(facts))
+            .is_some_and(|((owed, version, named), now)| {
+                (owed, version) == (now.0, now.1) && now.2.iter().all(|check| named.contains(check))
+            })
 }
 
 /// Whether the agent never got the wake of this fact, nor will: it was dropped before it

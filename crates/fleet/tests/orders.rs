@@ -8264,6 +8264,95 @@ fn a_wake_stays_while_the_same_work_is_owed_and_goes_once_it_changes() {
     });
 }
 
+/// Its agent is about to be woken for two required checks that failed.
+#[test]
+fn a_wake_for_failed_checks_stays_while_one_of_them_is_still_to_fix() {
+    run(async {
+        let required = ["lint", "macos", "test (1)"];
+        for (then, lint, macos, test, kept) in [
+            ("one of them passes", "", "FAILURE", "SUCCESS", true),
+            ("one of them runs again", "", "FAILURE", "", true),
+            ("both pass", "", "SUCCESS", "SUCCESS", false),
+            (
+                "another one fails too",
+                "FAILURE",
+                "FAILURE",
+                "FAILURE",
+                false,
+            ),
+            (
+                "another one fails instead",
+                "FAILURE",
+                "SUCCESS",
+                "SUCCESS",
+                false,
+            ),
+            (
+                "one of them is skipped instead",
+                "",
+                "SKIPPED",
+                "SUCCESS",
+                false,
+            ),
+            (
+                "one passes on another commit",
+                "",
+                "FAILURE",
+                "SUCCESS",
+                false,
+            ),
+        ] {
+            let made = handed_to_macos().await;
+            let storage = &made.line.env.storage;
+            let on = |lint: &str, macos: &str, test: &str| {
+                let all = [
+                    ("lint", 15, lint),
+                    ("macos", 15, macos),
+                    ("test (1)", 15, test),
+                ];
+                needs(&made.line, &required, &all)
+            };
+            made.line.answer(&[on("", "FAILURE", "FAILURE")]);
+            made.orders.sweep().await.expect("sweep");
+            let shown = show(&made.orders, &made.line.id);
+            assert!(action(&shown).contains("macos, test (1) failed"), "{shown}");
+            let thread = made.line.thread().id;
+            let facts = || storage.order_facts(&made.line.id).expect("facts").len();
+            let at = facts();
+            assert!(made.line.sleeps(300));
+            let lacks = NewWake {
+                head: None,
+                key: format!("{thread}:order:{}:{at}", made.line.id),
+                rule: WakeRuleName::JobDone,
+                event: "checks.required: macos, test (1) failed".into(),
+                cause: None,
+                question_id: None,
+                session_id: None,
+            };
+            storage.record_wakes(&thread, &[lacks]).expect("recorded");
+            if then == "one passes on another commit" {
+                made.line.commit("again.txt");
+            }
+            made.line.answer(&[on(lint, macos, test)]);
+            made.orders.sweep().await.expect("sweep");
+            assert!(facts() > at, "{then}: the record says so");
+            for _ in 0..500 {
+                made.line.env.threads.sweep().await.expect("sweep");
+                if storage.pending_wakes(&thread).expect("wakes").is_empty() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            let state = if kept {
+                ThreadState::Working
+            } else {
+                ThreadState::Sleeping
+            };
+            assert_eq!(made.line.thread().state, state, "{then}");
+        }
+    });
+}
+
 #[test]
 fn a_question_for_the_owner_goes_before_a_wait_for_github() {
     run(async {

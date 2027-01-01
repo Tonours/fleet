@@ -8,7 +8,7 @@ type Rig = Awaited<ReturnType<typeof open>>;
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
 const box = (page: Page) => page.getByRole('searchbox', { name: 'Rechercher une destination' });
 const entry = (page: Page, text: string | RegExp) => palette(page).getByRole('option', { name: text });
-const here = (page: Page) => page.locator('nav [aria-current]');
+const here = (page: Page) => page.locator('nav [aria-current=page]');
 /** Without what each view showed at its last visit, which going there writes, nor the works in hand, which opening one writes. */
 const storage = (page: Page) =>
   page.evaluate(() =>
@@ -578,15 +578,17 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
   }, true, true);
   await page.getByRole('main').focus();
   await page.keyboard.press('3');
-  const info = page.getByRole('complementary', { name: 'PR d’un collègue' });
-  await expect(info).toContainText('Portail');
+  const list = page.locator('[data-part=reviews-desk]');
+  await list.getByRole('button', { name: /Portail/ }).click();
+  const sheet = page.getByRole('region', { name: 'Détail de la review' });
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Portail');
   await find(page, 'atelier/docs#42 relu');
   await entry(page, /Guide relu/).click();
   await expect.poll(() => focused(page)).toBe('reviews:atelier/docs#42');
-  await expect(info).toContainText('Guide relu');
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Guide relu');
   await rig.refresh();
-  await expect(info).toContainText('Guide relu');
-  await info.getByRole('button', { name: 'En parler à Fleet' }).click();
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Guide relu');
+  await sheet.locator('[data-part=act]').getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(about(page)).toHaveText('À propos de la PR atelier/docs #42');
 });
 

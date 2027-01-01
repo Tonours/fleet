@@ -1,5 +1,5 @@
 import { ArrowUpRight, ChevronLeft, CornerDownLeft, Ellipsis, GitBranch, RefreshCw } from 'lucide-react';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { CopyButton } from '#components/copy-button';
 import { Disclosure } from '#components/disclosure';
@@ -7,15 +7,15 @@ import { StatusLabel } from '#components/status-label';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, firstClick } from '#components/ui/button';
 import { Textarea } from '#components/ui/textarea';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dated, dateLabel } from './board';
 import { providerLabel, type DiscussionAction } from './Conversation';
 import { useLeftToSend } from './corrections';
-import { hears, isFinished, memberPull, type Discuss, type Member, type Personal, type Scope } from './desktop';
+import { hears, isFinished, memberPull, pullKey, type Discuss, type Member, type Personal, type Scope } from './desktop';
 import { cachePrefix, composing, launches } from './dialogue';
 import { draftAt, Unkept } from './draft';
 import { foremost, pullState } from './facts';
-import { checkLabel, checkLook, groupOfPull, pullFoot, pullSteps } from './lonePull';
+import { checkLabel, checkLook, groupOfPull, pullFoot, pullSteps, reviewFoot, reviewSteps } from './lonePull';
 import { adrift, addressOf, LoneAct, Margin } from './Margin';
 import { Markdown, Reply } from './Markdown';
 import { beside, folded, useMedia } from './media';
@@ -36,10 +36,40 @@ import { Withdrawn } from './Withdrawn';
 import { limited, type ChatReference } from './writing';
 
 const command = /Mac|iP/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
-const problems = {
-  changed: 'La révision a changé. Actualise Mes PR.',
+const problemText = (isReview: boolean) => ({
+  changed: isReview ? 'La révision a changé. Actualise Reviews.' : 'La révision a changé. Actualise Mes PR.',
+  unavailable: isReview
+    ? 'Lecture GitHub incomplète. Réessaie pour actualiser le détail.'
+    : 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
   failed: 'Lecture GitHub incomplète. Actualise le détail avant de poursuivre.',
-};
+});
+
+export interface ReviewSheetInfo {
+  /** Request metadata from GitHub (`board.prs.requests`), when the owner owes a review (or last known before requests became unavailable). */
+  requested?: { title?: string; author?: string };
+  /** True when `board.prs.requests` could not be read on this snapshot. */
+  requestsUnavailable?: boolean;
+  /** Last known hour for `board.prs.requests`, used to date the sheet when requests are unavailable. */
+  requestsAt?: string;
+  /** Alert causes from `assess()` (`Échec de la relecture`, `Réactions indisponibles`, etc.). */
+  causes: readonly string[];
+  /** Whether any current run or observation failed. */
+  failed: boolean;
+  /** Whether Fleet recorded a completed review on the current revision. */
+  done: boolean;
+  /** Headline summary of automated tracking (e.g. `Commentaire`, `Avis divergents`, `Suivi automatique`). */
+  headline: string;
+  /** Actionable intervention text for `causes`, if any. */
+  advice: string;
+  /** Candidate revision status when `head` is ambiguous (`Ordre inconnu`) or empty (`Révision inconnue`). */
+  revisionLabel?: string;
+  /** Number of tracking observations and runs (for the Relecture step badge). */
+  trackingCount: number;
+  /** Latest activity timestamp (observation or attempt), for the header meta line. */
+  latestAt?: string;
+  /** Rendered `<ReviewTracking>` block (observations, current outcomes, previous attempts). */
+  tracking: ReactNode;
+}
 
 function Comments({ data, now, repo }: { data: Discussion; now: string; repo: string }) {
   if (!data.items.length && !data.partial) return null;
@@ -196,7 +226,7 @@ function Handoff({
  */
 export const PersonalDetail = memo(
   function PersonalDetail({
-    scope, pr, hidden, active, up, inspect, consult, discuss, talkAbout, onSent, omitted, outsideHour,
+    scope, pr, hidden, active, up, upGesture, inspect, consult, discuss, talkAbout, onSent, omitted, outsideHour, review,
   }: {
     scope: Scope;
     pr: Personal;
@@ -205,13 +235,17 @@ export const PersonalDetail = memo(
     active: boolean;
     omitted: boolean;
     outsideHour: boolean;
-    /** Back to the « Mes PR » list when opened from one of its rows. */
+    /** Back to the list (`Mes PR` or `Reviews`) when opened from one of its rows. */
     up?: () => void;
+    /** Back gesture for returning to « Mes PR ». */
+    upGesture?: BackGesture;
     inspect?: ReviewResult;
     consult?: ReviewResult;
     discuss?: Discuss;
     talkAbout?: DiscussionAction;
     onSent?: () => void;
+    /** Present for a colleague's PR opened from Reviews / Aujourd’hui / À ton retour: reuses this sheet without merge or owner-only acts. */
+    review?: ReviewSheetInfo;
   }) {
     const box = useRef<HTMLElement>(null);
     const heading = useRef<HTMLHeadingElement>(null);
@@ -223,9 +257,11 @@ export const PersonalDetail = memo(
     const still = useStill(box, false, () => contents.current?.asked);
     useLayoutEffect(() => contents.current?.track(true));
 
+    const isReview = !!review;
     const sided = useMedia(beside);
     const folds = useMedia(folded);
-    const [whole, open] = useState(false);
+    const [talkingOpen, open] = useState(false);
+    const whole = !isReview && talkingOpen;
     const [told, tell] = useState(false);
     const [slot, hold] = useState<HTMLElement | null>(null);
     const [levels, level] = useState<HTMLElement | null>(null);
@@ -247,12 +283,16 @@ export const PersonalDetail = memo(
     const handDraft = draftAt<string>(`${cachePrefix(scope)}pull:${identity(pr)}:hand:draft`).use();
 
     const now = scope.board.at;
-    const pull = usePull(scope, pr, omitted);
+    const pull = usePull(scope, pr, omitted || (isReview && !scope.board.desktop.personalDetail));
     const { page, detail, fileTime, demo, busy, stale, valid, unread: detailUnread } = pull;
     const unread = detail && unreadState.head === pr.head ? unreadState.left : undefined;
     const count = useCallback((left?: number) => setUnreadState({ head: pr.head ?? undefined, left }), [pr.head]);
-    const problem = pull.problem && problems[pull.problem];
-    const blocked = busy || stale || !!problem;
+    // Calm fallback only when the colleague PR has never been read yet; after a good reading, keep it dated and warn.
+    const quietUnavailable = isReview && pull.problem === 'unavailable' && !detail;
+    const visibleProblem = quietUnavailable ? undefined : pull.problem;
+    const problem = visibleProblem && problemText(isReview)[visibleProblem];
+    const blocked = busy || stale || !!visibleProblem;
+    const readsPull = valid && !!scope.board.desktop.personalDetail && !quietUnavailable;
     useLayoutEffect(() => {
       if (busy) return;
       const origin = trigger.current;
@@ -270,11 +310,14 @@ export const PersonalDetail = memo(
     }
 
     const prUrl = `https://github.com/${pr.repo}/pull/${pr.number}`;
-    const group = groupOfPull(pr, scope.board);
-    const held = useLeftToSend(scope, prUrl);
+    const group = isReview ? undefined : groupOfPull(pr, scope.board);
+    const rawHeld = useLeftToSend(scope, prUrl);
+    const held = isReview ? 0 : rawHeld;
 
+    // In review mode, cut agent ownership and corrections at one place so the margin never gets an agent, field, correction, or send key.
     const holds = (m: Member) => { const mp = memberPull(m); return !!mp && identity(mp) === identity(pr); };
-    const matches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const allMatches = scope.board.desktop.missions.filter((mission) => mission.members.some(holds));
+    const matches = isReview ? [] : allMatches;
     const holderCount = matches.length;
     const linkedMission = matches.length === 1 ? matches[0] : undefined;
     const linked = linkedMission && foremost(linkedMission.members.filter(holds), scope.board);
@@ -284,7 +327,7 @@ export const PersonalDetail = memo(
     const target = addressOf(scope, member);
     const targetKey = JSON.stringify(target);
     const liveAgent = !!member && !isFinished(member) && !!target;
-    const canMessageAgent = liveAgent && hears(member) && !!scope.board.desktop.agentSend;
+    const canMessageAgent = !isReview && liveAgent && hears(member) && !!scope.board.desktop.agentSend;
     const corrects = canMessageAgent;
     useLayoutEffect(() => {
       setAgentRef((was) => (was && canMessageAgent && was.targetKey === targetKey ? was : undefined));
@@ -292,13 +335,16 @@ export const PersonalDetail = memo(
     useLayoutEffect(() => {
       setAgentRef(undefined);
     }, [handDraft]);
-    const holderNames = matches.map((m) => shortName(m.name, scope.board));
-    const by = member
-      ? (member.pane?.harness ? providerLabel(member.pane.harness) : shortName(member.id, scope.board))
-      : holderCount > 0
+    const shownHolder = allMatches.length === 1
+      ? (allMatches[0].members.find((m) => holds(m) && !isFinished(m)) ?? allMatches[0].members.find(holds))
+      : undefined;
+    const holderNames = allMatches.map((m) => shortName(m.name, scope.board));
+    const by = shownHolder
+      ? (shownHolder.pane?.harness ? providerLabel(shownHolder.pane.harness) : shortName(shownHolder.id, scope.board))
+      : allMatches.length > 0
         ? holderNames.join(', ')
         : 'Personne';
-    const marginSub = holderCount === 0 ? 'n’est dessus' : undefined;
+    const marginSub = allMatches.length === 0 ? 'n’est dessus' : undefined;
 
     const seenPullObj = useMemo<SeenPull>(
       () => ({
@@ -311,24 +357,57 @@ export const PersonalDetail = memo(
       [pr.repo, pr.number, prUrl, pr.fact, pr.title, pr.head, pr.updatedAt, scope.board, valid],
     );
 
-    const headChanged = !!pr.head && !!seenHead && pr.head !== seenHead;
-    /** Merge is offered only once `detail` has been read for this exact `pr.head`, whatever freshness. */
-    const detailRead = valid && (!scope.board.desktop.personalDetail || (!!detail && page?.head === pr.head)) && !pull.problem;
-    const foot = pullFoot({
-      pr,
-      group,
-      board: scope.board,
-      detail,
-      unread,
-      held,
-      omitted,
-      offline: scope.disabled,
-      hasReviewRequest: !!consult,
-      detailRead,
-      headChanged,
-      problem: !!pull.problem,
-    });
-    const steps = pullSteps({ group, detail, unread, canMerge: foot.canMerge, stale: !!foot.datedAt, result: resultStatus });
+    const headChanged = !isReview && !!pr.head && !!seenHead && pr.head !== seenHead;
+    /** Merge is offered only once `detail` has been read for this exact `pr.head`, whatever freshness. Never on a colleague's PR. */
+    const detailRead = !isReview && valid && (!scope.board.desktop.personalDetail || (!!detail && page?.head === pr.head)) && !pull.problem;
+    const ownerFoot = isReview
+      ? undefined
+      : pullFoot({
+          pr,
+          group,
+          board: scope.board,
+          detail,
+          unread,
+          held,
+          omitted,
+          offline: scope.disabled,
+          hasReviewRequest: !!consult,
+          detailRead,
+          headChanged,
+          problem: !!pull.problem,
+        });
+    const colleagueFoot = review
+      ? reviewFoot({
+          requested: review.requested,
+          causes: review.causes,
+          failed: review.failed,
+          done: review.done,
+          board: scope.board,
+          detail,
+          unread,
+          offline: scope.disabled,
+          requestsUnavailable: review.requestsUnavailable,
+          requestsAt: review.requestsAt,
+          detailFailed: !!detail && !!visibleProblem,
+          detailAt: page?.at,
+        })
+      : undefined;
+    const foot = colleagueFoot
+      ? { ...colleagueFoot, needsRead: false, canAskReview: false }
+      : ownerFoot!;
+    const steps = review
+      ? reviewSteps({
+          requested: !!review.requested,
+          causes: review.causes,
+          failed: review.failed,
+          done: review.done,
+          detail,
+          trackingCount: review.trackingCount,
+          unread,
+          stale: !!foot.datedAt,
+          requestsUnavailable: review.requestsUnavailable,
+        })
+      : pullSteps({ group, detail, unread, canMerge: foot.canMerge, stale: !!foot.datedAt, result: resultStatus });
     const acknowledgeHead = () => {
       flushSync(() => {
         if (!sided) open(false);
@@ -361,7 +440,7 @@ export const PersonalDetail = memo(
     const openThreads = threads.filter((t) => t.resolved === false).length;
     const unknownThreads = threads.length - resolved - openThreads;
     const partialDiscussion = detail?.partial || detail?.comments.partial || threads.some((t) => t.discussion.partial);
-    const hasFeedback = group === 'feedback' || openThreads > 0;
+    const hasFeedback = isReview ? false : group === 'feedback' || openThreads > 0;
     const [domFeedback, setDomFeedback] = useState(hasFeedback);
     if (!bodyFocused && !handFocused && domFeedback !== hasFeedback) setDomFeedback(hasFeedback);
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
@@ -412,7 +491,7 @@ export const PersonalDetail = memo(
       if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current?.focus({ preventScroll: true });
     }, [talking]);
 
-    useBack(active && !!up, () => up!(), 'sheet');
+    useBack(active && !!up, () => up!(), 'sheet', upGesture);
     useBack(active && whole, closeTalk, 'sheet');
 
     function go(step: string) {
@@ -445,21 +524,45 @@ export const PersonalDetail = memo(
 
     const markHead = () => setCommentHead(detail ? (pr.head ?? undefined) : undefined);
     const openChief = talkAbout
-      ? () => { markHead(); talkAbout.open({ label: `la PR #${pr.number} · ${pr.repo}`, canonical: `pr:${pr.repo}#${pr.number}` }); }
+      ? () => {
+          markHead();
+          talkAbout.open(
+            isReview
+              ? { label: `la PR ${pr.repo} #${pr.number}`, canonical: `review:${pr.repo}#${pr.number}` }
+              : { label: `la PR #${pr.number} · ${pr.repo}`, canonical: `pr:${pr.repo}#${pr.number}` },
+          );
+        }
       : discuss && linkedMission
         ? () => { markHead(); discuss(linkedMission.id, linkedMission.name); }
         : undefined;
-    const openResult = inspect ? () => { markHead(); inspect({ repo: pr.repo, number: pr.number }); } : undefined;
-    const openReviewRequest = consult ? () => { markHead(); consult({ repo: pr.repo, number: pr.number }); } : undefined;
+    const openResult = !isReview && inspect ? () => { markHead(); inspect({ repo: pr.repo, number: pr.number }); } : undefined;
+    const openReviewRequest = !isReview && consult ? () => { markHead(); consult({ repo: pr.repo, number: pr.number }); } : undefined;
     const write = target ? () => { flushSync(() => talking(true)); onToField(field.current); } : openChief;
     const refreshDetail = () => { setCommentHead(undefined); return load('detail', true); };
 
-    const { subject, context } = pullHeading(pr.title);
+    const displayTitle = pr.title || `${pr.repo} #${pr.number}`;
+    const { subject, context } = pr.title ? pullHeading(pr.title) : { subject: displayTitle, context: undefined };
     const peers = [page?.base, ...(scope.board.prs?.groups ?? []).flatMap((g) => g.items.map((item) => item.head))];
-    const headState = foot.datedAt ? `état ${dated('de', foot.datedAt, now)}`
-      : group === 'announce' ? 'prête à être relue'
-      : page?.at ? `lue ${dated('à', page.at, now)}` : undefined;
-    const footTitle = !foot.needsRead && foot.datedAt && group === 'merge' ? `Prêt, d’après l’état ${dated('de', foot.datedAt, now)}` : foot.word;
+    const headState = isReview
+      ? foot.datedAt
+        ? `état ${dated('de', foot.datedAt, now)}`
+        : !review.requested && page?.at
+          ? `lue ${dated('à', page.at, now)}`
+          : undefined
+      : foot.datedAt
+        ? `état ${dated('de', foot.datedAt, now)}`
+        : group === 'announce'
+          ? 'prête à être relue'
+          : page?.at
+            ? `lue ${dated('à', page.at, now)}`
+            : undefined;
+    const footTitle = isReview
+      ? foot.datedAt
+        ? `${foot.word}, d’après l’état ${dated('de', foot.datedAt, now)}`
+        : foot.word
+      : !foot.needsRead && foot.datedAt && group === 'merge'
+        ? `Prêt, d’après l’état ${dated('de', foot.datedAt, now)}`
+        : foot.word;
 
     const reviewSays = detail
       ? `${general} commentaire${general > 1 ? 's généraux' : ' général'} · ${threads.length} fil${threads.length === 1 ? '' : 's'}${
@@ -538,15 +641,16 @@ export const PersonalDetail = memo(
                 <Comments repo={pr.repo} data={detail.comments} now={now} />
               </div>
             )}
-            {!threads.length && !detail.comments.items.length && group !== 'announce' && (
+            {!threads.length && !detail.comments.items.length && group !== 'announce' && !isReview && (
               <p className="m-0 text-sm text-muted-foreground">Aucun commentaire pour le moment.</p>
             )}
           </>
         )}
-        {!detail && !busy && !detailUnread && group !== 'announce' && (
+        {!detail && !busy && !detailUnread && group !== 'announce' && !isReview && (
           <p className="m-0 text-sm text-muted-foreground">Commentaires non lus.</p>
         )}
-        {((!target && (hasFeedback || group === 'blocked')) || !!handDraft || handFocused) && (
+        {isReview && review.tracking}
+        {!isReview && ((!target && (hasFeedback || group === 'blocked')) || !!handDraft || handFocused) && (
           <Handoff
             scope={scope}
             pr={pr}
@@ -575,7 +679,9 @@ export const PersonalDetail = memo(
       </Part>
     );
 
-    const footButton = foot.canMerge ? (
+    const footButton = isReview ? (
+      <PullButton key="review-github" pr={{ number: pr.number, url: prUrl }} merge={false} verb="Relire" variant="default" />
+    ) : foot.canMerge ? (
       <PullButton key={`merge:${pr.head ?? ''}`} pr={{ number: pr.number, url: prUrl }} merge variant="default" />
     ) : foot.needsRead ? (
       <Button key={`read:${pr.head ?? ''}`} variant="default" onClick={acknowledgeHead}>Lire le nouveau commit</Button>
@@ -587,7 +693,7 @@ export const PersonalDetail = memo(
 
     const marginNotes = (
       <>
-        {holderCount === 0 && hasFeedback && firstComment && (
+        {holderCount === 0 && (hasFeedback || isReview) && firstComment && (
           <div className="rounded-lg border border-border bg-popover p-3 text-sm text-foreground under:hidden">
             <p className="m-0"><strong className="font-semibold">{firstComment.author ?? 'Relecteur'}.</strong> {firstComment.text}</p>
             {firstComment.at && <span className="mt-1 block text-xs text-muted-foreground">GitHub, {dateLabel(firstComment.at, now)}</span>}
@@ -622,26 +728,64 @@ export const PersonalDetail = memo(
 
     const mainColumn = (
       <div key="main" className="lone-main">
-        <ResultSection
-          scope={scope}
-          pull={valid ? seenPullObj : null}
-          head={pr.head ?? undefined}
-          heard="never"
-          active={active && (sided || !whole)}
-          corrects={corrects}
-          margin={sided && !whole ? levels : null}
-          autoDemo={false}
-          onStatus={setResultStatus}
-        />
+        {isReview ? (
+          <Part step="ask" name="La demande">
+            {review.requestsUnavailable && (
+              <StatusLabel as="p" tone="warning" className="m-0 text-sm">
+                Demandes GitHub indisponibles · état {dated('de', review.requestsAt ?? now, now)}
+              </StatusLabel>
+            )}
+            {review.requested && (
+              <>
+                <p className="m-0 text-sm text-foreground">Une relecture t’est demandée.</p>
+                <p className="m-0 text-sm text-muted-foreground">
+                  {detail
+                    ? 'Lis les changements ici, puis publie ton avis sur GitHub.'
+                    : 'Ouvre la PR sur GitHub pour lire ses changements et publier ton avis.'}
+                </p>
+              </>
+            )}
+            {review.causes.length > 0 ? (
+              <>
+                {review.trackingCount === 0 && <h3 className="m-0 text-base/6 font-semibold text-foreground">{review.headline}</h3>}
+                {review.advice && <p className="m-0 text-sm text-foreground">{review.advice}</p>}
+                <div className="flex flex-wrap gap-2">
+                  {review.causes.map((cause) => (
+                    <StatusLabel key={cause} badge tone={cause === 'Échec de la relecture' ? 'destructive' : 'warning'}>
+                      {cause}
+                    </StatusLabel>
+                  ))}
+                </div>
+              </>
+            ) : !review.requested && !review.requestsUnavailable ? (
+              <p className="m-0 text-sm text-muted-foreground">
+                {review.trackingCount > 0 ? 'PR suivie par Fleet · aucune alerte dans ce relevé.' : review.headline}
+              </p>
+            ) : null}
+          </Part>
+        ) : (
+          <ResultSection
+            scope={scope}
+            pull={valid ? seenPullObj : null}
+            head={pr.head ?? undefined}
+            heard="never"
+            active={active && (sided || !whole)}
+            corrects={corrects}
+            margin={sided && !whole ? levels : null}
+            autoDemo={false}
+            onStatus={setResultStatus}
+          />
+        )}
         <Part step="building" name="Changement" slot={hold}>
           {fileTime && <p className="m-0 text-xs text-muted-foreground">Dernière page lue {dated('à', fileTime, now)}</p>}
-          {valid && scope.board.desktop.personalDetail ? (
+          {readsPull ? (
             <PullSection
               scope={scope}
               pull={seenPullObj}
               opens={sided ? Infinity : 0}
               active={active && (sided || !whole)}
               corrects={corrects}
+              noCorrections={isReview}
               title={heading}
               holder={{ said: slot, left: count, margin: sided && !whole ? levels : null, handled }}
               source={pull}
@@ -650,32 +794,36 @@ export const PersonalDetail = memo(
             <ToFiles pull={{ number: pr.number, url: prUrl }} />
           )}
         </Part>
-        <Part step="description" name="Description">
-          {detail ? (
-            detail.body.trim() ? <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" /> : <p className="m-0 text-sm text-muted-foreground">Aucune description.</p>
-          ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Description non lue.</p>}
-        </Part>
-        <Part step="demo" name="Démo">
-          {demo?.at && (
-            <p className="m-0 text-sm">
-              {dateLabel(demo.at, now)} ·{' '}
-              {demo.demo?.startsWith('https://') ? (
-                <CopyButton label="Copier le lien de la démo" value={demo.demo} />
-              ) : (
-                <>
-                  {demo.availability === 'pending' ? 'Déploiement en cours.'
-                    : demo.availability === 'failed' ? 'Échec du déploiement.'
-                    : demo.availability === 'inactive' ? 'Démo inactive.'
-                    : 'Aucune démo confirmée.'}{' '}
-                  Consulte les captures dans les preuves Fleet si elles sont disponibles.
-                </>
-              )}
-            </p>
-          )}
-          <div>
-            <Button variant="outline" disabled={blocked} during="Recherche…" onClick={() => load('demo')}>Chercher une démo</Button>
-          </div>
-        </Part>
+        {(!isReview || !!detail) && (
+          <Part step="description" name="Description">
+            {detail ? (
+              detail.body.trim() ? <Markdown repo={pr.repo} body={detail.body} className="max-w-[78ch]" /> : <p className="m-0 text-sm text-muted-foreground">Aucune description.</p>
+            ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Description non lue.</p>}
+          </Part>
+        )}
+        {!isReview && (
+          <Part step="demo" name="Démo">
+            {demo?.at && (
+              <p className="m-0 text-sm">
+                {dateLabel(demo.at, now)} ·{' '}
+                {demo.demo?.startsWith('https://') ? (
+                  <CopyButton label="Copier le lien de la démo" value={demo.demo} />
+                ) : (
+                  <>
+                    {demo.availability === 'pending' ? 'Déploiement en cours.'
+                      : demo.availability === 'failed' ? 'Échec du déploiement.'
+                      : demo.availability === 'inactive' ? 'Démo inactive.'
+                      : 'Aucune démo confirmée.'}{' '}
+                    Consulte les captures dans les preuves Fleet si elles sont disponibles.
+                  </>
+                )}
+              </p>
+            )}
+            <div>
+              <Button variant="outline" disabled={blocked} during="Recherche…" onClick={() => load('demo')}>Chercher une démo</Button>
+            </div>
+          </Part>
+        )}
       </div>
     );
     const sideColumn = (
@@ -695,6 +843,8 @@ export const PersonalDetail = memo(
                 </Disclosure>
               )}
             </>
+          ) : isReview ? (
+            <p className="m-0 text-sm text-muted-foreground">Contrôles disponibles sur GitHub.</p>
           ) : !busy && !detailUnread && <p className="m-0 text-sm text-muted-foreground">Contrôles non lus.</p>}
         </Part>
       </div>
@@ -721,9 +871,10 @@ export const PersonalDetail = memo(
       <section
         ref={box}
         hidden={hidden}
-        aria-label="Détail GitHub"
+        aria-label={isReview ? 'Détail de la review' : 'Détail GitHub'}
         data-part="sheet"
         data-pull={identity(pr)}
+        data-target={isReview ? pullKey('reviews', pr) : undefined}
         data-talk={whole || undefined}
         data-offline={scope.disabled || undefined}
         className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -731,42 +882,48 @@ export const PersonalDetail = memo(
         onScroll={() => contents.current?.track()}
         onKeyDown={onKey}
       >
-        <article aria-label={pr.title} className="order-one">
+        <article aria-label={displayTitle} className="order-one">
           <div className="order-sheet">
             <header className="order-head">
               <div data-part="meta">
                 {up && (
                   <Button variant="ghost" data-part="up" className="gap-1 px-1.5 text-[0.78125rem]/4.5 font-normal" onClick={up}>
                     <ChevronLeft aria-hidden className="-ml-1.5 size-4" />
-                    Mes PR
+                    {isReview ? 'Reviews' : 'Mes PR'}
                   </Button>
                 )}
                 <span>{pr.repo}</span>
                 <PullLink pr={{ number: pr.number, url: prUrl }} />
-                {pr.updatedAt && <span className="under:hidden">{dated('à', pr.updatedAt, now)}</span>}
+                {(isReview ? review.latestAt : pr.updatedAt) && (
+                  <span className="under:hidden">{dated('à', (isReview ? review.latestAt : pr.updatedAt)!, now)}</span>
+                )}
                 <div className="ml-auto flex items-center gap-1">
-                  {(detail || problem) && (
+                  {(detail || visibleProblem) && (
                     <Button variant="ghost" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
                       <RefreshCw aria-hidden className="size-3.5" />
                       {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
                     </Button>
                   )}
-                  <ToolMenu
-                    side="bottom"
-                    align="end"
-                    trigger={<Button variant="ghost" size="icon" aria-label="Autres actions"><Ellipsis aria-hidden className="size-4" /></Button>}
-                  >
-                    <ToolLine tool={{ label: detail ? 'Actualiser le détail' : 'Lire sur GitHub', disabled: busy || stale, open: refreshDetail }} />
-                    {openResult && <ToolLine tool={{ label: 'Voir le résultat', open: openResult }} />}
-                    {openReviewRequest && <ToolLine tool={{ label: 'Demander une relecture…', open: openReviewRequest }} />}
-                    {openChief && (<><MenuRule /><ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
-                  </ToolMenu>
+                  {(readsPull || openResult || openReviewRequest || openChief) && (
+                    <ToolMenu
+                      side="bottom"
+                      align="end"
+                      trigger={<Button variant="ghost" size="icon" aria-label="Autres actions"><Ellipsis aria-hidden className="size-4" /></Button>}
+                    >
+                      {(!isReview || readsPull) && (
+                        <ToolLine tool={{ label: detail ? 'Actualiser le détail' : 'Lire sur GitHub', disabled: busy || stale || !valid, open: refreshDetail }} />
+                      )}
+                      {openResult && <ToolLine tool={{ label: 'Voir le résultat', open: openResult }} />}
+                      {openReviewRequest && <ToolLine tool={{ label: 'Demander une relecture…', open: openReviewRequest }} />}
+                      {openChief && (<>{(!isReview || readsPull) && <MenuRule />}<ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
+                    </ToolMenu>
+                  )}
                 </div>
               </div>
               <div data-part="name">
-                <h1 ref={heading} tabIndex={-1} className="outline-none" title={context ? pr.title : undefined}>{subject}</h1>
+                <h1 ref={heading} tabIndex={-1} className="outline-none" title={context ? displayTitle : undefined}>{subject}</h1>
                 <p>
-                  <b>Ta PR</b>
+                  <b>{isReview ? foot.word : 'Ta PR'}</b>
                   {context && <span>{context}</span>}
                   {headState && <span>{headState}</span>}
                 </p>
@@ -775,30 +932,42 @@ export const PersonalDetail = memo(
                 {detail && page?.at ? (
                   <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
                     <GitBranch aria-hidden className="size-3.5 shrink-0" />
-                    <span className="font-medium text-foreground">{detail.author}</span>
+                    <span>
+                      {isReview && 'Auteur de la PR : '}
+                      <span className="font-medium text-foreground">{detail.author}</span>
+                    </span>
                     <code className="rounded-xs bg-secondary px-1 text-xs text-foreground">{detail.branch} → {detail.baseBranch}</code>
                     <span>· GitHub lu {dated('à', page.at, now)}</span>
                   </span>
-                ) : busy || detailUnread ? <span role="status">Lecture en cours…</span> : null}
-                <Revision head={pr.head} peers={peers} />
+                ) : isReview && review.requested?.author ? (
+                  <span>Auteur de la PR : <strong className="font-medium text-foreground">{review.requested.author}</strong></span>
+                ) : readsPull && (busy || detailUnread) ? <span role="status">Lecture en cours…</span> : null}
+                {pr.head ? <Revision head={pr.head} peers={peers} /> : isReview && review.revisionLabel && <span className="font-mono">{review.revisionLabel}</span>}
               </div>
               {outsideHour && <p role="status" className="mt-2 text-sm/5">Hors du filtre « Dernière heure »</p>}
-              {!valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
+              {!isReview && !valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
               {busy && detail && <p role="status" className="mt-2 text-xs text-muted-foreground">Lecture en cours…</p>}
-              {(problem || stale) && (
-                <StatusLabel as="p" tone="warning" className="mt-2 text-sm">
-                  {problem || (detail
-                    ? omitted && scope.board.prs ? 'Dernière lecture disponible · PR absente du relevé partiel' : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
-                    : 'Aucune lecture disponible pour cette PR.')}
-                </StatusLabel>
+              {(problem || (stale && (!isReview || detail))) && (
+                <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <StatusLabel as="p" tone="warning" className="text-sm">
+                    {problem || (detail
+                      ? omitted && scope.board.prs ? 'Dernière lecture disponible · PR absente du relevé partiel' : `Dernière lecture disponible · ${scope.lost ?? 'Données anciennes'}`
+                      : 'Aucune lecture disponible pour cette PR.')}
+                  </StatusLabel>
+                  {visibleProblem && pull.problem !== 'changed' && (
+                    <Button variant="link" className="h-auto border-0 p-0 text-sm text-foreground" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
+                      Réessayer
+                    </Button>
+                  )}
+                </div>
               )}
             </header>
 
-            {valid && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
+            {(valid || isReview) && <Steps ref={contents} row={pinned.steps} box={box} all={steps} go={go} />}
 
             <div
               className="order-body lone-body"
-              data-wide={!!detail || resultStatus.shown || undefined}
+              data-wide={(isReview ? !!detail : !!detail || resultStatus.shown) || undefined}
               data-feedback={hasFeedback || undefined}
               onFocus={() => setBodyFocused(true)}
               onBlur={(e) => {
@@ -807,16 +976,32 @@ export const PersonalDetail = memo(
             >
               {domFeedback ? [reviewColumn, mainColumn, sideColumn] : [mainColumn, sideColumn, reviewColumn]}
             </div>
-            {valid && <Withdrawn scope={scope} pull={seenPullObj} shown={active} />}
+            {!isReview && valid && <Withdrawn scope={scope} pull={seenPullObj} shown={active} />}
           </div>
 
           <Margin
             scope={scope}
-            title={pr.title}
-            lone={{ mark: foot.mark, word: pullState(pr.fact, scope.board), sub: marginSub, label: 'État de la PR', notes: marginNotes }}
+            title={displayTitle}
+            lone={{
+              mark: foot.mark,
+              word: isReview
+                ? review.requested
+                  ? 'Relecture demandée'
+                  : review.requestsUnavailable
+                    ? 'Demandes indisponibles'
+                    : review.causes.length > 0
+                      ? 'Suivi à vérifier'
+                      : review.done
+                        ? 'Suivi terminé'
+                        : 'Suivi automatique'
+                : pullState(pr.fact, scope.board),
+              sub: marginSub,
+              label: isReview ? 'PR d’un collègue' : 'État de la PR',
+              notes: marginNotes,
+            }}
             member={member}
-            pull={seenPullObj}
-            seenHead={pr.head ?? undefined}
+            pull={isReview ? null : seenPullObj}
+            seenHead={isReview ? undefined : (pr.head ?? undefined)}
             held={foot.canMerge}
             by={by}
             skew={0}
@@ -849,10 +1034,18 @@ export const PersonalDetail = memo(
               mark={foot.mark}
               proved={foot.proved}
               left={foot.left}
-              extra={group === 'merge' && held > 0 ? <p className="fact">Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.</p> : undefined}
+              extra={
+                isReview
+                  ? review.requested
+                    ? <p className="fact">Ta relecture comptera une fois confirmée par GitHub.</p>
+                    : undefined
+                  : group === 'merge' && held > 0
+                    ? <p className="fact">Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.</p>
+                    : undefined
+              }
               actions={footActions}
               button={footButton}
-              guardDouble={foot.canMerge}
+              guardDouble={!isReview && foot.canMerge}
               folds={folds}
               open={told}
               unfold={tell}

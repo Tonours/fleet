@@ -249,6 +249,25 @@ test('a pull request that its owner has read is not lost once nobody asks it any
   assert.equal(says({ pr: 'p', page: { to: 'pull', space: 'personal' } }, [['p', true]]), 'Introuvable', 'one of the owner left their list');
 });
 
+test('a review tab keeps its last word known and warns when requests could not be read', () => {
+  const page = { to: 'pull', space: 'reviews' };
+  const remembered = new Map([['x', 'À relire']]);
+  const watched = told(tab({ id: 'x', page, pr: 'p' }), day(), {
+    followed: new Map([['p', false]]),
+    requestsUnavailable: true,
+    remembered,
+  });
+  assert.equal(watched.word, 'À relire');
+  assert.match(watched.says, /demandes.*n’ont pas pu être lues/i);
+  const requestsOnly = told(tab({ id: 'x', page, pr: 'p' }), day(), {
+    followed: new Map(),
+    requestsUnavailable: true,
+    remembered,
+  });
+  assert.equal(requestsOnly.word, 'À relire');
+  assert.match(requestsOnly.says, /demandes.*n’ont pas pu être lues/i);
+});
+
 test('a work that waited already does not call again once an order or an agent follows it', () => {
   const read = (was, waits) => calling(was, waits, () => false);
   const alone = { ...work({ pr: 'p' }), key: 'pull:p' };

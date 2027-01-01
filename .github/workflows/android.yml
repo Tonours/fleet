@@ -12,7 +12,11 @@ on:
       - app/desktop/src-tauri/tauri.conf.json
       - app/desktop/src/Entry.tsx
       - app/desktop/src/Pairing.tsx
+      - app/desktop/src/back.ts
+      - app/desktop/src/keyboard.ts
+      - app/desktop/src/leaving.ts
       - app/desktop/src/phone.ts
+      - app/desktop/src/place.ts
       - app/desktop/src/softKeyboard.ts
       - app/desktop/tests/android/**
       - crates/fleet/src/cli/phone.rs
@@ -91,7 +95,7 @@ jobs:
       # Each version says whether it is at fault.
       fail-fast: false
       matrix:
-        image: [android-30, android-36]
+        image: [android-30, android-34, android-36]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:

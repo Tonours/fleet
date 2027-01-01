@@ -1,8 +1,8 @@
 //! What the window asks of the phone: its keys, its alerts, its camera and its browser.
 use crate::Failure;
 use crate::phone::{self, Alerts, BoxFuture, Firebase, Key, Keys, Pairing, SignFailure};
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tauri::plugin::mobile::PluginInvokeError;
@@ -191,4 +191,21 @@ pub async fn phone_forget(
         eprintln!("the alerts of the last host are still there: {failure:?}");
     }
     Ok(keystore.ask::<()>("forget", Value::Null).await?)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Vibration {
+    LongPress,
+    Confirm,
+}
+
+#[tauri::command]
+pub async fn phone_vibrate(kind: Vibration, shell: State<'_, Shell>) -> Result<(), Failure> {
+    let args = json!({"kind": kind});
+    shell
+        .0
+        .run_mobile_plugin_async::<()>("vibrate", args)
+        .await
+        .map_err(|_| Failure::Unavailable)
 }

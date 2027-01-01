@@ -447,6 +447,10 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
+    /** Where the top open page came from, for the back gesture. */
+    from: top ? open[top]?.from : undefined,
+    /** Key of the open subject, when one is open. */
+    subjectKey: subject?.key,
     /** An open page was opened from phone « Échange ». */
     fromExchange: !!(open.subject?.from?.exchange || open.list?.from?.exchange),
     /** The owner left words for the agent that shows, or corrections. Its field can be at rest. */
@@ -595,6 +599,7 @@ export function Pages({
         <Subject
           key={key}
           {...page}
+          pageKey={key}
           scope={scope}
           roster={all}
           agent={ref}
@@ -658,6 +663,7 @@ export function Pages({
           one={!columns}
           shown={shown}
           hidden={list.hidden}
+          pageKey={list.key}
           arrival={list.arrival}
           close={list.closes ? () => close('list') : undefined}
         >
@@ -719,7 +725,7 @@ function Listed({
   list,
   children,
   ...place
-}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'one' | 'shown' | 'hidden' | 'arrival' | 'close'>) {
+}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'one' | 'shown' | 'hidden' | 'pageKey' | 'arrival' | 'close'>) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = list.kind === 'counted' ? list.title : names[list.kind];
   const state = list.kind === 'waits' ? 'wait' : list.kind === 'counted' ? (named(name) ?? 'rest') : undefined;

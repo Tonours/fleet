@@ -59,7 +59,18 @@ export async function finger(which) {
 }
 
 /** What Android has in front, if it is there yet. */
-const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+export const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+
+const windowShown = (match) =>
+  shell('dumpsys window windows')
+    .split(/\n  Window #\d+ /)
+    .some((window) => match(window.split('\n', 1)[0]) && window.includes('isReadyForDisplay()=true'));
+
+/** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
+export const shown = () => windowShown((head) => head.includes(`${APP}/`) && head.includes('MainActivity'));
+
+/** Whether Android's soft keyboard window is still drawn on screen. */
+export const ime = () => windowShown((head) => head.endsWith(' u0 InputMethod}:'));
 
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {
@@ -89,6 +100,8 @@ export async function enroll(which) {
     },
     150_000,
   );
+  shell('input keyevent HOME');
+  await until('the home screen', () => !front()?.includes('com.android.settings/'));
 }
 
 const locked = () => /deviceLocked=(1|true)/.test(shell('dumpsys trust'));
@@ -177,7 +190,7 @@ export class Page {
   async touch(role, name) {
     const { at } = await see('the page', ({ view }) => view === 'android.webkit.WebView');
     const from = await this.ask(role, name, function () {
-      this.scrollIntoView({ block: 'center' });
+      this.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const { left, top, width, height } = this.getBoundingClientRect();
       return [left + (width - innerWidth) / 2, top + (height - innerHeight) / 2].map((away) => Math.round(away * devicePixelRatio));
     });

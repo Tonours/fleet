@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, useFalls } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dated } from './board';
 import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
@@ -288,6 +288,8 @@ interface Props {
   start?: () => void;
   /** Back to the page of its space that led to it, when one did. */
   up?: () => void;
+  /** Back gesture for returning to Usine or a project page inside `#factory-pane`. */
+  upGesture?: BackGesture;
   onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
@@ -301,7 +303,7 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, blocked, work, start, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -565,7 +567,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     flushSync(() => talking(false));
     if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && !!up, () => up!(), 'sheet');
+  useBack(shown && !!up, () => up!(), 'sheet', upGesture);
   useBack(shown && whole, close, 'sheet');
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
@@ -662,6 +664,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       ref={box}
       aria-label="Ordre"
       data-part="sheet"
+      data-sheet-id={order.id}
       data-talk={whole || undefined}
       data-offline={offline || undefined}
       className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"

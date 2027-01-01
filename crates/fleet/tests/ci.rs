@@ -1556,6 +1556,7 @@ fn signs_with_the_certificate_of_the_owner_or_stops() {
 }
 
 /// GitHub lets one run of a group go to its end while one waits, and the newest takes the place of the one that waits.
+/// On main, a new push also cancels the run in progress, so only the newest commit consumes runners.
 #[test]
 fn a_new_commit_replaces_the_runs_of_its_pull_request_and_the_one_that_waits_on_main() {
     use serde_json::json;
@@ -1570,7 +1571,7 @@ fn a_new_commit_replaces_the_runs_of_its_pull_request_and_the_one_that_waits_on_
     let cancel = |event| evaluate(cancel, &event);
     let push = |sha| json!({"event_name": "push", "sha": sha, "ref_name": "main", "event": {}});
     assert_eq!(group(push("first")), group(push("second")));
-    assert_eq!(cancel(push("first")), json!(false));
+    assert_eq!(cancel(push("first")), json!(true));
     let pull = |sha, number| json!({"event_name": "pull_request", "sha": sha, "ref_name": "a merge", "event": {"pull_request": {"number": number}}});
     assert_eq!(group(pull("first", 42)), group(pull("second", 42)));
     assert_ne!(group(pull("first", 42)), group(pull("first", 43)));
@@ -1635,7 +1636,8 @@ fn runs_the_android_app_against_fleet_when_their_link_changes() {
         assert!(own.is_null(), "{job} takes those of the workflow");
     }
     let link = &android["jobs"]["link"];
-    let images = serde_yaml_ng::to_value(["android-30", "android-36"]).expect("images");
+    let images =
+        serde_yaml_ng::to_value(["android-30", "android-34", "android-36"]).expect("images");
     assert_eq!(link["strategy"]["matrix"]["image"], images);
     let steps = steps(&android, "link");
     let kept = steps.last().expect("a step");

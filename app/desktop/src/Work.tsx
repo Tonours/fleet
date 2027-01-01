@@ -15,10 +15,11 @@ import { Input } from '#components/ui/input';
 import { Kbd } from '#components/ui/kbd';
 import { cn } from '#lib/utils';
 import { dateLabel } from './board';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { composing } from './dialogue';
 import type { Tabs } from './inHand';
 import { behindModal } from './modal';
+import { reconcileSheets } from './lonePull';
 import type { ReviewResult } from './proofs';
 import { Requests } from './ExistingRequests';
 import { host } from './phone';
@@ -135,9 +136,9 @@ export function Personal({
   const totalListed = (prs?.groups ?? []).reduce((n, g) => n + g.items.length, 0);
   const [last, remember] = useState<(typeof rows)[number]>();
   /** The pages that are drawn: the one that shows, and those of the works in hand. Two works of one pull request have each their own. */
-  const [drawn, draw] = useState<readonly { key: number; tab?: string; pr: (typeof rows)[number] }[]>([]);
+  const [drawn, draw] = useState<readonly { key: number; tab?: string; item: (typeof rows)[number] }[]>([]);
   const chosen = prs?.groups?.flatMap(group => group.items).find(row => identity(row) === picked);
-  const known = [...drawn.map(({ pr }) => pr), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
+  const known = [...drawn.map(({ item }) => item), ...(last ? [last] : [])].find((pr) => identity(pr) === picked);
   /** One that a tab leads to can have left before this list ever had it. */
   const led = !!picked && jump?.pull === picked;
   // An incomplete poll cannot establish that the selected PR has left the list.
@@ -156,22 +157,15 @@ export function Personal({
   useLayoutEffect(() => {
     if (active) onReading(showing);
   }, [active, onReading, showing]);
-  const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
-  /** A page goes with the tab that its owner closes, unless this view shows it by itself. */
-  const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && identity(one.pr) === selection));
-  let page =
-    left.find((one) => identity(one.pr) === selection && one.tab === tab) ??
-    left.find((one) => identity(one.pr) === selection && !(one.tab && tab));
-  const kept = left.flatMap((one) => {
-    if (one !== page) return workOf(one)?.pr === pullKey('personal', one.pr) ? one : [];
-    const owner = one.tab ? workOf(one)?.id : tab;
-    return owner === one.tab && selected === one.pr ? one : { ...one, tab: owner, pr: selected! };
+  const { kept, page, changed } = reconcileSheets(drawn, {
+    held,
+    tab,
+    visible,
+    selected,
+    keyOf: identity,
+    pullOf: (pr) => pullKey('personal', pr),
   });
-  if (selected && !page) {
-    page = { key: Math.max(0, ...drawn.map(({ key }) => key)) + 1, tab, pr: selected };
-    kept.push(page);
-  }
-  if (kept.length !== drawn.length || kept.some((one, i) => one !== drawn[i])) draw(kept);
+  if (changed) draw(kept);
   useLayoutEffect(() => {
     if (active && board.desktop.personalDetail && prs && tab) {
       if (!removed) remember(selected);
@@ -238,7 +232,22 @@ export function Personal({
     (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
   };
   const up = jump?.here ? backToList : undefined;
-  useBack(active && !!board.desktop.personalDetail && sheetOpen && removed && !!up, () => up!(), 'sheet');
+  const upGesture: BackGesture | undefined = up
+    ? {
+        kind: 'page',
+        peek: () => ({
+          open() {
+            if (matchMedia('(min-width: 75rem)').matches) return null;
+            const split = listRef.current?.closest<HTMLElement>('[data-part=split]');
+            const mainPane = listRef.current?.closest<HTMLElement>('#main-pane');
+            if (!split || !mainPane) return null;
+            return { container: split, front: mainPane, under: null };
+          },
+          close() {},
+        }),
+      }
+    : undefined;
+  useBack(active && !!board.desktop.personalDetail && sheetOpen && removed && !!up, () => up!(), 'sheet', upGesture);
   useLayoutEffect(() => {
     if (!active || !board.desktop.personalDetail || !sheetOpen || !removed) return;
     const focused = document.activeElement;
@@ -351,7 +360,7 @@ export function Personal({
             </div>
           </section>
         ))}
-        {kept.map(({ key, pr }) => (
+        {kept.map(({ key, item: pr }) => (
           <PersonalDetail
             key={key}
             scope={scope}
@@ -361,6 +370,7 @@ export function Personal({
             hidden={!sheetOpen || key !== page?.key}
             active={active && sheetOpen && key === page?.key}
             up={up}
+            upGesture={upGesture}
             inspect={missing ? undefined : inspect}
             consult={consult}
             discuss={discuss}

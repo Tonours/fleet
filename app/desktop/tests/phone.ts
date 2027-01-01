@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { JSHandle, Page } from '@playwright/test';
 
 /** The two phones that the interface is checked on. */
 export const small = { viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true };
@@ -58,16 +58,31 @@ export async function goBack(page: Page) {
   });
 }
 
+/**
+ * Does this to what a finger touches, until the page has heard of it there. The browser can answer before: a test that
+ * then moves the clock is ahead of the page.
+ */
+export async function hears(on: JSHandle, type: 'touchstart' | 'touchmove' | 'touchend' | 'touchcancel', act: () => Promise<unknown>) {
+  const told = await on.evaluateHandle(
+    (on: EventTarget, type) => ({ event: new Promise<Event>((done) => on.addEventListener(type, done, { capture: true, passive: true, once: true })) }),
+    type,
+  );
+  await act();
+  return told.evaluateHandle(({ event }) => event.then(({ target }) => target!));
+}
+
 /** A finger, drawn point by point on a clock of its own: it goes as fast on a busy machine. */
 export async function finger(page: Page) {
   const session = await page.context().newCDPSession(page);
   let [x, y, time] = [0, 0, Date.now() / 1000];
-  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', on = true) =>
-    session.send('Input.dispatchTouchEvent', { type, touchPoints: on ? [{ x, y }] : [], timestamp: time });
+  /** It hears of the finger to its end, even once it has left the page. */
+  let on: JSHandle;
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', there = true) =>
+    session.send('Input.dispatchTouchEvent', { type, touchPoints: there ? [{ x, y }] : [], timestamp: time });
   return {
-    down: (at: { x: number; y: number }) => {
+    down: async (at: { x: number; y: number }) => {
       [x, y] = [at.x, at.y];
-      return send('touchStart');
+      on = await hears(await page.evaluateHandle(() => window), 'touchstart', () => send('touchStart'));
     },
     /** That far down, or up, in steps of 16 ms. */
     by: async (way: number, steps: number, aside = 0) => {
@@ -78,9 +93,9 @@ export async function finger(page: Page) {
     },
     /** It stays where it is for so many milliseconds. */
     rest: (ms: number) => void (time += ms / 1000),
-    up: () => send('touchEnd', false),
+    up: async () => void (await hears(on, 'touchend', () => send('touchEnd', false))),
     /** The system takes it away. */
-    lost: () => send('touchCancel', false),
+    lost: async () => void (await hears(on, 'touchcancel', () => send('touchCancel', false))),
   };
 }
 

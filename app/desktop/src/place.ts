@@ -1,6 +1,7 @@
 import { hand } from './hand';
-import { along, asks, clearing, inView, isPinned, rowOf } from './inView';
+import { along, clearing, inView, isPinned, rowOf, says } from './inView';
 import { offscreen } from './offscreen';
+import { rises, spare } from './softKeyboard';
 import { strut } from './strut';
 
 /** What the page does not show, that a line or a button above the field leads to. */
@@ -114,7 +115,9 @@ export function createPlace() {
     put = main.scrollTop;
     size = measure();
     const focused = document.activeElement as HTMLElement | null;
-    held = focused && opening().contains(focused) && inView(rowOf(focused)) ? focused : null;
+    /** With columns its headings always show: one that has the keyboard says nothing of what is read under them. */
+    const names = pinned && focused?.matches('h1, h2, h3');
+    held = focused && opening().contains(focused) && !names && inView(rowOf(focused)) ? focused : null;
     const view = clearing(main);
     room = view.bottom - view.top;
     const line = (el: Element): Line => {
@@ -169,7 +172,7 @@ export function createPlace() {
         (last
           ? last.getBoundingClientRect().bottom > bottom + 1
           : !pinned && !waits && opening().getBoundingClientRect().top > bottom - 40),
-      request: !pinned && !!waits && !asks(waits),
+      request: !pinned && !!waits && !says(waits),
     };
     if (next.latest === unseen.latest && next.request === unseen.request) return;
     unseen = next;
@@ -191,6 +194,18 @@ export function createPlace() {
       const { top: first, bottom } = last.getBoundingClientRect();
       go(main.scrollTop + Math.max(0, Math.min(first - view.top, bottom + 24 - view.bottom)));
     }
+  }
+
+  /** How far up `reach` will take what is read once `by` less of the page shows. Under its last line it can have some room. */
+  function lifts(by: number) {
+    if (hidden() || writes() || follows === 'lines' || (follows === 'request' && !pinned)) return 0;
+    const last = news();
+    const { top: first, bottom } = clearing(main);
+    if (last && follows === 'last' && !pinned) {
+      const box = last.getBoundingClientRect();
+      return Math.max(0, Math.min(box.top - first, box.bottom + 24 - bottom + by));
+    }
+    return Math.max(0, by - spare(foot));
   }
 
   /** The page got shorter than where it was: nobody scrolled it. */
@@ -305,8 +320,10 @@ export function createPlace() {
   }
 
   /** What the owner does in the request keeps it in place, whatever comes under it. */
-  function touch({ target }: Event) {
+  function touch({ target, type }: Event) {
     if (hidden()) return;
+    /** The page that takes another form loses its focus and gets it back while it is drawn, then its scroll too: it is held once it is. */
+    if (size !== measure() && type === 'focusin') return;
     /** The column has just taken another width, and its lines are not back in their place yet. */
     if (size !== measure()) hold();
     else if (unread()) moved();
@@ -408,6 +425,7 @@ export function createPlace() {
       /** Before the observers of this place: they read the heights that it corrects. */
       messages = offscreen(main, list);
       start();
+      rises.set(main, lifts);
       const sizes = new ResizeObserver(hold);
       for (const el of [list, main, foot, opening()]) sizes.observe(el);
       /** Something can leave and come back within a frame, at its size: the browser has cut the scroll in between. */

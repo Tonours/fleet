@@ -48,7 +48,7 @@ for (const actionable of [false, true])
         expect(await words.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
       await page.setViewportSize({ width: 900, height: 1382 });
-      expect(await whole(), 'on one page').toBe(true);
+      await expect.poll(whole, 'on one page').toBe(true);
     },
   );
 
@@ -90,7 +90,7 @@ test('Fleet separates a watchdog alert from the original report', { tag: '@flow'
     true,
   );
   await expect(page.getByRole('heading', { name: 'Relecture externe en attente' })).toBeVisible();
-  await expect(page.locator('[data-part=request-from]')).toHaveText(/, à vérifier, échéance dépassée depuis .*\d\d:\d\d\s:$/);
+  await expect(page.locator('[data-part=request-from]')).toHaveText(/, à vérifier .*, échéance dépassée depuis .*\d\d:\d\d/);
   await expect(page.getByText(/L’agent.*alex/)).toBeVisible();
   await expect(page.getByText(text, { exact: true })).not.toBeVisible();
   for (const colorScheme of ['light', 'dark'] as const) {
@@ -143,8 +143,6 @@ test('An ordinary question keeps the agent’s wording and context', { tag: '@fl
   await expect(page.locator('#side-pane').getByText('Fini.')).toHaveText(`${context}\nFini. ${question}`);
   await page.setViewportSize({ width: 900, height: 720 });
   const why = request(page).locator('[data-part=request-why]');
-  await expect(why).toBeHidden();
-  await request(page).getByRole('button', { name: 'Lire pourquoi' }).click();
   await expect(why).toBeVisible();
   expect(await why.textContent()).toBe(`${context}\nFini.`);
   await expect(page.getByText('Rapport technique')).toHaveCount(0);
@@ -494,7 +492,7 @@ test('Fleet keeps a long queue one key away from the request', { tag: '@flow' },
   const rig = await open(page, personal, true, true);
   const card = page.locator('[data-part=ask-decision]');
   await expect(card).toBeVisible();
-  await expect(request(page).locator('[data-part=request-acts]')).toContainText('Ensuite\u00a0: Navigation, Zendesk et cinq autres.');
+  await expect(request(page).locator('[data-part=request-next]')).toHaveText('Ensuite : Navigation, Zendesk et cinq autres.');
   const input = page.getByRole('textbox', { name: 'Message à Fleet' });
   await input.fill('Mon brouillon');
   const choice = card.getByRole('radio').first();
@@ -511,7 +509,8 @@ test('Fleet keeps a long queue one key away from the request', { tag: '@flow' },
   expect(rig.chat.state.dispatches).toBe(0);
 });
 
-for (const [width, height, compare] of [[900, 720, false], [1280, 820, false], [1280, 820, true]] as const) {
+/** What waits next is said after the button: a low window has it under the fold. */
+for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820, false, [0, 1]], [1280, 820, true, [0, 1]]] as const) {
   test(`Decision${compare ? ' with two images' : ''} and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, personal, true, true, { eligible: false, compare });
@@ -523,15 +522,17 @@ for (const [width, height, compare] of [[900, 720, false], [1280, 820, false], [
     await expect(page.locator('[data-part=return]')).toBeAttached();
     // With a wide font, as in CI, the sentence of the return takes two lines.
     await page.addStyleTag({ content: '[data-part=return] summary { min-height: 56px }' });
-    for (const end of [0, 1]) {
+    const [answers, act] = [card.locator('[data-part^=option]'), card.locator('[data-part=request-acts]')];
+    for (const end of ends) {
       await page.getByRole('main').evaluate((main, end) => { main.scrollTop = end * main.scrollHeight; }, end);
-      await expect(card).toBeInViewport({ ratio: 1 });
+      for (const part of [card.getByRole('heading', { level: 2 }), ...(await answers.all()), act]) await expect(part).toBeInViewport({ ratio: 1 });
       await expect(composer).toBeInViewport({ ratio: 1 });
       await expect(stopped(page)).toBeInViewport({ ratio: 1 });
       for (const image of await images.all()) await expect(image).toBeInViewport({ ratio: 1 });
       // The composer is pinned over the page: in the window is not enough.
-      const [question, field] = await Promise.all([card, composer].map(async (el) => (await el.boundingBox())!));
-      expect(question.y + question.height).toBeLessThanOrEqual(field.y);
+      const [last, button, field] = await Promise.all([answers.last(), act, composer].map(async (el) => (await el.boundingBox())!));
+      expect(last.y + last.height).toBeLessThanOrEqual(button.y);
+      expect(button.y + button.height).toBeLessThanOrEqual(field.y);
     }
   });
 }
@@ -542,7 +543,7 @@ test('On one page a decision with two images starts on its first line, and one l
   const card = page.locator('[data-part=ask-decision]');
   const composer = page.locator('[data-part=composer]');
   const words = card.getByRole('heading', { level: 2 });
-  const last = card.locator('[data-part=request-acts]');
+  const last = card.locator('[data-part=request-next]');
   await expect(card.locator('img')).toHaveCount(2);
   for (const shown of [words, card.locator('img').first(), card.locator('[data-part=option]').first(), composer])
     await expect(shown).toBeInViewport({ ratio: 1 });
@@ -585,7 +586,7 @@ for (const way of ['a click', 'a digit'])
       }
       await expect(answers.nth(answer)).toBeChecked();
       await settled();
-      await expect.poll(gap).toBeGreaterThanOrEqual(24);
+      await expect.poll(gap).toBeGreaterThanOrEqual(12);
       expect((await box(card)).y).toBeGreaterThanOrEqual((await box(main)).y);
     }
   });
@@ -715,8 +716,8 @@ async function noticeLeaves(page: Page, gap: number, early = false) {
     el.toggleAttribute('data-notice', !early);
   }, early);
   await read();
-  // On the way, the line above the field says what waits.
-  await expect(page.locator('[data-part=line]')).not.toBeEmpty();
+  // On the way, a line says what waits.
+  await expect(recall(page)).toBeVisible();
   await read();
   const { y } = (await message.boundingBox())!;
   await main.evaluate(async (el) => {

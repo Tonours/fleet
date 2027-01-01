@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { beside, day, morning, name } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, source, today, tool, visit } from './rig';
+import { awake, confirm, find, here, hide, invitation, journal, machine, menu, open, request, result, seedMessages, sends, source, today, tool, visit } from './rig';
 import { act, look, other, title } from './sheet';
 import { heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
@@ -103,6 +103,7 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Approuver');
       },
       async kept() {
+        await confirm(page, 'Annuler');
         await expect(approve).toBeInViewport();
         await expect(approve).not.toHaveAttribute('aria-disabled', 'true');
       },
@@ -123,7 +124,6 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Refuser');
       },
       async kept() {
-        await refuse();
         await expect(question.getByRole('combobox', { name: 'Raison' })).toHaveValue('unneeded');
         await expect(question.getByRole('textbox')).toHaveValue('Déjà fait');
         await confirm(page, 'Annuler');
@@ -135,9 +135,10 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
     const rig = await day(page, morning());
     const choice = request(page).getByRole('radio', { name: /^Retirer le test/ });
     await choice.tap();
+    await awake(page);
     return {
       ...{ rig, request: 'answer' },
-      send: () => request(page).getByRole('button', { name: 'Envoyer la réponse' }).click(),
+      send: () => request(page).getByRole('button', { name: sends }).click(),
       kept: () => expect(choice).toBeChecked(),
       done: () => expect(page.locator('[data-part=answered]')).toHaveCount(1),
     };
@@ -208,7 +209,6 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await confirm(page, 'Abandonner');
       },
       async kept() {
-        await end();
         await expect(question.getByLabel('Pourquoi')).toHaveValue('Plus utile');
         await confirm(page, 'Annuler');
       },
@@ -248,7 +248,10 @@ const senders: Record<string, (page: Page) => Promise<Sending>> = {
         await send.click();
         await confirm(page, 'Envoyer la demande');
       },
-      kept: () => expect(panel.getByText('Peux-tu vérifier les droits ?')).toBeVisible(),
+      async kept() {
+        await confirm(page, 'Annuler');
+        await expect(panel.getByText('Peux-tu vérifier les droits ?')).toBeVisible();
+      },
       done: () => expect(panel.getByText('Retirer le suivi')).toBeVisible(),
     };
   },
@@ -308,8 +311,9 @@ const lasting: Record<string, (page: Page) => Promise<Lasting>> = {
   async 'an answer'(page) {
     const rig = await day(page, morning());
     await request(page).getByRole('radio', { name: /^Retirer le test/ }).tap();
+    await request(page).getByRole('heading').first().scrollIntoViewIfNeeded();
     const row = request(page).locator('[data-part=request-acts]');
-    return { rig, asks: 'answer', row, act: row.getByRole('button'), asked: true };
+    return { rig, asks: 'answer', row, act: row.getByRole('button').first(), asked: true };
   },
 };
 
@@ -324,7 +328,7 @@ test.describe('a phone', () => {
         await pocket(page);
         const { rig, asks, row, act, high = 44, asked } = await prepare(page);
         await act.scrollIntoViewIfNeeded();
-        await page.clock.runFor(1000);
+        await page.clock.pauseAt(now + 60_000);
         const call = rig.holdRequest(asks);
         await act.tap();
         await expect.poll(call.waiting).toBe(true);
@@ -455,7 +459,8 @@ test.describe('a phone', () => {
         await send();
         await expect.poll(held.waiting).toBe(true);
         held.release(failure);
-        await expect(page.getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
+        /** A question says it over its page. */
+        await expect(page.getByText(text, { exact: true }).last()).toBeInViewport({ ratio: 1 });
         await kept();
         expect(held.calls()).toBe(1);
       }
@@ -533,7 +538,7 @@ test.describe('a phone', () => {
     const read = await page.evaluate(() => performance.getEntriesByName('snapshot').length);
     lost.release('offline');
     await heard(page, 'snapshot', read + 1);
-    await expect(here.getByText('Elle répond.', { exact: true })).toBeVisible();
+    await expect(here.getByText('Fleet répond.', { exact: true })).toBeVisible();
     await visit(page, 'Aujourd’hui');
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
   });
@@ -564,6 +569,8 @@ test.describe('a phone', () => {
     await page.clock.runFor(400);
     await today(page).click();
     await expect(source(page)).toHaveAccessibleName(/^Machine : atelier, (?!hors connexion)/);
+    /** The page goes back in the history a moment after the day is chosen: that would end a reload. */
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
 
     const first = rig.holdRequest('snapshot');
     await page.reload();

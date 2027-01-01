@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { calling, fitting, fresh, open, pageIn, readTabs, same, spaceOf, targetIn, told, writeTabs } from '../src/inHand.ts';
+import { calling, fitting, fresh, open, pageIn, readTabs, restore, same, spaceOf, targetIn, told, writeTabs } from '../src/inHand.ts';
 
 const work = (own) => ({ key: own.thread ?? own.order ?? own.pr, name: 'Exporter en CSV', mark: 'running', says: 'Son agent écrit le code.', word: 'Écrit le code', leads: {}, ...own });
 const tab = (own) => ({ name: 'Exporter en CSV', page: { to: 'agent' }, ...own });
@@ -108,6 +108,16 @@ test('its page is the one of the pull request that its work has now', () => {
   assert.equal(targetIn('personal', now), 'personal:a/b#7');
 });
 
+test('a tab that one takes back has its place again, unless its work was opened since', () => {
+  const { tabs } = hand({ order: 'a', thread: 'ta' }, { order: 'b', thread: 'tb' }, { order: 'c', thread: 'tc' });
+  const [a, b, c] = tabs;
+  assert.deepEqual(restore([a, c], { tab: b, at: 1 }), tabs);
+  assert.deepEqual(restore([a, b], { tab: c, at: 2 }), tabs);
+  assert.deepEqual(restore([], { tab: b, at: 1 }), [b]);
+  const again = open([a, c], tab({ thread: 'tb' })).tabs;
+  assert.equal(restore(again, { tab: b, at: 1 }), again);
+});
+
 test('what is kept on this device finds the work again, and has nothing of its session', () => {
   const { tabs } = hand(
     { order: 'o1', thread: 't1', at: 2, page: { to: 'order' }, session: 's', epoch: 'e', privateRoot: '/x' },
@@ -198,6 +208,22 @@ test('once nothing is read any more a tab gives the hour of what it says, unless
   assert.deepEqual(says('going', 'Écrit le code', 'running'), ['état de 10:31', 'resting']);
   assert.deepEqual(says('halted', 'À l’arrêt', 'muted'), ['état de 10:31', 'resting']);
   assert.deepEqual(says('aside', 'Fusionné', 'success'), ['Fusionné', 'success']);
+});
+
+test('a message that was written and not sent is told while its owner is elsewhere, and nothing waits for them', () => {
+  const one = tab({ id: 'thread:t', thread: 't' });
+  const goes = work({ thread: 't' });
+  const says = (given, known) => told(one, day(given), { drafted: (thread) => thread === 't', ...known }).word;
+  assert.equal(says({ going: [goes] }), 'Brouillon');
+  assert.equal(says({ halted: [goes] }), 'Brouillon');
+  assert.equal(says({ waits: [goes] }), 'Écrit le code');
+  assert.equal(says({ aside: [goes] }), 'Écrit le code', 'nobody would read it any more');
+  assert.equal(says({ going: [goes] }, { shown: 'thread:t' }), 'Écrit le code', 'its field shows it');
+  assert.equal(says({ going: [goes] }, { late: { of: 'de 10:31', at: 'à 10:31' } }), 'état de 10:31');
+  assert.equal(says({}), 'Introuvable');
+  assert.equal(says({ going: [goes] }, { drafted: () => false }), 'Écrit le code');
+  const { waits, mark } = told(one, day({ going: [goes] }), { drafted: () => true });
+  assert.deepEqual([waits, mark], [false, 'running']);
 });
 
 test('the orders can be late alone: only what they tell has their hour', () => {

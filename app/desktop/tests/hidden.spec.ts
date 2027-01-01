@@ -71,12 +71,12 @@ test('The insets that change with the first column move once more, and nothing s
   }
 });
 
-test('Under a hidden column the question unfolds in place, and its answers keep their digits', { tag: '@flow' }, async ({ page }) => {
+test('Under a hidden column the question has its reasons in place, and its answers keep their digits', { tag: '@flow' }, async ({ page }) => {
   await day(page, morning());
   await expect(name(page)).toHaveText('Reparer la ci');
   await hide(page).click();
-  await why(page).click();
   await expect(request(page).locator('[data-part=request-why]')).toBeVisible();
+  await expect(why(page)).toHaveCount(0);
   await expect(beside(page)).toHaveCount(0);
   await headline(page).focus();
   await page.keyboard.press('2');

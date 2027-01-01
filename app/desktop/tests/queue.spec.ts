@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { entries, type QueueItem } from './queue';
-import { appWindow, choose, faint, filled, find, headline, journal, open, places, reviewChoices, visit } from './rig';
+import { appWindow, awake, choose, faint, filled, find, headline, journal, open, places, reviewChoices, visit } from './rig';
 import type { Reading } from '../src/desktop';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -40,6 +40,7 @@ async function start(
 /** What waits next unfolds down to the whole list. A reading that leaves requests out leads to it at once. */
 async function openList(page: Page) {
   await expect(opener(page).or(others(page)).first()).toBeVisible();
+  await awake(page);
   if (!(await opener(page).isVisible())) await others(page).click();
   await opener(page).click();
 }

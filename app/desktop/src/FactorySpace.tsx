@@ -438,7 +438,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
             const flow = flowOf(one);
             const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
-            const reach = mine && asks(one) ? (question?.of(one) ? () => opens(one.id) : answer(threadOfOrder(one))) : undefined;
+            const asked = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
+            const reach = asked && (question?.of(one) ? () => opens(one.id) : asked);
             const left = leftOf(one);
             const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (

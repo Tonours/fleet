@@ -186,9 +186,9 @@ for (const [held, viewport] of [
       const { list } = await requests(page);
       await fits(page, 'list');
       await list.locator('[data-reference]').first().tap();
-      await expect(list.getByRole('button', { name: 'Refuser…' })).toBeVisible();
+      await expect(list.getByRole('radio', { name: /Refuser/ })).toBeVisible();
       await fits(page, 'proposal');
-      await list.getByRole('button', { name: 'Refuser…' }).tap();
+      await list.getByRole('radio', { name: /Refuser/ }).tap();
       await fits(page, 'refusal');
     });
   });
@@ -239,6 +239,8 @@ test('a long dialog and its question stay between the bars of Android', { tag: '
   await bars(page);
   const { list } = await requests(page);
   await list.locator('[data-reference]').first().tap();
+  await list.getByRole('radio', { name: /Refuser/ }).tap();
+  await list.getByRole('combobox').selectOption('unneeded');
   await list.getByRole('button', { name: 'Refuser…' }).tap();
   await expect(page.getByRole('alertdialog')).toBeVisible();
   /** The first one is hidden to a screen reader from there on. */
@@ -336,7 +338,10 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
     await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await awake(page);
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
+    await awake(page);
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
   async 'a free answer from the day'(page, _, adjust) {
@@ -355,7 +360,10 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
     await card.getByRole('checkbox', { name: 'Contacts' }).check();
     await awake(page);
     await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    await awake(page);
     await card.getByRole('button', { name: 'Modifier la réponse 2' }).tap();
+    await expect(card.locator('[data-part=request-stands]')).toHaveText('Question 2 sur 3, envoyées ensemble');
+    await awake(page);
     return [card.getByRole('textbox'), card.getByRole('button', { name: 'Continuer' })];
   },
   async 'a message from the day'(page, _, adjust, prepare) {
@@ -367,9 +375,9 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   async 'the reason of a refusal'(page) {
     const { list } = await requests(page);
     await list.locator('[data-reference]').first().tap();
-    await list.getByRole('button', { name: 'Refuser…' }).tap();
-    const ask = page.getByRole('alertdialog');
-    return [ask.getByRole('textbox'), ask.getByRole('button', { name: 'Refuser' })];
+    await list.getByRole('radio', { name: /Refuser/ }).tap();
+    await list.getByRole('combobox').selectOption('unneeded');
+    return [list.getByRole('textbox'), list.getByRole('button', { name: 'Refuser…' })];
   },
   async 'a new order'(page, _, adjust) {
     await factory(page, adjust);

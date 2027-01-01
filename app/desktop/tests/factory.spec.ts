@@ -299,13 +299,18 @@ for (const [when, phases, where] of lives) {
       if (acts !== 'Fusionner') await expect(word === stopped ? list(page).locator('.order-halted') : line.locator('.order-doing')).toContainText(word);
       await line.locator('[data-item]').click();
       const says = now.replace('Claude', 'Son agent');
-      /** What one can merge says what it stands on, and what is merged its title. */
-      await expect(act(page)).toContainText(acts === 'Fusionner' || every[i].phase === 'delivered' ? word : says);
-      if (acts) await expect(act(page).getByRole('heading', { level: 2 })).toHaveText(word);
-      const offers = act(page).locator('[data-part=does] [data-variant]');
-      await expect.poll(() => offers.count(), `${word}: one act at most`).toBeLessThanOrEqual(1);
-      const { pr, hold } = every[i];
-      if (acts === 'Débloquer' && pr && !hold?.includes('fleet order retry')) await expect(offers).toHaveText(`Ouvrir #${pr.number} sur GitHub`);
+      if (acts === 'Débloquer' || word === 'En pause') {
+        await expect(part(page, says.slice(0, -1)).getByRole('heading', { level: 2 })).toHaveText(says.slice(0, -1));
+        const ways = sheet(page).getByRole('list', { name: 'Façons de repartir' });
+        await expect(ways.getByRole('listitem').first()).toBeVisible();
+        await expect.poll(() => ways.locator('[data-variant=default]').count()).toBeLessThanOrEqual(1);
+      } else {
+        /** What one can merge says what it stands on, and what is merged its title. */
+        await expect(act(page)).toContainText(acts === 'Fusionner' || every[i].phase === 'delivered' ? word : says);
+        if (acts) await expect(act(page).getByRole('heading', { level: 2 })).toHaveText(word);
+        const offers = act(page).locator('[data-part=does] [data-variant]');
+        await expect.poll(() => offers.count(), `${word}: one act at most`).toBeLessThanOrEqual(1);
+      }
       await expect(sheet(page).getByRole('status').filter({ hasText: `Ordre cas-${i} : ` })).toContainText(`Ordre cas-${i} : ${says}`);
       if (then) await expect(act(page)).toContainText(then.replace('Seul Claude', 'Seul son agent').replace('Claude', 'son agent'));
       if (own.who === 'owner') {
@@ -651,7 +656,7 @@ test('The step of the review says what it still owes while its order waits for i
     order('tests', 'reviewing', now, held(closed, { 'review.logic': only('logic'), 'review.attack_tests': { state: 'missing', why: 'the threat review lists 2 attack tests: keep them in the suite' } })),
   ]);
   await enter(page);
-  for (const [name, says, mark = 'à toi'] of [
+  for (const [name, says, mark = 'arrêté ici'] of [
     ['Ordre read', 'La relecture n’a plus rien de bloquant contre cette version.'],
     ['Ordre checked', 'La relecture n’a plus rien de bloquant contre cette version.', 'à venir'],
     ['Ordre due', 'Un agent qui n’a rien écrit du changement doit le relire.'],
@@ -692,8 +697,8 @@ test('An order whose base requires no check says so from its start', { tag: '@fl
   await enter(page);
   const weaker = part(page, 'Contrôles').getByText('Preuve plus faible : main n’exige aucun contrôle sur GitHub.');
   await look(page, 'Garder le menu ouvert');
-  await expect(act(page)).toContainText('Aucun contrôle n’a tourné sur la PR #7, et main n’en exige aucun.');
-  await expect(act(page)).toContainText('Sans être administrateur, tu peux sortir la PR du brouillon');
+  await expect(part(page, 'Aucun contrôle n’a tourné')).toContainText('main n’en demande aucun');
+  await expect(sheet(page).getByRole('heading', { name: 'Sortir la PR du brouillon' })).toBeVisible();
   await expect(weaker).toBeVisible();
 
   await look(page, 'Arrondir la TVA');
@@ -1590,10 +1595,10 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await enter(page);
   await look(page, 'Exporter');
   await expect(sheet(page)).not.toContainText(/Faire vérifier|seul son agent/);
-  await act(page).getByRole('button', { name: 'Relancer' }).click();
+  await sheet(page).getByRole('button', { name: 'Relancer' }).click();
   await expect(act(page)).toContainText('Un autre agent relit le changement.');
-  await expect(act(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
-  await expect(act(page), 'the focus of the button that left').toBeFocused();
+  await expect(sheet(page).getByRole('button', { name: 'Relancer' })).toHaveCount(0);
+  await expect(title(page), 'the focus of the button that left').toBeFocused();
   await (await other(page, 'Abandonner…')).click();
   const ask = page.getByRole('alertdialog');
   await expect(ask.getByRole('button', { name: 'Abandonner' })).toBeDisabled();
@@ -1622,7 +1627,9 @@ test('An order is put aside with its reason and taken up again, where the daemon
   await ask.getByLabel('Pourquoi').fill('Après la livraison.');
   await ask.getByRole('button', { name: 'Suspendre' }).click();
   await expect(act(page)).toContainText('Cet ordre est suspendu.');
-  await expect(act(page)).toContainText('Pourquoi : Après la livraison. Fleet ne réveille plus son agent');
+  await expect(sheet(page).locator('.order-who')).toContainText('Suspendu : Après la livraison.');
+  await expect(sheet(page).getByText(/Après la livraison/)).toHaveCount(1);
+  await expect(act(page)).toContainText('Fleet ne réveille plus son agent');
   await expect(step(page, 'Changement')).toHaveAccessibleName('Changement, arrêté ici');
   await up(page);
   await expect(rows(page).filter({ hasText: 'Exporter' })).toHaveAccessibleName(/Code arrêté ici/);
@@ -1963,6 +1970,28 @@ test('An order says what it cost, and each step its own', { tag: '@flow' }, asyn
   await expect(spent).toContainText('« Au moins » : une partie n’a pas pu être comptée.');
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toContainText(/fusionné à/);
+});
+
+test('A held work that left the list keeps its ways disabled until it is read again', { tag: '@flow' }, async ({ page }) => {
+  const id = 'o7k2m9x4qa';
+  const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry o7k2m9x4qa`';
+  const work = order(id, 'reviewing', now, { who: 'owner', action: why, hold: why });
+  const { chat } = await answered(page, 'Voir `o7k2m9x4qa`.', [work], (peer) => {
+    const { handle } = peer;
+    peer.handle = async (asked) => {
+      const answer = await handle(asked);
+      return typeof answer === 'object' && 'open' in answer ? { ...answer, open: [] } : answer;
+    };
+  });
+  const link = page.getByRole('link', { name: 'Ouvrir l’ordre o7k2m9x4qa' });
+  await link.click();
+  const restart = sheet(page).getByRole('button', { name: 'Relancer la relecture' });
+  await expect(restart).toBeEnabled();
+  await visit(page, 'Fleet');
+  chat.factory.lost = id;
+  await link.click();
+  await expect(restart).toBeDisabled();
+  await expect(sheet(page).getByRole('button', { name: 'Abandonner…' })).toBeDisabled();
 });
 
 test('An older order asked for offline waits for the connection', { tag: '@flow' }, async ({ page }) => {

@@ -213,7 +213,7 @@ test.describe('on a phone', () => {
     const line = page.locator('#notices').getByText('La commande de Fleet ne se lance plus');
     await line.tap({ position: { x: 4, y: 2 } });
     await line.getByRole('button', { name: 'Voir ce qui bloque' }).tap();
-    await expect(page.getByRole('region', { name: 'Usine', exact: true })).toContainText('1 ordre attend la commande de Fleet');
+    await expect(page.getByRole('region', { name: 'La commande de Fleet', exact: true })).toContainText('La commande de Fleet ne se lance plus');
   });
 });
 
@@ -591,29 +591,23 @@ test('An agent chosen in a search that is late is not replaced by the session th
 });
 
 test('A number opens exactly what it counts, and a row never opens a neighbour of an agent that left', { tag: '@flow' }, async ({ page }) => {
-  const rig = await day(page, {
-    ...morning(),
-    subjects: afternoon().subjects.slice(1, 7),
-    asks: [],
-    prepare: ({ factory }) => { factory.enabled = true; },
-  });
-  Object.assign(rig.subjects[0], { state: 'working', stage: 'progress' });
-  await poll(page);
-  await visit(page, 'Usine');
-  await page.getByRole('button', { name: 'Six agents' }).click();
+  const rig = await day(page, { ...night(), moved: { ...night().moved, prs: 1 } });
+  const door = page.getByRole('main').locator('[data-part=return]').getByRole('button', { name: 'Trois autres', exact: true });
+  await door.click();
   const list = page.getByRole('complementary', { name: 'Au travail' });
-  await expect(list.getByRole('listitem')).toHaveCount(6);
-  rig.subjects.splice(2, 1);
+  await expect(list.getByRole('listitem')).toHaveCount(3);
+  const index = rig.subjects.findIndex(({ slug }) => slug.includes('export-csv'));
+  expect(index).toBeGreaterThanOrEqual(0);
+  rig.subjects.splice(index, 1);
   await poll(page);
-  await expect(list.getByRole('listitem')).toHaveCount(6);
+  await expect(list.getByRole('listitem')).toHaveCount(3);
   await expect(list.getByText('Export csv')).toBeVisible();
-  await expect(list.getByRole('listitem').filter({ hasText: 'Export csv' })).toContainText('ne figure plus dans le relevé');
   await expect(row(list, 'Export csv')).toHaveCount(0);
   await list.getByRole('button', { name: 'Tous les sujets' }).click();
-  await expect(subjects(page).getByRole('listitem')).toHaveCount(5);
+  await expect(subjects(page).getByRole('listitem')).toHaveCount(rig.subjects.length);
   await page.keyboard.press('Escape');
   await expect(subjects(page)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Cinq agents' }), 'what opened the first list').toBeFocused();
+  await expect(door, 'what opened the first list').toBeFocused();
 });
 
 test('A subject that waits and is not first shows the words of what it asks now, not of what it asked before', { tag: '@flow' }, async ({ page }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Disclosure } from '#components/disclosure';
 import { MenuChoice, ToolMenu } from '#components/tool-menu';
@@ -52,6 +52,7 @@ interface Editor {
 
 const keys = new WeakMap<Step, number>();
 let next = 0;
+const cachedLines = new Map<string, ProjectLine>();
 function keyOf(step: Step) {
   if (!keys.has(step)) keys.set(step, ++next);
   return keys.get(step)!;
@@ -202,39 +203,60 @@ interface Props {
 
 export function ProjectSteps({ project, scope, offline, children }: Props) {
   const kept = draftAt<Typed>(`${cachePrefix(scope)}line:${project}:draft`);
-  const [read, setRead] = useState<ProjectLine>();
+  const daemon = JSON.stringify(scope.board.daemon ?? null);
+  const lineKey = `${cachePrefix(scope)}${daemon}:line:${project}`;
+  const [read, setRead] = useState<ProjectLine | undefined>(() => cachedLines.get(lineKey));
+  const remember = (line: ProjectLine) => {
+    cachedLines.set(lineKey, line);
+    setRead(line);
+  };
   const [error, fail] = useState<string>();
-  const [sent, tell] = useState<string>();
+  /** What was saved, and the line that it gave: another one is not what its owner wrote. */
+  const [sent, tell] = useState<{ text: string; revision: ProjectLine['revision'] }>();
   const [pending, wait] = useState<{ id?: string; wait: Wait }>();
   /** Why the steps, or what puts this proposal aside, were not saved. */
   const [missed, miss] = useState<{ id?: string; text: string }>();
   const [review, compare] = useState(false);
   const [opened, open] = useState<Part[]>([]);
   const [undo, offer] = useState<Removal>();
+  const saving = useRef(false);
+  /** Counts the lines that a save gave: a reading asked before one of them is older than it. */
+  const given = useRef(0);
+  useEffect(
+    () => () => {
+      open([]);
+      if (!saving.current) compare(false);
+    },
+    [],
+  );
   const form = useRef<HTMLFormElement>(null);
   const saved = read && drafted(read.workflow);
   const current = () => kept.get()?.draft ?? saved!;
   const workflow = () => written(current(), read!.workflow.dismissed);
   const settle = (line: ProjectLine) => {
     const left = kept.get();
-    if (left && sameLine(line.workflow, written(left.draft, line.workflow.dismissed), line.recipe.wakes)) kept.set(null);
+    if (!left || !sameLine(line.workflow, written(left.draft, line.workflow.dismissed), line.recipe.wakes)) return false;
+    kept.set(null);
+    return true;
   };
+  const unread = useEffectEvent(() => !read);
   useEffect(() => {
-    if (offline || read) return;
+    if (offline) return;
     let live = true;
+    const before = given.current;
     exchange(scope, 'line', { project }).then(
       (line) => {
-        if (!live) return;
-        settle(line);
+        if (!live || before !== given.current) return;
+        if (settle(line)) miss(undefined);
         fail(undefined);
-        setRead(line);
+        remember(line);
       },
-      (error) => live && fail(whyNot(error)),
+      (error) => live && unread() && fail(whyNot(error)),
     );
     return () => {
       live = false;
     };
-  }, [offline, read]);
+  }, [offline, scope.target, daemon, project]);
   const count = kept.useOf(() => (read ? changes(read.workflow, workflow(), read.recipe.wakes).length : 0));
   kept.useOf(() => {
     if (!read) return '';
@@ -295,6 +317,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
     fail(undefined);
     tell(undefined);
     miss(undefined);
+    saving.current = true;
     const before = kept.get();
     const whole = lesson ? { ...line.workflow, dismissed: [...line.workflow.dismissed, lesson.id] } : workflow();
     try {
@@ -310,7 +333,8 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           return !found.problem && sameLine(found.workflow, whole, found.recipe.wakes) ? found : { ...found, refused: `order workflow refused: the line of ${project} changed since it was read` };
         },
       });
-      setRead(reply);
+      given.current++;
+      remember(reply);
       compare(false);
       if (reply.refused) {
         settle(reply);
@@ -323,11 +347,12 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
         if (!lesson && before === later) kept.set(null);
         else if (later && (!lesson || later.revision === line.revision)) kept.set({ ...later, revision: reply.revision });
         fail(undefined);
-        tell(lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.');
+        tell({ revision: reply.revision, text: lesson ? 'Proposition écartée. Elle ne reviendra pas.' : 'Enregistré. Les prochains travaux suivront ces étapes.' });
       }
     } catch (error) {
       miss({ id: lesson?.id, text: unsent(error) ?? `Pas enregistré : ${inSentence(whyNot(error))}. ${lesson ? 'Rien n’a changé.' : 'Tes changements restent ici.'}` });
     } finally {
+      saving.current = false;
       wait(undefined);
     }
   }
@@ -534,7 +559,7 @@ export function ProjectSteps({ project, scope, offline, children }: Props) {
           </div>
         </section>
         <Problems {...editor} shown={opened.includes('code')} read={read} />
-        {sent && <p role="status">{sent}</p>}
+        {sent && sent.revision === read.revision && <p role="status">{sent.text}</p>}
         <div data-part="sends" className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-background empty:hidden">
           {undo && !enough && (
             <UndoLine key={keyOf(undo.step)} undo={restore} forget={() => offer(undefined)}>

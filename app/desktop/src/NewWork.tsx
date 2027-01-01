@@ -164,7 +164,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
   useEffect(() => forget, []);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
-    field.current?.closest('[data-part=factory]')?.scrollTo(0, 0);
+    field.current?.closest('.scroller')?.scrollTo(0, 0);
     onToField(field.current);
   }, [aim]);
   const answer = useRef<HTMLDivElement>(null);
@@ -250,7 +250,7 @@ export function NewWork({ scope, expects, offline, aim, launch, show, ...known }
         go();
       }}
     >
-      <h2>Nouveau travail</h2>
+      <h1 tabIndex={-1} className="outline-none">Nouveau travail</h1>
       <div className="grid">
         <label htmlFor={requestId} className="sr-only">Demande</label>
         <PastedRow

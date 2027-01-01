@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { day, night } from './beside';
 import { personal } from './personal';
-import { here, machine, offered, open, otherViews, poll, today, visit } from './rig';
+import { here, machine, open, otherViews, poll, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 

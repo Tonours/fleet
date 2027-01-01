@@ -269,8 +269,7 @@ for (const [width, height] of forms) {
     await atEnd(page, 'where it was read');
 
     await page.reload();
-    await visit(page, 'Usine');
-    await lineOf(page, 'redirection').click();
+    if (!(await sheet(page).isVisible())) await lineOf(page, 'redirection').click();
     await expect(field(page), 'a reload').toBeVisible();
     await expect(field(page), 'a reload').toHaveValue('Garde aussi le tri');
   });
@@ -352,7 +351,6 @@ test('What was said before stands where words are missing, and comes there witho
   const rig = await works(page, [order]);
   for (let n = 1; n <= 75; n++) says(rig, worker.id, `Mot ${n}.`, now - (100 - n) * minute);
   wrote(rig, 'one', 'Au tout début.', { sent: now - 150 * minute, received: now - 150 * minute });
-  await visit(page, 'Usine');
   await lineOf(page, order.id).click();
   await open(page);
   const before = talk(page).getByRole('button', { name: 'Messages précédents' });
@@ -471,7 +469,6 @@ test('A late first reading of the order opens on its latest facts', { tag: '@flo
   const order = ready({ facts: Array.from({ length: 32 }, (_, i) => ({ kind: 'wake', at: now + i, by: 'daemon' })) });
   const rig = await works(page, [order]);
   rig.chat.factory.slow = order.id;
-  await visit(page, 'Usine');
   await lineOf(page, order.id).click();
   await open(page);
   await expect(row(page, 'Les trois corrections')).toBeVisible();
@@ -498,7 +495,6 @@ test('A taller view clears the count as soon as the new message shows', { tag: '
 
 test('A first reading that succeeds on retry opens on the latest message', { tag: '@flow' }, async ({ page }) => {
   const rig = await works(page, [ready()]);
-  await visit(page, 'Usine');
   const held = rig.holdRequest('agent-history');
   const stream = rig.holdRequest('agent-stream');
   await lineOf(page, 'redirection').click();

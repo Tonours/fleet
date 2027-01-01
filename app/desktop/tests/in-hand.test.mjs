@@ -91,10 +91,10 @@ test('while the orders are not read, the agent of one does not give it its name'
 
 test('a work has a page in every view that tells it, the one that was left there first', () => {
   const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order' } });
-  assert.equal(spaceOf(one.page), 'factory');
+  assert.equal(spaceOf(one.page), 'order');
   assert.equal(spaceOf({ to: 'agent' }), 'agent');
-  assert.equal(pageIn(one, 'factory'), one.page);
-  assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
+  assert.equal(pageIn(one, 'order'), one.page);
+  assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'order'), { to: 'order' });
   assert.deepEqual(pageIn(one, 'agent'), { to: 'agent' });
   assert.deepEqual(pageIn(one, 'reviews'), { to: 'pull', space: 'reviews' });
   assert.deepEqual(pageIn(one, 'personal'), { to: 'pull', space: 'personal' });
@@ -143,6 +143,8 @@ test('a record that this app cannot read opens nothing, and takes no other one a
   assert.deepEqual(readTabs(JSON.stringify([{ id: 1 }, good, { ...good, name: 'B' }, { ...good, id: 'b', order: 4, at: 'x' }])), [good, { ...good, id: 'b' }]);
   const order = { id: 'a', name: 'A', order: 'o', page: { to: 'order' } };
   assert.deepEqual(readTabs(JSON.stringify([{ ...order, page: { to: 'order', step: 'building' } }])), [order], 'the step that an older window kept');
+  assert.deepEqual(readTabs(JSON.stringify([{ ...order, page: { to: 'factory' } }])), [order], 'a legacy factory tab with an order migrates to its order sheet');
+  assert.deepEqual(readTabs(JSON.stringify([{ id: 'f', name: 'Usine', page: { to: 'factory' } }])), [], 'a legacy factory tab without an order is dropped');
 });
 
 test('a tab whose work has no such page opens nothing', () => {

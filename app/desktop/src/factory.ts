@@ -1,5 +1,4 @@
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
-import { memberState } from './facts.ts';
 import { awaitsReview, mayLinkWork, type Diagnostics, type Metric, type OutcomeRecord, type Progress, type remedies } from './learning.ts';
 
 /**
@@ -256,7 +255,6 @@ export type OrderAPI = {
 };
 
 export const ordersOf = (n: number) => `${n} ${n > 1 ? 'ordres' : 'ordre'}`;
-export const improvementsOf = (n: number) => `${n} ${n > 1 ? 'améliorations' : 'amélioration'}`;
 /** Whether the daemon gave this id to an order. It writes them without i, l, o and u, so hardly a word is one. */
 export const isOrder = (id: string) => /^o[0-9a-hjkmnp-tv-z]{9}$/.test(id);
 export const objectionsOf = (n: number) => `${n} ${n > 1 ? 'objections graves' : 'objection grave'}`;
@@ -654,28 +652,9 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   });
 }
 
-/** What its agent is at, and whether the owner has the next move. */
-export function standing({ member }: Improving, board: Reading) {
-  const { kind, text } = memberState(member, board);
-  const over = isFinished(member);
-  // While its work goes on, the only thing done is a PR that is ready. Once it is over, nobody but the owner sees to
-  // the PR, and nothing says that it can be merged.
-  return { text, over, ready: kind === 'done' && !over, mine: over || kind === 'done' || kind === 'waiting' };
-}
-
 export function dueReviews(study: Study | undefined, now: string) {
   const at = Date.parse(now);
   return study?.improvements.filter((one) => one.state === 'started' && awaitsReview(one.learning, at)) ?? [];
-}
-
-/** An ended agent can both have an open PR and need a merge check. */
-export function waitingIn(page: OrderPage | undefined, board: Reading) {
-  const mine = new Set(dueReviews(page?.study, board.at).map((one) => one.id));
-  for (const active of improvingOf(page, board)) {
-    if (standing(active, board).mine) mine.add(active.one.id);
-  }
-  const open = page?.open ?? [];
-  return open.filter(isMine).length + (open.some(isHalted) ? 1 : 0) + mine.size;
 }
 
 /** An order that the Chief wrote, for the owner to start. */

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages } from './rig';
+import { afterWorkspaceResize, climb, drag, headline, journal, laidOut, lift, open, poll, roll, seedMessages, visit } from './rig';
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const fromEnd = (page: Page) =>
@@ -977,19 +977,19 @@ test('a reader back where the page ended stays there, after a key in the field, 
 test('each space has one title', { tag: '@component' }, async ({ page }) => {
   await open(page, undefined, true, true, {
     prepare(chat) {
-      chat.factory.enabled = true;
+      Object.assign(chat.factory, { enabled: true, acts: true, projects: ['atelier'] });
     },
   });
-  for (const [key, pane] of [['0', '#day-pane'], ['f', '#day-pane'], ['u', '#factory-pane']] as const) {
+  for (const [key, pane] of [['0', '#day-pane'], ['f', '#day-pane'], ['n', '#day-pane']] as const) {
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
     await expect(page.locator('#main-pane h1:visible'), `${key} chief`).toHaveCount(1);
     await expect(page.locator(`${pane} h1:visible`), `${key} ${pane}`).toHaveCount(1);
   }
-  await page.keyboard.press('0');
+  await visit(page, 'Aujourd’hui');
   await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.locator('h1:visible'), 'personal PR sheet').toHaveCount(1);
-  await page.keyboard.press('0');
+  await visit(page, 'Aujourd’hui');
   await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
   await expect(page.locator('h1:visible'), 'review sheet').toHaveCount(1);
 });

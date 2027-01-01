@@ -4,10 +4,11 @@ import { personal, personalPage } from './personal';
 
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
-  await open(page, personal, true, true, { prepare(chat) { chat.factory.enabled = true; } });
-  for (const view of ['Aujourd’hui', 'Usine', 'Aujourd’hui'] as const) {
-    await visit(page, view);
-    const section = view === 'Aujourd’hui' ? page.locator('[data-part=day]') : page.locator('[data-part=factory]');
+  await open(page, personal, true, true, { prepare(chat) { Object.assign(chat.factory, { enabled: true, acts: true, projects: ['atelier'] }); } });
+  for (const view of ['Aujourd’hui', 'Nouveau travail', 'Aujourd’hui'] as const) {
+    if (view === 'Nouveau travail') await page.getByRole('button', { name: 'Nouveau travail' }).click();
+    else await visit(page, view);
+    const section = view === 'Aujourd’hui' ? page.locator('[data-part=day]') : page.locator('[data-part=new-work-page]');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
     expect(await page.locator('main').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   }
@@ -284,10 +285,14 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true, {
-      prepare: ({ factory }) => void Object.assign(factory, { enabled: true }),
+      prepare: ({ factory }) => void Object.assign(factory, { enabled: true, acts: true, projects: ['web'] }),
     });
-    for (const view of ['Aujourd’hui', 'Usine'] as const) {
-      await visit(page, view);
+    for (const view of ['Aujourd’hui', 'Nouveau travail'] as const) {
+      if (view === 'Nouveau travail') {
+        await page.getByRole('button', { name: 'Nouveau travail' }).click();
+        await expect(page.locator('[data-part=new-work-page]')).toBeVisible();
+      }
+      else await visit(page, view);
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();
         const main = document.querySelector('main')!;

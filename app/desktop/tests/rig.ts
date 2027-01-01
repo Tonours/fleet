@@ -206,7 +206,7 @@ export async function afterWorkspaceResize(page: Page) {
 
 /**
  * The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it.
- * A page that is still too short for that place is tried again as it grows.
+ * It writes again until the page moves: a page that has nothing to scroll yet says nothing.
  */
 export const scrolls = (box: Locator, to: number) =>
   box.evaluate(
@@ -1049,7 +1049,7 @@ function marks(page: Page, asked: boolean) {
       const own = box.getBoundingClientRect();
       const { scrollMarginTop, scrollMarginBottom } = getComputedStyle(box);
       const tall = own.height + parseFloat(scrollMarginTop) + parseFloat(scrollMarginBottom);
-      /** A short window can leave less room than a block takes: then no place shows both of its ends. */
+      /** A short window can leave less room than a block takes: its ring then needs room in all that scrolls. */
       const fits = (at: Element) => {
         const { overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(at);
         return !/auto|scroll/.test(overflowY) || tall <= at.clientHeight - (parseFloat(scrollPaddingTop) || 0) - (parseFloat(scrollPaddingBottom) || 0);
@@ -1068,7 +1068,7 @@ function marks(page: Page, asked: boolean) {
         if ((part || at !== box) && (overflowX !== 'visible' || overflowY !== 'visible')) {
           const area = at.getBoundingClientRect();
           const [x, y] = [area.left + at.clientLeft, area.top + at.clientTop];
-          const [top, bottom] = fits(at) ? [y, y + at.clientHeight] : [-Infinity, Infinity];
+          const [top, bottom] = fits(at) ? [y, y + at.clientHeight] : [y - at.scrollTop, y - at.scrollTop + at.scrollHeight];
           if (hides(x, top, x + at.clientWidth, bottom)) return true;
         }
         if (position === 'fixed') break;

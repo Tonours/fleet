@@ -1395,9 +1395,8 @@ fn blocks_symlink_swap_race_on_tracked_file() {
 
         let outside = root.path().join("outside-race.txt");
         let inside_body = b"harmless_inside_012345678\n";
-        let outside_body = b"CANARY_OUTSIDE_0123456789\n";
-        assert_eq!(inside_body.len(), outside_body.len());
-        fs::write(&outside, outside_body).unwrap();
+        let outside_body = "CANARY_OUTSIDE_0123456789\n".repeat(57);
+        fs::write(&outside, &outside_body).unwrap();
         let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let racer = {
             let stop = std::sync::Arc::clone(&stop);
@@ -1424,6 +1423,13 @@ fn blocks_symlink_swap_race_on_tracked_file() {
                 !r.to_string().contains("CANARY_OUTSIDE_0123456789"),
                 "symlink race leaked outside file: {r}"
             );
+            if let Some(files) = r["result"]["files"].as_array() {
+                for f in files {
+                    if let Some(add) = f["additions"].as_u64() {
+                        assert!(add <= 5, "symlink race leaked outside line count: {r}");
+                    }
+                }
+            }
         }
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         racer.join().unwrap();
@@ -2409,6 +2415,517 @@ fn guards_registration_backpointer_check() {
         );
         let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-back"}})).await;
         assert_eq!(r["result"], json!({"version": 1, "state": "refused"}));
+        daemon.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn detects_racy_clean_same_second_same_size_edit() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/racy");
+        let w = wt.worktree.to_str().unwrap();
+        fs::write(wt.worktree.join("conf.py"), "SAFE = 1\n").unwrap();
+        git(w, &["add", "conf.py"]);
+        git(w, &["commit", "--quiet", "-m", "conf"]);
+        git(w, &["push", "--quiet", "origin", "HEAD:main"]);
+
+        while std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos()
+            > 100_000_000
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        fs::write(wt.worktree.join("conf.py"), "SAFE = 1\n").unwrap();
+        git(w, &["add", "conf.py"]);
+        fs::write(wt.worktree.join("conf.py"), "SAFE = 0\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+
+        let setup = daemon_setup(root.path(), &wt.repo, "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-racy",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/racy", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-racy"}})).await;
+        assert_eq!(r["result"]["state"], "ok", "{r}");
+        assert_eq!(r["result"]["uncommitted"], true, "{r}");
+        assert_eq!(r["result"]["total"], 1, "{r}");
+        let f = &r["result"]["files"][0];
+        assert_eq!(f["path"], "conf.py", "{r}");
+        assert!(
+            f["patch"].as_str().unwrap_or("").contains("+SAFE = 0"),
+            "{r}"
+        );
+        daemon.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn sparse_index_writes_no_objects_and_shows_outside_cone_changes() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/sparse2");
+        let w = wt.worktree.to_str().unwrap();
+        fs::create_dir_all(wt.worktree.join("a")).unwrap();
+        fs::create_dir_all(wt.worktree.join("b")).unwrap();
+        fs::write(wt.worktree.join("a/f"), "1\n").unwrap();
+        fs::write(wt.worktree.join("b/f"), "2\n").unwrap();
+        git(w, &["add", "."]);
+        git(w, &["commit", "--quiet", "-m", "dirs"]);
+        git(w, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(w, &["sparse-checkout", "init", "--cone", "--sparse-index"]);
+        git(w, &["sparse-checkout", "set", "a"]);
+        fs::write(wt.worktree.join("a/f"), "1\n3\n").unwrap();
+        fs::write(wt.worktree.join("a/g"), "new\n").unwrap();
+        git(w, &["add", "-N", "a/g"]);
+        git(w, &["add", "a/f"]);
+        git(w, &["gc", "--quiet", "--prune=now"]);
+        fs::create_dir_all(wt.worktree.join("b")).unwrap();
+        fs::write(wt.worktree.join("b/f"), "CHANGED\n").unwrap();
+
+        let obj_dir = wt.repo.join(".git/objects");
+        let objs_before: std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> =
+            snapshot_tree(&obj_dir)
+                .into_iter()
+                .map(|(k, v)| (k, v.bytes))
+                .collect();
+
+        let setup = daemon_setup(root.path(), &wt.repo, "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-sp2",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/sparse2", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-sp2"}})).await;
+        assert_eq!(r["result"]["state"], "ok", "{r}");
+        let files = r["result"]["files"].as_array().unwrap();
+        let b_entry = files.iter().find(|f| f["path"] == "b/f");
+        assert!(
+            b_entry.is_some(),
+            "outside-cone modified file b/f missing: {r}"
+        );
+        assert!(
+            b_entry.unwrap()["patch"]
+                .as_str()
+                .unwrap_or("")
+                .contains("+CHANGED"),
+            "{r}"
+        );
+
+        let objs_after: std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> =
+            snapshot_tree(&obj_dir)
+                .into_iter()
+                .map(|(k, v)| (k, v.bytes))
+                .collect();
+        assert_eq!(
+            objs_before, objs_after,
+            "draft-change must write no objects into the repository's object store"
+        );
+        daemon.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn blocking_filesystem_work_never_freezes_daemon_and_bounds_stuck_reads() {
+    if !Path::new("/dev/fuse").exists()
+        || Command::new("fusermount3")
+            .arg("--version")
+            .output()
+            .is_err()
+        || Command::new("python3").arg("--version").output().is_err()
+    {
+        return;
+    }
+    run(async {
+        let root = temp_dir();
+        let wt_stuck = WorktreeRepo::new(root.path(), "feat/stuck");
+        let wt_ok = WorktreeRepo::new(&root.path().join("ok"), "feat/ok");
+        fs::write(wt_ok.worktree.join("keep.txt"), "ok-change\n").unwrap();
+        let mnt = wt_stuck.worktree.join("mnt");
+        fs::create_dir_all(&mnt).unwrap();
+
+        let fuse_py = root.path().join("hold_fuse.py");
+        fs::write(
+            &fuse_py,
+            r#"import os,sys,socket,struct,array,subprocess,time,threading,stat
+mnt,hold=sys.argv[1],float(sys.argv[2])
+a,b=socket.socketpair()
+env=dict(os.environ,_FUSE_COMMFD=str(b.fileno()))
+subprocess.Popen(['fusermount3','-o','fsname=x,subtype=x','--',mnt],env=env,pass_fds=[b.fileno()])
+m,anc,_,_=a.recvmsg(1,socket.CMSG_SPACE(4)); fd=array.array('i',anc[0][2])[0]
+T=int(time.time())
+def attr(n):
+    d=n==1
+    return struct.pack('<QQQQQQIIIIIIIIII',n,0 if d else 6,0,T,T,T,0,0,0,(stat.S_IFDIR|0o755) if d else (stat.S_IFREG|0o644),2 if d else 1,os.getuid(),os.getgid(),0,4096,0)
+def rep(u,data=b'',err=0):
+    try: os.write(fd,struct.pack('<IiQ',16+len(data),-err,u)+data)
+    except OSError: pass
+def comm(pid):
+    try: return open(f'/proc/{pid}/comm').read().strip()
+    except OSError: return '?'
+def ent(ino,off,typ,name):
+    x=struct.pack('<QQII',ino,off,len(name),typ)+name; return x+b'\0'*(-len(x)%8)
+while True:
+    try: r=os.read(fd,1<<20)
+    except OSError: break
+    ln,op,u,node,uid,gid,pid,_=struct.unpack('<IIQQIIII',r[:40]); body=r[40:]
+    c=comm(pid)
+    if op==26: rep(u,struct.pack('<IIIIHHIIHHI28x',7,31,65536,0,12,10,4096,1,1,0,0)); continue
+    if op in(2,42,36): continue
+    if op==27 and c!='git' and c!='python3':
+        threading.Timer(hold,lambda u=u: rep(u,struct.pack('<QII',0,0,0))).start(); continue
+    if op==1:
+        n=body.rstrip(b'\0')
+        if n==b'f.txt': rep(u,struct.pack('<QQQQII',2,0,0,0,0,0)+attr(2))
+        else: rep(u,err=2)
+    elif op==3: rep(u,struct.pack('<QII',0,0,0)+attr(node))
+    elif op in(14,27): rep(u,struct.pack('<QII',0,0,0))
+    elif op==15:
+        off=struct.unpack('<QQI',body[:20])[1]; rep(u,b'hello\n'[off:])
+    elif op==28:
+        off=struct.unpack('<QQI',body[:20])[1]; rep(u,b'' if off else ent(1,1,4,b'.')+ent(1,2,4,b'..')+ent(2,3,8,b'f.txt'))
+    elif op in(18,29,25): rep(u)
+    else: rep(u,err=38)
+"#,
+        )
+        .unwrap();
+        let mut fuse_child = Command::new("python3")
+            .args([fuse_py.to_str().unwrap(), mnt.to_str().unwrap(), "7.5"])
+            .spawn()
+            .unwrap();
+        for _ in 0..40 {
+            if mnt.join("f.txt").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(mnt.join("f.txt").exists(), "FUSE mount did not appear");
+
+        let setup = daemon_setup(root.path(), &wt_stuck.repo, "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-stuck",
+            Some(&wt_stuck.repo),
+            &wt_stuck.worktree,
+            Some(("feat/stuck", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        insert_thread(
+            &db,
+            "t-ok",
+            Some(&wt_ok.repo),
+            &wt_ok.worktree,
+            Some(("feat/ok", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+
+        let mut stuck_handles = Vec::new();
+        for _ in 0..4 {
+            let s = socket.clone();
+            let e = epoch.clone();
+            stuck_handles.push(std::thread::spawn(move || {
+                fleet::client::request(
+                    &s,
+                    &json!({"method": "desktop-agent-change", "params": {"epoch": e, "thread": "t-stuck"}}),
+                    15_000,
+                )
+            }));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(400));
+
+        // While 4 reads are blocked inside FUSE opendir, the daemon must still answer status fast.
+        let t0 = std::time::Instant::now();
+        let st = tokio::task::spawn_blocking({
+            let s = socket.clone();
+            move || fleet::client::request(&s, &json!({"method": "status"}), 2_000)
+        })
+        .await
+        .unwrap();
+        assert!(st.is_ok(), "status failed while reads were blocked: {st:?}");
+        assert!(
+            t0.elapsed() < std::time::Duration::from_millis(800),
+            "daemon froze for {:?} during blocking FUSE read",
+            t0.elapsed()
+        );
+
+        // Wait for the 4 stuck reads to hit their 5s deadline and return unavailable.
+        for h in stuck_handles {
+            let r = tokio::task::spawn_blocking(move || h.join().unwrap())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(r["result"]["state"], "unavailable", "{r}");
+        }
+
+        // Permits must remain held by the 4 stuck blocking threads until FUSE releases at 7.5s.
+        let fifth = std::thread::spawn({
+            let s = socket.clone();
+            let e = epoch.clone();
+            move || {
+                fleet::client::request(
+                    &s,
+                    &json!({"method": "desktop-agent-change", "params": {"epoch": e, "thread": "t-ok"}}),
+                    15_000,
+                )
+            }
+        });
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        assert!(
+            !fifth.is_finished(),
+            "5th read bypassed concurrency cap while 4 blocking reads were still stuck"
+        );
+
+        // Once FUSE releases at 7.5s, permits free and the 5th read completes ok.
+        let r5 = tokio::task::spawn_blocking(move || fifth.join().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r5["result"]["state"], "ok", "{r5}");
+
+        let _ = Command::new("fusermount3")
+            .args(["-u", "-z", mnt.to_str().unwrap()])
+            .status();
+        let _ = fuse_child.kill();
+        let _ = fuse_child.wait();
+        daemon.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn redacts_moved_secret_in_large_tree_and_fails_closed_on_ls_tree_error() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/bigtree");
+        let w = wt.worktree.to_str().unwrap();
+        let dist = wt.worktree.join("packages/some-package-name/dist");
+        fs::create_dir_all(&dist).unwrap();
+        for i in 0..15_000 {
+            fs::write(dist.join(format!("file-number-{i:06}.js")), "x").unwrap();
+        }
+        fs::create_dir_all(wt.worktree.join("zz")).unwrap();
+        fs::write(wt.worktree.join("zz/.env"), "API=CANARY_BIGTREE_ENV\n").unwrap();
+        git(w, &["add", "-f", "."]);
+        git(w, &["commit", "--quiet", "-m", "many"]);
+        git(w, &["push", "--quiet", "origin", "HEAD:main"]);
+        fs::rename(
+            wt.worktree.join("zz/.env"),
+            wt.worktree.join("zz/plain.txt"),
+        )
+        .unwrap();
+
+        let setup = daemon_setup(root.path(), &wt.repo, "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-big",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/bigtree", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-big"}})).await;
+        assert_eq!(r["result"]["state"], "ok", "{r}");
+        assert!(
+            !r.to_string().contains("CANARY_BIGTREE_ENV"),
+            "moved secret leaked in large repo: {r}"
+        );
+        let plain = r["result"]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["path"] == "zz/plain.txt")
+            .unwrap();
+        assert_eq!(plain["secret"], true, "{r}");
+        assert!(plain["patch"].is_null(), "{r}");
+        daemon.stop().await.unwrap();
+
+        // Fail closed when ls-tree fails: no unverified patch may be returned.
+        let root2 = temp_dir();
+        let wt2 = WorktreeRepo::new(root2.path(), "feat/lserr");
+        fs::write(wt2.worktree.join("keep.txt"), "changed\n").unwrap();
+        let wrap = root2.path().join("git-ls-fail");
+        fs::write(
+            &wrap,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = ls-tree ] && exit 1; done\nexec {} \"$@\"\n",
+                git_path()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&wrap, fs::Permissions::from_mode(0o755)).unwrap();
+        let setup2 = daemon_setup_with_git(root2.path(), &wt2.repo, wrap.to_str().unwrap(), "");
+        let daemon2 = start_daemon(setup2.options()).await.unwrap();
+        let socket2 = daemon2.socket_path.clone();
+        let db2 = Storage::open(setup2.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch2 = db2.journal_epoch().unwrap();
+        insert_thread(
+            &db2,
+            "t-lserr",
+            Some(&wt2.repo),
+            &wt2.worktree,
+            Some(("feat/lserr", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r2 = call(&socket2, json!({"method": "desktop-agent-change", "params": {"epoch": epoch2, "thread": "t-lserr"}})).await;
+        assert_eq!(r2["result"]["state"], "ok", "{r2}");
+        assert_eq!(r2["result"]["partial"], true, "{r2}");
+        assert!(r2["result"]["files"][0]["patch"].is_null(), "{r2}");
+        assert_eq!(r2["result"]["files"][0]["partial"], true, "{r2}");
+        daemon2.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn startup_sweep_and_scratch_never_follow_symlinks_or_touch_non_req_dirs() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/sweep");
+        fs::write(wt.worktree.join("keep.txt"), "z\n").unwrap();
+        let precious = root.path().join("precious");
+        fs::create_dir_all(precious.join("sub")).unwrap();
+        fs::create_dir_all(precious.join("req-fake")).unwrap();
+        fs::write(precious.join("sub/f"), "keep").unwrap();
+        fs::write(precious.join("req-fake/g"), "keep").unwrap();
+        fs::set_permissions(&precious, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let setup = daemon_setup(root.path(), &wt.repo, "");
+        fs::create_dir_all(setup.data_dir()).unwrap();
+        symlink(&precious, setup.data_dir().join("draft-change")).unwrap();
+
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        assert!(
+            precious.join("sub/f").exists(),
+            "startup sweep followed symlink"
+        );
+        assert!(
+            precious.join("req-fake/g").exists(),
+            "startup sweep deleted inside symlinked target"
+        );
+        assert_eq!(
+            fs::metadata(&precious).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-sweep",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/sweep", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-sweep"}})).await;
+        assert_eq!(r["result"], json!({"version": 1, "state": "unavailable"}));
+        assert_eq!(
+            fs::metadata(&precious).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "request chmod'd symlink target"
+        );
+        daemon.stop().await.unwrap();
+
+        // Real runtime_dir: startup removes only real req-* dirs, never other names or symlinks.
+        fs::remove_file(setup.data_dir().join("draft-change")).unwrap();
+        let rt = setup.data_dir().join("draft-change");
+        fs::create_dir_all(rt.join("req-stale")).unwrap();
+        fs::create_dir_all(rt.join("keep-me")).unwrap();
+        fs::write(rt.join("keep-me/x"), "stay").unwrap();
+        symlink(&precious, rt.join("req-link")).unwrap();
+        let daemon2 = start_daemon(setup.options()).await.unwrap();
+        assert!(!rt.join("req-stale").exists());
+        assert!(rt.join("keep-me/x").exists());
+        assert!(precious.join("sub/f").exists());
+        daemon2.stop().await.unwrap();
+    });
+}
+
+#[test]
+fn handles_many_shared_indices_and_symlinked_info_exclude() {
+    run(async {
+        let root = temp_dir();
+        let wt = WorktreeRepo::new(root.path(), "feat/splitmany");
+        let w = wt.worktree.to_str().unwrap();
+        git(w, &["config", "splitIndex.maxPercentChange", "0"]);
+        git(w, &["update-index", "--split-index"]);
+        for i in 1..=6 {
+            fs::write(wt.worktree.join(format!("f{i}.txt")), format!("{i}\n")).unwrap();
+            git(w, &["add", &format!("f{i}.txt")]);
+            git(
+                w,
+                &[
+                    "-c",
+                    "splitIndex.maxPercentChange=0",
+                    "commit",
+                    "--quiet",
+                    "-m",
+                    &format!("c{i}"),
+                ],
+            );
+        }
+        let ext_ex = root.path().join("ext-exclude");
+        fs::write(&ext_ex, "*.log\n").unwrap();
+        let info_ex = wt.repo.join(".git/info/exclude");
+        let _ = fs::remove_file(&info_ex);
+        symlink(&ext_ex, &info_ex).unwrap();
+        fs::write(wt.worktree.join("keep.txt"), "changed\n").unwrap();
+
+        let setup = daemon_setup(root.path(), &wt.repo, "");
+        let daemon = start_daemon(setup.options()).await.unwrap();
+        let socket = daemon.socket_path.clone();
+        let db = Storage::open(setup.data_dir().join("fleet.sqlite")).unwrap();
+        let epoch = db.journal_epoch().unwrap();
+        insert_thread(
+            &db,
+            "t-splitmany",
+            Some(&wt.repo),
+            &wt.worktree,
+            Some(("feat/splitmany", "origin/main")),
+            ThreadKind::Thread,
+            ThreadState::Working,
+        );
+        let r = call(&socket, json!({"method": "desktop-agent-change", "params": {"epoch": epoch, "thread": "t-splitmany"}})).await;
+        assert_eq!(r["result"]["state"], "ok", "{r}");
+        assert_eq!(r["result"]["partial"], true, "{r}");
+        assert!(
+            r["result"]["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["path"] == "keep.txt"),
+            "{r}"
+        );
         daemon.stop().await.unwrap();
     });
 }

@@ -2,8 +2,10 @@
 //!
 //! Only identity reads (`rev-parse`, `merge-base`, registration) touch the
 //! repository itself; listing and diffing run against a private minimal
-//! `GIT_DIR` written by Fleet, and patches run in a private `GIT_WORK_TREE`
-//! populated by a no-follow regular-file reader.
+//! `GIT_DIR` written by Fleet (with private `objects` and the repository's
+//! objects mounted as an alternate), and patches and counts run in a private
+//! `GIT_WORK_TREE` populated by a no-follow regular-file reader on a blocking
+//! worker thread under the request deadline and concurrency permit.
 
 use super::ahead_sandbox::CREDENTIAL_NAMES;
 use super::dispatch::Dispatcher;
@@ -16,20 +18,22 @@ use crate::peer::native::{kill, open_at_bytes};
 use crate::storage::db::{DispatchState, Storage, ThreadKind, ThreadRecord, ThreadState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
+use std::fmt::Write as _;
 use std::fs::{self, DirBuilder, File};
 use std::io::{ErrorKind, Read, Write};
+use std::ops::ControlFlow;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, timeout_at};
 
 pub const METHOD: &str = "desktop-agent-change";
@@ -40,6 +44,9 @@ const MAX_PATH_BYTES: usize = 1024;
 const MAX_PATCH_CHARS: usize = 4000;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_META_BYTES: usize = 1024 * 1024;
+const MAX_TREE_SCAN_BYTES: usize = 64 * 1024 * 1024;
+const MAX_TREE_ENTRY_BYTES: usize = 64 * 1024;
+const MAX_SECRET_BLOBS: usize = 16_384;
 const MAX_CHILDREN: usize = 32;
 const CONCURRENCY: usize = 4;
 const ID_FLAGS: &str = "--no-pager --no-optional-locks --no-replace-objects \
@@ -49,6 +56,7 @@ const PRIV_FLAGS: &str =
     "--no-pager --no-optional-locks --no-replace-objects -c core.attributesFile=/dev/null";
 const DIFF_BASE: &str = "diff-index --no-ext-diff --no-textconv --no-color \
     --ignore-submodules=dirty --submodule=short -M";
+const STATUS_FLAGS: &str = "--no-pager --no-replace-objects -c core.attributesFile=/dev/null";
 const STATUS_BASE: &str = "status --porcelain=v1 -z --untracked-files=all --ignored=no \
     --ignore-submodules=dirty --no-renames";
 const COMMON_ENV: &str = "LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
@@ -66,8 +74,8 @@ struct Request {
     page: Option<usize>,
 }
 
-#[derive(Debug, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FileEntry {
     path: String,
     previous_path: Option<String>,
@@ -81,6 +89,31 @@ struct FileEntry {
     secret: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Reply {
+    version: u8,
+    state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uncommitted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    partial: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    files: Option<Vec<FileEntry>>,
+}
+
 #[derive(Default)]
 struct RawFile {
     raw_path: Vec<u8>,
@@ -89,20 +122,21 @@ struct RawFile {
     gitlink: bool,
     src_oid: Vec<u8>,
     dst_oid: Vec<u8>,
-    additions: Option<u64>,
-    deletions: Option<u64>,
-    binary: bool,
     tracked: bool,
-    need_numstat: bool,
 }
 
 type Env = Vec<(OsString, OsString)>;
-type NumstatMap = BTreeMap<(Option<Vec<u8>>, Vec<u8>), Option<(u64, u64)>>;
 enum WorktreeRead {
     File(Vec<u8>, bool),
     TooLarge,
     NonRegular,
     Missing,
+}
+enum StagedSlot {
+    Tracked(PathBuf),
+    Untracked(Vec<u8>),
+    TooLarge,
+    None,
 }
 enum GitRaw {
     Exited(Option<i32>, Vec<u8>),
@@ -132,9 +166,7 @@ impl DraftChange {
         git: String,
         runtime_dir: PathBuf,
     ) -> Self {
-        for e in fs::read_dir(&runtime_dir).into_iter().flatten().flatten() {
-            let _ = fs::remove_dir_all(e.path());
-        }
+        sweep_runtime_dir(&runtime_dir);
         Self {
             storage,
             dispatcher,
@@ -175,17 +207,6 @@ impl DraftChange {
         let Some(repo) = t.repo.as_deref().filter(|_| held) else {
             return Ok(state("refused"));
         };
-        let missing = if t.state == ThreadState::Starting {
-            "unavailable"
-        } else {
-            "gone"
-        };
-        let dir = Path::new(&t.dir);
-        let wt = match linked_worktree(Path::new(repo), dir) {
-            Ok(wt) => wt,
-            Err(LinkedWorktreeError::Gone) => return Ok(state(missing)),
-            Err(LinkedWorktreeError::Refused) => return Ok(state("refused")),
-        };
         let Some(base) = t.base.as_deref() else {
             return Ok(state("unavailable"));
         };
@@ -196,27 +217,53 @@ impl DraftChange {
         {
             return Ok(state("refused"));
         }
+        let missing = if t.state == ThreadState::Starting {
+            "unavailable"
+        } else {
+            "gone"
+        };
         let deadline = Instant::now() + Duration::from_secs(5);
-        let _permit = tokio::select! {
+        let permit = tokio::select! {
             biased;
             () = sig.wait_aborted() => return Err(cancel()),
             p = timeout_at(deadline, Arc::clone(&self.slots).acquire_owned()) => match p {
-                Ok(Ok(p)) => p,
+                Ok(Ok(p)) => Arc::new(p),
                 _ => return Ok(state("unavailable")),
             }
         };
-        match self.read_local(dir, &wt, base, page, deadline, &sig).await {
+        let (repo_p, dir_p) = (PathBuf::from(repo), PathBuf::from(&t.dir));
+        let wt = match run_blocking(deadline, &sig, &permit, move || {
+            linked_worktree(&repo_p, &dir_p).map_err(|e| match e {
+                LinkedWorktreeError::Gone => ReadError::Gone,
+                LinkedWorktreeError::Refused => ReadError::Refused,
+            })
+        })
+        .await
+        {
+            Ok(wt) => wt,
+            Err(ReadError::Cancelled) => return Err(cancel()),
+            Err(ReadError::Gone) => return Ok(state(missing)),
+            Err(ReadError::Refused) => return Ok(state("refused")),
+            Err(ReadError::Unavailable) => return Ok(state("unavailable")),
+        };
+        let dir = Path::new(&t.dir);
+        match self
+            .read_local(dir, &wt, base, page, deadline, &sig, &permit)
+            .await
+        {
             Ok(v) => Ok(v),
             Err(ReadError::Cancelled) => Err(cancel()),
             Err(ReadError::Gone) => Ok(state(missing)),
             Err(ReadError::Refused) => Ok(state("refused")),
-            Err(ReadError::Unavailable) => Ok(state(
-                if fs::symlink_metadata(dir).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
-                    missing
-                } else {
-                    "unavailable"
-                },
-            )),
+            Err(ReadError::Unavailable) => {
+                let d = dir.to_path_buf();
+                let gone = run_blocking(deadline, &sig, &permit, move || {
+                    Ok(fs::symlink_metadata(&d).is_err_and(|e| e.kind() == ErrorKind::NotFound))
+                })
+                .await
+                .unwrap_or(false);
+                Ok(state(if gone { missing } else { "unavailable" }))
+            }
         }
     }
 
@@ -245,7 +292,7 @@ impl DraftChange {
             r = self.dispatcher.ask(&d.ssh, super::machine::CALL, req, Duration::from_secs(10)) => r,
         };
         match ans {
-            Ok(v) if valid_remote_reply(&v) => Ok(v),
+            Ok(v) => Ok(sanitize_remote_reply(v).unwrap_or_else(|| state("unavailable"))),
             Err(LinkError::Answered { code, .. }) if code == "refused" || code == "forbidden" => {
                 Ok(state("refused"))
             }
@@ -256,6 +303,7 @@ impl DraftChange {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn read_local(
         &self,
         dir: &Path,
@@ -264,6 +312,7 @@ impl DraftChange {
         page: usize,
         deadline: Instant,
         signal: &AbortSignal,
+        permit: &Arc<OwnedSemaphorePermit>,
     ) -> Result<Value, ReadError> {
         let mut r = GitRunner {
             git: &self.git,
@@ -272,21 +321,37 @@ impl DraftChange {
             signal,
         };
         let (head, base) = r.resolve_commits(dir, base_ref).await?;
-        let scratch = ScratchDir::create(&self.runtime_dir)?;
+        let rt = self.runtime_dir.clone();
+        let scratch = Arc::new(
+            run_blocking(deadline, signal, permit, move || ScratchDir::create(&rt)).await?,
+        );
         let global_ign = r.resolve_global_ignore(&scratch.0).await?;
         let sha256 = head.len() == 64;
-        let (priv_git, exclude) =
-            setup_private_git(&scratch.0, wt, &head, sha256, global_ign.as_deref())?;
-        let objs = wt.common.join("objects");
-        let list_env = priv_env(&priv_git, &objs, dir);
-        let repo_env = priv_env(&priv_git, &objs, &scratch.0);
+        let (priv_git, exclude, excl_partial) = run_blocking(deadline, signal, permit, {
+            let (s, wt, h) = (Arc::clone(&scratch), wt.clone(), head.clone());
+            move || setup_private_git(&s.0, &wt, &h, sha256, global_ign.as_deref())
+        })
+        .await?;
+        let (list_env, repo_env) = (priv_env(&priv_git, dir), priv_env(&priv_git, &scratch.0));
 
-        let mut partial = false;
+        let mut partial = excl_partial;
         let mut ex = OsString::from("core.excludesFile=");
         ex.push(&exclude);
         let mut s_args = vec![OsString::from("-c"), ex];
         s_args.extend(STATUS_BASE.split_whitespace().map(OsString::from));
-        let st_raw = r.run_list(dir, &s_args, &list_env, &mut partial).await?;
+        let mut st_env = list_env.clone();
+        st_env.push(("GIT_OPTIONAL_LOCKS".into(), "1".into()));
+        let st_raw = match r
+            .run(dir, STATUS_FLAGS, &s_args, &st_env, MAX_META_BYTES)
+            .await?
+        {
+            GitRaw::Exited(Some(0), b) => b,
+            GitRaw::Truncated(b) => {
+                partial = true;
+                trim_nul(&b).to_vec()
+            }
+            GitRaw::Exited(..) => return Err(ReadError::Unavailable),
+        };
         let st_it = st_raw.split(|&b| b == 0).filter(|e| !e.is_empty());
         let uncommitted = st_it.clone().next().is_some();
         let untracked: Vec<Vec<u8>> = st_it
@@ -296,20 +361,7 @@ impl DraftChange {
 
         let raw_args = diff_args(&["--raw", "-z", &base, "--"]);
         let raw_b = r.run_list(dir, &raw_args, &list_env, &mut partial).await?;
-        let num_args = diff_args(&["--numstat", "-z", &base, "--"]);
-        let num = match r
-            .run(dir, PRIV_FLAGS, &num_args, &list_env, MAX_META_BYTES)
-            .await?
-        {
-            GitRaw::Exited(Some(0), b) => Some((false, parse_numstat_z(&b))),
-            GitRaw::Truncated(b) => {
-                partial = true;
-                Some((true, parse_numstat_z(trim_nul(&b))))
-            }
-            GitRaw::Exited(..) => None,
-        };
-
-        let mut all = parse_tracked_raw(&raw_b, num.as_ref());
+        let mut all = parse_tracked_raw(&raw_b);
         let seen: HashSet<Vec<u8>> = all.iter().map(|i| i.raw_path.clone()).collect();
         for p in untracked {
             if !seen.contains(&p) {
@@ -329,36 +381,50 @@ impl DraftChange {
         let end = (start + PAGE_SIZE).min(total);
         let slice = if start < total { &all[start..end] } else { &[] };
 
-        let sb = r
+        let (sb, sb_ok) = r
             .collect_secret_blobs(&scratch.0, &repo_env, &base, &head, sha256)
             .await?;
-        let root_fd = open_dir_nofollow(dir, ReadError::Refused)?;
         let ctx = PageCtx {
-            scratch: &scratch.0,
+            dir,
+            scratch: &scratch,
             priv_git: &priv_git,
-            objs: &objs,
             repo_env: &repo_env,
-            root_fd: &root_fd,
             base: &base,
             sb: &sb,
+            deadline,
+            signal,
+            permit,
         };
-        let files = ctx.build_entries(&mut r, slice).await?;
-
-        Ok(json!({
-            "version": 1, "state": "ok", "at": crate::time::iso_string(crate::time::now_ms()), "base": base, "head": head,
-            "uncommitted": uncommitted, "page": page, "total": total, "more": end < total, "partial": partial, "files": files,
-        }))
+        let files = ctx
+            .build_entries(&mut r, slice, sb_ok, &mut partial)
+            .await?;
+        serde_json::to_value(Reply {
+            version: 1,
+            state: "ok".into(),
+            at: Some(crate::time::iso_string(crate::time::now_ms())),
+            base: Some(base),
+            head: Some(head),
+            uncommitted: Some(uncommitted),
+            page: Some(page),
+            total: Some(total),
+            more: Some(end < total),
+            partial: Some(partial),
+            files: Some(files),
+        })
+        .map_err(|_| ReadError::Unavailable)
     }
 }
 
 struct PageCtx<'a> {
-    scratch: &'a Path,
+    dir: &'a Path,
+    scratch: &'a Arc<ScratchDir>,
     priv_git: &'a Path,
-    objs: &'a Path,
     repo_env: &'a Env,
-    root_fd: &'a File,
     base: &'a str,
     sb: &'a HashSet<Vec<u8>>,
+    deadline: Instant,
+    signal: &'a AbortSignal,
+    permit: &'a Arc<OwnedSemaphorePermit>,
 }
 
 fn finish_untracked(e: &mut FileEntry, bytes: &[u8], any_cut: bool) {
@@ -402,20 +468,12 @@ impl PageCtx<'_> {
         e: &mut FileEntry,
         path_cut: bool,
     ) -> Result<(), ReadError> {
-        let cached = item.gitlink;
         let owned;
-        let env = if cached {
-            self.repo_env
+        let (env, extra): (&Env, &[&str]) = if item.gitlink {
+            (self.repo_env, &["--cached", "--numstat"])
         } else {
-            owned = priv_env(self.priv_git, self.objs, wt);
-            &owned
-        };
-        let extra: &[&str] = if cached {
-            &["--cached"]
-        } else if item.need_numstat {
-            &["--numstat"]
-        } else {
-            &[]
+            owned = priv_env(self.priv_git, wt);
+            (&owned, &["--numstat"])
         };
         let mut args = os(&["--literal-pathspecs"]);
         args.extend(diff_args(extra));
@@ -427,7 +485,9 @@ impl PageCtx<'_> {
             self.base,
             "--",
         ]));
-        if !cached && let Some(prev) = &item.raw_previous {
+        if !item.gitlink
+            && let Some(prev) = &item.raw_previous
+        {
             args.push(OsStr::from_bytes(prev).into());
         }
         args.push(OsStr::from_bytes(&item.raw_path).into());
@@ -435,18 +495,18 @@ impl PageCtx<'_> {
         let bytes = match r.run(wt, PRIV_FLAGS, &args, env, 512 * 1024).await? {
             GitRaw::Exited(Some(0), b) => b,
             GitRaw::Truncated(_) => {
-                (e.additions, e.deletions, e.too_large) = (item.additions, item.deletions, true);
+                e.too_large = true;
                 return Ok(());
             }
             GitRaw::Exited(..) => return Ok(()),
         };
-        let (add, del, body, bin) = if !cached && item.need_numstat {
-            split_leading_numstat(&bytes)
-        } else {
-            (item.additions, item.deletions, bytes.as_slice(), false)
-        };
+        let (add, del, body, bin) = split_leading_numstat(&bytes);
         if bin {
             e.binary = true;
+            return Ok(());
+        }
+        if add.unwrap_or(0).saturating_add(del.unwrap_or(0)) > 10_000 {
+            (e.additions, e.deletions, e.too_large) = (add, del, true);
             return Ok(());
         }
         let old = item.raw_previous.as_deref().unwrap_or(&item.raw_path);
@@ -473,10 +533,12 @@ impl PageCtx<'_> {
         &self,
         r: &mut GitRunner<'_>,
         slice: &[RawFile],
+        mut sb_ok: bool,
+        top_partial: &mut bool,
     ) -> Result<Vec<FileEntry>, ReadError> {
         let has_sb = !self.sb.is_empty();
         let mut staged = HashMap::new();
-        if has_sb && slice.iter().any(|f| f.tracked) {
+        if sb_ok && has_sb && slice.iter().any(|f| f.tracked) {
             let mut args = os(&["--literal-pathspecs", "ls-files", "--stage", "-z", "--"]);
             args.extend(
                 slice
@@ -484,39 +546,39 @@ impl PageCtx<'_> {
                     .filter(|f| f.tracked)
                     .map(|f| OsStr::from_bytes(&f.raw_path).into()),
             );
-            if let Ok(b) = r
-                .run_list(self.scratch, &args, self.repo_env, &mut false)
+            let mut cut = false;
+            match r
+                .run_list(&self.scratch.0, &args, self.repo_env, &mut cut)
                 .await
             {
-                for e in b.split(|&c| c == 0) {
-                    if let Some(t) = e.iter().position(|&c| c == b'\t')
-                        && let Some(oid) = e[..t].split(|&c| c == b' ').nth(1)
-                    {
-                        staged
-                            .entry(e[t + 1..].to_vec())
-                            .or_insert_with(|| oid.to_vec());
+                Ok(b) if !cut => {
+                    for e in b.split(|&c| c == 0) {
+                        if let Some(t) = e.iter().position(|&c| c == b'\t')
+                            && let Some(oid) = e[..t].split(|&c| c == b' ').nth(1)
+                        {
+                            staged
+                                .entry(e[t + 1..].to_vec())
+                                .or_insert_with(|| oid.to_vec());
+                        }
                     }
                 }
+                Err(ReadError::Cancelled) => return Err(ReadError::Cancelled),
+                _ => sb_ok = false,
             }
         }
-        let work_root = self.scratch.join("work");
-        mkdir700(&work_root)?;
 
-        let (mut entries, mut work, mut to_hash) = (
-            Vec::with_capacity(slice.len()),
-            Vec::with_capacity(slice.len()),
-            Vec::new(),
-        );
         let prep = |b: &[u8]| {
             let raw = String::from_utf8_lossy(b);
             let (clean, cut) = clean_and_cut_path(&raw);
-            (
-                clean.clone(),
-                cut,
-                is_secret_path(&raw) || is_secret_path(&clean),
-            )
+            let sec = is_secret_path(&raw) || is_secret_path(&clean);
+            (clean, cut, sec)
         };
-        for (idx, item) in slice.iter().enumerate() {
+        let (mut entries, mut cuts, mut specs) = (
+            Vec::with_capacity(slice.len()),
+            Vec::with_capacity(slice.len()),
+            Vec::with_capacity(slice.len()),
+        );
+        for item in slice {
             let (path, p_cut, p_sec) = prep(&item.raw_path);
             let (prev, prev_cut, prev_sec) =
                 item.raw_previous
@@ -538,64 +600,37 @@ impl PageCtx<'_> {
                     || staged
                         .get(&item.raw_path)
                         .is_some_and(|o| self.sb.contains(o)));
-            let lines = item
-                .additions
-                .unwrap_or(0)
-                .saturating_add(item.deletions.unwrap_or(0));
-            let mut slot = (p_cut || prev_cut, None, None);
-            if p_sec || prev_sec || blob_sec {
+            let mode = if p_sec || prev_sec || blob_sec {
                 e.secret = true;
-            } else if item.tracked && item.binary {
-                e.binary = true;
-            } else if item.tracked && lines > 10_000 {
-                (e.additions, e.deletions, e.too_large) = (item.additions, item.deletions, true);
+                0u8
+            } else if !sb_ok {
+                *top_partial = true;
+                0
             } else if item.tracked && item.gitlink {
-                slot.1 = Some(self.scratch.to_path_buf());
+                1
+            } else if item.tracked && item.status == "removed" {
+                2
             } else {
-                let wt = work_root.join(idx.to_string());
-                mkdir700(&wt)?;
-                if item.tracked && item.status == "removed" {
-                    slot.1 = Some(wt);
-                } else {
-                    match read_regular_file(self.root_fd, &item.raw_path) {
-                        WorktreeRead::File(bytes, exec) => {
-                            let copied = (item.tracked || has_sb)
-                                .then(|| {
-                                    copy_to_wt(&wt, &item.raw_path, &bytes, item.tracked && exec)
-                                        .ok()
-                                })
-                                .flatten();
-                            if has_sb && let Some(p) = &copied {
-                                to_hash.push((idx, p.clone()));
-                            }
-                            if item.tracked {
-                                if copied.is_some() {
-                                    slot.1 = Some(wt);
-                                }
-                            } else {
-                                slot.2 = Some(bytes);
-                            }
-                        }
-                        WorktreeRead::TooLarge => {
-                            (e.additions, e.deletions, e.too_large) =
-                                (item.additions, item.deletions, true)
-                        }
-                        WorktreeRead::Missing if item.tracked => slot.1 = Some(wt),
-                        _ => {}
-                    }
-                }
-            }
+                3
+            };
             entries.push(e);
-            work.push(slot);
+            cuts.push(p_cut || prev_cut);
+            specs.push((item.raw_path.clone(), item.tracked, mode));
         }
 
+        let (slots, to_hash) = run_blocking(self.deadline, self.signal, self.permit, {
+            let (dir, scratch) = (self.dir.to_path_buf(), Arc::clone(self.scratch));
+            move || stage_page_work(&dir, &scratch.0, &specs, has_sb)
+        })
+        .await?;
+
         let mut blob_secrets = HashSet::new();
-        if !to_hash.is_empty() {
+        if sb_ok && !to_hash.is_empty() {
             let mut args = os(&["hash-object", "--no-filters", "--"]);
             args.extend(to_hash.iter().map(|(_, p)| p.as_os_str().to_owned()));
-            if let GitRaw::Exited(Some(0), out) = r
+            match r
                 .run(
-                    self.scratch,
+                    &self.scratch.0,
                     PRIV_FLAGS,
                     &args,
                     self.repo_env,
@@ -603,26 +638,121 @@ impl PageCtx<'_> {
                 )
                 .await?
             {
-                for ((idx, _), line) in to_hash.iter().zip(out.split(|&b| b == b'\n')) {
-                    if self.sb.contains(line.trim_ascii_end()) {
-                        blob_secrets.insert(*idx);
+                GitRaw::Exited(Some(0), out) => {
+                    for ((idx, _), line) in to_hash.iter().zip(out.split(|&b| b == b'\n')) {
+                        if self.sb.contains(line.trim_ascii_end()) {
+                            blob_secrets.insert(*idx);
+                        }
                     }
+                }
+                _ => {
+                    sb_ok = false;
+                    *top_partial = true;
                 }
             }
         }
 
-        for (idx, ((item, e), (any_cut, wt, bytes))) in
-            slice.iter().zip(entries.iter_mut()).zip(work).enumerate()
+        for (idx, (((item, e), any_cut), slot)) in slice
+            .iter()
+            .zip(entries.iter_mut())
+            .zip(cuts)
+            .zip(slots)
+            .enumerate()
         {
             if blob_secrets.contains(&idx) {
                 e.secret = true;
-            } else if let Some(wt) = wt {
-                self.diff_tracked(r, &wt, item, e, any_cut).await?;
-            } else if let Some(bytes) = bytes {
-                finish_untracked(e, &bytes, any_cut);
+            } else if !sb_ok {
+                *top_partial = true;
+            } else {
+                match slot {
+                    StagedSlot::Tracked(wt) => self.diff_tracked(r, &wt, item, e, any_cut).await?,
+                    StagedSlot::Untracked(bytes) => finish_untracked(e, &bytes, any_cut),
+                    StagedSlot::TooLarge => e.too_large = true,
+                    StagedSlot::None => {}
+                }
             }
         }
         Ok(entries)
+    }
+}
+
+fn stage_page_work(
+    dir: &Path,
+    scratch: &Path,
+    specs: &[(Vec<u8>, bool, u8)],
+    has_sb: bool,
+) -> Result<(Vec<StagedSlot>, Vec<(usize, PathBuf)>), ReadError> {
+    let work_root = scratch.join("work");
+    mkdir700(&work_root)?;
+    let root_fd = open_dir_nofollow(dir, ReadError::Refused)?;
+    let (mut slots, mut to_hash) = (Vec::with_capacity(specs.len()), Vec::new());
+    for (idx, (raw_path, tracked, mode)) in specs.iter().enumerate() {
+        let slot = match mode {
+            0 => StagedSlot::None,
+            1 => StagedSlot::Tracked(scratch.to_path_buf()),
+            2 => {
+                let wt = work_root.join(idx.to_string());
+                mkdir700(&wt)?;
+                StagedSlot::Tracked(wt)
+            }
+            _ => {
+                let wt = work_root.join(idx.to_string());
+                mkdir700(&wt)?;
+                match read_regular_file(&root_fd, raw_path) {
+                    WorktreeRead::File(bytes, exec) => {
+                        let copied = (*tracked || has_sb)
+                            .then(|| copy_to_wt(&wt, raw_path, &bytes, *tracked && exec).ok())
+                            .flatten();
+                        if has_sb && let Some(p) = &copied {
+                            to_hash.push((idx, p.clone()));
+                        }
+                        if *tracked {
+                            copied.map_or(StagedSlot::None, |_| StagedSlot::Tracked(wt))
+                        } else {
+                            StagedSlot::Untracked(bytes)
+                        }
+                    }
+                    WorktreeRead::TooLarge => StagedSlot::TooLarge,
+                    WorktreeRead::Missing if *tracked => StagedSlot::Tracked(wt),
+                    _ => StagedSlot::None,
+                }
+            }
+        };
+        slots.push(slot);
+    }
+    Ok((slots, to_hash))
+}
+
+async fn run_blocking<T: Send + 'static>(
+    deadline: Instant,
+    sig: &AbortSignal,
+    permit: &Arc<OwnedSemaphorePermit>,
+    f: impl FnOnce() -> Result<T, ReadError> + Send + 'static,
+) -> Result<T, ReadError> {
+    if Instant::now() >= deadline {
+        return Err(ReadError::Unavailable);
+    }
+    let hold = Arc::clone(permit);
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = hold;
+        f()
+    });
+    tokio::select! {
+        biased;
+        () = sig.wait_aborted() => Err(ReadError::Cancelled),
+        r = timeout_at(deadline, task) => r.ok().and_then(Result::ok).unwrap_or(Err(ReadError::Unavailable)),
+    }
+}
+
+fn sweep_runtime_dir(runtime_dir: &Path) {
+    if !fs::symlink_metadata(runtime_dir).is_ok_and(|m| m.file_type().is_dir()) {
+        return;
+    }
+    for e in fs::read_dir(runtime_dir).into_iter().flatten().flatten() {
+        if e.file_name().as_bytes().starts_with(b"req-") && e.file_type().is_ok_and(|t| t.is_dir())
+        {
+            let _ = fs::remove_dir_all(e.path());
+        }
     }
 }
 
@@ -630,12 +760,23 @@ impl PageCtx<'_> {
 struct ScratchDir(PathBuf);
 impl ScratchDir {
     fn create(runtime_dir: &Path) -> Result<Self, ReadError> {
-        let mut b = DirBuilder::new();
-        b.recursive(true)
-            .mode(0o700)
-            .create(runtime_dir)
-            .map_err(|_| ReadError::Unavailable)?;
-        let _ = fs::set_permissions(runtime_dir, fs::Permissions::from_mode(0o700));
+        let real_dir = |p| fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir());
+        match fs::symlink_metadata(runtime_dir) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                if let Some(p) = runtime_dir.parent() {
+                    let _ = fs::create_dir_all(p);
+                }
+                if let Err(e) = mkdir700(runtime_dir)
+                    && !real_dir(runtime_dir)
+                {
+                    return Err(e);
+                }
+            }
+            Ok(m) if m.file_type().is_dir() => {}
+            _ => return Err(ReadError::Unavailable),
+        }
+        let _ = open_dir_nofollow(runtime_dir, ReadError::Unavailable)?
+            .set_permissions(fs::Permissions::from_mode(0o700));
         let seq = REQUEST_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = runtime_dir.join(format!(
             "req-{}-{seq}-{}",
@@ -658,22 +799,75 @@ fn mkdir700(path: &Path) -> Result<(), ReadError> {
         .create(path)
         .map_err(|_| ReadError::Unavailable)
 }
-fn write_private(path: &Path, bytes: &[u8], mode: u32) -> Result<(), ReadError> {
+fn write_private(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    mtime: Option<SystemTime>,
+) -> Result<(), ReadError> {
     let mut f = File::options()
         .write(true)
         .create_new(true)
         .mode(mode)
         .open(path)
         .map_err(|_| ReadError::Unavailable)?;
-    f.write_all(bytes).map_err(|_| ReadError::Unavailable)
+    f.write_all(bytes).map_err(|_| ReadError::Unavailable)?;
+    if let Some(t) = mtime {
+        let _ = f.set_modified(t);
+    }
+    Ok(())
 }
-fn read_at_opt(dir: &File, name: &[u8], max: u64) -> Result<Option<Vec<u8>>, ReadError> {
+fn read_at_opt(
+    dir: &File,
+    name: &[u8],
+    max: u64,
+) -> Result<Option<(Vec<u8>, Option<SystemTime>)>, ReadError> {
     match open_at_bytes(dir, name, libc::O_RDONLY | libc::O_NONBLOCK)
         .and_then(|f| read_fd_bounded(f, max))
     {
-        Ok((b, _)) => Ok(Some(b)),
+        Ok((b, _, mtime)) => Ok(Some((b, mtime))),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(_) => Err(ReadError::Unavailable),
+    }
+}
+
+fn copy_shared_index(
+    real_fd: &File,
+    gd: &Path,
+    idx: &[u8],
+    sha256: bool,
+    rem: u64,
+) -> Result<(), ReadError> {
+    let oid_len = if sha256 { 32 } else { 20 };
+    if idx.len() < 12 + oid_len * 2 {
+        return Ok(());
+    }
+    let limit = idx.len() - oid_len;
+    let (mut pos, mut tries) = (limit.saturating_sub(8 + oid_len), 0usize);
+    loop {
+        if &idx[pos..pos + 4] == b"link"
+            && let Ok(raw_len) = idx[pos + 4..pos + 8].try_into()
+        {
+            let ext_len = u32::from_be_bytes(raw_len) as usize;
+            let oid = &idx[pos + 8..pos + 8 + oid_len];
+            if ext_len >= oid_len && pos + 8 + ext_len <= limit && oid.iter().any(|&b| b != 0) {
+                let mut name = String::from("sharedindex.");
+                for &b in oid {
+                    let _ = write!(name, "{b:02x}");
+                }
+                if let Some((sb, smtime)) = read_at_opt(real_fd, name.as_bytes(), rem)? {
+                    return write_private(&gd.join(&name), &sb, 0o600, smtime);
+                }
+                tries += 1;
+                if tries >= 4 {
+                    return Ok(());
+                }
+            }
+        }
+        if pos == 0 {
+            return Ok(());
+        }
+        pos -= 1;
     }
 }
 
@@ -683,46 +877,58 @@ fn setup_private_git(
     head: &str,
     sha256: bool,
     global_ignore: Option<&Path>,
-) -> Result<(PathBuf, PathBuf), ReadError> {
-    let gd = scratch.join("git");
-    for sub in [gd.as_path(), &gd.join("refs"), &gd.join("objects")] {
+) -> Result<(PathBuf, PathBuf, bool), ReadError> {
+    let (gd, obj_info) = (scratch.join("git"), scratch.join("git/objects/info"));
+    for sub in [
+        gd.as_path(),
+        &gd.join("refs"),
+        &gd.join("objects"),
+        &obj_info,
+    ] {
         mkdir700(sub)?;
     }
-    write_private(&gd.join("HEAD"), format!("{head}\n").as_bytes(), 0o600)?;
+    let real_objs = wt.common.join("objects");
+    let alt_b = real_objs.as_os_str().as_bytes();
+    if alt_b.contains(&b'\n') {
+        return Err(ReadError::Unavailable);
+    }
+    write_private(
+        &obj_info.join("alternates"),
+        &[alt_b, b"\n"].concat(),
+        0o600,
+        None,
+    )?;
+    write_private(
+        &gd.join("HEAD"),
+        format!("{head}\n").as_bytes(),
+        0o600,
+        None,
+    )?;
     let ext = if sha256 {
         "[extensions]\n\tobjectFormat = sha256\n"
     } else {
         ""
     };
     let cfg = format!(
-        "[core]\n\trepositoryformatversion = {}\n\tbare = false\n\tquotePath = false\n\tfsmonitor = false\n\tuntrackedCache = false\n\thooksPath = /dev/null\n\tpager = cat\n{ext}[advice]\n\tsparseIndexExpanded = false\n\tgraftFileDeprecated = false\n[diff]\n\texternal =\n\ttool =\n\tsubmodule = short\n\torderFile = /dev/null\n\tnoprefix = false\n\tmnemonicPrefix = false\n\trelative = false\n[status]\n\tsubmoduleSummary = false\n\trelativePaths = false\n[submodule]\n\trecurse = false\n[protocol]\n\tallow = never\n[credential]\n\thelper =\n",
+        "[core]\n\trepositoryformatversion = {}\n\tbare = false\n\tquotePath = false\n\tsparseCheckout = true\n\tfsmonitor = false\n\tuntrackedCache = false\n\thooksPath = /dev/null\n\tpager = cat\n{ext}[advice]\n\tsparseIndexExpanded = false\n\tgraftFileDeprecated = false\n[protocol]\n\tallow = never\n",
         usize::from(sha256)
     );
-    write_private(&gd.join("config"), cfg.as_bytes(), 0o600)?;
+    write_private(&gd.join("config"), cfg.as_bytes(), 0o600, None)?;
     let real_fd = open_dir_nofollow(&wt.gitdir, ReadError::Unavailable)?;
-    let mut names = vec![OsString::from("index")];
-    for e in fs::read_dir(&wt.gitdir).into_iter().flatten().flatten() {
-        let n = e.file_name();
-        if n.as_bytes()
-            .strip_prefix(b"sharedindex.")
-            .is_some_and(|o| matches!(o.len(), 40 | 64) && o.iter().all(u8::is_ascii_hexdigit))
-        {
-            names.push(n);
-        }
-    }
-    if names.len() > 5 {
-        return Err(ReadError::Unavailable);
-    }
-    let mut rem = 64 * 1024 * 1024u64;
-    for name in names {
-        if let Some(b) = read_at_opt(&real_fd, name.as_bytes(), rem)? {
-            rem = rem.saturating_sub(b.len() as u64);
-            write_private(&gd.join(&name), &b, 0o600)?;
-        }
+    let rem = 64 * 1024 * 1024u64;
+    if let Some((idx, mtime)) = read_at_opt(&real_fd, b"index", rem)? {
+        write_private(&gd.join("index"), &idx, 0o600, mtime)?;
+        copy_shared_index(
+            &real_fd,
+            &gd,
+            &idx,
+            sha256,
+            rem.saturating_sub(idx.len() as u64),
+        )?;
     }
     let mut excl = Vec::new();
     if let Some(p) = global_ignore
-        && let Ok((b, _)) = File::options()
+        && let Ok((b, _, _)) = File::options()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY | libc::O_CLOEXEC)
             .open(p)
@@ -733,19 +939,20 @@ fn setup_private_git(
             excl.push(b'\n');
         }
     }
+    let mut excl_partial = false;
     let common_fd = open_dir_nofollow(&wt.common, ReadError::Unavailable)?;
     match open_at_bytes(&common_fd, b"info", libc::O_RDONLY | libc::O_DIRECTORY) {
-        Ok(fd) => {
-            if let Some(b) = read_at_opt(&fd, b"exclude", 256 * 1024)? {
-                excl.extend_from_slice(&b);
-            }
-        }
+        Ok(fd) => match read_at_opt(&fd, b"exclude", 256 * 1024) {
+            Ok(Some((b, _))) => excl.extend_from_slice(&b),
+            Ok(None) => {}
+            Err(_) => excl_partial = true,
+        },
         Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(_) => return Err(ReadError::Unavailable),
+        Err(_) => excl_partial = true,
     }
     let excl_path = scratch.join("exclude");
-    write_private(&excl_path, &excl, 0o600)?;
-    Ok((gd, excl_path))
+    write_private(&excl_path, &excl, 0o600, None)?;
+    Ok((gd, excl_path, excl_partial))
 }
 
 fn copy_to_wt(wt: &Path, rel: &[u8], bytes: &[u8], exec: bool) -> Result<PathBuf, ReadError> {
@@ -758,7 +965,7 @@ fn copy_to_wt(wt: &Path, rel: &[u8], bytes: &[u8], exec: bool) -> Result<PathBuf
         }
     }
     target.push(OsStr::from_bytes(segs[segs.len() - 1]));
-    write_private(&target, bytes, if exec { 0o700 } else { 0o600 })?;
+    write_private(&target, bytes, if exec { 0o700 } else { 0o600 }, None)?;
     Ok(target)
 }
 
@@ -787,7 +994,7 @@ fn open_dir_nofollow(path: &Path, other_err: ReadError) -> Result<File, ReadErro
     })
 }
 
-fn read_fd_bounded(file: File, max: u64) -> std::io::Result<(Vec<u8>, bool)> {
+fn read_fd_bounded(file: File, max: u64) -> std::io::Result<(Vec<u8>, bool, Option<SystemTime>)> {
     let meta = file.metadata()?;
     if !meta.is_file() {
         return Err(std::io::Error::other("not regular"));
@@ -795,12 +1002,13 @@ fn read_fd_bounded(file: File, max: u64) -> std::io::Result<(Vec<u8>, bool)> {
     if meta.len() > max {
         return Err(ErrorKind::FileTooLarge.into());
     }
+    let (mtime, exec) = (meta.modified().ok(), meta.permissions().mode() & 0o111 != 0);
     let mut buf = Vec::with_capacity((meta.len() as usize).min(64 * 1024));
     file.take(max + 1).read_to_end(&mut buf)?;
     if buf.len() as u64 > max {
         return Err(ErrorKind::FileTooLarge.into());
     }
-    Ok((buf, meta.permissions().mode() & 0o111 != 0))
+    Ok((buf, exec, mtime))
 }
 
 /// Walks every path segment from `root` with `O_NOFOLLOW`, rejecting symlinks,
@@ -822,15 +1030,15 @@ fn read_regular_file(root: &File, rel: &[u8]) -> WorktreeRead {
             Err(e) if e.raw_os_error() == Some(libc::ENOENT) => return WorktreeRead::Missing,
             Err(_) => return WorktreeRead::NonRegular,
         };
-        let ok = next
+        if !next
             .metadata()
-            .is_ok_and(|m| m.dev() == dev && if leaf { m.is_file() } else { m.is_dir() });
-        if !ok {
+            .is_ok_and(|m| m.dev() == dev && if leaf { m.is_file() } else { m.is_dir() })
+        {
             return WorktreeRead::NonRegular;
         }
         if leaf {
             return match read_fd_bounded(next, MAX_FILE_BYTES) {
-                Ok((b, exec)) => WorktreeRead::File(b, exec),
+                Ok((b, exec, _)) => WorktreeRead::File(b, exec),
                 Err(e) if e.kind() == ErrorKind::FileTooLarge => WorktreeRead::TooLarge,
                 Err(_) => WorktreeRead::NonRegular,
             };
@@ -850,43 +1058,52 @@ fn clean_inline(s: &str, max: usize) -> bool {
     s.len() <= max && !s.chars().any(|c| c.is_control() || is_bidi(c))
 }
 
-/// Validates a remote machine's reply, enforcing sizes, OIDs, secret redaction and bidi/control rules.
-fn valid_remote_reply(v: &Value) -> bool {
-    if v["version"] != 1 {
-        return false;
+/// Validates and rebuilds a remote machine's reply through typed structs.
+fn sanitize_remote_reply(v: Value) -> Option<Value> {
+    let r: Reply = serde_json::from_value(v).ok()?;
+    if r.version != 1 {
+        return None;
     }
-    match v["state"].as_str() {
-        Some("refused" | "gone" | "unavailable") => return true,
-        Some("ok") => {}
-        _ => return false,
+    match r.state.as_str() {
+        "refused" | "gone" | "unavailable" => {
+            let extra = r.at.is_some()
+                || r.base.is_some()
+                || r.head.is_some()
+                || r.uncommitted.is_some()
+                || r.page.is_some()
+                || r.total.is_some()
+                || r.more.is_some()
+                || r.partial.is_some()
+                || r.files.is_some();
+            return (!extra).then(|| state(&r.state));
+        }
+        "ok" => {}
+        _ => return None,
     }
-    let Some(files) = v["files"].as_array() else {
-        return false;
-    };
-    let str_ok = |x: &Value, max| x.as_str().is_some_and(|s| clean_inline(s, max));
-    let bools = |o: &Value, ks: &[&str]| ks.iter().all(|k| o[k].is_boolean());
+    let files = r.files.as_ref()?;
     let patch_ok = |s: &str| s.chars().count() <= MAX_PATCH_CHARS && s.chars().all(ok_patch_char);
-    str_ok(&v["at"], 64)
-        && v["base"].as_str().is_some_and(is_oid)
-        && v["head"].as_str().is_some_and(is_oid)
-        && bools(v, &["uncommitted", "more", "partial"])
-        && v["page"]
-            .as_u64()
-            .is_some_and(|p| (1..=MAX_PAGES as u64).contains(&p))
-        && v["total"]
-            .as_u64()
-            .is_some_and(|t| t <= (PAGE_SIZE * MAX_PAGES) as u64)
+    let ok = r.at.as_deref().is_some_and(|s| clean_inline(s, 64))
+        && r.base.as_deref().is_some_and(is_oid)
+        && r.head.as_deref().is_some_and(is_oid)
+        && r.uncommitted.is_some()
+        && r.more.is_some()
+        && r.partial.is_some()
+        && r.page.is_some_and(|p| (1..=MAX_PAGES).contains(&p))
+        && r.total.is_some_and(|t| t <= PAGE_SIZE * MAX_PAGES)
         && files.len() <= PAGE_SIZE
         && files.iter().all(|f| {
-            str_ok(&f["path"], MAX_PATH_BYTES)
-                && (f["previousPath"].is_null() || str_ok(&f["previousPath"], MAX_PATH_BYTES))
-                && str_ok(&f["status"], 64)
-                && (f["additions"].is_null() || f["additions"].is_u64())
-                && (f["deletions"].is_null() || f["deletions"].is_u64())
-                && bools(f, &["partial", "binary", "tooLarge", "secret"])
-                && (f["patch"].is_null() || f["patch"].as_str().is_some_and(patch_ok))
-                && (f["secret"] != true || f["patch"].is_null())
-        })
+            let must_redact =
+                is_secret_path(&f.path) || f.previous_path.as_deref().is_some_and(is_secret_path);
+            clean_inline(&f.path, MAX_PATH_BYTES)
+                && f.previous_path
+                    .as_deref()
+                    .is_none_or(|p| clean_inline(p, MAX_PATH_BYTES))
+                && clean_inline(&f.status, 64)
+                && f.patch.as_deref().is_none_or(patch_ok)
+                && (!f.secret || f.patch.is_none())
+                && (!must_redact || (f.secret && f.patch.is_none()))
+        });
+    ok.then(|| serde_json::to_value(r).ok()).flatten()
 }
 
 fn ok_patch_char(c: char) -> bool {
@@ -908,12 +1125,12 @@ fn clean_and_cut_patch(raw: &str) -> (String, bool) {
     (out, it.next().is_some())
 }
 
-/// Whether `path` looks like a secret file (`.env`, private keys, credentials).
+/// Whether `path` looks like a secret file (`.env*`, private keys, credentials).
 pub(crate) fn is_secret_path(path: &str) -> bool {
-    const SEGMENTS: &str = ".ssh .aws .azure .gnupg .netrc _netrc .git-credentials .npmrc .pypirc .docker .kube .claude.json .htpasswd .pgpass .my.cnf .dockercfg";
+    const SEGMENTS: &str = ".ssh .aws .azure .gnupg .netrc _netrc .git-credentials .gitconfig .npmrc .pypirc .docker .kube .claude.json .htpasswd .pgpass .my.cnf .dockercfg";
     const EXTS: &str = ".pem .key .p12 .pfx .p8 .pkcs8 .pkcs12 .jks .keystore .kdbx .ppk .ovpn .age .gpg .tfvars .tfvars.json";
     const SSH: &str = "id_rsa id_dsa id_ecdsa id_ed25519 id_ecdsa_sk id_ed25519_sk";
-    const BASES: &str = "credentials credentials.json credentials.toml credentials.yml credentials.yaml secrets.json secrets.toml secrets.yml secrets.yaml secret.json secret.toml secret.yml secret.yaml tokens.json auth.json .token";
+    const BASES: &str = "credentials credentials.json credentials.toml credentials.yml credentials.yaml secrets.json secrets.toml secrets.yml secrets.yaml secret.json secret.toml secret.yml secret.yaml tokens.json auth.json .token terraform.tfstate";
 
     let lower = path.replace('\\', "/").to_ascii_lowercase();
     let segs: Vec<&str> = lower.split('/').filter(|s| !s.is_empty()).collect();
@@ -922,15 +1139,17 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
     };
     let wrapped = format!("/{lower}/");
     segs.iter().any(|&s| {
-        crate::config::schema::env_name(s)
-            || matches!(s, ".envrc" | ".dev.vars")
-            || s.ends_with(".env")
-            || s.starts_with(".env-")
+        s.starts_with(".env")
+            || s == ".dev.vars"
             || s.starts_with(".dev.vars.")
+            || s.ends_with(".env")
             || SEGMENTS.split(' ').any(|k| k == s)
-    }) || segs
-        .windows(2)
-        .any(|w| w[0] == ".cargo" && w[1].starts_with("credentials"))
+    }) || segs[..segs.len() - 1]
+        .iter()
+        .any(|&s| matches!(s, "secrets" | ".secrets"))
+        || segs
+            .windows(2)
+            .any(|w| w[0] == ".cargo" && w[1].starts_with("credentials"))
         || CREDENTIAL_NAMES.iter().any(|&cred| {
             let c = cred.to_ascii_lowercase();
             c.contains('/')
@@ -939,6 +1158,7 @@ pub(crate) fn is_secret_path(path: &str) -> bool {
         })
         || EXTS.split(' ').any(|e| base.ends_with(e))
         || BASES.split(' ').any(|b| b == base)
+        || base.starts_with("terraform.tfstate.")
         || (base.starts_with("service-account") && base.ends_with(".json"))
         || (!base.ends_with(".pub")
             && SSH.split(' ').any(|p| {
@@ -960,15 +1180,17 @@ fn diff_args(extra: &[&str]) -> Vec<OsString> {
         .collect()
 }
 
-fn priv_env(gd: &Path, objs: &Path, wt: &Path) -> Env {
-    let idx = gd.join("index");
-    let extra = [
-        ("GIT_DIR", gd.as_os_str()),
-        ("GIT_OBJECT_DIRECTORY", objs.as_os_str()),
-        ("GIT_INDEX_FILE", idx.as_os_str()),
-        ("GIT_WORK_TREE", wt.as_os_str()),
-    ];
-    git_env(COMMON_ENV, &extra)
+fn priv_env(gd: &Path, wt: &Path) -> Env {
+    let (idx, objs) = (gd.join("index"), gd.join("objects"));
+    git_env(
+        COMMON_ENV,
+        &[
+            ("GIT_DIR", gd.as_os_str()),
+            ("GIT_OBJECT_DIRECTORY", objs.as_os_str()),
+            ("GIT_INDEX_FILE", idx.as_os_str()),
+            ("GIT_WORK_TREE", wt.as_os_str()),
+        ],
+    )
 }
 
 fn git_env(pairs: &str, extra: &[(&str, &OsStr)]) -> Env {
@@ -1025,7 +1247,7 @@ impl GitRunner<'_> {
         );
         let mut pair = None;
         for pfx in if base.starts_with("refs/") {
-            &["", ""][..1]
+            &[""][..]
         } else {
             &["refs/remotes/", "refs/heads/"][..]
         } {
@@ -1100,37 +1322,59 @@ impl GitRunner<'_> {
         base: &str,
         head: &str,
         sha256: bool,
-    ) -> Result<HashSet<Vec<u8>>, ReadError> {
+    ) -> Result<(HashSet<Vec<u8>>, bool), ReadError> {
         let empty: &[u8] = if sha256 {
             b"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
         } else {
             b"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
         };
-        let mut blobs = HashSet::new();
+        let (mut blobs, mut complete) = (HashSet::new(), true);
         for tree in [Some(base), (head != base).then_some(head)]
             .into_iter()
             .flatten()
         {
+            let (mut rec, mut scanned, mut ok) = (Vec::new(), 0usize, true);
             let args = os(&["ls-tree", "-r", "-z", tree]);
-            let Ok(bytes) = self.run_list(scratch, &args, env, &mut false).await else {
-                continue;
-            };
-            for e in bytes.split(|&b| b == 0) {
-                let Some(tab) = e.iter().position(|&b| b == b'\t') else {
-                    continue;
-                };
-                let cols: Vec<&[u8]> = e[..tab].split(|&b| b == b' ').collect();
-                if let [_, b"blob", oid] = cols.as_slice()
-                    && *oid != empty
-                {
-                    let raw = String::from_utf8_lossy(&e[tab + 1..]);
-                    if is_secret_path(&raw) || is_secret_path(&clean_and_cut_path(&raw).0) {
-                        blobs.insert(oid.to_vec());
+            match self
+                .run_stream(scratch, PRIV_FLAGS, &args, env, MAX_META_BYTES, |chunk| {
+                    scanned += chunk.len();
+                    if scanned > MAX_TREE_SCAN_BYTES {
+                        ok = false;
+                        return ControlFlow::Break(());
                     }
+                    let mut rest = chunk;
+                    while let Some(nul) = rest.iter().position(|&b| b == 0) {
+                        if rec.len() + nul > MAX_TREE_ENTRY_BYTES {
+                            ok = false;
+                            return ControlFlow::Break(());
+                        }
+                        rec.extend_from_slice(&rest[..nul]);
+                        if !record_secret_blob(&rec, empty, &mut blobs) {
+                            ok = false;
+                            return ControlFlow::Break(());
+                        }
+                        rec.clear();
+                        rest = &rest[nul + 1..];
+                    }
+                    if rec.len() + rest.len() > MAX_TREE_ENTRY_BYTES {
+                        ok = false;
+                        return ControlFlow::Break(());
+                    }
+                    rec.extend_from_slice(rest);
+                    ControlFlow::Continue(())
+                })
+                .await
+            {
+                Ok(Some(0))
+                    if ok && (rec.is_empty() || record_secret_blob(&rec, empty, &mut blobs)) => {}
+                Err(ReadError::Cancelled) => return Err(ReadError::Cancelled),
+                _ => {
+                    complete = false;
+                    break;
                 }
             }
         }
-        Ok(blobs)
+        Ok((blobs, complete))
     }
 
     async fn run_list(
@@ -1158,6 +1402,33 @@ impl GitRunner<'_> {
         env: &Env,
         max_bytes: usize,
     ) -> Result<GitRaw, ReadError> {
+        let mut out = Vec::new();
+        let code = self
+            .run_stream(cwd, flags, args, env, max_bytes, |chunk| {
+                if out.len() + chunk.len() > max_bytes {
+                    out.extend_from_slice(&chunk[..max_bytes - out.len()]);
+                    ControlFlow::Break(())
+                } else {
+                    out.extend_from_slice(chunk);
+                    ControlFlow::Continue(())
+                }
+            })
+            .await?;
+        Ok(match code {
+            Some(c) => GitRaw::Exited(Some(c), out),
+            None => GitRaw::Truncated(out),
+        })
+    }
+
+    async fn run_stream(
+        &mut self,
+        cwd: &Path,
+        flags: &str,
+        args: &[OsString],
+        env: &Env,
+        max_err: usize,
+        on_out: impl FnMut(&[u8]) -> ControlFlow<()>,
+    ) -> Result<Option<i32>, ReadError> {
         let deadline = self.take_slot()?;
         let mut cmd = Command::new(self.git);
         cmd.args(flags.split_whitespace())
@@ -1178,47 +1449,70 @@ impl GitRunner<'_> {
         let res = tokio::select! {
             biased;
             () = self.signal.wait_aborted() => Err(ReadError::Cancelled),
-            r = timeout_at(deadline, read_and_wait(&mut child, max_bytes)) => r.unwrap_or(Err(ReadError::Unavailable)),
+            r = timeout_at(deadline, drain_child(&mut child, max_err, on_out)) => r.unwrap_or(Err(ReadError::Unavailable)),
         };
         drop(guard);
-        if !matches!(res, Ok(GitRaw::Exited(..))) {
+        if !matches!(res, Ok(Some(_))) {
             let _ = child.wait().await;
         }
         res
     }
 }
 
-async fn read_and_wait(child: &mut Child, max: usize) -> Result<GitRaw, ReadError> {
+async fn drain_child(
+    child: &mut Child,
+    max_err: usize,
+    mut on_out: impl FnMut(&[u8]) -> ControlFlow<()>,
+) -> Result<Option<i32>, ReadError> {
     let (Some(mut out_r), Some(mut err_r)) = (child.stdout.take(), child.stderr.take()) else {
         return Err(ReadError::Unavailable);
     };
-    let (mut out, mut err_n, mut o_open, mut e_open) = (Vec::new(), 0usize, true, true);
-    let (mut ob, mut eb) = ([0u8; 8192], [0u8; 4096]);
+    let (mut err_n, mut o_open, mut e_open) = (0usize, true, true);
+    let (mut ob, mut eb) = ([0u8; 16384], [0u8; 4096]);
     while o_open || e_open {
         tokio::select! {
             r = out_r.read(&mut ob), if o_open => match r {
                 Ok(0) | Err(_) => o_open = false,
-                Ok(n) if out.len() + n > max => { out.extend_from_slice(&ob[..max - out.len()]); return Ok(GitRaw::Truncated(out)); }
-                Ok(n) => out.extend_from_slice(&ob[..n]),
+                Ok(n) if on_out(&ob[..n]).is_break() => return Ok(None),
+                Ok(_) => {}
             },
             r = err_r.read(&mut eb), if e_open => match r {
                 Ok(0) | Err(_) => e_open = false,
-                Ok(n) => { err_n += n; if err_n > max { return Ok(GitRaw::Truncated(out)); } }
+                Ok(n) => { err_n += n; if err_n > max_err { return Ok(None); } }
             },
         }
     }
     child
         .wait()
         .await
-        .map(|s| GitRaw::Exited(s.code(), out))
+        .map(|s| Some(s.code().unwrap_or(1)))
         .map_err(|_| ReadError::Unavailable)
+}
+
+fn record_secret_blob(entry: &[u8], empty: &[u8], blobs: &mut HashSet<Vec<u8>>) -> bool {
+    let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+        return true;
+    };
+    let cols: Vec<&[u8]> = entry[..tab].split(|&b| b == b' ').collect();
+    if let [_, b"blob", oid] = cols.as_slice()
+        && *oid != empty
+    {
+        let raw = String::from_utf8_lossy(&entry[tab + 1..]);
+        if is_secret_path(&raw) || is_secret_path(&clean_and_cut_path(&raw).0) {
+            if !blobs.contains(*oid) && blobs.len() >= MAX_SECRET_BLOBS {
+                return false;
+            }
+            blobs.insert(oid.to_vec());
+        }
+    }
+    true
 }
 
 fn trim_nul(b: &[u8]) -> &[u8] {
     b.iter().rposition(|&x| x == 0).map_or(&[], |i| &b[..i])
 }
 
-fn parse_tracked_raw(raw: &[u8], numstat: Option<&(bool, NumstatMap)>) -> Vec<RawFile> {
+fn parse_tracked_raw(raw: &[u8]) -> Vec<RawFile> {
     let mut files = Vec::new();
     let mut fields = raw.split(|&b| b == 0);
     while let Some(hdr) = fields.next() {
@@ -1249,19 +1543,6 @@ fn parse_tracked_raw(raw: &[u8], numstat: Option<&(bool, NumstatMap)>) -> Vec<Ra
             };
             (st, None, path.to_vec())
         };
-        let stat = numstat.map(|(part, c)| {
-            (
-                part,
-                c.get(&(prev.clone(), path.clone()))
-                    .or_else(|| c.get(&(None, path.clone()))),
-            )
-        });
-        let (additions, deletions, binary, need_numstat) = match stat {
-            Some((_, Some(None))) => (None, None, true, false),
-            Some((_, Some(Some((a, d))))) => (Some(*a), Some(*d), false, false),
-            Some((false, None)) => continue,
-            _ => (None, None, false, true),
-        };
         files.push(RawFile {
             raw_path: path,
             raw_previous: prev,
@@ -1269,11 +1550,7 @@ fn parse_tracked_raw(raw: &[u8], numstat: Option<&(bool, NumstatMap)>) -> Vec<Ra
             gitlink: *sm == b"160000" || *dm == b"160000",
             src_oid: soid.to_vec(),
             dst_oid: doid.to_vec(),
-            additions,
-            deletions,
-            binary,
             tracked: true,
-            need_numstat,
         });
     }
     files
@@ -1291,25 +1568,6 @@ fn parse_numstat_line(line: &[u8]) -> Option<(Option<(u64, u64)>, &[u8])> {
         ))
     };
     Some((stat, rest))
-}
-
-fn parse_numstat_z(raw: &[u8]) -> NumstatMap {
-    let (mut map, mut fields) = (BTreeMap::new(), raw.split(|&b| b == 0));
-    while let Some(entry) = fields.next() {
-        let Some((stat, rest)) = parse_numstat_line(entry) else {
-            continue;
-        };
-        let key = if rest.is_empty() {
-            let (Some(old), Some(new)) = (fields.next(), fields.next()) else {
-                break;
-            };
-            (Some(old.to_vec()), new.to_vec())
-        } else {
-            (None, rest.to_vec())
-        };
-        map.insert(key, stat);
-    }
-    map
 }
 
 fn split_leading_numstat(raw: &[u8]) -> (Option<u64>, Option<u64>, &[u8], bool) {
@@ -1406,6 +1664,13 @@ mod tests {
             ".env",
             ".env.local",
             ".env-prod",
+            ".env_prod",
+            ".env.prod (copy)",
+            ".env~",
+            ".gitconfig",
+            "terraform.tfstate",
+            "terraform.tfstate.backup",
+            "secrets/db.txt",
             ".dev.vars",
             ".dev.vars.local",
             "infra/terraform.tfvars",
@@ -1509,7 +1774,7 @@ mod tests {
     }
 
     #[test]
-    fn valid_remote_reply_enforces_sizes_bidi_control_and_secret_invariants() {
+    fn sanitize_remote_reply_enforces_sizes_bidi_control_and_secret_invariants() {
         let valid = json!({
             "version": 1, "state": "ok", "at": "2027-01-01T00:00:00.000Z",
             "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1522,17 +1787,29 @@ mod tests {
                 "binary": false, "tooLarge": false, "secret": false
             }]
         });
-        assert!(valid_remote_reply(&valid));
+        assert!(sanitize_remote_reply(valid.clone()).is_some());
+        for s in ["refused", "gone", "unavailable"] {
+            assert_eq!(sanitize_remote_reply(state(s)), Some(state(s)));
+        }
         for mutator in [
             |v: &mut Value| v["files"][0]["path"] = json!("a/\u{202E}b.rs"),
             |v: &mut Value| v["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\u{2066}x"),
             |v: &mut Value| v["files"][0]["patch"] = json!("x".repeat(4001)),
             |v: &mut Value| v["files"][0]["secret"] = json!(true),
+            |v: &mut Value| v["extra"] = json!(1),
+            |v: &mut Value| v["files"][0]["extra"] = json!(1),
+            |v: &mut Value| v["files"][0]["path"] = json!(".env"),
         ] {
             let mut bad = valid.clone();
             mutator(&mut bad);
-            assert!(!valid_remote_reply(&bad), "{bad}");
+            assert!(sanitize_remote_reply(bad.clone()).is_none(), "{bad}");
         }
+        assert!(
+            sanitize_remote_reply(json!({"version": 1, "state": "refused", "files": []})).is_none()
+        );
+        assert!(
+            sanitize_remote_reply(json!({"version": 1, "state": "gone", "extra": 1})).is_none()
+        );
     }
 
     #[test]
@@ -1549,5 +1826,48 @@ mod tests {
             read_regular_file(&root_fd, b"sub/secret.txt"),
             WorktreeRead::NonRegular
         ));
+    }
+
+    #[test]
+    fn blocking_work_does_not_freeze_runtime_and_keeps_permit_while_stuck() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        rt.block_on(local.run_until(async {
+            let slots = Arc::new(Semaphore::new(CONCURRENCY));
+            let sig = Rc::new(AbortSignal::default());
+            let mut gates = Vec::new();
+            let mut handles = Vec::new();
+            for _ in 0..CONCURRENCY {
+                let p = Arc::new(Arc::clone(&slots).acquire_owned().await.unwrap());
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                gates.push(tx);
+                let sig_c = Rc::clone(&sig);
+                let dl = Instant::now() + Duration::from_millis(120);
+                handles.push(tokio::task::spawn_local(async move {
+                    run_blocking(dl, &sig_c, &p, move || {
+                        let _ = rx.recv();
+                        Ok(())
+                    })
+                    .await
+                }));
+            }
+            let t0 = Instant::now();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            assert!(t0.elapsed() < Duration::from_millis(80));
+            for h in handles {
+                assert!(matches!(h.await.unwrap(), Err(ReadError::Unavailable)));
+            }
+            assert_eq!(slots.available_permits(), 0);
+            drop(gates);
+            let released = timeout_at(
+                Instant::now() + Duration::from_secs(2),
+                Arc::clone(&slots).acquire_many_owned(CONCURRENCY as u32),
+            )
+            .await;
+            assert!(released.is_ok());
+        }));
     }
 }

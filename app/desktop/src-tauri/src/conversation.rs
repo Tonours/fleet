@@ -6,7 +6,7 @@ pub const STREAM: &str = "desktop-agent-stream";
 pub const CHANGE: &str = "desktop-agent-change";
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentChangeFile {
     path: String,
     previous_path: Option<String>,
@@ -21,8 +21,9 @@ pub struct AgentChangeFile {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentChange {
+    version: u8,
     state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     at: Option<String>,
@@ -75,12 +76,28 @@ fn is_oid(text: &str) -> bool {
 
 fn agent_change(value: serde_json::Value) -> Result<AgentChange, Failure> {
     let view: AgentChange = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
-    let valid_state = matches!(
-        view.state.as_str(),
-        "ok" | "refused" | "gone" | "unavailable"
-    );
+    let valid_state = view.version == 1
+        && matches!(
+            view.state.as_str(),
+            "ok" | "refused" | "gone" | "unavailable"
+        );
     if !valid_state {
         return Err(Failure::Invalid);
+    }
+    if view.state != "ok" {
+        if view.at.is_some()
+            || view.base.is_some()
+            || view.head.is_some()
+            || view.uncommitted.is_some()
+            || view.page.is_some()
+            || view.total.is_some()
+            || view.more.is_some()
+            || view.partial.is_some()
+            || view.files.is_some()
+        {
+            return Err(Failure::Invalid);
+        }
+        return Ok(view);
     }
     if view.state == "ok" {
         let Some(files) = &view.files else {
@@ -1191,6 +1208,14 @@ mod tests {
         let mut secret_leak = ok.clone();
         secret_leak["files"][0]["secret"] = json!(true);
         assert!(agent_change(secret_leak).is_err());
+        let mut unknown_top = ok.clone();
+        unknown_top["extra"] = json!(1);
+        assert!(agent_change(unknown_top).is_err());
+        let mut unknown_file = ok.clone();
+        unknown_file["files"][0]["extra"] = json!(1);
+        assert!(agent_change(unknown_file).is_err());
+        assert!(agent_change(json!({"version": 1, "state": "refused", "files": []})).is_err());
+        assert!(agent_change(json!({"version": 1, "state": "gone", "extra": true})).is_err());
         let mut too_many = ok;
         too_many["files"] = json!(vec![too_many["files"][0].clone(); 21]);
         assert!(agent_change(too_many).is_err());

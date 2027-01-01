@@ -505,16 +505,27 @@ with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted
 `binary`, `tooLarge` and `secret`. Untracked non-ignored files are listed; files ignored by
 `.gitignore`, the repository's `info/exclude` or the owner's global ignore file are never listed.
 Bidirectional marks and control characters are stripped from paths and patches (keeping `\n` and
-`\t` in patches) and re-verified on replies forwarded from remote machines. Symbolic links are
-never followed outside the worktree. Only identity reads (`rev-parse`, `merge-base`, worktree
-registration) touch the repository itself; listing and diffing run against a private minimal
-`GIT_DIR` written by Fleet, and patches are computed in a private `GIT_WORK_TREE` populated with
-no-follow regular-file reads, so no repository-configured hook, filter, external diff, textconv,
-pager, fsmonitor, promisor, alias or submodule command can run, and `.git/index` is never written.
-Secret redaction (`secret: true`, `patch: null`) is based on file names (`.env`, `.env-*`,
-`.dev.vars`, `*.tfvars`, private keys, credential files, `.cargo/credentials*` — not
-`.cargo/config.toml`) and on files whose blob equals a secret path's blob at the base or head; it
-does not detect secrets newly written or rewritten under an ordinary file name.
+`\t` in patches) and re-verified on replies forwarded from remote machines. File contents,
+patches and line counts are read solely through Fleet's no-follow regular-file reader, never
+following symbolic links outside the worktree; Git listing commands (`status`, `diff-index --raw`)
+inspect the worktree directly and may briefly observe a concurrent symlink swap on path existence
+without ever returning outside content or counts. Only identity reads (`rev-parse`, `merge-base`,
+worktree registration) touch the repository itself; listing and diffing run against a private
+minimal `GIT_DIR` written by Fleet (with its own `objects` directory and the repository's objects
+mounted as an alternate), and patches and counts run in a private `GIT_WORK_TREE`, so no
+repository-configured hook, filter, external diff, textconv, pager, fsmonitor, promisor, alias or
+submodule command can run, and no objects or index updates are written into the repository (Git
+may still freshen the modification time of an existing packfile when expanding a sparse index).
+Secret redaction (`secret: true`, `patch: null`) is based on file names (`.env*`, `.dev.vars`,
+`*.tfvars`, `terraform.tfstate*`, `.gitconfig`, `secrets/*`, private keys, credential files,
+`.cargo/credentials*` — not `.cargo/config.toml`) and on files whose blob equals any secret path's
+blob at the base or head (streamed from `ls-tree`; if blob enumeration fails or hits its cap,
+patches are omitted with `partial: true`); it does not detect secrets newly written or rewritten
+under an ordinary file name. Because repository configuration and filters are deliberately never
+applied, repository-specific `core.autocrlf`, `core.fileMode` and clean/smudge filters such as Git
+LFS are not used (an LFS-tracked file is diffed against its stored pointer). A file removed from
+the index (`git rm --cached`) while still present in the worktree is reported as `removed`,
+matching `git diff`.
 
 Clients negotiate `desktop-agent-change` from `hello.methods`, so older windows, daemons and
 remote machines continue to operate without it.

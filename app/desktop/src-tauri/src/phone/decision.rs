@@ -116,6 +116,7 @@ mod tests {
                 "phone-attachment-save",
                 "phone-attachment-read",
                 "desktop-agent-stream",
+                "desktop-agent-change",
                 "desktop-agent-history",
                 "desktop-agent-message",
                 "desktop-attention",

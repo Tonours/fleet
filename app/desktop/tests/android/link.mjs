@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as wait } from 'node:timers/promises';
 import { Host, Pairing } from './host.mjs';
 import { APP, Page, adb, enroll, finger, keep, lock, see, shell, touch, unlock, until } from './phone.mjs';
 
@@ -194,6 +195,8 @@ if (draws)
       return field === document.activeElement && !field.value && message?.textContent.includes('Bonjour') &&
         message.getBoundingClientRect().top < field.getBoundingClientRect().top;
     })()`));
+    /** Android ties the emptied field to its keyboard again, and loses a BACK that comes before. */
+    await wait(3000);
     shell('input keyevent BACK');
     await until('the whole page', async () => !(await typing()));
   });

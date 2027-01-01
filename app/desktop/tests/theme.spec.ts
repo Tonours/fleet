@@ -405,6 +405,8 @@ test('The place that shows has the ground of its page at once, and nothing arriv
     expect(await lit(), 'the day, then a view').toEqual({ grounds: [false, true], moves: 0 });
     await (act === 'click' ? today(page).click() : today(page).press('Enter'));
     expect(await lit(), `the day after a ${act}`).toEqual({ grounds: [true], moves: 0 });
+    await page.mouse.move(700, 500);
+    await expect(places(page).locator('[data-back]')).toHaveCount(0);
   }
   await visit(page, 'Aujourd’hui');
   await expect(page.locator('.appear').filter({ visible: true })).toHaveCount(0);

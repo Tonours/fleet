@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
+  afterWorkspaceResize,
   confirm,
   attention,
   call,
@@ -213,6 +214,7 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
   for (const [width, height, root] of [[360, 640, 16], ...enlarged]) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    await afterWorkspaceResize(page);
     const exchange = page.locator('[data-part=open-exchange]');
     if (await exchange.isVisible()) await exchange.click();
     expect.soft(await lines(button), `${width} px · ${root} px`).toBe(1);

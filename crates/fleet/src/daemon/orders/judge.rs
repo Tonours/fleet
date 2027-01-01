@@ -874,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn judge_produces_moving_and_unread_hold_reasons_with_exact_counts() {
+    fn judge_produces_moving_hold_reason() {
         use super::{HoldReason, PLAN, judge};
         use crate::daemon::orders::Evidence;
         use crate::daemon::orders::review::Axis;
@@ -933,6 +933,43 @@ mod tests {
                 count: 5
             })
         );
+    }
+
+    #[test]
+    fn judge_produces_unread_hold_reason_with_exact_count() {
+        use super::{HoldReason, PLAN, judge};
+        use crate::daemon::orders::Evidence;
+        use crate::daemon::orders::review::Axis;
+        use crate::storage::db::OrderFact;
+
+        let fact = |kind: &str, body: serde_json::Value| OrderFact {
+            kind: kind.into(),
+            producer: "daemon".into(),
+            body,
+            observed_at: "2026-01-01T00:00:00Z".into(),
+        };
+        let pull = serde_json::from_value(json!({
+            "number": 7, "url": "https://github.com/acme/web/pull/7", "state": "OPEN",
+            "draft": false, "open": 1, "base": "main", "head": "h6", "checks": [],
+            "behind": false, "change": "c6", "raised": null
+        }))
+        .expect("pull");
+        let asked = vec![
+            Evidence {
+                name: PLAN.into(),
+                from: "author".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+            Evidence {
+                name: "review.logic".into(),
+                from: "reviewer".into(),
+                when: None,
+                ask: None,
+                each: false,
+            },
+        ];
 
         let unread_facts = vec![
             fact("plan", json!({ "digest": "p1" })),

@@ -1813,7 +1813,10 @@ mod tests {
                 "the review is complete, but its findings are in a form the runner does not read",
             ),
             (
-                with_cmd("codex", "REVIEWER_TIMEOUT: codex was stopped after 1500 s\n"),
+                with_cmd(
+                    "codex",
+                    "REVIEWER_TIMEOUT: codex was stopped after 1500 s\n",
+                ),
                 "REVIEWER_TIMEOUT: codex was stopped after 1500 s",
             ),
             (

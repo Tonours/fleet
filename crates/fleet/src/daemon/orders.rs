@@ -1861,7 +1861,7 @@ mod tests {
         let snap = data.join("app").join(&sha);
         std::fs::create_dir_all(snap.join("bin")).expect("snap");
         std::fs::write(
-            snap.join(SNAPSHOT_ORIGIN),
+            snap.join(crate::service::setup::ORIGIN),
             format!("{}\n", source.display()),
         )
         .expect("origin");
@@ -1871,7 +1871,7 @@ mod tests {
         );
 
         std::fs::write(
-            snap.join(SNAPSHOT_ORIGIN),
+            snap.join(crate::service::setup::ORIGIN),
             "/home/u/.local/share/herdr/plugins/github-installations/fleet\n",
         )
         .expect("plugin origin");

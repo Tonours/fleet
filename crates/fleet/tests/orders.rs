@@ -7869,6 +7869,10 @@ fn desktop_orders_passes_thread_terminal_and_paused_holds_through_page() {
         };
 
         // Paused while thread is starting (judgement.hold is None).
+        line.env
+            .storage
+            .set_thread_state(&thread, ThreadState::Starting, &ThreadFields::default())
+            .expect("starting");
         line.env.storage.set_paused(true).expect("pause");
         assert_eq!(
             row_held(),

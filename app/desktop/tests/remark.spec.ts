@@ -207,14 +207,12 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
       for (const { target } of all) if (!card.contains(target)) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
   });
-  const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
-  await expect
-    .poll(async () => {
-      await page.evaluate(() => void ((window as unknown as { seen: string[] }).seen.length = 0));
-      await page.clock.runFor(500);
-      return seen();
-    })
-    .toEqual([]);
+  const seen = () => page.evaluate(() => (window as unknown as { seen: string[] }).seen.splice(0));
+  /** A box that opens draws the page once more, which can come after its first letters. */
+  await expect(async () => {
+    await page.waitForTimeout(200);
+    expect(await seen()).toEqual([]);
+  }).toPass();
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');
   /** What a letter would draw later counts too. */

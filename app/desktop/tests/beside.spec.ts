@@ -1833,15 +1833,9 @@ for (const [width, height] of [
     await first(page, 'Reparer la ci');
     await expect(name(page)).toHaveText('Reparer la ci');
     await expect(choice(page, 2)).toBeVisible();
-    // The app has had the time to check and to decode both.
-    await page.evaluate(async (all) => {
-      for (const png of all) {
-        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(png));
-        await Object.assign(new Image(), { src: 'data:image/png;base64,' + png }).decode();
-      }
-    }, images.map(({ png }) => png));
-    await afterWorkspaceResize(page);
-    await expect(page.locator('main img, #side-pane img').filter({ visible: true })).toHaveCount(0);
+    // An unreadable image never hides the other image or the choices.
+    await expect(page.locator('main img, #side-pane img').filter({ visible: true })).toHaveCount(1);
+    await expect(page.locator('[data-part=broken-image]').filter({ visible: true })).toHaveText('Image illisible. Sa réponse reste possible.');
   });
 
 for (const [width, height] of [

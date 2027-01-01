@@ -1,5 +1,5 @@
 import { ArrowDown, ChevronDown, CornerDownLeft, MessageSquare, X } from 'lucide-react';
-import { createRef, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
+import { createRef, useCallback, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { FootLine } from '#components/foot-line';
 import { StatusLabel, StatusMark } from '#components/status-label';
@@ -28,6 +28,7 @@ import { Thread } from './OrderThread';
 import { host } from './phone';
 import { taken } from './PullFiles';
 import type { Pull } from './proofs';
+import { watchLevels } from './Remark';
 import { Ring } from './Ring';
 import { singleKeys, useSingleKeys } from './singleKeys';
 import { useStill } from './still';
@@ -70,6 +71,11 @@ interface Props {
   member?: Member;
   /** Its pull request, whose corrections leave from the field. */
   pull?: Pull | null;
+  /** The exact commit currently shown on the sheet. */
+  seenHead?: string;
+  /** A newer version arrived on the sheet: corrections never leave for an unseen version. */
+  staleVersion?: boolean;
+  onReadLatest?: () => void;
   /** They hold a merge that is ready. */
   held: boolean;
   by: string;
@@ -111,10 +117,19 @@ interface Props {
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, full, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, talkAt, objection, children }: Props) {
+export function Margin({ scope, title, order, full, state, member, pull, seenHead, staleVersion, onReadLatest, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, talkAt, objection, children }: Props) {
   const target = addressOf(scope, member);
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
+  const levelBox = useRef<HTMLDivElement>(null);
+  const setLevelBox = useCallback(
+    (el: HTMLDivElement | null) => {
+      levelBox.current = el;
+      if (typeof levels === 'function') levels(el);
+      else if (levels) levels.current = el;
+    },
+    [levels],
+  );
   const still = useStill(notes);
   const sided = useMedia(beside);
   const layout = useRef({ whole, sided });
@@ -128,6 +143,7 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
     el.addEventListener('scroll', track, { passive: true });
     return () => el.removeEventListener('scroll', track);
   }, [notes]);
+  useLayoutEffect(() => (levelBox.current ? watchLevels(levelBox.current) : undefined), []);
   const open = order.closedAt === null;
   const late = open && offline;
   /** There is something to read of it: what was said, or what happened. */
@@ -174,13 +190,16 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
         </p>
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
-      <div ref={levels} data-part="levels" />
+      <div ref={setLevelBox} data-part="levels" />
       <Talk
         key={identity}
         scope={scope}
         target={target}
         member={member}
         pull={pull}
+        seenHead={seenHead}
+        staleVersion={staleVersion}
+        onReadLatest={onReadLatest}
         held={held}
         full={full}
         name={by}
@@ -221,7 +240,7 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, toAt, lead, talkAt, field, foot, handled, objection, children }: {
+function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLatest, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, toAt, lead, talkAt, field, foot, handled, objection, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
@@ -229,14 +248,14 @@ function Talk({ scope, target, member, pull, held, full, name, late, shown, whol
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
   toAt: (row?: string, top?: number) => void;
-} & Pick<Props, 'member' | 'pull' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'talkAt' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
+} & Pick<Props, 'member' | 'pull' | 'seenHead' | 'staleVersion' | 'onReadLatest' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'talkAt' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
   const reads = shown && !stopped && !!target;
   const live = shown && !!target && !finished;
   const dialogue = useAgentDialogue({
-    scope, target, pull, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
+    scope, target, pull, seenHead, staleVersion, name, moved: member ? movement(member) : '', shown, reads, often: !finished, onSent, onReferenced() {},
   });
   const { entries, kept, take, pending, call, written, ready, waits } = dialogue;
   const lines = whole ? threadOf(dialogue, full) : [];
@@ -387,7 +406,7 @@ function Talk({ scope, target, member, pull, held, full, name, late, shown, whol
           </div>
         )}
         {live ? (
-          <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} held={held} write={() => folds && acts && !back && talk(true)} />
+          <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} held={held} staleVersion={staleVersion} onReadLatest={onReadLatest} write={() => folds && acts && !back && talk(true)} />
         ) : (
           target && finished && (pending || kept || chief) && (
             <>

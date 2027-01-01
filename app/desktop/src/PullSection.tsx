@@ -5,7 +5,7 @@ import { Dot } from '#components/dot';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
 import { dated, lateHour } from './board';
-import { placed } from './correction';
+import { isPoint, placed, type LineCorrection, type PointCorrection } from './correction';
 import { correctionsOf, type Desk } from './corrections';
 import { label, memberPull, type AgentPull, type Member, type Reading, type Scope } from './desktop';
 import { statusText } from './facts';
@@ -16,7 +16,7 @@ import { capital, pullHeading } from './names';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
 import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
-import { Adrift, FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
+import { Adrift, AdriftPoints, FileChanges, NextFiles, type Came, type Holder } from './PullFiles';
 import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
@@ -261,7 +261,8 @@ function KnownPull({
   const total = Math.max(shown.length, counted?.changed ?? 0);
   const all = !!counted && shown.length === total;
   const past = desk.useHandled(known.head);
-  const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} files={shown} all={all} />;
+  const handled = shown.length > 0 && past.length > 0 && <Handled items={past} desk={desk} pull={pull} head={known.head} files={shown} all={all} />;
+  const adriftPoints = !holder ? own.filter(isPoint) : [];
   const when = told?.at && Date.parse(now) - Date.parse(told.at) > fresh ? dated('à', told.at, now) : '';
   return (
     <>
@@ -323,7 +324,16 @@ function KnownPull({
         )}
       </div>
       {handled && (holder ? holder.handled && createPortal(handled, holder.handled) : <div className="px-(--inset) pb-6">{handled}</div>)}
-      {(shown.length > 0 || !reading) && <Adrift items={own.filter(({ id }) => !found.has(id))} files={shown} all={all} desk={desk} />}
+      {adriftPoints.length > 0 && (
+        <AdriftPoints
+          items={adriftPoints}
+          desk={desk}
+          className="px-(--inset) pb-6"
+          reason={(one) => (one.head !== known.head ? `posée sur ${one.head.slice(0, 7)}, image non affichée ici` : 'image non affichée ici')}
+          moved={(one) => (one.head !== known.head ? `Posée sur ${one.head.slice(0, 7)}, l’image a changé` : undefined)}
+        />
+      )}
+      {(shown.length > 0 || !reading) && <Adrift items={own.filter((one): one is LineCorrection => !isPoint(one) && !found.has(one.id))} files={shown} all={all} desk={desk} />}
       {shown.length > 0 && (
         <FileChanges
           ref={change}
@@ -512,9 +522,21 @@ export function PullSection({
           title={title}
         />
       ) : (
-        waits.length > 0 && <div className="pt-4">
-          <Adrift items={waits} files={[]} all={false} desk={desk} />
-        </div>
+        <>
+          {!holder && waits.some(isPoint) && (
+            <AdriftPoints
+              items={waits.filter((one): one is PointCorrection => isPoint(one))}
+              desk={desk}
+              className="px-(--inset) pt-4"
+              reason={(one) => `posée sur ${one.head.slice(0, 7)}, image non affichée ici`}
+            />
+          )}
+          {waits.some((one) => !isPoint(one)) && (
+            <div className="pt-4">
+              <Adrift items={waits.filter((one): one is LineCorrection => !isPoint(one))} files={[]} all={false} desk={desk} />
+            </div>
+          )}
+        </>
       )}
     </section>
   );

@@ -131,7 +131,7 @@ const checkSays: Record<Required['state'], string> = {
 };
 /** A review that only its agent answered is for its owner to settle, as long as the order waits for them. */
 const toneOf = (piece: Piece, mark: Mark): Look =>
-  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
+  fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs(?:; awaited since \S+)?$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
 export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {

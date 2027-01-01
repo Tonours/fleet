@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stateOf } from '../src/flow.ts';
+import { flowOf, stateOf } from '../src/flow.ts';
 import { causeOf, holdOf } from '../src/holds.ts';
 import { blocks, cases, evidence, only, order as whole, row } from './factory.ts';
 
@@ -59,6 +59,7 @@ test('a long wait says since when, and leads to the checks without an act on the
   const order = mine(said);
   const state = stateOf(order, 'Claude');
   assert.deepEqual([state.word, state.mark, state.act, state.cause.head], ['Longue attente', 'warning', undefined, 'Attend GitHub']);
+  assert.equal(flowOf(order).steps.find(({ phase }) => phase === 'checking').mark, 'stopped');
   const hold = page(order);
   assert.equal(hold.place, 'PR #7');
   assert.ok(hold.why.endsWith(`L’attente a commencé ${at(since)}.`), hold.why);

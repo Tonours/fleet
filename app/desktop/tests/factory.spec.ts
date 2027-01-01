@@ -580,8 +580,9 @@ test('While a contested version is checked, no part of its page announces anothe
 });
 
 test('While a version is checked, the step of the review announces what its page does', { tag: '@flow' }, async ({ page }) => {
+  const why = 'Tests runs; awaited since 2026-12-15T05:00:00.000Z';
   const checked = (reviews: Parameters<typeof evidence>[0]): Partial<FullOrder> => ({
-    phase: 'checking', who: 'github', hold: null, action: 'checks.required: Tests runs', evidence: evidence({ 'checks.required': { state: 'waiting', why: 'Tests runs' }, ...reviews }),
+    phase: 'checking', who: 'github', hold: null, action: `checks.required: ${why}`, evidence: evidence({ 'checks.required': { state: 'waiting', why }, ...reviews }),
   });
   const due = { state: 'waiting' as const, why: 'round 2 starts once the required checks pass' };
   await start(page, [
@@ -599,6 +600,9 @@ test('While a version is checked, the step of the review announces what its page
     await expect(review(page, 'Logique')).toContainText('A refund of half a cent is rounded up.');
     await expect(part(page, 'Relecture')).not.toContainText('La relecture s’est arrêtée');
   }
+  const runs = part(page, 'Contrôles').getByRole('list', { name: 'Preuves' });
+  await expect(runs).toContainText('Tests en cours. Attente depuis le');
+  await expect(runs.locator('[data-part=turning]')).toHaveCount(1);
 });
 
 test('A review that is missing since its order was read keeps the other one from being told as the last', { tag: '@flow' }, async ({ page }) => {

@@ -77,7 +77,13 @@ impl Launch {
     /// Creation times may rule out a candidate. Only the owner can establish
     /// that an older directory was also the one used by the original work.
     pub(crate) fn legacy_checkout(launch: &Value, repo: &str) -> Option<String> {
-        let checkout = Checkout::read(launch["project"].as_str()?, repo, "project")?;
+        let candidate = std::fs::canonicalize(repo).ok()?;
+        match std::fs::canonicalize(launch["legacyRepo"].as_str()?) {
+            Ok(original) if original == candidate => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return None,
+        }
+        let checkout = Checkout::read(launch["project"].as_str()?, candidate.to_str()?, "project")?;
         let at = u128::try_from(crate::time::parse_ms(launch["createdAt"].as_str()?)?).ok()?;
         matches_admission(at, checkout.created).then_some(checkout.key)
     }
@@ -381,14 +387,13 @@ impl Storage {
         &self,
         one: &Improvement,
         record: &Learning,
+        repo: &str,
         binding: &str,
     ) -> Result<bool, StorageError> {
         self.with("confirm the checkout of a legacy launch", |conn| {
             transaction(conn, true, || {
                 let launch = record.get("launch");
-                let current = launch["legacyRepo"]
-                    .as_str()
-                    .and_then(|repo| Launch::legacy_checkout(launch, repo));
+                let current = Launch::legacy_checkout(launch, repo);
                 if current.as_deref() != Some(binding) || !record.get("confirm").is_null() {
                     return Ok(false);
                 }

@@ -448,7 +448,7 @@ impl Orders {
             // understands the ownership contract gets the trace windows.
             let (windows, omitted) = self.windows(&order, &sessions)?;
             let facts = self.storage.order_facts(id)?;
-            readings.scan(&order, &facts);
+            readings.scan(&order, &facts, self.stale(&order));
             let facts: Vec<Value> = facts
                 .into_iter()
                 .map(|fact| {
@@ -730,17 +730,23 @@ impl Orders {
         let route = launch["kind"]
             .as_str()
             .filter(|kind| matches!(*kind, "order" | "thread"))?;
-        let root = std::fs::canonicalize(launch["legacyRepo"].as_str()?).ok()?;
-        let repo = root.to_str()?;
-        let binding = Launch::legacy_checkout(launch, repo)?;
-        let held = self.projects.snapshot().iter().any(|project| {
-            launch["project"] == project.slug
-                && project
-                    .repos
-                    .iter()
-                    .any(|path| std::fs::canonicalize(path).ok().as_ref() == Some(&root))
+        let projects = self.projects.snapshot();
+        let project = projects
+            .iter()
+            .find(|project| launch["project"] == project.slug)?;
+        let roots: BTreeSet<_> = project
+            .repos
+            .iter()
+            .filter_map(|path| std::fs::canonicalize(path).ok())
+            .collect();
+        let mut candidates = roots.iter().filter_map(|root| {
+            let repo = root.to_str()?;
+            Some((repo, Launch::legacy_checkout(launch, repo)?))
         });
-        if !held {
+        // Without the old path, configuration can suggest a single checkout.
+        // Several distinct candidates need a more specific project configuration.
+        let (repo, binding) = candidates.next()?;
+        if candidates.next().is_some() {
             return None;
         }
         let confirmation = super::sha256_hex(&json!([one.id, launch, binding]).to_string());
@@ -779,7 +785,10 @@ impl Orders {
             .ok_or_else(|| {
                 CallError::refused("the legacy target does not match, read the study again")
             })?;
-        if !self.storage.confirm_legacy_work(&one, &record, &binding)? {
+        if !self
+            .storage
+            .confirm_legacy_work(&one, &record, &target.repo, &binding)?
+        {
             return Err(super::learning::changed());
         }
         Ok(json!({"id": one.work}))

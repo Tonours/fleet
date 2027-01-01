@@ -2,7 +2,7 @@
 
 use super::handovers::handovers;
 use super::learning::Metric;
-use super::{Orders, expected, last, review};
+use super::{Orders, expected, last, review, seen};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
 use crate::time::parse_ms;
@@ -37,9 +37,9 @@ pub(super) struct Readings {
 impl Readings {
     /// Keep just the counts when a page or a study already has the record.
     /// Look up the owner's assessment and the trace coverage on first use.
-    pub(super) fn scan(&mut self, order: &Order, facts: &[OrderFact]) {
+    pub(super) fn scan(&mut self, order: &Order, facts: &[OrderFact], stale: bool) {
         self.scanned
-            .insert(order.id.clone(), Reading::from_facts(order, facts));
+            .insert(order.id.clone(), Reading::from_facts(order, facts, stale));
     }
 
     pub(super) fn get(&mut self, orders: &Orders, order: &Order) -> CallResult<Rc<Reading>> {
@@ -82,47 +82,31 @@ impl Reading {
         }
     }
 
-    fn reviewed(&mut self, facts: &[OrderFact]) {
+    fn reviewed(&mut self, order: &Order, facts: &[OrderFact], stale: bool) {
         let logic = review::complete(facts, review::Axis::Logic);
         let threat = review::complete(facts, review::Axis::Threat);
         self.reviews = logic.len() + threat.len();
-        let blocking = |end: &review::Ended<'_>| review::blocking(end.body) > 0;
-        let covered: BTreeSet<_> = logic
+        let submitted = facts
             .iter()
-            .filter(|end| end.body["findings"].is_array())
-            .map(|end| end.body["change"].as_str())
-            .collect();
-        // A complete review before the last submission may be the only
-        // evidence of a blocker. A clean reading needs every submitted change.
-        let reviewed_all = !covered.is_empty()
-            && facts
-                .iter()
-                .filter(|fact| fact.kind == "submit")
-                .all(|fact| {
-                    fact.body["change"]
-                        .as_str()
-                        .is_some_and(|change| !change.is_empty() && covered.contains(&Some(change)))
-                });
-        let logic_blocked = logic.iter().any(blocking);
+            .filter(|fact| fact.kind == "submit")
+            .map(|fact| fact.body["change"].as_str());
+        let reviewed_all = review::covers(&logic, submitted);
+        let logic_blocked = logic.iter().any(|end| review::blocking(end.body) > 0);
         self.signal(Metric::Review, logic_blocked || reviewed_all, logic_blocked);
-        // The workflow can carry a clean Threat review across versions.
-        let threat_blocked = threat.iter().any(blocking);
-        let threat_read = threat.iter().any(|end| end.body["findings"].is_array());
-        self.signal(
-            Metric::Threat,
-            threat_blocked || threat_read,
-            threat_blocked,
-        );
-        // Only the last complete Logic review establishes the current expectations.
-        let expectations = expected::kept(facts);
-        if let Some(last) = logic.last()
-            && !expectations.is_empty()
-        {
-            let state = |key: &String| &last.body["expectations"][key]["state"];
-            let contradicted = expectations.keys().any(|key| state(key) == "contradicted");
-            let checked = expectations.keys().all(|key| state(key) == "shown");
-            self.signal(Metric::Expectation, checked || contradicted, contradicted);
+        if let Some(blocked) = review::threat_evidence(order, facts, &threat) {
+            self.measures.insert(Metric::Threat, u64::from(blocked));
         }
+        let pull = seen(order);
+        let current = expected::current(facts, pull.as_ref(), order.phase, stale);
+        let expectations = expected::shown(facts, current);
+        let checked = !expectations.is_empty()
+            && expectations
+                .iter()
+                .all(|item| matches!(item["state"].as_str(), Some("shown" | "contradicted")));
+        let contradicted = expectations
+            .iter()
+            .any(|item| item["state"] == "contradicted");
+        self.signal(Metric::Expectation, checked, contradicted);
     }
 
     fn trace(&mut self, coverage: &Value) {
@@ -144,7 +128,7 @@ impl Reading {
         }
     }
 
-    fn from_facts(order: &Order, facts: &[OrderFact]) -> Self {
+    fn from_facts(order: &Order, facts: &[OrderFact], stale: bool) -> Self {
         let count = |kind: &str| facts.iter().filter(|f| f.kind == kind).count();
         let source = facts
             .iter()
@@ -189,7 +173,7 @@ impl Reading {
         if let Some(weakened) = versions.weakened {
             read.measures.insert(Metric::Tests, u64::from(weakened));
         }
-        read.reviewed(facts);
+        read.reviewed(order, facts, stale);
         if let Some(cost) = last(facts, "cost") {
             if cost.body["whole"] == true
                 && let Some(tokens) = cost.body["total"].as_u64()
@@ -213,7 +197,7 @@ impl Reading {
 impl Orders {
     pub(super) fn reading(&self, order: &Order) -> CallResult<Reading> {
         let facts = self.storage.order_facts(&order.id)?;
-        self.finish_reading(order, Reading::from_facts(order, &facts))
+        self.finish_reading(order, Reading::from_facts(order, &facts, self.stale(order)))
     }
 
     fn finish_reading(&self, order: &Order, mut read: Reading) -> CallResult<Reading> {

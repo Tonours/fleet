@@ -827,11 +827,7 @@ impl Orders {
             "stale": stale,
             "next": { "who": who, "action": action },
         });
-        let known = pull.as_ref().filter(|pull| match order.phase {
-            OrderPhase::Abandoned => false,
-            OrderPhase::Delivered => !pull.behind,
-            _ => !stale,
-        });
+        let known = expected::current(facts, pull.as_ref(), order.phase, stale);
         let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);

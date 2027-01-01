@@ -886,6 +886,75 @@ fn upgraded_work_accepts_a_new_alias_for_the_same_checkout() {
 }
 
 #[test]
+fn upgraded_work_can_be_confirmed_after_the_recorded_path_disappears() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
+        let other = repos();
+        let id = work(&made).await;
+        upgrade_learning(&made.env);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET phase='delivered',closed_at=created_at WHERE id=?",
+                [&id],
+            )
+            .unwrap();
+        let original = Path::new(&made.repo);
+        let renamed = original.with_extension("renamed");
+        let alias = original.with_extension("alias");
+        let second_alias = original.with_extension("second-alias");
+        std::fs::rename(original, &renamed).unwrap();
+        for path in [&alias, &second_alias] {
+            std::os::unix::fs::symlink(&renamed, path).unwrap();
+        }
+        assert!(!original.exists());
+
+        let mut project = spec(alias.to_str().unwrap());
+        project.repos.push(other.clone.clone());
+        let ambiguous = orders(&made.env, project);
+        let shown = ambiguous.study_call(Some(&json!({}))).await.unwrap();
+        assert!(shown["improvements"][0]["learning"]["legacyTarget"].is_null());
+
+        let mut project = spec(alias.to_str().unwrap());
+        project.repos.push(second_alias.to_str().unwrap().into());
+        let reopened = orders(&made.env, project);
+        let shown = reopened.study_call(Some(&json!({}))).await.unwrap();
+        let one = &shown["improvements"][0];
+        assert_eq!(one["learning"]["bound"], false);
+        assert_eq!(one["learning"]["legacyTarget"]["route"], "order");
+        assert!(
+            reopened
+                .study_call(Some(&record(
+                    "i1-1",
+                    revision(one),
+                    json!({"kind":"activate"})
+                )))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            reopened
+                .study_call(Some(&confirm_work(one, &alias)))
+                .await
+                .unwrap()["id"],
+            id
+        );
+        let shown = reopened.study_call(Some(&json!({}))).await.unwrap();
+        let one = &shown["improvements"][0];
+        assert_eq!(one["learning"]["bound"], true);
+        reopened
+            .study_call(Some(&record(
+                "i1-1",
+                revision(one),
+                json!({"kind":"activate"}),
+            )))
+            .await
+            .unwrap();
+        let shown = reopened.study_call(Some(&json!({}))).await.unwrap();
+        assert_eq!(shown["improvements"][0]["learning"]["stage"], "observing");
+    });
+}
+
+#[test]
 fn upgraded_work_can_bind_a_directory_without_git_metadata() {
     run(async {
         let made = Studied::new(1, true, Some(&[improvement("one", "p1")]));
@@ -2400,11 +2469,51 @@ fn clean_review_metrics_require_coverage_of_every_submitted_change() {
 }
 
 #[test]
+fn threat_metrics_require_each_review_only_where_the_workflow_requires_it() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let always = json!({"threatAlways":true});
+        for (slug, line, opened, covered, verdict) in [
+            ("carry-over", None, false, false, "GO"),
+            ("always-missing", Some(&always), false, false, "GO"),
+            ("opened-missing", None, true, false, "GO"),
+            ("always-reviewed", Some(&always), false, true, "GO"),
+            ("opened-reviewed", None, true, true, "GO"),
+            ("always-blocked", Some(&always), false, false, "BLOCK"),
+        ] {
+            let mut further = handed_over(&json!([]), &json!([]));
+            further[0].1["change"] = json!("two");
+            further[1].1["pull"]["change"] = json!("two");
+            if opened {
+                further[1].1["pull"]["opened"] = json!("privileged/route.rs");
+            }
+            let review = |change: &str, verdict: &str| {
+                (
+                    "review_end",
+                    json!({"axis":"threat","change":change,"status":"complete","verdict":verdict,"findings":[]}),
+                )
+            };
+            let mut facts = vec![("submit", json!({"change":"one"})), review("one", verdict)];
+            facts.extend(further);
+            if covered {
+                facts.push(review("two", "GO"));
+            }
+            closed(&made.env, &made.repo, slug, line, &facts);
+        }
+        let shown = made.call(json!({})).await.unwrap();
+        let threat = &shown["diagnostics"]["metrics"]["threat"];
+        assert_eq!(threat["affected"], 1);
+        assert_eq!(threat["eligible"], 4);
+        assert_eq!(threat["unknown"], 2);
+    });
+}
+
+#[test]
 fn expectation_evidence_comes_from_the_last_complete_logic_review() {
     run(async {
         let made = Studied::new(0, true, None);
         let review = |state: &str| {
-            let mut end = json!({"axis":"logic","status":"complete","findings":[],
+            let mut end = json!({"axis":"logic","change":"c","status":"complete","findings":[],
                 "expectations":{"expected":{"state":"shown"}}});
             if !state.is_empty() {
                 end["expectations"]["mustNotChange"] = json!({"state":state});
@@ -2431,6 +2540,13 @@ fn expectation_evidence_comes_from_the_last_complete_logic_review() {
                 ),
             ];
             closed(&made.env, &made.repo, slug, None, &facts);
+            let pull = handed_over(&json!([]), &json!([]))[1].1["pull"].to_string();
+            db(&made.env)
+                .execute(
+                    "UPDATE factory_orders SET seen=?1 WHERE id=?2",
+                    rusqlite::params![pull, format!("o-{slug}")],
+                )
+                .unwrap();
         }
         let diagnostics = made.call(json!({})).await.unwrap();
         let metrics = &diagnostics["diagnostics"]["metrics"];
@@ -2438,6 +2554,50 @@ fn expectation_evidence_comes_from_the_last_complete_logic_review() {
         assert_eq!(metrics["expectation"]["affected"], 1);
         assert_eq!(metrics["expectation"]["unknown"], 2);
         assert_eq!(metrics["review"]["eligible"], 4);
+    });
+}
+
+#[test]
+fn expectation_metrics_require_current_pull_and_complete_evidence() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        for (slug, phase, change, behind, submitted, unchanged) in [
+            ("current", "delivered", "c", false, "c", "shown"),
+            ("new-version", "delivered", "d", false, "d", "shown"),
+            ("stale-pull", "delivered", "c", false, "d", "shown"),
+            ("abandoned", "abandoned", "c", false, "c", "shown"),
+            ("merge-moved", "delivered", "c", true, "c", "shown"),
+            ("unchecked", "delivered", "c", false, "c", "unchecked"),
+        ] {
+            let facts = [
+                (
+                    "phase",
+                    json!({"expected":"works", "mustNotChange":"still works"}),
+                ),
+                ("submit", json!({"change":"c"})),
+                (
+                    "review_end",
+                    json!({"axis":"logic","change":"c","status":"complete","findings":[],
+                    "expectations":{"expected":{"state":"contradicted"},"mustNotChange":{"state":unchanged}}}),
+                ),
+                ("submit", json!({"change":submitted})),
+            ];
+            closed(&made.env, &made.repo, slug, None, &facts);
+            let mut pull = handed_over(&json!([]), &json!([]))[1].1["pull"].clone();
+            pull["change"] = json!(change);
+            pull["behind"] = json!(behind);
+            db(&made.env)
+                .execute(
+                    "UPDATE factory_orders SET phase=?1,seen=?2 WHERE id=?3",
+                    rusqlite::params![phase, pull.to_string(), format!("o-{slug}")],
+                )
+                .unwrap();
+        }
+        let shown = made.call(json!({})).await.unwrap();
+        let expectation = &shown["diagnostics"]["metrics"]["expectation"];
+        assert_eq!(expectation["affected"], 1);
+        assert_eq!(expectation["eligible"], 1);
+        assert_eq!(expectation["unknown"], 5);
     });
 }
 
@@ -2457,12 +2617,18 @@ fn diagnostics_keep_unknowns_out_of_the_denominator_and_count_planned_orders_onl
             &json!(["test.js"]),
         ));
         bad.extend([
-            ("review_end",json!({"axis":"logic","status":"complete","findings":[{"severity":"high"}],"expectations":{"expected":{"state":"contradicted"}}})),
+            ("review_end",json!({"axis":"logic","change":"c","status":"complete","findings":[{"severity":"high"}],"expectations":{"expected":{"state":"contradicted"}}})),
             ("review_end",json!({"axis":"threat","status":"complete","findings":[]})),
             ("cost",json!({"whole":false,"total":900})),
             ("phase",json!({"ownerQuestions":2})),
         ]);
         closed(&made.env, &made.repo, "bad", None, &bad);
+        db(&made.env)
+            .execute(
+                "UPDATE factory_orders SET seen=? WHERE id='o-bad'",
+                [bad.iter().find(|(kind, _)| *kind == "pull").unwrap().1["pull"].to_string()],
+            )
+            .unwrap();
         let mut no_rules = handed_over(&json!([{"name":"lint","state":"failed"}]), &json!([]));
         no_rules[1].1["pull"]["unruled"] = json!({"head":0,"since":0,"waits":false});
         no_rules.extend([

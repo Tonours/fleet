@@ -527,9 +527,10 @@ The reader sees whether the owner edited a brief before launch. The verdict
 applies to the work as launched. A new verdict brings the proposal back to
 the top of recent decisions. The owner view also keeps the 20 most recently
 judged improvements visible, even after 20 more launches.
-Orders admitted before schema 109 have no checkout identity. You can still
-correct their outcomes. They cannot establish a restart or a follow-up PR,
-enter a comparison or serve as witnesses for a verdict.
+You can still correct the outcomes of orders admitted before schema 109.
+Confirming a recovered order's checkout lets it establish a restart or a
+follow-up PR on that checkout. Comparisons and verdict witnesses require a
+checkout identity recorded at admission.
 
 An order can have complete counts even when the reader shortened a long
 digest. A later study with missing traces preserves previous complete counts.
@@ -587,8 +588,9 @@ project and the state. Only older work with an eligible checkout offers
 - For an open proposal, check the route. An `order` runs the factory, while
   `thread`, `fleet` and `etabli` leave the merge to you.
 - For a recovered order, verify the original order and its repository. Fleet
-  requires the project to hold the checkout at the recorded path and checks
-  the checkout's creation date against the launch. The original route is unknown.
+  checks the configured checkout's creation date against the launch. If the
+  recorded path is gone, Fleet can offer the project's sole eligible checkout
+  after resolving aliases. The original route is unknown.
 - Older thread launches retain their recorded decision with an unknown work
   status. Their reusable thread ids cannot establish which admission was launched.
 

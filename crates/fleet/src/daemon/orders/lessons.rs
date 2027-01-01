@@ -3,7 +3,7 @@
 
 use super::handovers::handovers;
 use super::workflow::{Step, Workflow, added};
-use super::{Orders, WAKES};
+use super::{Orders, WAKES, review};
 use crate::daemon::socket::CallResult;
 use crate::storage::db::{Order, OrderFact};
 use crate::time::parse_ms;
@@ -175,7 +175,7 @@ impl Answer {
 }
 
 /// What went wrong in one order, each thing once however often it did.
-fn troubles(facts: &[OrderFact]) -> Evidence {
+fn troubles(order: &Order, facts: &[OrderFact]) -> Evidence {
     let mut measured = BTreeSet::new();
     let of = |kind: &'static str| facts.iter().filter(move |fact| fact.kind == kind);
     let versions = handovers(facts);
@@ -202,13 +202,17 @@ fn troubles(facts: &[OrderFact]) -> Evidence {
     if of("stalled").next().is_some() {
         found.insert(Trouble::Stall);
     }
-    for end in of("review_end").filter(|end| end.body["status"] == "complete") {
-        if end.body["axis"] == "threat" {
-            measured.insert(Trouble::Threat);
-            if super::review::blocking(&end.body) > 0 {
-                found.insert(Trouble::Threat);
-            }
+    let threat = review::complete(facts, review::Axis::Threat);
+    match review::threat_evidence(order, facts, &threat) {
+        Some(true) => {
+            found.insert(Trouble::Threat);
         }
+        Some(false) => {
+            measured.insert(Trouble::Threat);
+        }
+        None => {}
+    }
+    for end in of("review_end").filter(|end| end.body["status"] == "complete") {
         for one in end.body["findings"].as_array().into_iter().flatten() {
             let text = one["text"].as_str().unwrap_or_default();
             if one["severity"] != "low"
@@ -251,7 +255,7 @@ impl Orders {
         for (admission, order) in closed {
             let troubles = match known.get(&order.id) {
                 Some(known) => Rc::clone(known),
-                None => Rc::new(troubles(&self.storage.order_facts(&order.id)?)),
+                None => Rc::new(troubles(&order, &self.storage.order_facts(&order.id)?)),
             };
             kept.insert(order.id.clone(), Rc::clone(&troubles));
             // An order whose recipe is unreadable followed no line known here.

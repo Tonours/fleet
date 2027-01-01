@@ -440,7 +440,7 @@ impl Orders {
                 .iter()
                 .map(|order| {
                     let facts = self.storage.order_facts(&order.id)?;
-                    readings.scan(order, &facts);
+                    readings.scan(order, &facts, self.stale(order));
                     self.row(order, &facts, &self.judged_on(order, &facts)?)
                 })
                 .collect()

@@ -520,18 +520,39 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
 
   /** Where the page was read when its talk took its place. */
   const left = useRef(0);
+  /** Where the talk was read before a rotation moved it between the sheet and its margin. */
+  const talkAt = useRef<{ end: boolean; row?: string; top?: number }>({ end: true });
   const talking = (to: boolean) => {
-    if (to && !whole) left.current = box.current!.scrollTop;
+    if (to && !whole) {
+      left.current = box.current!.scrollTop;
+      talkAt.current = { end: true };
+    }
     open(to);
     tell(false);
   };
   const layout = useRef({ whole, sided });
   useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const track = () => {
+      if (layout.current.sided !== matchMedia(beside).matches) return;
+      if (!layout.current.whole || layout.current.sided) left.current = el.scrollTop;
+      else talkAt.current = still.where();
+    };
+    for (const moves of ['scroll', 'click']) el.addEventListener(moves, track, { passive: true });
+    return () => {
+      for (const moves of ['scroll', 'click']) el.removeEventListener(moves, track);
+    };
+  }, []);
+  useLayoutEffect(() => {
     const was = layout.current;
     layout.current = { whole, sided };
     if (!was.whole) return;
     if (!whole || (!was.sided && sided)) still.toTop(was.sided ? box.current!.scrollTop : left.current);
-    else if (was.sided && !sided) still.toEnd();
+    else if (was.sided && !sided) {
+      if (talkAt.current.end) still.toEnd();
+      else still.at(talkAt.current.row, talkAt.current.top);
+    }
   }, [whole, sided]);
   /** The field can leave with the talk: who wrote in it goes on from the title. */
   const close = () => {
@@ -771,6 +792,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           hold={(comes, keep) => !sided && still.hold(comes, keep)}
           toEnd={(asks) => !sided && still.toEnd(asks)}
           lead={(row) => !sided && still.lead(row)}
+          talkAt={talkAt}
           objection={
             objectionMode && (
               <Objection

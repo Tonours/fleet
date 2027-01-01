@@ -299,7 +299,41 @@ export const PersonalDetail = memo(
     const hasFeedback = group === 'feedback' || openThreads > 0;
     const firstComment = threads.find((t) => t.resolved === false)?.discussion.items[0] ?? detail?.comments.items[0];
 
-    const talking = useCallback((to: boolean) => { open(to); tell(false); }, []);
+    /** Where the page was read when its talk took its place, and where the talk stood across rotations. */
+    const left = useRef(0);
+    const talkAt = useRef<{ end: boolean; row?: string; top?: number }>({ end: true });
+    const talking = useCallback((to: boolean) => {
+      if (to && !whole && box.current) {
+        left.current = box.current.scrollTop;
+        talkAt.current = { end: true };
+      }
+      open(to);
+      tell(false);
+    }, [whole]);
+    const layout = useRef({ whole, sided });
+    useLayoutEffect(() => {
+      const el = box.current;
+      if (!el) return;
+      const track = () => {
+        if (layout.current.sided !== matchMedia(beside).matches) return;
+        if (!layout.current.whole || layout.current.sided) left.current = el.scrollTop;
+        else talkAt.current = still.where();
+      };
+      for (const moves of ['scroll', 'click']) el.addEventListener(moves, track, { passive: true });
+      return () => {
+        for (const moves of ['scroll', 'click']) el.removeEventListener(moves, track);
+      };
+    }, []);
+    useLayoutEffect(() => {
+      const was = layout.current;
+      layout.current = { whole, sided };
+      if (!was.whole) return;
+      if (!whole || (!was.sided && sided)) still.toTop(was.sided ? box.current!.scrollTop : left.current);
+      else if (was.sided && !sided) {
+        if (talkAt.current.end) still.toEnd();
+        else still.at(talkAt.current.row, talkAt.current.top);
+      }
+    }, [whole, sided]);
     const closeTalk = useCallback(() => {
       flushSync(() => talking(false));
       if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current?.focus({ preventScroll: true });
@@ -648,6 +682,7 @@ export const PersonalDetail = memo(
             hold={(comes, keep) => !sided && still.hold(comes, keep)}
             toEnd={(asks) => !sided && still.toEnd(asks)}
             lead={(row) => !sided && still.lead(row)}
+            talkAt={talkAt}
           >
             <LoneAct
               title={footTitle}

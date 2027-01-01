@@ -323,7 +323,7 @@ test('A hidden step undo does not block Ctrl Z elsewhere, and a field keeps its 
   const guidance = project.getByLabel('Consignes pour l’agent');
   await guidance.click();
   await guidance.pressSequentially('Une règle');
-  await page.keyboard.press('Control+z');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect(guidance).not.toHaveValue('Une règle');
   await expect(project.getByLabel('Nom de l’étape 1')).toHaveCount(0);
   await expect(shut).toHaveCount(0);

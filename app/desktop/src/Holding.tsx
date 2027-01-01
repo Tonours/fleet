@@ -419,7 +419,7 @@ export function Choose({ box, go, write }: { box: RefObject<HTMLElement | null>;
   }, []);
   return (
     <section data-part="act" data-step="ready" aria-label="Reprendre ce travail">
-      <div data-part="does" data-folds data-writes={!!write || undefined}>
+      <div data-part="does" data-folds data-pen={!!write || undefined}>
         {write && (
           <Button variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>
             <MessageSquare aria-hidden className="size-4" />

@@ -1,4 +1,4 @@
-import { Activity, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -24,6 +24,7 @@ import { withAside } from './settle';
 import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet, type SheetQuestion } from './Sheet';
+import { SheetMount } from './sheetMount';
 import { useOrder, type Orders } from './useOrders';
 import type { Waiting } from './waiting';
 
@@ -110,9 +111,6 @@ function useSlide(ids: string, shown: boolean) {
   }, [ids, shown]);
   return list;
 }
-
-/** Visit counter of a kept sheet while active, or `-1` while hidden. Primitive so hidden sheets never redraw. */
-export const SheetMount = createContext(0);
 
 /** The sheet of a work in hand stays as its owner left it while they read another one. */
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {

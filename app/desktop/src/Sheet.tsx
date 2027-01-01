@@ -16,7 +16,7 @@ import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
-import { SheetMount } from './FactorySpace';
+import { SheetMount } from './sheetMount';
 import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';

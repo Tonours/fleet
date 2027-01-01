@@ -3359,7 +3359,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
       });
       const baseHandle = rig.chat.handle;
       rig.chat.handle = (q) => {
-        if ('decision' in q && 'id' in q.decision && q.decision.id === 'q-next') {
+        if (q.decision && 'id' in q.decision && q.decision.id === 'q-next') {
           return Promise.resolve({
             version: 1,
             id: 'q-next',
@@ -3370,7 +3370,7 @@ test.describe('Answering a question inside the sheet of an order', () => {
             questions: [nextPrompt],
           });
         }
-        if ('answer' in q && q.answer.id === cause.id) {
+        if (q.answer?.id === cause.id) {
           return Promise.resolve({
             version: 1,
             id: cause.id,

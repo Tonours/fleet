@@ -32,6 +32,8 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
   const away = useRef(false);
   /** Its end, once it was asked for. */
   const follows = useRef<boolean>(undefined);
+  /** It was asked for, and the view is still to get there: a hidden box does once it shows. */
+  const sent = useRef(false);
   const [owner] = useState(hand);
   /** Keeps it as long as it was while it changes. */
   const support = useRef<ReturnType<typeof strut>>(undefined);
@@ -120,11 +122,14 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     if (follows.current && (owner.climbs || (!owner.holds && up >= 48 && left() >= 48))) follows.current = false;
     /** They came back to the end, as it was or as it is, and that event is still to come. */
     if (follows.current === false && up < 0 && (left() < 48 || Math.abs(ended - el.scrollTop) < 48)) follows.current = true;
-    if (follows.current) {
+    /** Nothing came, and the owner has just gone up a little: that first step is theirs, and takes them no further. */
+    const same = !sent.current && !owner.holds && comes.current === undefined && from <= top && end() === ended;
+    if (follows.current && !same) {
       const to = goal();
+      sent.current = false;
       follows.current = to === end();
       el.scrollTop = follows.current ? el.scrollHeight : to;
-    } else if (rows.length) {
+    } else if (!follows.current && rows.length) {
       /** When a gap fills, hold the first line below it, even at the top. */
       const next = keep && rows.find(({ row }) => row === keep);
       const anchors = next ? [next] : top > 0 || writes ? rows : [];
@@ -203,6 +208,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     /** It starts again from its first line, or from where it was left, or will when it shows again. */
     toTop: (top = 0) => {
       follows.current = undefined;
+      sent.current = false;
       place.current = { top, end: 0, rows: [] };
       if (shows()) box.current!.scrollTop = top;
     },
@@ -213,6 +219,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       asked.current = asks;
       comes.current = undefined;
       follows.current = true;
+      sent.current = true;
       hold();
     },
     /** It goes to a row under the view, and reads it from its first line. */
@@ -224,6 +231,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     /** Goes straight to a row without animation, stopping end-following. */
     at: (row?: string, top = 0) => {
       follows.current = false;
+      sent.current = false;
       place.current = { top, end: 0, rows: [] };
       if (!shows()) return;
       const target = row !== undefined ? stand(row) : Infinity;

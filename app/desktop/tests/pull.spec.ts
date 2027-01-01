@@ -16,7 +16,9 @@ const sizes = { one: { width: 390, height: 844 }, two: { width: 1512, height: 94
 /** Iris is the subject at rest: her PR shows with nothing opened, except on one page. */
 async function start(page: Page, size: keyof typeof sizes = 'two', pull = pulls(), asks: Ask[] = []) {
   await page.setViewportSize(sizes[size]);
-  return { ...(await day(page, { ...pull, asks })), pull };
+  const rig = await day(page, { ...pull, asks });
+  if (size !== 'one') await opens(page, 'Iris');
+  return { ...rig, pull };
 }
 
 const section = (page: Page) => beside(page).locator('[data-part=agent-pull]');
@@ -55,7 +57,7 @@ async function digit(page: Page, n: 1 | 2) {
   await page.keyboard.press(String(n));
   await expect(chosen).toBeChecked();
   await expect(chosen).toBeFocused();
-  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Fleet/);
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName(/^Aujourd’hui/);
   return chosen;
 }
 /** What scrolls the words of the page. */
@@ -102,7 +104,7 @@ async function links(page: Page, fails = false) {
 }
 
 for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
-  test(`The PR of the one that asks shows under its words at ${sizes[size].width} px, with nothing opened`, { tag: '@flow' }, async ({ page }) => {
+  test(`The PR of an agent shows under its words at ${sizes[size].width} px`, { tag: '@flow' }, async ({ page }) => {
     const pull = pulls();
     pull.first.files[1] = changed('src/pricing.ts', { partial: true });
     pull.first.files.push(changed('img/logo.png', { status: 'added', partial: true, patch: null }));
@@ -110,9 +112,8 @@ for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
     pull.state.answer = reading.answer;
     await start(page, size, pull, [cause]);
     const words = beside(page).getByText('J’ai vérifié que rien d’autre ne casse.');
-    const answers = request(page).getByRole('radio');
     const still = () =>
-      Promise.all([words, answers.nth(1), beside(page).getByText('Écrire à l’agent…')].map((one) => one.boundingBox()));
+      Promise.all([words, beside(page).getByRole('textbox')].map((one) => one.boundingBox()));
     await expect(section(page).getByRole('status')).toHaveText('Lecture en cours…');
     const before = await still();
     reading.go();
@@ -133,16 +134,13 @@ for (const [size, open] of [['two', [0]], ['three', [0, 1, 2]]] as const)
     await expect(section(page).getByText('Fleet n’a lu que le début de ce fichier.').filter({ visible: true })).toHaveCount(size === 'three' ? 1 : 0);
     await expect(rows(page).nth(3)).toHaveText('img/logo.pngimageà lire');
 
-    await expect(beside(page).getByRole('button', { name: /^Fermer / })).toHaveCount(0);
-    await expect(headline(page)).toBeFocused();
-    await rows(page).last().scrollIntoViewIfNeeded();
-    for (const n of [0, 1]) await expect(answers.nth(n)).toBeInViewport({ ratio: 1 });
+    await expect(name(page)).toBeFocused();
   });
 
 test('The PR of an agent asleep that asks shows and is read like the others', { tag: '@flow' }, async ({ page }) => {
   const today = pulls({ subjects: [{ ...portal, state: 'sleeping' }, search] });
   const { pull, refresh } = await start(page, 'two', today, [cause]);
-  await expect(name(page)).toHaveText('Reparer la ci');
+  await expect(name(page)).toHaveText('Iris');
   await expect(rows(page)).toHaveCount(3);
   await expect(section(page)).toContainText('PR 241CI en échec');
   await expect(section(page)).toContainText('« prix » est rouge.');
@@ -151,17 +149,6 @@ test('The PR of an agent asleep that asks shows and is read like the others', { 
   await refresh();
   await expect(rows(page)).toHaveText([/other\.ts/]);
 });
-
-for (const [width, height, clicks, words] of [[1280, 820, 34, 129], [1512, 944, 34, 129], [2560, 1440, 36, 135]])
-  test(`AC-1 · the usual morning stays calm at ${width} px with a PR beside`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    await day(page, pulls({ ...morning(), prepare: (chat) => seedMessages(chat, 4) }));
-    await expect(rows(page)).toHaveCount(3);
-    const { columns, fields } = await calm(page, clicks, words);
-    expect(columns[0]).toContain('On corrige la cause de la panne');
-    expect(columns[1]).toMatch(/On corrige la cause de la panne.* PR 241 CI en échec /);
-    expect(fields).toEqual(['Message à Fleet']);
-  });
 
 test('On one page it is under the words of its agent, every file folded, and nothing is read before', { tag: '@flow' }, async ({ page }) => {
   const { pull, refresh } = await start(page, 'one');
@@ -256,7 +243,6 @@ test('What leaves with the focus gives it to the title of the page', { tag: '@fl
   await rows(page).nth(1).locator('summary').focus();
   await commit('a', 'src/other.ts');
   await expect(name(page)).toBeFocused();
-  await digit(page, 2);
   const summary = rows(page).first().locator('summary');
   await summary.focus();
   await summary.dispatchEvent('focusout');
@@ -310,7 +296,7 @@ test('The PR before leaves with its agent, and with the next PR of the same agen
   pull.state.answer = other.answer;
   await opens(page, 'Nora');
   await second(other);
-  await page.keyboard.press('Escape');
+  await opens(page, 'Iris');
   await expect(title(page)).toHaveText('PR 241');
 
   const next = held();
@@ -413,11 +399,9 @@ test('Files asked for once the base moved come in the end, and a digit answers m
   await expect(section(page)).toContainText('« prix » est rouge.');
   await expect(section(page)).toContainText('20 fichiers sur 65');
   await expect(section(page).locator('button[data-waiting]')).toBeFocused();
-  const chosen = await digit(page, 2);
   reading.go();
   await hold(page, 'second', 40);
   expect(pull.parts()).toEqual(['files 2', 'detail', 'files 1', 'files 2']);
-  await expect(chosen, 'the owner is at the question').toBeFocused();
 
   moves('e', 'third');
   await enter(more(page));
@@ -430,7 +414,6 @@ test('Files asked for once the base moved come in the end, and a digit answers m
   await expect(section(page)).toContainText('La lecture de cette PR a échoué.');
   await expect(read('third'), 'a reading that failed takes nothing').toHaveCount(60);
   await expect(more(page)).toBeFocused();
-  await digit(page, 1);
   pull.state.answer = undefined;
   await enter(section(page).getByRole('button', { name: 'Réessayer' }));
   await hold(page, 'last', 65);
@@ -505,10 +488,8 @@ test('A base that keeps moving stops the reading and leaves a way to the files',
   await expect(waits).toHaveAccessibleName('Lecture…');
   await expect(waits).toBeFocused();
   await expect(section(page).getByRole('status')).toHaveCount(0);
-  const chosen = await digit(page, 2);
   reading.go();
   await expect(rows(page)).toHaveCount(20);
-  await expect(chosen, 'the owner is at the question').toBeFocused();
 
   pull.calls.length = 0;
   pull.state.answer = moves('files 2');
@@ -573,14 +554,13 @@ test('A late source gives the state its hour, and promises no reading', { tag: '
 test('A page that is hidden reads nothing, and reads again when it shows', { tag: '@flow' }, async ({ page }) => {
   const { pull, refresh } = await start(page);
   await rows(page).nth(1).locator('summary').click();
-  /** « Mes PR » opens on the same PR, and reads it for itself. */
   const list = async () => {
-    await visit(page, 'Mes PR');
-    await expect(page.getByText(/GitHub lu le/)).toBeVisible();
+    await visit(page, 'Reviews');
+    await expect(page.getByRole('heading', { name: 'Reviews' })).toBeVisible();
   };
   for (const [red, fact, leave, back] of [
-    ['espace', 'Draft', list, () => visit(page, 'Fleet')],
-    ['agent', 'Checks failed', () => opens(page, 'Nora'), () => page.keyboard.press('Escape')],
+    ['espace', 'Draft', list, () => opens(page, 'Iris')],
+    ['agent', 'Checks failed', () => opens(page, 'Nora'), () => opens(page, 'Iris')],
     ['liste', 'Conflicts with base', () => every(page), () => page.keyboard.press('Escape')],
   ] as const) {
     await leave();
@@ -616,8 +596,8 @@ test('A reading that failed keeps the title and the link, and is made again on d
   await expect.poll(() => pull.parts()).toEqual(['detail', 'files 1', 'detail', 'files 1']);
   await expect(failed).toBeVisible();
   pull.state.answer = undefined;
-  await visit(page, 'Mes PR');
-  await visit(page, 'Fleet');
+  await visit(page, 'Reviews');
+  await opens(page, 'Iris');
   await expect(rows(page)).toHaveCount(3);
   await expect(failed).toHaveCount(0);
   await expect(section(page)).toContainText('« prix » est rouge.');
@@ -701,7 +681,7 @@ test('What was folded and unfolded comes back with the subject, and with its nex
   expect(await unfolded(page), 'the same path in another PR').toEqual([0]);
   for (const n of [0, 1, 2]) await rows(page).nth(n).locator('summary').click();
   await expect.poll(() => unfolded(page)).toEqual([1, 2]);
-  await page.keyboard.press('Escape');
+  await opens(page, 'Iris');
   await expect(rows(page).nth(1)).toContainText('241.ts');
   await expect.poll(() => unfolded(page)).toEqual([]);
   await opens(page, 'Nora');
@@ -717,15 +697,8 @@ test('What was folded and unfolded comes back with the subject, and with its nex
 test('Two pages of the same PR show the same files unfolded', { tag: '@flow' }, async ({ page }) => {
   const { pull, refresh } = await start(page);
   await expect(rows(page)).toHaveCount(3);
-  await visit(page, 'Mes PR');
-  await opens(page, 'Iris');
-  await expect(rows(page)).toHaveCount(3);
   for (const n of [0, 2]) await rows(page).nth(n).locator('summary').click();
   await expect.poll(() => unfolded(page)).toEqual([2]);
-  await page.keyboard.press('Escape');
-  await visit(page, 'Fleet');
-  await expect(rows(page)).toHaveCount(3);
-  expect(await unfolded(page), 'the page at rest, that was under it').toEqual([2]);
   for (const [n, open] of [[1, [1, 2]], [0, [0, 1, 2]], [0, [1, 2]]] as const) {
     await rows(page).nth(n).locator('summary').click();
     await expect.poll(() => unfolded(page)).toEqual(open);
@@ -741,7 +714,7 @@ test('Two pages of the same PR show the same files unfolded', { tag: '@flow' }, 
     summary.click();
     summary.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   });
-  await expect(name(page)).not.toContainText('Nora');
+  await opens(page, 'Iris');
   await expect.poll(() => unfolded(page)).toEqual([1]);
 });
 
@@ -1039,6 +1012,7 @@ test('What was read stays read on this device, and goes back to read at the pres
   await section(page).getByRole('button', { name: 'Marquer lu' }).dblclick();
   await expect(count(page), 'the button of the next file came under the pointer').toHaveText('3 fichiers, 2 à lire');
   await page.reload();
+  await opens(page, 'Iris');
   await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
   expect(await unfolded(page), 'the first one left').toEqual([1]);
   const first = rows(page).first();
@@ -1048,6 +1022,7 @@ test('What was read stays read on this device, and goes back to read at the pres
   await expect(count(page)).toHaveText('3 fichiers à lire');
   await expect(first.getByRole('button', { name: 'Marquer lu' })).toBeFocused();
   await page.reload();
+  await opens(page, 'Iris');
   await expect(count(page)).toHaveText('3 fichiers à lire');
 });
 
@@ -1115,33 +1090,17 @@ test('Marks survive a storage that cannot be read, then one that is full', { tag
   await kept([/rates\.ts/, /241\.ts/], 'the one that it refused is there too');
 });
 
-test('L is a letter where one writes, and an answer keeps its own keys', { tag: '@flow' }, async ({ page }) => {
+test('L is a letter where one writes', { tag: '@flow' }, async ({ page }) => {
   await start(page, 'two', pulls(), [cause]);
   await expect(count(page)).toHaveText('3 fichiers à lire');
-  await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+  await beside(page).getByRole('textbox').focus();
   await page.keyboard.type('Le total');
-  await expect(beside(page).getByRole('textbox').and(page.locator(':focus'))).toHaveValue('Le total');
-  await expect(count(page)).toHaveText('3 fichiers à lire');
-  await name(page).focus();
-  await digit(page, 2);
-  await page.keyboard.press('l');
+  await expect(beside(page).getByRole('textbox')).toHaveValue('Le total');
   await expect(count(page)).toHaveText('3 fichiers à lire');
   await name(page).focus();
   await page.keyboard.press('l');
   await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
 });
-
-for (const [kind, asked] of [['its question', cause], ['its whole text', { ...cause, text: rule.text }]] as const)
-  test(`L reads from the title of a request that tells ${kind}, and from the name in it`, { tag: '@flow' }, async ({ page }) => {
-    await start(page, 'two', pulls(), [asked]);
-    await expect(count(page)).toHaveText('3 fichiers à lire');
-    await request(page).getByRole('heading', { level: 2 }).focus();
-    await page.keyboard.press('l');
-    await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
-    await request(page).locator('[data-part=door]').focus();
-    await page.keyboard.press('l');
-    await expect(count(page)).toHaveText('3 fichiers, 1 à lire');
-  });
 
 test('L does nothing behind a dialog, nor for a page that is hidden, nor once single keys are off', { tag: '@flow' }, async ({ page }) => {
   await start(page);
@@ -1163,7 +1122,7 @@ test('L does nothing behind a dialog, nor for a page that is hidden, nor once si
   await expect(count(page)).toHaveText('3 fichiers à lire');
   await page.keyboard.press('l');
   await expect(count(page)).toHaveText('3 fichiers, 2 à lire');
-  await page.keyboard.press('Escape');
+  await opens(page, 'Iris');
   await expect(name(page)).toHaveText('Iris');
   await expect(count(page)).toHaveText('3 fichiers à lire');
   expect(await unfolded(page)).toEqual([]);
@@ -1264,7 +1223,8 @@ async function diffPositions(page: Page, skipped?: boolean) {
   );
   const scroll = words(page);
   const geometry = () => scroll.evaluate((pane) => ({
-    height: pane.scrollHeight,
+    /** The field under the files takes its own height later. */
+    height: pane.querySelector('.lines')!.closest('ul')!.getBoundingClientRect().height,
     blocks: [...pane.querySelectorAll('.lines')].map((block) => {
       const { top, height } = block.getBoundingClientRect();
       return [top - pane.getBoundingClientRect().top + pane.scrollTop, height];
@@ -1370,9 +1330,11 @@ test('Browser search finds and selects a skipped diff comment', { tag: '@flow' }
   await start(page, 'two', uneven());
   await expect(rows(page)).toHaveCount(3);
   await unfoldAll(page);
+  await name(page).focus();
   const comment = code(page, 'c.ts').locator('[data-code=note]').first();
   await expect.poll(() => comment.evaluate((line) => line.checkVisibility({ contentVisibilityAuto: true }))).toBe(false);
   const selected = await page.evaluate(() => {
+    getSelection()?.removeAllRanges();
     const host = window as unknown as { find(text: string): boolean };
     if (!host.find('RepereDuDiff')) return;
     const selection = getSelection()!;
@@ -1781,7 +1743,7 @@ test('The file that L unfolds stays under the eyes in a page that follows its en
   pull.first.files[1] = changed('src/file-1.ts', { patch: ['@@ -0,0 +1,24 @@', ...Array.from({ length: 24 }, (_, i) => '+ligne ' + i)].join('\n') });
   await start(page, 'two', pull);
   await expect(count(page)).toHaveText('12 fichiers à lire');
-  await beside(page).getByRole('button', { name: /^Écrire à l’agent/ }).click();
+  await beside(page).getByRole('textbox').focus();
   await page.keyboard.type('Corrige la cause.');
   await page.keyboard.press('Enter');
   const left = () => words(page).evaluate((el) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop));
@@ -1915,6 +1877,7 @@ test('The keyboard goes on from the first of the next files that is still to rea
     await section(page).getByRole('button', { name: 'Marquer lu, ' + path }).click();
     await expect(readOnes(page).filter({ hasText: path })).toHaveCount(1);
     await page.reload();
+    await opens(page, 'Iris');
     await enter(more(page));
     await expect(more(page)).toHaveCount(0);
     await expect(row(next)).toBeFocused();

@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -53,11 +54,13 @@ interface Props {
   reading: boolean;
   /** Every source of the day answered. */
   whole: boolean;
+  /** The waiting count is a lower bound (e.g. partial PR list). */
+  atLeast?: boolean;
   /** Counts the visits: another one starts without a hand on the list. */
   visit: number;
   /** The groups that the owner unfolded, kept while another page shows. */
   unfolded: RefObject<readonly string[]>;
-  heading: Ref<HTMLHeadingElement>;
+  heading?: Ref<HTMLHeadingElement>;
   /** Under a finger: the search, the other views and the source, that the bar has no room for. */
   tools?: ReactNode;
   keys: AnswerKeys;
@@ -67,13 +70,21 @@ interface Props {
   strip?: ReactNode;
   /** What this reading leaves out, and what became of the last answer. */
   notes?: ReactNode;
+  /** Existing review requests not already reachable from a PR row on this page. */
+  requests?: ReactNode;
   open: (work: Work) => void;
   /** Leads to what puts Fleet's own command back. */
   repair: () => void;
+  /** Quiet links at the foot of the day (« À ton retour », « Ce soir », « Travaux finis »). */
+  links?: readonly { label: string; open: () => void }[];
   /** Writes a new work. */
   create?: () => void;
   /** Goes to the field for the Chief. */
   write?: () => void;
+  /** False while hidden or peeking behind a back gesture. */
+  shown?: boolean;
+  /** Hidden while kept mounted in `<Activity mode="hidden">`. */
+  hidden?: boolean;
 }
 
 /** How many rows show under a gesture, and in what goes on alone, before the others are asked for. */
@@ -216,13 +227,61 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
 }
 
 /**
+ * When the owner scrolled past `over` (headline and leading request) without holding a hand on the list,
+ * any height change in `over` (a taller/shorter request or the last request leaving) would yank the rows
+ * under their eyes. Shift `scrollTop` by the exact uncompensated delta so what is being read stays put.
+ */
+function useAnchorOver(held: unknown, shown: boolean, page: RefObject<HTMLElement | null>, over: RefObject<HTMLElement | null>) {
+  useLayoutEffect(() => {
+    if (held || !shown || !page.current || !over.current) return;
+    const scroller = page.current;
+    const top = over.current;
+    let wide = scroller.clientWidth;
+    let height = top.offsetHeight;
+    let bottom = top.getBoundingClientRect().bottom;
+    let viewTop = clearing(scroller).top;
+    const note = () => {
+      wide = scroller.clientWidth;
+      height = top.offsetHeight;
+      bottom = top.getBoundingClientRect().bottom;
+      viewTop = clearing(scroller).top;
+    };
+    const adjust = () => {
+      if (!top.isConnected || !scroller.offsetHeight || !top.offsetHeight) return;
+      if (scroller.clientWidth !== wide) return note();
+      const nowHeight = top.offsetHeight;
+      const delta = nowHeight - height;
+      const nowBottom = top.getBoundingClientRect().bottom;
+      if (delta !== 0 && scroller.scrollTop > 0 && bottom <= viewTop) {
+        const shift = nowBottom - bottom;
+        if (Math.sign(shift) === Math.sign(delta)) {
+          const by = Math.sign(delta) * Math.min(Math.abs(delta), Math.abs(shift));
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + by);
+        }
+      }
+      note();
+    };
+    scroller.addEventListener('scroll', note, { passive: true });
+    const observer = new ResizeObserver(adjust);
+    observer.observe(top);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', note);
+    };
+  }, [held, shown]);
+}
+
+/**
  * What stays glides to its new place, what leaves fades where it stood, and what comes rises. The list is in its new
  * state at once, and a second change starts from where the rows are.
  */
-export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>) {
+export function useMoves(list: RefObject<HTMLElement | null>, ghosts: RefObject<HTMLElement | null>, known: ReadonlySet<string>, active = true) {
   const before = useRef<{ width: number; known: ReadonlySet<string>; rows: Map<string, { el: HTMLElement; left: number; top: number }> }>(undefined);
+  /** Returning from a hidden sheet starts fresh instead of sliding rows from before the page was left. */
+  useLayoutEffect(() => () => void (before.current = undefined), []);
   useLayoutEffect(() => {
-    if (!list.current) return void (before.current = undefined);
+    if (!active || !list.current) return void (before.current = undefined);
     const was = before.current;
     const drawn = [...list.current.querySelectorAll<HTMLElement>('[data-work]')];
     const rows = new Map(drawn.map((el) => [el.dataset.work!, { el, left: el.offsetLeft, top: el.offsetTop }]));
@@ -264,13 +323,46 @@ export function Stage({ card, shows }: { card: HTMLElement; shows: (on: boolean)
   return <div ref={here} className="contents" />;
 }
 
-/** The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it. */
+/** Passive copy of `Stage`'s live card while `Today` peeks behind a gesture, so the real node never leaves its page. */
+export function Snapshot({ of }: { of: HTMLElement }) {
+  const here = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = here.current;
+    if (!box) return;
+    const copy = of.cloneNode(true) as HTMLElement;
+    copy.inert = true;
+    // Strip `name` before inserting so cloned radio buttons never untick the live ones in the document.
+    for (const one of [copy, ...copy.querySelectorAll('[id], [name]')]) {
+      one.removeAttribute('id');
+      one.removeAttribute('name');
+    }
+    const src = [...of.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    const dst = [...copy.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('textarea, input, select')];
+    src.forEach((field, i) => {
+      const target = dst[i];
+      if (!target) return;
+      if (field instanceof HTMLInputElement && target instanceof HTMLInputElement && (field.type === 'checkbox' || field.type === 'radio'))
+        target.checked = field.checked;
+      else target.value = field.value;
+    });
+    box.replaceChildren(copy);
+    return () => box.replaceChildren();
+  }, [of]);
+  return <div ref={here} className="contents" />;
+}
+
+/**
+ * The arrows go from a row of the page to the next one. What was pressed can leave with the focus: the title takes it,
+ * once what stands in its place had its turn.
+ */
 export function useRows(page: RefObject<HTMLElement | null>) {
   const focused = useRef<Element>(null);
   useLayoutEffect(() => {
     if (!focused.current || focused.current.isConnected) return;
     focused.current = null;
-    if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) page.current?.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
+    });
   });
   return {
     onFocus: ({ target }: FocusEvent) => void (focused.current = target),
@@ -322,7 +414,7 @@ function pullOf({ pr = '' }: Work) {
 }
 
 /** The menu of the row that a finger stays on, and what it asks once it is gone. `works` are all that show. */
-export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void, acts: WorkActs) {
+export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType<typeof useHand>, press: (work: Work) => void, acts: WorkActs, shown = true) {
   /** The work that a finger stayed on, and the one before it while its menu leaves. */
   const [menu, hang] = useState<Omit<Hung, 'name'> & { work: Kept<Work | Mine> }>();
   const hold = useHold<Kept<Work | Mine>>((work, on) => {
@@ -343,7 +435,7 @@ export function useRowMenu(works: readonly Kept<Work | Mine>[], hand: ReturnType
   /** Its order, as what it was asked is read. */
   const of = (work: Work) => {
     const its = acts.orders?.find(({ id }) => id === work.order);
-    return its && { scope: acts.scope, order: its, quiet: order.asked === its.id };
+    return its && { scope: acts.scope, order: its, quiet: order.asked === its.id, shows: shown };
   };
   return {
     hold,
@@ -411,6 +503,7 @@ export function Rows({ works, most, all, unfold, skew, offline, row, press }: {
             <button
               type="button"
               data-item
+              data-pull={work.leads.to === 'pull' ? work.leads.target.slice(work.leads.target.indexOf(':') + 1) : undefined}
               data-popup-open={row.opened(work)}
               className="work"
               {...row.hold(work)}
@@ -463,13 +556,16 @@ const Then = ({ works }: { works: readonly Work[] }) =>
  * What waits for the owner, by what they do of it, and what goes on without them. The first one stands open at the top.
  * Nothing changes place under a hand, so that a press never lands on another work.
  */
-export function Today({ day, acts, skew, offline, reading, whole, visit, unfolded, heading, tools, keys, request, strip, notes, open, repair, create, write }: Props) {
+export const Today = memo(function Today({ day, acts, skew, offline, reading, whole, atLeast, visit, unfolded, heading, tools, keys, request, strip, notes, requests, open, repair, links, create, write, shown: isShown = true, hidden }: Props) {
   const page = useRef<HTMLElement>(null);
   const over = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const ghosts = useRef<HTMLDivElement>(null);
   const names = useId();
   const hand = useHand(visit);
+  useLayoutEffect(() => {
+    if (!isShown) hand.release();
+  }, [isShown]);
   /** What was drawn when the hand came, with the request and the work that stood at the top. Only a request that the owner opens changes them. */
   const [drawn, draw] = useState({ day, request: request?.key, top: topOf(day, request) });
   if (hand.on ? request?.chosen && request.key !== drawn.request : drawn.day !== day || drawn.request !== request?.key)
@@ -497,14 +593,15 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
     seen.more > 0 && `${seen.more} ${seen.more > 1 ? 'travaux' : 'travail'}`,
   ].filter(Boolean).join(' et ');
   useStill(hand.on, page, over, list);
+  useAnchorOver(hand.on, isShown, page, over);
   const shown: Kept<Work | Mine>[] = [...seen.waits, ...seen.going, ...seen.halted];
-  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)));
+  useMoves(list, ghosts, new Set(shown.map(({ key }) => key)), isShown);
 
   const press = (work: Work) => {
     hand.release();
     open(work);
   };
-  const row = useRowMenu(shown, hand, press, acts);
+  const row = useRowMenu(shown, hand, press, acts, isShown);
   /** What Enter does from the title. An answer has its own keys: from there it goes to the field, as in Fleet. */
   const act = reading || asked || outage?.left ? undefined : outage ? repair : first ? () => press(first) : seen.waits.length ? undefined : (create ?? write);
   const walk = useRows(page);
@@ -536,6 +633,8 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
       aria-label="Aujourd’hui"
       data-part="day"
       data-hand={hand.on || undefined}
+      data-kept-hidden={hidden || undefined}
+      inert={!isShown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
       {...walk}
     >
@@ -577,7 +676,7 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
               go();
             }}
           >
-            {reading ? 'Lecture de la journée…' : titleOf(day, whole)}
+            {reading ? 'Lecture de la journée…' : titleOf(day, whole, atLeast)}
           </h1>
         </header>
         {notes}
@@ -631,7 +730,9 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
         </div>
       ) : (
         <div ref={list} data-part="works" {...hand.list}>
-          <div>{rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}</div>
+          <div>
+            {rows.map(({ gesture, works }) => group(gesture, gestures[gesture], works, few))}
+          </div>
           <div>
             {group('going', 'Sans toi', seen.going, many)}
             {group('halted', 'À l’arrêt', halted, many, <p data-left={halted.every(({ left }) => left) || undefined}>{haltOf(halted.filter(({ end }) => !end))}</p>)}
@@ -639,7 +740,17 @@ export function Today({ day, acts, skew, offline, reading, whole, visit, unfolde
           <div ref={ghosts} aria-hidden inert className="pointer-events-none absolute inset-0" />
         </div>
       )}
+      {!reading && requests}
+      {!reading && links && links.length > 0 && (
+        <div role="group" aria-label="Autres repères" data-part="day-links" className="mt-4 flex flex-wrap gap-x-5 gap-y-1 border-t border-border pt-3">
+          {links.map(({ label, open }) => (
+            <Button key={label} variant="link" className="border-0 px-0 py-1 font-normal no-underline phone:min-h-11" onClick={open}>
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
       {row.menu}
     </section>
   );
-}
+});

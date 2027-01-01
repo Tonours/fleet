@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
 pub const METHOD: &str = "desktop-orders";
+pub(crate) mod learning;
 
 /// A first page names nothing. A next one names the closed order it follows,
 /// and an order asked in full names itself.
@@ -155,6 +156,54 @@ struct Cost {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+struct OpenPull {
+    number: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    branch: Option<String>,
+}
+
+/// Structured hold data from the daemon. Unknown `kind` or `install` values
+/// cross as strings so the window falls back on the sentence without rejecting
+/// the page.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Held {
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    install: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pulls: Vec<OpenPull>,
+}
+
+/// Deserializes `held` leniently: a future or malformed payload is dropped alone
+/// so the page still crosses and the window falls back on the sentence.
+fn held_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Held>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_value::<Held>(value)
+        .ok()
+        .filter(|held| named(&held.kind)))
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Row {
     id: String,
@@ -174,6 +223,14 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waits_since: Option<i64>,
     hold: Option<String>,
+    /// Structured hold data, when the order waits for its owner. An older daemon leaves it out;
+    /// a malformed or incompatible future payload is dropped alone so the page still crosses.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "held_or_none"
+    )]
+    held: Option<Held>,
     /// Why its owner put it aside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     suspended: Option<String>,
@@ -266,6 +323,8 @@ pub struct Full {
     missing_at_merge: Option<Vec<String>>,
     facts: Vec<Fact>,
     earlier: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learning: Option<learning::OutcomeRecord>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -296,6 +355,18 @@ struct StudyRun {
     tools: Option<BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     traces: Option<BTreeMap<String, u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requested_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effective_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runner: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reader: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -330,6 +401,12 @@ struct Improvement {
     study: Option<String>,
     state: Decision,
     work: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    metric: Option<learning::Metric>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remedy: Option<learning::Remedy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learning: Option<learning::Progress>,
 }
 
 /// What a reader found in the traces of the last orders.
@@ -342,6 +419,8 @@ pub struct Study {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     earlier: Vec<StudyRun>,
     improvements: Vec<Improvement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostics: Option<learning::Diagnostics>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -363,9 +442,17 @@ pub enum Reply {
         /// Whether a start takes what the owner expects: an older daemon refuses it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expectations: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        learning: Option<bool>,
         /// How many changes of its line are proposed for a project.
         #[serde(default)]
         lessons: BTreeMap<String, u64>,
+        #[serde(
+            default,
+            rename = "blockedLessons",
+            skip_serializing_if = "BTreeMap::is_empty"
+        )]
+        blocked_lessons: BTreeMap<String, u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         study: Option<Box<Study>>,
         open: Vec<Row>,
@@ -562,6 +649,119 @@ mod tests {
     }
 
     #[test]
+    fn factory_learning_is_optional_and_only_counts_and_evidence_cross_the_bridge() {
+        let mut first = page();
+        first["learning"] = json!(true);
+        first["study"]["last"]["refused"] = json!(2);
+        let sample = json!({"orders":1,"metrics":{"tests":{"eligible":1,"affected":1,"unknown":0,"interval":[0.2,1.0]}},
+            "recurring":[],"causes":{},"outcomes":{"unknown":1},"restarted":0,"questions":2,"retries":0,"contested":0,
+            "reviews":1,"submissions":1,"unruled":0,"elapsed":{"known":1,"ms":600},
+            "cost":{"whole":1,"partial":0,"missing":0,"tokens":100},"truncated":false});
+        let mut before = sample.clone();
+        let origin = json!({"distinct": 1, "unknown": 0, "name": "private"});
+        let settings = json!({"model":origin, "effort":origin, "rules":origin, "recipe":origin});
+        before["provenance"] = settings.clone();
+        for (key, value) in [
+            ("scanned", json!(1)),
+            ("unknown", json!(0)),
+            ("ids", json!(["o1"])),
+            ("available", json!(["o1"])),
+        ] {
+            before[key] = value;
+        }
+        let mut diagnostics = sample;
+        diagnostics["pilot"] =
+            json!({"orders":1,"planned":1,"unknown":1,"failures":0,"decision":"undecided"});
+        first["study"]["diagnostics"] = diagnostics;
+        first["blockedLessons"] = json!({"web":2});
+        let item = &mut first["study"]["improvements"][0];
+        item["metric"] = json!("tests");
+        item["remedy"] = json!("check");
+        item["learning"] = json!({"revision":2,"stage":"open","bound":true,"route":"order","pruned":false,
+            "canVerify":false,"witnesses":{"o7":{"project":"web","slug":"menu","task":"private"}},
+            "guardrails":["rework","tests"],"rollback":false,"horizon":10,"reportIncluded":false,
+            "comparison":{"trigger":1,"from":1,"before":before,"after":null,"provenance":settings},
+            "report":{"at":2,"suite":"abc","baseline":"def","runner":"offline","metric":"tests","trials":1,
+                "status":"inconclusive","reason":"offline","scores":[{
+                    "id":"ref","model":"claude-test","effort":"medium","prompt":"standard","rules":"def",
+                    "passed":1,"wins":0,"losses":0,"controls":1,"elapsedMs":24,"fresh":20,"costMicros":70,
+                    "transcript":"private"
+                }]},"raw":"private"});
+        let crossed = |v: &Value| {
+            serde_json::to_value(reading(&asked(json!({})), v.clone()).unwrap()).unwrap()
+        };
+        let reply = crossed(&first);
+        assert_eq!(reply["learning"], true);
+        assert_eq!(reply["blockedLessons"]["web"], 2);
+        assert_eq!(reply["study"]["last"]["refused"], 2);
+        assert_eq!(reply["study"]["diagnostics"]["pilot"]["unknown"], 1);
+        let learned = &reply["study"]["improvements"][0]["learning"];
+        assert_eq!(learned["canVerify"], false);
+        // A fresh proposal has no comparison after activation and no cited verdict.
+        let mut fresh = first.clone();
+        fresh["study"]["improvements"][0]["learning"]
+            .as_object_mut()
+            .unwrap()
+            .remove("witnesses");
+        let ordinary = crossed(&fresh);
+        let open = &ordinary["study"]["improvements"][0]["learning"];
+        assert_eq!(open["stage"], "open");
+        assert!(open.get("witnesses").is_none());
+        assert!(open.get("workGeneration").is_none());
+        let mut started = fresh.clone();
+        let tracked = &mut started["study"]["improvements"][0]["learning"];
+        tracked["stage"] = json!("working");
+        tracked["workKind"] = json!("thread");
+        tracked["workGeneration"] = json!("original");
+        assert_eq!(
+            crossed(&started)["study"]["improvements"][0]["learning"]["workGeneration"],
+            "original"
+        );
+        let mut legacy = first.clone();
+        let old = &mut legacy["study"]["improvements"][0]["learning"];
+        old["bound"] = json!(false);
+        old["needsConfirmation"] = json!(true);
+        old["legacyTarget"] = json!({"confirmation":"private"});
+        let shown = crossed(&legacy);
+        assert_eq!(
+            shown["study"]["improvements"][0]["learning"]["needsConfirmation"],
+            true
+        );
+        assert!(!shown.to_string().contains("private"));
+        assert_eq!(
+            learned["comparison"]["provenance"]["model"],
+            json!({"distinct":1,"unknown":0})
+        );
+        assert_eq!(
+            learned["comparison"]["before"]["provenance"]["rules"]["unknown"],
+            0
+        );
+        assert_eq!(
+            learned["witnesses"]["o7"],
+            json!({"project":"web","slug":"menu"})
+        );
+        assert_eq!(learned["report"]["scores"][0]["fresh"], 20);
+        assert_eq!(learned["comparison"]["before"]["ids"], json!(["o1"]));
+        assert!(!reply.to_string().contains("private"));
+        first["study"]["improvements"][0]["learning"]["stage"] = json!("bogus");
+        assert!(reading(&asked(json!({})), first).is_err());
+        let mut detail = one();
+        detail["order"]["phase"] = json!("delivered");
+        detail["order"]["closedAt"] = json!(9);
+        detail["order"]["learning"] = json!({"revision":1,"outcome":"escaped","cause":"review","pr":4,"suggestions":[6],
+            "traces":{"complete":false,"countersComplete":true,"traces":1,"repeatedReads":2,"harnesses":["pi"],"path":"private"}});
+        let answer = reading(&asked(json!({"order":"web-1"})), detail).unwrap();
+        let shown = serde_json::to_value(answer).unwrap();
+        assert_eq!(shown["order"]["learning"]["traces"]["repeatedReads"], 2);
+        assert_eq!(
+            shown["order"]["learning"]["traces"]["countersComplete"],
+            true
+        );
+        assert_eq!(shown["order"]["learning"]["pr"], 4);
+        assert!(!shown.to_string().contains("private"));
+    }
+
+    #[test]
     fn what_a_study_read_crosses_and_what_it_does_not_know_stays_out() {
         let crossed = |page: &Value| {
             let shown = reading(&asked(json!({})), page.clone()).expect("a page");
@@ -628,5 +828,39 @@ mod tests {
         }
         assert!(serde_json::from_value::<Request>(json!({"id":"web-1"})).is_err());
         assert!(asked(json!({})).valid());
+    }
+
+    #[test]
+    fn structured_hold_crosses_and_unknown_kinds_still_cross_for_sentence_fallback() {
+        let mut with_held = page();
+        with_held["open"][0]["held"] = json!({
+            "kind": "command",
+            "machine": "atelier",
+            "file": "/opt/fleet/bin/fleet",
+            "install": "plugin"
+        });
+        let shown =
+            serde_json::to_value(reading(&asked(json!({})), with_held.clone()).unwrap()).unwrap();
+        assert_eq!(shown["open"][0]["held"], with_held["open"][0]["held"]);
+
+        let mut future = page();
+        future["open"][0]["held"] = json!({
+            "kind": "futureHold",
+            "machine": "atelier",
+            "install": "futureInstall"
+        });
+        let shown =
+            serde_json::to_value(reading(&asked(json!({})), future.clone()).unwrap()).unwrap();
+        assert_eq!(shown["open"][0]["held"], future["open"][0]["held"]);
+
+        let mut bad = page();
+        bad["open"][0]["held"] = json!({"kind": "../bad"});
+        let shown = serde_json::to_value(reading(&asked(json!({})), bad).unwrap()).unwrap();
+        assert!(shown["open"][0].get("held").is_none(), "{shown}");
+
+        let mut wrong_shape = page();
+        wrong_shape["open"][0]["held"] = json!({"kind": "futureHold", "count": "not-a-number"});
+        let shown = serde_json::to_value(reading(&asked(json!({})), wrong_shape).unwrap()).unwrap();
+        assert!(shown["open"][0].get("held").is_none(), "{shown}");
     }
 }

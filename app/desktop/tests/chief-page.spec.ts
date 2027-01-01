@@ -123,7 +123,7 @@ test('The page « Ce qu’il fait pour toi » opens from the Chief header, the +
   await expect(title(page)).toBeFocused();
   await expect(here(page)).toHaveText('Le Chief');
   await expect(page.locator('[data-part=open-chief-page]')).toHaveCount(0);
-  await expect(headline(page)).toHaveText('Le Chief');
+  await expect(page.locator('[data-part=opening] h1')).toHaveText('Le Chief');
 
   // Escape returns to the day.
   await page.keyboard.press('Escape');
@@ -157,7 +157,7 @@ test('Opening from search while a pending message is held back checks nothing by
   await field(page).fill('Vérifie les tests');
   await field(page).press('Enter');
   await expect.poll(op.waiting).toBe(true);
-  await visit(page, 'Mes PR');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   op.release('timeout');
   const before = calls.filter((q) => q.operation).length;
 

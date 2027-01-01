@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { ChangedFile } from '../src/pull';
 import { beside, day, name, now, portal, says as speaks, search, type Ask } from './beside';
 import { changed, codeIn, lineIn, many, opens, pulls, table } from './pull';
-import { poll } from './rig';
+import { caretAt, poll } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 test.beforeEach(({ page }) => page.clock.install({ time: now }));
@@ -17,6 +17,7 @@ function written(...today: Parameters<typeof pulls>) {
 async function start(page: Page, pull = written(), size = { width: 1512, height: 944 }) {
   await page.setViewportSize(size);
   const rig = await day(page, pull);
+  await opens(page, 'Iris');
   await expect(section(page).locator('[data-row]').first()).toBeVisible();
   return { ...rig, pull };
 }
@@ -201,14 +202,35 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
   expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
 });
 
+test('A reading of the agent that brings nothing draws nothing again', { tag: '@flow' }, async ({ page }) => {
+  const { calls } = await start(page);
+  await corrects(page, line(page, 9), 'Une phrase');
+  const read = () => calls.filter((call) => call['agent-stream']).length;
+  const again = async () => {
+    const before = read();
+    await expect.poll(read, { timeout: 10_000 }).toBeGreaterThan(before + 1);
+  };
+  await again();
+  await beside(page).evaluate((side) => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    new MutationObserver((all) => {
+      for (const { target } of all) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
+    }).observe(side, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  await again();
+  expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+});
+
 test('A box keeps its place at the left while the code slides, and is as wide as its column', { tag: '@flow' }, async ({ page }) => {
-  await start(page);
+  await start(page, written(), { width: 900, height: 944 });
+  await unfolds(page, 'src/rates.ts');
   await corrects(page, line(page, 13), 'Trop long.');
   const all = await place(code(page));
   const before = await place(box(page, 1));
   expect(before.x).toBeGreaterThanOrEqual(all.x);
   expect(before.x + before.width).toBeLessThanOrEqual(all.x + all.width);
-  expect(before.width).toBeGreaterThan(0.8 * all.width);
+  expect(before.width).toBeGreaterThan(600);
   await code(page).evaluate((el) => (el.scrollLeft = 400));
   await expect.poll(() => code(page).evaluate((el) => el.scrollLeft)).toBe(400);
   expect(await place(box(page, 1))).toEqual(before);
@@ -267,7 +289,6 @@ test('No line opens a box in a window that sends nothing', { tag: '@flow' }, asy
 
 test('A thread that now answers read-only offers no new corrections', { tag: '@flow' }, async ({ page }) => {
   const rig = await start(page);
-  await act(page, 'Écrire à l’agent…').click();
   const read = rig.holdRequest('agent-history');
   rig.subjects[0].note = 'Dernière réponse';
   await poll(page);
@@ -329,7 +350,7 @@ async function lost(page: Page, rig: Rig, press: () => Promise<void>, found: 'pa
 
 test('As a box opens the foot is the one that sends it, and nothing moves at the first letter', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  await expect(act(page, 'Écrire à l’agent…')).toBeVisible();
+  await expect(act(page, 'Envoyer à Iris')).toBeVisible();
   await line(page, 9).click();
   await expect(field(page, 1)).toBeFocused();
   await expect(act(page, 'Renvoyer 1 correction')).toBeDisabled();
@@ -368,6 +389,7 @@ test('One message takes every correction with the word under them, and all of it
   await corrects(page, line(page, 11), 'Rends zéro.', 3);
   await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
   await page.reload();
+  await opens(page, 'Iris');
   await expect(boxes(page)).toHaveCount(3);
   await expect(field(page, 3)).toHaveValue('Rends zéro.');
   await act(page, 'Renvoyer 1 correction').click();
@@ -548,6 +570,7 @@ test('When nobody knows whether they left, the act verifies it and sends nothing
   /** The app starts again: it still has to be known, and it is asked by itself. */
   const again = rig.holdRequest('agent-message');
   await page.reload();
+  await opens(page, 'Iris');
   await expect(field(page, 1)).toHaveValue('Compte-les.');
   await expect(field(page, 1)).toHaveAttribute('readonly');
   await expect.poll(async () => (await page.clock.runFor(500), again.calls())).toBe(1);
@@ -570,6 +593,7 @@ test('After its agent started again Fleet is asked what the one before it got, a
   const restarts = async (run: string) => {
     iris.run = run;
     await page.reload();
+    await opens(page, 'Iris');
     await expect(boxes(page)).toHaveCount(2);
   };
   const first = await lost(page, rig, () => act(page, 'Renvoyer 2 corrections').click(), 'offline');
@@ -596,6 +620,7 @@ test('What the agent got before it started again counts as sent', { tag: '@flow'
   rig.chat.direct.push({ seq: 1, operation, mission: 'parent', thread: iris.id, generation, message: both, sent: now, received: null, answered: null, reply: null });
   iris.run = '2';
   await page.reload();
+  await opens(page, 'Iris');
   await expect(gone(page)).toHaveCount(2);
   await expect(says(page)).toBeHidden();
   expect(has(rig)).toEqual([both]);
@@ -644,7 +669,7 @@ for (const folded of ['src/rates.ts', 'src/'])
     await expect(field(page, 1)).toBeFocused();
     for (const part of [number(line(page, 43)), box(page, 1)]) await expect(part).toBeInViewport({ ratio: 1 });
     expect(await bottom(box(page, 1))).toBeLessThanOrEqual(await top(foot(page)));
-    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home');
+    await caretAt(field(page, 1), 0);
     await leads(page, 2).click();
     await expect(field(page, 2)).toBeFocused();
     await leads(page, 1).click();
@@ -657,7 +682,8 @@ test('Without Fleet one goes on writing, and nothing leaves by itself', { tag: '
   rig.state.offline = true;
   await poll(page);
   await expect(act(page, 'Renvoyer 2 corrections')).toBeDisabled();
-  await expect(foot(page)).toContainText('Discussion suspendue.');
+  await expect(foot(page)).toContainText('Hors connexion depuis');
+  await expect(foot(page).getByRole('button', { name: 'Réessayer' })).toBeVisible();
   await field(page, 1).fill('Compte-les tous.');
   await corrects(page, line(page, 11), 'Rends zéro.', 3);
   await word(page).fill('Merci.');
@@ -667,35 +693,6 @@ test('Without Fleet one goes on writing, and nothing leaves by itself', { tag: '
   await poll(page);
   await expect(act(page, 'Renvoyer 3 corrections et un mot')).toBeEnabled();
   expect(has(rig)).toEqual([]);
-});
-
-/** The agent whose lines are corrected asks this one, and another agent the next. */
-const asks: Ask[] = ['Je garde les prix ?', 'Je garde les filtres ?'].map((text, i) => ({ id: 'q' + i, of: [portal, search][i].id, text, options: ['Oui', 'Non'], minutes: 9 - i }));
-
-test('The page where one corrects stays when the question of its agent is answered', { tag: '@flow' }, async ({ page }) => {
-  await start(page, written({ subjects: [portal, search], asks }));
-  await corrects(page, line(page, 9), 'Garde le jour.');
-  const question = page.locator('#main-pane [data-part=ask-decision]');
-  await question.getByRole('radio').first().check();
-  await question.getByRole('button', { name: 'Envoyer « Oui »' }).click();
-  await expect(question).toContainText('Je garde les filtres ?');
-  await expect(field(page, 1)).toHaveValue('Garde le jour.');
-  await expect(line(page, 9)).toBeVisible();
-});
-
-test('One field is live, and the corrections can leave while it is the one for the Chief', { tag: '@flow' }, async ({ page }) => {
-  const rig = await two(page);
-  const chief = page.getByRole('textbox', { name: 'Message à Fleet' }).and(page.locator(':not([inert], [inert] *)'));
-  await expect(chief).toHaveCount(0);
-  await page.getByRole('button', { name: /^Message à Fleet/ }).click();
-  await expect(chief).toBeFocused();
-  await expect(word(page)).toHaveCount(0);
-  await expect(act(page, 'Un mot avec tes corrections…')).toBeVisible();
-  await page.keyboard.press('Control+Enter');
-  expect(has(rig)).toEqual([]);
-  await act(page, 'Renvoyer 2 corrections').click();
-  await expect(gone(page)).toHaveCount(2);
-  expect(has(rig)).toEqual([both]);
 });
 
 /** Its agent has pushed another commit, with these files. */
@@ -910,6 +907,7 @@ test('The next version says what became of each line that was corrected, and lea
 
   /** They are told until others leave, even once the app has started again. */
   await page.reload();
+  await opens(page, 'Iris');
   await expect(rows).toHaveCount(3);
   await corrects(page, line(page, 47), 'Toujours pas.');
   await page.keyboard.press('Control+Enter');
@@ -937,6 +935,7 @@ test('A correction in a file that is not read yet is said, and goes under its li
   await unfolds(page, 'src/', 'src/rates.ts');
   await corrects(page, line(page, 43), 'Compte-les.');
   await page.reload();
+  await opens(page, 'Iris');
   await expect(adrift(page)).toContainText('ligne 43, pas affichée ici');
   await expect(field(page, 1)).toHaveValue('Compte-les.');
   await next().click();
@@ -950,6 +949,7 @@ test('A correction is still there when its change is not: once its PR is merged,
   await corrects(page, line(page, 43), 'Compte-les.');
   rig.pull.state.answer = () => ({ version: 1, state: 'failed' });
   await page.reload();
+  await opens(page, 'Iris');
   await expect(section(page)).toContainText('La lecture de cette PR a échoué.');
   await expect(adrift(page)).toContainText('ligne 43, pas affichée ici');
   await expect(field(page, 1)).toHaveValue('Compte-les.');
@@ -969,12 +969,13 @@ test('A sentence is there again, with its caret, after another agent and after a
   await opens(page, 'Nora');
   await expect(section(page)).toContainText('PR 240');
   await expect(boxes(page)).toHaveCount(0);
-  await page.keyboard.press('Escape');
+  await opens(page, 'Iris');
   await expect(name(page)).toHaveText('Iris');
   await leads(page, 1).click();
   await page.keyboard.type('-les');
   await expect(field(page, 1)).toHaveValue('Compte-les tous.');
   await page.reload();
+  await opens(page, 'Iris');
   await expect(field(page, 1)).toHaveValue('Compte-les tous.');
   await under(line(page, 43), box(page, 1));
   expect(has(rig)).toEqual([]);
@@ -1037,7 +1038,6 @@ test('The way back lasts as long as its line, which stops while one is on it', {
   await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
 
   /** A box where nothing was written leaves nothing to take back. */
-  await page.keyboard.press('Escape');
   await section(page).locator('[data-line]').first().click();
   await page.keyboard.press('Escape');
   await expect(boxes(page)).toHaveCount(1);

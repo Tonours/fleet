@@ -14,10 +14,12 @@ use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::peer::caller::Caller;
 use crate::storage::db::{
-    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
+    FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord,
+    ThreadState,
 };
 use crate::time::now_ms;
-use judge::{Judgement, judge};
+pub use judge::{Held, HoldKind, Install};
+use judge::{HoldReason, Judgement, judge};
 use look::{Optional, Pull, Reach};
 use page::title_of;
 use serde::{Deserialize, Serialize};
@@ -30,16 +32,25 @@ use std::time::Duration;
 use workflow::Workflow;
 
 mod answers;
+mod comparison;
 mod cost;
 pub(crate) mod drive;
 pub(crate) mod expected;
+mod experiment;
 mod finish;
+mod follow;
+mod handovers;
 mod judge;
+mod learning;
+mod replay;
+pub(crate) use learning::file_record;
 mod lessons;
 mod look;
 mod page;
 mod review;
+mod signals;
 mod study;
+mod traces;
 mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
@@ -308,6 +319,81 @@ pub struct OrderTools {
     /// The command that the guard of every agent asks, and what that one starts.
     /// When it does not run, each command of theirs is refused.
     pub fleet: [PathBuf; 2],
+    /// Short host name of this machine, sent only on `desktop-orders`.
+    pub machine: Option<String>,
+    /// How this Fleet was installed, when that decides which update command repairs it.
+    pub install: Option<Install>,
+}
+
+fn is_snapshot_dir(name: &str) -> bool {
+    name.len() == 40
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// Detects how this Fleet was installed from the CLI path and data folder,
+/// without exposing filesystem paths to clients. The managed clone comes before
+/// the plugin's environment, as in `fleet-service update`.
+pub fn detect_install(
+    cli: &Path,
+    data_dir: &Path,
+    herdr_plugin_root: Option<&str>,
+) -> Option<Install> {
+    let found = installed_at(cli, data_dir);
+    let plugin = herdr_plugin_root.is_some_and(|root| root.contains(crate::service::INSTALLED));
+    if plugin && found != Some(Install::Clone) {
+        return Some(Install::Plugin);
+    }
+    found
+}
+
+fn installed_at(cli: &Path, data_dir: &Path) -> Option<Install> {
+    let bin = cli.parent()?;
+    if bin.file_name().and_then(|name| name.to_str()) != Some("bin") {
+        return None;
+    }
+    let root = bin.parent()?;
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let source = data_dir.join("source");
+    if same_dir(&root, &source) {
+        return Some(Install::Clone);
+    }
+    let apps = data_dir.join("app");
+    let is_snapshot = root.parent().is_some_and(|parent| same_dir(parent, &apps))
+        && root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_snapshot_dir);
+    if is_snapshot {
+        return match std::fs::read_to_string(root.join(crate::service::setup::ORIGIN)) {
+            Ok(origin) => {
+                let origin = origin.trim();
+                if same_dir(Path::new(origin), &source) {
+                    Some(Install::Clone)
+                } else if origin.contains(crate::service::INSTALLED) {
+                    Some(Install::Plugin)
+                } else {
+                    None
+                }
+            }
+            Err(_) => Some(Install::Plugin),
+        };
+    }
+    if root.to_string_lossy().contains(crate::service::INSTALLED) {
+        return Some(Install::Plugin);
+    }
+    if root.join("plugin").join("fleet.sh").is_file() {
+        return Some(Install::Linked);
+    }
+    None
 }
 
 pub struct Orders {
@@ -343,6 +429,8 @@ pub struct Orders {
     homes: Homes,
     reading: Rc<tokio::sync::Mutex<()>>,
     fleet: [PathBuf; 2],
+    machine: Option<String>,
+    install: Option<Install>,
     /// What each open order cost so far, and when it was counted.
     costs: RefCell<HashMap<String, (i64, Value)>>,
 }
@@ -376,6 +464,8 @@ impl Orders {
             homes: tools.homes,
             reading: tools.reading,
             fleet: tools.fleet,
+            machine: tools.machine,
+            install: tools.install,
             costs: RefCell::default(),
             storage,
             threads,
@@ -402,7 +492,7 @@ impl Orders {
 
     /// Admits a request, once: the same request answers its open order.
     pub async fn start(&self, params: Option<&Value>) -> CallResult<Value> {
-        self.admit(params, false, &|_| Ok(())).await
+        self.admit(params, false, None, &|_| Ok(())).await
     }
 
     /// `once`: a request that an order already delivered answers that order. One
@@ -412,6 +502,7 @@ impl Orders {
         &self,
         params: Option<&Value>,
         once: bool,
+        launch: Option<Launch>,
         recorded: Recorded<'_>,
     ) -> CallResult<Value> {
         let mut fields = record(params)?;
@@ -457,7 +548,12 @@ impl Orders {
         } else {
             self.storage.open_order_for(&request)?
         };
+        let improving = launch.is_some();
+        let conflict = || CallError::refused("an improvement must start its own work");
         if let Some(order) = known {
+            if improving {
+                return Err(conflict());
+            }
             return self.answered(&order, &task, &expectations);
         }
         if once {
@@ -487,12 +583,22 @@ impl Orders {
         fields.insert("plan".into(), Value::Bool(true));
         let launched = self
             .threads
-            .start_order(fields, order, &|_| recorded(&id))
-            .await;
+            .start_factory(
+                fields,
+                FactoryWork {
+                    provenance: Some(self.provenance(&order.recipe_digest)),
+                    order: Some(order),
+                    launch,
+                },
+                &|_| recorded(&id),
+            )
+            .await
+            .map(|started| started.outcome);
         // A window that follows the orders hears that the start is over.
         self.turns.set(self.turns.get() + 1);
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
+            (Some(order), _) if order.id != id && improving => Err(conflict()),
             (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is
@@ -742,12 +848,16 @@ impl Orders {
     }
 
     /// The same on `facts`, the whole record of the order, and its judgement on them.
-    fn summary_on(
+    fn summary_on(&self, order: &Order, facts: &[OrderFact], judged: &Judged) -> CallResult<Value> {
+        Ok(self.summary_with_hold(order, facts, judged)?.0)
+    }
+
+    fn summary_with_hold(
         &self,
         order: &Order,
         facts: &[OrderFact],
         (judgement, pull): &Judged,
-    ) -> CallResult<Value> {
+    ) -> CallResult<(Value, Option<HoldReason>)> {
         let thread = self.storage.thread(&order.thread)?;
         let title = thread.as_ref().and_then(|thread| title_of(&thread.task));
         let state = thread.map(|thread| thread.state);
@@ -757,26 +867,29 @@ impl Orders {
             && state == Some(ThreadState::Starting)
             && self.threads.starts_agent_of(&order.thread)
             && !self.storage.paused()?;
-        let (who, action) = match self.looks.borrow().get(&order.id) {
+        let (who, action, hold_reason) = match self.looks.borrow().get(&order.id) {
             _ if judgement.suspended.is_some() && order.closed_at.is_none() => next()?,
-            _ if starts => ("fleet", "starts its agent".to_string()),
+            _ if starts => ("fleet", "starts its agent".to_string(), None),
             Some(Err(why)) if order.closed_at.is_none() && pull.is_some() => (
                 "fleet",
                 format!("reads the PR again; the last try failed: {why}"),
+                judgement.hold_reason.clone(),
             ),
             // What an earlier daemon read can be old: nobody merges on it.
-            None if order.closed_at.is_none() && pull.is_some() => {
-                ("fleet", "reads the PR again after its start".to_string())
-            }
+            None if order.closed_at.is_none() && pull.is_some() => (
+                "fleet",
+                "reads the PR again after its start".to_string(),
+                judgement.hold_reason.clone(),
+            ),
             look => {
-                let (who, mut action) = next()?;
+                let (who, mut action, hold_reason) = next()?;
                 // With no PR known, what its agent has to do does not change.
                 if let Some(Err(why)) = look
                     && order.closed_at.is_none()
                 {
                     action = format!("{action}; its PR was not read: {why}");
                 }
-                (who, action)
+                (who, action, hold_reason)
             }
         };
         let stale = self.stale(order);
@@ -801,16 +914,12 @@ impl Orders {
             "stale": stale,
             "next": { "who": who, "action": action },
         });
-        let known = pull.as_ref().filter(|pull| match order.phase {
-            OrderPhase::Abandoned => false,
-            OrderPhase::Delivered => !pull.behind,
-            _ => !stale,
-        });
+        let known = expected::current(facts, pull.as_ref(), order.phase, stale);
         let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
         }
-        Ok(shown)
+        Ok((shown, hold_reason))
     }
 
     /// One order in full, or every open one. The owner and direct Chief of Staff may
@@ -865,6 +974,9 @@ impl Orders {
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
+        if order.closed_at.is_some() {
+            shown["learning"] = self.assessment(&order)?;
+        }
         let mut recorded = self.storage.order_facts(&id)?;
         let cost = self.cost_of(&order, &recorded);
         recorded.retain(|fact| fact.kind != "cost");
@@ -1367,16 +1479,16 @@ fn next(
     thread: Option<ThreadState>,
     judgement: &Judgement,
     pull: Option<&Pull>,
-) -> CallResult<(&'static str, String)> {
+) -> CallResult<(&'static str, String, Option<HoldReason>)> {
     if order.closed_at.is_some() {
-        return Ok(("nobody", format!("the order is {}", order.phase)));
+        return Ok(("nobody", format!("the order is {}", order.phase), None));
     }
     if let Some(reason) = &judgement.suspended {
         let aside = format!(
             "suspended, `fleet order resume {}` takes it up again: {reason}",
             order.id
         );
-        return Ok(("nobody", aside));
+        return Ok(("nobody", aside, None));
     }
     let others = pull.and_then(|pull| pull.optional.as_ref());
     let others = others.map(Optional::told).unwrap_or_default();
@@ -1390,14 +1502,18 @@ fn next(
         String::new()
     };
     if let Some(hold) = &judgement.hold {
-        return Ok(("owner", format!("{hold}{waivers}{others}")));
+        return Ok((
+            "owner",
+            format!("{hold}{waivers}{others}"),
+            judgement.hold_reason.clone(),
+        ));
     }
     if let (OrderPhase::Ready, Some(pull), None) = (order.phase, pull, judgement.first_missing()) {
         let opened = last(facts, "opened").is_some_and(|fact| {
             (&fact.body["number"], &fact.body["head"]) == (&json!(pull.number), &json!(pull.head))
         });
         if pull.draft && !opened {
-            return Ok(("fleet", format!("takes {} out of draft", pull.url)));
+            return Ok(("fleet", format!("takes {} out of draft", pull.url), None));
         }
         let look = if pull.weakened.is_empty() {
             String::new()
@@ -1407,6 +1523,7 @@ fn next(
         return Ok((
             "owner",
             format!("merge {} on GitHub{look}{waivers}{others}", pull.url),
+            None,
         ));
     }
     let work = match judgement.first_missing() {
@@ -1417,7 +1534,7 @@ fn next(
                 "github"
             };
             let why = piece.why.as_deref().unwrap_or("waits");
-            return Ok((who, format!("{}: {why}", piece.name)));
+            return Ok((who, format!("{}: {why}", piece.name), None));
         }
         Some(piece) if pull.is_some() => {
             format!(
@@ -1433,29 +1550,49 @@ fn next(
         "`fleet order abandon {} --reason <text>`, then start it again",
         order.id
     );
-    let action = match thread {
-        None => format!("its thread is gone: {abandon}"),
-        Some(ThreadState::Resolved) => format!("its thread is resolved: {abandon}"),
-        Some(ThreadState::Failed) => format!(
-            "its thread failed: `fleet thread resolve {}`, {abandon}",
-            order.thread
+    let (action, hold_reason) = match thread {
+        None => (
+            format!("its thread is gone: {abandon}"),
+            Some(HoldReason::ThreadGone),
         ),
-        Some(ThreadState::Starting) if storage.paused()? => {
-            "Fleet is paused: `fleet resume` starts its agent".into()
-        }
-        Some(ThreadState::Starting) => format!(
-            "its agent is starting; if this lasts, look for a dialog in the pane of {}",
-            order.thread
+        Some(ThreadState::Resolved) => (
+            format!("its thread is resolved: {abandon}"),
+            Some(HoldReason::ThreadResolved),
+        ),
+        Some(ThreadState::Failed) => (
+            format!(
+                "its thread failed: `fleet thread resolve {}`, {abandon}",
+                order.thread
+            ),
+            Some(HoldReason::ThreadFailed),
+        ),
+        Some(ThreadState::Starting) if storage.paused()? => (
+            "Fleet is paused: `fleet resume` starts its agent".into(),
+            Some(HoldReason::Paused),
+        ),
+        Some(ThreadState::Starting) => (
+            format!(
+                "its agent is starting; if this lasts, look for a dialog in the pane of {}",
+                order.thread
+            ),
+            None,
         ),
         Some(ThreadState::Blocked) => match storage.board_thread_question(&order.thread)? {
-            None => format!("its agent is blocked: look at the pane of {}", order.thread),
-            Some(asked) if asked.escalated_at.is_some() => format!(
-                "answer its question: `fleet context --question {}`",
-                asked.id
+            None => (
+                format!("its agent is blocked: look at the pane of {}", order.thread),
+                Some(HoldReason::Terminal),
             ),
-            Some(_) if storage.paused()? => {
-                "Fleet is paused: `fleet resume` has its question answered".into()
-            }
+            Some(asked) if asked.escalated_at.is_some() => (
+                format!(
+                    "answer its question: `fleet context --question {}`",
+                    asked.id
+                ),
+                None,
+            ),
+            Some(_) if storage.paused()? => (
+                "Fleet is paused: `fleet resume` has its question answered".into(),
+                Some(HoldReason::Paused),
+            ),
             Some(asked) => {
                 return Ok((
                     "fleet",
@@ -1463,18 +1600,24 @@ fn next(
                         "the Chief answers its question, or hands it to you: `fleet context --question {}`",
                         asked.id
                     ),
+                    None,
                 ));
             }
         },
-        Some(ThreadState::Sleeping) if storage.paused()? => {
-            format!("Fleet is paused: `fleet resume` wakes its agent for {work}")
-        }
+        Some(ThreadState::Sleeping) if storage.paused()? => (
+            format!("Fleet is paused: `fleet resume` wakes its agent for {work}"),
+            Some(HoldReason::Paused),
+        ),
         Some(ThreadState::Sleeping) => {
-            return Ok(("agent", format!("sleeps until Fleet wakes it for {work}")));
+            return Ok((
+                "agent",
+                format!("sleeps until Fleet wakes it for {work}"),
+                None,
+            ));
         }
-        Some(ThreadState::Working) => return Ok(("agent", work)),
+        Some(ThreadState::Working) => return Ok(("agent", work, None)),
     };
-    Ok(("owner", action))
+    Ok(("owner", action, hold_reason))
 }
 
 /// The name of the order that takes `slug` up for the `turn`th time.
@@ -1606,4 +1749,197 @@ pub(super) fn order_methods(methods: &mut Methods, orders: Rc<Orders>, asks: &Rc
             orders.abandon(params.as_ref())
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::db::{NewQuestion, QuestionFrom};
+    use tempfile::TempDir;
+
+    fn sample_order() -> Order {
+        Order {
+            id: "o1".into(),
+            project: "web".into(),
+            slug: "fix".into(),
+            repo: "/tmp/repo".into(),
+            thread: "t1".into(),
+            tier: "standard".into(),
+            recipe: "{}".into(),
+            recipe_digest: "d".into(),
+            phase: OrderPhase::Building,
+            seq: 1,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            closed_at: None,
+            branch: None,
+            branches: Vec::new(),
+            seen: None,
+        }
+    }
+
+    fn empty_judgement() -> Judgement {
+        Judgement {
+            phase: OrderPhase::Building,
+            hold: None,
+            hold_reason: None,
+            contested: Vec::new(),
+            stuck: Vec::new(),
+            suspended: None,
+            evidence: Vec::new(),
+            reviewable: false,
+        }
+    }
+
+    #[test]
+    fn next_produces_thread_lost_terminal_and_paused_hold_reasons() {
+        let dir = TempDir::new().expect("temp");
+        let storage = Storage::open(dir.path().join("fleet.sqlite").to_str().expect("path"))
+            .expect("storage");
+        let order = sample_order();
+        let judged = empty_judgement();
+
+        let (who, _, reason) = next(&storage, &order, &[], None, &judged, None).expect("gone");
+        assert_eq!((who, reason), ("owner", Some(HoldReason::ThreadGone)));
+
+        let (who, _, reason) = next(
+            &storage,
+            &order,
+            &[],
+            Some(ThreadState::Resolved),
+            &judged,
+            None,
+        )
+        .expect("resolved");
+        assert_eq!((who, reason), ("owner", Some(HoldReason::ThreadResolved)));
+
+        let (who, _, reason) = next(
+            &storage,
+            &order,
+            &[],
+            Some(ThreadState::Failed),
+            &judged,
+            None,
+        )
+        .expect("failed");
+        assert_eq!((who, reason), ("owner", Some(HoldReason::ThreadFailed)));
+
+        let (who, _, reason) = next(
+            &storage,
+            &order,
+            &[],
+            Some(ThreadState::Blocked),
+            &judged,
+            None,
+        )
+        .expect("terminal");
+        assert_eq!((who, reason), ("owner", Some(HoldReason::Terminal)));
+
+        // Starting while unpaused is not a hold.
+        let (who, _, reason) = next(
+            &storage,
+            &order,
+            &[],
+            Some(ThreadState::Starting),
+            &judged,
+            None,
+        )
+        .expect("starting");
+        assert_eq!((who, reason), ("owner", None));
+
+        // Paused produces HoldReason::Paused for Starting, Sleeping, and un-escalated Blocked.
+        storage.set_paused(true).expect("pause");
+        for state in [ThreadState::Starting, ThreadState::Sleeping] {
+            let (who, _, reason) =
+                next(&storage, &order, &[], Some(state), &judged, None).expect("paused");
+            assert_eq!((who, reason), ("owner", Some(HoldReason::Paused)));
+        }
+        storage
+            .record_question(&NewQuestion {
+                id: "q1".into(),
+                from: QuestionFrom::Thread("t1".into()),
+                project: Some("web".into()),
+                chain: "c1".into(),
+                digest: "d1".into(),
+                session_id: None,
+                text: "question?".into(),
+                options: Vec::new(),
+                created_at: "2026-01-01T00:00:00Z".into(),
+            })
+            .expect("question");
+        let (who, _, reason) = next(
+            &storage,
+            &order,
+            &[],
+            Some(ThreadState::Blocked),
+            &judged,
+            None,
+        )
+        .expect("paused question");
+        assert_eq!((who, reason), ("owner", Some(HoldReason::Paused)));
+    }
+
+    #[test]
+    fn detect_install_distinguishes_clone_plugin_linked_and_unknown() {
+        let dir = TempDir::new().expect("temp");
+        let data = dir.path().join("data");
+        let source = data.join("source");
+        std::fs::create_dir_all(source.join("bin")).expect("source");
+        assert_eq!(
+            detect_install(&source.join("bin/fleet"), &data, None),
+            Some(Install::Clone)
+        );
+
+        let sha = "a".repeat(40);
+        let snap = data.join("app").join(&sha);
+        std::fs::create_dir_all(snap.join("bin")).expect("snap");
+        std::fs::write(
+            snap.join(crate::service::setup::ORIGIN),
+            format!("{}\n", source.display()),
+        )
+        .expect("origin");
+        assert_eq!(
+            detect_install(&snap.join("bin/fleet"), &data, None),
+            Some(Install::Clone)
+        );
+
+        std::fs::write(
+            snap.join(crate::service::setup::ORIGIN),
+            "/home/u/.local/share/herdr/plugins/github-installations/fleet\n",
+        )
+        .expect("plugin origin");
+        assert_eq!(
+            detect_install(&snap.join("bin/fleet"), &data, None),
+            Some(Install::Plugin)
+        );
+
+        let linked = dir.path().join("work/fleet");
+        std::fs::create_dir_all(linked.join("bin")).expect("linked bin");
+        std::fs::create_dir_all(linked.join("plugin")).expect("linked plugin");
+        std::fs::write(linked.join("plugin/fleet.sh"), "#!/bin/sh\n").expect("script");
+        assert_eq!(
+            detect_install(&linked.join("bin/fleet"), &data, None),
+            Some(Install::Linked)
+        );
+
+        let other = dir.path().join("manual/bin/fleet");
+        std::fs::create_dir_all(other.parent().expect("parent")).expect("manual");
+        assert_eq!(detect_install(&other, &data, None), None);
+        assert_eq!(
+            detect_install(
+                &other,
+                &data,
+                Some("/home/u/.local/share/herdr/plugins/github-installations/fleet")
+            ),
+            Some(Install::Plugin)
+        );
+        let root = Some("/home/u/.local/share/herdr/plugins/github-installations/fleet");
+        assert_eq!(
+            detect_install(&source.join("bin/fleet"), &data, root),
+            Some(Install::Clone)
+        );
+        assert_eq!(
+            detect_install(&linked.join("bin/fleet"), &data, root),
+            Some(Install::Plugin)
+        );
+    }
 }

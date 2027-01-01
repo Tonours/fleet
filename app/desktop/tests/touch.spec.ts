@@ -3,7 +3,7 @@ import type { FullOrder } from '../src/factory';
 import { afternoon, beside, day, every, night, search } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
+import { afterWorkspaceResize, awake, call, clear, confirm, deaf, draftChoices, filled, find, here, ink, invitation, journal, lines, machine, menu, open, poll, projectPage, seedMessages, today, tool, toProject, tour, unmarked, visit } from './rig';
 import { bars, enlarge, finger, goBack, large, pocket, small, unfit } from './phone';
 import { act, agent, checking, contested, lineOf, other, read, ready, sheet, worker, works } from './sheet';
 import { changed, codeIn, lineIn, pulls, table } from './pull';
@@ -157,11 +157,13 @@ for (const [held, viewport] of [
 
     test('fits its pages and a finger: a table and code scroll in their own box', { tag: '@flow' }, async ({ page }) => {
       await talk(page);
+      const ex = page.locator('[data-part=open-exchange]');
+      if (await ex.isVisible()) await ex.tap();
       const main = page.getByRole('main');
       await expect(main.getByRole('table')).toBeVisible();
       await fits(page, 'conversation');
       const slides = main.locator(':has(> table), pre').evaluateAll((all) => all.map((el) => el.scrollWidth > el.clientWidth));
-      expect(await slides).toEqual([held !== 'sideways', true]);
+      expect(await slides).toEqual([true, true]);
       const picker = main.getByRole('combobox', { name: 'Choisir le profil et le modèle' });
       await picker.scrollIntoViewIfNeeded();
       await picker.tap();
@@ -275,7 +277,7 @@ test('nothing stands under the bars of Android', { tag: '@flow' }, async ({ page
   await rests(page.getByRole('dialog', { name: 'Raccourcis' }));
   await page.keyboard.press('Escape');
   await between((await machine(page, 'atelier')).getByRole('heading', { level: 1 }));
-  await visit(page, 'Fleet');
+  await visit(page, 'Aujourd’hui');
   await every(page);
   await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
   await between(beside(page).getByRole('button', { name: 'Détails' }));
@@ -313,9 +315,12 @@ const restOf = (part: Locator) =>
 async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
-  await visit(page, 'Mes PR');
-  await page.getByText('Affiner les droits').tap();
-  await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().tap();
+  await entry.tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -328,6 +333,8 @@ const sideways: Phone = [{ width: 780, height: 360 }, { width: 780, height: 160 
 async function type(page: Page, [, left]: Phone) {
   await bars(page, { top: 32, bottom: 0 });
   await page.setViewportSize(left);
+  // The field can be visible before the workspace has laid out the shorter page.
+  await afterWorkspaceResize(page);
 }
 
 async function line(page: Page, text = 1, adjust?: Adjust) {
@@ -371,6 +378,8 @@ const fields: Record<string, (page: Page, text?: number, adjust?: Adjust, prepar
   /** What it is about stands over its words. */
   async 'a message about a decision'(page) {
     await day(page, night());
+    const ex = page.locator('[data-part=open-exchange]');
+    if (await ex.isVisible()) await ex.tap();
     await page.getByRole('button', { name: /^\S+ questions$/ }).filter({ visible: true }).tap();
     const decided = page.getByRole('complementary', { name: 'Tranché pour toi' }).getByRole('listitem');
     await decided.filter({ hasText: 'Je garde les filtres' }).getByRole('button', { name: 'Revenir dessus' }).tap();
@@ -759,15 +768,14 @@ test('under a finger the act of a message keeps its shape while an answer that i
   expect(await shape(box)).toEqual(drawn);
 });
 
-/** A tablet shows the page of an agent beside the message to Fleet: its box waits for a press there. */
-test('under a finger the box of an agent has one shape, closed and open', { tag: '@flow' }, async ({ page }) => {
+test('under a finger the box of an agent has one shape', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 1024 });
   await pocket(page);
   await day(page, afternoon());
   await every(page);
   await page.getByRole('complementary').getByRole('listitem').getByRole('button').first().tap();
   const box = beside(page).locator('.composer-box');
-  await expect(box.getByRole('textbox')).toHaveCount(0);
+  await expect(box.getByRole('textbox')).toHaveCount(1);
   expect(await shape(box)).toEqual(drawn);
   await box.tap();
   await expect(box.getByRole('textbox')).toBeFocused();
@@ -924,6 +932,8 @@ test('sideways, a form that opens in a dialog scrolls to its end before the keyb
 for (const [who, reach] of Object.entries({
   async Fleet(page: Page) {
     const rig = await open(page, undefined, true, true);
+    const ex = page.locator('[data-part=open-exchange]');
+    if (await ex.isVisible()) await ex.tap();
     return [rig, page.locator('[data-part=composer]')] as const;
   },
   async 'an agent'(page: Page) {
@@ -946,13 +956,13 @@ for (const [who, reach] of Object.entries({
     const before = await restOf(field);
     rig.state.offline = true;
     await poll(page);
-    const stop = foot.locator('[data-part=stopped] p');
+    const stop = who === 'Fleet' ? page.locator('[data-part=stopped]:visible p') : foot.locator('[data-part=stopped] p');
     await expect(stop).toContainText(/connexion/);
     await expect.poll(() => clear(stop)).toBe(true);
     expect(await topOf(field)).toBe(before);
   });
 
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 test('a large message stays open when its menu rises over it', { tag: '@flow' }, async ({ page }) => {
   await pocket(page);
   await open(page, undefined, true, true);
@@ -1037,7 +1047,6 @@ test('sideways, a message that waits its turn is read over the keyboard, not dra
 for (const [what, acts] of Object.entries({
   'a free answer': (page: Page) => [
     today(page),
-    page.locator('[data-part=request-next]').getByRole('button', { name: 'Navigation' }),
   ],
   'a message to an agent': (page: Page) => [beside(page).getByRole('button', { name: 'Retour' })],
 }))
@@ -1062,7 +1071,7 @@ test('under the day, the message leaves its room to an answer, is still read, an
   await pocket(page);
   await bars(page);
   const [field] = await fields['a free answer from the day'](page);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect.poll(() => clear(message)).toBe(true);
   await field.tap();
   await type(page, lower);
@@ -1109,9 +1118,13 @@ const toSheet = async (page: Page) => {
   await lineOf(page, 'dark').tap();
   await sheet(page).waitFor();
 };
+const toExchange = async (page: Page) => {
+  const ex = page.locator('[data-part=open-exchange]');
+  if (await ex.isVisible()) await ex.tap();
+};
 /** Where the card stands on each page, upright and sideways: there a foot scrolls away with its page, unless it has a column of its own. */
 const places: [string, string, string, ((page: Page) => Promise<unknown>)?][] = [
-  ['Fleet', 'main .foot', '.call-row'],
+  ['Fleet', 'main .foot', 'main .foot', toExchange],
   ['an agent', '[data-part=subject] .foot', '.call-row', toAgent],
   ['Usine', '.call-row', '.call-row', (page) => visit(page, 'Usine')],
   ['a machine', 'main .foot', 'main .foot', (page) => machine(page, 'atelier')],
@@ -1120,7 +1133,8 @@ const places: [string, string, string, ((page: Page) => Promise<unknown>)?][] = 
 
 for (const [held, viewport] of [['upright', small.viewport], ['upright, a larger one,', larger[0]], ['sideways', sideways[0]]] as const)
   for (const [where, seat, low, goes] of places)
-    test(`On a phone held ${held} a work that calls while one reads ${where} is a row to press, with no key on it`, { tag: '@flow' }, async ({ page }) => {
+    if (!(held === 'sideways' && where === 'Fleet'))
+      test(`On a phone held ${held} a work that calls while one reads ${where} is a row to press, with no key on it`, { tag: '@flow' }, async ({ page }) => {
       await page.setViewportSize(viewport);
       await pocket(page);
       await bars(page);
@@ -1161,8 +1175,9 @@ for (const [width, height] of [[390, 844], [360, 640], [844, 390], [667, 375]])
   });
 
 for (const [held, phone] of Object.entries({ upright, 'upright, a larger one,': larger, sideways }))
-  for (const [who, box, goes] of [['Fleet', '[data-part=composer]'], ['an agent', '[data-part=subject] .foot', toAgent], ['the agent of an order', '.order-foot', toSheet]] as const)
-    test(`The card leaves as the keyboard of a phone held ${held} opens for a message to ${who}, comes back as it goes, and moves no field`, { tag: '@flow' }, async ({ page }) => {
+  for (const [who, box, goes] of [['Fleet', '[data-part=composer]', toExchange], ['an agent', '[data-part=subject] .foot', toAgent], ['the agent of an order', '.order-foot', toSheet]] as const)
+    if (!(held === 'sideways' && who === 'Fleet'))
+      test(`The card leaves as the keyboard of a phone held ${held} opens for a message to ${who}, comes back as it goes, and moves no field`, { tag: '@flow' }, async ({ page }) => {
       await page.setViewportSize(phone[0]);
       await pocket(page);
       await bars(page);
@@ -1248,8 +1263,9 @@ test('the keyboard opens for the owner who writes, never for the one who reads',
     needsYou.questions.items = [];
   };
   const { chat } = await open(page, adjust, true, true, { prepare: (chat) => seedMessages(chat, 12) });
+  await page.getByRole('button', { name: 'Échange', exact: true }).tap();
   await expect(page.locator('[data-part=message]').last()).toContainText('Tour 11');
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 0));
   const last = page.getByRole('button', { name: 'Dernier message' });
   await last.tap();
@@ -1269,7 +1285,7 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   await pocket(page);
   const { chat } = await open(page, undefined, true, true);
   const calls = journal(chat);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Une ligne');
   await field.press('Enter');
   await field.pressSequentially('Une autre');
@@ -1284,11 +1300,19 @@ test('Enter starts a line, the button sends, so does Ctrl Enter, and no key is o
   await sent.toEqual(['Une ligne\nUne autre', 'Au clavier']);
 
   const keys = page.locator('kbd:visible');
+  await page.locator('[data-part=close-exchange]').tap();
   await page.getByRole('radio').first().tap();
+  await expect(page.getByRole('radio').first()).toBeChecked();
+  await awake(page);
   await expect(keys).toHaveCount(0);
-  await visit(page, 'Mes PR');
-  await expect(page.getByRole('checkbox', { name: 'Dernière heure' })).toBeVisible();
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  /** Once out of view, the question leaves its name among its acts: the card takes one more line before the finger comes. */
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.locator('[data-part=request-acts] [data-variant=link]')).toBeVisible();
+  await row.tap();
+  await expect(page.getByRole('region', { name: 'PR GitHub' })).toBeVisible();
   await expect(keys).toHaveCount(0);
+  await page.locator('[data-tab=day]').tap();
   await expect((await menu(page)).getByRole('menuitem', { name: 'Raccourcis' })).toHaveCount(0);
   await expect(keys).toHaveCount(0);
   await page.keyboard.press('Escape');

@@ -12,13 +12,12 @@ test.use({
 
 /** 08:12 in Paris: the made-up board has read GitHub at 08:10. */
 const now = Date.parse('2026-07-16T06:12:00Z');
-const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussion · Iris' });
 /** A space is whole once it draws what it reads on its own, after the board: a decision, a pull request. The reviews come with the board. */
 function whole(page: Page, space: string) {
   const last: Record<string, Locator> = {
-    Fleet: page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
-    'Mes PR': page.getByRole('button', { name: 'Actualiser le détail' }),
+    'Aujourd’hui': page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
     Reviews: page.getByRole('region', { name: 'Reviews', exact: true }),
   };
   return expect(last[space], space).toBeVisible();
@@ -59,100 +58,6 @@ const edges = (page: Page, selector: string) =>
         }),
     selector,
   );
-
-/** The bar, the columns, their heads and what starts them, the fields and the text over the first one. */
-const frame = async (page: Page) => ({
-  bar: await edges(page, 'header:has(nav)'),
-  columns: await edges(page, '[data-part=split] > :not([data-part=edge]), #side-pane > aside'),
-  heads: await edges(page, '[data-part=split] [data-part=head]'),
-  starts: (await edges(page, '[data-part=split] [data-part=head] > :first-child')).map(([left]) => left),
-  text: (await edges(page, 'main [data-part=transcript]')).map(([left, , right]) => [left, right]),
-  fields: await edges(page, '[data-part=split] .composer-box'),
-});
-
-for (const [width, height] of [
-  [1280, 820],
-  [1512, 944],
-  [2560, 1440],
-])
-  test(`Nothing moves at ${width} px, with nothing open, an agent, its details, a list or a long conversation`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width, height });
-    let bare = true;
-    const rig = await open(
-      page,
-      (board) => {
-        agents(board);
-        if (!bare) return;
-        board.needsYou.questions.items = [];
-        board.desktop.missions = [];
-        board.desktop.agents = [];
-      },
-      true,
-      true,
-      { prepare: ({ state }) => Object.assign(state, { moved: news([]), decided: { proposals: 0, items: [] } }) },
-    );
-    await expect(field(page)).toBeEditable();
-    const [root, parts] = width < 2200 ? [16, 5 + 6] : [18, 5 + 6 + 4];
-    const inset = Math.min(3 * root, Math.max(1.5 * root, width * 0.032));
-    const sides = [5, 11, 15].map((part) => (width * part) / parts).filter((side) => side <= width);
-    const near = (found: number[], wanted: number[]) =>
-      found.forEach((value, i) => expect(Math.abs(value - wanted[i]), `${found} for ${wanted}`).toBeLessThanOrEqual(1));
-    // Nothing waits and nobody works: each column is there all the same, down to the bottom.
-    const { fields, ...rest } = await frame(page);
-    near(rest.bar[0], [0, 0, width, 3.5 * root]);
-    for (const found of [rest.columns, rest.heads, rest.starts]) expect(found).toHaveLength(sides.length);
-    sides.forEach((side, i) => {
-      const left = i && sides[i - 1];
-      near(rest.columns[i], [left, 3.5 * root, side, height]);
-      near([rest.heads[i][1], rest.heads[i][3]], [3.5 * root, 7 * root]);
-      // The second and the third column start with the line between two of them.
-      near([rest.starts[i]], [left + Math.min(i, 1) + inset]);
-    });
-    near([fields[0][0], fields[0][3]], [inset, height - 1.5 * root]);
-    expect(fields).toHaveLength(1);
-    expect(rest.text[0]).toEqual([fields[0][0], fields[0][2]]);
-
-    bare = false;
-    await rig.refresh();
-    await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
-    await expect(page.locator('.composer-box')).toHaveCount(2);
-    const both = (await frame(page)).fields;
-    const still = async (what: string) => expect(await frame(page), what).toEqual({ ...rest, fields: both });
-    await still('a question and agents');
-    expect(both[0]).toEqual(fields[0]);
-    // Both fields stand on one line.
-    near([both[1][0], both[1][3]], [sides[0] + 1 + inset, both[0][3]]);
-
-    await every(page);
-    expect(await frame(page), 'the whole list').toEqual({ ...rest, fields: both.slice(0, sides.length - 1) });
-    await page.keyboard.press('Escape');
-    // Moved news is seeded above, so the third column holds MovedColumn (spare is false), not the resident subject list.
-    await expect(subjects(page)).toHaveCount(0);
-
-    await inspect(page);
-    await still('an agent');
-    await page.keyboard.press('Enter');
-    await expect(agent(page).getByRole('textbox')).toBeFocused();
-    await still('its field alive');
-    await agent(page).getByRole('button', { name: 'Détails' }).click();
-    await expect(page.getByRole('dialog', { name: 'État et liens' })).toBeVisible();
-    await still('its details');
-    await page.keyboard.press('Escape');
-
-    seedMessages(rig.chat, 24);
-    await rig.refresh();
-    await expect(page.getByText('Tour 23')).toBeVisible();
-    await still('a long conversation');
-    for (const part of [0, 0.5, 1]) {
-      await page.getByRole('main').evaluate((el, part) => (el.scrollTop = part * el.scrollHeight), part);
-      await still(`scrolled to ${part}`);
-    }
-
-    await agent(page).getByRole('heading', { level: 2 }).focus();
-    await page.keyboard.press('Escape');
-    await expect(agent(page)).toHaveCount(0);
-    await still('nothing open');
-  });
 
 /** Words that a box or the window hides sideways. A name cut short keeps the whole of it in its title. */
 const cut = (page: Page) =>
@@ -195,21 +100,9 @@ for (const width of [600, 1280, 1512, 2560])
       true,
       true,
     );
-    await whole(page, 'Fleet');
-    expect(await cut(page), 'Fleet').toEqual([]);
-    const lines = await page.getByRole('separator', { name: /^Largeur/ }).all();
-    expect(lines).toHaveLength(width < 1200 ? 0 : width < 2200 ? 1 : 2);
-    for (const line of lines) {
-      for (const to of [0, width]) {
-        await line.hover();
-        await page.mouse.down();
-        await page.mouse.move(to, 400);
-        expect(await cut(page), `Fleet, a line at ${to}`).toEqual([]);
-        await page.mouse.up();
-      }
-      await line.dblclick();
-    }
-    for (const [key, space] of [['p', 'Mes PR'], ['3', 'Reviews']]) {
+    await whole(page, 'Aujourd’hui');
+    expect(await cut(page), 'Aujourd’hui').toEqual([]);
+    for (const [key, space] of [['r', 'Reviews']]) {
       await page.keyboard.press(key);
       await expect(here(page)).toHaveText(space);
       await whole(page, space);
@@ -375,11 +268,11 @@ for (const [name, state] of Object.entries(states))
     await expect(source(page)).toHaveAccessibleName(`Machine : Ce poste${state.silent ? ' ne répond plus' : ''}, ${state.says}`);
     await expect(source(page).locator('[data-part=late-dot]')).toHaveCount(state.dot ? 1 : 0);
     const late = page.locator('[data-part=late]');
-    for (const space of ['Mes PR', 'Reviews', 'Fleet'] as const) {
+    for (const space of ['Reviews', 'Aujourd’hui'] as const) {
       await visit(page, space);
       await expect(late, space).toHaveText(state.late ?? '');
       // A list has no field: the line stands under the bar, over all its columns.
-      const kept = space === 'Fleet' ? ' Ton brouillon est gardé.' : '';
+      const kept = space === 'Aujourd’hui' ? ' Ton brouillon est gardé.' : '';
       await expect(stopped(page).getByRole('status'), space).toHaveText(state.stop ? [state.stop + kept] : []);
       const [[, top]] = await edges(page, '[data-part=split] > :first-child');
       const lines = (state.late ? 1 : 0) + (state.stop && !kept ? 1 : 0);
@@ -401,7 +294,7 @@ for (const [name, state] of Object.entries(states))
       held.release(last);
       await expect(stopped(page)).toHaveCount(0);
       await expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + (state.board ? 'relevé partiel' : 'tout est à jour'));
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
     }
     await expect(field(page)).toHaveValue('Un brouillon');
   });
@@ -429,7 +322,7 @@ test('A conversation that is turned off stops the field, and says nothing over a
   }, true, true);
   const said = stopped(page).filter({ visible: true });
   await expect(said).toHaveText('La conversation n’est pas activée sur ce poste.');
-  for (const space of ['Mes PR', 'Reviews'] as const) {
+  for (const space of ['Reviews'] as const) {
     await visit(page, space);
     await expect(said, space).toHaveCount(0);
     expect((await edges(page, 'main'))[0][1], space).toBe(56);
@@ -443,28 +336,19 @@ test('A word says what is new for the owner in another view, source by source, a
     shape = next;
     await rig.refresh();
   };
-  const mine = (is = true) => viewSays(page, 'Mes PR', is ? 'du nouveau' : '');
   const asked = (is = true) => viewSays(page, 'Reviews', is ? 'nouvelle demande' : '');
-  // Never visited: what is marked for the owner is new.
-  await mine();
+  // Never visited: what is requested from the owner is new.
   await asked();
-  await visit(page, 'Mes PR');
-  await mine(false);
-  await visit(page, 'Fleet');
-  await mine(false);
-  await asked();
+  await visit(page, 'Reviews');
+  await asked(false);
+  await visit(page, 'Aujourd’hui');
+  await asked(false);
 
   const added = (board: Reading) => {
-    const { items } = board.prs!.groups![0];
-    items.push({ ...items[0], number: 99, title: 'Une PR de plus' });
+    board.prs!.requests!.push({ repo: 'atelier/docs', number: 99, title: 'Une relecture de plus' });
   };
-  await reread((board) => {
-    added(board);
-    board.prs!.groups![0].items.at(-1)!.forYou = false;
-  });
-  await mine(false);
   await reread(added);
-  await mine();
+  await asked();
   // A list that could not be read says nothing new, and its silence does not count as a visit.
   for (const failed of [
     (board: Reading) => github(board),
@@ -475,31 +359,29 @@ test('A word says what is new for the owner in another view, source by source, a
       added(board);
       failed(board);
     });
-    await mine(false);
     await asked(false);
-    await visit(page, 'Mes PR');
-    await visit(page, 'Fleet');
+    await visit(page, 'Reviews');
+    await visit(page, 'Aujourd’hui');
   }
   await reread(added);
-  await mine();
+  await asked();
   rig.options.failure = 'offline';
   await poll(page);
   await expect(stopped(page)).toBeVisible();
-  await mine(false);
+  await asked(false);
   rig.options.failure = '';
   await rig.refresh();
-  await mine();
+  await asked();
 
   // The device keeps what was seen, for each source on its own.
-  await visit(page, 'Mes PR');
-  await visit(page, 'Fleet');
-  await mine(false);
+  await visit(page, 'Reviews');
+  await visit(page, 'Aujourd’hui');
+  await asked(false);
   await page.reload();
-  await asked();
-  await mine(false);
+  await asked(false);
   await choose(page, 'macbook-work');
   await expect(source(page)).toHaveAccessibleName(/macbook-work, tout est à jour/);
-  await mine();
+  await asked();
 });
 
 test('The menu of the bar holds every subject, the machines and the tools, in one order', { tag: '@flow' }, async ({ page }) => {
@@ -524,6 +406,7 @@ test('The menu of the bar holds every subject, the machines and the tools, in on
     'Ce posterépond',
     'macbook-workpas lue',
     'Lire à nouveauà jour',
+    'Appairer un téléphone',
     'Raccourcis?',
   ]);
   expect(desk.every((line) => line.height === 32)).toBe(true);
@@ -548,7 +431,7 @@ test('No line of the open menu moves when the tools of Fleet come or go', { tag:
   await expect.poll(first.waiting).toBe(true);
   await menu(page);
   const early = await lines();
-  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau']);
+  expect(early.map(([name]) => name)).toEqual(['Ce poste', 'macbook-work', 'Lire à nouveau', 'Appairer un téléphone']);
   first.release('unavailable');
   await expect(places(page)).toBeVisible();
   expect(await lines()).toEqual(early);
@@ -572,7 +455,6 @@ for (const [name, show, button] of [
 ] as const)
   test(`The menu of ${name} gives the keyboard back to its button, and leaves it in a field that is clicked`, { tag: '@flow' }, async ({ page }) => {
     await open(page, agents, true, true);
-    await inspect(page);
     const opened = async () => {
       await show(page);
       await expect(page.getByRole('menu')).toBeFocused();
@@ -582,21 +464,24 @@ for (const [name, show, button] of [
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(button(page)).toBeFocused();
 
-    const fields = [
-      { alive: field(page) },
-      { alive: agent(page).getByRole('textbox'), atRest: agent(page).getByRole('button', { name: /^Écrire à l’agent/ }) },
-      // At rest, the field for the Chief has no menu.
-      ...(show === menu ? [{ alive: field(page), atRest: page.getByRole('button', { name: /^Message à Fleet/ }) }] : []),
-    ];
-    for (const [i, { alive, atRest = alive }] of fields.entries()) {
+    await opened();
+    const { width, height } = (await field(page).boundingBox())!;
+    await field(page).click({ position: { x: width - 8, y: height / 2 } });
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type('Mot 0');
+    await expect(field(page)).toHaveValue(/Mot 0$/);
+
+    if (show === menu) {
+      await inspect(page);
       await opened();
-      /** At its end: the menu of the field covers the start. */
-      const { width, height } = (await atRest.boundingBox())!;
-      await atRest.click({ position: { x: width - 8, y: height / 2 } });
+      const box = agent(page).getByRole('textbox');
+      const rect = (await box.boundingBox())!;
+      await box.click({ position: { x: rect.width - 8, y: rect.height / 2 } });
       await expect(page.getByRole('menu')).toHaveCount(0);
-      await expect(alive).toBeFocused();
-      await page.keyboard.type('Mot ' + i);
-      await expect(alive).toHaveValue(new RegExp(`Mot ${i}$`));
+      await expect(box).toBeFocused();
+      await page.keyboard.type('Mot 1');
+      await expect(box).toHaveValue(/Mot 1$/);
     }
   });
 
@@ -660,53 +545,44 @@ test('An agent opened from another view takes its place along the top, and Escap
     personal(board);
     agents(board);
   }, true, true);
-  const row = page.getByRole('button', { name: /Navigation mobile/ });
-  await visit(page, 'Mes PR');
+  const row = page.locator('[data-part=reviews-desk] [data-item]').first();
+  await visit(page, 'Reviews');
   await row.focus();
   await inspect(page);
   await expect(here(page)).toHaveText(/^Synchroniser les tickets/);
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Reviews/);
   await expect(row).toBeFocused();
 
-  // The owner changes space: the agent waits in Fleet with its draft, and leads back nowhere.
+  // The owner changes space: the agent keeps its draft and leads back to the day once reopened.
   await inspect(page);
-  await page.keyboard.press('Enter');
   await agent(page).getByRole('textbox').fill('À relire');
-  await visit(page, 'Reviews');
+  await visit(page, 'Aujourd’hui');
   await expect(agent(page)).toBeHidden();
   expect(await edges(page, '#side-pane > aside')).toEqual([]);
-  await visit(page, 'Fleet');
+  await page.getByRole('tab', { name: /Synchroniser les tickets/ }).or(page.locator('[data-tab]').filter({ hasText: 'Synchroniser les tickets' })).click();
   await expect(agent(page).getByRole('textbox')).toHaveValue('À relire');
   await agent(page).getByRole('textbox').press('Escape');
   await expect(agent(page).getByRole('heading', { level: 2 })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(agent(page)).toHaveCount(0);
-  await expect(here(page)).toHaveText(/^Fleet/);
+  await expect(here(page)).toHaveText(/^Aujourd’hui/);
 });
 
 for (const [width, height] of [[1512, 944], [900, 720]])
   test(`One Escape closes what floats, and the space and the agent stay, at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await open(page, agents, true, true);
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     await menu(page);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
-    await expect(here(page)).toHaveText(/^Mes PR/);
-    await visit(page, 'Fleet');
+    await expect(here(page)).toHaveText(/^Reviews/);
+    await visit(page, 'Aujourd’hui');
     await inspect(page);
     const opened = page.getByRole('menu').or(page.getByRole('listbox')).or(page.getByRole('dialog'));
-    /** On one page the bar is the head of the agent. */
-    const openers =
-      width === 1512
-        ? [
-            source(page),
-            page.getByRole('button', { name: 'Joindre un fichier, nouvelle conversation' }),
-            page.getByRole('combobox', { name: 'Choisir le profil et le modèle' }),
-          ]
-        : [agent(page).getByRole('button', { name: 'Détails' })];
+    const openers = [source(page), agent(page).getByRole('button', { name: 'Détails' })];
     for (const opener of openers)
       for (const way of ['a click', 'a key']) {
         if (way === 'a click') await opener.click();
@@ -734,16 +610,16 @@ test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }
     true,
     { now },
   );
-  await visit(page, 'Mes PR');
-  const row = page.getByRole('button', { name: /Affiner les droits/ });
+  const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
   const state = page.getByRole('complementary', { name: 'État de la PR' });
+  await expect(row).toContainText('CI en échec');
   await row.click();
-  await expect(row).toContainText('CI en échec · ');
   await expect(state.getByText('CI en échec', { exact: true })).toBeVisible();
   late = true;
   await rig.refresh();
-  await expect(row).toContainText('CI en échec à 08:10 · ');
   await expect(state.getByText('CI en échec à 08:10', { exact: true })).toBeVisible();
+  await visit(page, 'Aujourd’hui');
+  await expect(row).toContainText('CI en échec à 08:10');
 });
 
 test('Every space goes down to the bottom of the window, under a late line too', { tag: '@flow' }, async ({ page }) => {
@@ -758,40 +634,37 @@ test('Every space goes down to the bottom of the window, under a late line too',
     late = line > 0;
     await rig.refresh();
     await expect(page.locator('[data-part=late] > *')).toHaveCount(late ? 1 : 0);
-    for (const space of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+    for (const space of ['Aujourd’hui', 'Reviews'] as const) {
       await visit(page, space);
       await whole(page, space);
       const [[, top, , bottom]] = await edges(page, '[data-part=split] > :first-child');
       expect([top, bottom], space).toEqual([56 + line, 820]);
-      const columns = await edges(page, '#side-pane > aside, .decision-desk > *, .decision-desk aside');
+      const columns = await edges(page, '[data-part=split] > *, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([56 + line, 820]);
-      const heads = await edges(page, '[data-part=head]');
-      expect(heads.length, space).toBeGreaterThan(1);
-      for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
+      if (space !== 'Aujourd’hui') {
+        const heads = await edges(page, '[data-part=head]');
+        expect(heads.length, space).toBeGreaterThan(space === 'Reviews' ? 0 : 1);
+        for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
+      }
       sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
     }
   }
-  expect(sides['Mes PR']).toHaveLength(2);
-  expect(sides.Reviews, 'both lists and both states on the same lines').toEqual(sides['Mes PR']);
+  expect(sides.Reviews).toHaveLength(0);
 });
 
-test('A large screen adds a column, keeps the layout of the others and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
+test('A large screen keeps the layout and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 2199, height: 1300 });
   await open(page, (board) => {
     personal(board);
     agents(board);
   }, true, true, { prepare: (chat) => seedMessages(chat, 4) });
-  await inspect(page);
   await expect(page.getByText('Tour 3')).toBeVisible();
-  /**
-   * How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two.
-   * What happened since the owner left goes to the new column.
-   */
+  /** How each part is laid out, without its size. A rule that waits for a width in rem could turn between the two. */
   const layout = () =>
     page.evaluate(() => {
       const root = parseFloat(getComputedStyle(document.documentElement).fontSize);
-      const shown = [...document.querySelectorAll('header *, [data-part=split] > :not(#list-pane) *')];
+      const shown = [...document.querySelectorAll('header *, [data-part=split] *')];
       const parts = shown.filter((el) => !el.closest('[aria-live=off]')).map((el) => {
         const { display, position, flexDirection, gridTemplateColumns, fontSize } = getComputedStyle(el);
         const columns = display.includes('grid') ? gridTemplateColumns.split(' ').length : 0;
@@ -799,16 +672,13 @@ test('A large screen adds a column, keeps the layout of the others and draws eve
       });
       return { root, parts };
     });
-  for (const space of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+  for (const space of ['Aujourd’hui', 'Reviews'] as const) {
     await visit(page, space);
     await whole(page, space);
     await page.setViewportSize({ width: 2199, height: 1300 });
     await afterWorkspaceResize(page);
     const before = await layout();
-    await expect(page.locator('#list-pane')).toBeHidden();
     await page.setViewportSize({ width: 2200, height: 1300 });
-    const third = expect(page.locator('#list-pane'), space);
-    await (space === 'Fleet' ? third.toBeVisible() : third.toBeHidden());
     await afterWorkspaceResize(page);
     const after = await layout();
     expect([before.root, after.root], space).toEqual([16, 18]);

@@ -85,7 +85,7 @@ async function openAgent(page: Page, agentName = 'Iris') {
 test('attached folded paste lifecycle: thresholds, order, unfold at caret, remove, screen reader names and announcements', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
   const live = page.locator('[data-part=composer] [data-part=pasted-live]');
 
@@ -165,7 +165,7 @@ test('attached folded paste lifecycle: thresholds, order, unfold at caret, remov
 test('H5 and last-act chip undo: typed words before a paste never vanish with one Ctrl+Z, and immediate Ctrl+Z reverses paste, remove, and unfold', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   // H5: type "avant", paste, type " apres" with NO caret move -> first Ctrl+Z undoes ONLY " apres".
@@ -213,7 +213,7 @@ test('H5 and last-act chip undo: typed words before a paste never vanish with on
 test('a long paste inside an open code fence or via Ctrl+Shift+V is not folded', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   // Inside an open ``` block: pastes directly without folding.
@@ -243,7 +243,7 @@ test('a long paste inside an open code fence or via Ctrl+Shift+V is not folded',
 test('H1: with a proposal on top, own pastes never leak into it and the proposal owns its own chips', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, personal, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   await field.fill('Mon journal');
@@ -251,7 +251,7 @@ test('H1: with a proposal on top, own pastes never leak into it and the proposal
   await expect(chips).toHaveCount(1);
 
   // Open a proposal over the owner's draft ("En parler à Fleet" on a PR).
-  await visit(page, 'Mes PR');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   await expect(box.locator('[data-part=about]')).toBeVisible();
   // Owner's chip is NOT shown in the proposal.
@@ -327,7 +327,7 @@ test('M3, M4, M5, M6: paste ahead stays under one key, reports refused storage, 
     board.desktop.chiefStop = true;
   }, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   // Hold first send in flight to test M3, M5, M6.
@@ -361,7 +361,7 @@ test('M3, M4, M5, M6: paste ahead stays under one key, reports refused storage, 
   await chips.nth(1).getByRole('button', { name: /Retirer/ }).click();
 
   // M3: opening a reference while a paste is ahead does not steal the ahead paste into the proposal.
-  await visit(page, 'Mes PR');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'En parler à Fleet' }).first().click();
   held.pass();
   await expect(box.locator('[data-part=about]')).toBeVisible();
@@ -387,7 +387,7 @@ test('M3, M4, M5, M6: paste ahead stays under one key, reports refused storage, 
 test('a folded paste counts in the limit with the same sentence and blocks sending until trimmed', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const send = box.getByRole('button', { name: 'Envoyer' });
   const says = box.locator('> small');
 
@@ -408,7 +408,7 @@ test('a folded paste counts in the limit with the same sentence and blocks sendi
 test('a folded paste survives reload and syncs to a second window in Chief', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Début');
   await pasteText(field, lines25);
   await expect(box.locator('[data-part=pasted-chip]')).toHaveCount(1);
@@ -488,7 +488,7 @@ test.describe('phone', () => {
     await pocket(page);
     await open(page, undefined, true, true);
     const box = page.locator('[data-part=composer] .composer-box');
-    const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = box.getByRole('textbox', { name: 'Message au Chief' });
     await pasteText(field, lines25);
     const chip = box.locator('[data-part=pasted-chip]');
     await expect(chip).toHaveCount(1);
@@ -525,7 +525,7 @@ test('#498 repairs: send from another window collapses large field, unclosed fen
     },
   });
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const expand = box.getByRole('button', { name: 'Agrandir le champ' });
   const reduce = box.getByRole('button', { name: 'Réduire le champ' });
 
@@ -635,7 +635,7 @@ test('N1: unfolding via insertHTML preserves exact value and clean 3x undo/redo 
 test('A folded text goes back whole into the message when blank lines or a NUL end it', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
   for (const text of [`\n\n${lines25}\n\n\n`, '\n'.repeat(40), `${lines25}\0\n\n`]) {
     await field.fill('Avant ');
@@ -654,11 +654,11 @@ test('A folded text goes back whole into the message when blank lines or a NUL e
 test('N2: Ctrl+Z after a chip act is forgotten when another window changed the field value', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const boxA = page.locator('[data-part=composer] .composer-box');
-  const fieldA = boxA.getByRole('textbox', { name: 'Message à Fleet' });
+  const fieldA = boxA.getByRole('textbox', { name: 'Message au Chief' });
   const second = await page.context().newPage();
   await open(second, undefined, true, true);
   const boxB = second.locator('[data-part=composer] .composer-box');
-  const fieldB = boxB.getByRole('textbox', { name: 'Message à Fleet' });
+  const fieldB = boxB.getByRole('textbox', { name: 'Message au Chief' });
 
   // Case 1: unfold in A, edit in B, Ctrl+Z in A must NOT erase B's text.
   await fieldA.fill('Un ');
@@ -716,7 +716,7 @@ test('N3: two windows on the same agent never double ahead text or show verify b
 test('N4: :next:draft stays a plain string while a rich ahead draft with chips goes whole under :next:rich:draft', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   const held = rig.holdRequest('message');
@@ -747,7 +747,7 @@ test('N4: :next:draft stays a plain string while a rich ahead draft with chips g
 test('N5: unfolding inserts at selectionEnd without replacing selected text', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   await field.fill('Mes mots');
@@ -764,7 +764,7 @@ test('N5: unfolding inserts at selectionEnd without replacing selected text', { 
 test('N6: UndoLine after removing an ahead chip stays when the send receipt arrives', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   const held = rig.holdRequest('message');
@@ -792,7 +792,7 @@ test('N7: closing an expanded composer keeps the view at the end when a long rep
     },
   });
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const scroller = page.locator('[data-part=composer]').locator('xpath=ancestor::*[contains(@class, "scroller")]').first();
   await expect.poll(() => scroller.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(2);
 
@@ -821,7 +821,7 @@ test('N7: closing an expanded composer keeps the view at the end when a long rep
 test('LOW: two removals in a row restore both chips in reverse order on two Ctrl+Z without touching typed words', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
   const box = page.locator('[data-part=composer] .composer-box');
-  const field = box.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = box.getByRole('textbox', { name: 'Message au Chief' });
   const chips = box.locator('[data-part=pasted-chip]');
 
   await field.focus();

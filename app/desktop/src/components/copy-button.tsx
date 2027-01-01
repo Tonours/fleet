@@ -2,9 +2,10 @@ import { Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
+import { cn } from '#lib/utils';
 
 /** Copy a text. It says so only once the system has taken it, and shows the text when it refuses. `inPlace`, it says so itself, as wide. */
-export function CopyButton({ value, label, compact = false, inPlace = false }: { value: string; label: string; compact?: boolean; inPlace?: boolean }) {
+export function CopyButton({ value, label, compact = false, inPlace = false, className }: { value: string; label: string; compact?: boolean; inPlace?: boolean; className?: string }) {
   const [result, report] = useState<{ value: string; ok: boolean }>();
   // A refresh can bring another text under the same button.
   const state = result?.value === value ? result.ok : undefined;
@@ -22,7 +23,7 @@ export function CopyButton({ value, label, compact = false, inPlace = false }: {
     }
   }
   return (
-    <span data-part="copy" className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
+    <span data-part="copy" className={cn('inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1', className)}>
       <Button
         variant={compact ? 'ghost' : 'outline'}
         size={compact ? 'icon' : 'default'}
@@ -42,7 +43,7 @@ export function CopyButton({ value, label, compact = false, inPlace = false }: {
         {state === true && 'Copié'}
         {state === false && (
           <StatusLabel tone="warning">
-            Copie impossible. Sélectionne ce texte : <code className="select-all">{value}</code>
+            Copie impossible. Sélectionne ce texte : <code className="select-all whitespace-pre-wrap wrap-anywhere">{value}</code>
           </StatusLabel>
         )}
       </span>

@@ -9,7 +9,7 @@ import { inSentence, unsent } from './board';
 import type { Scope } from './desktop';
 import { cachePrefix, exchange } from './dialogue';
 import { draftAt, Unkept } from './draft';
-import { type OrderRow, type Study } from './factory';
+import { isRetryableHold, type OrderRow, type Study } from './factory';
 import { objections } from './flow';
 import { receiptOf, refusal, type Act, type ProjectLine } from './line';
 import { lastRead } from './useOrders';
@@ -92,7 +92,7 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
   const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const current = (row && lastRead(scope)) || listed;
   const last = useSyncExternalStore(watch, () => left(key, current, seen));
-  const busy = !!last.done || last.wait?.since !== undefined;
+  const busy = !!last.done || (last.act?.act === 'learn' ? !!last.wait : last.wait?.since !== undefined);
   const sent: Sent = { ...last, busy };
   const now = useRef(listed);
   useEffect(() => void (now.current = listed));
@@ -130,7 +130,8 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
         told,
         certain: refusedBeforeSending,
         async receipt(since) {
-          const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
+          const orderId = act.act === 'learn' && act.change.kind === 'outcome' ? act.id : row?.id;
+          const read = await exchange(scope, 'orders', orderId ? { order: orderId } : {});
           const order = receiptOf(act, read, row?.movedAt ?? Date.parse(read.at) - (Date.now() - since));
           return order ? { version: 1 as const, order, refused: null } : undefined;
         },
@@ -140,7 +141,9 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      set({ act, label: name, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
+      const uncertain = act.act === 'learn' && !refusedBeforeSending(error);
+      set({ act, label: name, problem: uncertain ? 'Enregistrement non confirmé. Relis le suivi avant de recommencer.'
+        : unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${before?.stays() ?? stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }
@@ -223,7 +226,7 @@ export function useActs({ scope, order, listed, offline, recalled, shown = true,
   if (asked && !wait && !may[asked.act]) put(undefined);
   const contested = objections(row) > 0;
   /** What held it says so still while Fleet reads it again, or once it is put aside: it is not its owner's to lift then. */
-  const stuck = goes && row.who === 'owner' && !!row.hold?.includes('`fleet order retry ');
+  const stuck = goes && row.who === 'owner' && isRetryableHold(row);
   const stop = stops.find(({ act }) => waits && of(act).act);
   const during = (act: string, word: string) => ({ disabled: off, waiting: waits && of(act).busy && word, wait: waits ? of(act).wait : undefined });
   const ends = ({ act, ...words }: (typeof stops)[number]) => ({
@@ -378,6 +381,8 @@ interface OfWork {
   order: OrderRow;
   /** A question says it already. */
   quiet: boolean;
+  /** False while its page only peeks behind a back gesture. */
+  shows?: boolean;
 }
 
 /** What a work says, unless what its order was asked is on its way. */
@@ -394,8 +399,8 @@ export function Sending({ scope, order, quiet, children }: OfWork & { children: 
 }
 
 /** Under it, what its order was asked: for how long, how to check it, why it did not leave. */
-export function Asked({ scope, order, quiet }: OfWork) {
-  const { wait, problem, label } = useAct(scope, () => {}, { row: order });
+export function Asked({ scope, order, quiet, shows = true }: OfWork) {
+  const { wait, problem, label } = useAct(scope, () => {}, { row: order, shows });
   if (quiet || (!wait && !problem)) return null;
   const says = problem && label ? `${label} : ${problem}` : problem;
   return (

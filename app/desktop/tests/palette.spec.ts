@@ -8,7 +8,7 @@ type Rig = Awaited<ReturnType<typeof open>>;
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
 const box = (page: Page) => page.getByRole('searchbox', { name: 'Rechercher une destination' });
 const entry = (page: Page, text: string | RegExp) => palette(page).getByRole('option', { name: text });
-const here = (page: Page) => page.locator('nav [aria-current]');
+const here = (page: Page) => page.locator('nav [aria-current=page]');
 /** Without what each view showed at its last visit, which going there writes, nor the works in hand, which opening one writes. */
 const storage = (page: Page) =>
   page.evaluate(() =>
@@ -18,7 +18,7 @@ const storage = (page: Page) =>
 const focused = (page: Page) =>
   page.evaluate(() => {
     const at = document.activeElement!;
-    const asked = at.matches('[data-part=opening] h1') && document.querySelector('[data-part=priority] [data-target]');
+    const asked = at.matches('[data-part=day] h1') && document.querySelector('[data-part=lead] [data-target]');
     return (asked || at).closest('[data-target]')?.getAttribute('data-target');
   });
 
@@ -33,6 +33,8 @@ function onlyReads(calls: ReturnType<typeof journal>) {
   for (const call of calls) {
     expect(Object.keys(call)).toHaveLength(1);
     if (call.read) expect(call.read.mark).toBe(false);
+    else if (call.proof) expect(call.proof.action).toBe('detail');
+    else if ('proof-file' in call) continue;
     else if (call.decision) expect('id' in call.decision && call.decision.id).toBeTruthy();
     else {
       expect(Object.keys(call)).toEqual(['conversation']);
@@ -69,25 +71,25 @@ async function unsettled(page: Page, shape = adjust) {
   const rig = await open(page, later, true, true, { prepare: (chat) => seedMessages(chat, 2) });
   rig.chat.state.failAck = true;
   const held = rig.holdRequest('operation');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill(pendingMessage);
   await input.press('Enter');
   await expect.poll(held.waiting).toBe(true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  await page.keyboard.press('r');
+  await expect(here(page)).toHaveAccessibleName('Reviews');
   held.release('timeout');
   return rig;
 }
 
 for (const [name, words, option, lit, space, target] of [
-  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Guide relu À relire', 'Mes PR', /^personal:atelier\/docs#42$/],
+  ['an owner PR', '#42 réécrire', /Réécrire le guide/, 'Guide relu À relire', 'Ta PR', /^personal:atelier\/docs#42$/],
   ['a review', 'atelier/docs#42 relu', /Guide relu/, 'Guide relu À relire', 'Reviews', /^reviews:atelier\/docs#42$/],
-  ['an inert decision', 'zendesk', /./, 'Fleet', 'Fleet', /^question:/],
+  ['an inert decision', 'zendesk', /./, /^Aujourd’hui/, 'Aujourd’hui', /^question:/],
 ] as const)
   test(`T22 · S9 · the palette reaches ${name} and writes nothing`, { tag: '@flow' }, async ({ page }) => {
     const rig = await open(page, adjust, true, true);
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     const before = await storage(page);
     const calls = journal(rig.chat);
     await find(page, words);
@@ -97,7 +99,8 @@ for (const [name, words, option, lit, space, target] of [
     await group.click();
     await expect(palette(page)).toHaveCount(0);
     await expect(here(page)).toHaveAccessibleName(lit);
-    await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
+    if (space === 'Aujourd’hui') await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
+    else await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
     await expect.poll(() => focused(page)).toMatch(target);
     if (name.includes('decision')) {
       const card = page.locator('[data-part=readonly-decision]');
@@ -116,25 +119,13 @@ test('S9 · the two pull requests 42 stay apart', { tag: '@flow' }, async ({ pag
   const rows = palette(page).getByRole('option');
   await expect(rows).toHaveText([
     'Guide reludocs',
-    'Réécrire le guideAtelier/Docs #42 · Mes PR',
+    'Réécrire le guideAtelier/Docs #42 · Ta PR',
   ]);
 });
 
-test('S9 · the hour filter gives way to the row it hides', { tag: '@flow' }, async ({ page }) => {
-  await open(page, adjust, true, true);
-  await page.keyboard.press('p');
-  await page.keyboard.press('h');
-  await expect(page.getByRole('checkbox')).toBeChecked();
-  await expect(page.locator('summary', { hasText: 'Réécrire le guide' })).toHaveCount(0);
-  await find(page, 'réécrire');
-  await page.keyboard.press('Enter');
-  await expect(page.getByRole('checkbox')).not.toBeChecked();
-  await expect(page.locator('summary', { hasText: 'Réécrire le guide' })).toBeFocused();
-});
-
 for (const [name, words, space, forget] of [
-  ['PR', 'réécrire', 'Mes PR', (b: Reading) => b.prs!.groups!.forEach((g) => (g.items = []))],
-  ['decision', 'zendesk', 'Fleet', (b: Reading) => (b.needsYou.questions.items = [])],
+  ['PR', 'réécrire', 'Ta PR', (b: Reading) => b.prs!.groups!.forEach((g) => (g.items = []))],
+  ['decision', 'zendesk', 'Aujourd’hui', (b: Reading) => (b.needsYou.questions.items = [])],
 ] as const)
   test(`S9 · a ${name} gone since is told on the title`, { tag: '@flow' }, async ({ page }) => {
     let gone = false;
@@ -159,21 +150,27 @@ for (const [name, words, space, forget] of [
     await expect.poll(() => after, { timeout: 15000 }).toBeGreaterThan(1);
     await expect(option).toBeVisible();
     await option.click();
-    await expect(page.getByRole('main', { name: 'Fleet · ' + space })).toBeVisible();
-    await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
-    await expect(page.locator('h1:visible').first()).toBeFocused();
+    if (space === 'Aujourd’hui') {
+      await expect(page.getByRole('region', { name: 'Aujourd’hui', exact: true })).toBeVisible();
+      await expect(page.getByText('Absent du dernier relevé')).toBeInViewport();
+      await expect(headline(page)).toBeFocused();
+    } else {
+      await expect(page.locator('[data-part=missing-pull]')).toBeVisible();
+      await expect(page.locator('[data-part=missing-pull]')).toContainText('absente du dernier relevé');
+      await expect(page.locator('[data-part=missing-pull]')).toBeFocused();
+    }
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
-    await page.keyboard.press('1');
+    await page.keyboard.press('r');
+    await page.keyboard.press('0');
     await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
   });
 
 async function deferred(page: Page, rig: Rig) {
   const calls = journal(rig.chat);
   const before = await storage(page);
-  await find(page, 'fleet');
+  await find(page, 'aujourd');
   await page.keyboard.press('Enter');
-  await expect(here(page)).toHaveAccessibleName('Fleet');
+  await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
   await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
   await expect(talk(page).locator('[data-part=message]').last()).toContainText(pendingMessage);
   await expect(talk(page).getByRole('button', { name: 'Envoyer', exact: true })).toBeDisabled();
@@ -188,7 +185,7 @@ async function deferred(page: Page, rig: Rig) {
 
 async function settled(page: Page, calls: ReturnType<typeof journal>) {
   await expect(talk(page).getByText('Envoi à vérifier')).toHaveCount(0);
-  await expect(page.getByRole('textbox', { name: 'Message à Fleet' })).toHaveValue('');
+  await expect(page.getByRole('textbox', { name: 'Message au Chief' })).toHaveValue('');
   expect(await storage(page)).not.toContain(pendingMessage);
   expect(calls.filter((q) => q.operation)).toHaveLength(1);
   expect(calls.filter((q) => q.message)).toEqual([]);
@@ -201,18 +198,16 @@ test('T22 · S9a · a pending message waits for a click', { tag: '@flow' }, asyn
   await settled(page, calls);
 });
 
-for (const from of ['inside Fleet', 'from another space'])
-  test(`T22 · S9b · the key 1 checks a pending message, ${from}`, { tag: '@flow' }, async ({ page }) => {
-    const rig = await unsettled(page);
-    const calls = await deferred(page, rig);
-    if (from !== 'inside Fleet') await page.keyboard.press('p');
-    else await page.getByRole('main').focus();
-    await page.keyboard.press('1');
-    await settled(page, calls);
-  });
+test('T22 · S9b · the key 0 checks a pending message from another space', { tag: '@flow' }, async ({ page }) => {
+  const rig = await unsettled(page);
+  const calls = await deferred(page, rig);
+  await page.keyboard.press('r');
+  await page.keyboard.press('0');
+  await settled(page, calls);
+});
 
 for (const [what, group, words] of [['An agent', 'Agents', 'iris'], ['A check', 'À vérifier', 'oscar'], ['A machine', 'Menu', 'ce poste']])
-for (const from of ['inside Fleet', 'from another space'])
+for (const from of ['inside Aujourd’hui', 'from another space'])
   test(`${what} chosen in the search, ${from}, leaves a pending message unchecked`, { tag: '@flow' }, async ({ page }) => {
     const rig = await unsettled(page, (board) => {
       adjust(board);
@@ -222,14 +217,22 @@ for (const from of ['inside Fleet', 'from another space'])
       });
       board.needsYou.blocked = { items: [{ name: 'Oscar' }], more: 0 };
     });
-    const calls = from === 'inside Fleet' ? await deferred(page, rig) : journal(rig.chat);
+    const calls = from === 'inside Aujourd’hui' ? await deferred(page, rig) : journal(rig.chat);
     await find(page, words);
     await palette(page).getByRole('group', { name: group }).getByRole('option').first().click();
     if (what === 'An agent') await expect(page.getByRole('complementary', { name: /^Discussion · Iris/ })).toBeVisible();
     else if (what === 'A check') await expect(page.locator('[data-part=request-from]')).toHaveText('Oscar, à vérifier\u00a0:');
     else await expect(page.getByRole('region', { name: 'Ce poste', exact: true })).toBeVisible();
-    await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : what === 'A machine' ? 'Ce poste' : 'Fleet');
-    if (what !== 'A machine') await expect(page.getByRole('main', { name: 'Fleet · Fleet' })).toBeVisible();
+    await expect(here(page)).toHaveAccessibleName(what === 'An agent' ? 'Synchroniser les tickets En cours' : what === 'A machine' ? 'Ce poste' : /^Aujourd’hui/);
+    if (what === 'An agent') {
+      await page.keyboard.press('Escape');
+      await expect(here(page)).toHaveAccessibleName(from === 'inside Aujourd’hui' ? /^Aujourd’hui/ : 'Reviews');
+      if (from !== 'inside Aujourd’hui') {
+        await find(page, 'aujourd');
+        await page.keyboard.press('Enter');
+        await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
+      }
+    }
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
     const reads = calls.filter((q) => q.conversation).length;
     await rig.refresh();
@@ -251,7 +254,7 @@ for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in
       const reply = handle(q);
       return silent && (q.message || q.operation) ? 'timeout' : reply;
     };
-    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const message = page.getByRole('textbox', { name: 'Message au Chief' });
     await message.fill('Où en est la démo ?');
     await message.press('Enter');
     await expect(talk(page).getByText('Envoi à vérifier')).toBeVisible();
@@ -270,10 +273,10 @@ for (const [when, words] of [['nothing is chosen', null], ['a check is chosen in
 
 test('C2 · an open general conversation keeps its mode', { tag: '@flow' }, async ({ page }) => {
   const rig = await open(page, adjust, true, true);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.fill('Brouillon en cours');
   await page.getByRole('main').focus();
-  await find(page, 'fleet');
+  await find(page, 'aujourd');
   await page.keyboard.press('Enter');
   await expect(headline(page)).toBeFocused();
   await expect(message).toHaveValue('Brouillon en cours');
@@ -293,8 +296,8 @@ test(
     await page.keyboard.press('Control+k');
     const groups = palette(page).locator('[cmdk-group-heading]');
     await expect(groups).toHaveText(['À toi', 'Sans toi', 'Vues', 'Décisions']);
-    await expect(palette(page).getByRole('option', { name: 'Mes PR' }).locator('kbd')).toHaveText('2');
-    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(4);
+    await expect(palette(page).getByRole('option', { name: 'Reviews' }).locator('kbd')).toHaveText('1');
+    await expect(palette(page).getByRole('option').locator('kbd'), 'a space has a key, what waits has none').toHaveCount(2);
     await expect(palette(page).getByText(/Écris un mot/)).toBeVisible();
     await box(page).fill('REVIEWS  introuvable');
     await expect(palette(page).getByRole('status')).toHaveText(
@@ -374,14 +377,33 @@ for (const colorScheme of ['light', 'dark'] as const)
     },
   );
 
+/** Let the owner use the keyboard before a busy window draws its next frame. */
+async function holdDraw(page: Page) {
+  const held = await page.evaluateHandle(() => {
+    const draw = window.requestAnimationFrame;
+    const pending: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (then) => pending.push(then);
+    return () => {
+      window.requestAnimationFrame = draw;
+      for (const then of pending) then(performance.now());
+    };
+  });
+  return () => held.evaluate((draw) => draw());
+}
+
 test('Enter on the search close button leaves the current space intact', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
-  await page.keyboard.press('p');
-  await find(page, 'Reviews');
-  await palette(page).getByRole('button', { name: 'Fermer' }).focus();
+  await page.keyboard.press('r');
+  await expect(here(page)).toHaveAccessibleName('Reviews');
+  const draw = await holdDraw(page);
+  await find(page, 'Aujourd');
+  const close = palette(page).getByRole('button', { name: 'Fermer' });
+  await close.focus();
+  await expect(close).toBeFocused();
+  await draw();
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
-  await expect(here(page)).toHaveAccessibleName('Mes PR');
+  await expect(here(page)).toHaveAccessibleName('Reviews');
 });
 
 test('What is written before the search is drawn goes to it, and sends no message', { tag: '@flow' }, async ({ page }) => {
@@ -419,23 +441,13 @@ test('Enter pressed before a dialog chosen in the search is drawn sends nothing'
 
 test('The alerts that a busy window is late to show leave the keyboard to a search opened since', { tag: '@flow' }, async ({ page }) => {
   await open(page, adjust, true, true);
-  await page.evaluate(() => {
-    const draw = window.requestAnimationFrame;
-    const held: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = (then) => held.push(then);
-    Object.assign(window, {
-      draws: () => {
-        window.requestAnimationFrame = draw;
-        for (const then of held) then(performance.now());
-      },
-    });
-  });
+  const draw = await holdDraw(page);
   await find(page, 'alertes');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
   await page.keyboard.press('Control+k');
   await expect(box(page)).toBeFocused();
-  await page.evaluate(() => (window as unknown as { draws: () => void }).draws());
+  await draw();
   await expect(box(page)).toBeFocused();
 });
 
@@ -483,7 +495,7 @@ test(
     );
 
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     const before = await storage(page);
     const calls = journal(rig.chat);
 
@@ -492,7 +504,7 @@ test(
     await expect(billingOption).toBeVisible();
     await billingOption.click();
     await expect(palette(page)).toHaveCount(0);
-    await expect(here(page)).toHaveAccessibleName('Fleet');
+    await expect(here(page)).toHaveAccessibleName(/^Aujourd’hui/);
     await expect(headline(page)).toBeFocused();
     await expect(request(page)).toContainText('billing, à vérifier\u00a0:');
 
@@ -510,7 +522,7 @@ test(
     await find(page, 'hors du relevé');
     await palette(page).getByRole('option', { name: /hors du relevé/ }).click();
     await expect(headline(page)).toBeFocused();
-    await expect(page.locator('[data-part=opening]').getByText('Deux demandes ne sont pas dans ce relevé.')).toBeInViewport();
+    await expect(page.locator('[data-part=top]').getByText('Deux demandes ne sont pas dans ce relevé.')).toBeInViewport();
 
     expect(await storage(page)).toBe(before);
     onlyReads(calls);
@@ -524,7 +536,7 @@ test(
     await expect.poll(() => tick, { timeout: 15000 }).toBeGreaterThan(beforePoll);
     await goneOption.click();
     await expect(page.getByText('Absent du dernier relevé')).toBeVisible();
-    await expect(page.locator('h1:visible').first()).toBeFocused();
+    await expect(headline(page)).toBeFocused();
   },
 );
 
@@ -563,7 +575,7 @@ test(
     await find(page, 'billing');
     await palette(page).getByRole('option', { name: /billing/ }).click();
     await expect(request(page)).toContainText('billing, à vérifier\u00a0:');
-    await request(page).getByRole('button', { name: 'MCP', exact: true }).click();
+    await page.locator('[data-part=works]').getByRole('button', { name: /MCP/ }).click();
     await expect(card.getByRole('radio', { name: /Griser/ })).toBeChecked();
   },
 );
@@ -577,16 +589,18 @@ test('T1 · a palette jump selects the review in both the detail and the discuss
     board.prs!.requests!.unshift({ repo: 'atelier/portail', number: 42, title: 'Portail', author: 'alice' });
   }, true, true);
   await page.getByRole('main').focus();
-  await page.keyboard.press('3');
-  const info = page.getByRole('complementary', { name: 'PR d’un collègue' });
-  await expect(info).toContainText('Portail');
+  await page.keyboard.press('r');
+  const list = page.locator('[data-part=reviews-desk]');
+  await list.getByRole('button', { name: /Portail/ }).click();
+  const sheet = page.getByRole('region', { name: 'Détail de la review' });
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Portail');
   await find(page, 'atelier/docs#42 relu');
   await entry(page, /Guide relu/).click();
   await expect.poll(() => focused(page)).toBe('reviews:atelier/docs#42');
-  await expect(info).toContainText('Guide relu');
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Guide relu');
   await rig.refresh();
-  await expect(info).toContainText('Guide relu');
-  await info.getByRole('button', { name: 'En parler à Fleet' }).click();
+  await expect(sheet.getByRole('heading', { level: 1 })).toHaveText('Guide relu');
+  await sheet.locator('[data-part=act]').getByRole('button', { name: 'En parler à Fleet' }).click();
   await expect(about(page)).toHaveText('À propos de la PR atelier/docs #42');
 });
 
@@ -607,14 +621,14 @@ test('T2 · explain the pending decision instead of reporting another as missing
   held.release('timeout');
 });
 
-for (const key of ['p', '3']) {
+for (const key of ['r', 'f']) {
   test(`T2 · slash from ${key} focuses the message after navigation`, { tag: '@flow' }, async ({ page }) => {
     await open(page, undefined, true, true);
     await page.getByRole('main').focus();
     await page.keyboard.press(key);
-    await expect(here(page)).toContainText(key === 'p' ? 'Mes PR' : 'Reviews');
+    await expect(here(page)).toContainText(key === 'f' ? 'Le Chief' : 'Reviews');
     await page.keyboard.press('/');
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await expect(input).toBeFocused();
     await page.keyboard.press('p');
     await expect(input).toHaveValue('p');

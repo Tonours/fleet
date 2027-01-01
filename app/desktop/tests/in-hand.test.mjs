@@ -92,9 +92,10 @@ test('while the orders are not read, the agent of one does not give it its name'
 test('a work has a page in every view that tells it, the one that was left there first', () => {
   const one = tab({ id: 'x', order: 'o', thread: 't', pr: 'personal:a/b#1', page: { to: 'order' } });
   assert.equal(spaceOf(one.page), 'factory');
+  assert.equal(spaceOf({ to: 'agent' }), 'agent');
   assert.equal(pageIn(one, 'factory'), one.page);
   assert.deepEqual(pageIn({ ...one, page: { to: 'agent' } }, 'factory'), { to: 'order' });
-  assert.deepEqual(pageIn(one, 'chief'), { to: 'agent' });
+  assert.deepEqual(pageIn(one, 'agent'), { to: 'agent' });
   assert.deepEqual(pageIn(one, 'reviews'), { to: 'pull', space: 'reviews' });
   assert.deepEqual(pageIn(one, 'personal'), { to: 'pull', space: 'personal' });
   assert.deepEqual(pageIn(tab({ thread: 't' }), 'personal'), { to: 'agent' });
@@ -247,6 +248,25 @@ test('a pull request that its owner has read is not lost once nobody asks it any
   assert.equal(says({ pr: 'p' }, [['q', true]]), 'Introuvable');
   assert.equal(says({ order: 'o', at: 2, pr: 'p' }, [['p', true]]), 'Introuvable');
   assert.equal(says({ pr: 'p', page: { to: 'pull', space: 'personal' } }, [['p', true]]), 'Introuvable', 'one of the owner left their list');
+});
+
+test('a review tab keeps its last word known and warns when requests could not be read', () => {
+  const page = { to: 'pull', space: 'reviews' };
+  const remembered = new Map([['x', 'À relire']]);
+  const watched = told(tab({ id: 'x', page, pr: 'p' }), day(), {
+    followed: new Map([['p', false]]),
+    requestsUnavailable: true,
+    remembered,
+  });
+  assert.equal(watched.word, 'À relire');
+  assert.match(watched.says, /demandes.*n’ont pas pu être lues/i);
+  const requestsOnly = told(tab({ id: 'x', page, pr: 'p' }), day(), {
+    followed: new Map(),
+    requestsUnavailable: true,
+    remembered,
+  });
+  assert.equal(requestsOnly.word, 'À relire');
+  assert.match(requestsOnly.says, /demandes.*n’ont pas pu être lues/i);
 });
 
 test('a work that waited already does not call again once an order or an agent follows it', () => {

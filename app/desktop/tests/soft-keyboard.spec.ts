@@ -40,7 +40,9 @@ async function talk(page: Page, phone = upright, moves = true) {
   await page.setViewportSize({ width: phone.width, height: phone.full });
   await pocket(page);
   await open(page, undefined, true, false, { prepare: (chat) => seedMessages(chat, 10) });
-  await expect(last(page)).toBeAttached();
+  const exchange = page.locator('[data-part=open-exchange]');
+  if (await exchange.isVisible()) await exchange.tap();
+  await expect(last(page)).toBeVisible();
   await field(page).tap();
   await expect(field(page)).toBeFocused();
   if (moves) await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -83,36 +85,64 @@ for (const phone of [upright, sideways]) {
   });
 }
 
-test('back during the rise and a second tap during the fall continue from the part already travelled', { tag: '@flow' }, async ({ page }) => {
-  await talk(page);
-  const { full, left, width } = upright;
+test('a talk read to its end leaves nothing under its message as the keyboard of a phone held sideways goes', { tag: '@flow' }, async ({ page }) => {
+  await talk(page, sideways);
+  const { full, left, width } = sideways;
   const before = await top(field(page));
-  await tell(page, full, left, time, 0.5);
-  await draw(page, 0.5);
-  const half = await top(field(page));
-  await tell(page, left, full);
-  await draw(page, 0);
-  await expect.poll(async () => Math.abs(await top(field(page)) - half)).toBeLessThan(3);
-  await draw(page, 1);
-  await expect.poll(() => top(field(page))).toBe(before);
   await tell(page, full, left);
   await draw(page, 1);
   await page.setViewportSize({ width, height: left });
   await expect(page.locator('[data-clips]')).toHaveCount(0);
-  await whole(send(page));
+  await whole(field(page));
+  const column = page.locator('.scroller').filter({ has: box(page) });
+  await scrolls(column, 0);
+  await scrolls(column, 1e6);
   const up = await top(field(page));
-  await tell(page, left, full, time, 0.5);
+  await tell(page, left, full);
   await page.setViewportSize({ width, height: full });
   await afterWorkspaceResize(page);
-  await draw(page, 0.5);
-  const down = await top(field(page));
-  await expect.poll(() => top(field(page))).toBeGreaterThan(up);
-  await tell(page, full, left);
+  await expect(page.locator('[data-compact]')).toHaveCount(1);
   await draw(page, 0);
-  await expect.poll(async () => Math.abs(await top(field(page)) - down)).toBeLessThan(3);
+  // The keyboard transform can round to a neighboring pixel at the resize boundary.
+  await expect.poll(async () => Math.abs(await top(field(page)) - up)).toBeLessThanOrEqual(1);
   await draw(page, 1);
-  await expect.poll(() => top(field(page))).toBe(up);
+  await expect.poll(() => top(field(page))).toBe(before);
 });
+
+for (const phone of [upright, sideways]) {
+  test(`back during the rise and a second tap during the fall continue from the part already travelled at ${phone.width}px`, { tag: '@flow' }, async ({ page }) => {
+    await talk(page, phone);
+    const { full, left, width } = phone;
+    const before = await top(field(page));
+    await tell(page, full, left, time, 0.5);
+    await draw(page, 0.5);
+    const half = await top(field(page));
+    await tell(page, left, full);
+    await draw(page, 0);
+    await expect.poll(async () => Math.abs(await top(field(page)) - half)).toBeLessThan(3);
+    await draw(page, 1);
+    await expect.poll(() => top(field(page))).toBe(before);
+    await tell(page, full, left);
+    await draw(page, 1);
+    await page.setViewportSize({ width, height: left });
+    await expect(page.locator('[data-clips]')).toHaveCount(0);
+    await whole(send(page));
+    const up = await top(field(page));
+    await tell(page, left, full, time, 0.5);
+    await page.setViewportSize({ width, height: full });
+    await afterWorkspaceResize(page);
+    await draw(page, 0.5);
+    const down = await top(field(page));
+    await expect.poll(() => top(field(page))).toBeGreaterThan(up);
+    await field(page).tap();
+    await expect(field(page)).toBeFocused();
+    await tell(page, full, left);
+    await draw(page, 0);
+    await expect.poll(async () => Math.abs(await top(field(page)) - down)).toBeLessThan(3);
+    await draw(page, 1);
+    await expect.poll(() => top(field(page))).toBe(up);
+  });
+}
 
 test('a finger leads the field and the slash list, even over an earlier message', { tag: '@flow' }, async ({ page }) => {
   await talk(page);
@@ -121,15 +151,19 @@ test('a finger leads the field and the slash list, even over an earlier message'
   await expect(list).toBeVisible();
   await scrolls(page.getByRole('main'), 0);
   const read = await top(last(page));
-  const between = async () => (await field(page).boundingBox())!.y - (await list.evaluate((el) => el.getBoundingClientRect().bottom));
-  const gap = await between();
+  const input = await field(page).elementHandle();
+  if (!input) throw new Error('The composer must exist to measure the gap');
+  const readGap = () => list.evaluate((menu, input) =>
+    input.getBoundingClientRect().top - menu.getBoundingClientRect().bottom, input);
+  const gap = await readGap();
   const finger = (to: number) => page.evaluate((to) => {
     dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from: 780, to, held: 456, time: 0, since: Date.now(), curve: [0, 1] } }));
   }, to);
   await finger(780);
   await finger(600);
   await expect.poll(() => bottom(box(page))).toBe(600);
-  await expect.poll(async () => Math.abs((await between()) - gap)).toBeLessThan(1);
+  // The keyboard and menu transforms can settle at fractional CSS pixels.
+  await expect.poll(async () => Math.abs(await readGap() - gap)).toBeLessThanOrEqual(1);
   await finger(456);
   await expect.poll(async () => [await top(last(page)), await bottom(box(page))]).toEqual([read, 456]);
   await finger(680);
@@ -148,6 +182,55 @@ test('a lost resize releases the page', { tag: '@flow' }, async ({ page }) => {
   await page.clock.runFor(600);
   await expect.poll(() => top(field(page))).toBe(before);
   await expect(page.locator('[data-clips]')).toHaveCount(0);
+});
+
+test('a late hide after release leaves the sideways composer at its resting place', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install();
+  await page.setViewportSize({ width: 866, height: 364 });
+  await pocket(page);
+  await open(page, undefined, true, false, { today: true });
+  await field(page).tap();
+  await expect(field(page)).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const before = await top(field(page));
+  const beforeExtra = await page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight);
+  const full = 364 - 0.6;
+  await tell(page, full, 126, time);
+  await expect(page.locator('[data-clips]')).toHaveCount(2);
+  // A slow frame lets the release timer fire before Android sends the cancelled hide.
+  await page.clock.runFor(time + 600);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
+  // The late hide must neither yank the resting field up nor extend the scroller under the bar.
+  await tell(page, 126, full, time);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
+  await expect.poll(() => page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(beforeExtra);
+});
+
+test('a keyboard height in the bottom bar never pushes the composer below its pane', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 866, height: 364 });
+  await pocket(page);
+  await open(page, undefined, true, false, { today: true });
+  await field(page).tap();
+  await expect(field(page)).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const before = await top(field(page));
+  const { bottom: paneBottom, extra: beforeExtra } = await page.locator('#main-pane main').evaluate((el) => ({
+    bottom: el.getBoundingClientRect().bottom,
+    extra: el.scrollHeight - el.clientHeight,
+  }));
+  const inBar = paneBottom + 20;
+  await page.evaluate(([from, to]) => {
+    dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from, to, held: to, time: 0, since: Date.now(), curve: [0, 1] } }));
+  }, [364, inBar]);
+  await page.evaluate(([from, to, held]) => {
+    dispatchEvent(new CustomEvent('fleet:keyboard', { detail: { from, to, held, time: 0, since: Date.now(), curve: [0, 1] } }));
+  }, [364, 126, inBar]);
+  await expect.poll(() => page.locator('#main-pane main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(beforeExtra);
+  await tell(page, 126, 364, 0);
+  await expect(page.locator('[data-clips]')).toHaveCount(0);
+  await expect.poll(() => top(field(page))).toBe(before);
 });
 
 test('reduced motion and a resize without a callback need no animation', { tag: '@flow' }, async ({ page }) => {
@@ -183,9 +266,12 @@ for (const kind of ['answer', 'work', 'dialog']) {
       text = form.getByLabel('Demande');
       act = form.getByRole('button', { name: /^Lancer/ });
     } else {
-      await visit(page, 'Mes PR');
-      await page.getByText('Affiner les droits').tap();
-      await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+      await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+      const entry = page.getByRole('button', { name: 'Voir le résultat' });
+      const sheet = page.locator('[data-part=sheet]');
+      await expect(sheet).toBeVisible();
+      if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().tap();
+      await entry.tap();
       const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
       await dialog.getByRole('button', { name: 'Ajouter une vérification' }).tap();
       text = dialog.getByLabel('Scénario');

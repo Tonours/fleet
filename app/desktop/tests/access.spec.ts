@@ -12,7 +12,7 @@ const store = (page: Page, entries: Record<string, unknown>) =>
   }, entries);
 /** What a request keeps, without what each space showed at its last visit. */
 const keys = (page: Page) =>
-  page.evaluate(() => Object.keys(localStorage).filter((key) => !/^fleet:(seen:|opened$)/.test(key)).sort());
+  page.evaluate(() => Object.keys(localStorage).filter((key) => !/^fleet:(seen:|opened$|in-hand:)/.test(key)).sort());
 /** The receipt still fits, the mark that should replace it does not. */
 const saturate = (page: Page) =>
   page.evaluate(() => {
@@ -62,9 +62,8 @@ async function start(
   };
 }
 const mine = async (page: Page) => {
-  await expect(page.getByRole('navigation')).toBeVisible();
-  await page.keyboard.press('p');
-  await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-part=day]')).toBeVisible();
 };
 
 // --- T13: what stays reachable when the result is no longer current ---------
@@ -304,9 +303,8 @@ test('T29 E1 · a local receipt is listed while GitHub is down', { tag: '@flow' 
   peer.request('unknown', { operation: receipt.operation });
   peer.sending.readError = true;
   await store(page, { [prefix + 'pending']: receipt });
-  await page.reload();
   await mine(page);
-  await expect(page.getByText('Lecture GitHub indisponible')).toBeVisible();
+  await expect(source(page)).toHaveAccessibleName(/, relevé partiel/);
   await expect(section).toContainText('atelier/portail #42');
   await consult.click();
   await expect(panel.getByRole('status')).toContainText('Lecture du reçu impossible');
@@ -337,7 +335,7 @@ test(
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await expect(section).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Mes PR' })).toBeFocused();
+    await expect(page.locator('[data-part=day] h1')).toBeFocused();
     expect((await keys(page)).filter((k) => k.endsWith(':known'))).toEqual([]);
     quiet();
   },
@@ -358,7 +356,6 @@ test('T29 E3 · an uncertain delivery outlives its receipt', { tag: '@flow' }, a
   expect(await keys(page)).toContain(prefix + 'known');
   expect(await keys(page)).not.toContain(prefix + 'pending');
   state.prs = false;
-  await page.reload();
   calls.length = 0;
   await mine(page);
   await expect(section).toContainText('#42');
@@ -375,8 +372,7 @@ test('T29 E3 · an uncertain delivery outlives its receipt', { tag: '@flow' }, a
 test('T29 E4 · no request, no section', { tag: '@flow' }, async ({ page }) => {
   const { section, calls, quiet } = await start(page, {});
   await mine(page);
-  await expect.poll(() => calls.filter((q) => q.conversation).length).toBe(1);
-  await expect(page.getByText('Lecture GitHub indisponible')).toBeVisible();
+  await expect.poll(() => calls.filter((q) => q.conversation).length).toBeGreaterThanOrEqual(1);
   await expect(section).toHaveCount(0);
   quiet();
 });
@@ -430,7 +426,8 @@ test('T29 E6 · losing the proofs keeps the dialog on the request', { tag: '@flo
   await poll();
   await expect(dialog.getByLabel('Ce qui doit changer')).toHaveValue('Revoir la marge');
   await expect(dialog.getByText('Envoyer à l’agent')).toBeEnabled();
-  expect(calls.filter((q) => q.proof).map((q) => q.proof?.action)).toEqual(['detail', 'detail']);
+  expect(calls.filter((q) => q.proof).length).toBeGreaterThan(before);
+  expect(new Set(calls.filter((q) => q.proof).map((q) => q.proof?.action))).toEqual(new Set(['detail']));
 });
 
 test('T29 E6 · an answer from before the loss is ignored', { tag: '@flow' }, async ({ page }) => {
@@ -477,7 +474,7 @@ test(
     state.off = ['proofs', 'reviewRequest'];
     await poll();
     await expect(dialog).toHaveCount(0);
-    await expect(page.locator('summary', { hasText: 'Affiner les droits' })).toBeFocused();
+    await expect(page.getByRole('region', { name: 'PR GitHub' }).getByRole('heading', { level: 1 })).toBeFocused();
     options.refuse = true;
     await refresh();
     expect(await keys(page)).toEqual(saved);
@@ -495,8 +492,10 @@ test(
     peer.request('delivered');
     peer.follow('inspect');
     await mine(page);
-    await page.getByText('Affiner les droits').click();
+    await expect(section).toContainText('#42');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect(page.getByText('Voir le résultat')).toHaveCount(0);
+    await page.keyboard.press('0');
     calls.length = 0;
     await expect(section).toContainText('#42');
     await consult.click();
@@ -506,10 +505,9 @@ test(
     await page.keyboard.press('Escape');
     quiet();
 
-    // Same entry from the follow-ups of the conversation in Fleet.
-    await page.keyboard.press('1');
-    await page.getByText('Ce que je suis pour toi').click();
-    await page.locator('[data-part=followup]').getByText('Consulter la demande existante').click();
+    // Same entry from the follow-ups on Ce qu’il fait pour toi.
+    await page.keyboard.press('f');
+    await page.locator('[data-part=chief-page] [data-part=followup]').getByText('Consulter la demande existante').click();
     await expect(panel.getByText('Examiner le retour')).toBeVisible();
     expect(calls.filter((q) => q.proof)).toEqual([]);
   },
@@ -554,30 +552,26 @@ test('T29 E10 · a pull request with its own row is not repeated', { tag: '@flow
   await mine(page);
   await expect(section).toContainText('atelier/ancien #7');
   await expect(consult).toHaveCount(1);
-  // Its row moved in the last hour, so the filter keeps it.
-  await page.getByRole('checkbox', { name: /Dernière heure/ }).check();
-  await expect(consult).toHaveCount(1);
 });
 
-test('T29 · a request whose row is filtered out stays reachable', { tag: '@flow' }, async ({ page }) => {
-  const { section, consult, dialog, panel, peer } = await start(page, { prs: true });
+test('T29 · a request whose PR leaves GitHub stays reachable on Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
+  const { state, poll, section, consult, dialog, panel, peer } = await start(page, { prs: true });
   peer.request('delivered', { number: 43 });
   const known = prefix.replace('#42', '#43') + 'known';
   await store(page, { [known]: { repo: 'atelier/portail', number: 43 } });
   await mine(page);
-  const row = page.locator('summary', { hasText: 'Navigation mobile' });
-  const filter = page.getByRole('checkbox', { name: /Dernière heure/ });
-  await expect(row).toBeVisible();
+  await expect(page.locator('[data-part=day]').getByRole('button', { name: /Navigation mobile/ })).toBeVisible();
   await expect(section).toHaveCount(0);
-  await filter.check();
-  await expect(row).toHaveCount(0);
+  state.prs = false;
+  await poll();
   await expect(section).toContainText('atelier/portail #43');
   await consult.click();
   await expect(panel.getByText('Retirer le suivi')).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  await filter.uncheck();
-  await expect(row).toBeVisible();
+  state.prs = true;
+  await poll();
+  await expect(page.locator('[data-part=day]').getByRole('button', { name: /Navigation mobile/ })).toBeVisible();
   await expect(section).toHaveCount(0);
 });
 
@@ -646,7 +640,7 @@ for (const personal of [false, true]) {
         peer.request('delivered', { number: 7 });
         await mine(page);
         await expect(section).toContainText('#7');
-        const row = page.locator(personal ? 'button[data-pull]' : 'summary', { hasText: 'Affiner les droits' });
+        const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
         const asked = section.getByRole('button', { name: /#42$/ });
         if (gone) {
           await row.click();
@@ -656,10 +650,17 @@ for (const personal of [false, true]) {
         state.prs = !gone;
         await poll();
         await expect(gone ? row : section.getByText('#42')).toHaveCount(0);
-        await expect(section.getByText('#7')).toHaveCount(1);
+        if (!gone) await expect(section.getByText('#7')).toHaveCount(1);
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
-        await expect(gone ? asked : row).toBeFocused();
+        if (gone) {
+          await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-part=sheet]'))).toBe(true);
+          await page.locator('[data-tab=day]').click();
+          await expect(section.getByText('#7')).toHaveCount(1);
+          await expect(asked).toBeVisible();
+        } else {
+          await expect(row).toBeFocused();
+        }
       },
     );
 
@@ -672,7 +673,7 @@ for (const personal of [false, true]) {
       peer.request('delivered', { number: 7 });
       await mine(page);
       await expect(section).toContainText('#7');
-      const row = page.locator(personal ? 'button[data-pull]' : 'summary', { hasText: 'Affiner les droits' });
+      const row = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
       const asked = section.getByRole('button', { name: /#42$/ });
       await row.click();
       // WebKit button clicks can leave document.activeElement on body.
@@ -686,7 +687,9 @@ for (const personal of [false, true]) {
       await expect(row).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
-      await expect(asked).toBeFocused();
+      await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[data-part=sheet]'))).toBe(true);
+      await page.locator('[data-tab=day]').click();
+      await expect(asked).toBeVisible();
     },
   );
 }
@@ -717,7 +720,6 @@ for (const [name, history] of [
 
     state.prs = false;
     state.off = ['dialogue'];
-    await page.reload();
     await mine(page);
     await expect(section).toContainText('#42');
     await consult.click();

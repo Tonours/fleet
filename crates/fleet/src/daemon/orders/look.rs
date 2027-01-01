@@ -100,6 +100,12 @@ pub const UNREAD_MARKS: &str = "marks not looked for: its diff cannot be read";
 /// Ends the name of a file that tells a CI what to run.
 pub const CI: &str = " (CI)";
 
+/// Older snapshots predate diff readings. Keep that distinction when a
+/// cached pull is written back as a new fact for the same head.
+fn unread_marks() -> Vec<String> {
+    vec![UNREAD_MARKS.to_owned()]
+}
+
 /// What Fleet knows of the checks of a head whose base requires none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unruled {
@@ -109,6 +115,14 @@ pub struct Unruled {
     pub since: i64,
     /// Whether one still runs, or all ended too early to be sure that no other comes.
     pub waits: bool,
+}
+
+/// One open pull request coming from an order's branches.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenPull {
+    pub number: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// The PR of an order, bound to the commits it was read at.
@@ -125,6 +139,9 @@ pub struct Pull {
     /// there are several. An earlier Fleet kept their number alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub several: Vec<String>,
+    /// Structured list of open PRs when there are several.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_pulls: Vec<OpenPull>,
     pub base: String,
     pub head: String,
     /// What the base branch asks for, or whatever reported when it asks for nothing.
@@ -151,7 +168,7 @@ pub struct Pull {
     pub opened: Option<String>,
     /// Where the change removes a test or keeps one from running. It proves
     /// nothing wrong: it is what the reviewer and the owner look at first.
-    #[serde(default)]
+    #[serde(default = "unread_marks")]
     pub weakened: Vec<String>,
     /// True only when a required check is missing while an optional upstream
     /// check still runs, so `Checking` phase keeps waiting across `kept(false)`.
@@ -487,10 +504,25 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
     } else {
         Onto::Tip(text(&base["target"]["oid"])?)
     };
-    let named = all()
+    let open_pulls: Vec<OpenPull> = all()
         .filter(is("OPEN"))
-        .map(|pr| Ok(format!("#{} ({})", pr["number"], text(&pr["headRefName"])?)));
-    let named: Vec<String> = named.collect::<Result<_, String>>()?;
+        .map(|pr| {
+            Ok(OpenPull {
+                number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
+                branch: Some(text(&pr["headRefName"])?),
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let named: Vec<String> = open_pulls
+        .iter()
+        .map(|pr| {
+            format!(
+                "#{} ({})",
+                pr.number,
+                pr.branch.as_deref().unwrap_or_default()
+            )
+        })
+        .collect();
     Ok(Some(Read {
         pull: Pull {
             number: pr["number"].as_i64().ok_or("GitHub gave no PR number")?,
@@ -499,6 +531,11 @@ fn read(now: &[Value], earlier: &[Value]) -> Result<Option<Read>, String> {
             draft: pr["isDraft"] == true,
             open: named.len(),
             several: if named.len() > 1 { named } else { Vec::new() },
+            open_pulls: if open_pulls.len() > 1 {
+                open_pulls
+            } else {
+                Vec::new()
+            },
             base: text(&pr["baseRefName"])?,
             unruled: asked
                 .as_ref()
@@ -872,7 +909,12 @@ impl Orders {
         Ok(id.trim().to_string())
     }
 
-    async fn ask(&self, gh: &str, query: &str, fields: &[&str]) -> Result<Value, String> {
+    pub(super) async fn ask(
+        &self,
+        gh: &str,
+        query: &str,
+        fields: &[&str],
+    ) -> Result<Value, String> {
         let mut args = vec!["api".to_string(), "graphql".into()];
         args.extend(fields.iter().map(ToString::to_string));
         args.extend(["--hostname".into(), "github.com".into()]);

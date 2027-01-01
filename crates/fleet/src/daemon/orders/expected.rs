@@ -3,12 +3,12 @@
 //! hold nothing back. The review of a version says of each whether that version
 //! shows it, and the word of its author never does.
 
-use super::look::Pull;
 use super::review::{Axis, complete, table};
 use super::workflow::{MAX_LINE_CHARS, is_line};
+use super::{last, look::Pull};
 use crate::daemon::asks::{Params, optional_text};
 use crate::daemon::socket::{CallError, CallResult};
-use crate::storage::db::OrderFact;
+use crate::storage::db::{OrderFact, OrderPhase};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -135,6 +135,24 @@ fn cells(row: &str) -> [&str; 3] {
 fn is_word(cell: &str, word: &str) -> bool {
     let dress = |mark: char| mark.is_whitespace() || "*_`.".contains(mark);
     cell.trim_matches(dress).eq_ignore_ascii_case(word)
+}
+
+/// The PR can support the expectations only while Fleet knows its change.
+pub(super) fn current<'a>(
+    facts: &[OrderFact],
+    pull: Option<&'a Pull>,
+    phase: OrderPhase,
+    stale: bool,
+) -> Option<&'a Pull> {
+    pull.filter(|pull| {
+        !pull.change.is_empty()
+            && last(facts, "submit").is_none_or(|fact| fact.body["change"] == pull.change.as_str())
+            && match phase {
+                OrderPhase::Abandoned => false,
+                OrderPhase::Delivered => !pull.behind,
+                _ => !stale,
+            }
+    })
 }
 
 /// Each sentence with what the last Logic review says of it, when that review read

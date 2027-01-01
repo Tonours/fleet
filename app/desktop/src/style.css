@@ -35,13 +35,16 @@
 @custom-variant upright {
   @media (pointer: coarse) and (width < 40rem), (pointer: coarse) and (width < 56.25rem) and (height > 35rem) { @slot }
 }
-/* Where what waits stays over the conversation: with two columns, beside the day/factory, and in phone « Échange ». */
+/* Where the opening stays pinned over the conversation: beside the day/factory, and in phone « Échange ». */
 @custom-variant overhead {
   @media (min-width: 75rem) and (min-height: 30rem) { @slot }
-  @media (min-width: 75rem) {
+  @media (min-width: 75rem) and (min-height: 30rem) {
     &[data-factory]:not([data-sheet]) { @slot }
   }
-  @media (min-width: 56.25rem), (min-width: 40rem) and (max-height: 35rem) {
+  @media (min-width: 56.25rem) and (min-height: 30rem) {
+    &[data-day] { @slot }
+  }
+  @media (pointer: coarse) and (min-width: 40rem) and (max-height: 35rem) {
     &[data-day] { @slot }
   }
   &[data-day][data-exchange] { @slot }
@@ -133,7 +136,6 @@
   --out: cubic-bezier(0.2, 0.7, 0.2, 1);
   --in: cubic-bezier(0.4, 0, 1, 1);
   --measure: 37.5rem; /* a line of about eighty characters */
-  --alone: 60rem; /* the conversation once the second column is hidden: its tables need more than a line */
   --line: min(36rem, 62ch); /* about eighty characters too, in the font of the Mac and in a wider one */
   --answers: 47.5rem; /* a question and its answers */
   --column: clamp(1.5rem, 3.2vw, 3rem); /* on both sides of a column */
@@ -374,7 +376,7 @@
   /* A control that comes into view leaves room for its ring. That of what an action leads to stands further out. */
   :where(button, a, summary, input, textarea, select, [tabindex]) { scroll-margin-block: 0.25rem }
   :where([tabindex="-1"]) { scroll-margin-block: 0.375rem }
-  :where(main, aside, .scroller, [data-part=priority], [role=listbox], [role=dialog], [class*="overflow-y-auto"], pre) {
+  :where(main, aside, .scroller, [role=listbox], [role=dialog], [class*="overflow-y-auto"], pre) {
     scrollbar-width: thin;
     scrollbar-color: var(--edge) transparent;
   }
@@ -383,6 +385,8 @@
   @media (forced-colors: active) {
     * { scrollbar-color: auto }
   }
+  /* Revealed during a back gesture over a hidden mounted list (`#side-pane > aside[data-list][hidden]`). */
+  #side-pane > aside[data-layer=under][hidden] { display: flex !important }
 }
 
 @layer components {
@@ -596,7 +600,7 @@
   }
   .choice-row:is(:has(:checked), [data-on]) kbd { background: var(--primary); color: var(--primary-foreground) }
   /* A link in a sentence has no ground to shade: its line says that it is pressed. */
-  :is([data-press], [data-waiting=""]):is([data-variant=link], .inline) { text-decoration-color: currentColor }
+  :is([data-press], [data-waiting=""]):is([data-variant=link], .inline) { text-decoration-line: underline; text-decoration-color: currentColor }
   /* One line of a list, from one edge of its column to the other. */
   .desk-row {
     display: block;
@@ -737,7 +741,7 @@
       :is(ul, ol, blockquote, hr, div, section):last-child:not(.reading-copy :not(:last-child) *) { margin-bottom: 0 !important }
   }
   [data-part=strut] { flex: none; height: 0; visibility: hidden }
-  [data-part=room] { float: left; width: 0; height: calc(100cqh - var(--composer, 10.75rem) - 1.5rem); margin-left: calc(-1 * var(--inset)) }
+  [data-part=room] { display: none }
   [data-part=opening] { margin-inline: calc(-1 * var(--inset)); background: var(--background) }
   [data-part=opening] h1 { white-space: normal }
   /* The day has a title already: a question that stands open in it is smaller. */
@@ -747,9 +751,8 @@
   }
   /* One button is filled at a time: the answer that is ready goes before the message, unless the page of an agent covers it. */
   [data-part=split]:is(
-      :not(:has(:is([data-factory], [data-day]))):has([data-part=priority] [data-variant=default]),
       :has([data-factory]):has(#factory-pane [data-variant=default]),
-      :has([data-day]:not([data-exchange])):has(#day-pane [data-variant=default])
+      :has([data-day]:not([data-exchange])):has(#day-pane > :not([hidden], [data-kept-hidden]) [data-variant=default])
     ) :is([data-part=composer], #side-pane > :not([data-settled])) [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
     --press-main: var(--press);
     border-color: var(--control-edge);
@@ -827,7 +830,12 @@
      written into what shows. On a phone the app sees to it (`showField`). */
   @media (width > 32.5rem) and (not (pointer: coarse)) {
     main:has(section:not([hidden]) [data-part=ask-decision] textarea:focus) { scroll-padding-bottom: calc(var(--foot, 0px) + 4.25rem) }
-    :is([data-part=day], [data-part=workspace] [data-part=priority]):has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
+  }
+  @media (not (pointer: coarse)) {
+    [data-part=day]:has([data-part=ask-decision] textarea:focus) { scroll-padding-bottom: 4.25rem }
+    /* The room goes through the card: a rule that named every part of its foot would restyle the whole page at each focus. */
+    [data-part=ask-decision]:has(textarea:focus) { --lent: -4.25rem }
+    [data-part=ask-decision] .acts, [data-part=ask-decision] .acts * { scroll-margin-bottom: var(--lent, 0px) }
   }
   /* What waits stays at the top of the first column, from one edge to the other, and the conversation scrolls under it.
      The last message and the field keep their room: a longer request scrolls in its own. */
@@ -835,13 +843,15 @@
     @variant columns { @apply under-opening }
   }
   main:has([data-day] section:not([hidden]) [data-part=opening]) {
-    @variant beside { @apply under-opening }
+    @media (min-width: 56.25rem) and (min-height: 30rem) { @apply under-opening }
+    @media (pointer: coarse) and (min-width: 40rem) and (max-height: 35rem) { @apply under-opening }
   }
-  main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]) {
+  main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]),
+  [data-part=split][data-leaving=exchange] main:has([data-day] section:not([hidden]) [data-part=opening]) {
     @apply under-opening;
   }
   main:has([data-factory]:not([data-sheet]) section:not([hidden]) [data-part=opening]) {
-    @media (min-width: 75rem) { @apply under-opening }
+    @media (min-width: 75rem) and (min-height: 30rem) { @apply under-opening }
   }
   [data-part=workspace] {
     @variant overhead {
@@ -856,24 +866,6 @@
         margin-inline: 0;
       }
       [data-part=opening] > [data-part=head] { position: relative }
-      [data-part=priority] {
-        position: relative;
-        min-height: 0;
-        overflow-y: auto;
-        scrollbar-gutter: stable;
-        overscroll-behavior: contain;
-        scroll-padding-block: 1.5rem;
-        @supports not (scrollbar-gutter: stable) { overflow-y: scroll }
-        /* Its first words are on the line of the ones of the page beside, and it leaves the conversation its room: it is
-           lower than on the day. */
-        [data-part=request-from] { margin-top: 0.1875rem }
-        [data-part=reasons] { margin-top: 0.625rem }
-        [data-part=answers] { margin-top: 1rem }
-        .choice-row { padding-block: 0.5625rem }
-        /* What stays at its foot goes over its padding. */
-        .acts { bottom: -1rem; margin-top: 0.25rem }
-        [data-part=request-next] { margin-top: 0.5rem }
-      }
       [data-part=transcript] { display: flex; flex-direction: column }
       [data-part=transcript] > :not([data-part=opening]) { position: relative }
       [data-part=transcript] > [data-part=opening]:first-child + * { margin-top: auto }
@@ -890,82 +882,73 @@
       }
     }
   }
-  /* Fleet: the owner answers in the first column, reads in the second and follows in the third. Under 75rem
-     there is one page, and what the owner opens covers it. The other spaces hide the second column and the
-     third, with what is open in them. */
-  [data-part=split] > #side-pane { display: contents }
-  [data-part=split]:not([data-columns]) > #side-pane, [data-part=split] > #list-pane { display: none }
-  /* It is one grey darker than what is read, like the bar. */
-  [data-part=split] > #list-pane { min-width: 0; min-height: 0; --background: var(--surface-subtle); --accent: var(--rail); background: var(--background) }
+/* Full-window agent and list pages (`data-agent`). */
+  [data-part=split] > #side-pane { display: none; min-width: 0; min-height: 0 }
+  [data-part=split]:has([data-part=workspace][data-agent]) {
+    > #side-pane { display: contents }
+    > #main-pane { display: none }
+  }
+  #side-pane > aside { grid-area: 1 / 1; min-width: 0; min-height: 0 }
+  :is(#side-pane > aside, [data-back-leave]) > [data-part=head] {
+    gap: 0.5rem;
+    min-height: 3rem;
+    padding-block: 0;
+    @variant phone { gap: 0.25rem; min-height: 3.25rem }
+  }
+  :is(#side-pane > aside, [data-back-leave]) > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
   @media (min-width: 75rem) {
-    /* `Split` gives the parts of the window that the owner chose. Each column keeps room for a short line. */
-    [data-part=split][data-columns] {
-      --room: 24rem;
-      --one: clamp(var(--room), 100vw * var(--first, 5 / 11), 100vw - var(--room));
-      grid-template-columns: var(--one) minmax(0, 1fr);
-    }
-    [data-part=split]:has([data-part=workspace][data-gone]) > [data-line='0'] { display: none }
-    /* The owner hid the second column: the first one takes its room, and what it holds stands in the middle. */
-    [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
-      grid-template-columns: minmax(0, 1fr);
-      > #main-pane { --inset: max(var(--column), calc((100vw - var(--alone)) / 2)) }
-    }
-    [data-part=split] > #list-pane { border-left: 1px solid var(--border) }
-    #side-pane > aside { grid-area: 1 / 2; border-left: 1px solid var(--border) }
-    :is(#side-pane, #list-pane) > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
-  }
-  @media (min-width: 137.5rem) {
-    [data-part=split][data-columns] {
-      /* The second line goes first: the owner can have moved it while the first one was hidden. */
-      --both: clamp(2 * var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
-      --one: clamp(var(--room), 100vw * var(--first, 5 / 15), var(--both) - var(--room));
-      grid-template-columns: var(--one) calc(var(--both) - var(--one)) minmax(0, 1fr);
-    }
-    [data-part=split][data-columns]:has([data-part=workspace][data-gone]) {
-      --both: clamp(var(--room), 100vw * var(--second, 11 / 15), 100vw - var(--room));
-      grid-template-columns: var(--both) 0 minmax(0, 1fr);
-      > #main-pane { --inset: max(var(--column), calc((var(--both) - var(--alone)) / 2)) }
-    }
-    [data-part=split][data-columns] > #list-pane { display: block; grid-area: 1 / 3 }
-    #side-pane > aside[data-list] { grid-area: 1 / 3; --background: var(--surface-subtle); --accent: var(--rail) }
-    [data-part=split]:has(> #side-pane > aside[data-list]) > #list-pane { visibility: hidden }
-  }
-  @media (width < 75rem) {
-    /* It leaves what it covers out of the tab order and shortcuts, once it has read its opener there. */
-    [data-part=split][data-columns]:has(> #side-pane > aside[data-settled]) > #main-pane { visibility: hidden }
-    #side-pane > aside > [data-part=head] {
-      gap: 0.5rem;
-      min-height: 3rem;
-      padding-block: 0;
-      @variant phone { gap: 0.25rem; min-height: 3.25rem }
-    }
-    #side-pane > aside > [data-part=head] h2 { font-size: 0.875rem; line-height: 1.25rem }
+    #side-pane > aside { --inset: max(var(--column), calc((100vw - var(--measure)) / 2)) }
+    #side-pane > aside :is([data-part=agent-pull], [data-part=draft-change]) > * { --inset: var(--column) }
+    #side-pane > aside > [data-part=head] { min-height: var(--head, 3.5rem) }
   }
   /* The factory: its orders on the left, the conversation on the right. Under 75rem it is alone, and so is the sheet of an order. */
   [data-part=split] > #factory-pane { display: none; min-width: 0; min-height: 0 }
-  [data-part=split]:has([data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
-  [data-part=split]:has([data-part=workspace][data-factory]) [data-part=priority] { display: none }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #factory-pane { display: block; grid-area: 1 / 1 }
   @media (width < 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]) > #main-pane { display: none }
+    [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory]) > #main-pane { display: none }
   }
-  [data-part=split]:has([data-part=workspace][data-sheet]) > #main-pane { display: none }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-sheet]) > #main-pane { display: none }
+  /* A lone PR opened on its sheet fills #main-pane directly, with its own scroller. */
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) > main {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    padding-inline: 0;
+  }
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[data-pull-space] {
+    height: 100%;
+  }
   @media (min-width: 75rem) {
-    [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
+    [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-factory][data-chief]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
       > #main-pane { --inset: 1.5rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
     }
   }
   /* The day: what waits on the left, the conversation on the right. In one column only its field is left, under the day. */
   [data-part=split] > #day-pane { display: none; min-width: 0; min-height: 0 }
-  [data-part=split]:has([data-part=workspace][data-day]) > #day-pane { display: block; grid-area: 1 / 1 }
-  [data-part=split]:has([data-part=workspace][data-day]) > #main-pane {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day]) > #day-pane {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    grid-area: 1 / 1;
+  }
+  #day-pane > :is([data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page]) {
+    grid-area: 1 / 1;
+    min-width: 0;
+    min-height: 0;
+    background: var(--background);
+  }
+  #day-pane > [data-kept-hidden] {
+    opacity: 0;
+    pointer-events: none;
+  }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-chief]) > #main-pane {
     /* The ground of the bar. */
     --secondary: var(--rail);
     --accent: var(--rail);
     --background: var(--surface-subtle);
     background: var(--background);
   }
-  [data-part=split]:has([data-part=workspace][data-day]:not([data-exchange])) {
+  [data-part=split]:where(:not([data-leaving=exchange])):has(> :where(#main-pane) [data-part=workspace][data-day]:where([data-chief]):not([data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }
@@ -973,15 +956,19 @@
       @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
-  [data-part=split]:has([data-part=workspace][data-day][data-exchange]) {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-chief][data-exchange]) {
+    @variant under {
+      > #day-pane { visibility: hidden }
+    }
+  }
+  [data-part=split]:is([data-leaving=exchange], :has(> :where(#main-pane) [data-part=workspace][data-day][data-chief][data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr);
-      > #day-pane { visibility: hidden }
       > #main-pane { --inset: var(--column); grid-area: 1 / 1; container-type: size; border-top-width: 0 }
       @variant phone { > #main-pane { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) } }
     }
   }
-  [data-part=split]:has([data-part=workspace][data-day]) {
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-day][data-chief]) {
     @variant beside {
       grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
       > #main-pane { --inset: 1.25rem; grid-area: 1 / 2; border-left: 1px solid var(--border) }
@@ -1015,21 +1002,228 @@
     }
     [data-stays] > [data-part=time] { animation-play-state: paused }
   }
-  [data-part=workspace][data-day] {
+  [data-part=workspace]:is([data-day], [data-warm-day=strip]) {
     [data-part=opening] > [data-part=head] { flex-wrap: wrap; row-gap: 0.25rem }
-    &:not([data-exchange]) {
-      @variant under {
-        > section { min-height: 0 }
-        /* Without what holds its length, or the view would stay far under the field. */
-        :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
-        @container (width < 22rem) {
-          [data-part=open-exchange] { min-width: 2.75rem; padding-inline: 0; > span { @apply sr-only } }
-        }
+    /* The list keeps its own room there: the field stays in a low phone window too. */
+    @variant phone { @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } } }
+    &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
+  }
+  [data-part=split]:not([data-leaving=exchange]) [data-part=workspace]:is([data-day], [data-warm-day=strip]):not([data-exchange]) {
+    @variant under {
+      > section { min-height: 0 }
+      /* Without what holds its length, or the view would stay far under the field. */
+      :is([data-part=transcript], [data-part=strut], [data-part=follow-latest]) { display: none }
+      @container (width < 22rem) {
+        [data-part=open-exchange] { min-width: 2.75rem; padding-inline: 0; > span { @apply sr-only } }
       }
     }
-    /* The list keeps its own room there: the field stays in a low window too. */
-    @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
-    &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
+  }
+  [data-part=split][data-leaving=exchange] [data-part=workspace][data-day] {
+    .foot { position: sticky; bottom: 0; z-index: 10 }
+    [data-part=open-exchange] { display: none }
+  }
+  /* Keep the behind sheet and Chief strip already laid out (opacity: 0, inert, aria-hidden) on Android so starting a back gesture does zero layout/style/paint rebuild. */
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day]) {
+    overflow: hidden;
+    background: var(--background);
+    > #day-pane {
+      display: grid;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+      grid-area: 1 / 1;
+      z-index: 0;
+      isolation: isolate;
+      opacity: 0;
+      pointer-events: none;
+      contain: layout style;
+    }
+  }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day=pane]) > #main-pane {
+    grid-area: 1 / 1 / -1 / -1;
+    z-index: 2;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
+    will-change: transform;
+  }
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace][data-warm-day=strip]) {
+    > #factory-pane {
+      grid-area: 1 / 1 / -1 / -1;
+      z-index: 2;
+      isolation: isolate;
+      overflow: hidden;
+      background: var(--background);
+      will-change: transform;
+    }
+    > #side-pane > aside {
+      grid-area: 1 / 1 / -1 / -1;
+      z-index: 2;
+      isolation: isolate;
+      overflow: hidden;
+      will-change: transform;
+    }
+    @variant under {
+      grid-template-rows: minmax(0, 1fr) auto;
+      > #main-pane {
+        display: flex;
+        grid-area: 2 / 1;
+        z-index: 0;
+        isolation: isolate;
+        opacity: 0;
+        pointer-events: none;
+        contain: layout style;
+        container-type: inline-size;
+        overflow: visible;
+      }
+      > #main-pane > main { overflow: visible }
+    }
+    @variant beside {
+      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      > #main-pane {
+        display: flex;
+        grid-area: 1 / 2;
+        z-index: 0;
+        isolation: isolate;
+        opacity: 0;
+        pointer-events: none;
+        contain: layout style;
+      }
+    }
+  }
+  /* Without the Chief, its column never shows. Apart from `[data-sheet]` above: the build would join them, and the stronger one would hide the strip. */
+  [data-part=split]:has(> :where(#main-pane) [data-part=workspace]:is([data-day], [data-factory]):where(:not([data-chief]))) > #main-pane { display: none }
+  /* Shared theme tokens for the warm/peeking Chief strip so adding `data-leaving=day` never invalidates inherited custom properties. */
+  [data-part=split]:is([data-leaving=day], :has(> :where(#main-pane) [data-part=workspace][data-warm-day=strip])) > #main-pane {
+    --secondary: var(--rail);
+    --accent: var(--rail);
+    --background: var(--surface-subtle);
+    background: var(--background);
+    @variant under {
+      --inset: var(--column);
+      border-top: 1px solid var(--border);
+      @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
+    }
+    @variant beside {
+      --inset: 1.25rem;
+      border-left: 1px solid var(--border);
+    }
+  }
+  /* Android 14+ predictive back gesture and phone bar swipe: isolated layers above the still bar. */
+  [data-part=split]:is([data-leaving], [data-flying]) {
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-part=split][data-leaving=day] {
+    @variant under {
+      grid-template-rows: minmax(0, 1fr) auto;
+      > #day-pane[data-layer=under] { grid-area: 1 / 1 }
+      > #main-pane[data-layer=under-foot] {
+        display: flex !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        grid-area: 2 / 1;
+        z-index: 1 !important;
+        isolation: isolate;
+        pointer-events: none;
+        container-type: inline-size;
+        overflow: visible;
+        animation: none !important;
+      }
+      > #main-pane[data-layer=under-foot] > main { overflow: visible }
+    }
+    @variant beside {
+      grid-template-columns: minmax(0, 1fr) clamp(18.75rem, 7rem + 20vw, 24rem);
+      > #day-pane[data-layer=under] { grid-area: 1 / 1 }
+      > #main-pane[data-layer=under-foot] {
+        display: flex !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        grid-area: 1 / 2;
+        z-index: 1 !important;
+        isolation: isolate;
+        pointer-events: none;
+        animation: none !important;
+      }
+    }
+  }
+  [data-part=split][data-leaving=side] > #side-pane { display: contents !important }
+  #day-pane > [data-kept-hidden][data-peek-shown],
+  [data-layer=under][data-kept-hidden] { opacity: 1 !important }
+  [data-stack=''] {
+    position: relative;
+    display: grid !important;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-stack=plain] {
+    position: relative;
+    overflow: hidden;
+    background: var(--background);
+  }
+  [data-stack=''] > :is([data-layer], [data-back-leave]) { grid-area: 1 / 1 }
+  #back-shade {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    background: var(--scrim);
+    will-change: opacity;
+  }
+  [data-back-shade] {
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    visibility: visible;
+    pointer-events: none;
+    background: var(--scrim);
+    will-change: opacity;
+  }
+  [data-layer=under] {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    grid-area: 1 / 1;
+    z-index: 1 !important;
+    isolation: isolate;
+    pointer-events: none;
+    animation: none !important;
+    will-change: transform;
+  }
+  #day-pane[data-layer=under] {
+    display: grid !important;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  #main-pane[data-layer=under],
+  #side-pane > aside[data-layer=under] { display: flex !important }
+  [data-layer=front] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
+    border-radius: 1.625rem;
+    box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgb(0 0 0 / 0.18);
+    will-change: transform;
+  }
+  [data-layer=swipe-card] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
+    will-change: transform;
+  }
+  [data-layer=gone] {
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+  [data-back-leave] {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    pointer-events: none;
   }
   /* A desk goes from one edge of the window to the other, and each of its columns has its own insets. */
   .decision-desk {
@@ -1152,6 +1346,7 @@
     display: flex;
     flex: 1 1 0;
     min-width: 0;
+    touch-action: pan-y;
     .tab > :is([data-tab], [data-ghost]) { min-height: 3.625rem; padding: 0.25rem 0.625rem }
     > .tab {
       flex: 1 1 0;
@@ -1406,7 +1601,7 @@
       > :not(:last-child) { order: 1 }
     }
   }
-  :is([data-part=day], [data-part=machine], [data-part=chief-page]) {
+  :is([data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page]) {
     container: day / inline-size;
     --inset: var(--column);
     --foot: -2.5rem;
@@ -1415,7 +1610,13 @@
     header > .fact { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem }
     /* The tools that a bar under a finger has no room for stand beside the hour. */
     header > .fact:has(> [data-part=tools]) { align-items: center }
-    [data-part=tools] { display: flex; position: relative; z-index: 1; margin: -0.375rem -0.875rem -0.375rem auto }
+    [data-part=tools] {
+      display: flex;
+      position: relative;
+      z-index: 1;
+      margin: -0.375rem -0.875rem -0.375rem auto;
+      button:focus-visible { outline-offset: -2px }
+    }
     h1 { margin: 0.25rem 0 0; line-height: 1.9375rem; letter-spacing: -0.022em; text-wrap: balance }
     @variant phone { h1 { font-size: 1.375rem; line-height: 1.75rem } }
     /* A key gave it the focus: a line of ink over its page, as for every title of a page. */
@@ -1443,6 +1644,7 @@
     /* What is under the pointer shows on that ground as well as on the page. */
     --secondary: color-mix(in srgb, var(--popover), var(--foreground) 8%);
     --accent: var(--secondary);
+    --control-hover: var(--secondary);
     > h2 { display: flex; gap: 0.75rem; margin: 0; color: var(--foreground) }
     .fact { font-weight: 400 }
     /* What it pins at its foot has its ground. What waits next has its line under it. */
@@ -1478,7 +1680,7 @@
     .work { align-content: center; min-height: 2.75rem }
   }
   /* Under a hand each text keeps the lines that it had. */
-  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  :is([data-part=day], [data-part=machine], [data-sheet-page])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   [data-left] > .work .fact { color: var(--foreground) }
@@ -1542,6 +1744,67 @@
         grid-template-columns: minmax(0, 1fr);
         > [data-variant] { justify-self: start; min-width: min(100%, 9.375rem); margin-top: 0.5rem }
       }
+    }
+  }
+  [data-part=evening] {
+    .evening-way {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 0.5rem 1.25rem;
+      padding-block: 0.625rem;
+      &[data-left] { opacity: 0.55 }
+      > [data-variant], > div > [data-variant] { min-width: 8rem }
+    }
+    .evening-open {
+      margin: -0.25rem -0.375rem;
+      padding: 0.25rem 0.375rem;
+      border: 0;
+      border-radius: var(--radius-sm);
+      background-color: transparent;
+      cursor: pointer;
+      @variant hover { background-color: var(--accent) }
+      &:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px }
+    }
+    .evening-way + .evening-way { border-top: 1px solid var(--border) }
+    @media (pointer: coarse) {
+      .evening-way :is(> [data-variant], > div > [data-variant]) { min-height: 2.75rem }
+      .evening-open { min-height: 2.75rem }
+    }
+    @container day (width < 30rem) {
+      .evening-way {
+        grid-template-columns: minmax(0, 1fr);
+        > [data-variant], > div > [data-variant] { width: 100%; min-width: 0; min-height: 2.75rem }
+      }
+    }
+  }
+  [data-part=finished] {
+    .only {
+      display: flex;
+      gap: 0.25rem;
+      margin: 0.625rem -0.25rem -0.25rem;
+      padding: 0.25rem;
+      overflow-x: auto;
+      scrollbar-width: none;
+      > button {
+        flex-shrink: 0;
+        min-height: 2rem;
+        padding: 0.25rem 0.625rem;
+        border: 0;
+        border-radius: var(--radius-inside);
+        background-color: transparent;
+        font-size: 0.875rem;
+        line-height: 1.25rem;
+        font-weight: var(--font-weight-medium);
+        color: var(--muted-foreground);
+        cursor: pointer;
+        @variant hover { background-color: var(--accent); color: var(--foreground) }
+        &[aria-pressed=true] { background-color: var(--chosen); color: var(--foreground) }
+      }
+    }
+    @media (pointer: coarse) {
+      .only > button { min-height: 2.75rem; padding-inline: 0.75rem }
+      [data-part=load-more] { min-height: 2.75rem }
     }
   }
   /* The gesture stands over its rows. */
@@ -1858,7 +2121,7 @@
     overscroll-behavior: contain;
     color: var(--foreground);
     /* Under the room of its scroll bar is the ground of what stands at the right. */
-    @variant beside { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) }
+    @variant beside { &:has(.order-margin) { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) } }
     @media (width < 77.5rem) { --inset: 1.625rem }
     @variant under { --covers: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --covers: calc(var(--who, 0px) + 0.25rem) } }
     @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
@@ -2013,6 +2276,29 @@
       }
     }
   }
+  /* Lone PR sheet: keep Le retour/Relecture in one fixed React position and move it by CSS alone so typing never loses focus. */
+  .lone-body {
+    > .lone-main { order: 1 }
+    > .lone-side { order: 2 }
+    > .lone-review { order: 3 }
+    &[data-feedback] {
+      > .lone-review { order: 0 }
+    }
+    @media (min-width: 77.5rem) {
+      &[data-wide] {
+        grid-template: auto 1fr / minmax(0, 1fr) 17.5rem;
+        > .lone-main { grid-column: 1; grid-row: 1 / span 2; padding: 0 0 2.5rem; border-left: 0 }
+        > .lone-side { grid-column: 2; grid-row: 1; padding: 0 0 0 1.5rem; border-left: 1px solid var(--border) }
+        > .lone-review { grid-column: 2; grid-row: 2; padding: 0 0 2.5rem 1.5rem; border-left: 1px solid var(--border) }
+        &[data-feedback] {
+          > .lone-review { grid-column: 1; grid-row: 1; padding: 0; border-left: 0 }
+          > .lone-main { grid-column: 1; grid-row: 2 }
+          > .lone-side { grid-column: 2; grid-row: 1 / span 2; padding-bottom: 2.5rem }
+        }
+        @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 8fr) minmax(0, 9fr) }
+      }
+    }
+  }
   [data-part=order-part] {
     display: grid;
     align-content: start;
@@ -2063,18 +2349,20 @@
       padding: 0 0.625rem;
       border: 0;
       border-radius: calc(var(--radius-control) - 2px);
-      background: transparent;
+      background-color: transparent;
       color: var(--muted-foreground);
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
       @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
-      @variant hover { color: var(--foreground) }
+      @variant hover { background-color: var(--surface-strong); color: var(--foreground) }
       &[aria-pressed="true"] {
-        background: var(--switched);
+        background-color: var(--switched);
         color: var(--foreground);
         box-shadow: var(--switched-depth);
         font-weight: var(--font-weight-medium);
+        @variant hover { background-color: color-mix(in srgb, var(--switched), var(--foreground) 6%) }
+        @media (forced-colors: active) { text-decoration: underline }
       }
       &:focus-visible { outline-offset: -2px }
     }
@@ -2266,6 +2554,190 @@
         [data-part=says] { grid-column: 2; line-height: 1.125rem; text-align: left }
       }
     }
+    > li[data-part=check-log-row] {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0.375rem 0;
+      > :first-child { margin-top: 0 }
+    }
+  }
+  .check-log-trigger {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr) fit-content(60%);
+    gap: 0 0.625rem;
+    align-items: start;
+    width: calc(100% + 1rem);
+    margin: -0.25rem -0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--radius-inside);
+    text-align: left;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    > :first-child { margin-top: 0.125rem }
+    > [data-part=says] { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.25rem }
+    @variant hover { background-color: var(--accent) }
+    &[aria-expanded=true] .check-log-chevron { transform: rotate(90deg) }
+    @media (pointer: coarse) {
+      min-height: 2.75rem;
+      margin-block: -0.375rem;
+      padding-block: 0.75rem;
+    }
+  }
+  .check-log-chevron {
+    color: var(--muted-foreground);
+    @media (prefers-reduced-motion: no-preference) {
+      transition: transform var(--settle) var(--out);
+    }
+  }
+  .check-log-panel {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    margin-top: 0.125rem;
+    padding: 0.625rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--surface-subtle);
+    > * { min-width: 0 }
+  }
+  .check-log-step,
+  .check-log-cut {
+    margin: 0;
+    font-size: 0.78125rem;
+    line-height: 1.125rem;
+    color: var(--muted-foreground);
+  }
+  .check-log-step > strong { font-weight: var(--font-weight-medium); color: var(--foreground) }
+  .check-log-note {
+    margin: 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+    text-wrap: pretty;
+  }
+  .check-log-scroll {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-inside);
+    background: var(--background);
+    &:has(> pre:focus-visible) {
+      outline: 2px solid var(--ring);
+      outline-offset: 2px;
+    }
+    &:has(> pre[data-before])::before,
+    &:has(> pre[data-after])::after {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      width: 2rem;
+      pointer-events: none;
+    }
+    &:has(> pre[data-before])::before {
+      inset: 0 auto 0 0;
+      background: linear-gradient(to right, var(--background), transparent);
+    }
+    &:has(> pre[data-after])::after {
+      inset: 0 0 0 auto;
+      background: linear-gradient(to left, var(--background), transparent);
+    }
+  }
+  .check-log-code {
+    display: block;
+    max-width: 100%;
+    max-height: 18rem;
+    margin: 0;
+    padding: 0.5rem 0.625rem;
+    overflow: auto;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x pan-y;
+    font: 0.78125rem/1.25rem var(--font-mono);
+    color: var(--foreground);
+    white-space: pre;
+    user-select: text;
+    &:focus-visible { outline: none }
+    > code { display: block; width: max-content; min-width: 100% }
+    @variant phone { max-height: min(16rem, 45dvh) }
+  }
+  .check-log-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    @media (pointer: coarse) {
+      [data-variant=ghost] { min-width: 2.75rem; min-height: 2.75rem }
+    }
+  }
+  /* Draft worktree change (`DraftChange.tsx`), sharing `.lines` and `Fold` with published PR diffs. */
+  .draft-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+  }
+  .draft-discreet {
+    padding-top: 0.125rem;
+  }
+  .draft-standalone {
+    margin-inline: calc(-1 * var(--inset));
+    border-top: 1px solid var(--border);
+  }
+  .draft-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    padding: 0.875rem var(--inset);
+  }
+  .draft-change {
+    min-width: 0;
+  }
+  .draft-head {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.875rem var(--inset) 0.625rem;
+  }
+  .draft-title-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem 0.625rem;
+  }
+  .draft-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: auto;
+  }
+  .draft-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.0625rem 0.5rem;
+    border-radius: var(--radius-inside);
+    background: var(--secondary);
+    color: var(--foreground);
+    font-size: 0.78125rem;
+    line-height: 1.25rem;
+  }
+  .draft-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--muted-foreground);
+  }
+  .draft-problem {
+    display: grid;
+    gap: 0.625rem;
+    padding: 0 var(--inset) 1rem;
+  }
+  .draft-problem-acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
   }
   /* What holds the order, then the ways out, over all the rest of its page and as wide. */
   .order-held {
@@ -2280,6 +2752,30 @@
     + .order-body { @variant beside { margin-top: 1.5rem; border-top: 1px solid var(--border) } }
     /* The last words of its agent come after it there. */
     @variant under { order: 3; margin-bottom: 0.375rem; border-bottom: 1px solid var(--border) }
+  }
+  /* A question asked by the order's agent, answered directly inside its sheet. */
+  .order-question {
+    container: question / inline-size;
+    padding-top: 1.25rem;
+    padding-bottom: 1.25rem;
+    border-bottom: 1px solid var(--border);
+    scroll-margin-top: var(--covers);
+    [data-part=ask-decision] { --around: 0px }
+    @media (max-height: 35rem) {
+      padding-top: 0.625rem;
+      padding-bottom: 0.75rem;
+    }
+    @variant under { order: 3; margin-bottom: 0.375rem }
+  }
+  .order-answered {
+    margin: 0.75rem 0 0;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-card);
+    background: var(--secondary);
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    color: var(--foreground);
+    @variant under { order: 3 }
   }
   .order-ways {
     display: grid;
@@ -2593,7 +3089,7 @@
   @variant under {
     .order-steps { order: 2 }
     .order-body { order: 4 }
-    [data-talk] :is(.order-head, .order-steps, .order-held, .order-body) { display: none }
+    [data-talk] :is(.order-head, .order-steps, .order-held, .order-question, .order-answered, .order-body) { display: none }
   }
 
   [data-part=act] {
@@ -2710,8 +3206,15 @@
     }
     @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
   }
+  /* On a narrow screen, let the handoff form sit completely clear of the sticky foot while writing. */
+  [data-part=sheet]:has(.order-way[data-handoff]:focus-within) {
+    @variant under {
+      --foot: 0px;
+      .order-foot { position: static }
+    }
+  }
   /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
-  :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }
+  :is(.order-sheet, .order-notes) .text-base:not(.order-question *) { font-size: 0.875rem; line-height: 1.25rem }
   .order-notes .reading-copy { color: var(--say) }
   /* Its talk is read whole: its words are in ink, and as large as the ones that one writes on a phone. */
   .order-thread {
@@ -2729,6 +3232,79 @@
     [data-pen] & { @container does (width < 20.5rem) { @apply sr-only } }
   }
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-pen] > &:first-child { width: 3rem } }
+  /* An inline order question stays flush left; beside its margin, the foot belongs to the right column alone. */
+  .order-question {
+    [data-part=ask-decision] {
+      flex-wrap: nowrap;
+      align-items: stretch;
+      gap: 0;
+    }
+    @media (pointer: coarse) {
+      .choice-row { min-height: 2.75rem }
+    }
+    @variant beside {
+      [data-part=request-acts] { bottom: 0 }
+      [data-part=request-acts], [data-part=request-acts] * { scroll-margin-bottom: calc(-1 * var(--end)) }
+    }
+  }
+  /* On a phone held sideways, a sheet question lays out in two columns when there is room, and collapses at larger text. */
+  @media (min-width: 40rem) and (max-height: 35rem) and (width < 62.5rem) {
+    [data-part=sheet][data-question]:not([data-talk]) {
+      --top: 0px;
+      --end: 0px;
+      --covers: 0px;
+      background: var(--background);
+      .order-one { display: flex; flex-direction: column; padding: 0.5rem var(--inset) 0 }
+      .order-sheet { display: contents }
+      .order-head { order: 0 }
+      .order-margin { display: contents }
+      .order-who { order: 1; position: static; padding: 0.375rem 0 0.25rem; background: transparent }
+      .order-steps { order: 2; position: static }
+      .order-held { order: 3 }
+      .order-question { order: 4 }
+      .order-body { order: 5 }
+      .order-notes { order: 6 }
+      .order-foot { order: 7; position: static; margin-inline: calc(-1 * var(--inset)) }
+      &[data-question-away] .order-foot { position: sticky; bottom: 0; background: var(--surface-subtle) }
+      [data-part=levels] { display: none }
+    }
+  }
+  @media (max-height: 35rem) {
+    .order-question {
+      @container question (width >= 48em) {
+        [data-part=ask-decision] { display: flow-root }
+        [data-part=answer-page],
+        [data-part=asking] { display: contents }
+        [data-part=question-prompt] { float: left; width: calc(50% - 0.75rem); min-width: 0 }
+        [data-part=question-answers] { margin-left: calc(50% + 0.75rem); min-width: 0 }
+        [data-part=question-answers] > :first-child { margin-top: 0 }
+        [data-part=answers],
+        [data-part=question-answers] :is([role=radiogroup], [role=group]) { gap: 0.375rem }
+        [data-part=question-answers] .choice-row { padding-block: 0.4375rem }
+        @media (pointer: coarse) {
+          [data-part=question-answers] .choice-row { min-height: 2.75rem; padding-block: 0.5625rem }
+        }
+        [data-part=request-acts] {
+          margin: 0.375rem 0 0 calc(50% + 0.75rem);
+          padding: 0.5rem 0 0.375rem;
+          &[data-stays=true] {
+            position: sticky;
+            bottom: 0;
+            z-index: 11;
+            border-top: 1px solid var(--border);
+            background: var(--background);
+          }
+          &:not([data-stays=true]) {
+            position: static;
+            border-top: 0;
+            background: none;
+          }
+          &::before { display: none }
+        }
+        [data-part=request-next] { clear: both }
+      }
+    }
+  }
   /* Without a connection nothing says that an order still goes on. */
   [data-part=sheet][data-offline] {
     [data-part=turning] {
@@ -2824,7 +3400,7 @@
    inside them. What is only read has a line at its top, and the ring once the system asks for more contrast. */
 @layer utilities {
   :is(input:not([type=checkbox], [type=radio]), textarea, select):focus-visible { outline-offset: -1px }
-  :is([role=option], [role^=menuitem], .desk-row, .work):focus-visible { outline-offset: -2px }
+  :is([role=option], [role^=menuitem], .desk-row, .work, [data-part=return]):focus-visible { outline-offset: -2px }
   /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
   :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
   /* A choice and a text show it on their box. */
@@ -2918,6 +3494,7 @@
         --foot: 0px;
         .foot { position: relative }
       }
+      [data-part=day]:has([data-part=ask-decision]:is(:focus-within, [data-writes]) textarea) { --foot: 0px; padding-bottom: 0 }
     }
     /* The day then takes the place of that message, which a screen reader still reads. */
     @media (width < 40rem) and (height < 40rem), (height < 20rem) {

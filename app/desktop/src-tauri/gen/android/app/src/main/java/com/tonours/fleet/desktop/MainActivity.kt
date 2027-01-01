@@ -2,11 +2,10 @@ package com.tonours.fleet.desktop
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebView
-import androidx.activity.OnBackPressedCallback
-import androidx.activity.addCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat.Type
@@ -21,7 +20,7 @@ fun covers(webView: String): Int {
 }
 
 class MainActivity : TauriActivity() {
-  private lateinit var back: OnBackPressedCallback
+  private lateinit var back: Back
   private lateinit var page: WebView
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,6 +40,7 @@ class MainActivity : TauriActivity() {
   /** The window pauses at once, and Android stops it a second later. A request in between would never ring. */
   override fun onPause() {
     super.onPause()
+    if (::back.isInitialized) back.cancel()
     Alerts.left()
   }
 
@@ -59,12 +59,23 @@ class MainActivity : TauriActivity() {
   /** Tauri only hears the back button of the first activity, and Android makes another one for a new size of text. */
   override fun onWebViewCreate(webView: WebView) {
     page = webView
-    back = onBackPressedDispatcher.addCallback(this, enabled = false) { webView.goBack() }
+    back = Back(
+      Build.VERSION.SDK_INT,
+      { resources.displayMetrics.density },
+      { script, done ->
+        if (done != null) webView.evaluateJavascript(script) { done() }
+        else webView.evaluateJavascript(script, null)
+      },
+      { webView.goBack() },
+    )
+    onBackPressedDispatcher.addCallback(this, back)
   }
 
   override fun onWebViewHistoryChanged(webView: WebView) {
     super.onWebViewHistoryChanged(webView)
-    back.isEnabled = webView.canGoBack()
+    val can = webView.canGoBack()
+    if (!can) back.cancel()
+    back.isEnabled = can
   }
 
   /** Back ends here with nothing open. Closing would stop the process, and a quick return with it. */

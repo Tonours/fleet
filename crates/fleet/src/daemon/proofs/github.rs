@@ -2,7 +2,7 @@
 //! the generic transient-error path. Input goes through stdin.
 use super::*;
 use crate::daemon::{gh, threads::env_with_gh};
-use crate::harness::run::{ReadCommandOptions, read_command};
+use crate::harness::run::{READ_COMMAND_BYTES, ReadCommandOptions, read_command_up_to};
 use base64::prelude::*;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -17,6 +17,104 @@ pub(super) struct Remote {
     pub viewer: String,
     pub visibility: String,
     pub body: String,
+}
+
+/// Read-only pull request metadata for `desktop-personal` (`detail` and `files`).
+/// Kept separate from `Remote` so proofs, demo, publication, review requests,
+/// tracking and retirement cannot accept a colleague's pull request by mistake.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ReadablePull {
+    pub own: bool,
+    pub pull: Option<String>,
+    pub head: String,
+    pub base: String,
+    pub branch: String,
+    pub author: String,
+    pub body: Option<String>,
+}
+
+pub(super) enum ReadPull {
+    Allowed(Box<ReadablePull>, Value),
+    Refused,
+    Unavailable,
+}
+
+fn requested_by_viewer(pr: &Value, viewer: &str) -> Option<bool> {
+    let requests = pr.get("reviewRequests")?;
+    let nodes = requests.get("nodes")?.as_array()?;
+    if nodes.iter().any(|node| {
+        let reviewer = &node["requestedReviewer"];
+        reviewer["__typename"].as_str() == Some("User")
+            && reviewer["login"]
+                .as_str()
+                .is_some_and(|login| login.eq_ignore_ascii_case(viewer))
+    }) {
+        return Some(true);
+    }
+    match requests["pageInfo"]["hasNextPage"].as_bool() {
+        Some(false) => Some(false),
+        _ => None,
+    }
+}
+
+/// Classifies a live GraphQL pull request reply under the `desktop-personal` guard:
+/// allows the viewer's own PR or an open, non-draft PR directly requested for the viewer.
+pub(super) fn classify_readable_pull(reply: &Value, k: &Pull, allow_order: bool) -> ReadPull {
+    if !reply["errors"].is_null() {
+        return ReadPull::Unavailable;
+    }
+    let Some(viewer) = reply["data"]["viewer"]["login"].as_str() else {
+        return ReadPull::Unavailable;
+    };
+    let repo = &reply["data"]["repository"];
+    let pr = &repo["pullRequest"];
+    let (Some(head), Some(base), Some(branch), Some(author), Some(pr_state)) = (
+        pr["headRefOid"].as_str(),
+        pr["baseRefOid"].as_str(),
+        pr["headRefName"].as_str(),
+        pr["author"]["login"].as_str(),
+        pr["state"].as_str(),
+    ) else {
+        return ReadPull::Unavailable;
+    };
+    if !sha(head)
+        || !sha(base)
+        || pr["number"].as_i64() != Some(k.number)
+        || !repo["nameWithOwner"]
+            .as_str()
+            .is_some_and(|n| n.eq_ignore_ascii_case(&k.repo))
+    {
+        return ReadPull::Unavailable;
+    }
+    let own = author.eq_ignore_ascii_case(viewer);
+    if !own && !allow_order {
+        if !bounded(author, 256) || !bounded(branch, 512) {
+            return ReadPull::Unavailable;
+        }
+        let Some(is_draft) = pr["isDraft"].as_bool() else {
+            return ReadPull::Unavailable;
+        };
+        if pr_state != "OPEN" || is_draft {
+            return ReadPull::Refused;
+        }
+        match requested_by_viewer(pr, viewer) {
+            Some(true) => {}
+            Some(false) => return ReadPull::Refused,
+            None => return ReadPull::Unavailable,
+        }
+    }
+    ReadPull::Allowed(
+        Box::new(ReadablePull {
+            own,
+            pull: pr["id"].as_str().map(str::to_owned),
+            head: head.into(),
+            base: base.into(),
+            branch: branch.into(),
+            author: if own { viewer.into() } else { author.into() },
+            body: pr["body"].as_str().map(str::to_owned),
+        }),
+        pr.clone(),
+    )
 }
 
 pub(super) const READ: &str = "query Evidence($owner:String!,$name:String!,$number:Int!) {
@@ -40,8 +138,23 @@ impl Proofs {
         body: Option<Value>,
         filter: Option<&str>,
     ) -> Option<Value> {
-        if gh::paused() || self.threads.halted() {
-            return None;
+        self.run_gh(path, method, body, filter, 12000, READ_COMMAND_BYTES)
+            .await
+            .ok()
+    }
+
+    /// Runs `gh api` with explicit timeout and byte bounds, returning the command error when present.
+    pub(super) async fn run_gh(
+        &self,
+        path: &str,
+        method: &str,
+        body: Option<Value>,
+        filter: Option<&str>,
+        timeout_ms: u64,
+        max_bytes: usize,
+    ) -> Result<Value, Option<String>> {
+        if gh::paused() || self.threads.halted() || timeout_ms == 0 {
+            return Err(None);
         }
         let mut args = vec!["api".into(), path.into(), "--method".into(), method.into()];
         if let Some(filter) = filter {
@@ -50,10 +163,12 @@ impl Proofs {
         if body.is_some() {
             args.extend(["--input".into(), "-".into()]);
         }
-        let data = read_command(
-            self.gh.as_deref()?,
+        let gh_bin = self.gh.as_deref().ok_or(None)?;
+        let data = read_command_up_to(
+            gh_bin,
             &args,
-            12000,
+            timeout_ms,
+            max_bytes,
             Some(&ReadCommandOptions {
                 health: self.db.health_recorder(),
                 cwd: None,
@@ -62,8 +177,10 @@ impl Proofs {
             }),
         )
         .await;
-        let output = gh::checked(data, |_| {}).ok()?;
-        serde_json::from_str(&output).ok()
+        match gh::checked(data.map_err(|(err, _)| err), |_| {}) {
+            Ok(output) => serde_json::from_str(&output).map_err(|_| None),
+            Err(err) => Err(Some(err)),
+        }
     }
 
     pub(super) async fn remote(&self, k: &Pull) -> Option<Remote> {
@@ -133,6 +250,46 @@ impl Proofs {
             },
             pr.clone(),
         ))
+    }
+
+    /// Reads either a PR authored by the viewer or an open, non-draft PR where the viewer
+    /// is directly requested as reviewer in the same live GraphQL response.
+    /// Team review requests are ignored, matching `prs` and `reviews`.
+    pub(super) async fn readable_pull(
+        &self,
+        k: &Pull,
+        query: &str,
+        filter: Option<&str>,
+    ) -> ReadPull {
+        self.readable_pull_for(k, query, filter, false).await
+    }
+
+    /// Reads a PR allowed by `readable_pull`, or also a PR already recorded on a
+    /// Fleet order when `allow_order` is true.
+    pub(super) async fn readable_pull_for(
+        &self,
+        k: &Pull,
+        query: &str,
+        filter: Option<&str>,
+        allow_order: bool,
+    ) -> ReadPull {
+        let Some((owner, name)) = k.repo.split_once('/') else {
+            return ReadPull::Unavailable;
+        };
+        let Some(reply) = self
+            .filtered_api(
+                "graphql",
+                "POST",
+                Some(json!({"query":query,"variables":{
+                    "owner":owner,"name":name,"number":k.number
+                }})),
+                filter,
+            )
+            .await
+        else {
+            return ReadPull::Unavailable;
+        };
+        classify_readable_pull(&reply, k, allow_order)
     }
 
     pub(super) async fn verify_file(

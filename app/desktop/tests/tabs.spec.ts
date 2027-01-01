@@ -227,7 +227,7 @@ test('A launch read in the background leaves the active agent tab alone', { tag:
   await page.keyboard.press('Control+Enter');
   await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
   await place(page, 'Filtres de recherche').click();
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = beside(page).getByRole('textbox');
   await field.fill('La suite');
   await expect(field).toBeFocused();
   await expect(lit(page)).toContainText('Filtres de recherche');
@@ -274,7 +274,7 @@ test('A launch read before the page that was left is drawn again leaves the work
   await page.evaluate(() => void dispatchEvent(new Event('test:hold')));
   await place(page, 'Filtres de recherche').evaluate((tab: HTMLElement) => tab.click());
   await expect(lit(page)).toContainText('Filtres de recherche');
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = beside(page).getByRole('textbox');
   await field.evaluate((box: HTMLElement) => box.focus());
   read();
   await expect.poll(() => answered).toBeGreaterThan(0);
@@ -384,8 +384,8 @@ test.describe('bar', () => {
         const { words, scrolls } = await fair(`${n} at ${width} px`);
         if (n < 4) expect(words, `${n} at ${width} px`).toBe(true);
         expect(scrolls, `${n} at ${width} px`).toBe(n === 40 || (n === 6 && width < 1440));
-        await page.keyboard.press('p');
-        await expect(lit(page)).toContainText('Mes PR');
+        await page.keyboard.press('r');
+        await expect(lit(page)).toContainText('Reviews');
         expect((await fair(`${n} and a view at ${width} px`)).scrolls, `${n} and a view at ${width} px`).toBe(n === 40 || (n === 6 && width < 2200));
       }
     });
@@ -469,7 +469,6 @@ test.describe('bar', () => {
     const own = place(page, 'Filtres de recherche').locator('[data-part=tab-word]');
     const usual = await own.textContent();
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await field.fill('Une moitié de phrase');
     await expect(own).toHaveText(usual!);
     await place(page, 'Aujourd’hui').click();
@@ -479,36 +478,17 @@ test.describe('bar', () => {
     await expect(own).toHaveText('Brouillon');
     await place(page, 'Filtres de recherche').click();
     await expect(own).toHaveText(usual!);
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent : Une moitié de phrase' }).click();
     await expect(field).toHaveValue('Une moitié de phrase');
     await field.fill('');
     await place(page, 'Aujourd’hui').click();
     await expect(own).toHaveText(usual!);
   });
 
-  test('When Fleet shows the same agent the field speaks for its own draft', { tag: '@flow' }, async ({ page }) => {
-    await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
-    await start(page, several(), { subjects: [{ ...search }] });
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Nora');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
-    await beside(page).getByRole('textbox').fill('Pense aussi au tri.');
-    await poll(page);
-    const tab = place(page, 'Filtres de recherche');
-    await expect(tab).toContainText('Attend une relecture');
-    await place(page, 'Aujourd’hui').click();
-    await expect(tab).toContainText('Brouillon');
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Nora');
-    await expect(tab).toContainText('Attend une relecture');
-  });
-
   test('Only what follows a message on its way is a draft', { tag: '@flow' }, async ({ page }) => {
     const rig = await start(page, several(), { subjects: [{ ...search }] });
     const tab = place(page, 'Filtres de recherche');
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
-    const field = beside(page).getByRole('textbox');
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
     await field.fill('Vérifie les filtres');
     const pending = rig.holdRequest('agent-message');
     await field.press('Enter');
@@ -555,7 +535,8 @@ test.describe('bar', () => {
     const before = await there();
     const snapshot = holdRequest('snapshot');
     await choose(page, 'macbook-work');
-    await expect(page.getByRole('heading', { level: 1, name: 'Connexion à macbook-work…' })).toBeVisible();
+    // Both the day and the Chief can still be present while the source changes.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(['Connexion à macbook-work…']);
     expect(await there()).toBe(before);
     snapshot.pass();
     await expect.poll(() => names(page)).toEqual(['Filtres de recherche']);
@@ -729,12 +710,12 @@ test.describe('bar', () => {
       const act = holdRequest('order');
       await form.getByRole('button', { name: 'Lancer sur portail' }).click();
       await expect.poll(act.waiting).toBe(true);
-      if (elsewhere === 'another view') await visit(page, 'Mes PR');
+      if (elsewhere === 'another view') await visit(page, 'Reviews');
       else {
         await inUsine(page).getByRole('button', { name: 'En cours' }).click();
         await look(page, 'Garder la session');
       }
-      const reads = elsewhere === 'another view' ? 'Mes PR' : 'Garder la session';
+      const reads = elsewhere === 'another view' ? 'Reviews' : 'Garder la session';
       act.pass();
       await expect(place(page, 'Relire le guide')).toBeVisible();
       expect(await names(page)).toEqual(['Thème sombre', ...(elsewhere === 'another view' ? [] : [reads]), 'Relire le guide de mise en route']);
@@ -833,10 +814,9 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
-  test('A name of Fleet, a list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
+  test('A list and the search take their work in hand, and the keys that go over names do not', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
-    await visit(page, 'Fleet');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
     await every(page);
     await subjects(page).getByRole('button', { name: /^Nora/ }).focus();
     await page.keyboard.press('j');
@@ -850,7 +830,7 @@ test.describe('bar', () => {
     await expect(lit(page)).toContainText('Reparer la ci');
     expect(await names(page)).toEqual(['Filtres de recherche', 'Reparer la ci']);
     await page.keyboard.press('Escape');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
   });
 
   test('Closing the work that shows leads to the day, closing another one moves nothing', { tag: '@flow' }, async ({ page }) => {
@@ -859,7 +839,7 @@ test.describe('bar', () => {
     await row(page, 'Filtres de recherche').click();
     await expect(name(page)).toHaveText('Nora');
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    await field.click();
     await field.fill('Une moitié de phrase');
     await place(page, 'Garder la session').hover();
     await cross(page, 'Garder la session').click();
@@ -869,10 +849,9 @@ test.describe('bar', () => {
     await expect(pane(page)).toBeVisible();
     await expect(lit(page)).toContainText('Aujourd’hui');
     expect(await names(page)).toEqual(['Thème sombre', 'Importer les contacts']);
-    // In a window of one page its agent would still cover the conversation.
+    // Narrowing the window does not bring back the closed agent.
     await page.setViewportSize({ width: 1000, height: 800 });
-    await visit(page, 'Fleet');
-    await expect(lit(page)).toHaveText('Fleet');
+    await expect(lit(page)).toContainText('Aujourd’hui');
     await expect(beside(page)).toHaveCount(0);
   });
 });
@@ -907,8 +886,7 @@ test.describe('place', () => {
     await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await hold(page, 'Thème sombre', 'Reparer la ci');
     await row(page, 'Filtres de recherche').click();
-    const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
     await field.fill('Une moitié de phrase');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
     for (const elsewhere of ['Thème sombre', 'Reparer la ci', 'Aujourd’hui', 'Usine'] as const) {
@@ -945,8 +923,8 @@ test.describe('place', () => {
       await expect(past, elsewhere).toHaveAttribute('aria-expanded', 'true');
       expect(await box.evaluate((el) => el.scrollTop), elsewhere).toBe(at);
     }
-    // The cross went with the page: its lines come back, and the keyboard is on its name.
-    await beside(page).getByRole('button', { name: 'Fermer Nora' }).click();
+    // Retour leaves the page: its lines come back, and the keyboard is on its name.
+    await beside(page).getByRole('button', { name: 'Retour' }).click();
     await expect(pane(page)).toBeVisible();
     await place(page, 'Filtres de recherche').click();
     await expect(name(page)).toBeFocused();
@@ -1010,7 +988,7 @@ test.describe('place', () => {
       await expect(sheet(page).getByRole('article')).toContainText('Introuvable à la dernière lecture');
       for (const act of ['Lire à nouveau', 'Chercher dans les travaux finis']) await expect(sheet(page).getByRole('button', { name: act })).toBeInViewport({ ratio: 1 });
       await expect(inUsine(page)).toBeHidden();
-      await expect(page.getByRole('textbox', { name: 'Message à Fleet' }), 'nor the Chief beside it').toBeHidden();
+      await expect(page.getByRole('textbox', { name: 'Message au Chief' }), 'nor the Chief beside it').toBeHidden();
     };
     await missing();
     await expect(lit(page)).toHaveText('Retirer l’ancien menuIntrouvable');
@@ -1435,38 +1413,34 @@ test.describe('place', () => {
       if (q.personal) read++;
       return handle(q);
     };
-    const main = page.getByRole('main');
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
-    await visit(page, 'Mes PR');
-    await expect(detail).toContainText('PR 239');
-    await reads(main, 300);
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    const line = await reads(main, 640);
+    const line = await reads(detail, 640);
     expect(line).toBe(640);
     await place(page, 'Affiner les droits').click();
-    expect(await main.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop), 'the lit place moves nothing').toBe(line);
     await place(page, 'Partager un lien').click();
     await expect(detail).toContainText('PR 241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
-    await detail.getByRole('button', { name: 'Fichiers' }).click();
-    await detail.getByRole('button', { name: 'Lire les fichiers' }).click();
-    await detail.locator('summary').click();
+    expect(await detail.evaluate((el) => el.scrollTop), 'the other one starts from its first line').toBeLessThan(200);
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     const before = read;
 
     await place(page, 'Affiner les droits').click();
     await expect(detail).toContainText('PR 239');
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(line);
     await place(page, 'Partager un lien').click();
-    await expect(detail.locator('summary')).toBeFocused();
-    await expect(detail.locator('details[open]')).toHaveCount(1);
-    await expect(detail.getByRole('button', { name: 'Fichiers' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(file).toBeFocused();
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
     expect(read, 'nothing is read again').toBe(before);
-    await detail.getByRole('button', { name: 'Description' }).click();
-    await expect(detail).toContainText('PR 241');
-    await visit(page, 'Mes PR');
-    await expect(detail).toContainText('#241');
-    expect(await main.evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
+    await visit(page, 'Reviews');
+    await expect(page.getByRole('heading', { name: 'Reviews' })).toBeVisible();
+    expect(await page.getByRole('main').evaluate((el) => el.scrollTop), 'the line of another work is none of this one').toBe(0);
   });
 
   test('Two agents of one pull request are two works, and the row of each one leads to its own', { tag: '@flow' }, async ({ page }) => {
@@ -1492,41 +1466,66 @@ test.describe('place', () => {
       pr: { number: 239, state: 'OPEN', url: 'https://github.com/atelier/portail/pull/239' },
     });
     await start(page, [], { ...pulls, subjects: [idle(search), idle(guests)] });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await pane(page).getByRole('button', { name: 'Lire le retour' }).click();
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await place(page, 'Aujourd’hui').click();
     await row(page, 'Droits des invites').click();
     await expect(lit(page)).toContainText('Droits des invites');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-    await section(page, 'CI').click();
+    await expect(detail).toContainText('PR 239');
+    await expect(demo).not.toBeFocused();
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
     await place(page, 'Filtres de recherche').click();
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
     await place(page, 'Droits des invites').click();
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(refresh).toBeFocused();
   });
 
   test('The section of a pull request waits while one reads the agent of the same work', { tag: '@flow' }, async ({ page }) => {
     await start(page, [], { ...pulls, subjects: [{ ...search, pr: { ...search.pr!, number: 239, url: pull(239).url } }] });
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await find(page, 'Affiner les droits');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 239');
+    const file = detail.locator('[data-row] summary').first();
+    await expect(file).toBeVisible();
+    const wasOpen = await detail.locator('[data-row] details[open]').count();
+    await file.click();
+    const nowOpen = await detail.locator('[data-row] details[open]').count();
+    expect(nowOpen).not.toBe(wasOpen);
     await find(page, 'Nora');
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Filtres de recherche');
-    await visit(page, 'Mes PR');
-    await pullRow(page, 'Partager un lien').click();
+    await find(page, 'Partager un lien');
     await expect(detail).toContainText('PR 241');
     await find(page, 'Affiner les droits');
     await expect(lit(page)).toContainText('Filtres de recherche');
     await expect(detail).toContainText('#239');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail.locator('[data-row] details[open]')).toHaveCount(nowOpen);
   });
 
   test('A checkbox leaves the undo shortcut to the window', { tag: '@flow' }, async ({ page }) => {
-    await start(page, several(), pulls);
+    await start(page, several(), {
+      ...pulls,
+      asks: [{ id: 'q-check', text: 'Quels modules garder ?', options: ['Factures', 'Contacts'], of: search.id, minutes: 5 }],
+      subjects: [{ ...search }],
+      prepare(chat) {
+        pulls.prepare?.(chat);
+        const { handle } = chat;
+        chat.handle = (q) => {
+          const reply = handle(q);
+          if (q.decision && reply && typeof reply === 'object' && 'questions' in reply) {
+            for (const item of (reply as { questions: { mode?: string }[] }).questions) item.mode = 'multiple';
+          }
+          return reply;
+        };
+      },
+    });
     await hold(page, 'Thème sombre');
-    await visit(page, 'Mes PR');
-    const box = page.getByRole('checkbox', { name: /Dernière heure/ });
+    await place(page, 'Aujourd’hui').click();
+    const box = page.getByRole('checkbox', { name: 'Factures' });
     await box.focus();
     await cross(page, 'Thème sombre').dispatchEvent('click');
     await expect(box).toBeFocused();
@@ -1537,25 +1536,27 @@ test.describe('place', () => {
 
   test('A pull request that one closed and opens again starts anew', { tag: '@flow' }, async ({ page }) => {
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     for (const elsewhere of [false, true]) {
       await find(page, 'Affiner les droits');
-      await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
-      await section(page, 'Fichiers').click();
+      await expect(detail).toContainText('PR 239');
+      expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
+      await reads(detail, 500);
       if (elsewhere) await place(page, 'Aujourd’hui').click();
       await cross(page, 'Affiner les droits').click();
       await expect(pane(page)).toBeVisible();
       expect(await names(page)).toEqual([]);
     }
     await find(page, 'Affiner les droits');
-    await expect(section(page, 'Description')).toHaveAttribute('aria-pressed', 'true');
+    await expect(detail).toContainText('PR 239');
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(0);
 
-    // Its tab goes while « Mes PR » shows it by itself: what one reads there stays.
-    await section(page, 'CI').click();
-    await visit(page, 'Mes PR');
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    // Its tab goes while « Reviews » shows the list: closing it stays on the list.
+    await visit(page, 'Reviews');
+    await expect(page.getByRole('heading', { name: 'Reviews' })).toBeVisible();
     await cross(page, 'Affiner les droits').click();
     await expect(cross(page, 'Affiner les droits')).toHaveCount(0);
-    await expect(section(page, 'CI')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('heading', { name: 'Reviews' })).toBeVisible();
   });
 
   test('An agent, a pull request and a review that one takes back are as one left them', { tag: '@flow' }, async ({ page }) => {
@@ -1578,7 +1579,6 @@ test.describe('place', () => {
     }
     await place(page, 'Filtres de recherche').click();
     const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await field.fill('Une moitié de phrase');
     await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(4, 10));
     await again('Filtres de recherche', 'Filtres de recherche\u00a0: onglet fermé, son agent continue');
@@ -1586,10 +1586,12 @@ test.describe('place', () => {
     await expect.poll(() => field.evaluate((el: HTMLTextAreaElement) => [el.value, el.selectionStart, el.selectionEnd])).toEqual(['Une moitié de phrase', 4, 10]);
 
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').click();
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     await again('Affiner les droits', 'Affiner les droits\u00a0: onglet ferméAnnuler');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
@@ -1603,16 +1605,20 @@ test.describe('place', () => {
   test('The row that one presses takes no place in the work that one leaves', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
     await start(page, several(), pulls);
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
-    await pullRow(page, 'Partager un lien').click();
-    await expect(page.getByRole('region', { name: 'Détail GitHub' })).toContainText('PR 241');
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await find(page, 'Partager un lien');
+    await expect(detail).toContainText('PR 241');
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
 
     await place(page, 'Corriger les exemples').click();
     const older = page.getByRole('region', { name: 'Détail de la review' }).locator('summary', { hasText: 'Essais précédents' });
     await older.focus();
+    await visit(page, 'Reviews');
     await pullRow(page, 'Traduire la page').click();
     await expect(page.getByRole('region', { name: 'Détail de la review' })).toContainText('raduire la page');
     await place(page, 'Corriger les exemples').click();
@@ -1622,13 +1628,15 @@ test.describe('place', () => {
   test('The row of the work itself is a part of it, and has the keyboard again', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
     await start(page, several(), pulls);
-    const own = pullRow(page, 'ffiner les droits');
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await place(page, 'Affiner les droits').click();
-    await own.focus();
-    await pullRow(page, 'artager un lien').click();
+    await expect(detail).toContainText('PR 239');
+    const refresh = detail.getByRole('button', { name: 'Actualiser le détail' });
+    await refresh.focus();
+    await find(page, 'Partager un lien');
     await expect(lit(page)).not.toContainText('Affiner les droits');
     await place(page, 'Affiner les droits').click();
-    await expect(own).toBeFocused();
+    await expect(refresh).toBeFocused();
   });
 
   test('An order that takes the pull request of another tab is one work with it, where one reads it', { tag: '@flow' }, async ({ page }) => {
@@ -1637,13 +1645,15 @@ test.describe('place', () => {
     const detail = page.getByRole('region', { name: 'Détail GitHub' });
     await hold(page, 'Thème sombre', 'Exporter en CSV');
     await find(page, 'Partager un lien');
-    await section(page, 'Fichiers').click();
+    await expect(detail).toContainText('PR 241');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
     expect(await names(page)).toEqual(['Thème sombre', 'Exporter en CSV', 'Partager un lien']);
     chat.factory.orders = [dark(241), csv];
     await expect.poll(() => names(page)).toEqual(['Exporter en CSV', 'Thème sombre']);
     await expect(lit(page)).toHaveText('Thème sombreÉcrit le code');
     await expect(detail).toContainText('#241');
-    await expect(section(page, 'Fichiers')).toHaveAttribute('aria-pressed', 'true');
+    await expect(demo).toBeFocused();
   });
 
   test('An order that takes another pull request leads to it from its place, and what one reads stays', { tag: '@flow' }, async ({ page }) => {
@@ -1661,7 +1671,7 @@ test.describe('place', () => {
     await expect(detail).toContainText('PR 241');
   });
 
-  test('The pull request that an order takes while one is elsewhere unfolds in its row of one list', { tag: '@flow' }, async ({ page }) => {
+  test('The pull request that an order takes while one is elsewhere opens on its snapshot-only sheet', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 560 });
     const { chat } = await start(page, [merge(239)], {
       ...pulls,
@@ -1672,17 +1682,16 @@ test.describe('place', () => {
         group.items.splice(1, 0, ...Array.from({ length: 30 }, (_, i) => ({ ...group.items[0], number: 300 + i, title: `feat(liens): partager la page ${i}` })));
       },
     });
+    const detail = page.getByRole('region', { name: 'PR GitHub' });
     await find(page, 'Affiner les droits');
     await expect(lit(page)).toContainText('Notifications par mail');
-    expect(await reads(page.getByRole('main'), 400)).toBe(400);
+    await expect(detail).toContainText('PR #239');
     await place(page, 'Aujourd’hui').click();
     chat.factory.orders = [one('mail', 'building', 'Notifications par mail', { pr: pull(241) })];
     await expect(place(page, 'Notifications par mail')).toContainText('Écrit le code');
     await place(page, 'Notifications par mail').click();
-    const own = page.locator('details[data-target$="#241"]');
-    await expect(own).toHaveAttribute('open');
-    await expect(own.locator('summary')).toBeFocused();
-    await expect(own.locator('summary')).toBeInViewport({ ratio: 1 });
+    await expect(detail).toContainText('PR #241');
+    await expect(detail.getByRole('heading', { level: 1 })).toBeFocused();
   });
 
   test('The key of a pull request leads to it before the other views are even drawn', { tag: '@flow' }, async ({ page }) => {
@@ -1834,29 +1843,8 @@ test.describe('place', () => {
     await expect(place(page, 'Corriger les liens')).toHaveText('Corriger les liensRelue');
   });
 
-  /** An older daemon gives no detail: one list holds them all, and a pull request unfolds in its row. */
-  test('A pull request of one list finds its row where one left it, whatever another one unfolded over it', { tag: '@flow' }, async ({ page }) => {
-    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'personal:atelier/portail#241', name: 'Partager un lien', to: 'pull' }]);
-    await start(page, several(), {
-      ...pulls,
-      adjust(board) {
-        pulls.adjust!(board);
-        board.desktop.personalDetail = false;
-      },
-    });
-    const [over, own] = [239, 241].map((number) => page.locator(`details[data-target$="#${number}"]`));
-    await place(page, 'Partager un lien').click();
-    await expect(own).toHaveAttribute('open');
-    const at = (await own.boundingBox())!.y;
-    await place(page, 'Affiner les droits').click();
-    await expect(over).toHaveAttribute('open');
-    await place(page, 'Partager un lien').click();
-    await expect(over).not.toHaveAttribute('open');
-    await expect(own).toHaveAttribute('open');
-    expect((await own.boundingBox())!.y).toBe(at);
-  });
-
-  test('A pull request of one list is still unfolded once GitHub says something else of it', { tag: '@flow' }, async ({ page }) => {
+  /** An older daemon gives no detail: each pull request opens on its snapshot-only sheet. */
+  test('Two pull requests from an older daemon open on their own sheets and update with GitHub', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }, { id: 'personal:atelier/portail#241', name: 'Partager un lien', to: 'pull' }]);
     let fact = 'Changes requested';
     await start(page, several(), {
@@ -1867,65 +1855,40 @@ test.describe('place', () => {
         board.prs!.groups![0].items[1].fact = fact;
       },
     });
-    const [over, own] = [239, 241].map((number) => page.locator(`details[data-target$="#${number}"]`));
+    const detail = page.getByRole('region', { name: 'PR GitHub' });
     await place(page, 'Affiner les droits').click();
-    await expect(over).toHaveAttribute('open');
+    await expect(detail.getByRole('heading', { level: 1, name: /affiner les droits/i })).toBeVisible();
     await place(page, 'Partager un lien').click();
-    await expect(own).toHaveAttribute('open');
-    const says = await own.locator('summary').textContent();
-    await place(page, 'Affiner les droits').click();
-    await expect(own).not.toHaveAttribute('open');
+    await expect(detail.getByRole('heading', { level: 1, name: /partager un lien/i })).toBeVisible();
+    await expect(detail).toContainText('Modifications demandées');
     fact = 'Approved';
     await poll(page);
-    await expect(own.locator('summary')).not.toHaveText(says!);
-    await place(page, 'Partager un lien').click();
-    await expect(own).toHaveAttribute('open');
-  });
-
-  test('A pull request of one list keeps the keyboard where one left it, whatever one filters over it', { tag: '@flow' }, async ({ page }) => {
-    await kept(page, [{ id: 'personal:atelier/portail#239', name: 'Affiner les droits', to: 'pull' }]);
-    await start(page, several(), {
-      ...pulls,
-      adjust(board) {
-        pulls.adjust!(board);
-        board.desktop.personalDetail = false;
-        const [group] = board.prs!.groups!;
-        group.items.push(...Array.from({ length: 5 }, (_, i) => ({ ...group.items[0], number: 250 + i, title: `feat(liens): partager la page ${i}` })));
-      },
-    });
-    const own = page.locator('details[data-target$="#239"] summary');
-    await place(page, 'Affiner les droits').click();
-    await expect(own).toBeFocused();
-    await page.getByRole('searchbox', { name: 'Filtrer mes PR' }).fill('affiner');
-    await place(page, 'Aujourd’hui').click();
-    await place(page, 'Affiner les droits').click();
-    await expect(own).toBeFocused();
+    await expect(detail).toContainText('Approuvée');
   });
 
   test('Two reviews of one view keep each their lines, what one unfolded and what had the keyboard', { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 560 });
     await kept(page, [{ id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }, { id: 'reviews:atelier/docs#18', name: 'Traduire la page', to: 'pull' }]);
     await start(page, several(), pulls);
-    const main = page.getByRole('main');
     const detail = page.getByRole('region', { name: 'Détail de la review' });
     await place(page, 'Corriger les exemples').click();
     await expect(detail).toContainText('orriger les exemples');
     const older = detail.locator('summary', { hasText: 'Essais précédents' });
     await older.click();
-    const line = await reads(main, 500);
-    expect(line).toBe(500);
+    const line = await reads(detail, 260);
+    expect(line).toBeGreaterThan(100);
     await place(page, 'Traduire la page').click();
     await expect(detail).toContainText('raduire la page');
     await expect(detail.locator('details[open]')).toHaveCount(0);
-    expect(await main.evaluate((el) => el.scrollTop)).toBeLessThan(100);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBeLessThan(100);
     await place(page, 'Corriger les exemples').click();
     await expect(detail).toContainText('orriger les exemples');
     await expect(older).toBeFocused();
     await expect(detail.locator('details[open]')).toHaveCount(1);
-    expect(await main.evaluate((el) => el.scrollTop)).toBe(line);
+    expect(await detail.evaluate((el) => el.scrollTop)).toBe(line);
   });
 
-  test('A review keeps the keyboard where one left it, whatever one filters beside it', { tag: '@flow' }, async ({ page }) => {
+  test('A review keeps the keyboard where one left it, whatever one filters before one goes elsewhere', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: 'reviews:atelier/docs#17', name: 'Corriger les exemples', to: 'pull' }]);
     await start(page, several(), {
       ...pulls,
@@ -1939,6 +1902,7 @@ test.describe('place', () => {
     await place(page, 'Corriger les exemples').click();
     const older = detail.locator('summary', { hasText: 'Essais précédents' });
     await older.focus();
+    await visit(page, 'Reviews');
     await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('docs');
     await expect(lit(page)).toContainText('Reviews');
     await place(page, 'Corriger les exemples').click();
@@ -1952,23 +1916,25 @@ test.describe('place', () => {
       ...pulls,
       adjust(board) {
         pulls.adjust!(board);
-        const [group] = board.prs!.groups!;
-        group.items.push(...Array.from({ length: 5 }, (_, i) => ({ ...group.items[0], number: 250 + i, title: `feat(liens): partager la page ${i}` })));
+        board.prs!.requests!.push(...Array.from({ length: 5 }, (_, i) => ({ repo: 'atelier/docs', number: 250 + i, title: `feat(liens): partager la page ${i}` })));
       },
     });
-    const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
+    const detail = page.getByRole('region', { name: 'Détail GitHub' });
+    const field = page.getByRole('searchbox', { name: 'Filtrer les reviews' });
     await place(page, 'Affiner les droits').click();
-    await section(page, 'Fichiers').focus();
-    await field.fill('affiner');
-    await expect(lit(page)).toContainText('Affiner les droits');
+    await expect(detail).toContainText('PR 239');
+    const demo = detail.getByRole('button', { name: 'Chercher une démo' });
+    await demo.focus();
+    await visit(page, 'Reviews');
+    await field.fill('corriger');
     await place(page, 'Aujourd’hui').click();
     await place(page, 'Affiner les droits').click();
-    await expect(section(page, 'Fichiers')).toBeFocused();
+    await expect(demo).toBeFocused();
     // The filter is a part of the view, which has it again when it shows for itself.
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     await field.focus();
     await place(page, 'Aujourd’hui').click();
-    await visit(page, 'Mes PR');
+    await visit(page, 'Reviews');
     await expect(field).toBeFocused();
   });
 
@@ -1976,7 +1942,6 @@ test.describe('place', () => {
     const { subjects } = await start(page, several(), { subjects: [{ ...search }, { ...portal, state: 'working' }] });
     await hold(page, 'Reparer la ci');
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     const [nora] = subjects.splice(0, 1);
@@ -2001,7 +1966,7 @@ test.describe('place', () => {
     await expect(name(page)).toHaveText('Nora');
     await expect(name(page)).toBeFocused();
     await expect(lit(page)).toHaveText(/^Filtres de recherche(?!Introuvable)/);
-    await expect(beside(page).getByRole('button', { name: 'Écrire à l’agent : Pense aussi au tri par date.' })).toBeVisible();
+    await expect(beside(page).getByRole('textbox')).toHaveValue('Pense aussi au tri par date.');
 
     subjects.splice(subjects.indexOf(nora), 1);
     await place(page, 'Aujourd’hui').click();
@@ -2022,7 +1987,6 @@ test.describe('place', () => {
     });
     const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     subjects.pop();
@@ -2035,7 +1999,6 @@ test.describe('place', () => {
   test('What one wrote to an agent while a message left is told in words once that agent has left', { tag: '@flow' }, async ({ page }) => {
     const { subjects } = await start(page, several(), { subjects: [{ ...search }] });
     await row(page, 'Filtres de recherche').click();
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
     await beside(page).getByRole('textbox').fill('Pense aussi au tri par date.');
     await place(page, 'Aujourd’hui').click();
     await page.evaluate(() => {
@@ -2048,21 +2011,20 @@ test.describe('place', () => {
     await expect(beside(page).locator('section', { hasText: 'Pas encore envoyé :' }).locator('p')).toHaveText(['Pense aussi au tri par date.', 'Et par auteur.']);
   });
 
-  for (const [where, listed] of [['the list of every subject', every], ['what moved since', third]] as const)
-    test(`An agent keeps the keyboard where one left it, whatever one presses in ${where}`, { tag: '@flow' }, async ({ page }) => {
-      await page.setViewportSize({ width: 2560, height: 1200 });
-      await day(page, night());
-      await find(page, 'Nora');
-      await expect(name(page)).toHaveText('Nora');
-      const write = beside(page).getByRole('button', { name: 'Écrire à l’agent…' });
-      const names = await listed(page);
-      await write.focus();
-      await names.getByRole('button', { name: /Maud|Factures en double/ }).first().click();
-      await expect(name(page)).toHaveText('Maud');
-      await place(page, 'Filtres de recherche').click();
-      await expect(name(page)).toHaveText('Nora');
-      await expect(write).toBeFocused();
-    });
+  test('An agent keeps the keyboard where one left it, whatever one presses in the list of every subject', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await day(page, night());
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    const write = beside(page).getByRole('textbox');
+    await write.focus();
+    const names = await every(page);
+    await names.getByRole('button', { name: /Maud|Factures en double/ }).first().click();
+    await expect(name(page)).toHaveText('Maud');
+    await place(page, 'Filtres de recherche').click();
+    await expect(name(page)).toHaveText('Nora');
+    await expect(write).toBeFocused();
+  });
 
   test('An agent that is back does not cover the list that one reads meanwhile', { tag: '@flow' }, async ({ page }) => {
     await kept(page, [{ id: search.id, name: 'Filtres de recherche', to: 'agent' }]);
@@ -2076,7 +2038,7 @@ test.describe('place', () => {
     await expect(place(page, 'Filtres de recherche')).not.toContainText('Introuvable');
     await expect(list.getByRole('heading', { level: 2 })).toBeFocused();
     await expect(beside(page)).toHaveCount(0);
-    await list.getByRole('button', { name: /^Fermer/ }).click();
+    await list.getByRole('button', { name: 'Retour' }).click();
     await expect(name(page)).toHaveText('Nora');
     await expect(lit(page)).toContainText('Filtres de recherche');
   });
@@ -2090,9 +2052,9 @@ test.describe('place', () => {
     await place(page, 'Filtres de recherche').hover();
     await cross(page, 'Filtres de recherche').click();
     await expect.poll(() => names(page)).toEqual([]);
-    await visit(page, 'Fleet');
-    await expect(name(page)).toHaveText('Iris');
-    await expect(beside(page)).not.toContainText('Introuvable');
+    await visit(page, 'Aujourd’hui');
+    await expect(beside(page)).toHaveCount(0);
+    await expect(page.getByText('Introuvable à la dernière lecture')).toHaveCount(0);
   });
 
   test('A button that can no longer be pressed leaves the keyboard to its page', { tag: '@flow' }, async ({ page }) => {
@@ -2115,10 +2077,9 @@ test.describe('place', () => {
     await look(page, 'Garder la session');
     const restarts = sheet(page).getByRole('button', { name: 'Relancer' });
     await restarts.focus();
-    await visit(page, 'Mes PR');
-    await pullRow(page, 'Partager un lien').click();
+    await find(page, 'Partager un lien');
     await again.focus();
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     const send = page.getByRole('main').getByRole('button', { name: 'Envoyer' });
     await page.getByRole('main').locator('[data-part=composer] textarea').fill('Bonjour.');
     await send.focus();
@@ -2126,12 +2087,12 @@ test.describe('place', () => {
     state.offline = true;
     await poll(page);
 
-    await visit(page, 'Mes PR');
+    await place(page, 'Partager un lien').click();
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await expect(send).toHaveJSProperty('disabled', true);
-    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeFocused();
+    await expect(pane(page).getByRole('heading', { level: 1 })).toBeFocused();
     await place(page, 'Affiner les droits').click();
     await expect(again).toHaveJSProperty('disabled', true);
     await expect(page.getByRole('main')).toBeFocused();
@@ -2164,8 +2125,8 @@ test.describe('undo', () => {
     await start(page, several(), { subjects: [{ ...search }] });
     await hold(page, 'Thème sombre', 'Garder la session');
     await row(page, 'Filtres de recherche').click();
-    const field = beside(page).getByRole('textbox');
-    await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
+    const field = beside(page).getByRole('textbox', { name: 'Message direct à Nora' });
+    await field.click();
     await field.pressSequentially('Une moitié');
     await place(page, 'Garder la session').hover();
     await cross(page, 'Garder la session').click();
@@ -2279,7 +2240,6 @@ test.describe('undo', () => {
         await expect.poll(() => hides(page), where).toEqual([]);
       }
       await place(page, 'Filtres de recherche').click();
-      if (width >= 1200) await beside(page).getByRole('button', { name: 'Écrire à l’agent…' }).click();
       await place(page, 'Garder la session').focus();
       await page.keyboard.press('Delete');
       await page.getByRole('textbox', { name: 'Message direct à Nora' }).fill('Une ligne\n'.repeat(6));
@@ -2314,7 +2274,7 @@ test.describe('undo', () => {
 });
 
 test.describe('keys', () => {
-  const field = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
   /** The same window on another computer. */
   const on = (page: Page, system: 'Macintosh' | 'X11; Linux x86_64') =>
@@ -2541,7 +2501,7 @@ test.describe('thumb', () => {
       expect(await unfit(page)).toEqual([]);
       expect(await shapes(page)).toEqual([]);
       expect((await pane(page).boundingBox())!.y, 'nothing is left of the bar over the page').toBe(32);
-      await visit(page, 'Mes PR');
+      await visit(page, 'Reviews');
       await expect.poll(async () => (await stands(page)).holds).toContain('Fermer, revenir à la journée');
       const view = await stands(page);
       expect(view).toEqual({ ...fine, holds: view.holds });
@@ -2575,7 +2535,7 @@ test.describe('thumb', () => {
 
   test('The way back from a work that starts is the one that led to its page last', { tag: '@flow' }, async ({ page }) => {
     const { holdRequest } = await phone(page, undefined, [one('guide', 'building', 'Guide')]);
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
     await bar(page).getByRole('button', { name: 'Nouveau travail' }).tap();
     const form = inUsine(page).getByRole('form', { name: 'Nouveau travail' });
     await form.getByLabel('Demande').fill('Garder la session');
@@ -2729,7 +2689,7 @@ test.describe('thumb', () => {
       await expect(create).toHaveCount(width < 380 ? 1 : 0);
       expect(await unfit(page)).toEqual([]);
       await page.keyboard.press('Escape');
-      await visit(page, 'Mes PR');
+      await visit(page, 'Reviews');
       const leave = bar(page).getByRole('button', { name: 'Fermer, revenir à la journée' });
       await expect(leave).toBeInViewport({ ratio: 1 });
       expect(await stands(page)).toMatchObject({ over: [], outside: [], small: [] });
@@ -2744,7 +2704,7 @@ test.describe('thumb', () => {
 
   test('It leaves its room to the keyboard until the keyboard has gone, not until the field has', { tag: '@flow' }, async ({ page }) => {
     await phone(page);
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = page.getByRole('textbox', { name: 'Message au Chief' });
     await field.tap();
     await expect(bar(page)).toBeInViewport({ ratio: 1 });
     await page.setViewportSize({ width: 360, height: 456 });
@@ -2761,7 +2721,7 @@ test.describe('thumb', () => {
 
   test('A phone that turns as its keyboard comes or leaves tells one from the other', { tag: '@flow' }, async ({ page }) => {
     await phone(page);
-    await page.getByRole('textbox', { name: 'Message à Fleet' }).tap();
+    await page.getByRole('textbox', { name: 'Message au Chief' }).tap();
     for (const [width, height, keyboard] of [[780, 160, true], [360, 780, false], [360, 456, true], [780, 360, false]] as const) {
       await page.setViewportSize({ width, height });
       const seen = expect(bar(page), `${width} x ${height}`);

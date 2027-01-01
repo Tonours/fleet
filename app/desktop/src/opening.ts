@@ -382,16 +382,10 @@ function settled(decided: Decided): Sentence | null {
 
 type Gathered = ReturnType<typeof gather>;
 
-/** Open Mes PR when every counted PR is in the open-PR list; otherwise open the counted PRs themselves. */
-function pullsLink(board: Reading, moved: Moved): Opens {
+/** Open the counted PRs themselves when the daemon names them; otherwise lead to Aujourd’hui. */
+function pullsLink(moved: Moved): Opens {
   const list = moved.pulls;
-  if (!list?.length) return { to: 'pulls' };
-  const open = new Set(
-    (board.prs?.groups ?? []).flatMap(({ items }) =>
-      items.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`),
-    ),
-  );
-  return list.every((pr) => open.has(pr.subject.toLowerCase())) ? { to: 'pulls' } : { to: 'pulls', pulls: list };
+  return list?.length ? { to: 'pulls', pulls: list } : { to: 'pulls' };
 }
 
 function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omit<Telling, 'nth'> | null {
@@ -430,7 +424,7 @@ function words({ board, moved, decided }: Lists, { told, still }: Gathered): Omi
   else if (calm.length) sentences.push(unmoved(capital(many(calm.length, others()))));
   if (moved.prs)
     sentences.push([
-      { text: capital(pulls(moved.prs)), opens: pullsLink(board, moved) },
+      { text: capital(pulls(moved.prs)), opens: pullsLink(moved) },
       ` ${verb(moved.prs, 'a', 'ont')}${sentences.length ? ' aussi' : ''} bougé.`,
     ]);
 
@@ -480,12 +474,12 @@ function list({ board, moved, decided, least }: Lists, { told, still }: Gathered
     lines.push({ key, kind: null, title, at: null, fact, opens });
   const atLeast = (joined: boolean | undefined, text: string) => capital(joined ? `au moins ${text}` : text);
   if (moved.prs) {
-    const opens = pullsLink(board, moved);
+    const opens = pullsLink(moved);
     line(
       'prs',
       `${atLeast(least?.prs, pulls(moved.prs))} ${verb(moved.prs, 'a', 'ont')} bougé`,
       opens,
-      opens.to === 'pulls' && opens.pulls ? null : 'Dans Mes PR',
+      opens.to === 'pulls' && opens.pulls ? null : 'Dans Aujourd’hui',
     );
   }
   if (still.length && !moved.more)

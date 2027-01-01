@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: desktop-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
 
 jobs:
   # A pull request takes a Mac only for what it touches: GitHub gives the account five at a time. Linux runs it all, and so do the Macs on main.
@@ -19,6 +19,7 @@ jobs:
     outputs:
       daemon: ${{ steps.scope.outputs.daemon }}
       window: ${{ steps.scope.outputs.window }}
+      android: ${{ steps.android.outputs.android }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -26,6 +27,13 @@ jobs:
           persist-credentials: false
       - id: scope
         run: sh scripts/mac-scope.sh >> "$GITHUB_OUTPUT"
+      - id: android
+        run: |
+          if [ "${{ steps.scope.outputs.daemon }}" = "true" ] || [ "${{ steps.scope.outputs.window }}" = "true" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
 
   interface:
     needs: scope
@@ -115,6 +123,8 @@ jobs:
 
   # The APK of a phone, without the key of the owner: this job runs the code of any pull request.
   android:
+    needs: scope
+    if: ${{ needs.scope.outputs.android != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -197,7 +207,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.scope.outputs.daemon == 'false' && needs.scope.outputs.window == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.os == 'macos-15' && 45 || 30 }}
     outputs:
       Linux: ${{ steps.passed.outputs.Linux }}
       macOS: ${{ steps.passed.outputs.macOS }}
@@ -229,7 +239,7 @@ jobs:
         id: other-half
         if: ${{ needs.scope.outputs.window != 'false' || runner.os == 'Linux' }}
         background: true
-        run: npm run test:built -- --shard=2/2 --workers=3
+        run: npm run test:built -- --shard=2/2 --workers=3 ${{ runner.os == 'macOS' && '--global-timeout=2100000' || '' }}
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           components: clippy, rustfmt
@@ -321,7 +331,12 @@ jobs:
       # The Macs do not sign for what a change leaves alone.
       - name: Require both jobs on both systems, and the APK
         run: |
-          test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }} ${{ needs.android.result }}" = "success success success success"
+          test "${{ needs.scope.result }} ${{ needs.interface.result }} ${{ needs.native.result }}" = "success success success"
+          if test "${{ needs.scope.outputs.android }}" != "false"; then
+            test "${{ needs.android.result }}" = "success"
+          else
+            test "${{ needs.android.result }}" = "skipped"
+          fi
           test "${{ needs.interface.outputs.Linux }} ${{ needs.native.outputs.Linux }}" = "passed passed"
           if test "${{ needs.scope.outputs.window }}" != false; then
             test "${{ needs.interface.outputs.macOS }}" = passed

@@ -1,5 +1,6 @@
 import { isFinished, listedPull, memberPull, type Member, type Reading } from './desktop.ts';
 import { memberState } from './facts.ts';
+import { awaitsReview, mayLinkWork, type Diagnostics, type Metric, type OutcomeRecord, type Progress, type remedies } from './learning.ts';
 
 /**
  * The orders of the host, as `desktop-orders` of `docs/protocol.md` gives them, already checked by
@@ -52,6 +53,41 @@ export interface Expectation {
   place: string | null;
 }
 
+/** Closed set of structured hold kinds that the daemon sends on `desktop-orders`. */
+export const HOLD_KINDS = [
+  'closed', 'several', 'unchecked', 'moving', 'unread', 'contested',
+  'command', 'reserved', 'stalled', 'threadGone', 'threadResolved',
+  'threadFailed', 'terminal', 'paused',
+] as const;
+export type HoldKind = (typeof HOLD_KINDS)[number];
+export const knownHoldKind = (kind?: string): kind is HoldKind =>
+  !!kind && (HOLD_KINDS as readonly string[]).includes(kind);
+
+/** How Fleet was installed on the machine that holds the order. */
+export const INSTALL_KINDS = ['clone', 'plugin', 'linked'] as const;
+export type InstallKind = (typeof INSTALL_KINDS)[number];
+export const knownInstall = (install?: string): install is InstallKind =>
+  !!install && (INSTALL_KINDS as readonly string[]).includes(install);
+
+export interface OpenPull {
+  number: number;
+  branch?: string;
+}
+
+/** Structured cause of a hold, sent only to the owner's window. An older daemon leaves it out. */
+export interface Held {
+  kind: string;
+  machine?: string;
+  file?: string;
+  command?: string;
+  install?: string;
+  count?: number;
+  axis?: string;
+  base?: string;
+  reason?: string;
+  pulls?: OpenPull[];
+}
+
 export interface OrderRow {
   id: string;
   project: string;
@@ -67,6 +103,8 @@ export interface OrderRow {
   /** Since when it waits for its owner, when something dates it. Older daemons leave it out. */
   waitsSince?: number;
   hold: string | null;
+  /** Structured hold data. Older daemons leave it out; an unknown kind falls back on the sentence. */
+  held?: Held;
   /** Why its owner put it aside. */
   suspended?: string | null;
   /** What makes its proof weaker than a rule on GitHub would. Older daemons leave it out. */
@@ -117,6 +155,7 @@ export interface OrderFact {
 }
 
 export interface FullOrder extends OrderRow {
+  learning?: OutcomeRecord;
   steps: { phase: OrderPhase; at: number }[];
   reviews: {
     axis: string;
@@ -138,6 +177,9 @@ export interface FullOrder extends OrderRow {
 
 /** Something that a model would change, after the traces of the last orders. */
 export interface Improvement {
+  metric?: Metric;
+  remedy?: keyof typeof remedies;
+  learning?: Progress;
   id: string;
   /** The project that would change. */
   target: string;
@@ -154,6 +196,12 @@ export interface Improvement {
 }
 
 export interface StudyRun {
+  requestedModel?: string;
+  effectiveModel?: string;
+  runner?: string;
+  effort?: string;
+  reader?: string;
+  refused?: number;
   id?: string;
   status: 'running' | 'complete' | 'failed';
   orders: number;
@@ -170,6 +218,7 @@ export interface StudyRun {
 }
 
 export interface Study {
+  diagnostics?: Diagnostics;
   /** Closed orders that start a study by themselves, and how many no study read. */
   every: number;
   unread: number;
@@ -180,6 +229,8 @@ export interface Study {
 }
 
 export interface OrderPage {
+  /** Knows the revision-checked owner decisions. */
+  learning?: boolean;
   version: 1;
   at: string;
   /** Names this page. Sent back as `after`, it makes the daemon answer once the page changes. */
@@ -190,6 +241,7 @@ export interface OrderPage {
   expectations?: boolean;
   /** How many changes of its line are proposed for a project, when some are. */
   lessons: Record<string, number>;
+  blockedLessons?: Record<string, number>;
   /** On the first page of a daemon that studies its orders. */
   study?: Study;
   open: OrderRow[];
@@ -221,7 +273,8 @@ export function studyState({ last, improvements }: Study, at: (ms: number) => st
     return `L’analyse a échoué${date}${why ? ` : ${why.replace(/\.$/, '')}` : ''}.`;
   }
   const none = improvements.some(({ study }) => !study || study === last.id) ? '' : ' Rien à proposer.';
-  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${last.model ? `, par ${last.model}` : ''}.${none}`;
+  const model = last.effectiveModel ?? (last.requestedModel ? undefined : last.model);
+  return `${ordersOf(last.orders)} ${last.orders > 1 ? 'analysés' : 'analysé'}${date}${model ? `, par ${model}` : ''}.${none}`;
 }
 
 const toolNames: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi', unknown: 'inconnu' };
@@ -507,11 +560,20 @@ export function took({ plans, versions, logic, threat, failed, high, wakes, stal
 /** Since when an order waits for the owner, else when it last moved. */
 export const sinceOf = ({ waitsSince, movedAt, createdAt }: OrderRow) => waitsSince ?? movedAt ?? createdAt;
 
+const retryableKinds = new Set<HoldKind>(['stalled', 'reserved', 'moving', 'unread', 'contested']);
+
 /**
  * Fleet's own command holds it: it goes on by itself once that command runs again. While its PR cannot be read, the
  * daemon does not try the command for it, and gives it the read to wait for.
  */
-export const isHalted = ({ who, hold }: OrderRow) => who === 'owner' && lost.test(hold ?? '');
+export const isHalted = ({ who, hold, held }: OrderRow) =>
+  who === 'owner' && (held && knownHoldKind(held.kind) ? held.kind === 'command' : lost.test(hold ?? ''));
+/** Fleet is paused for this order. */
+export const isPaused = ({ who, action, held }: OrderRow) =>
+  who === 'owner' && (held && knownHoldKind(held.kind) ? held.kind === 'paused' : action.startsWith('Fleet is paused: '));
+/** Whether this hold can be lifted by `fleet order retry`. */
+export const isRetryableHold = ({ hold, held }: OrderRow) =>
+  held && knownHoldKind(held.kind) ? retryableKinds.has(held.kind) : !!hold?.includes('`fleet order retry ');
 /** Fleet has it on record, and its agent is not there yet. */
 export const isStarting = ({ who, action }: OrderRow) => who === 'fleet' && action === 'starts its agent';
 /** Its owner has the next move. */
@@ -525,13 +587,29 @@ export interface Outage {
   file?: string;
   /** How it fails while its files are there. The daemon keeps the first one that it met. */
   failure?: string;
+  /** The machine where the command failed, when the daemon names it. */
+  machine?: string;
+  /** How Fleet was installed on that machine, when known. */
+  install?: InstallKind;
 }
 
 /** The daemon tries the command for each order in turn: the one that moved last says how it is now. */
 export function outageOf(orders: OrderRow[]): Outage | undefined {
   const held = orders.filter(isHalted);
   const [last] = [...held].sort((a, b) => (b.movedAt ?? 0) - (a.movedAt ?? 0));
-  const [said, file, failure] = lost.exec(last?.hold ?? '') ?? [];
+  if (!last) return undefined;
+  if (last.held?.kind === 'command') {
+    const { file, reason, machine, install } = last.held;
+    return {
+      held,
+      since: Math.min(...held.map(sinceOf)),
+      file,
+      failure: file ? undefined : reason,
+      ...(machine && { machine }),
+      ...(knownInstall(install) && { install }),
+    };
+  }
+  const [said, file, failure] = lost.exec(last.hold ?? '') ?? [];
   return said ? { held, since: Math.min(...held.map(sinceOf)), file, failure } : undefined;
 }
 
@@ -547,6 +625,18 @@ export interface Improving {
   member: Member;
 }
 
+/** A board and a study can be refreshed separately, across reuse of the thread id. */
+export function improvementAgent(one: Improvement, members: readonly Member[]) {
+  const progress = one.learning;
+  if (one.state !== 'started' || !one.work || !mayLinkWork(progress) || progress?.workKind === 'order') return;
+  const member = members.find(({ id }) => id === one.work);
+  if (!member || member.project !== one.target) return;
+  if (progress?.workGeneration && member.generation !== progress.workGeneration) return;
+  if (progress?.stage === 'unknown' && progress.workKind === 'thread'
+    && (member.pr?.number !== progress.pr || member.pr?.state !== 'OPEN')) return;
+  return member;
+}
+
 /**
  * The rules of the orders change through one agent and not through an order, which could not touch them. An agent that
  * left the board says nothing of its PR any more: the study still tells where the improvement was started.
@@ -557,7 +647,8 @@ export function improvingOf(page: OrderPage | undefined, board: Reading): Improv
   const whole = !!board.prs?.groups && board.prs.read >= board.prs.total;
   const left = (member: Member) => member.pr?.state === 'OPEN' && (!whole || !!listedPull(memberPull(member), board));
   return (page?.study?.improvements ?? []).flatMap((one) => {
-    const member = one.state === 'started' ? members.find(({ id }) => id === one.work) : undefined;
+    if (one.learning?.workKind && !['working', 'blocked', 'unknown'].includes(one.learning.stage)) return [];
+    const member = improvementAgent(one, members);
     const goes = member && member.pr?.state !== 'MERGED' && (!isFinished(member) || left(member));
     return goes ? [{ one, member }] : [];
   });
@@ -572,9 +663,20 @@ export function standing({ member }: Improving, board: Reading) {
   return { text, over, ready: kind === 'done' && !over, mine: over || kind === 'done' || kind === 'waiting' };
 }
 
-/** How many things of the factory wait for the owner. */
-export const waitingIn = (page: OrderPage | undefined, board: Reading) =>
-  (page?.open ?? []).filter(isMine).length + (page?.open.some(isHalted) ? 1 : 0) + improvingOf(page, board).filter((one) => standing(one, board).mine).length;
+export function dueReviews(study: Study | undefined, now: string) {
+  const at = Date.parse(now);
+  return study?.improvements.filter((one) => one.state === 'started' && awaitsReview(one.learning, at)) ?? [];
+}
+
+/** An ended agent can both have an open PR and need a merge check. */
+export function waitingIn(page: OrderPage | undefined, board: Reading) {
+  const mine = new Set(dueReviews(page?.study, board.at).map((one) => one.id));
+  for (const active of improvingOf(page, board)) {
+    if (standing(active, board).mine) mine.add(active.one.id);
+  }
+  const open = page?.open ?? [];
+  return open.filter(isMine).length + (open.some(isHalted) ? 1 : 0) + mine.size;
+}
 
 /** An order that the Chief wrote, for the owner to start. */
 export interface OrderDraft {

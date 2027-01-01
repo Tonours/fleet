@@ -13,7 +13,7 @@ import type { Reading } from '../src/desktop';
 
 type Rpc = (name: string, query: Query) => unknown;
 
-export const talk = (page: Page) => page.getByRole('region', { name: 'Fleet' });
+export const talk = (page: Page) => page.getByRole('region', { name: 'Le Chief' });
 
 /** The button at the end of the bar: the machine, and in its name how fresh its reading is. */
 export const source = (page: Page) => page.getByRole('button', { name: /^Machine : / });
@@ -51,7 +51,9 @@ export const choose = async (page: Page, name: string) =>
 /** The page of a machine, from the menu. */
 export async function machine(page: Page, name = 'Ce poste') {
   await choose(page, name);
-  return page.getByRole('region', { name, exact: true });
+  const region = page.getByRole('region', { name, exact: true });
+  await region.waitFor();
+  return region;
 }
 
 /** The « + » of the field, open: a file, and the ways to start again. */
@@ -62,6 +64,7 @@ export async function plus(page: Page) {
 
 /** How many times each page read the board. */
 const readings = new WeakMap<Page, number>();
+export const readingsOf = (page: Page) => readings.get(page) ?? 0;
 
 /**
  * A reading that nobody asked for, as when the window comes back. The focus stays where it is.
@@ -111,27 +114,18 @@ export const hide = (page: Page, hidden: boolean) =>
 /** What stops the owner, where it shows: above the field, or over a list. The cause, what is kept and the way out. */
 export const stopped = (page: Page) => page.locator('[data-part=stopped]:visible');
 
-/** What waits for the owner, counted, at the head of the first column. */
-export const headline = (page: Page) => page.locator('[data-part=opening] h1');
+/** The heading of the day. */
+export const headline = (page: Page) => page.locator('[data-part=day] h1');
 
-/** What the first column asks, one request at a time. */
-export const request = (page: Page) => page.locator('[data-part=priority]');
+/** What stands open at the top of the day, one request at a time. */
+export const request = (page: Page) => page.locator('[data-part=lead]');
 
-/** The button beside the headline while only checks wait. */
-export const seeChecks = (page: Page) => page.locator('[data-part=see-checks]');
-
-/** A check never takes the place by itself: opens the one that waits, or the first one of the list with `words`. */
+/** Opens a verification that waits on the day, matching `words` when several wait. */
 export async function openCheck(page: Page, words: string | RegExp = '') {
-  const alone = (await seeChecks(page).textContent()) === 'Voir laquelle';
-  await seeChecks(page).click();
-  if (!alone)
-    await page
-      .getByRole('complementary', { name: 'Ce qui t’attend' })
-      .getByRole('listitem')
-      .getByRole('button')
-      .filter({ hasText: words })
-      .first()
-      .click();
+  const day = page.locator('[data-part=day]');
+  const row = words ? day.locator('.work').filter({ hasText: words }).first() : day.locator('[data-group=free] .work').first();
+  if (await row.count()) await row.click();
+  else await day.locator('[data-part=lead] button').first().click();
   await expect(request(page)).toHaveAccessibleName('À vérifier');
 }
 
@@ -148,7 +142,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Fleet' | 'Usine' | 'Mes PR' | 'Reviews';
+export type View = 'Usine' | 'Reviews';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -158,6 +152,8 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await toTools(page);
     await otherViews(page).click();
     await viewOf(page, view).click();
+    /** It keeps the keys while it leaves. */
+    await expect(page.getByRole('menu')).toHaveCount(0);
   }
   if (view === 'Usine' && await projectPage(page).isVisible()) {
     await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
@@ -190,24 +186,36 @@ export const offered = (page: Page, views: View[]) =>
   inViews(page, () => expect(page.getByRole('menuitem')).toHaveText(views.map((view) => new RegExp(`^${view}`))));
 
 // Playwright's clock advances the polls, but not Chromium's layout cycle.
-// Wait for one real delivery after the app's existing resize observers.
+// Wait for one real delivery after the app's existing resize observers, even when a sheet hides the workspace.
 export async function afterWorkspaceResize(page: Page) {
-  await page.locator('[data-part=workspace]').evaluate(el => new Promise<void>(resolve => {
+  await page.evaluate(() => new Promise<void>(resolve => {
     const observer = new ResizeObserver(() => {
       observer.disconnect();
       resolve();
     });
-    observer.observe(el);
+    observer.observe(document.documentElement);
   }));
 }
 
-/** The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it. */
+/**
+ * The owner reads further down. The app keeps the place that the browser has told it: a key pressed sooner loses it.
+ * It writes again until the page moves: a page that has nothing to scroll yet says nothing.
+ */
 export const scrolls = (box: Locator, to: number) =>
   box.evaluate(
     (el, to) =>
       new Promise<void>((told) => {
-        el.addEventListener('scroll', () => told(), { once: true });
-        el.scrollTop = to;
+        let there = false;
+        el.addEventListener('scroll', () => {
+          there = true;
+          told();
+        }, { once: true });
+        const go = () => {
+          if (there) return;
+          el.scrollTop = to;
+          requestAnimationFrame(go);
+        };
+        go();
       }),
     to,
   );
@@ -476,6 +484,11 @@ export async function open(
     if (chat.blockages.enabled) board.desktop.blockages = true;
     if (chat.factory.enabled) board.desktop.orders = true;
     if (chat.factory.acts) board.desktop.lines = true;
+    for (const member of chat.factory.threads) {
+      board.desktop.missions.push({
+        id: 'thread:' + member.id, name: member.project, fact: member.fact, members: [member], decisions: [],
+      });
+    }
     if (chat.queue.enabled || chat.access.enabled || chat.blockages.enabled || chat.factory.enabled)
       board.daemon = chat.queue.daemon;
     adjust?.(board);
@@ -513,18 +526,8 @@ export async function open(
       get: (date, key) => (key === 'now' ? () => date.now() + ahead : Reflect.get(date, key)),
     });
   }, now ?? readAt);
-  // Before the first frame, then a press of the pointer: the day never shows, and no key gave the focus.
-  if (!today)
-    await page.addInitScript(() =>
-      new MutationObserver((_, bar) => {
-        if (!document.querySelector('header nav')) return;
-        bar.disconnect();
-        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
-        document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
-      }).observe(document, { childList: true, subtree: true }),
-    );
   await page.goto('https://fleet.test');
-  if (drawn) await expect(page.getByRole('navigation')).toBeVisible();
+  if (drawn) await expect(page.getByRole('navigation').first()).toBeVisible();
   /** What a test adds from here on is news: the conversation was read once. */
   if (drawn && read) await expect(page.getByText(/^(Lecture de la conversation…|Dialogue indisponible pour le moment\.)$/)).toHaveCount(0);
   /** Over once the menu has gone too: as it leaves, the focus goes back to its button. */
@@ -583,9 +586,11 @@ export async function reviewChoices(page: Page) {
 
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
   await entry.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
@@ -715,7 +720,7 @@ export async function tour(page: Page, visit: Visit) {
   const rig = await open(page, undefined, true, true);
   const dialog = page.getByRole('dialog');
   const card = page.locator('[data-part=ask-decision]');
-  await expect(page.locator('[data-part=return]')).toBeVisible();
+  if ((page.viewportSize()?.width ?? 1280) >= 900) await expect(page.locator('[data-part=return]')).toBeVisible();
   await expect(card.getByRole('radio').first()).toBeVisible();
   await visit('Fleet · décision', null);
 
@@ -754,23 +759,20 @@ export async function tour(page: Page, visit: Visit) {
   rig.chat.decisions.flags.change = 'none';
 
   await page.getByRole('main').focus();
-  for (const [key, name] of [
-    ['p', 'Mes PR'],
-    ['3', 'Reviews'],
-  ]) {
-    await page.keyboard.press(key);
-    await visit(name, null);
-  }
+  await page.keyboard.press('r');
+  await visit('Reviews', null);
   for (const key of ['?', 'Control+k']) {
     await page.keyboard.press(key);
     await visit(key === '?' ? 'Aide' : 'Recherche', null);
     await page.keyboard.press('Escape');
   }
 
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
-  await visit('Mes PR · détail', null);
-  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await visit('Ta PR · détail', null);
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  if (!(await entry.isVisible())) await page.locator('[data-part=sheet] .order-foot button').first().click();
+  await entry.click();
   await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
   await visit('Résultat', 'Préparer la section Vérifications');
   await dialog.getByText('Compléter', { exact: true }).click();
@@ -822,9 +824,24 @@ const settled = (page: Page) =>
     await Promise.allSettled(ending.map((one) => one.finished));
   });
 
+/** After the pointer leaves, the reading area needs a frame to take back the room of a card. */
+async function handsOff(page: Page) {
+  await page.mouse.move(0, 0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>('[data-part=split] [data-part=opening]')]
+          .filter((el) => el.getClientRects().length)
+          .map((el) => [`${el.offsetHeight}px`, el.closest<HTMLElement>('[data-part=split]')!.style.getPropertyValue('--opening')])
+          .filter(([takes, given]) => takes !== given),
+      ),
+    )
+    .toEqual([]);
+}
+
 /** Labels of the filled buttons in the top dialog, or else in the columns of the visible space. */
 export async function filled(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   await settled(page);
   return page.evaluate(() => {
     const dialogs = document.querySelectorAll('[role=dialog], [role=alertdialog]');
@@ -933,7 +950,7 @@ export function faint(page: Page, what: 'outlines' | 'texts' = 'outlines') {
  * only read has a line. A system that asks for more contrast gets the ring everywhere, in ink.
  */
 export async function unmarked(page: Page) {
-  await page.mouse.move(0, 0);
+  await handsOff(page);
   // A script moves the focus like the keyboard once a key was the last thing pressed.
   await page.keyboard.press('Shift');
   await settled(page);
@@ -1032,6 +1049,13 @@ function marks(page: Page, asked: boolean) {
     /** The side of a ring that its scroller or the window hides, although that side of its box shows. */
     const isCut = (box: Element, part: string, style: CSSStyleDeclaration) => {
       const own = box.getBoundingClientRect();
+      const { scrollMarginTop, scrollMarginBottom } = getComputedStyle(box);
+      const tall = own.height + parseFloat(scrollMarginTop) + parseFloat(scrollMarginBottom);
+      /** A short window can leave less room than a block takes: its ring then needs room in all that scrolls. */
+      const fits = (at: Element) => {
+        const { overflowY, scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(at);
+        return !/auto|scroll/.test(overflowY) || tall <= at.clientHeight - (parseFloat(scrollPaddingTop) || 0) - (parseFloat(scrollPaddingBottom) || 0);
+      };
       /** How far it goes past its box, more so when what covers the box draws it. */
       const out = (side: 'left' | 'top' | 'right' | 'bottom') =>
         parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth) - 0.5 - ((part && parseFloat(style[side])) || 0);
@@ -1046,7 +1070,8 @@ function marks(page: Page, asked: boolean) {
         if ((part || at !== box) && (overflowX !== 'visible' || overflowY !== 'visible')) {
           const area = at.getBoundingClientRect();
           const [x, y] = [area.left + at.clientLeft, area.top + at.clientTop];
-          if (hides(x, y, x + at.clientWidth, y + at.clientHeight)) return true;
+          const [top, bottom] = fits(at) ? [y, y + at.clientHeight] : [y - at.scrollTop, y - at.scrollTop + at.scrollHeight];
+          if (hides(x, top, x + at.clientWidth, bottom)) return true;
         }
         if (position === 'fixed') break;
       }
@@ -1136,7 +1161,7 @@ export function shapes(page: Page) {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project], [data-part=sheet]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1185,12 +1210,13 @@ export function shapes(page: Page) {
  * What wears the attention colour: `pastille` for a dot, the label beside a sign, and
  * `mots · …` for words, which never do: orange is too light for them on a tinted line.
  */
-export function attention(page: Page) {
-  return page.evaluate(() => {
+export function attention(page: Page, allowed?: string) {
+  return page.evaluate((allowed) => {
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--attention)';
     const orange = getComputedStyle(probe).color;
     probe.remove();
+    const ok = allowed ? new Set([...document.querySelectorAll(allowed)].map((el) => el.textContent ?? '')) : null;
     return [...document.querySelectorAll('body *')]
       .filter((el) => el.checkVisibility() && !el.parentElement!.closest('svg'))
       .filter((el) => {
@@ -1204,8 +1230,9 @@ export function attention(page: Page) {
       })
       .map((el) =>
         el.matches('[data-part=dot]') ? 'pastille' : el.matches('svg') ? el.parentElement!.textContent! : 'mots · ' + el.textContent,
-      );
-  });
+      )
+      .filter((text) => !ok?.has(text));
+  }, allowed);
 }
 
 /**
@@ -1264,11 +1291,14 @@ export function tinted(page: Page) {
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
       .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number], [data-part=call], [data-part=call-open]'))
       .filter((el) => {
-        const { width, height } = el.getBoundingClientRect();
-        if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+        const own = el.getBoundingClientRect();
         return ['', '::before', '::after'].some((part) => {
           const style = getComputedStyle(el, part);
-          return (!part || style.content !== 'none') && hued(style.backgroundColor);
+          if (part && style.content === 'none') return false;
+          const width = part ? parseFloat(style.width) : own.width;
+          const height = part ? parseFloat(style.height) : own.height;
+          if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+          return hued(style.backgroundColor);
         });
       })
       .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));

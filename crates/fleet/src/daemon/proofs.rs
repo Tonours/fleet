@@ -1,13 +1,16 @@
 //! Observations are append-only. Only the owner can turn a local check
 //! into an external effect, and then only against the reviewed PR head.
+mod check_log;
 mod github;
 mod media;
 pub(super) use media::decode as decode_png;
 mod observation;
 mod personal;
+pub(crate) use personal::{cut_bytes, is_bidi};
 mod publication;
 mod retirement;
 mod review_request;
+mod since_read;
 pub(super) mod tracking;
 
 use super::asks::Asks;
@@ -79,6 +82,7 @@ pub struct Proofs {
     threads: Rc<Threads>,
     asks: Rc<Asks>,
     gh: Option<String>,
+    since_deadline: Duration,
     confirming: std::cell::RefCell<std::collections::HashSet<String>>,
     publishing: std::cell::RefCell<std::collections::HashSet<String>>,
 }
@@ -114,10 +118,17 @@ impl Proofs {
             asks,
             gh,
             orgs,
+            since_deadline: Duration::from_secs(30),
             files: Default::default(),
             confirming: Default::default(),
             publishing: Default::default(),
         }
+    }
+
+    /// Overrides the shared deadline for `since` comparisons (used in tests).
+    pub fn with_since_deadline(mut self, deadline: Duration) -> Self {
+        self.since_deadline = deadline;
+        self
     }
 
     pub async fn call(
@@ -187,6 +198,14 @@ impl Proofs {
                 (n == number && repo? == repo_name).then_some((issue, thread))
             })
             .collect())
+    }
+
+    pub(super) fn is_order_pull(&self, k: &Pull) -> CallResult<bool> {
+        Ok(self
+            .db
+            .order_pull_urls(k.number)?
+            .into_iter()
+            .any(|url| pr_ref(&url) == Some((k.number, Some(k.repo.clone())))))
     }
 
     fn implementations(&self, issue: &str, grant: &str) -> CallResult<Vec<ThreadRecord>> {

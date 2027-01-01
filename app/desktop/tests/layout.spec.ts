@@ -5,9 +5,9 @@ import { personal, personalPage } from './personal';
 test('Wide windows keep a readable column after switching desks', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 2560, height: 1382 });
   await open(page, personal, true, true);
-  for (const view of ['Fleet', 'Mes PR', 'Fleet', 'Reviews'] as const) {
+  for (const view of ['Aujourd’hui', 'Reviews', 'Aujourd’hui'] as const) {
     await visit(page, view);
-    const section = page.locator('[data-part=workspace] > section:not([hidden])');
+    const section = view === 'Aujourd’hui' ? page.locator('[data-part=day]') : page.locator('[data-part=workspace] > section:not([hidden])');
     expect(await section.evaluate((e) => e.clientWidth)).toBeGreaterThan(650);
     expect(await page.locator('main').evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   }
@@ -38,14 +38,10 @@ for (const actionable of [false, true])
       const body = request(page).locator('[data-part=request-text]');
       const whole = () => body.evaluate((e) => e.scrollHeight <= e.clientHeight + 1);
       await expect(body).toHaveText(text);
-      expect(await whole()).toBe(false);
-      // With columns its first lines stand over the answers, and the whole of it is beside.
-      const beside = page.locator('#side-pane').getByText(text, { exact: true });
-      await expect(beside).toBeInViewport({ ratio: 1 });
+      expect(await whole()).toBe(true);
       // One rem at most: a large screen makes everything one eighth larger.
       const size = (e: Element) => parseFloat(getComputedStyle(e).fontSize);
-      for (const words of [body, beside])
-        expect(await words.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
+      expect(await body.evaluate(size)).toBeLessThanOrEqual(await page.locator('html').evaluate(size));
       expect(await title.evaluate((e) => e.scrollHeight <= e.clientHeight + 1)).toBe(true);
       await page.setViewportSize({ width: 900, height: 1382 });
       await expect.poll(whole, 'on one page').toBe(true);
@@ -58,7 +54,7 @@ test(
   async ({ page }) => {
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -66,12 +62,13 @@ test(
       '## What\n\n| File | Change |\n| --- | --- |\n| `api.ts` | Fix |\n\n> first\n> second\n\nfoo\\_bar\n\n<details>\nexample\n</details>\n\n![image](https://example.org/a)\n\n<img src="/external">';
     request.release(reply);
     const panel = page.getByRole('region', { name: 'Détail GitHub' });
-    await expect(panel.getByRole('heading', { name: 'What' })).toBeVisible();
-    await expect(panel.getByRole('cell', { name: 'api.ts' })).toBeVisible();
-    await expect(panel.locator('blockquote')).toHaveText('first second');
-    await expect(panel.getByText('foo_bar')).toBeVisible();
-    await expect(panel.getByText('<details> example </details>')).toHaveCSS('white-space', 'pre-wrap');
-    await expect(panel.locator('img,iframe,script,details')).toHaveCount(0);
+    const desc = panel.locator('[data-step=description]');
+    await expect(desc.getByRole('heading', { name: 'What' })).toBeVisible();
+    await expect(desc.getByRole('cell', { name: 'api.ts' })).toBeVisible();
+    await expect(desc.locator('blockquote')).toHaveText('first second');
+    await expect(desc.getByText('foo_bar')).toBeVisible();
+    await expect(desc.getByText('<details> example </details>')).toHaveCSS('white-space', 'pre-wrap');
+    await expect(desc.locator('img,iframe,script,details')).toHaveCount(0);
   },
 );
 
@@ -116,10 +113,10 @@ test('PR headings distinguish the change from its scope', { tag: '@flow' }, asyn
     true,
     true,
   );
-  await page.keyboard.press('p');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Refresh expired sessions/ }).click();
   await expect(page.getByRole('heading', { name: 'Refresh expired sessions', exact: true })).toBeVisible();
-  await expect(page.getByText('Correction · auth').first()).toBeVisible();
-  await page.keyboard.press('3');
+  await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Correction · auth')).toBeVisible();
+  await page.keyboard.press('r');
   await expect(page.getByText('Add filters').first()).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill('fix(auth):');
@@ -140,9 +137,10 @@ test('An ordinary question keeps the agent’s wording and context', { tag: '@fl
     true,
   );
   await expect(request(page).getByRole('heading', { name: question, exact: true })).toBeVisible();
-  await expect(page.locator('#side-pane').getByText('Fini.')).toHaveText(`${context}\nFini. ${question}`);
-  await page.setViewportSize({ width: 900, height: 720 });
   const why = request(page).locator('[data-part=request-why]');
+  await expect(why).toBeVisible();
+  expect(await why.textContent()).toBe(`${context}\nFini.`);
+  await page.setViewportSize({ width: 900, height: 720 });
   await expect(why).toBeVisible();
   expect(await why.textContent()).toBe(`${context}\nFini.`);
   await expect(page.getByText('Rapport technique')).toHaveCount(0);
@@ -211,27 +209,31 @@ test(
       true,
     );
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
+    const day = page.locator('[data-part=day]');
+    await day.getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /autres$/ }).click();
+    const row10 = day.getByRole('button', { name: /Modification 10\b/ });
+    await row10.scrollIntoViewIfNeeded();
+    const offset = await day.evaluate((e) => e.scrollTop);
+    expect(offset).toBeGreaterThan(200);
+    await row10.click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
     reply.detail.body = 'Une longue description.\n\n'.repeat(200);
     request.release(reply);
-    const main = page.locator('main');
-    const list = page.getByRole('complementary', { name: 'Liste des PR' });
-    const status = page.getByRole('complementary', { name: 'État de la PR' });
-    const y = async () =>
-      Promise.all([list, status].map((side) => side.evaluate((e) => e.getBoundingClientRect().top)));
-    await expect(status.getByText(/Build/)).toBeVisible();
-    const top = await y();
-    const offset = await list.evaluate((e) => (e.scrollTop = 500));
-    await main.evaluate((e) => (e.scrollTop = 1600));
-    expect(await main.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
-    await expect.poll(y).toEqual(top);
-    await list.getByText('Modification 10', { exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Modification 10' })).toBeVisible();
-    expect(await list.evaluate((e) => e.scrollTop)).toBe(offset);
-    expect(await main.evaluate((e) => e.scrollTop)).toBe(0);
+    const sheet = page.getByRole('region', { name: 'Détail GitHub' });
+    const status = sheet.getByRole('complementary', { name: 'État de la PR' });
+    const head = status.locator('.order-who');
+    await expect(sheet.getByText('Build', { exact: true })).toBeVisible();
+    const top = await head.evaluate((e) => e.getBoundingClientRect().top);
+    await sheet.evaluate((e) => (e.scrollTop = 1600));
+    expect(await sheet.evaluate((e) => e.scrollTop)).toBeGreaterThan(1000);
+    await expect.poll(() => head.evaluate((e) => e.getBoundingClientRect().top)).toBe(top);
+    await visit(page, 'Aujourd’hui');
+    expect(await day.evaluate((e) => e.scrollTop)).toBe(offset);
+    await day.getByRole('button', { name: /Modification 12\b/ }).click();
+    await expect(page.getByRole('heading', { name: 'Modification 12' })).toBeVisible();
+    expect(await page.getByRole('region', { name: 'Détail GitHub' }).evaluate((e) => e.scrollTop)).toBe(0);
   },
 );
 
@@ -281,7 +283,7 @@ test(
   async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, personal, true, true);
-    for (const view of ['Fleet', 'Mes PR', 'Reviews'] as const) {
+    for (const view of ['Aujourd’hui', 'Reviews'] as const) {
       await visit(page, view);
       const state = await page.evaluate(() => {
         const bar = document.querySelector('header')!.getBoundingClientRect();
@@ -302,7 +304,8 @@ test(
       });
       expect(await readingLine(page), view).toBeNull();
     }
-    await page.keyboard.press('p');
+    await page.keyboard.press('0');
+    await page.keyboard.press('r');
     const main = page.getByRole('main');
     const focus = () =>
       main.evaluate((el) => ({
@@ -329,7 +332,7 @@ test(
     await page.setViewportSize({ width: 1512, height: 949 });
     const rig = await open(page, personal, true);
     const request = rig.holdRequest('personal');
-    await page.keyboard.press('p');
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await expect.poll(request.calls).toBe(1);
     const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
     if (!('detail' in reply)) throw new Error('Missing PR fixture');
@@ -375,14 +378,11 @@ test(
     });
     expect(inks).toEqual({ h2Fg: true, pFg: true, tdWrap: 'break-word' });
 
-    await panel.getByRole('button', { name: 'Commentaires', exact: true }).click();
     await expect(panel.locator('strong', { hasText: 'Point important' })).toBeVisible();
     await expect(panel.locator('code', { hasText: 'api.ts' })).toBeVisible();
     await expect(panel.locator('img')).toHaveCount(0);
 
-    const ciTab = panel.getByRole('button', { name: 'CI', exact: true });
-    await expect(panel).toContainText('CI partielle · 7 contrôles reçus · 3 en échec · 1 réussi · 1 autre · 2 ignorés');
-    await ciTab.click();
+    await expect(panel).toContainText('Contrôles partiels · 7 contrôles reçus');
     const unitY = (await panel.getByText('Unit tests').boundingBox())!.y;
     const bootY = (await panel.getByText('Boot failure').boundingBox())!.y;
     const actionY = (await panel.getByText('Needs approval').boundingBox())!.y;
@@ -442,29 +442,25 @@ test(
     await reviewsSection.getByRole('searchbox', { name: 'Filtrer les reviews' }).fill('collegue 5');
     await expect(reviewsSection.locator('[data-item]')).toHaveCount(1);
 
-    // Partial read + PR filter never triggers false "PR absente du relevé partiel".
-    await visit(page, 'Mes PR');
-    const prSearch = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
-    await prSearch.fill('PR sujet 5');
+    // Partial read on Aujourd’hui never triggers false "PR absente du relevé partiel".
+    await visit(page, 'Aujourd’hui');
     await expect(page.getByText(/PR absente du relevé partiel/)).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'PR sujet 0' })).toBeVisible();
+    await page.locator('[data-part=day]').getByRole('region', { name: 'Relectures' }).getByRole('button', { name: /autres$/ }).click();
+    await expect(page.locator('[data-part=day]').getByRole('button', { name: /PR sujet 5/ })).toBeVisible();
 
-    // Below 64rem, picking a PR via keyboard returns focus to the list toggle.
-    await prSearch.fill('');
+    // Below 64rem, picking a PR via keyboard opens its sheet and focuses its heading.
     await page.setViewportSize({ width: 900, height: 720 });
-    const toggle = page.getByRole('button', { name: /Liste des PR/ });
-    await toggle.click();
-    const prRow = page.getByRole('button', { name: /PR sujet 2/ });
+    const prRow = page.locator('[data-part=day]').getByRole('button', { name: /PR sujet 2/ });
     await prRow.focus();
     await page.keyboard.press('Enter');
-    await expect(toggle).toBeFocused();
     await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'PR sujet 2' })).toBeFocused();
 
-    // Below 64rem with list collapsed, jumping via palette from Fleet or Mes PR focuses the new PR heading.
-    for (const startKey of ['1', 'p'] as const) {
+    // Below 64rem, jumping via palette from Aujourd’hui or Reviews focuses the new PR heading.
+    for (const startKey of ['0', 'r'] as const) {
       await page.getByRole('main').focus();
       await page.keyboard.press(startKey);
-      const targetName = startKey === '1' ? 'PR sujet 5' : 'PR sujet 6';
+      const targetName = startKey === '0' ? 'PR sujet 5' : 'PR sujet 6';
       await page.keyboard.press('Control+k');
       await page.getByRole('searchbox', { name: 'Rechercher une destination' }).fill(targetName);
       await page.getByRole('option', { name: new RegExp(targetName) }).first().click();
@@ -475,41 +471,7 @@ test(
   },
 );
 
-const waits = (page: Page) => page.getByRole('complementary', { name: 'Ce qui t’attend' });
-/** Opens all that waits, and goes to its last line. */
-async function lastToCome(page: Page) {
-  await request(page).getByRole('button', { name: 'cinq autres' }).press('Enter');
-  await expect(waits(page).getByRole('heading', { level: 2 })).toBeFocused();
-  const lines = waits(page).getByRole('listitem').getByRole('button');
-  await expect(lines).toHaveCount(8);
-  for (let i = 0; i < 8; i++) await page.keyboard.press('j');
-  await expect(lines.last()).toBeFocused();
-  return lines;
-}
-
-test('Fleet keeps a long queue one key away from the request', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 900, height: 720 });
-  const rig = await open(page, personal, true, true);
-  const card = page.locator('[data-part=ask-decision]');
-  await expect(card).toBeVisible();
-  await expect(request(page).locator('[data-part=request-next]')).toHaveText('Ensuite : Navigation, Zendesk et cinq autres.');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
-  await input.fill('Mon brouillon');
-  const choice = card.getByRole('radio').first();
-  await choice.check();
-  const lines = await lastToCome(page);
-  await expect(lines.last()).toBeInViewport({ ratio: 0.99 });
-  await page.keyboard.press('Enter');
-  await expect(page.locator('[data-part=readonly-decision]')).toContainText('Autoriser une synchronisation manuelle');
-  await expect(headline(page)).toBeFocused();
-  await request(page).getByRole('button', { name: 'MCP', exact: true }).click();
-  await expect(choice).toBeChecked();
-  await expect(input).toHaveValue('Mon brouillon');
-  expect(rig.chat.decisions.calls).toHaveLength(0);
-  expect(rig.chat.state.dispatches).toBe(0);
-});
-
-/** What waits next is said after the button: a low window has it under the fold. */
+/** Decision and empty composer sit side by side cleanly at 900 and 1280 px. */
 for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820, false, [0, 1]], [1280, 820, true, [0, 1]]] as const) {
   test(`Decision${compare ? ' with two images' : ''} and empty composer fit together at ${width} × ${height}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -517,7 +479,7 @@ for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820
     const card = page.locator('[data-part=ask-decision]');
     const composer = page.locator('[data-part=composer]');
     await expect(page.getByRole('radio').first()).toBeVisible();
-    const images = page.locator('main img, #side-pane img');
+    const images = page.locator('[data-part=day] img, main img');
     await expect(images).toHaveCount(compare ? 2 : 0);
     await expect(page.locator('[data-part=return]')).toBeAttached();
     // With a wide font, as in CI, the sentence of the return takes two lines.
@@ -529,10 +491,9 @@ for (const [width, height, compare, ends] of [[900, 720, false, [0]], [1280, 820
       await expect(composer).toBeInViewport({ ratio: 1 });
       await expect(stopped(page)).toBeInViewport({ ratio: 1 });
       for (const image of await images.all()) await expect(image).toBeInViewport({ ratio: 1 });
-      // The composer is pinned over the page: in the window is not enough.
       const [last, button, field] = await Promise.all([answers.last(), act, composer].map(async (el) => (await el.boundingBox())!));
       expect(last.y + last.height).toBeLessThanOrEqual(button.y);
-      expect(button.y + button.height).toBeLessThanOrEqual(field.y);
+      expect(button.x + button.width).toBeLessThanOrEqual(field.x);
     }
   });
 }
@@ -553,7 +514,7 @@ for (const way of ['a click', 'a digit'])
     const height = 780;
     await page.setViewportSize({ width: 390, height });
     await open(page, undefined, true, true);
-    const main = page.getByRole('main');
+    const main = page.locator('[data-part=day]');
     const card = page.locator('[data-part=ask-decision]');
     const answers = card.getByRole('radio');
     const foot = page.locator('[data-part=composer]');
@@ -567,7 +528,7 @@ for (const way of ['a click', 'a digit'])
     await expect(foot.getByRole('textbox')).toBeVisible();
     // The question fits, and its button is under the fade at first.
     await page.setViewportSize({ width: 390, height: height - Math.round(await gap()) + 8 });
-    for (const [at, answer] of [[0, 0], [140, 1]]) {
+    for (const [at, answer] of [[0, 0], [260, 1]]) {
       await main.evaluate((el, at) => { el.scrollTop = at; }, at);
       if (at) await expect(card.getByRole('heading', { level: 2 })).not.toBeInViewport({ ratio: 1 });
       else expect(await gap()).toBeLessThan(24);
@@ -587,10 +548,10 @@ for (const way of ['a click', 'a digit'])
 for (const [entry, width, height] of [['/', 1280, 420], ['a click', 900, 420]] as const) {
   test(`A draft that grows after ${entry} keeps its button and why nothing can be sent in view`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await open(page, personal, true, true, { eligible: false });
+    await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
-    await expect(page.locator('[data-part=return]')).toBeVisible();
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    await expect(page.locator('[data-part=return]')).toBeAttached();
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     const button = page.getByRole('button', { name: 'Envoyer', exact: true });
     if (entry === '/') {
       // Its text shows already and its button does not: the focus alone moves nothing.
@@ -617,10 +578,10 @@ for (const [entry, width, height] of [['/', 1280, 420], ['a click', 900, 420]] a
 
 test('Typing within a line leaves the reader where they scrolled, a new line brings the button back', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true, { eligible: false });
+  await open(page, personal, true, true, { eligible: false, prepare: (chat) => seedMessages(chat, 10) });
   await expect(page.getByRole('radio').first()).toBeVisible();
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
@@ -649,7 +610,7 @@ for (const tall of [420, 900]) test(`A line removed leaves a reader near the end
   await expect(page.getByText('Tour 8')).toBeAttached();
   await expect(page.getByRole('radio').first()).toBeAttached();
   await expect(page.locator('[data-part=return]')).toBeAttached();
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.click();
   await page.keyboard.type('Vérifie les droits');
   await page.keyboard.press('Shift+Enter');
@@ -671,7 +632,7 @@ for (const height of [420, 900])
     await expect(page.getByText('Tour 8')).toBeAttached();
     await expect(page.getByRole('radio').first()).toBeAttached();
     await expect(page.locator('[data-part=return]')).toBeAttached();
-    await page.getByRole('textbox', { name: 'Message à Fleet' }).click();
+    await page.getByRole('textbox', { name: 'Message au Chief' }).click();
     await page.keyboard.type('Vérifie les droits');
     /** The key has done its work but its frame has not come: the browser tells of the new line after the scroll. */
     const [place, then] = await page.getByRole('main').evaluate(async (main) => {
@@ -688,9 +649,9 @@ for (const height of [420, 900])
 // As when a lost message is found: a notice above the messages leaves, and the field under them gets shorter.
 async function noticeLeaves(page: Page, gap: number, early = false) {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 1) });
-  const message = page.locator('[data-part=message]');
-  await expect(message).toContainText('Tour 0');
+  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
+  const message = page.locator('[data-part=message]').last();
+  await expect(message).toContainText('Tour 9');
   await expect(page.getByRole('radio').first()).toBeAttached();
   await expect(page.locator('[data-part=return]')).toBeAttached();
   await page.addStyleTag({
@@ -744,16 +705,16 @@ for (const [way, height] of [
   test(`A lost message found again does not move a reader who left the field ${way}`, { tag: '@flow' }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height });
     await page.clock.install();
-    const rig = await open(page, personal, true, true);
+    const rig = await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
     await expect(page.getByRole('radio').first()).toBeVisible();
     await expect(page.locator('[data-part=return]')).toBeAttached();
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await input.fill('Classe le dossier.\nPréviens-moi.');
     rig.chat.state.failAck = true;
     const held = rig.holdRequest('operation');
     await input.press('Enter');
     await expect(page.getByText('Envoi à vérifier')).toBeAttached();
-    await expect(page.locator('[data-part=message]')).toContainText('Classe le dossier.');
+    await expect(page.locator('[data-part=message]').last()).toContainText('Classe le dossier.');
     const main = page.getByRole('main');
     await main.evaluate((el) => { el.scrollTop = 0; });
     if (way === 'for the decision') {
@@ -774,7 +735,7 @@ for (const [way, height] of [
       await expect(input).not.toBeInViewport({ ratio: 0.5 });
     }
     /** The field and its line are smaller once the message is found: what is read keeps its place in the window. */
-    const read = height < 480 ? headline(page) : page.locator('[data-part=return]');
+    const read = height < 480 ? page.locator('#main-pane [data-part=opening] h1') : page.locator('[data-part=return]');
     const place = (await read.boundingBox())!.y;
     held.release('timeout');
     await page.clock.fastForward(5100);
@@ -785,22 +746,22 @@ for (const [way, height] of [
 
 const kept = ['Classe le dossier.', 'Préviens-moi', 'quand c’est fait,', 'puis reprends l’export.'].join('\n');
 
-test('A kept draft of several lines does not move the page when Fleet opens', { tag: '@flow' }, async ({ page }) => {
+test('A kept draft of several lines does not move the page when Aujourd’hui opens', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
-  await open(page, personal, true, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await open(page, personal, true, true, { prepare: (chat) => seedMessages(chat, 10) });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill(kept);
   await page.reload();
   await expect(input).toHaveValue(kept);
-  await expect(input).not.toBeInViewport();
-  expect(await page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(input).not.toBeFocused();
+  expect(await page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('A longer draft from another window does not move a reader who left the field', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.clock.install();
   const rig = await open(page, personal, true, true);
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await input.fill('Classe le dossier.');
   rig.chat.state.failAck = true;
   const held = rig.holdRequest('operation');
@@ -822,10 +783,10 @@ for (const colorScheme of ['light', 'dark'] as const) {
   test(`Keyboard focus stays visible in the PR and review lists, ${colorScheme}`, { tag: '@flow' }, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
     await open(page, personal, true, true);
-    for (const view of ['Mes PR', 'Reviews'] as const) {
+    for (const view of ['Aujourd’hui', 'Reviews'] as const) {
       await visit(page, view);
       await page.keyboard.press('j');
-      const row = page.locator('aside [data-item]:focus-visible');
+      const row = page.locator('[data-part=day] [data-item]:focus-visible, [data-part=reviews-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
       expect(await focusMark(page, row)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
     }
@@ -853,25 +814,23 @@ test('Search keeps one scroll area and one search row at large text sizes', { ta
   await expect(dialog).toHaveCount(0);
 });
 
-test('A decision put first from the list leaves navigation shortcuts to Fleet', { tag: '@flow' }, async ({ page }) => {
+test('A decision put first from the day leaves navigation shortcuts to Aujourd’hui', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
-  await lastToCome(page);
-  await page.keyboard.press('Enter');
-  await expect(waits(page)).toHaveCount(0);
+  await page.locator('[data-part=works]').getByRole('button', { name: /Navigation/ }).first().click();
   await expect(headline(page)).toBeFocused();
-  const question = page.locator('[data-part=readonly-decision]');
-  await expect(question).toContainText('Autoriser une synchronisation manuelle');
-  await page.keyboard.press('p');
-  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+  const question = page.locator('[data-part=ask-decision]');
+  await expect(question).toContainText('On garde les raccourcis du menu précédent ?');
+  await page.keyboard.press('r');
+  await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Reviews');
   await page.getByRole('main').focus();
-  await page.keyboard.press('1');
-  await expect(question).toContainText('Autoriser une synchronisation manuelle');
+  await page.keyboard.press('0');
+  await expect(question).toContainText('On garde les raccourcis du menu précédent ?');
 });
 
 test('Keyboard focus draws one ring, around the whole message', { tag: '@flow' }, async ({ page }) => {
   await open(page, personal, true, true);
   const form = page.locator('[data-part=composer] form');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await page.getByRole('main').focus();
   const [ring, ink] = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement('i'));

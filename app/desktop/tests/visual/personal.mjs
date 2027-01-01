@@ -4,6 +4,8 @@ import { personal } from '../personal.ts';
 import { open, faint, filled } from '../rig.ts';
 
 const views = { pr: 'Description', comments: 'Commentaires', ci: 'CI', files: 'Fichiers', demo: 'Démo' };
+/** The same facts on the sheet of a work: each one is a part of one page. */
+const parts = { pr: 'description', comments: 'reviewing', ci: 'checking', files: 'building', demo: 'demo' };
 
 export async function personalScenes(page, dist, now, dir, prefix, settle, capture) {
   await page.clock.install({ time: now - 60_000 });
@@ -19,13 +21,15 @@ export async function personalScenes(page, dist, now, dir, prefix, settle, captu
     false,
     { dist, now },
   );
-  await page.keyboard.press('p');
-  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  const dayRow = page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ });
+  await dayRow.click();
   const panel = page.getByRole('region', { name: 'Détail GitHub' });
   await expect(panel.getByText('Les droits suivent le rôle.')).toBeVisible();
+  const tabbed = (await panel.locator('[data-part=order-part]').count()) === 0;
   for (const [view, label] of Object.entries(views)) {
-    await panel.getByRole('button', { name: label, exact: true }).click();
-    if (view === 'files') {
+    const part = panel.locator('[data-part=order-part][data-step=' + parts[view] + ']');
+    if (tabbed) await panel.getByRole('button', { name: label, exact: true }).click();
+    if (view === 'files' && tabbed) {
       await panel.getByRole('button', { name: 'Lire les fichiers' }).click();
       await panel.getByText('icon.png · Modifié').click();
     }
@@ -33,7 +37,7 @@ export async function personalScenes(page, dist, now, dir, prefix, settle, captu
       await panel.getByRole('button', { name: 'Chercher une démo' }).click();
       await expect(panel.getByText(/Aucune démo confirmée/)).toBeVisible();
     }
-    await panel.evaluate((node) => node.scrollIntoView({ block: 'center' }));
+    await (tabbed ? panel : part).evaluate((node, block) => node.scrollIntoView({ block }), tabbed ? 'center' : 'start');
     await page.mouse.move(0, 0);
     await settle(page);
     const key = prefix + '-personal-' + view;
@@ -45,7 +49,7 @@ export async function personalScenes(page, dist, now, dir, prefix, settle, captu
     expect(await page.locator('main').evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   }
   expect(snapshots).toBe(1);
-  return page.getByRole('complementary', { name: 'Liste des PR' }).boundingBox();
+  return tabbed ? page.getByRole('complementary', { name: 'Liste des PR' }).boundingBox() : null;
 }
 
 export async function personalReference(page, html, dir, prefix) {

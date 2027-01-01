@@ -66,6 +66,10 @@ test('manifests use stable roles, detect exact navigation layouts and reject unk
   assert.equal(detectManifest(['Fleet', 'Mes PR', 'Reviews']), MANIFESTS['three-space']);
   assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews']), MANIFESTS['four-space']);
   assert.equal(detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['in-hand']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['chief-beside']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'], 'Travaux ouverts'), MANIFESTS['chief-beside-factory']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal']);
+  assert.equal(detectManifest(['Aujourd’hui', 'Usine', 'Reviews'], 'Travaux ouverts'), MANIFESTS['no-personal-factory']);
   assert.throws(() => detectManifest(['Aujourd’hui', 'Fleet', 'Mes PR'], 'Travaux ouverts'), /Unknown desktop navigation layout/);
   assert.throws(() => detectManifest([]), /Empty navigation/);
   assert.throws(() => detectManifest(['Fleet', 'Mes PR']), /Unknown desktop navigation layout/);
@@ -320,4 +324,56 @@ test('the works in hand are added to the four spaces, which stay behind another 
   assert.equal(plan.added.works.scenes.length, SIZES.length * THEMES.length);
   const result = evaluateComparison({ plan, repeatCounts: zeroCounts(baseScenes), headRepeatCounts: zeroCounts(headScenes), changeCounts: zeroCounts(plan.comparable) });
   assert.equal(comparisonExitCode(result), 2);
+});
+
+test('Fleet space retires from the bar, with or without Usine, while old manifests keep working', () => {
+  const baseManifest = MANIFESTS['in-hand'];
+  const baseScenes = expectedManifestScenes(baseManifest, SIZES, THEMES);
+
+  for (const [id, expectedAdded] of [
+    ['chief-beside', []],
+    ['chief-beside-factory', ['factory']],
+  ]) {
+    const headManifest = MANIFESTS[id];
+    assert.ok(headManifest, id);
+    const headScenes = expectedManifestScenes(headManifest, SIZES, THEMES);
+    const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+    assert.equal(plan.kind, 'manifest-transition');
+    assert.equal(plan.reviewRequired, true);
+    assert.deepEqual(Object.keys(plan.retired), ['chief']);
+    assert.deepEqual(plan.retired.chief.replacedBy, ['day', 'conversation']);
+    assert.deepEqual(Object.keys(plan.added), expectedAdded);
+    const result = evaluateComparison({
+      plan,
+      repeatCounts: zeroCounts(baseScenes),
+      headRepeatCounts: zeroCounts(headScenes),
+      changeCounts: zeroCounts(plan.comparable),
+    });
+    assert.equal(comparisonExitCode(result), 2);
+  }
+});
+
+test('Mes PR space retires from the bar, with or without Usine, while old manifests keep working', () => {
+  for (const [from, to] of [
+    ['chief-beside', 'no-personal'],
+    ['chief-beside-factory', 'no-personal-factory'],
+  ]) {
+    const baseManifest = MANIFESTS[from];
+    const headManifest = MANIFESTS[to];
+    const baseScenes = expectedManifestScenes(baseManifest, SIZES, THEMES);
+    const headScenes = expectedManifestScenes(headManifest, SIZES, THEMES);
+    const plan = planComparison({ baseManifest, headManifest, baseScenes, headScenes });
+    assert.equal(plan.kind, 'manifest-transition');
+    assert.equal(plan.reviewRequired, true);
+    assert.deepEqual(Object.keys(plan.retired), ['personal']);
+    assert.deepEqual(plan.retired.personal.replacedBy, ['day', 'personal-pr']);
+    assert.deepEqual(Object.keys(plan.added), []);
+    const result = evaluateComparison({
+      plan,
+      repeatCounts: zeroCounts(baseScenes),
+      headRepeatCounts: zeroCounts(headScenes),
+      changeCounts: zeroCounts(plan.comparable),
+    });
+    assert.equal(comparisonExitCode(result), 2);
+  }
 });

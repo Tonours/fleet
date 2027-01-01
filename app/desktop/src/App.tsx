@@ -4,6 +4,7 @@ import { PollClock } from './pollClock';
 import type { Reading } from './desktop';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
+import { Command } from '#components/command';
 import { Machines } from '#components/machines';
 import { Notice } from '#components/notice';
 import { StatusLabel } from '#components/status-label';
@@ -11,6 +12,7 @@ import { Stopped, type Stop } from '#components/stopped';
 import type { Tool } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
+import { Dialog } from '#components/ui/dialog';
 import { pendingId, type Draft } from './decisions';
 import { spaces } from './desktop';
 import { useKeyboard } from './keyboard';
@@ -26,6 +28,7 @@ import {
   failures,
   guidance,
   healthOf,
+  hostOf,
   inSentence,
   isSilent,
   lateLine,
@@ -75,7 +78,7 @@ function Board({ board, error, freshness, target }: {
 
       <dl className="mt-5 flex flex-wrap gap-x-6.5 gap-y-1.5 border-b border-border pb-6 text-sm">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <dt className="text-muted-foreground">Mes PR</dt>
+          <dt className="text-muted-foreground">Tes PR</dt>
           <dd className="font-semibold">{board.prs?.total ?? 'Indisponible'}</dd>
         </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -193,6 +196,7 @@ export default function App({ forgotten }: {
     [setTarget],
   );
   const [leaves, askToLeave] = useState(false);
+  const [pairs, askToPair] = useState(false);
   const [unforgotten, setUnforgotten] = useState(false);
   async function forget() {
     setUnforgotten(false);
@@ -206,6 +210,10 @@ export default function App({ forgotten }: {
       else setUnforgotten(true);
     }
   }
+  const pair = useMemo<Tool[]>(
+    () => (host ? [] : [{ label: 'Appairer un téléphone', open: () => askToPair(true) }]),
+    [],
+  );
   const last = useMemo<Tool[]>(
     () => (host ? [{ label: 'Oublier cet ordinateur', open: () => askToLeave(true) }] : []),
     [],
@@ -220,13 +228,13 @@ export default function App({ forgotten }: {
     () => [
       ...ids.filter((id) => machines[id] !== machines[target]).map((id) => ({ label: machines[id], detail: spaces.machine, open: () => openMachine(id) })),
       again,
+      ...pair,
       ...last,
     ],
-    [target, openMachine, again, last],
+    [target, openMachine, again, pair, last],
   );
-  // Fleet has up to three columns. The desks of the other spaces have their own.
-  const columns = !!board?.desktop && space === spaces.chief;
   const factory = !!board?.desktop && space === spaces.factory;
+  const agent = !!board?.desktop && space === spaces.agent;
   const today = !!board?.desktop && (space === spaces.day || space === spaces.machine || space === spaces.settled);
   const beside = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
@@ -242,12 +250,12 @@ export default function App({ forgotten }: {
       silent={!!board && isSilent(error)}
       first={every}
       machines={lines}
-      tools={[again, ...others, ...last]}
+      tools={[again, ...pair, ...others, ...last]}
     />
   );
   // A list has no field: what stops Fleet is said over it. That the owner cannot write says nothing against a list.
-  // The day and the page of the machine say it themselves.
-  const over = board?.desktop && space && !columns && !today && !(factory && beside) && (error || board.paused) ? stopped : undefined;
+  // The day, the page of the machine and an agent page say it themselves.
+  const over = board?.desktop && space && !today && !agent && !(factory && beside) && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
       <header
@@ -270,6 +278,22 @@ export default function App({ forgotten }: {
         {late && <Notice>{late}</Notice>}
         {unforgotten && <Notice>Ce téléphone n’a pas pu oublier {host}. Réessaie.</Notice>}
       </div>
+      {!host && pairs && (
+        <Dialog
+          label="Appairer un téléphone"
+          header={<h1 className="m-0 text-base font-semibold">Appairer un téléphone</h1>}
+          close={() => askToPair(false)}
+          dismissible
+        >
+          <p className="m-0">
+            Lance cette commande dans un terminal sur {hostOf(target)}, puis scanne avec le téléphone le code qu’elle affiche.
+          </p>
+          <Command text="fleet phone pair" of="Appairer un téléphone" />
+          <p className="mt-3 mb-0 text-muted-foreground">
+            Le code sert une seule fois, et pendant deux minutes. Le téléphone et le terminal montrent ensuite le même nombre{'\u00a0'}: compare-les avant de confirmer dans le terminal.
+          </p>
+        </Dialog>
+      )}
       {host && (
         <AlertDialog
           open={leaves}
@@ -291,7 +315,7 @@ export default function App({ forgotten }: {
         </div>
       )}
       <div role="status" id="notices" />
-      <Split columns={columns}>
+      <Split>
         {/* Its height is the one of its columns: what is pinned in them counts from it, not from the window. */}
         <div id="main-pane" className="relative flex min-h-0 min-w-0 flex-col [container-type:size]">
           <main

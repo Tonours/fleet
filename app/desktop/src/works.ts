@@ -3,7 +3,7 @@ import { standing, type AgentExactRef, type ObservedAgent } from './agents.ts';
 import { threadOf } from './beside.ts';
 import type { Question, VerificationItem } from './board.ts';
 import { isFinished, listedPull, memberPull, pullKey, type Member, type Reading } from './desktop.ts';
-import { isHalted, isMine, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
+import { isHalted, isMine, isPaused as isOrderPaused, outageOf, sinceOf, type OrderRow, type Outage } from './factory.ts';
 import { memberState, pullState } from './facts.ts';
 import { briefly, flowOf, leftOf, stateOf } from './flow.ts';
 import { capital, point, pullHeading, shortName, wholeName } from './names.ts';
@@ -91,7 +91,7 @@ interface Read {
   past?: readonly OrderRow[];
 }
 
-/** What a group of « Mes PR » asks, once the daemon says that nobody else sees to it. */
+/** What a group of the GitHub PR overview asks, once the daemon says that nobody else sees to it. */
 const ofPull: Record<string, { gesture: Gesture; act: string; word: string }> = {
   merge: { gesture: 'merge', act: 'Lire et fusionner', word: 'Prêt à fusionner' },
   feedback: { gesture: 'read', act: 'Lire le retour', word: 'Un retour' },
@@ -105,11 +105,46 @@ const ofState = {
   Débloquer: { gesture: 'free', act: 'Voir ce qui bloque' },
 } as const;
 
-const isPaused = (order: OrderRow) => isMine(order) && order.action.startsWith('Fleet is paused: ');
+const isPaused = (order: OrderRow) => isMine(order) && isOrderPaused(order);
 /** The question that it waits for, by its id. */
-const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
+export const questionOf = ({ action }: OrderRow) => /^answer its question: `fleet context --question ([^`]+)`/.exec(action)?.[1];
 /** The ids of some questions, with the ones that a group holds. An older daemon gives none. */
 const idsOf = (questions: readonly Question[]) => new Set<string | undefined>(questions.flatMap(({ id, members = [] }) => (id ? [id, ...members] : members)));
+
+/** Whether a waiting request belongs to an order, even when the reading omits its agent. */
+export function requestBelongsToOrder(
+  order: OrderRow,
+  one: Waiting,
+  missions: Reading['desktop']['missions'],
+): boolean {
+  const thread = order.threadId ?? threadOf(`${order.project}/${order.slug}`, missions) ?? undefined;
+  if (thread && one.thread === thread) return true;
+  if (!one.question) return false;
+  const qid = questionOf(order);
+  if (qid && idsOf([one.question]).has(qid)) return true;
+  const from = watchdog(one.question.text)?.thread ?? one.question.asker;
+  return !!from && (from === thread || from === `${order.project}/${order.slug}`);
+}
+
+/**
+ * The waiting questions that an order's sheet carries inline for its owner to answer.
+ * Single source of truth shared by the day (`dayOf`), Usine, and the order sheet.
+ */
+export function sheetQuestionsOf(
+  order: OrderRow,
+  board: Reading,
+  waits: readonly Waiting[],
+  kept?: string,
+): Waiting[] {
+  if (order.closedAt !== null || !board.desktop.decisions) return [];
+  const { missions } = board.desktop;
+  return waits.filter(
+    (one) =>
+      !!one.question?.id &&
+      (one.question.actionable || one.question.id === kept) &&
+      requestBelongsToOrder(order, one, missions),
+  );
+}
 
 /** Whether it waits for its owner in its terminal, whatever else this reading says of it. */
 export const inTerminal = ({ word }: Work) => word === callsFor('blocked');
@@ -183,14 +218,16 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
    * The thread that a request comes from. A check names its agent: by its terminal, else by the only one of that name.
    * A long reading leaves out the agent that asks, and not its order, which has its thread, its name or its question.
    */
-  function threadFrom({ thread, question, check }: Waiting): string | undefined {
+  function threadFrom(one: Waiting): string | undefined {
+    const { thread, check } = one;
     if (thread) return thread;
     const named = check ? [...members.values()].filter(({ id, slug, project, session, pane }) =>
       check.kind === 'blocked' && check.id ? check.id === session : !!check.agent && [id, slug, `${project}/${slug}`, pane?.agent].includes(check.agent)) : [];
     if (named.length) return named.length === 1 ? named[0].id : undefined;
-    const from = question ? (watchdog(question.text)?.thread ?? question.asker) : check?.agent;
-    const ids = idsOf(question ? [question] : []);
-    const order = orders.find((order) => ids.has(questionOf(order)) || (!!from && [threadOfOrder(order), `${order.project}/${order.slug}`].includes(from)));
+    const from = check?.agent;
+    const order = orders.find(
+      (order) => requestBelongsToOrder(order, one, missions) || (!!from && [threadOfOrder(order), `${order.project}/${order.slug}`].includes(from)),
+    );
     return order && threadOfOrder(order);
   }
   const asked = new Map<string, Waiting[]>();
@@ -255,8 +292,10 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     /** It has its answer, or the Chief looks at it first: the daemon then says of the agent that it waits for a decision. */
     const settled = question && !open.has(question) &&
       (known.has(question) ? 'Ta réponse est partie' : agent && !calls && memberState(agent, board).text);
+    const inline = !!requests[0] && sheetQuestionsOf(order, board, waits).includes(requests[0]);
     // Its page tells better than its terminal what blocks its agent.
-    if (requests.some(({ check }) => check?.kind !== 'blocked')) day.waits.push({ ...work, ...asking(requests) });
+    if (requests.some(({ check }) => check?.kind !== 'blocked'))
+      day.waits.push({ ...work, ...asking(requests), ...(inline && { leads: work.leads }) });
     else if (!review && (isHalted(order) || isPaused(order))) day.halted.push({ ...work, mark: 'muted', says: word, paused: isPaused(order) });
     else if (own && !settled)
       day.waits.push({ ...work, ...ofState[own], mark, says: reason(order), since: sinceOf(order), priority: open.get(question)?.priority, asks: requests.map(({ key }) => key) });
@@ -304,7 +343,7 @@ export function dayOf({ corrections, board, agents, waits, orders, past = [] }: 
     const requests = take(member.id);
     const kind = kindOf(member, board);
     const works = member.pane?.state === 'working';
-    // It is done once its PR is approved. « Mes PR » knows what still holds the merge.
+    // It is done once its PR is approved. The GitHub PR overview knows what still holds the merge.
     const own = listed ? (listed.row.forYou && !works ? ofPull[listed.group] : undefined) : kind === 'done' ? ofPull.merge : undefined;
     const holds = kind === 'done' && listed && listed.group !== 'merge';
     // Its terminal says nothing any more: its thread tells why.
@@ -441,14 +480,15 @@ export const worksOf = (n: number) => (n === 1 ? 'un travail' : `${inWords(n)} t
  * « Neuf travaux t’attendent, dont trois questions ». Its numbers are the ones of the rows under it. An act to allow is
  * answered too, and is no question. A reading that lacks a part of the day only says so of itself.
  */
-export function titleOf({ waits, outage }: Pick<Day, 'waits' | 'outage'>, whole = true): string {
+export function titleOf({ waits, outage }: Pick<Day, 'waits' | 'outage'>, whole = true, atLeast = false): string {
   const n = waits.length;
   const questions = waits.filter(({ gesture, leads }) => gesture === 'answer' && !(leads.to === 'request' && leads.item.check)).length;
-  if (outage) return n ? `Une panne et ${worksOf(n)} t’attendent` : 'Une panne t’attend';
+  const prefix = atLeast ? 'au moins ' : '';
+  if (outage) return n ? `Une panne et ${prefix}${worksOf(n)} t’attendent` : 'Une panne t’attend';
   if (!n) return `Rien ne t’attend${whole ? '' : ' dans ce relevé'}`;
   const wait = n > 1 ? 't’attendent' : 't’attend';
-  if (questions === n) return capital(`${some(n, 'question')} ${wait}`);
-  return capital(`${worksOf(n)} ${wait}${questions ? `, dont ${some(questions, 'question')}` : ''}`);
+  if (questions === n) return capital(`${prefix}${some(n, 'question')} ${wait}`);
+  return capital(`${prefix}${worksOf(n)} ${wait}${questions ? `, dont ${some(questions, 'question')}` : ''}`);
 }
 
 /** « Sept autres avancent sans toi », when some do. */

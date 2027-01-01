@@ -61,17 +61,18 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('focus');
   expect(await next.boundingBox()).toEqual(box);
 
-  const others = card.getByRole('button', { name: 'cinq autres' });
-  const list = page.getByRole('complementary', { name: 'Ce qui t’attend' });
-  await others.press('Enter');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('searchbox').fill('Tous les sujets');
+  await page.keyboard.press('Enter');
+  const list = page.getByRole('complementary', { name: 'Tous les sujets' });
   await expect(list).toBeVisible();
   await save('list');
   await page.keyboard.press('Escape');
   await expect(list).toHaveCount(0);
-  await expect(others).toBeFocused();
 
+  await page.getByRole('main').focus();
   await page.keyboard.press('/');
-  const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const input = page.getByRole('textbox', { name: 'Message au Chief' });
   await expect(input).toBeFocused();
   const draft = 'Vérifie les droits d’export.\nPréviens-moi quand le correctif est prêt.';
   await input.fill(draft);
@@ -97,13 +98,11 @@ async function visit(page: Page, save: (state: State) => Promise<void>) {
   await save('empty');
   await page.keyboard.press('Escape');
   await page.clock.runFor(100);
-  await page.getByRole('main').focus();
-  await page.keyboard.press('p');
-  await page.getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(page.getByRole('region', { name: 'Détail GitHub' }).getByText('Les droits suivent le rôle.')).toBeVisible();
-  const longName = page.getByRole('button', { name: /Navigation mobile/ });
-  await expect(longName).toContainText(repo);
   await save('detail');
+  await page.keyboard.press('0');
+  const longName = page.locator('[data-part=day]').getByRole('button', { name: /Navigation mobile/ });
   await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; });
   await longName.press('Enter');
   const detail = page.getByRole('region', { name: 'Détail GitHub' });

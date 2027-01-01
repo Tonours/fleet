@@ -144,6 +144,7 @@ export const lineIn = (code: Locator, number: number, taken = false) =>
 
 /** The page of this agent, by its name. */
 export async function opens(page: Page, agent: string) {
+  await page.getByRole('button', { name: 'Chercher' }).waitFor();
   await page.keyboard.press('Control+k');
   await page.getByRole('searchbox').fill(agent);
   await expect(page.getByRole('option')).toHaveCount(1);

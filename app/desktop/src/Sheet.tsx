@@ -1,21 +1,27 @@
 import { ChevronLeft, Ellipsis } from 'lucide-react';
-import { useCallback, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { LostDecision } from '#components/lost-decision';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, useFalls } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
-import { useBack } from './back';
+import { useBack, type BackGesture } from './back';
 import { dated } from './board';
 import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
 import { correctionsOf, useLeftToSend } from './corrections';
+import { Decision, type AnswerKeys } from './Decision';
+import { draftOf, type Detail, type Draft, type Receipt } from './decisions';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
+import { OrderDraftChange } from './DraftChange';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
+import { SheetMount } from './sheetMount';
 import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';
+import { clearing } from './inView';
 import { Act, actOf, addressOf, adrift, Margin, type Onward } from './Margin';
 import { beside, folded, useMedia } from './media';
 import { fixDraftAt, Objection } from './Objection';
@@ -26,9 +32,12 @@ import { onToField } from './phone';
 import { figure } from './pull';
 import { PullSection, seenPull } from './PullSection';
 import { ResultSection, type ResultStatus } from './ResultSection';
+import { singleKeys } from './singleKeys';
 import { useStill } from './still';
+import { handed, type Waiting } from './waiting';
 import { useWebLink } from './WebLink';
 import { Withdrawn } from './Withdrawn';
+import { questionOf } from './works';
 import type { ChatReference } from './writing';
 
 /** What Fleet reads once more is no longer sure. */
@@ -44,7 +53,7 @@ const stateIn = (step: Step, held: boolean): { look: Look; says: string } => {
 const fade = (row: HTMLElement) => row.toggleAttribute('data-more', row.scrollWidth - row.scrollLeft - row.clientWidth > 1);
 
 /** Writes the heights of what stays in place over the page where its styles read them: what `Tab` reaches always shows whole. */
-function usePinned(box: RefObject<HTMLElement | null>) {
+export function usePinned(box: RefObject<HTMLElement | null>) {
   const [pinned] = useState(() => {
     const parts = new Map<string, HTMLElement>();
     /** All of them are read before one is written: what is read after a writing lays the whole page out again. */
@@ -71,7 +80,7 @@ function usePinned(box: RefObject<HTMLElement | null>) {
   return pinned;
 }
 
-function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) {
+export function PullLink({ pr: { number, url } }: { pr: Pick<NonNullable<OrderRow['pr']>, 'number' | 'url'> }) {
   const { activate, failure } = useWebLink(url);
   return (
     <>
@@ -84,29 +93,30 @@ function PullLink({ pr: { number, url } }: { pr: NonNullable<OrderRow['pr']> }) 
   );
 }
 
-interface Entry {
-  id: Place;
+export interface StepEntry<T extends string = Place> {
+  id: T;
   name: string;
   count?: string;
   look: Look;
   says: string;
 }
-interface Contents {
+type Entry = StepEntry<Place>;
+export interface Contents<T extends string = Place> {
   /** The part that is read. At its top, the whole page is. */
-  readonly at?: Place;
+  readonly at?: T;
   /** The one that the owner asked for, until they go elsewhere on the page. */
-  readonly asked?: Place;
-  ask: (step: Place) => void;
+  readonly asked?: T;
+  ask: (step: T) => void;
   /** After a scroll, or once the page was `drawn` again. */
   track: (drawn?: boolean) => void;
 }
 
-/** The steps of an order: its state, and the contents of its page. A scroll draws nothing else again. */
-function Steps({ ref, row, box, all, go }: { ref: Ref<Contents>; row: Ref<HTMLElement>; box: RefObject<HTMLElement | null>; all: Entry[]; go: (step: Place) => void }) {
-  const [at, read] = useState<Place>(all[0].id);
-  const asked = useRef<{ step: Place; top: number; end: number }>(undefined);
+/** The steps of a work: its state, and the contents of its page. A scroll draws nothing else again. */
+export function Steps<T extends string = Place>({ ref, row, box, all, go }: { ref: Ref<Contents<T>>; row: Ref<HTMLElement>; box: RefObject<HTMLElement | null>; all: StepEntry<T>[]; go: (step: T) => void }) {
+  const [at, read] = useState<T>(all[0].id);
+  const asked = useRef<{ step: T; top: number; end: number }>(undefined);
   /** Where a step leads, on screen, and how far the page goes. The act stays there: the page moves under it. */
-  const placeOf = (step: Place) => {
+  const placeOf = (step: T) => {
     const el = box.current!;
     const part = el.querySelector(`[data-part=order-part][data-step=${step}]`);
     return { step, top: part ? part.getBoundingClientRect().top - el.getBoundingClientRect().top : -el.scrollTop, end: el.scrollHeight - el.clientHeight };
@@ -123,10 +133,16 @@ function Steps({ ref, row, box, all, go }: { ref: Ref<Contents>; row: Ref<HTMLEl
     }
     const edge = el.getBoundingClientRect().top + 130;
     const parts = [...el.querySelectorAll<HTMLElement>('[data-part=order-part][data-step]')].map((part) => ({ step: part.dataset.step, place: part.getBoundingClientRect() }));
-    /** What stands beside the first ones is not under them. */
-    const passed = parts.filter(({ place }) => place.top < edge && place.left < parts[0].place.left + 8);
-    const step = asked.current?.step ?? passed.at(-1)?.step ?? parts[0]?.step;
-    if (all.some(({ id }) => id === step)) read(step as Place);
+    if (!parts.length) return;
+    /** What stands beside the first column is not under it; prefer the first column in visual top order. */
+    const leftEdge = Math.min(...parts.map(({ place }) => place.left));
+    const leftCol = parts
+      .filter(({ place }) => place.left < leftEdge + 8)
+      .sort((a, b) => a.place.top - b.place.top);
+    const passed = leftCol.filter(({ place }) => place.top < edge);
+    const firstVisual = leftCol[0] ?? [...parts].sort((a, b) => a.place.top - b.place.top)[0];
+    const step = asked.current?.step ?? passed.at(-1)?.step ?? firstVisual?.step;
+    if (all.some(({ id }) => id === step)) read(step as T);
   };
   useImperativeHandle(ref, () => ({
     get at() {
@@ -247,11 +263,27 @@ function isNext({ order, seen }: Version, now: Version) {
   );
 }
 
+/** Actionable questions belonging to this order, answered directly inside its sheet. */
+export interface SheetQuestion {
+  items: readonly Waiting[];
+  waits: readonly Waiting[];
+  committed: readonly string[];
+  leftOut: boolean;
+  openQueue?: () => void;
+  reach: (item: Waiting) => () => void;
+  openAll: () => void;
+  memory: Map<string, Draft>;
+  open: (id: string, detail?: Detail) => void;
+  onAnswered: (receipt: Receipt, draft: Draft | undefined, sent: boolean) => void;
+  refresh: () => void;
+}
+
 interface Props {
   scope: Scope;
   order: OrderRow;
   /** What only its own reading has. */
   full?: FullOrder;
+  outcome?: ReactNode;
   /** Its line in the list, another object at each reading. */
   listing: OrderRow;
   /** The same as on its line. */
@@ -271,8 +303,10 @@ interface Props {
   shown: boolean;
   /** It shows as it was read last, and can be over: nothing can be done of it until it is read again. */
   recalled: boolean;
-  /** Leads to the question that its agent asks. */
+  /** Leads to the question that its agent asks, when it cannot be answered inline. */
   answer?: () => void;
+  /** The question that its agent asks, answered inside this sheet. */
+  question?: SheetQuestion;
   /** Leads to what holds every order. */
   blocked?: () => void;
   /** Opens the page of its agent. */
@@ -281,6 +315,8 @@ interface Props {
   start?: () => void;
   /** Back to the page of its space that led to it, when one did. */
   up?: () => void;
+  /** Back gesture for returning to Usine or a project page inside `#factory-pane`. */
+  upGesture?: BackGesture;
   onward: Onward;
   /** The link that led to it, to one of its steps when it names one. */
   aim?: { step?: StepPhase; starts?: boolean };
@@ -294,10 +330,11 @@ interface Props {
 }
 
 /** One order on one page: at the left what it is worth, at the right who works on it and what is left to its owner. */
-export function Sheet({ scope, order, full, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, blocked, work, start, up, onward, aim, arrived, talk, acted, onSent, children }: Props) {
+export function Sheet({ scope, order, full, outcome, listing, state, member, by, now, skew, offline, late, lost, shown, recalled, answer, question, blocked, work, start, up, upGesture, onward, aim, arrived, talk, acted, onSent, children }: Props) {
   const box = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const questionKeys: AnswerKeys = useRef(null);
   const contents = useRef<Contents>(null);
   const pinned = usePinned(box);
   const still = useStill(box, false, () => contents.current?.asked);
@@ -348,7 +385,152 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const { pr, tally, expectations: expected } = version.order;
   const newer = order.tally.versions > tally.versions ? order.tally.versions : undefined;
   const came = newer ? `Version ${newer} est là` : 'Un nouveau commit est là';
+  const mount = useContext(SheetMount);
+  const cardOnScreen = shown && mount >= 0;
+  const visit = Math.max(0, mount);
   const closed = order.closedAt !== null;
+  const orderQid = questionOf(order);
+  const carried = !closed && question ? question.items : [];
+  const [pinnedItem, setPinnedItem] = useState<Waiting>();
+  const [lostItem, setLostItem] = useState<Waiting>();
+  const [remitted, setRemitted] = useState<{ for: string; orderQuestion?: string; text: string; afterMove: boolean }>();
+  const [successor, setSuccessor] = useState<{ of: string; id: string; detail?: Detail }>();
+
+  let currentItem = pinnedItem;
+  let currentLost = lostItem;
+  if (closed) {
+    currentItem = undefined;
+    currentLost = undefined;
+  } else {
+    if (currentLost && carried.some((one) => one.question?.id === currentLost?.question?.id)) currentLost = undefined;
+    if (currentItem?.question?.id) {
+      const same = carried.find((one) => one.question?.id === currentItem?.question?.id);
+      const followed = !same && successor?.of === currentItem.question.id ? successor.id : undefined;
+      if (same) currentItem = same;
+      else if (followed) currentItem = carried.find((one) => one.question?.id === followed) ?? currentItem;
+      else {
+        const goneId = currentItem.question.id;
+        const wasCommitted = !!question?.committed.includes(goneId);
+        const stillInWaits = question?.waits.find(({ key }) => key === currentItem?.key);
+        const hasDraft = !!question && !!draftOf(scope, goneId, question.memory);
+        if (!wasCommitted && cardOnScreen && (hasDraft || stillInWaits)) currentLost = currentItem;
+        currentItem = undefined;
+      }
+    }
+    if (!currentItem && !currentLost && carried.length > 0) currentItem = carried[0];
+  }
+  if (currentItem !== pinnedItem) setPinnedItem(currentItem);
+  if (currentLost !== lostItem) setLostItem(currentLost);
+
+  const inlineQuestion =
+    !closed && question && currentItem?.question?.id
+      ? successor?.of === currentItem.question.id
+        ? {
+            id: successor.id,
+            words: successor.detail?.title ?? successor.detail?.questions[0]?.text ?? currentItem.question.text ?? 'Décision',
+            detail: successor.detail,
+          }
+        : { id: currentItem.question.id, words: currentItem.question.text || 'Décision', detail: undefined }
+      : undefined;
+  const lostQuestion = !closed && question && currentLost?.question ? currentLost : undefined;
+  const lostKnown = lostQuestion && question ? question.waits.find(({ key }) => key === lostQuestion.key) : undefined;
+  const shownId = inlineQuestion?.id;
+  const [cardState, setCardState] = useState({ on: cardOnScreen, id: shownId, follows: false });
+  if (cardState.on !== cardOnScreen || cardState.id !== shownId) {
+    setCardState({
+      on: cardOnScreen,
+      id: shownId,
+      follows: cardOnScreen && cardState.on && !!shownId && cardState.id !== shownId,
+    });
+  }
+  if (
+    remitted &&
+    (closed ||
+      (remitted.afterMove ? !cardOnScreen || !!inlineQuestion : !asks(order) && !inlineQuestion) ||
+      (!!orderQid && orderQid !== remitted.orderQuestion && orderQid !== remitted.for))
+  ) {
+    setRemitted(undefined);
+  }
+  if (successor && (!currentItem?.question?.id || successor.of !== currentItem.question.id)) setSuccessor(undefined);
+  const shownQuestionId = inlineQuestion?.id ?? currentItem?.question?.id;
+  const otherOrderQuestions = carried.filter(
+    (one) => one.question?.id !== currentItem?.question?.id && one.question?.id !== shownQuestionId,
+  );
+  const otherWaits = (question?.waits ?? []).filter(
+    (one) =>
+      one.question?.id !== currentItem?.question?.id &&
+      one.question?.id !== shownQuestionId &&
+      !otherOrderQuestions.includes(one),
+  );
+  const nextQuestions = [...otherOrderQuestions, ...otherWaits];
+  const reachQuestion = question
+    ? (item: Waiting) =>
+        otherOrderQuestions.includes(item)
+          ? () => {
+              setLostItem(undefined);
+              setPinnedItem(item);
+            }
+          : question.reach(item)
+    : undefined;
+  const onSheetAnswered = (receipt: Receipt, draft: Draft | undefined, sent: boolean) => {
+    const delivered = receipt.recipients.length > 0 && receipt.recipients.every(({ state }) => state === 'delivered');
+    const text = !sent
+      ? (handed(receipt.recipients, scope.board, true).join(' ') || 'C’est transmis.')
+      : delivered
+        ? 'Réponse remise'
+        : (handed(receipt.recipients, scope.board, true).join(' ') || 'Réponse remise');
+    setRemitted({ for: inlineQuestion?.id ?? receipt.id, orderQuestion: orderQid, text, afterMove: !sent || !asks(order) });
+    setPinnedItem(undefined);
+    setSuccessor(undefined);
+    question?.onAnswered(receipt, draft, sent);
+    queueMicrotask(() => {
+      if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+    });
+  };
+  const openSheetQuestion = (id: string, detail?: Detail) => {
+    if (currentItem?.question?.id && id !== inlineQuestion?.id) setSuccessor({ of: currentItem.question.id, id, detail });
+    else question?.open(id, detail);
+  };
+  const rescueQuestionFocus = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    return () => {
+      if (el.contains(document.activeElement))
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+        });
+    };
+  }, []);
+  const hasQuestionCard = !!(inlineQuestion || lostQuestion);
+  const [questionSeen, seeQuestion] = useState(true);
+  useLayoutEffect(() => {
+    if (!cardOnScreen || !hasQuestionCard || whole) {
+      seeQuestion(true);
+      return;
+    }
+    const root = box.current;
+    const card = root?.querySelector<HTMLElement>('[data-part=order-part][data-step=question]');
+    if (!root || !card) {
+      seeQuestion(true);
+      return;
+    }
+    const check = () => {
+      const r = root.getBoundingClientRect();
+      const c = card.getBoundingClientRect();
+      if (!r.height || !c.height) return;
+      const top = Math.max(r.top, clearing(root).top);
+      const visible = Math.min(c.bottom, r.bottom) - Math.max(c.top, top);
+      seeQuestion(visible >= Math.min(c.height * 0.35, 64));
+    };
+    check();
+    root.addEventListener('scroll', check, { passive: true });
+    const sizes = new ResizeObserver(check);
+    sizes.observe(root);
+    sizes.observe(card);
+    return () => {
+      root.removeEventListener('scroll', check);
+      sizes.disconnect();
+    };
+  }, [cardOnScreen, hasQuestionCard, inlineQuestion?.id, lostQuestion?.key, whole]);
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
@@ -458,6 +640,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
         ]
       : []),
+    ...(hasQuestionCard ? [{ id: 'question' as const, name: 'Question', look: 'attention' as const, says: markSays.mine }] : []),
     ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan, !!cause) }] : resultEntry ? [resultEntry] : []),
     {
       ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code, !!cause) },
@@ -495,7 +678,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     part.scrollIntoView({ block: 'start' });
     contents.current!.ask(step);
     still.hold();
-    if (!apart) part.querySelector<HTMLElement>('h2')!.focus({ preventScroll: true });
+    if (!apart) part.querySelector<HTMLElement>('h2, h3, [tabindex]')?.focus({ preventScroll: true });
   }
   const page = useRef<HTMLElement>(null);
   const arrive = useEffectEvent(() => {
@@ -558,7 +741,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     flushSync(() => talking(false));
     if (adrift() || document.activeElement?.matches('[data-hides=field] textarea')) heading.current!.focus({ preventScroll: true });
   };
-  useBack(shown && !!up, () => up!(), 'sheet');
+  useBack(shown && !!up, () => up!(), 'sheet', upGesture);
   useBack(shown && whole, close, 'sheet');
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
@@ -614,7 +797,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       </p>
     ) : (
       actOf({
-        order, state, acts, recalled, answer, blocked,
+        order, state, acts, recalled, answer: hasQuestionCard || remitted ? undefined : answer, blocked,
+        question: hasQuestionCard && !questionSeen ? () => go('question') : undefined,
         objection: objectionMode === 'settle' ? { seen: objectionSeen, go: toObjection, fixSent } : undefined,
         next: onward.next,
       })
@@ -655,6 +839,9 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       ref={box}
       aria-label="Ordre"
       data-part="sheet"
+      data-sheet-id={order.id}
+      data-question={hasQuestionCard || undefined}
+      data-question-away={(hasQuestionCard && !questionSeen) || undefined}
       data-talk={whole || undefined}
       data-offline={offline || undefined}
       className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -693,7 +880,16 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </ToolMenu>
             </div>
             <div data-part="name">
-              <h1 ref={heading} tabIndex={-1} className="outline-none">{title}</h1>
+              <h1
+                ref={heading}
+                tabIndex={-1}
+                className="outline-none"
+                onKeyDown={(e) => {
+                  if (inlineQuestion && !whole && /^[1-9]$/.test(e.key) && singleKeys()) questionKeys.current?.(e);
+                }}
+              >
+                {title}
+              </h1>
               <p>
                 {stands ? <b>{stands.word}</b> : tally.versions > 0 ? <b>Version {tally.versions}</b> : !started && !closed && <b>Lancé</b>}
                 {waits ? (
@@ -714,8 +910,64 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go: goNow, falls }} />}
+          {cardOnScreen && hasQuestionCard && question && (
+            <section
+              data-part="order-part"
+              data-step="question"
+              aria-label="Question"
+              className="order-question group/decision"
+            >
+              {lostQuestion?.question ? (
+                <LostDecision
+                  question={lostQuestion.question}
+                  name={lostQuestion.name}
+                  whole={lostQuestion.whole}
+                  thread={lostQuestion.thread}
+                  headingId={`lost-${order.id}`}
+                  at={now}
+                  readOnly={!!lostKnown}
+                  leftOut={question.leftOut}
+                  openQueue={question.openQueue}
+                  saved={lostQuestion.question.id ? draftOf(scope, lostQuestion.question.id, question.memory) : undefined}
+                  next={otherOrderQuestions}
+                  reach={reachQuestion}
+                  openAll={question.openAll}
+                  leave={() => {
+                    flushSync(() => setLostItem(undefined));
+                    if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+                  }}
+                />
+              ) : inlineQuestion ? (
+                <div key={`${inlineQuestion.id}:${visit}`} ref={rescueQuestionFocus}>
+                  <Decision
+                    words={inlineQuestion.words}
+                    comes={cardState.follows}
+                    told={remitted && remitted.for !== inlineQuestion.id ? remitted.text : undefined}
+                    memory={question.memory}
+                    scope={scope}
+                    id={inlineQuestion.id}
+                    initialDetail={inlineQuestion.detail}
+                    open={openSheetQuestion}
+                    onAnswered={onSheetAnswered}
+                    keys={questionKeys}
+                    idle={whole && !sided}
+                    refresh={question.refresh}
+                    next={nextQuestions}
+                    reach={reachQuestion}
+                    openAll={question.openAll}
+                  />
+                </div>
+              ) : null}
+            </section>
+          )}
+          {!hasQuestionCard && remitted && !closed && (
+            <p role="status" data-part="answered" className="order-answered">
+              {remitted.text}
+            </p>
+          )}
           <div className="order-body" data-wide={wide || undefined}>
             <div>
+              {outcome}
               {!started ? (
                 <Plan step={plan} look={stateIn(plan, !!cause).look} order={version.order} by={by} skew={skew} offline={offline} />
               ) : (
@@ -732,7 +984,13 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                   onStatus={setResultStatus}
                 />
               )}
-              <Change step={code} order={version.order} head={known?.head} slot={hold}>
+              <Change
+                step={code}
+                order={version.order}
+                head={known?.head}
+                slot={hold}
+                draft={<OrderDraftChange scope={scope} order={order} member={member} opens={sided ? 1 : 0} />}
+              >
                 {change && (known || held || writing) ? (
                   <PullSection
                     scope={scope}
@@ -748,7 +1006,17 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               </Change>
             </div>
             <div>
-              <Checks step={checks} order={version.order} caution={cautionOf(version.order)} />
+              <Checks
+                step={checks}
+                order={version.order}
+                caution={cautionOf(version.order)}
+                scope={scope}
+                newer={
+                  waits
+                    ? { label: newer ? `Lire la version ${newer}` : 'Lire le nouveau commit', act: toLatest }
+                    : { label: 'Actualiser l’ordre', act: acted, disabled: offline }
+                }
+              />
               <Reviews
                 step={review}
                 order={version.order}

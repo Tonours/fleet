@@ -8,8 +8,6 @@ import { strut } from './strut';
 export interface Unseen {
   /** The last message. */
   latest: boolean;
-  /** What waits for the owner. */
-  request: boolean;
 }
 
 export type Place = ReturnType<typeof createPlace>;
@@ -62,8 +60,8 @@ export function createPlace() {
   let ended = 0;
   /** Where it ended when it was last drawn. */
   let drawn = 0;
-  /** Where it ended when the owner sent the view on: the browser takes some frames to get there. 0 once they do something else. */
-  let goal = 0;
+  /** Where it ended when the owner sent the view on. The browser takes some frames to get there. */
+  let goal: { at: number; endKey: boolean } | undefined;
   /** How far up the owner has gone since they sent something. */
   let away = 0;
   const owner = hand();
@@ -76,7 +74,7 @@ export function createPlace() {
   let frame = 0;
   /** The next look at a page that a key is about to move. */
   let waits = 0;
-  let unseen: Unseen = { latest: false, request: false };
+  let unseen: Unseen = { latest: false };
   let tell = (_: Unseen) => {};
   /** The Chief's summary already placed from its first line, so scrolling down in it is not undone. */
   let placed: Element | null = null;
@@ -94,7 +92,13 @@ export function createPlace() {
     const goes = foot.contains(el) ? !sticks() : !pinned && el.matches('textarea') && opening().contains(el);
     return goes && written.under + written.height > by && written.under + written.height / 2 < by + room;
   };
-  const end = () => main.scrollHeight - main.clientHeight;
+  /** How long the page is. A keyboard on its way pushes the foot under the end of the page, which grows by as much for a moment. */
+  const length = () => {
+    if (!main.parentElement?.hasAttribute('data-clips')) return main.scrollHeight;
+    const pushed = new DOMMatrixReadOnly(getComputedStyle(foot).transform).m42;
+    return Math.max(main.scrollTop + main.clientHeight, main.scrollHeight - Math.max(0, Math.round(pushed)));
+  };
+  const end = () => length() - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
   /** The window has just taken another size: its styles have, its columns come or leave a moment later. */
@@ -164,7 +168,6 @@ export function createPlace() {
     if (follows === 'end' && drawn > ended) return hold();
     const { top: first, bottom } = clearing(main);
     const last = news();
-    const waits = opening().querySelector('[data-part=priority]');
     const next = {
       /** Its button hangs over the field, 40 px high with its margin. */
       latest:
@@ -173,10 +176,9 @@ export function createPlace() {
         bottom - first >= 40 &&
         (last
           ? last.getBoundingClientRect().bottom > bottom + 1
-          : !pinned && !waits && opening().getBoundingClientRect().top > bottom - 40),
-      request: !pinned && !!waits && !says(waits),
+          : !pinned && opening().getBoundingClientRect().top > bottom - 40),
     };
-    if (next.latest === unseen.latest && next.request === unseen.request) return;
+    if (next.latest === unseen.latest) return;
     unseen = next;
     tell(next);
   }
@@ -189,7 +191,7 @@ export function createPlace() {
   /** The Chief's summary when nothing came after it: on a low screen its first line stays in view. */
   function summary() {
     const last = list.lastElementChild;
-    return last?.matches('[data-part=return]') ? last : null;
+    return last?.matches('[data-part=return]') ? last : last?.querySelector('[data-part=return]') ?? null;
   }
 
   function reach() {
@@ -246,13 +248,13 @@ export function createPlace() {
      */
     away = owner.rests ? 0 : away + up;
     owner.went(up);
-    const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    const able = pinned || (!!news() && !answers);
-    /** As far as the page went when the owner sent the view on: what has come under it since is still to follow. */
-    if (able && goal > 1 && Math.abs(goal - main.scrollTop) <= 1) {
-      ended = Math.min(ended, goal);
+    const able = pinned || !!news();
+    /** One step of the End key can cross the old end. A wheel can stop between there and the new end on purpose. */
+    const crossed = goal?.endKey && put < goal.at && main.scrollTop > goal.at;
+    if (able && goal && (crossed || Math.abs(goal.at - main.scrollTop) <= 1)) {
+      ended = Math.min(ended, goal.at);
       /** The view got there. Who comes back to that place later, by the scroll bar, reads there. */
-      goal = 0;
+      goal = undefined;
     }
     /** What comes next does not take them back, however near the end they still are. */
     const near = able && !owner.climbs && Math.min(ended, end()) - main.scrollTop < 48;
@@ -352,7 +354,6 @@ export function createPlace() {
   /** What waits shows from its first line. With columns the conversation under it does not move. */
   function request() {
     if (hidden()) return;
-    opening().querySelector('[data-part=priority]')?.scrollTo(0, 0);
     if (!pinned) {
       follows = 'request';
       reach();
@@ -440,7 +441,7 @@ export function createPlace() {
     },
     attach(conversation: HTMLElement, field: HTMLElement, changed: (unseen: Unseen) => void) {
       [list, main, foot, tell] = [conversation, conversation.closest('main')!, field, changed];
-      support = strut(main, list);
+      support = strut(main, list, length);
       /** Before the observers of this place: they read the heights that it corrects. */
       messages = offscreen(main, list);
       start();
@@ -455,7 +456,9 @@ export function createPlace() {
       main.addEventListener('scroll', read, { passive: true });
       for (const act of ['pointerdown', 'focusin']) main.addEventListener(act, touch);
       const aim = (act: Event) => {
-        goal = sendsOn(act) ? drawn : 0;
+        goal = drawn > 1 && sendsOn(act)
+          ? { at: drawn, endKey: act instanceof KeyboardEvent && act.key === 'End' }
+          : undefined;
       };
       const free = owner.attach(main);
       for (const act of ['keydown', 'wheel', 'pointerdown']) main.addEventListener(act, aim, { passive: true });

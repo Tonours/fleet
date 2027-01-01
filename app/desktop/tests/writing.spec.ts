@@ -64,10 +64,13 @@ async function unfold(text: Locator, by: Locator) {
 }
 
 async function pull(page: Page) {
-  await visit(page, 'Mes PR');
-  const result = page.getByRole('button', { name: 'Voir le résultat' });
-  await unfold(result, page.getByText('Affiner les droits'));
-  await result.click();
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
+  await entry.click();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -76,7 +79,7 @@ const places: Record<string, Place> = {
   'a message to Fleet': {
     reach: async (page) => page.locator('[data-part=composer]'),
     act: 'Envoyer',
-    texts: { 'Message à Fleet': 8192 },
+    texts: { 'Message au Chief': 8192 },
     rows: [8],
     message: true,
   },
@@ -101,7 +104,6 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { 'Autre réponse': 4096 },
-    rows: [12],
   },
   'a detail beside a choice': {
     async reach(page) {
@@ -112,7 +114,6 @@ const places: Record<string, Place> = {
     },
     act: 'Continuer',
     texts: { [precision]: 4096 - '[grey] Griser le bouton Exporter\n'.length },
-    rows: [12],
   },
   'an answer from the day': {
     async reach(page) {
@@ -166,7 +167,7 @@ const places: Record<string, Place> = {
         },
       }),
     async reach(page) {
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
       await find(page, 'Toutes les demandes');
       await page.locator('[data-reference]').first().click();
       const question = page.getByRole('region', { name: 'Proposition' });
@@ -330,7 +331,7 @@ test('What is too long is red on its own words in a narrower box, once it scroll
   await deaf(page);
   await page.setViewportSize({ width: 1280, height: 900 });
   await open(page, undefined, true, true);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   const says = page.locator('.composer-box > small');
   /** `up` from the end of the text. */
   const first = async (up = 0) => {
@@ -377,10 +378,11 @@ test('What is too long is red on its own words in a narrower box, once it scroll
 });
 
 test('What is too long takes its red when the hand rests, and loses it with the letters that a held key takes away', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 900 });
   await deaf(page);
   await page.clock.install();
   await open(page, undefined, true, true);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('a'.repeat(8181) + '\n' + 'a'.repeat(10 + 5));
   await field.evaluate((el) => (el.scrollTop = el.scrollHeight));
   await expect.poll(async () => (await tinted(page, field)).length).toBe(2);
@@ -485,7 +487,7 @@ test('What a field says of its limit comes into view, wherever one writes in the
 /** The daemon counts the blanks that end a message, not those that end a reason, and several in a sentence as one. */
 for (const [name, text, end] of [
   ['why an order waits', 'Pourquoi', 'aaa\n\n'],
-  ['a message to Fleet', 'Message à Fleet', 'aaa\n\n'],
+  ['a message to Fleet', 'Message au Chief', 'aaa\n\n'],
   ['an answer', 'Autre réponse', 'aaa'],
   ['an order', 'Résultat attendu', 'a\n\n\na'],
 ] as const)
@@ -545,9 +547,12 @@ for (const name of ['a message to Fleet', 'an answer', 'an order'])
     expect(end.lines[0]).toBeLessThan(0.9);
     for (const one of end.lines.slice(1)) expect(one).toBeGreaterThan(0.99);
     for (let i = 0; i < 20; i++) await field.press('ArrowUp');
-    await expect.poll(() => goesOn(field)).toMatchObject({ over: true, under: true, drawn: true });
-    expect((await goesOn(field)).thread).toBeGreaterThan(40);
-    expect((await goesOn(field)).thread).toBeLessThan(80);
+    await expect(async () => {
+      const state = await goesOn(field);
+      expect(state).toMatchObject({ over: true, under: true, drawn: true });
+      expect(state.thread).toBeGreaterThan(40);
+      expect(state.thread).toBeLessThan(80);
+    }).toPass({ timeout: 5000 });
     expect(await inside(field)).toBeGreaterThanOrEqual(16);
 
     await field.evaluate((el) => (el.scrollTop = 0));
@@ -575,7 +580,7 @@ test('A text ends on a whole line in a low window too, and fades there until the
   await deaf(page);
   await page.setViewportSize({ width: 1000, height: 820 });
   await open(page, undefined, true, true);
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Une ligne\n'.repeat(6) + 'La dernière');
   expect(await lines(field)).toBe(7);
   for (const height of [420, 380, 340, 300]) {
@@ -607,7 +612,7 @@ for (const [name, one] of Object.entries(places))
       if (await over.count()) await page.keyboard.press('Escape');
       await expect(over).toHaveCount(0, { timeout: 500 });
     }).toPass();
-    for (const name of ['Reviews', 'Fleet'] as const) await visit(page, name);
+    for (const name of ['Reviews', 'Aujourd’hui'] as const) await visit(page, name);
     await is(4);
     await page.reload();
     await is();
@@ -734,7 +739,7 @@ test('a message to Fleet stays where the owner writes it when the line over it w
     needsYou.questions = { items: [], more: 0 };
   };
   const rig = await open(page, quiet, true, true, { prepare: (chat) => seedMessages(chat, 1) });
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Un mot');
   await stays(field, (is) => connected(page, rig, !is));
 });
@@ -767,30 +772,20 @@ const lists: Parameters<typeof open>[1] = ({ prs }) => {
   prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
 };
 
-test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 410 });
+test('A filter in Reviews stays where the owner writes it and clears the pinned head', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 410 });
   const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
+  await visit(page, 'Reviews');
+  const field = page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true });
   await field.fill('a');
   await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
   await stays(field, (is) => late(page, rig, is));
 
-  /** With columns its head is pinned, and goes down with its page. */
   await page.setViewportSize({ width: 1280, height: 820 });
-  const head = page.getByRole('region', { name: 'Mes PR' }).locator('[data-part=head]');
+  const head = page.getByRole('region', { name: 'Reviews' }).locator('[data-part=head]');
   await put(page.getByRole('main'), field, head, 10);
   await late(page, rig, true);
   await expect.poll(() => under(field, head)).toBe(0);
-});
-
-test('What is beside a filter that its page cannot move does not go under its head', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Reviews');
-  await page.getByRole('searchbox', { name: 'Filtrer les reviews' }).filter({ visible: true }).fill('a');
-  await late(page, rig, true);
-  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('A page goes down under a strip, with its first lines, once nobody writes there', { tag: '@flow' }, async ({ page }) => {
@@ -833,7 +828,7 @@ test('A strip pushes no answer under the top of its conversation', { tag: '@flow
   seedMessages(rig.chat, 6);
   await poll(page);
   await expect(page.getByRole('article').filter({ hasText: 'Tour 5' })).toBeAttached();
-  const main = page.getByRole('main');
+  const main = page.locator('[data-part=day]');
   const under = async () => (await topOf(field)) - (await topOf(main));
   await main.evaluate((el, by) => (el.scrollTop += by), (await under()) - 10);
   await expect.poll(under).toBe(10);
@@ -888,10 +883,9 @@ test('the works stay under the finger while less than half of an answer shows ov
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
+  await page.locator('[data-part=day] input[type=radio]').first().focus();
   await late(page, rig, true);
-  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('What the owner reads stays there too, far under what they write', { tag: '@flow' }, async ({ page }) => {
@@ -1136,7 +1130,7 @@ for (const found of ['by the check', 'later'])
         : q.operation
           ? answers.then(() => (found === 'later' ? 'timeout' : handle(q)))
           : handle(q)) as never;
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = page.getByRole('textbox', { name: 'Message au Chief' });
     await field.fill('Classe le dossier.');
     await field.press('Enter');
     const check = page.getByRole('button', { name: /^Vérifi/ });
@@ -1156,7 +1150,7 @@ test('A message to Fleet whose receipt another window found is not given back to
   const rig = await open(page, undefined, true, true);
   const { handle } = rig.chat;
   rig.chat.handle = (q) => (q.message ? handle(q) && 'timeout' : q.operation ? 'timeout' : handle(q));
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Classe le dossier.');
   await field.press('Enter');
   await expect(page.getByText(/^Envoi à vérifier/)).toBeVisible();
@@ -1188,9 +1182,8 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    await expect(resume).toBeEnabled();
-    /** A question that leaves by itself takes what is pressed for 300 ms. */
-    await page.waitForTimeout(300);
+    // Wait until the list enables Resume and the closing dialog uncovers it.
+    await resume.click({ trial: true });
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();
@@ -1206,7 +1199,7 @@ for (const on of ['a computer', 'a phone'])
       field.evaluate((el: HTMLElement) => [el.spellcheck, ...['autocorrect', 'autocapitalize', 'autocomplete'].map((name) => el.getAttribute(name))]);
     const prose = on === 'a phone' ? [true, null, null, null] : [false, 'off', null, null];
     const verbatim = [false, 'off', 'none', 'off'];
-    expect(await told(page.getByLabel('Message à Fleet'))).toEqual(prose);
+    expect(await told(page.getByLabel('Message au Chief'))).toEqual(prose);
     const form = await newOrder(page);
     expect(await told(form.getByLabel('Demande'))).toEqual(prose);
     await form.getByLabel('Demande').fill('Réparer la page');
@@ -1334,7 +1327,7 @@ test('a large message covers the pinned question, keeps the reply and gives Esca
   });
   const box = await found['a message to Fleet'](page);
   const field = box.getByRole('textbox');
-  const question = page.locator('[data-part=opening] [data-part=ask-decision]').first();
+  const question = page.locator('[data-part=opening]').first();
   await expect(question).toBeVisible();
   await field.fill('La ligne\n'.repeat(40));
   await expect.poll(async () => (await writing(field)).talk).toBeGreaterThan(0);
@@ -1446,7 +1439,6 @@ test('a large message rises from the foot and gets out of the way of a control b
     for (const move of document.getAnimations()) if (!(move instanceof CSSAnimation)) move.pause();
   });
   const foot = page.locator('[data-part=composer]');
-  await expect(page.locator('[data-part=opening] [data-part=ask-decision]').first()).toBeVisible();
   await expect(box.locator('[data-part=rising-edge]')).toBeVisible();
   await expect.poll(() => foot.evaluate((el) =>
     el.getAnimations().some(({ effect }) => {
@@ -1464,14 +1456,14 @@ test('a large message rises from the foot and gets out of the way of a control b
 for (const [name, find] of Object.entries(found)) {
   test(`the box of ${name} has one shape, empty, opened and written in, and grows upwards by whole lines`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);
+    const fleet = name === 'a message to an agent' ? await shape(await found['a message to Fleet'](page)) : undefined;
     const box = await find(page);
     await expect(box).toBeVisible();
     const rest = await shape(box);
     const [left, top, right, bottom] = rest.box;
     expect(rest, 'its words, one line and its act').toMatchObject({ words: [12, 12], text: '16px/24px', act: [8, 8, 32, 32], key: [46, 17, 14, 14] });
     expect(bottom - top).toBe(80);
-    if (name === 'a message to an agent') {
-      const fleet = await shape(await found['a message to Fleet'](page));
+    if (fleet) {
       expect({ ...fleet, box: fleet.box.map((edge, i) => (i % 2 ? edge : rest.box[i])) }, 'one for all').toEqual(rest);
     }
     await box.click({ position: { x: 40, y: 20 } });
@@ -1592,12 +1584,9 @@ test('In a narrower column a message to Fleet gives up how to start a line, then
     return all;
   });
   expect(states.filter((state, i) => state !== states[i - 1])).toEqual(['whole whole whole', 'none whole whole', 'none none whole', 'none none part']);
-  await page.getByRole('separator', { name: 'Largeur de la première colonne' }).hover();
-  await page.mouse.down();
-  await page.mouse.move(0, 450);
-  await page.mouse.up();
+  await page.setViewportSize({ width: 1280, height: 900 });
   const { width } = (await box.boundingBox())!;
-  expect(states[480 - Math.floor(width)], `the narrowest that the owner makes it, ${width} px`).toBe('none whole whole');
+  expect(states[480 - Math.floor(width)], `the Chief rail beside the day, ${width} px`).toBe('none whole whole');
 });
 
 for (const [name, mimeType] of [['notes.txt', 'text/plain'], ['plan.png', 'image/png']])
@@ -1647,7 +1636,7 @@ async function cost(field: Locator) {
 test('A letter to Fleet costs as much under a long talk as under none', { tag: '@flow' }, async ({ page }) => {
   await counted(page);
   const { chat } = await open(page, undefined, true, true);
-  const field = page.getByLabel('Message à Fleet');
+  const field = page.getByLabel('Message au Chief');
   const alone = await cost(field);
   expect(alone).toBeGreaterThan(0);
   seedMessages(chat, 20);
@@ -1687,11 +1676,11 @@ test('A letter to the agent of an order costs as much under its whole thread as 
 
 test('A letter typed as its field gets wider leaves it as high as its text', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  const field = page.getByLabel('Message à Fleet');
+  const field = page.getByLabel('Message au Chief');
   const height = () => field.evaluate((el) => el.clientHeight);
   const line = await height();
   await field.evaluate((el) => void (el.style.width = '10rem'));
-  await field.fill('Un message qui tient sur une seule ligne');
+  await field.fill('Un message sur une ligne');
   await expect.poll(height).toBeGreaterThan(line);
   /** Both within one frame: the size of the field is told to nobody in between. */
   await field.evaluate((el) => {
@@ -1704,7 +1693,7 @@ test('A letter typed as its field gets wider leaves it as high as its text', { t
 
 test('The first letter gives back the lines that the hint of its field took', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  const field = page.getByLabel('Message à Fleet');
+  const field = page.getByLabel('Message au Chief');
   const height = () => field.evaluate((el) => el.clientHeight);
   const line = await height();
   await field.evaluate((el) => void (el.style.width = '5rem'));
@@ -1715,7 +1704,7 @@ test('The first letter gives back the lines that the hint of its field took', { 
 
 test('A field is as high as its text once the font of its letters is there', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true);
-  const field = page.getByLabel('Message à Fleet');
+  const field = page.getByLabel('Message au Chief');
   const height = () => field.evaluate((el) => el.clientHeight);
   const line = await height();
   // These letters have a file of their own, asked for with the first one. What stands in for them is twice as wide.
@@ -1726,13 +1715,13 @@ test('A field is as high as its text once the font of its letters is there', { t
     await font;
     await route.fallback();
   });
-  await field.fill('ł'.repeat(100));
+  await field.fill('ł'.repeat(42));
   await expect.poll(height).toBeGreaterThan(line);
   come();
   await expect.poll(height).toBe(line);
 });
 
-for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message à Fleet']])
+for (const [name, text] of [['an answer', 'Autre réponse'], ['a message to Fleet', 'Message au Chief']])
   test(`a candidate dropped with Escape leaves ${name} as it was`, { tag: '@flow' }, async ({ page }) => {
     await start(page, places[name]);
     const field = (await places[name].reach(page)).getByLabel(text);

@@ -2,52 +2,43 @@ import { PullLink } from './WebLink';
 import { Markdown } from './Markdown';
 import { usePoll } from './pollClock';
 import { PullTitle } from './Titles';
+import { PersonalDetail, type ReviewSheetInfo } from './PersonalDetail';
 import {
-  ArrowUpRight,
-  ChevronRight,
   CircleCheck,
   CircleDashed,
   CircleX,
   Search,
 } from 'lucide-react';
-import { Fragment, useMemo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useMemo, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { Disclosure } from '#components/disclosure';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 import { Input } from '#components/ui/input';
-import { dated, dateLabel, failureOf, failures } from './board';
+import { useBack, type BackGesture } from './back';
+import { dateLabel, failureOf, failures } from './board';
 import {
   label,
   pullKey,
   type Attempt,
   type HistoryPage,
+  type Personal as PersonalPull,
   type Reading,
   type Scope,
   type Watch,
 } from './desktop';
+import { composing } from './dialogue';
+import type { Tabs } from './inHand';
+import { githubStaleAt, isFullHead, reconcileSheets } from './lonePull';
+import { behindModal } from './modal';
 import type { Loaded } from './Palette';
 import type { DiscussionAction } from './Conversation';
+import { identity } from './requests';
 import { githubDate, heading, sentence } from './Work';
 import { ReviewTracking } from './ReviewTracking';
-import { pullHeading } from './names';
 
 const plain = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-
-function useDesktop() {
-  const [desktop, setDesktop] = useState(() =>
-    typeof matchMedia === 'function' ? matchMedia('(min-width: 64rem)').matches : false,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== 'function') return;
-    const mq = matchMedia('(min-width: 64rem)');
-    const sync = () => setDesktop(mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
-  }, []);
-  return desktop;
-}
 
 function ReviewStepIcon({ status }: { status: 'ok' | 'bad' | 'wait' }) {
   if (status === 'bad') return <CircleX aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />;
@@ -140,6 +131,7 @@ function Outcome({ run, at, latest }: { run: ReviewRun; at: string; latest?: str
   return (
     <div
       data-part="outcome"
+      data-target={'outcome:' + run.id}
       className="rounded-lg border border-border bg-surface-subtle/50 px-4 py-3"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -216,8 +208,23 @@ function assess(group: ReviewGroup) {
     : current.length > 1 ? 'Plusieurs essais sur cette révision'
     : group.observations.some((w) => w.state === 'running') ? 'Analyse en cours'
     : 'Suivi automatique';
-  return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed };
+  const done =
+    !failed &&
+    (current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed')) ||
+      group.observations.some((w) => w.state === 'done' || w.state === 'reviewed'));
+  return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed, done };
 }
+
+/** The pull requests that Fleet follows, and whether the review of each one came to its end with nothing left to check. */
+export const followedReviews = (board: Reading, history: Attempt[]) =>
+  new Map(
+    grouped(board, history)
+      .filter(({ runs, observations }) => runs.length + observations.length > 0)
+      .map((group) => {
+        const { done, causes } = assess(group);
+        return [pullKey('personal', group), done && !causes.length] as const;
+      }),
+  );
 
 function Summary({ item }: { item: ReturnType<typeof assess> }) {
   const { current, candidates, observationFailed, headline } = item;
@@ -356,44 +363,61 @@ export function Reviews({
   stop,
   retry,
   active,
+  visible = active,
   loaded,
   pages,
   setPages,
   jump,
-  readAnother,
+  held = [],
+  tab,
+  open: openReview,
   chose,
   onReading,
   talkAbout,
+  onSent,
+  ...rest
 }: Scope & {
   retry: () => void;
   active: boolean;
+  visible?: boolean;
   /** What this space currently lists, for the palette. */
   loaded: RefObject<Loaded[]>;
   /** The older attempts that it was asked for: the bar tells of them too. */
   pages: HistoryPage[];
   setPages: (pages: HistoryPage[]) => void;
-  jump?: { target?: string };
-  /** Called when this space shows another review than the last one read. */
-  readAnother: () => void;
-  /** The owner chooses another review. */
+  jump?: { target?: string; seq?: number; here?: boolean };
+  /** What the owner has in hand: each open colleague PR keeps its mounted sheet. */
+  held?: Tabs;
+  /** The review tab currently shown on the sheet, if any. */
+  tab?: string;
+  /** Opens a colleague PR from a row of « Reviews » as a work on the shared sheet. */
+  open?: (pr: { repo: string; number: number }) => void;
+  /** The owner leaves the open review sheet for the list. */
   chose: () => void;
   onReading: (pull?: string) => void;
   talkAbout?: DiscussionAction;
+  onSent?: () => void;
 }) {
-  const desktop = useDesktop();
+  const scope: Scope = { board, target, disabled, stop, ...rest };
   const d = board.desktop;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [onlyCheck, setOnlyCheck] = useState(false);
-  const [selectedPull, setSelectedPull] = useState('');
+  const [picked, pick] = useState(jump?.target ?? '');
   const [lastJump, setLastJump] = useState<typeof jump>();
   if (lastJump !== jump) {
     setLastJump(jump);
-    if (jump?.target?.startsWith('reviews:')) setSelectedPull(jump.target);
-    setQuery('');
-    setOnlyCheck(false);
+    if (jump?.target?.startsWith('reviews:')) pick(jump.target);
+    if (!jump?.here) {
+      setQuery('');
+      setOnlyCheck(false);
+    }
   }
+  const requestsRead = useRef(false);
+  const knownRequests = useRef(new Map<string, { requested: NonNullable<ReviewGroup['requested']>; at: string }>());
+  const listRef = useRef<HTMLDivElement>(null);
+  const missingRef = useRef<HTMLParagraphElement>(null);
   const pending = useRef(false);
   const live = useRef(true);
   const rotation = useRef(0);
@@ -405,6 +429,14 @@ export function Reviews({
   const archive = previous.current === key ? pages : [];
   const next = (archive.at(-1) ?? d.history).next;
   const requests = board.prs?.requests;
+  const requestsUnavailable = !requests;
+  if (requests) {
+    const at = board.prs?.readAt ?? board.at;
+    requestsRead.current = true;
+    knownRequests.current = new Map(
+      requests.map((r) => [pullKey('reviews', r), { requested: { title: r.title, author: r.author }, at }]),
+    );
+  }
   const items = useMemo(() => grouped(
     board,
     archive.flatMap((page) => page.items),
@@ -489,45 +521,71 @@ export function Reviews({
       void load(rotation.current++ % pages.length);
     }
   }, [d.history, active, poll]);
-  // Pin even the initial detail. Only a deliberate change of filter or destination
-  // can choose another row when a reading changes the order or drops the selection.
-  const ordered = sections.flatMap(([, list]) => list);
-  const selected = selectedPull
-    ? ordered.find(item => pullKey('reviews', item.group) === selectedPull)
-    : ordered[0];
-  const group = selected?.group;
-  useLayoutEffect(() => {
-    if (active && desktop && d.dialogue && group && !selectedPull) {
-      setSelectedPull(pullKey('reviews', group));
-    }
-  }, [active, desktop, d.dialogue, group, selectedPull]);
-  // Only the reader changes the review shown here. Another one is read from its title.
-  const shown = active && desktop && d.dialogue && group ? pullKey('reviews', group) : undefined;
-  const showing = shown && group ? pullKey('personal', group) : undefined;
+
+  const [drawn, draw] = useState<readonly { key: number; tab?: string; item: (typeof items)[number] }[]>([]);
+  const chosen = picked ? items.find((item) => pullKey('reviews', item.group) === picked) : undefined;
+  const known = drawn.map(({ item }) => item).find((item) => pullKey('reviews', item.group) === picked);
+  const sheetOpen = !!d.dialogue && !!tab;
+  // An unavailable requests poll cannot establish that an open review left the list,
+  // but a request already removed by a complete reading must never come back on a later null.
+  const selected = !tab ? undefined : (chosen ?? (requestsUnavailable && known && knownRequests.current.has(picked) ? known : undefined));
+  const selection = selected && pullKey('reviews', selected.group);
+  const removed = sheetOpen && !!picked && !selected;
+  const showing = sheetOpen && selected ? pullKey('personal', selected.group) : undefined;
   useLayoutEffect(() => {
     if (active) onReading(showing);
   }, [active, onReading, showing]);
-  const lastShown = useRef(shown);
+
+  const { kept, page, changed } = reconcileSheets(drawn, {
+    held,
+    tab,
+    visible,
+    selected,
+    keyOf: (item) => pullKey('reviews', item.group),
+    pullOf: (item) => pullKey('personal', item.group),
+    fresh: (item) => items.find((next) => pullKey('reviews', next.group) === pullKey('reviews', item.group)),
+  });
+  if (changed) draw(kept);
+
+  const backToList = () => {
+    const targetPull = selection ?? picked;
+    flushSync(chose);
+    const row = targetPull
+      ? listRef.current?.querySelector<HTMLElement>(`button[data-target="${CSS.escape(targetPull)}"]`)
+      : undefined;
+    (row ?? listRef.current?.querySelector<HTMLElement>('h1'))?.focus({ preventScroll: true });
+  };
+  const up = jump?.here ? backToList : undefined;
+  const upGesture: BackGesture | undefined = up
+    ? {
+        kind: 'page',
+        peek: () => ({
+          open() {
+            if (matchMedia('(min-width: 75rem)').matches) return null;
+            const split = listRef.current?.closest<HTMLElement>('[data-part=split]');
+            const mainPane = listRef.current?.closest<HTMLElement>('#main-pane');
+            if (!split || !mainPane) return null;
+            return { container: split, front: mainPane, under: null };
+          },
+          close() {},
+        }),
+      }
+    : undefined;
+  useBack(active && !!d.dialogue && sheetOpen && removed && !!up, () => up!(), 'sheet', upGesture);
   useLayoutEffect(() => {
-    if (!shown || shown === lastShown.current) return;
-    if (lastShown.current) readAnother();
-    lastShown.current = shown;
-  }, [shown, readAnother]);
-  const missing = selectedPull && !selected && (
-    <p role="status" className="px-6 py-4 text-sm/5">
-      {items.some(item => pullKey('reviews', item.group) === selectedPull)
-        ? 'Cette review ne correspond plus au filtre.'
-        : 'Review absente du dernier relevé.'}
-    </p>
-  );
+    if (!active || !d.dialogue || !sheetOpen || !removed) return;
+    const focused = document.activeElement;
+    if (focused === document.body || !focused?.getClientRects().length) {
+      missingRef.current?.focus({ preventScroll: true });
+    }
+  }, [active, d.dialogue, sheetOpen, removed]);
+
   function search(text: string) {
     setQuery(text);
-    setSelectedPull('');
     chose();
   }
   function filter(check: boolean) {
     setOnlyCheck(check);
-    setSelectedPull('');
     chose();
   }
   const byState = (attentionCount > 0 || onlyCheck) && (
@@ -545,229 +603,260 @@ export function Reviews({
       ))}
     </div>
   );
-  if (desktop && d.dialogue && items.length > 0) {
-    const latestSha = selected?.candidates.length === 1 ? selected.candidates[0] : undefined;
-    const shortSha = latestSha ? latestSha.slice(0, 9) : undefined;
+
+  function buildReviewProps(item: (typeof items)[number]): { pr: PersonalPull; info: ReviewSheetInfo } {
+    const { group } = item;
+    const cached = requestsUnavailable ? knownRequests.current.get(pullKey('reviews', group)) : undefined;
+    const requested = group.requested ?? cached?.requested;
+    const requestsAt = requestsUnavailable ? (cached?.at ?? githubStaleAt(board) ?? board.prs?.readAt ?? board.at) : undefined;
+    const latestSha = item.candidates.length === 1 && isFullHead(item.candidates[0]) ? item.candidates[0] : null;
+    const failed = item.observationFailed || item.current.some((r) => r.failed);
+    const done = !requestsUnavailable && item.done;
+    const revisionLabel = item.candidates.length > 1 ? unknownOrder : item.candidates.length === 0 ? 'Révision inconnue' : undefined;
+    const pr: PersonalPull = {
+      repo: group.repo,
+      number: group.number,
+      title: requested?.title ?? '',
+      fact: item.headline,
+      head: latestSha,
+      updatedAt: item.latest?.at ?? null,
+      forYou: !!requested || item.causes.length > 0,
+    };
+    const tracking = (
+      <ReviewTracking>
+        <h3 className="m-0 mb-3 text-sm font-semibold text-foreground">Suivi automatique</h3>
+        <div className="space-y-4">
+          {group.observations.map((w, i) => {
+            const bad = w.state === 'failed';
+            const ok = w.state === 'done' || w.state === 'reviewed';
+            return (
+              <div key={'obs:' + i} data-target={'obs:' + i} className="flex items-start gap-3">
+                <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <strong className={bad ? 'text-sm text-destructive' : 'text-sm text-foreground'}>
+                      Observation · {label(w.state)}
+                    </strong>
+                    {w.seenAt && <time className="text-xs">{dateLabel(w.seenAt, board.at)}</time>}
+                  </div>
+                  <p className="mt-1 mb-0 break-all font-mono text-xs text-muted-foreground">
+                    {w.sha || 'Révision inconnue'}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+          {item.current.map((run) => (
+            <Outcome key={run.id} run={run} at={board.at} />
+          ))}
+          {!group.observations.length && !item.current.length && (
+            <p className="m-0 text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
+          )}
+        </div>
+        {group.runs.length > item.current.length && (
+          <Disclosure className="mt-4 border-t border-b-0 pt-3" item summary="Essais précédents">
+            {group.runs
+              .filter((r) => !item.candidates.includes(r.head))
+              .map((run) => (
+                <Outcome key={run.id} run={run} at={board.at} latest={item.latest?.head ?? undefined} />
+              ))}
+          </Disclosure>
+        )}
+      </ReviewTracking>
+    );
+    return {
+      pr,
+      info: {
+        requested,
+        requestsUnavailable,
+        requestsAt,
+        causes: item.causes,
+        failed,
+        done,
+        headline: item.headline,
+        advice: intervention(item.causes),
+        revisionLabel,
+        trackingCount: group.observations.length + item.current.length,
+        latestAt: item.latest?.at ?? undefined,
+        tracking,
+      },
+    };
+  }
+
+  if (d.dialogue) {
     return (
-      <div
-        data-anchor
-        data-part="reviews-desk"
-        data-interactive="true"
-        className="decision-desk grid grid-cols-[var(--list)_minmax(0,1fr)_var(--state)]"
-      >
-        <aside
-          aria-label="Liste des reviews"
-          className="sticky top-0 flex h-[100cqh] flex-col border-r pb-4"
+      <>
+        <div
+          ref={listRef}
+          hidden={sheetOpen}
+          data-anchor
+          data-interactive="true"
+          data-part="reviews-desk"
         >
-          <div data-part="head" className="gutter">
-            <h1 className="mr-auto outline-none">Reviews</h1>
+          <div data-part="head" className="-mx-(--inset)">
+            <h1 tabIndex={-1} className="mr-auto outline-none">Reviews</h1>
             <span aria-hidden className="text-sm text-muted-foreground tabular-nums">
               {items.length}
             </span>
           </div>
-          <div className="pt-6" />
-          {!requests && (
-            <StatusLabel as="p" tone="warning" className="mx-(--inset) mt-0 mb-2 text-sm/5">
-              Demandes GitHub indisponibles · {githubDate(board)}
-            </StatusLabel>
-          )}
-          {gaps.length > 0 && (
-            <p data-part="gaps" className="mx-(--inset) mt-0 mb-2 text-sm/5">
-              Relevé incomplet · {gaps.join(' · ')}
-            </p>
-          )}
-          {(items.length > 6 || query.length > 0 || onlyCheck) && (
-            <div className="mb-2 shrink-0 space-y-2 px-(--inset)">
-              <div className="relative">
-                <Search
-                  aria-hidden
-                  className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
-                />
-                <Input
-                  type="search"
-                  aria-label="Filtrer les reviews"
-                  placeholder="Filtrer les reviews…"
-                  className="pl-8"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-              </div>
-              {byState}
-            </div>
-          )}
-          <div className="scroller min-h-0 flex-1 overscroll-contain">
-            {sections.map(
-              ([name, rows]) =>
-                rows.length > 0 && (
-                  <section key={name} className="mb-4">
-                    <h2 className="m-0 mt-2 mb-1 flex items-baseline justify-between px-(--inset) text-xs font-medium text-muted-foreground">
-                      <span>{name}</span>
-                      <span aria-hidden className="tabular-nums">
-                        {rows.length}
-                      </span>
-                    </h2>
-                    {rows.map((item) => {
-                      const key = pullKey('reviews', item.group);
-                      const activeRow = selected === item;
-                      return (
-                        <Button
-                          key={key}
-                          data-item
-                          data-target={pullKey('reviews', item.group)}
-                          variant="ghost"
-                          size="row"
-                          aria-current={activeRow ? 'true' : undefined}
-                          className="desk-row"
-                          onClick={() => {
-                            setSelectedPull(key);
-                            if (!activeRow) chose();
-                          }}
-                        >
-                          <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-                            <span className="min-w-0">{item.group.repo}</span>
-                            <span className="shrink-0 tabular-nums">#{item.group.number}</span>
-                          </span>
-                          <span className="block text-sm/5 font-semibold text-foreground">
-                            {item.group.requested?.title ? (
-                              <PullTitle text={item.group.requested.title} />
-                            ) : (
-                              item.group.pull
-                            )}
-                          </span>
-                          <span className="mt-1 block whitespace-normal text-xs">
-                            <Summary item={item} />
-                          </span>
-                        </Button>
-                      );
-                    })}
-                  </section>
-                ),
+          <div data-part="feed-column" className="max-w-(--measure) py-6">
+            {requests ? (
+              <p data-anchor className="m-0 text-sm text-muted-foreground">
+                {requests.length >= 50
+                  ? '50+ demandes · liste limitée aux 50 plus anciennes'
+                  : requests.length +
+                    (requests.length === 1 ? ' demande' : ' demandes') +
+                    ' parmi les 50 plus anciennes'}
+              </p>
+            ) : (
+              <StatusLabel as="p" tone="warning" className="m-0 text-sm/5">
+                Demandes GitHub indisponibles · {githubDate(board)}
+              </StatusLabel>
             )}
-            {!filtered.length && (
-              <p role="status" className="px-(--inset) py-3 text-xs">
-                Aucune review ne correspond à ce filtre.
+            {gaps.length > 0 && (
+              <p data-part="gaps" className="mt-2 mb-0 text-sm/5">
+                Relevé incomplet · {gaps.join(' · ')}
               </p>
             )}
-          </div>
-          <div className="mt-2 shrink-0 border-t border-border px-(--inset) pt-3 text-xs text-muted-foreground">
-            <p className="m-0">{d.history.total} enregistrements conservés</p>
-            {error && <p role="status">{error}</p>}
-            {next && (
-              <Button
-                variant="outline"
-                className="mt-2"
-                aria-disabled={disabled || busy}
-                during="Lecture…"
-                onClick={() => load(archive.length)}
-              >
-                Charger les anciens essais
-              </Button>
-            )}
-          </div>
-        </aside>
-        {missing}
-        {selected && group && <Fragment key={pullKey('reviews', group)}>
-          <section
-            aria-label="Détail de la review"
-            className="min-w-0 px-(--inset) pb-6 min-h-[100cqh]"
-          >
-            <div data-part="head" className="-mx-(--inset) text-sm/5 text-muted-foreground">
-              <span className="mr-auto flex min-w-0 items-center gap-1">
-                <span className="truncate">{group.repo}</span>
-                <ChevronRight aria-hidden className="size-3.5 shrink-0" />
-                <span className="font-medium text-foreground"><PullLink repo={group.repo} number={group.number} /></span>
-              </span>
-              <time className="shrink-0">Relevé {dated('à', board.at, board.at)}</time>
-            </div>
-            <div className="max-w-(--measure)">
-              <div className="py-6">
-                <PullTitle text={group.requested?.title || group.pull} detail />
-                {group.requested?.author && (
-                  <p className="mt-1 mb-0 text-sm text-muted-foreground">
-                    Auteur de la PR · {group.requested.author}
-                  </p>
-                )}
-                <h3 className="mt-6 mb-0 text-base/6 font-semibold text-foreground">{selected.headline}</h3>
-                <p className="mt-1 mb-0 max-w-[65ch] text-base text-foreground">
-                  {intervention(selected.causes) || 'Aucune alerte dans ce relevé.'}
-                </p>
-              </div>
-              <ReviewTracking>
-                <h3 className="m-0 mb-4 text-sm font-semibold text-foreground">Suivi automatique</h3>
-                <div className="space-y-4">
-                  {group.observations.map((w, i) => {
-                    const bad = w.state === 'failed';
-                    const ok = w.state === 'done' || w.state === 'reviewed';
-                    return (
-                      <div key={'obs:' + i} className="flex items-start gap-3">
-                        <ReviewStepIcon status={bad ? 'bad' : ok ? 'ok' : 'wait'} />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline justify-between gap-3">
-                            <strong className={bad ? 'text-sm text-destructive' : 'text-sm text-foreground'}>
-                              Observation · {label(w.state)}
-                            </strong>
-                            {w.seenAt && <time className="text-xs">{dateLabel(w.seenAt, board.at)}</time>}
-                          </div>
-                          <p className="mt-1 mb-0 font-mono text-xs text-muted-foreground">
-                            {w.sha || 'Révision inconnue'}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  {selected.current.map((run) => (
-                    <Outcome key={run.id} run={run} at={board.at} />
-                  ))}
-                  {!group.observations.length && !selected.current.length && (
-                    <p className="text-sm text-muted-foreground">Aucun passage enregistré pour cette révision.</p>
-                  )}
+            {(items.length > 6 || query.length > 0 || onlyCheck) && (
+              <div className="mt-3 space-y-2">
+                <div className="relative">
+                  <Search
+                    aria-hidden
+                    className="pointer-events-none absolute top-2 left-2.5 size-4 text-muted-foreground"
+                  />
+                  <Input
+                    type="search"
+                    aria-label="Filtrer les reviews"
+                    placeholder="Filtrer les reviews…"
+                    className="pl-8"
+                    value={query}
+                    onChange={(e) => search(e.target.value)}
+                  />
                 </div>
-                {group.runs.length > selected.current.length && (
-                  <Disclosure className="mt-6 border-t border-b-0 pt-3" item summary="Essais précédents">
-                    {group.runs
-                      .filter((r) => !selected.candidates.includes(r.head))
-                      .map((run) => (
-                        <Outcome key={run.id} run={run} at={board.at} latest={selected.latest?.head ?? undefined} />
-                      ))}
-                  </Disclosure>
-                )}
-              </ReviewTracking>
+                {byState}
+              </div>
+            )}
+            <div className="mt-2">
+              {sections.map(
+                ([name, rows]) =>
+                  rows.length > 0 && (
+                    <section key={name}>
+                      <h2 className="mt-6 mb-1 flex items-baseline justify-between text-xs font-semibold text-muted-foreground">
+                        <span>{name}</span>
+                        <span aria-hidden className="font-normal tabular-nums">
+                          {rows.length}
+                        </span>
+                      </h2>
+                      {rows.map((item) => {
+                        const rowKey = pullKey('reviews', item.group);
+                        const activeRow = selection === rowKey;
+                        return (
+                          <Button
+                            key={rowKey}
+                            data-item
+                            data-pull={identity(item.group)}
+                            data-target={rowKey}
+                            variant="ghost"
+                            size="row"
+                            aria-current={activeRow ? 'true' : undefined}
+                            className="desk-row -mx-3 w-[calc(100%+1.5rem)] rounded-md"
+                            onClick={() => {
+                              pick(rowKey);
+                              openReview?.(item.group);
+                            }}
+                          >
+                            <span className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
+                              <span className="min-w-0">{item.group.repo}</span>
+                              <span className="shrink-0 tabular-nums">#{item.group.number}</span>
+                            </span>
+                            <span className="block text-sm/5 font-semibold text-foreground">
+                              {item.group.requested?.title ? (
+                                <PullTitle text={item.group.requested.title} />
+                              ) : (
+                                item.group.pull
+                              )}
+                            </span>
+                            <span className="mt-1 block whitespace-normal text-xs">
+                              <Summary item={item} />
+                            </span>
+                          </Button>
+                        );
+                      })}
+                    </section>
+                  ),
+              )}
+              {!items.length && <p className="py-3">Aucune review dans ce relevé.</p>}
+              {items.length > 0 && !filtered.length && (
+                <p role="status" className="py-3 text-sm">
+                  Aucune review ne correspond à ce filtre.
+                </p>
+              )}
             </div>
-          </section>
-          <aside
-            aria-label="PR d’un collègue"
-            className="scroller sticky top-0 h-[100cqh] overscroll-contain border-l px-(--inset) pb-6 [--inset:1.5rem]"
-          >
-            <div data-part="head" className="-mx-(--inset) mb-6">
-              <h2>PR d’un collègue</h2>
-            </div>
-            <h3 className="m-0 text-base font-semibold text-foreground">{group.pull}</h3>
-            {group.requested?.title && <p className="mt-1 mb-0">{pullHeading(group.requested.title).subject}</p>}
-            <div className="mt-6">
-              <h3 className="text-sm font-semibold text-foreground">Révision observée</h3>
-              <p className="mt-1 font-mono text-xs text-muted-foreground">{shortSha ?? (selected.candidates.length ? unknownOrder : 'Inconnue')}</p>
-            </div>
-            {talkAbout && (
-              <div className="mt-6">
-                <h3 className="text-sm font-semibold text-foreground">Chief of Staff</h3>
+            <div className="mt-6 border-t border-border pt-3 text-xs text-muted-foreground">
+              <p className="m-0">{d.history.total} enregistrements conservés</p>
+              {error && <p role="status">{error}</p>}
+              {next && (
                 <Button
                   variant="outline"
                   className="mt-2"
-                  onClick={() =>
-                    talkAbout.open({
-                      label: `la PR ${group.pull}`,
-                      canonical: `review:${group.repo}#${group.number}`,
-                    })
-                  }
+                  aria-disabled={disabled || busy}
+                  during="Lecture…"
+                  onClick={() => load(archive.length)}
                 >
-                  {talkAbout.label}
-                  <ArrowUpRight aria-hidden className="size-3.5" />
+                  Charger les anciens essais
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+        {sheetOpen && removed && (
+          <section
+            aria-label="Review introuvable"
+            data-part="sheet"
+            data-target={picked}
+            className="scroller h-full min-w-0 wrap-anywhere"
+            onKeyDown={(e) => {
+              if (e.key !== 'Escape' || e.defaultPrevented || composing(e.nativeEvent) || behindModal(e.nativeEvent) || !up) return;
+              e.preventDefault();
+              up();
+            }}
+          >
+            <div className="order-sheet max-w-(--measure)">
+              <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
+                {known ? `${known.group.repo} #${known.group.number}` : picked.replace(/^reviews:/, '').replace('#', ' #')}{' '}
+                {requestsUnavailable && !requestsRead.current
+                  ? 'ne s’affiche pas : les demandes de review n’ont pas pu être lues.'
+                  : 'est absente du dernier relevé.'}
+                {up ? ' Retourne à Reviews pour choisir une autre review.' : ''}
+              </p>
+              <div>
+                <Button variant="outline" onClick={up ?? backToList}>
+                  {up ? 'Retour à Reviews' : 'Ouvrir Reviews'}
                 </Button>
               </div>
-            )}
-          </aside>
-        </Fragment>}
-      </div>
+            </div>
+          </section>
+        )}
+        {kept.map(({ key: sheetKey, item }) => {
+          const { pr, info } = buildReviewProps(item);
+          return (
+            <PersonalDetail
+              key={sheetKey}
+              scope={scope}
+              omitted={false}
+              pr={pr}
+              review={info}
+              hidden={!sheetOpen || sheetKey !== page?.key}
+              active={active && sheetOpen && sheetKey === page?.key}
+              up={up}
+              upGesture={upGesture}
+              talkAbout={talkAbout}
+              onSent={onSent}
+            />
+          );
+        })}
+      </>
     );
   }
 
@@ -778,7 +867,6 @@ export function Reviews({
       </div>
       <div data-part="feed-column" className="max-w-[72rem] py-6">
       <p data-anchor className="mt-0">PR de tes collègues</p>
-      {desktop && missing}
       {requests ? (
         <p data-anchor>
           {requests.length >= 50
@@ -795,6 +883,11 @@ export function Reviews({
       {gaps.length > 0 && (
         <p data-anchor data-part="gaps" className="text-sm/5">
           Relevé incomplet · {gaps.join(' · ')}
+        </p>
+      )}
+      {picked && !chosen && (
+        <p role="status" className="my-2 text-sm/5">
+          Review absente du dernier relevé.
         </p>
       )}
       {(items.length > 6 || query.length > 0 || onlyCheck) && (

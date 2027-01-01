@@ -280,8 +280,7 @@ test('T3 · without proofs, handling a feedback is no main action', { tag: '@flo
     await page.getByText('Examiner le retour').click();
     await expect(page.getByText('J’ai traité ce retour')).toBeEnabled();
   };
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   await page.getByText('Demander une review').click();
   await treat();
@@ -290,6 +289,7 @@ test('T3 · without proofs, handling a feedback is no main action', { tag: '@flo
 
   proofs = false;
   await refresh();
+  await page.keyboard.press('0');
   await page.getByRole('button', { name: /^Consulter la demande existante/ }).click();
   await treat();
   expect(await filled(page)).toEqual([]);
@@ -380,8 +380,7 @@ test('G8 · a push closes the open Slack confirmation without sending', { tag: '
   let head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
   const { chat } = await open(page, b => { b.prs!.groups![0].items[0].head = head; }, true, true);
   const calls = journal(chat);
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Demander une review').click();

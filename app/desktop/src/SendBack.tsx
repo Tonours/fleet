@@ -58,7 +58,8 @@ export function SendBack({ dialogue, name, act, word, held, off, staleVersion, o
   );
   /** From a line, a box, the word or the page itself. Another field has its own act, and so does what is over the page. */
   const key = useEffectEvent((e: KeyboardEvent) => {
-    if (!shown || !launches(e) || behindModal(e) || !(e.target instanceof Element)) return;
+    if (!shown || !launches(e) || behindModal(e) || !(e.target instanceof Element) || root.current?.closest('[inert]')) return;
+    if (e.target.closest('[data-part=draft-change][data-open]')) return;
     const page = root.current!.closest('.scroller');
     if (e.target !== document.body && !page?.contains(e.target) && !e.target.closest('[data-part=agent-pull]')) return;
     e.preventDefault();

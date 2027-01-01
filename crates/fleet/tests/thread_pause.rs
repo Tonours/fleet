@@ -232,6 +232,7 @@ fn setup() -> T {
         one_shot: None,
         intake: None,
         moves: None,
+        status_dir: None,
         size_ms: None,
         sweep_ms: None,
         pr_sweep_ms: None,

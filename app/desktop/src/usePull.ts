@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Personal, Scope } from './desktop';
 import { exchange } from './dialogue';
-import type { ChangedFile, Checks } from './pull';
+import { stripBidi, type ChangedFile, type Checks } from './pull';
 
 export type Discussion = {
   partial: boolean;
   items: { text: string; author: string | null; at: string | null; url: string | null }[];
 };
-type Detail = {
+export type PullDetail = {
   body: string;
   author: string;
   branch: string;
@@ -25,15 +25,32 @@ type Detail = {
   partial: boolean;
   checks: Checks;
 };
+export type CheckLog = {
+  name: string;
+  status: string;
+  url: string | null;
+  actions: boolean;
+  step: string | null;
+  failedSteps: string[];
+  lines: string[];
+  truncated: boolean;
+};
+type Detail = PullDetail;
 type Page = {
   state: string;
   head?: string;
   base?: string;
+  since?: string;
+  rewritten?: boolean;
+  total?: number;
+  more?: boolean;
+  truncated?: boolean;
   at?: string;
   detail?: Detail;
   files?: ChangedFile[];
   demo?: string | null;
   availability?: 'pending' | 'failed' | 'inactive' | null;
+  log?: CheckLog;
 };
 export type PersonalRead = [
   {
@@ -44,9 +61,41 @@ export type PersonalRead = [
     base?: string;
     files?: number;
     demo?: boolean;
+    check?: string;
+    since?: string;
   },
   Page,
 ];
+
+const noFiles: ChangedFile[] = [];
+
+const cleanDiscussion = (discussion: Discussion): Discussion => ({
+  ...discussion,
+  items: discussion.items.map((row) => ({
+    ...row,
+    text: stripBidi(row.text),
+    author: row.author == null ? null : stripBidi(row.author),
+  })),
+});
+
+const cleanDetail = (detail: PullDetail): PullDetail => ({
+  ...detail,
+  body: stripBidi(detail.body),
+  author: stripBidi(detail.author),
+  branch: stripBidi(detail.branch),
+  baseBranch: stripBidi(detail.baseBranch),
+  comments: cleanDiscussion(detail.comments),
+  threads: detail.threads.map((thread) => ({ ...thread, discussion: cleanDiscussion(thread.discussion) })),
+  checks: {
+    ...detail.checks,
+    items: detail.checks.items.map((check) => ({
+      ...check,
+      rawName: check.name,
+      name: stripBidi(check.name),
+      status: stripBidi(check.status),
+    })),
+  },
+});
 
 /**
  * What GitHub says of a pull request at the commit the snapshot gives, read one part at a time.
@@ -54,14 +103,15 @@ export type PersonalRead = [
  * detail even when the commit stays the same, so a part read on another one drops everything too.
  */
 export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'head'>, paused = false) {
+  const allowed = !!scope.board.desktop.personalDetail;
   const stale =
-    paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
+    !allowed || paused || scope.disabled || scope.board.sources.some((s) => s.name.toLowerCase() === 'github' && s.stale);
   const [page, setPage] = useState<Page>();
   const [files, list] = useState<ChangedFile[]>([]);
   const [fileTime, stamp] = useState('');
   const [demo, preview] = useState<Page>();
   const [busy, wait] = useState(false);
-  const [problem, warn] = useState<'changed' | 'failed'>();
+  const [problem, warn] = useState<'changed' | 'unavailable' | 'refused' | 'failed'>();
   const generation = useRef(0);
   const revision = useRef(pr.head);
   function replace(next?: Page) {
@@ -78,13 +128,20 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     warn(undefined);
     wait(false);
   }, [pr.head]);
+  useLayoutEffect(() => {
+    if (allowed) return;
+    generation.current++;
+    replace();
+    warn(undefined);
+    wait(false);
+  }, [allowed]);
   /** A late reply about a newer commit must not replace the files that are still being read. */
   useLayoutEffect(() => {
     if (!paused) return;
     generation.current++;
     wait(false);
   }, [paused]);
-  const detail = page?.head === pr.head ? page?.detail : undefined;
+  const detail = allowed && page?.head === pr.head ? page?.detail : undefined;
   /** With `keep`, a new detail leaves the files in place, unless their base or their number moved. */
   async function load(part: 'detail' | 'files' | 'demo', keep = false) {
     if (busy || !pr.head || stale) return;
@@ -105,6 +162,14 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
         warn(part === 'detail' ? 'changed' : undefined);
         return;
       }
+      if (result.state === 'refused') {
+        warn('refused');
+        return;
+      }
+      if (result.state === 'unavailable') {
+        warn('unavailable');
+        return;
+      }
       if (
         result.state !== 'ok' ||
         result.head !== pr.head ||
@@ -116,8 +181,9 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
       if (part === 'detail') {
         const next = result.detail;
         if (!next) throw new Error();
-        if (keep && result.base === page?.base && next.changed === detail?.changed) setPage(result);
-        else replace(result);
+        const cleaned = { ...result, detail: cleanDetail(next) };
+        if (keep && result.base === page?.base && next.changed === detail?.changed) setPage(cleaned);
+        else replace(cleaned);
       } else if (part === 'files') {
         if (!result.files || !detail || result.files.length !== Math.min(20, detail.changed - files.length))
           throw new Error();
@@ -132,7 +198,28 @@ export function usePull(scope: Scope, pr: Pick<Personal, 'repo' | 'number' | 'he
     }
   }
   const valid = !!pr.head && /^[0-9a-f]{40}$/i.test(pr.head);
+  const sameRevision = revision.current === pr.head;
+  const matching = sameRevision && page?.head === pr.head;
+  const currentPage = matching ? page : undefined;
+  const currentDetail = currentPage?.detail;
+  const currentFiles = matching ? files : noFiles;
+  const currentFileTime = matching ? fileTime : '';
+  const currentDemo = sameRevision && demo?.head === pr.head ? demo : undefined;
+  const currentBusy = sameRevision ? busy : false;
+  const currentProblem = sameRevision ? problem : undefined;
   /** True from the first frame, before the reading starts: what says so would move what is below it. */
-  const unread = valid && !stale && !problem && !busy && !page;
-  return { page, detail, files, fileTime, demo, busy, stale, problem, valid, unread, load };
+  const unread = valid && !stale && !currentProblem && !currentBusy && !currentPage;
+  return {
+    page: currentPage,
+    detail: currentDetail,
+    files: currentFiles,
+    fileTime: currentFileTime,
+    demo: currentDemo,
+    busy: currentBusy,
+    stale,
+    problem: currentProblem,
+    valid,
+    unread,
+    load,
+  };
 }

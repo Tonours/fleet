@@ -24,12 +24,14 @@ async function start(page: Page, prepare?: Prepare, adjust?: Parameters<typeof o
   return { ...rig, marks, confirm };
 }
 
-/** J goes from name to name, those of the request first, until this one. */
-const reach = (page: Page, name: Locator) =>
-  expect(async () => {
+/** J goes from name to name in the conversation until this one. */
+async function reach(page: Page, name: Locator) {
+  await page.getByRole('main').focus();
+  await expect(async () => {
     await page.keyboard.press('j');
     await expect(name).toBeFocused({ timeout: 100 });
   }).toPass();
+}
 
 test('AC-3 · with an older daemon the return recap starts collapsed and is acknowledged only on explicit Lu click', { tag: '@flow' }, async ({ page }) => {
   const { marks, confirm, chat } = await start(page);
@@ -38,7 +40,7 @@ test('AC-3 · with an older daemon the return recap starts collapsed and is ackn
   await expect(block(page)).toContainText('Depuis ton retour');
 
   // Typing in Chief chat and scrolling never silently acknowledges the return recap.
-  const composer = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const composer = page.getByRole('textbox', { name: 'Message au Chief' });
   await composer.fill('Point rapide');
   await page.mouse.move(450, 400);
   await page.mouse.wheel(0, 200);
@@ -75,18 +77,6 @@ test('AC-3 · the keyboard alone opens the recap, reads it and marks it as read'
   await expect(read(page)).toHaveCSS('visibility', 'visible');
 });
 
-for (const on of ['the recap', 'Lu'])
-  test(`AC-3 · → on ${on} goes to the next column, and marks nothing`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 1512, height: 944 });
-    /** Without facts to unfold, J stops on Lu. */
-    const { marks } = await start(page, (chat) => void (chat.state.paged = on !== 'Lu'));
-    await reach(page, on === 'Lu' ? lu(page) : block(page).locator('summary'));
-    await page.keyboard.press('ArrowRight');
-    await expect(name(page)).toBeFocused();
-    await expect(block(page).locator('details[open]')).toHaveCount(0);
-    expect(marks).toHaveLength(0);
-  });
-
 test('AC-3 · the opened recap and its Lu stay in view when Tab follows Enter before the page is drawn', { tag: '@flow' }, async ({ page }) => {
   const { marks } = await start(page);
   await reach(page, block(page).locator('summary'));
@@ -118,9 +108,9 @@ test('AC-3 · a failed acknowledgement leaves Lu recoverable, and leaving clears
   await expect(read(page)).toHaveCSS('visibility', 'visible');
   expect(marks).toHaveLength(2);
 
-  // Leaving Fleet and coming back removes the already-read summary.
-  await page.keyboard.press('p');
-  await page.keyboard.press('1');
+  // Leaving Aujourd’hui and coming back removes the already-read summary.
+  await page.keyboard.press('r');
+  await page.keyboard.press('0');
   await expect(block(page)).toHaveCount(0);
 });
 
@@ -300,12 +290,12 @@ test('G1 · in pause, j and k pass the acknowledgement that cannot be given', { 
   chat.turns.at(-1)!.reply = 'Je relance `export-csv`.';
   await poll(page);
   const names = page.getByRole('main').locator('[data-part=door], [data-item], [data-part=thread-link]').filter({ visible: true });
-  await expect(names).toHaveText(['Reparer la ci', 'Lu', 'export-csv']);
-  await names.first().focus();
+  await expect(names).toHaveText(['Lu', 'export-csv']);
+  await page.getByRole('main').focus();
   await page.keyboard.press('j');
   await expect(names.last()).toBeFocused();
   await page.keyboard.press('k');
-  await expect(names.first()).toBeFocused();
+  await expect(names.last()).toBeFocused();
 });
 
 test('G1 · once read, the hidden acknowledgement is no longer a stop for j and k', { tag: '@flow' }, async ({ page }) => {
@@ -394,7 +384,7 @@ test('I1 · failures lead the page without reordering the facts of a subject', {
 for (const moved of [false, true]) {
   test(`I1 · Lu keeps a visible reading focus after acknowledgement, moved=${moved}`, { tag: '@flow' }, async ({ page }) => {
     const { confirm, marks } = await start(page);
-    const input = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const input = page.getByRole('textbox', { name: 'Message au Chief' });
     await lu(page).press('Enter');
     await expect.poll(() => marks.length).toBe(1);
     if (moved) await input.focus();
@@ -476,7 +466,7 @@ test('AC-3 · the decisions made for the owner open from their number, five at a
   await expect(items.nth(10)).toBeFocused();
   const buttons = decisions(page).getByRole('button');
   await expect(buttons).toHaveText(['', ...Array(10).fill('Revenir dessus')]);
-  await expect(buttons.first()).toHaveAccessibleName('Fermer Tranché pour toi');
+  await expect(buttons.first()).toHaveAccessibleName('Retour');
 
   await page.keyboard.press('Escape');
   await expect(decisions(page)).toHaveCount(0);
@@ -508,51 +498,35 @@ for (const colorScheme of ['light', 'dark'] as const)
     }
   });
 
-for (const [width, height] of [[390, 844], [1512, 944], [2560, 1440]])
-  test(`AC-3 · the page of decisions has the column of the lists, or the place of the conversation, and closes alone, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
+for (const [width, height] of [[390, 844], [1512, 944]])
+  test(`AC-3 · the page of decisions takes the window and closes back to its door, at ${width} px`, { tag: '@flow' }, async ({ page }) => {
     await page.clock.install({ time: now });
     await page.setViewportSize({ width, height });
     await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(7)) });
-    const columns = width >= 1200;
-    const three = width >= 2200;
-    if (columns) {
-      await page.keyboard.press('Control+k');
-      await page.getByRole('searchbox').fill(search.agent);
-      await expect(page.getByRole('option')).toHaveCount(1);
-      await page.keyboard.press('Enter');
-      await expect(name(page)).toContainText(search.agent);
-    }
-    const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const field = page.getByRole('textbox', { name: 'Message au Chief' });
     await request(page).getByRole('radio').first().check();
     await field.fill('Un brouillon.');
-    await expect(list(page).locator('[data-part=decided]')).toHaveCount(three ? 1 : 0);
+    if (width < 900) await page.locator('[data-part=open-exchange]').click();
     const door = sentence(page).getByRole('button', { name: 'sept questions' });
-    const box = await (three ? list(page) : columns ? beside(page) : page.getByRole('main')).boundingBox();
     await door.press('Enter');
     await expect(decisions(page).getByRole('heading', { level: 2 })).toBeFocused();
-    await expect.poll(() => decisions(page).boundingBox()).toEqual(box);
-    if (three) await expect(name(page), 'what is read stays').toContainText(search.agent);
     await page.keyboard.press('Escape');
     await expect(decisions(page)).toHaveCount(0);
     await expect(door).toBeFocused();
+    if (width < 900) await page.locator('[data-part=close-exchange]').click();
     await expect(request(page).getByRole('radio').first()).toBeChecked();
     await expect(field).toHaveValue('Un brouillon.');
-    if (!columns) return;
-    await expect(name(page)).toContainText(search.agent);
-    await page.keyboard.press('Escape');
-    await expect(name(page)).not.toContainText(search.agent);
   });
 
 test('AC-3 · the page of decisions keeps what it shows and its focus when the window changes size', { tag: '@flow' }, async ({ page }) => {
   await page.clock.install({ time: now });
-  await page.setViewportSize({ width: 2560, height: 1440 });
+  await page.setViewportSize({ width: 1512, height: 944 });
   await day(page, { ...morning(), prepare: (chat) => void (chat.state.decided = decided(12)) });
-  await list(page).getByRole('button', { name: 'douze questions' }).press('Enter');
+  await sentence(page).getByRole('button', { name: 'douze questions' }).press('Enter');
   await decisions(page).getByRole('button', { name: 'Voir les cinq suivantes' }).press('Enter');
   const items = decisions(page).getByRole('listitem');
-  for (const width of [1512, 390, 2560, 1512]) {
+  for (const width of [390, 2560, 1512]) {
     await page.setViewportSize({ width, height: 944 });
-    await expect(list(page).locator('[data-part=decided]')).toHaveCount(width >= 2200 ? 1 : 0);
     await expect(items).toHaveCount(10);
     await expect(items.nth(5)).toBeFocused();
   }
@@ -602,9 +576,9 @@ test('AC-3 · the decisions stay as long as the card that tells them', { tag: '@
   await comeBack();
   await expect(page.locator('[data-part=return-error]')).toHaveCount(0);
   await expect(sentence(page), 'a reading that finds nothing new changes nothing').toHaveText('J’ai tranché deux questions pour toi.');
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   reading(() => new Promise(() => {}));
-  await page.keyboard.press('1');
+  await page.keyboard.press('0');
   await expect(page.locator('[data-part=recaps-bar]')).toBeVisible();
   await expect(sentence(page), 'it left with its card, before the next reading').toHaveCount(0);
 });
@@ -686,10 +660,10 @@ test('AC-3 · a pull request and an agent that arrive rename nobody in the page 
   const names = decisions(page).getByRole('listitem').locator('p:last-child');
   await door.click();
   await expect(names).toHaveText([/^Exports 12 ci, /, /^Export csv, /]);
-  const waiting = await headline(page).innerText();
+  const waiting = await page.locator('[data-tab=day]').innerText();
   arrived = true;
   await poll(page);
-  await expect(headline(page)).not.toHaveText(waiting);
+  await expect(page.locator('[data-tab=day]')).not.toHaveText(waiting);
   await expect(names).toHaveText([/^Exports 12 ci, /, /^Export csv, /]);
   await page.keyboard.press('Escape');
   await door.click();

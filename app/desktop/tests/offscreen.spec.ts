@@ -130,9 +130,9 @@ test('a message under the hand is not measured again', { tag: '@flow' }, async (
 test('messages at rest are not measured again', { tag: '@flow' }, async ({ page }) => {
   await start(page);
   const times = await measured(page);
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await expect(messages(page).last()).toBeHidden();
-  await page.keyboard.press('f');
+  await page.keyboard.press('0');
   await expect(messages(page).last()).toBeVisible();
   await page.getByRole('main').hover();
   for (let i = 0; i < 10; i++) {
@@ -143,6 +143,21 @@ test('messages at rest are not measured again', { tag: '@flow' }, async ({ page 
   await drawn(page);
   /** What shows after the way back can be drawn once more, never all of them. */
   expect(await times()).toBeLessThan(10);
+});
+
+test('one screen in either direction is ready before the next scroll event', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await start(page);
+  await read(page);
+  await honest(page);
+  const deferred = await page.getByRole('main').evaluate((main) => {
+    const { top, bottom, height } = main.getBoundingClientRect();
+    return [...main.querySelectorAll('[data-part=transcript] > article')].filter((one) => {
+      const at = one.getBoundingClientRect();
+      return at.bottom > top - height && at.top < bottom + height && getComputedStyle(one).contentVisibility === 'auto';
+    }).map((one) => one.getAttribute('data-turn-seq'));
+  });
+  expect(deferred).toEqual([]);
 });
 
 for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
@@ -218,7 +233,7 @@ test('a jump and a way back to Fleet leave no blank', { tag: '@flow' }, async ({
   for (const top of [3000, 1e6, 0]) {
     await main.evaluate((el, top) => (el.scrollTop = top), top);
     await drawn(page);
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     await expect(messages(page).last()).toBeHidden();
     await page.keyboard.press('f');
     await expect(messages(page).last()).toBeVisible();
@@ -244,7 +259,7 @@ test('messages that come behind another space have their height as soon as Fleet
   await start(page);
   const at = await read(page);
   const before = await at();
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await expect(messages(page).last()).toBeHidden();
   /** Nothing is read there, but what the Chief says by itself comes with the board. */
   await messages(page).nth(3).evaluate((one) => {
@@ -285,7 +300,8 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
       await start(one, () => {}, true);
       await expect(today(one)).toHaveAttribute('aria-current', 'page');
       const seen = await blanks(one);
-      await one.keyboard.press('f');
+      if (width < 900) await one.locator('[data-part=open-exchange]').click();
+      else await one.keyboard.press('f');
       await expect(messages(one).last()).toBeVisible();
       await drawn(one);
       expect(await seen()).toEqual([]);
@@ -295,7 +311,7 @@ for (const [width, height] of [[1280, 800], [900, 720], [412, 915]] as const)
     await honest(page);
   });
 
-for (const [away, key] of [['Aujourd’hui', '0'], ['Mes PR', 'p']] as const)
+for (const [away, key] of [['Aujourd’hui', '0'], ['Reviews', 'r']] as const)
   test(`a phone that turns on ${away} comes back to what was read near the end`, { tag: '@flow' }, async ({ page, context }) => {
     const whole = await context.newPage();
     await drawsAll(whole);
@@ -387,7 +403,7 @@ const changes: Record<string, (page: Page, rig: Rig) => Promise<unknown>> = {
     await page.keyboard.press('f');
   },
   'a window that gets narrow behind another space': async (page) => {
-    await page.keyboard.press('p');
+    await page.keyboard.press('r');
     await drawn(page);
     await page.setViewportSize({ width: 700, height: 800 });
     await drawn(page);
@@ -527,7 +543,7 @@ test('a message whose receipt is lost waits off screen, and moves nothing once i
     if (q.message) arrive = () => void handle(q);
     return q.message || q.operation ? 'timeout' : handle(q);
   };
-  const field = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const field = page.getByRole('textbox', { name: 'Message au Chief' });
   await field.fill('Classe le dossier.\n'.repeat(12));
   await field.press('Enter');
   await expect(messages(page).last()).toContainText('À vérifier');
@@ -607,7 +623,7 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
   /** Less than one conversation, for six that were taken away. */
   expect((await nodes()) - measured).toBeLessThan(own);
 
-  await page.keyboard.press('p');
+  await page.keyboard.press('r');
   await expect(messages(page).last()).toBeHidden();
   const waiting = await nodes();
   await messages(page).evaluateAll(async (all) => {
@@ -622,21 +638,26 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
 });
 
 test('the tint of a control goes past the edge of its message', { tag: '@flow' }, async ({ browser }) => {
-  const page = await browser.newPage(large);
+  const page = await browser.newPage({ ...large, reducedMotion: 'reduce' });
   await start(page, (turns) =>
     turns.forEach((one) => Object.assign(one, { reply: 'Fait.', steps: [{ id: 's', kind: 'tool', status: 'complete', title: 'ls', detail: 'un' }] })));
+  const exchange = page.locator('[data-part=open-exchange]');
+  if (await exchange.isVisible()) await exchange.click();
   const fold = messages(page).nth(19).locator('summary').first();
   await fold.focus();
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(fold).toBeFocused();
+  await expect.poll(() => fold.evaluate((el) => getComputedStyle(el, '::after').outlineStyle)).toBe('solid');
   await drawn(page);
-  const { x, y, height } = (await fold.boundingBox())!;
-  const edge = () => page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  const edge = async () => {
+    const { x, y, height } = (await fold.boundingBox())!;
+    return page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  };
   const cut = await edge();
   await page.addStyleTag({ content: '[data-part=transcript] > article { content-visibility: visible !important }' });
   await drawn(page);
-  expect(cut.equals(await edge())).toBe(true);
+  await expect.poll(async () => cut.equals(await edge())).toBe(true);
   await fold.evaluate((el) => el.blur());
   expect(cut.equals(await edge())).toBe(false);
 });

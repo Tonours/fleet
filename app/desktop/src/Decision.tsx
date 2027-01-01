@@ -6,6 +6,7 @@ import { dated, unsent } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -16,7 +17,7 @@ import {
   type Ref,
 } from 'react';
 import { Disclosure } from '#components/disclosure';
-import { Acts, Asked, Beside, Go, Lead, News, onward } from '#components/request';
+import { Acts, Asked, Go, Lead, News, onward } from '#components/request';
 import { StatusLabel } from '#components/status-label';
 import { Button, firstClick, useLate, type Wait } from '#components/ui/button';
 import { Kbd } from '#components/ui/kbd';
@@ -27,7 +28,7 @@ import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
 import { phone, useMedia } from './media';
-import { host, showField } from './phone';
+import { host, keepFieldInView, showField, vibrate } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
 import { takeFirstDecision } from './firstDecision';
@@ -89,8 +90,7 @@ function useKeys() {
   const letters = useSingleKeys();
   return cn(
     'invisible group-has-[:is([data-option-input],[data-option-other]):focus]/decision:visible in-[[data-held]]:visible phone:hidden',
-    letters &&
-      'group-has-[:is(h1,h2):focus]/decision:visible in-[[data-part=split]:has([data-asks]_:focus:not(textarea))]:visible',
+    letters && 'group-has-[:is(h1,h2):focus]/decision:visible',
   );
 }
 
@@ -147,7 +147,7 @@ function Question({
   keyHandlerRef?: AnswerKeys;
 }) {
   const choice = useId();
-  const images = useOptionImages(useContext(Beside) ? null : q);
+  const images = useOptionImages(q);
   const ordered = orderedOptions(q, images);
   const multiple = q.mode === 'multiple';
   const advice = recommendation(q);
@@ -613,7 +613,7 @@ function KeysOf({ q: { options, mode } }: { q: Prompt }) {
   const several = mode === 'multiple';
   const last = Math.min(9, options.length + (several ? 0 : 1));
   return (
-    <p className={cn(aside, acts, 'in-data-brief:hidden')}>
+    <p className={cn(aside, acts)}>
       {several
         ? `Une touche de 1 à ${last} pour cocher ou décocher.`
         : last === 2
@@ -641,8 +641,9 @@ function Hint({
 }) {
   const [away, setAway] = useState(false);
   const writes = useRef(false);
-  useLayoutEffect(() => {
-    const request = card.current!;
+  useEffect(() => {
+    const request = card.current;
+    if (!request) return;
     const look = () => {
       if (!request.getClientRects().length) return;
       const [field, acts] = [document.activeElement, request.querySelector('.acts')];
@@ -654,19 +655,27 @@ function Hint({
     const scrolled = ({ target }: Event) => {
       if (target instanceof Node && target.contains(request)) look();
     };
+    const resized = () => {
+      look();
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement && request.contains(field)) field.scrollIntoView({ block: 'nearest' });
+    };
     look();
     const sizes = new ResizeObserver(look);
     sizes.observe(request);
-    addEventListener('resize', look);
+    addEventListener('resize', resized);
     addEventListener('scroll', scrolled, { capture: true, passive: true });
     return () => {
       sizes.disconnect();
-      removeEventListener('resize', look);
+      removeEventListener('resize', resized);
       removeEventListener('scroll', scrolled, true);
     };
   }, [card]);
   useLayoutEffect(() => {
-    if (writes.current) showField();
+    if (writes.current) {
+      showField();
+      keepFieldInView();
+    }
   }, [away, stops.length]);
   const again = away && (
     <Button
@@ -922,6 +931,44 @@ interface Props {
   initialDetail?: Detail;
 }
 
+/** One question is one living card, even while a send is in flight across a switch between sheet and day. */
+type SendOutcome =
+  | { kind: 'committed'; receipt: Receipt; draft?: Draft }
+  | { kind: 'conflict'; response: Detail; draft: Draft }
+  | { kind: 'error'; error: unknown };
+
+interface InFlightSend {
+  op: string;
+  count: number;
+  held: boolean;
+  wait?: Wait;
+  done?: SendOutcome;
+  notify?: (event: 'wait' | 'done') => void;
+  fallback: {
+    onAnswered?: Props['onAnswered'];
+    refresh?: Props['refresh'];
+  };
+}
+
+const inFlightSends = new Map<string, InFlightSend>();
+/** Refusal notice received while no visible card kept this question on screen; shown once on next mount. */
+const deferredRefusals = new Map<string, string>();
+
+function conflictRefusal(count: number, response: Detail, sentDraft: Draft) {
+  const changed =
+    response.waiting != null &&
+    ((response.deadline ?? null) !== (sentDraft.detail.deadline ?? null) ||
+      JSON.stringify(response.waiting) !== JSON.stringify(sentDraft.detail.waiting ?? []));
+  return `${count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`;
+}
+
+function errorRefusal(error: unknown) {
+  const keptError = unsent(error);
+  if (keptError) return keptError;
+  if (error === 'rejected') return 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.';
+  return undefined;
+}
+
 export function Decision({
   memory,
   scope,
@@ -958,25 +1005,27 @@ export function Decision({
   const initial = useRef(initialDetail);
   const live = useRef(false);
   const loading = useRef(false);
-  const sending = useRef(false);
   const reading = useRef(0);
   const [asked] = useState(presses);
+  const epoch = scope.board.desktop.feed.cursor.epoch;
+  const key = slot(scope, id);
+  const pending = key + ':pending';
+  const cache = key + ':draft';
+  const activeSend = inFlightSends.get(key);
+  const sending = useRef(!!activeSend && !activeSend.done);
   /** The owner waits: for what shows first, for a reading that they asked for, or for a send. */
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => !!activeSend && !activeSend.done);
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
-  const [draft, setDraft] = useState<Draft>();
+  const [draft, setDraft] = useState<Draft | undefined>(() => (activeSend ? peek(scope, id, memory) : undefined));
   const latest = useRef(draft);
   useLayoutEffect(() => {
     latest.current = draft;
   }, [draft]);
   const [conflict, setConflict] = useState<Detail>();
   const [receipt, setReceipt] = useState<Receipt>();
-  const epoch = scope.board.desktop.feed.cursor.epoch;
-  const key = slot(scope, id);
-  const pending = key + ':pending';
-  const cache = key + ':draft';
   const [operation, setOperation] = useState(() => {
+    if (activeSend) return activeSend.op;
     try {
       return localStorage.getItem(pending);
     } catch {
@@ -985,8 +1034,8 @@ export function Decision({
   });
   /** The answer that had left before this window opened, as this device kept it. */
   const [kept] = useState(() => (operation ? peek(scope, id, memory) : undefined));
-  const [inFlight, setInFlight] = useState(false);
-  const [wait, tell] = useState<Wait>();
+  const [inFlight, setInFlight] = useState(() => !!activeSend && !activeSend.done);
+  const [wait, tell] = useState<Wait | undefined>(() => activeSend?.wait);
   const [refused, setRefused] = useState('');
   /** The text box that the owner opened, which can still be empty. */
   const [writes, setWrites] = useState<string>();
@@ -1069,15 +1118,16 @@ export function Decision({
     if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
-  function confirm(r: Receipt, sent = false) {
+  function confirm(r: Receipt, sent = false, knownDraft?: Draft) {
     // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
-    const answered = draft ?? peek(scope, id, memory);
+    const answered = knownDraft ?? draft ?? peek(scope, id, memory);
     setEditingFromReview(false);
     setRefused('');
     forget(r.operation);
     memory.delete(id);
     localStore.removeItem(cache);
     setReceipt(r);
+    if (sent) vibrate('confirm');
     onAnswered?.(r, answered?.detail.id === id ? answered : undefined, sent);
   }
   /** The reading on its way is of no use any more: whoever pressed for it waits no longer. */
@@ -1189,7 +1239,10 @@ export function Decision({
   }, [scope.board, poll, scope.disabled, idle]);
   const arriving = useArrival(cardRef, conflict?.revision ?? (view && (count === 1 ? view.questions[0].seen : '')), !!comes);
   useLayoutEffect(() => {
-    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) heading.current?.focus();
+    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) {
+      heading.current?.focus();
+      if (reviewing && matchMedia('(max-height: 35rem)').matches) heading.current?.scrollIntoView({ block: 'start' });
+    }
     moveFocus.current = false;
   }, [view, step, draft?.checkedRevision, conflict?.revision, receipt?.operation, refused, problem]);
   useLayoutEffect(() => {
@@ -1219,6 +1272,80 @@ export function Decision({
     look();
     return true;
   }
+  const settleSend = useRef<(entry: InFlightSend) => void>(undefined);
+  settleSend.current = (entry: InFlightSend) => {
+    const outcome = entry.done;
+    if (!outcome) return;
+    if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+    sending.current = false;
+    setInFlight(false);
+    if (outcome.kind === 'committed') {
+      if (!loading.current) setBusy(false);
+      confirm(outcome.receipt, true, outcome.draft);
+      refresh?.();
+      return;
+    }
+    if (outcome.kind === 'conflict') {
+      const { response, draft: sentDraft } = outcome;
+      forget(entry.op);
+      setRefused(conflictRefusal(entry.count, response, sentDraft));
+      keepFocusInCard(true);
+      setEditingFromReview(false);
+      /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
+      const now = entry.count === 1 && (response.successor ?? response.questions.find(answerable)?.id);
+      void (async () => {
+        if (!now || !(await (now === id ? load() : load(now, true)))) {
+          if (!live.current) return;
+          setConflict(response);
+          onConflict?.(id);
+        }
+        if (live.current && !loading.current) setBusy(false);
+        refresh?.();
+      })();
+      return;
+    }
+    const at = document.activeElement;
+    moveFocus.current = entry.held && (at === document.body || !!cardRef.current?.contains(at));
+    const message = errorRefusal(outcome.error);
+    if (message) {
+      forget(entry.op);
+      setRefused(message);
+    } else setProblem(doubt);
+    if (!loading.current) setBusy(false);
+  };
+
+  useLayoutEffect(() => {
+    const missed = deferredRefusals.get(key);
+    if (missed) setRefused(missed);
+  }, [key]);
+
+  useEffect(() => {
+    if (!refused || deferredRefusals.get(key) !== refused) return;
+    const frame = requestAnimationFrame(() => {
+      if (live.current && cardRef.current?.getClientRects().length && deferredRefusals.get(key) === refused) {
+        deferredRefusals.delete(key);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [key, refused]);
+
+  useLayoutEffect(() => {
+    const entry = inFlightSends.get(key);
+    if (!entry) return;
+    entry.fallback = { onAnswered, refresh };
+    const listener = (event: 'wait' | 'done') => {
+      if (!live.current) return;
+      if (event === 'wait') tell(entry.wait);
+      else settleSend.current?.(entry);
+    };
+    entry.notify = listener;
+    if (entry.wait !== undefined) tell(entry.wait);
+    if (entry.done) settleSend.current?.(entry);
+    return () => {
+      if (entry.notify === listener) entry.notify = undefined;
+    };
+  }, [key, operation, onAnswered, refresh]);
+
   async function send() {
     const alone =
       draft && count === 1 && !reviewing && !(draft.previous && draft.checkedRevision !== draft.detail.revision);
@@ -1227,6 +1354,7 @@ export function Decision({
       (!reviewing && !alone) ||
       busy ||
       sending.current ||
+      inFlightSends.has(key) ||
       scope.board.paused ||
       scope.disabled ||
       operation ||
@@ -1247,8 +1375,17 @@ export function Decision({
     }
     setProblem('');
     setRefused('');
+    deferredRefusals.delete(key);
     const held = !!cardRef.current?.contains(document.activeElement);
+    const sentDraft = draft;
     dropReading();
+    const entry: InFlightSend = {
+      op,
+      count,
+      held,
+      fallback: { onAnswered, refresh },
+    };
+    inFlightSends.set(key, entry);
     setOperation(op);
     sending.current = true;
     setInFlight(true);
@@ -1257,59 +1394,52 @@ export function Decision({
       const answer = exchange(scope, 'answer', {
         epoch,
         id,
-        revision: draft.detail.revision,
+        revision: sentDraft.detail.revision,
         operation: op,
-        answers: draft.answers.map((a) => ({ ...a, text: a.text?.trim() ? a.text : null })),
+        answers: sentDraft.answers.map((a) => ({ ...a, text: a.text?.trim() ? a.text : null })),
       });
       const response = await until(answer, {
         says: `Fleet n’a pas encore répondu. Tu peux aller ailleurs, ${count > 1 ? 'elles sont' : 'elle est'} en route.`,
-        told: tell,
+        told: (w) => {
+          entry.wait = w;
+          entry.notify?.('wait');
+        },
         receipt: async () => {
           const found = await exchange(scope, 'decision', { epoch, operation: op });
           return found.state === 'committed' ? found : undefined;
         },
       });
-      if (!live.current) return;
       if (response.state === 'committed') {
-        confirm(response, true);
-        refresh?.();
-      } else {
-        forget(op);
-        // Inactive conflicts omit these facts. Absence is not a new deadline or an empty queue.
-        const changed =
-          response.waiting != null &&
-          ((response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
-            JSON.stringify(response.waiting) !== JSON.stringify(draft.detail.waiting ?? []));
-        setRefused(
-          `${count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`,
-        );
-        keepFocusInCard(true);
-        setEditingFromReview(false);
-        /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
-        const now = count === 1 && (response.successor ?? response.questions.find(answerable)?.id);
-        sending.current = false;
-        if (!now || !(await (now === id ? load() : load(now, true)))) {
-          if (!live.current) return;
-          setConflict(response);
-          onConflict?.(id);
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.delete(key);
+        memory.delete(id);
+        localStore.removeItem(cache);
+        entry.done = { kind: 'committed', receipt: response, draft: sentDraft };
+        if (entry.notify) entry.notify('done');
+        else {
+          if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+          entry.fallback.onAnswered?.(response, sentDraft.detail.id === id ? sentDraft : undefined, true);
+          entry.fallback.refresh?.();
         }
-        refresh?.();
+      } else {
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.set(key, conflictRefusal(entry.count, response, sentDraft));
+        entry.done = { kind: 'conflict', response, draft: sentDraft };
+        if (entry.notify) entry.notify('done');
+        else {
+          if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+          entry.fallback.refresh?.();
+        }
       }
     } catch (error) {
-      if (!live.current) return;
-      const at = document.activeElement;
-      moveFocus.current = held && (at === document.body || !!cardRef.current?.contains(at));
-      const kept = unsent(error);
-      if (kept || error === 'rejected') {
-        forget(op);
-        setRefused(kept ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
-      } else setProblem(doubt);
-    } finally {
-      sending.current = false;
-      if (live.current) {
-        setInFlight(false);
-        if (!loading.current) setBusy(false);
+      const message = errorRefusal(error);
+      if (message) {
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.set(key, message);
       }
+      entry.done = { kind: 'error', error };
+      if (entry.notify) entry.notify('done');
+      else if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
     }
   }
 
@@ -1387,7 +1517,7 @@ export function Decision({
             {told}{' '}
           </span>
         )}
-        {!ended && <span className="in-data-brief:hidden">{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
+        {!ended && <span>{standing(coming, leftOut, step ?? 0, size, reviewing)}</span>}
       </>
     ),
     aside: initialDetail && onDismiss && (
@@ -1434,6 +1564,7 @@ export function Decision({
     >
       <div ref={answerPage} data-part="answer-page" className="grow">
         <div data-part="asking">
+          <div data-part="question-prompt">
           {asking && reviewing ? (
             <Lead {...lead} says=" attend ta décision." asked="Relis tes réponses" />
           ) : (
@@ -1485,6 +1616,8 @@ export function Decision({
             )
           )}
           {!current && stops.length > 0 && <div className="mt-3 grid gap-2 first:mt-0">{stops}</div>}
+          </div>
+          <div data-part="question-answers">
           {ended ? (
             ended.answer && (
               <Question q={ended} answer={answerOf(ended)} change={() => {}} writing={false} write={() => {}} frozen left label={headingId} />
@@ -1587,6 +1720,7 @@ export function Decision({
           ) : (
             <Reads busy={busy} />
           )}
+          </div>
         </div>
       </div>
       {ended ? (

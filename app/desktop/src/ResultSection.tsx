@@ -149,6 +149,8 @@ interface Props {
   past?: boolean;
   /** The side margin for level remarks, when the sheet stands beside its agent. */
   margin: HTMLElement | null;
+  /** Whether to fetch the optional preview deployment URL automatically (default true). */
+  autoDemo?: boolean;
   onStatus?: (status: ResultStatus) => void;
 }
 
@@ -167,6 +169,7 @@ export function ResultSection({
   corrects,
   past,
   margin,
+  autoDemo = true,
   onStatus,
 }: Props) {
   const narrow = useMedia(phone);
@@ -196,6 +199,8 @@ export function ResultSection({
   const mountedRef = useRef(true);
   const eraRef = useRef(0);
   const inFlightRef = useRef<string | null>(null);
+  const fetchedProofRef = useRef<string | null>(null);
+  const fetchedDemoRef = useRef<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -225,14 +230,17 @@ export function ResultSection({
   useEffect(() => {
     eraRef.current++;
     inFlightRef.current = null;
+    fetchedProofRef.current = null;
   }, [readContext, scope.board.desktop.proofs, past, scope.disabled]);
 
-  /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read. */
+  /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read or re-fetching on active toggles. */
+  const proofSlot = `${readContext}@${poll.at}`;
   useEffect(() => {
-    if (!scope.board.desktop.proofs || !pull || past || scope.disabled) return;
-    if (inFlightRef.current === readContext) return;
+    if (!active || !scope.board.desktop.proofs || !pull || past || scope.disabled) return;
+    if (inFlightRef.current === readContext || fetchedProofRef.current === proofSlot) return;
     const myEra = eraRef.current;
     const myContext = readContext;
+    const mySlot = proofSlot;
     inFlightRef.current = myContext;
     const contextChanged = prevContext.current !== readContext;
     prevContext.current = readContext;
@@ -254,6 +262,7 @@ export function ResultSection({
         if (!mountedRef.current || myEra !== eraRef.current) return;
         if (inFlightRef.current === myContext) inFlightRef.current = null;
         if (res.state === 'unlinked' || res.state === 'ambiguous') {
+          fetchedProofRef.current = mySlot;
           setRead({ status: 'unlinked' });
           return;
         }
@@ -265,6 +274,7 @@ export function ResultSection({
           }));
           return;
         }
+        fetchedProofRef.current = mySlot;
         setRead((current) =>
           current.status === 'ok' && current.view.head === res.head && current.view.seen === res.seen
             ? current
@@ -280,12 +290,15 @@ export function ResultSection({
           reason: 'Impossible de lire les vérifications de cette version.',
         }));
       });
-  }, [readContext, scope.board.desktop.proofs, past, scope.disabled, poll]);
+  }, [active, readContext, proofSlot, scope.board.desktop.proofs, past, scope.disabled, poll]);
 
-  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head`. */
+  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head` and marked only once kept. */
+  const demoSlot = `${pullKey}@${head ?? ''}#${epoch}`;
   useEffect(() => {
-    if (!scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
+    if (!autoDemo || !active || !scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
+    if (fetchedDemoRef.current === demoSlot) return;
     let alive = true;
+    const mySlot = demoSlot;
     void exchange(scope, 'personal', {
       repo: pull.repo,
       number: pull.number,
@@ -295,8 +308,12 @@ export function ResultSection({
     })
       .then((res) => {
         if (!alive) return;
-        if (res.state === 'ok' && res.head === head && res.demo) setDemo({ head, url: res.demo });
-        else setDemo(null);
+        if (res.state === 'ok' && res.head === head) {
+          fetchedDemoRef.current = mySlot;
+          setDemo(res.demo ? { head, url: res.demo } : null);
+        } else {
+          setDemo(null);
+        }
       })
       .catch(() => {
         if (alive) setDemo(null);
@@ -304,7 +321,7 @@ export function ResultSection({
     return () => {
       alive = false;
     };
-  }, [scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
+  }, [autoDemo, active, demoSlot, scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
 
   const liveDemo = demo && head && demo.head === head ? demo.url : null;
   const rawView = 'view' in read ? read.view : undefined;
@@ -496,6 +513,7 @@ export function ResultSection({
   const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
     if (!active || !hasPictures || e.key.toLowerCase() !== 'b' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
     if (!singleKeys() || composing(e) || behindModal(e) || !(e.target instanceof Element) || taken(e.target)) return;
+    if (e.target.closest('[data-part=draft-change][data-open]')) return;
     e.preventDefault();
     if (!e.repeat) setWhen((current) => (current === 'after' ? 'before' : 'after'));
   });

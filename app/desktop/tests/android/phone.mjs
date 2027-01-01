@@ -50,7 +50,22 @@ export const see = (what, test) => until(what, async () => (await screen()).find
 
 /** As long as a finger stays: some buttons miss a shorter one. */
 const press = ([x, y]) => shell(`input swipe ${x} ${y} ${x} ${y} 90`);
-export const touch = async (what, test) => press((await see(what, test)).at);
+
+/** Android can ignore a press as the permission dialog opens. Find the button afresh until it goes away. */
+export async function dismiss(what, test) {
+  let pressed = false;
+  await until(
+    `${what} to open and close`,
+    async () => {
+      const button = (await screen()).find(test);
+      if (!button) return pressed;
+      press(button.at);
+      pressed = true;
+      return false;
+    },
+    40_000,
+  );
+}
 
 export async function finger(which) {
   adb('emu', 'finger', 'touch', String(which));
@@ -59,7 +74,27 @@ export async function finger(which) {
 }
 
 /** What Android has in front, if it is there yet. */
-const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+export const front = () => /ResumedActivity.* u0 (\S+)/.exec(shell('dumpsys activity activities'))?.[1];
+
+const windowShown = (match) =>
+  shell('dumpsys window windows')
+    .split(/\n  Window #\d+ /)
+    .some((window) => match(window.split('\n', 1)[0]) && window.includes('isReadyForDisplay()=true'));
+
+/** Whether Fleet's own window is currently drawn on screen (not mid-transition or hidden behind another task). */
+export const shown = () => windowShown((head) => head.includes(`${APP}/`) && head.includes('MainActivity'));
+
+/** Whether the focused Fleet window has registered the WebView's predictive Back callback. */
+export function backReady() {
+  const focus = /mCurrentFocus=(Window\{[^\n}]+\})/.exec(shell('dumpsys window'))?.[1];
+  if (!focus?.includes(`${APP}/`) || !focus.includes('MainActivity')) return false;
+  const callback = shell('logcat -d -s CoreBackPreview:D').split('\n')
+    .findLast((line) => line.includes(`${focus}: Setting back callback `));
+  return callback?.includes('mIsAnimationCallback=true') ?? false;
+}
+
+/** Whether Android's soft keyboard window is still drawn on screen. */
+export const ime = () => windowShown((head) => head.endsWith(' u0 InputMethod}:'));
 
 /** Through the settings, as Android gives no other way, up to their last screen: it would come over Fleet. */
 export async function enroll(which) {
@@ -89,6 +124,8 @@ export async function enroll(which) {
     },
     150_000,
   );
+  shell('input keyevent HOME');
+  await until('the home screen', () => !front()?.includes('com.android.settings/'));
 }
 
 const locked = () => /deviceLocked=(1|true)/.test(shell('dumpsys trust'));
@@ -99,8 +136,13 @@ export function lock() {
 }
 
 export async function unlock() {
-  shell('input keyevent WAKEUP && wm dismiss-keyguard');
-  await see('the field of the PIN', ({ password }) => password);
+  shell('input keyevent WAKEUP');
+  await until('the field of the PIN', async () => {
+    if ((await screen()).some(({ password }) => password)) return true;
+    // The first request can arrive before SystemUI has drawn its lock screen.
+    if (locked()) shell('wm dismiss-keyguard');
+    return false;
+  }, 40_000);
   shell(`input text ${PIN} && input keyevent ENTER`);
   await until('an unlocked phone', () => !locked());
 }
@@ -177,7 +219,7 @@ export class Page {
   async touch(role, name) {
     const { at } = await see('the page', ({ view }) => view === 'android.webkit.WebView');
     const from = await this.ask(role, name, function () {
-      this.scrollIntoView({ block: 'center' });
+      this.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       const { left, top, width, height } = this.getBoundingClientRect();
       return [left + (width - innerWidth) / 2, top + (height - innerHeight) / 2].map((away) => Math.round(away * devicePixelRatio));
     });

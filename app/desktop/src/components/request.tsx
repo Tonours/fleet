@@ -1,15 +1,5 @@
 import { CornerDownLeft } from 'lucide-react';
-import {
-  createContext,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-  type Ref,
-} from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Dot } from '#components/dot';
 import { mac } from '#components/spaces';
 import { Button, type Wait } from '#components/ui/button';
@@ -17,18 +7,11 @@ import { cn } from '#lib/utils';
 import { useArrival } from '../arrival';
 import { dated } from '../board';
 import { span } from '../factory';
-import { columns, phone, useMedia } from '../media';
+import { phone, useMedia } from '../media';
 import { point } from '../names';
 import { questionAlone, restOf, watchdog } from '../question';
 import { inWords, named, type Waiting } from '../waiting';
 import { WaitingLine } from '../waiting-line';
-
-/**
- * With columns, the page beside holds the whole text of the request and its images: true while they show
- * there, else what brings them back.
- */
-export type Beside = true | (() => void) | undefined;
-export const Beside = createContext<Beside>(undefined);
 
 /** What is read under a question: about 80 characters a line. */
 export const prose = 'm-0 max-w-(--line) text-base whitespace-pre-wrap wrap-anywhere';
@@ -154,9 +137,9 @@ function Facts({ project, since, until, at }: { project?: string | null; since?:
   );
   return (
     <>
-      {project && <span className="in-data-brief:hidden">{project} </span>}
+      {project && <span>{project} </span>}
       {(waits || due) && (
-        <span className={due ? undefined : 'in-data-brief:hidden'}>
+        <span>
           {waits}
           {waits && due && ', '}
           {due}{' '}
@@ -177,7 +160,6 @@ export function Asked({
   since,
   until,
   at,
-  pictured,
   stands,
   told,
   children,
@@ -196,20 +178,6 @@ export function Asked({
   /** What waiting costs. */
   children?: ReactNode;
 }) {
-  const beside = useContext(Beside);
-  const wide = useMedia(columns);
-  const whole = useRef<HTMLParagraphElement>(null);
-  const [cut, setCut] = useState(false);
-  const short = !!beside && wide;
-  useLayoutEffect(() => {
-    const lines = whole.current;
-    if (!lines) return;
-    const measure = () => setCut(lines.scrollHeight > lines.clientHeight + 1);
-    measure();
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(lines);
-    return () => sizes.disconnect();
-  }, [text, short]);
   const facts = <Facts project={project} since={since} until={until} at={at} />;
   const report = watchdog(text);
   if (report)
@@ -227,13 +195,6 @@ export function Asked({
     );
   const alone = questionAlone(text);
   const rest = alone ? restOf(alone) : text.trim();
-  const reads = !!rest && !(alone && beside);
-  /** The way back to the words, and to the images, that the page beside holds no more. */
-  const way = beside && beside !== true && (alone ? !!rest || pictured : cut || pictured) && (
-    <Button variant="ghost" className="-mx-3 -my-2" onClick={beside}>
-      Lire pourquoi
-    </Button>
-  );
   return (
     <>
       <Lead
@@ -241,17 +202,13 @@ export function Asked({
         says={alone ? undefined : lead.over ? ' n’attend plus ta décision.' : ' attend ta décision.'}
         facts={facts}
         asked={alone?.question}
-        stands={(way || stands) && <>{way}{stands}</>}
+        stands={stands}
       />
       {told}
-      {(reads || children) && (
+      {(rest || children) && (
         <div data-part="reasons" className="mt-4 grid items-start gap-x-10 gap-y-4 @min-[52rem]/day:grid-cols-[minmax(0,1fr)_minmax(0,18rem)]">
-          {reads && (
-            <p
-              ref={alone ? undefined : whole}
-              data-part={alone ? 'request-why' : 'request-text'}
-              className={cn(why, short && 'line-clamp-3 text-base in-data-brief:line-clamp-2 [@media(height<50rem)]:line-clamp-2')}
-            >
+          {rest && (
+            <p data-part={alone ? 'request-why' : 'request-text'} className={why}>
               {rest}
             </p>
           )}

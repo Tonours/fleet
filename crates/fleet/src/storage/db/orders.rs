@@ -215,14 +215,16 @@ fn owner_questions(pruning: bool) -> String {
     )
 }
 
-/// Both retention paths remove the agent before they can remove its questions.
-/// A later reuse of the thread id must not replace the first observation.
+/// Record thread loss for every order. Open orders also keep their question
+/// count so later reuse of the thread id cannot replace that observation.
 pub(super) fn keep_owner_questions(conn: &Connection, gone: &str, value: &dyn ToSql) -> Res<()> {
     execute(
         conn,
         &format!(
-            "UPDATE factory_orders AS o SET pruned_owner_questions = {}, thread_pruned = 1
-             WHERE o.closed_at IS NULL AND o.thread_pruned = 0 AND o.thread IN ({gone})
+            "UPDATE factory_orders AS o SET thread_pruned = 1,
+                pruned_owner_questions = CASE WHEN o.closed_at IS NULL THEN {}
+                    ELSE o.pruned_owner_questions END
+             WHERE o.thread_pruned = 0 AND o.thread IN ({gone})
                AND EXISTS (SELECT 1 FROM threads t WHERE {ADMITTED_THREAD})",
             owner_questions(true)
         ),

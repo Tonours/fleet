@@ -1960,6 +1960,80 @@ fn a_reused_thread_with_the_same_time_preserves_a_pruned_unknown_count() {
 }
 
 #[test]
+fn a_closed_orders_pruned_thread_cannot_claim_a_replacement_session() {
+    run(async {
+        for (threads_only, upgrade) in [(false, false), (true, false), (false, true)] {
+            let line = Line::new(RECIPE).await;
+            let storage = &line.env.storage;
+            let order = storage.order(&line.id).unwrap().unwrap();
+            let conn = db(&line.env);
+            assert!(
+                storage
+                    .move_order(&order, OrderPhase::Delivered, "daemon", "merged")
+                    .unwrap()
+            );
+            line.env
+                .end_session("s1", fleet::storage::db::SessionOutcome::Gone);
+            conn.execute(
+                "UPDATE threads SET state='resolved',resolution='owner',resolved_at=created_at WHERE id=?",
+                [&order.thread],
+            ).unwrap();
+            if threads_only {
+                let pruned = storage
+                    .prune_threads(
+                        &[line.thread()],
+                        &[order.thread.clone()].into(),
+                        i64::MAX,
+                        false,
+                    )
+                    .unwrap();
+                assert_eq!(pruned.removed, std::slice::from_ref(&order.thread));
+            } else {
+                storage.prune("2099-01-01T00:00:00.000Z").unwrap();
+            }
+            assert!(storage.thread(&order.thread).unwrap().is_none());
+            if upgrade {
+                upgrade_learning(&line.env);
+            }
+
+            // A plain thread reuses the full admission tuple. Its new session's
+            // wall clock is behind the old closure, even though it opened later.
+            conn.execute(
+                "INSERT INTO threads (id, project, slug, repo, dir, task, state, created_by, created_at, updated_at)
+                 SELECT thread, project, slug, repo, '/replacement', 'Different work', 'working', 'owner', created_at, created_at
+                 FROM factory_orders WHERE id=?",
+                [&order.id],
+            ).unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id, run_id, kind, harness, thread, started_at)
+                 VALUES ('replacement', ?1, 'pane', 'claude', ?2, '2000-01-01T00:00:00.000Z')",
+                rusqlite::params![line.env.run_id, order.thread],
+            )
+            .unwrap();
+            let binding: Option<String> = conn
+                .query_row(
+                    "SELECT factory_order FROM sessions WHERE id='replacement'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(binding, None);
+
+            let snapshot: (bool, Option<i64>) = conn
+                .query_row(
+                    "SELECT thread_pruned, pruned_owner_questions FROM factory_orders WHERE id=?",
+                    [&order.id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(snapshot, (true, None));
+            let facts = storage.order_facts(&order.id).unwrap();
+            assert_eq!(facts.last().unwrap().body["ownerQuestions"], 0);
+        }
+    });
+}
+
+#[test]
 fn clock_rollback_questions_stay_unknown_through_pruning() {
     run(async {
         for (migrate, prune) in [(false, false), (false, true), (true, false), (true, true)] {

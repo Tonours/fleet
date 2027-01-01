@@ -4,7 +4,7 @@ ALTER TABLE factory_orders ADD COLUMN pruned_owner_questions INTEGER CHECK (prun
 -- Preserve the loss of the thread even when its question count was unknown.
 ALTER TABLE factory_orders ADD COLUMN thread_pruned INTEGER NOT NULL DEFAULT 0 CHECK (thread_pruned IN (0,1));
 UPDATE factory_orders AS o SET thread_pruned = 1
-WHERE o.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = o.thread
+WHERE NOT EXISTS (SELECT 1 FROM threads t WHERE t.id = o.thread
     AND t.created_at = o.created_at AND t.project = o.project AND t.slug = o.slug AND t.repo = o.repo);
 -- Capture the checkout at admission. Resolving a symlink again when the
 -- owner decides a verdict could silently move old evidence to a new repo.

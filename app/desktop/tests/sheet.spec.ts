@@ -1,11 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { FullOrder } from '../src/factory';
-import { beside, cause, day as onDay, news, now, place, portal, rule, says } from './beside';
+import { beside, cause, day as onDay, guests, news, now, place, portal, rule, says } from './beside';
 import { evidence, only, said } from './factory';
 import { act, agent, checking, contested, lineOf, links, mending, merged, other, part, passed, planning, pr, read, ready, rereading, reviewing, second, sheet, starting, step, steps, stepsAre, title, up, works, worker } from './sheet';
 import { enlarge, goBack, pocket, small, unfit } from './phone';
 import { changed } from './pull';
-import { awake, caretAt, filled, find, here, places, poll, request, scrolls, source, today, visit } from './rig';
+import { awake, caretAt, choose, filled, find, here, places, poll, request, scrolls, source, today, visit } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -3416,4 +3416,77 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await expect(box).toHaveValue('Je réponds à la nouvelle !');
     });
   }
+
+  for (const [end, where, expected] of [
+    ['rejected', 'list', 'Envoi refusé'],
+    ['conflict', 'list', 'Ta réponse n’est pas partie'],
+    ['rejected', 'pr', 'Envoi refusé'],
+  ] as const) {
+    test(`N4/S3: ${end} while away on ${where} is told once on return to the sheet`, { tag: '@flow' }, async ({ page }) => {
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }, { ...guests, state: 'working' }],
+        asks: [{ ...rule, id: 'rule', of: guests.id }, cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      const card = sheet(page).locator('[data-part=ask-decision]');
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').click();
+      await card.getByRole('radio').nth(0).click();
+      const held = rig.holdRequest('answer', true);
+      await card.getByRole('button', { name: /Envoyer/ }).click();
+      await expect.poll(held.waiting).toBe(true);
+
+      await visit(page, where === 'list' ? 'Usine' : 'Mes PR');
+
+      if (end === 'rejected') held.release('rejected');
+      else held.release({ version: 1, id: cause.id, state: 'conflict', revision: 'rev-2', questions: [] });
+      await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+
+      /** Returning to the sheet tells the refusal once. */
+      await page.locator('[data-tab]').nth(1).click();
+      await expect(card).toContainText(expected);
+
+      /** Leaving and returning a second time does not repeat the old refusal. */
+      await visit(page, 'Usine');
+      await page.locator('[data-tab]').nth(1).click();
+      await expect(card.getByRole('radio').nth(0)).toBeChecked();
+      await expect(card).not.toContainText(expected);
+    });
+  }
+
+  test('N4/M1: refusal received while reading another machine shows once on the right machine only', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer', true);
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    await choose(page, 'macbook-work');
+    await expect(page.locator('[data-part=ask-decision]:visible')).toHaveCount(0);
+    held.release('rejected');
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+    await expect(page.locator('body')).not.toContainText('Envoi refusé');
+
+    await choose(page, 'Ce poste');
+    await page.locator('[data-tab]').filter({ hasText: 'Réparer la CI' }).click();
+    await expect(card).toContainText('Envoi refusé');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(card).not.toContainText('Envoi refusé');
+  });
 });

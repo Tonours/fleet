@@ -951,6 +951,23 @@ interface InFlightSend {
 }
 
 const inFlightSends = new Map<string, InFlightSend>();
+/** Refusal notice received while no visible card kept this question on screen; shown once on next mount. */
+const deferredRefusals = new Map<string, string>();
+
+function conflictRefusal(count: number, response: Detail, sentDraft: Draft) {
+  const changed =
+    response.waiting != null &&
+    ((response.deadline ?? null) !== (sentDraft.detail.deadline ?? null) ||
+      JSON.stringify(response.waiting) !== JSON.stringify(sentDraft.detail.waiting ?? []));
+  return `${count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`;
+}
+
+function errorRefusal(error: unknown) {
+  const keptError = unsent(error);
+  if (keptError) return keptError;
+  if (error === 'rejected') return 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.';
+  return undefined;
+}
 
 export function Decision({
   memory,
@@ -1271,13 +1288,7 @@ export function Decision({
     if (outcome.kind === 'conflict') {
       const { response, draft: sentDraft } = outcome;
       forget(entry.op);
-      const changed =
-        response.waiting != null &&
-        ((response.deadline ?? null) !== (sentDraft.detail.deadline ?? null) ||
-          JSON.stringify(response.waiting) !== JSON.stringify(sentDraft.detail.waiting ?? []));
-      setRefused(
-        `${entry.count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`,
-      );
+      setRefused(conflictRefusal(entry.count, response, sentDraft));
       keepFocusInCard(true);
       setEditingFromReview(false);
       /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
@@ -1295,13 +1306,28 @@ export function Decision({
     }
     const at = document.activeElement;
     moveFocus.current = entry.held && (at === document.body || !!cardRef.current?.contains(at));
-    const keptError = unsent(outcome.error);
-    if (keptError || outcome.error === 'rejected') {
+    const message = errorRefusal(outcome.error);
+    if (message) {
       forget(entry.op);
-      setRefused(keptError ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
+      setRefused(message);
     } else setProblem(doubt);
     if (!loading.current) setBusy(false);
   };
+
+  useLayoutEffect(() => {
+    const missed = deferredRefusals.get(key);
+    if (missed) setRefused(missed);
+  }, [key]);
+
+  useEffect(() => {
+    if (!refused || deferredRefusals.get(key) !== refused) return;
+    const frame = requestAnimationFrame(() => {
+      if (live.current && cardRef.current?.getClientRects().length && deferredRefusals.get(key) === refused) {
+        deferredRefusals.delete(key);
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [key, refused]);
 
   useLayoutEffect(() => {
     const entry = inFlightSends.get(key);
@@ -1349,6 +1375,7 @@ export function Decision({
     }
     setProblem('');
     setRefused('');
+    deferredRefusals.delete(key);
     const held = !!cardRef.current?.contains(document.activeElement);
     const sentDraft = draft;
     dropReading();
@@ -1384,6 +1411,7 @@ export function Decision({
       });
       if (response.state === 'committed') {
         if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.delete(key);
         memory.delete(id);
         localStore.removeItem(cache);
         entry.done = { kind: 'committed', receipt: response, draft: sentDraft };
@@ -1395,6 +1423,7 @@ export function Decision({
         }
       } else {
         if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.set(key, conflictRefusal(entry.count, response, sentDraft));
         entry.done = { kind: 'conflict', response, draft: sentDraft };
         if (entry.notify) entry.notify('done');
         else {
@@ -1403,9 +1432,10 @@ export function Decision({
         }
       }
     } catch (error) {
-      const keptError = unsent(error);
-      if (keptError || error === 'rejected') {
+      const message = errorRefusal(error);
+      if (message) {
         if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        deferredRefusals.set(key, message);
       }
       entry.done = { kind: 'error', error };
       if (entry.notify) entry.notify('done');

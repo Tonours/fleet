@@ -1876,9 +1876,12 @@ test.describe('Settling an objection on its sheet', () => {
     await visit(page, 'Aujourd’hui');
     await inHand(page, 'Corriger la redirection').click();
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
     await card.getByRole('button', { name: 'Annuler' }).click();
-    await expect(card.locator('[data-choice=fix]')).toContainText('brouillon');
-    await card.locator('[data-choice=fix]').click();
+    const fix = card.locator('[data-choice=fix]');
+    await expect(fix).toHaveAttribute('aria-expanded', 'false');
+    await expect(fix).toContainText('brouillon');
+    await fix.click();
     await expect(box).toHaveValue('Ajoute un test de redirection externe.');
     await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
 

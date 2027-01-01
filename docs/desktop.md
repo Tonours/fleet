@@ -279,6 +279,7 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 - **In one column**, the field for the Chief stays at the foot of the day, and writes after the last messages. When the conversation could not be read, it says so over the field, with **Recharger**, and so does a device that can no longer keep your draft. A message that you send from there opens **Fleet**, where its reply comes, unless you turn to something else before it arrives.
 - **Without Fleet**, the day keeps its last reading with its hour. It no longer says since when a work waits, nor that others go on.
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
+- **À ton retour** opens from the foot of **Aujourd’hui** or through search (`Ctrl K`). It groups what waits by project with a count matching the rows shown, lists what moved since your last reading, and links to **Ce qu’il fait pour toi** when the Chief settled questions or proposals meanwhile. The Chief stays beside it without extra reads.
 
 ## Fleet
 

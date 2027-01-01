@@ -12,7 +12,7 @@ import type { Tool } from '#components/tool-menu';
 import { AlertDialog } from '#components/ui/alert-dialog';
 import { Button } from '#components/ui/button';
 import { pendingId, type Draft } from './decisions';
-import { spaces } from './desktop';
+import { isSheetLabel, spaces } from './desktop';
 import { useKeyboard } from './keyboard';
 import { Readings } from './Machine';
 import { phone, useMedia } from './media';
@@ -227,7 +227,7 @@ export default function App({ forgotten }: {
   // Fleet has up to three columns. The desks of the other spaces have their own.
   const columns = !!board?.desktop && space === spaces.chief;
   const factory = !!board?.desktop && space === spaces.factory;
-  const today = !!board?.desktop && (space === spaces.day || space === spaces.machine || space === spaces.settled);
+  const today = !!board?.desktop && isSheetLabel(space);
   const beside = useMedia('(min-width: 75rem)');
   const thumb = useMedia(phone);
   const typing = useKeyboard();

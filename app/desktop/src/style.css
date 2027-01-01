@@ -1383,7 +1383,7 @@
       > :not(:last-child) { order: 1 }
     }
   }
-  :is([data-part=day], [data-part=machine], [data-part=chief-page]) {
+  :is([data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page]) {
     container: day / inline-size;
     --inset: var(--column);
     --foot: -2.5rem;
@@ -1455,7 +1455,7 @@
     .work { align-content: center; min-height: 2.75rem }
   }
   /* Under a hand each text keeps the lines that it had. */
-  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
+  :is([data-part=day], [data-part=machine], [data-sheet-page])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   [data-left] > .work .fact { color: var(--foreground) }

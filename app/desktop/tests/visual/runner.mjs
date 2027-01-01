@@ -459,6 +459,9 @@ export async function runComparison({
               await (inMenu ? page.keyboard.press('1') : bar.getByRole('button', { name: 'Fleet', exact: true }).click());
             } else {
               await page.keyboard.press('0');
+              await page.locator('[data-part=day]').evaluate((el) => {
+                el.scrollTop = 0;
+              });
             }
             await compareChiefDecision(
               page,

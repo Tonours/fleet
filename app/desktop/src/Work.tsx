@@ -65,6 +65,7 @@ type PersonalProps = Scope & {
   tab?: string;
   /** The owner chooses another pull request. */
   chose: () => void;
+  onReading: (pull?: string) => void;
   inspect?: ReviewResult;
   /** Open the request of a pull request, whatever GitHub says. */
   consult?: ReviewResult;
@@ -81,6 +82,7 @@ export function Personal({
   held,
   tab,
   chose,
+  onReading,
   inspect,
   consult,
   discuss,
@@ -142,6 +144,10 @@ export function Personal({
   const removed = !missing && !chosen && (known || led);
   const selected = missing ? (known ?? (led ? undefined : last)) : removed ? undefined : chosen ?? rows[0] ?? allRows[0];
   const selection = selected && identity(selected);
+  const showing = board.desktop.personalDetail && selected ? pullKey('personal', selected) : undefined;
+  useLayoutEffect(() => {
+    if (active) onReading(showing);
+  }, [active, onReading, showing]);
   const workOf = (one: (typeof drawn)[number]) => held.find(({ id }) => id === one.tab);
   /** A page goes with the tab that its owner closes, unless this view shows it by itself. */
   const left = drawn.filter((one) => !one.tab || workOf(one) || (visible && !tab && identity(one.pr) === selection));

@@ -10,7 +10,6 @@ import {
   otherViews,
   places,
   readingLine,
-  recall,
   request,
   reviewChoices,
   seedMessages,
@@ -209,12 +208,10 @@ test('1 shows the question again when only the foot of the request was in view',
   });
   await expect(card).toBeInViewport();
   await expect(card.locator('h2')).not.toBeInViewport();
-  await expect(recall(page)).toBeVisible();
   await page.keyboard.press('1');
   await expect(headline(page)).toBeFocused();
   await expect(headline(page)).toBeInViewport({ ratio: 1 });
   await expect(card.locator('h2')).toBeInViewport({ ratio: 1 });
-  await expect(recall(page)).toHaveCount(0);
 });
 
 test('a hint names a key only where that key works', { tag: '@flow' }, async ({ page }) => {

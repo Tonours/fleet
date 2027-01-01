@@ -3,7 +3,7 @@
 //! read both. What REST leaves out is an error: nothing is taken as read.
 
 use super::Orders;
-use super::look::{MORE_PAGES, PAGE, Pull, Unread};
+use super::look::{MORE_PAGES, PAGE, Unread};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +11,9 @@ use std::collections::{HashMap, HashSet};
 const ACTIONS: &str = "github-actions";
 /// The events whose runs GraphQL counts among the checks of a commit. REST lists the
 /// others too, such as a workflow that answers a comment: one of these must not pass
-/// for a check of the same name.
+/// for a check of the same name. Nor does a job started by hand count, a failed one that
+/// shares its name included: the rollup of `vercel/next.js` at `0f0e9e5657bd` leaves out
+/// the one of run 51074516035.
 const COUNTED: [&str; 5] = [
     "merge_group",
     "pull_request",
@@ -108,7 +110,8 @@ fn rule(told: &Value) -> Option<Value> {
     let asked = told["parameters"]["required_status_checks"].as_array()?;
     let checks = asked.iter().map(|check| {
         let name = check["context"].as_str()?;
-        // GitHub leaves it out of a rule that takes the check from any app.
+        // GitHub leaves it out of a rule that takes the check from any app, and gives it
+        // to a login that can only read: `grafana/grafana` has one of each.
         let app = app(check.get("integration_id").unwrap_or(&Value::Null))?;
         Some(json!({ "context": name, "integrationId": app }))
     });
@@ -254,26 +257,6 @@ impl<'a> Rest<'a> {
             return Err(lacks(&read));
         }
         Ok(found)
-    }
-
-    /// Whether the open PR that was read, and the tip of its base, are as they were. The
-    /// PR comes last: its commit is what a submission is of.
-    pub async fn stands(
-        orders: &Orders,
-        gh: &str,
-        slug: &str,
-        (branch, pull): (&str, &Pull),
-    ) -> Result<bool, Unread> {
-        let base = if pull.behind {
-            None
-        } else {
-            tip(orders, gh, slug, &pull.base).await?
-        };
-        let base = base.map(|(tip, _)| tip);
-        let place = format!("/pulls/{}", pull.number);
-        let told = get(orders, gh, slug, &place).await.map_err(missing)?;
-        let now = pr(&told, branch).ok_or_else(|| lacks("PR"))?;
-        Ok(pull.is(&now) && pull.has(base.as_deref()))
     }
 
     /// The commit that a branch is at now, null once it is gone.

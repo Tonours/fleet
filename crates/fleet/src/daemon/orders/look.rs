@@ -33,8 +33,6 @@ const MORE: &str = "query($owner:String!,$name:String!,$number:Int!,$after:Strin
 pub(super) const MORE_PAGES: usize = 9;
 /// What reports on a commit, asked only when its base requires no check.
 const SUITES: &str = "query($owner:String!,$name:String!,$head:GitObjectID!){repository(owner:$owner,name:$name){object(oid:$head){... on Commit{checkSuites(first:100){totalCount nodes{databaseId status conclusion app{databaseId} workflowRun{runNumber event workflow{databaseId name}}}}}}}}";
-/// Where a PR and its base stand, and nothing more.
-const STANDS: &str = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state isDraft baseRefName headRefOid baseRef{target{oid}}}}}";
 /// How long the checks that no rule asks for have to stay the same before Fleet
 /// takes them for all there is.
 const QUIET_MS: i64 = 60_000;
@@ -169,18 +167,18 @@ pub struct Pull {
 }
 
 impl Pull {
-    /// Whether `told`, in the shape of GraphQL, is this PR at the same place.
-    pub(super) fn is(&self, told: &Value) -> bool {
-        told["state"] == *self.state
-            && told["isDraft"] == self.draft
-            && told["baseRefName"] == *self.base
-            && told["headRefOid"] == *self.head
+    /// Whether `now`, as GitHub tells it, is this PR at the same place. Its checks can
+    /// have moved.
+    fn is(&self, now: &Self) -> bool {
+        let of = |pull: &Self| (pull.number, pull.draft, pull.open, pull.unruled.is_some());
+        let at = |pull: &Self| [&pull.state, &pull.base, &pull.head].map(String::clone);
+        of(self) == of(now) && at(self) == at(now)
     }
 
-    /// Whether the head still has all of its base, now at `tip`, if it had. A base that
+    /// Whether the head still has all of its base, now at `onto`, if it had. A base that
     /// it was behind of asks for a merge all the same once it moves.
-    pub(super) fn has(&self, tip: Option<&str>) -> bool {
-        self.behind || tip == Some(&*self.fork)
+    fn has(&self, onto: &Onto) -> bool {
+        self.behind || matches!(onto, Onto::Tip(tip) if *tip == self.fork)
     }
 
     /// As its order keeps it. Where the owner `merges`, or merged, its optional
@@ -640,6 +638,12 @@ fn unruled(seen: Option<Pull>, pull: &Pull, running: bool, now: i64) -> Unruled 
         since,
         waits: running || (pull.state == "OPEN" && early),
     }
+}
+
+/// The same for the PR of `order`, none when its base requires a check.
+fn timed(order: &Order, pull: &Pull, running: bool) -> Option<Unruled> {
+    let bare = pull.unruled.is_some();
+    bare.then(|| unruled(super::seen(order), pull, running, now_ms()))
 }
 
 /// The PRs of one branch opened since the order began, the newest first. A fork
@@ -1361,26 +1365,25 @@ impl Orders {
         Ok((gh, slug))
     }
 
-    /// Whether the open PR that was read, and its base, are as they were: git took its
-    /// time since GitHub answered.
-    pub(super) async fn stands(&self, order: &Order, pull: &Pull) -> Result<bool, Unread> {
+    /// What either API says of the PRs of an order.
+    async fn on_github(&self, order: &Order) -> Result<Told, Unread> {
         let (gh, slug) = self.place(order).await?;
-        let branch = order.branch.as_deref().unwrap_or_default();
-        let (owner, name) = slug.split_once('/').unwrap_or_default();
-        let fields = [
-            format!("number={}", pull.number),
-            format!("owner={owner}"),
-            format!("name={name}"),
-        ];
-        let [number, owner, name] = &fields;
-        let fields = ["-F", number, "-f", owner, "-f", name];
-        let told = self.ask(gh, STANDS, &fields).await;
-        let told = told.and_then(|answer| {
-            let now = &answer["data"]["repository"]["pullRequest"];
-            text(&now["headRefOid"])?;
-            Ok(pull.is(now) && pull.has(now["baseRef"]["target"]["oid"].as_str()))
-        });
-        either(told, Rest::stands(self, gh, &slug, (branch, pull))).await
+        let told = self.graph(gh, order, &slug).await;
+        either(told, self.rest(gh, order, &slug)).await
+    }
+
+    /// The open PR that was read, with its checks as they are now: git took its time
+    /// since GitHub answered, and a check can run again on the same commit. None when the
+    /// PR or its base moved.
+    pub(super) async fn again(&self, order: &Order, pull: Pull) -> Result<Option<Pull>, Unread> {
+        let Told { found, running, .. } = self.on_github(order).await?;
+        let found = found.filter(|now| pull.is(&now.pull) && pull.has(&now.onto));
+        Ok(found.map(|Read { pull: now, .. }| Pull {
+            unruled: timed(order, &now, running),
+            checks: now.checks,
+            optional: now.optional,
+            ..pull
+        }))
     }
 
     /// The order's PR as it stands, none when its branches have none, and whether it
@@ -1391,14 +1394,12 @@ impl Orders {
         floors: &Reach,
     ) -> Result<(Option<Pull>, bool), Unread> {
         let repo = &order.repo;
-        let (gh, slug) = self.place(order).await?;
-        let told = self.graph(gh, order, &slug).await;
         let Told {
             found,
             base,
             running,
             rest,
-        } = either(told, self.rest(gh, order, &slug)).await?;
+        } = self.on_github(order).await?;
         let Some(Read { mut pull, onto, .. }) = found else {
             if let Some(base) = base {
                 self.starts_from(&order.id, &base);
@@ -1406,9 +1407,7 @@ impl Orders {
             return Ok((None, rest));
         };
         let seen = super::seen(order);
-        if pull.unruled.is_some() {
-            pull.unruled = Some(unruled(seen.clone(), &pull, running, now_ms()));
-        }
+        pull.unruled = timed(order, &pull, running);
         let (Onto::Tip(landed) | Onto::Merge(landed)) = &onto;
         if !self.holds(repo, landed).await || !self.holds(repo, &pull.head).await {
             // By commit: a merged branch may be gone.

@@ -20,10 +20,14 @@ const TRIES: u32 = 10;
 const FIRST_MS: i64 = 60_000;
 const LONGEST_MS: i64 = 3_600_000;
 
-/// What became last of what the agent handed over.
+/// Where the record says what became last of what the agent handed over.
+fn place(facts: &[OrderFact]) -> Option<usize> {
+    let of = |fact: &OrderFact| [PENDING, DROPPED, "submit"].contains(&fact.kind.as_str());
+    facts.iter().rposition(of)
+}
+
 fn last(facts: &[OrderFact]) -> Option<&OrderFact> {
-    let of = |fact: &&OrderFact| [PENDING, DROPPED, "submit"].contains(&fact.kind.as_str());
-    facts.iter().rev().find(of)
+    place(facts).map(|at| &facts[at])
 }
 
 /// The submission that waits, when the last one does.
@@ -125,6 +129,7 @@ impl Orders {
         for order in self.storage.open_orders()? {
             let facts = self.storage.order_facts(&order.id)?;
             let Some(kept) = kept(&facts) else {
+                self.tell_dropped(&order, &facts)?;
                 continue;
             };
             let next = kept.body["next"].as_str().and_then(parse_ms);
@@ -158,21 +163,32 @@ impl Orders {
         if order.closed_at.is_some() || kept(&facts) != Some(dropped) {
             return Ok(());
         }
+        let head = &dropped.body["head"];
+        let why = why.trim_start_matches("order submit refused: ");
+        self.note(id, DROPPED, &json!({ "head": head, "why": why }))?;
+        self.tell_dropped(&order, &self.storage.order_facts(id)?)
+    }
+
+    /// Wakes the agent of a submission that was dropped, once. The record of the drop is
+    /// what asks for it: a daemon that stopped between the two leaves it to the next one.
+    fn tell_dropped(&self, order: &Order, facts: &[OrderFact]) -> CallResult<()> {
+        let Some(at) = place(facts).filter(|at| facts[*at].kind == DROPPED) else {
+            return Ok(());
+        };
+        let body = &facts[at].body;
+        let name = format!("order-submit:{}:{at}", order.id);
+        let key = format!("{}:{name}", order.thread);
+        if self.storage.wake(&key)?.is_some() {
+            return Ok(());
+        }
         let Some(thread) = self.storage.thread(&order.thread)? else {
             return Ok(());
         };
-        let head = &dropped.body["head"];
-        let why = why.trim_start_matches("order submit refused: ");
+        let [head, why] = ["head", "why"].map(|key| body[key].as_str().unwrap_or_default());
         let event = format!(
-            "your submission of {} waited for GitHub, and Fleet dropped it: {why}. Nothing of it counts. Mend that if it is yours to mend, then run `fleet order submit` again.",
-            head.as_str().unwrap_or_default()
+            "your submission of {head} waited for GitHub, and Fleet dropped it: {why}. Nothing of it counts. Mend that if it is yours to mend, then run `fleet order submit` again."
         );
-        // First: the wake is sorted at once, and holds only once this is on record. A
-        // stop between the two leaves the agent to the wakes of an order at rest.
-        if self.note(id, DROPPED, &json!({ "head": head, "why": why }))? {
-            let name = format!("order-submit:{id}:{}", facts.len());
-            self.threads.record_run_wake(&thread, &name, event);
-        }
+        self.threads.record_run_wake(&thread, &name, event);
         Ok(())
     }
 }

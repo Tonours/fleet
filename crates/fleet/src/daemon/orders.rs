@@ -1130,13 +1130,12 @@ impl Orders {
                 Ok((Some(pull), rest))
                     if (rest || kept.is_some()) && pull.state == "OPEN" && is_here(&pull) =>
                 {
-                    let stands = self.stands(&order, &pull).await;
+                    let again = self.again(&order, pull).await;
                     // GitHub took its time: the folder can have moved too.
                     here = self.pushed(&thread.dir).await;
-                    match stands {
-                        Ok(true) => Ok(Some(pull)),
-                        Ok(false) => continue,
-                        Err(unread) => Err(unread),
+                    match again {
+                        Ok(None) => continue,
+                        again => again,
                     }
                 }
                 looked => looked.map(|(pull, _)| pull),

@@ -15,6 +15,7 @@ import { composing, type AgentTarget } from './dialogue';
 import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
 import { isStarting, lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
+import { blocks } from './holds';
 import { Markdown } from './Markdown';
 import { inView } from './inView';
 import { beside, useMedia } from './media';
@@ -42,7 +43,7 @@ export const addressOf = (scope: Scope, member?: Member) =>
   targetOf(scope, member?.generation ? { memberId: member.id, generation: member.generation, privateRoot: member.privateRoot ?? null } : null);
 
 /** The agent of an order, `by` its name, in a few words: what it does now, or what it waits for. It can go on with something else once it `gave` all. */
-function doing(order: OrderRow, { act, mark, word }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
+function doing(order: OrderRow, { act, mark, word, cause }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
   const { phase, who, tally: { ms } } = order;
   if (isStarting(order)) return { mark, word: `Fleet lance ${by === 'Son agent' ? 'son agent' : by}` };
   if (phase === 'delivered' || act === 'Fusionner') {
@@ -53,7 +54,7 @@ function doing(order: OrderRow, { act, mark, word }: State, by: string, member?:
   if (act === 'Répondre') return { mark, word: 'Attend ta réponse' };
   if (act === 'Trancher') return { mark: 'warning', word: 'Attend ta décision' };
   if (who === 'github') return { mark, word: 'Attend les contrôles' };
-  return { mark, word };
+  return { mark, word: cause?.head ?? word };
 }
 
 interface Props {
@@ -150,8 +151,9 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
         </div>
         <p>
           <Sigil tone={mark} />
-          <span>{word}</span>
-          {open && !late && gave !== 'goes on' && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
+          <span>{order.suspended != null && open && !late ? `Suspendu : ${order.suspended}` : word}</span>
+          {/* The page itself says since when it is held. */}
+          {open && !late && gave !== 'goes on' && !(state.cause && blocks(state.cause)) && <Since at={sinceOf(order)} skew={skew} ago={!!gave} />}
         </p>
         {open && !late && (order.who === 'agent' || gave === 'goes on') && <Live member={member} skew={skew} />}
       </header>
@@ -436,7 +438,7 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
       </Button>
     ) : undefined;
   if (act === 'Fusionner') return pr ? <PullButton key={recalled ? 'pull' : 'merge'} pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
-  return frees ?? (act === 'Débloquer' && pr ? <PullButton key="pull" pr={pr} merge={false} /> : undefined);
+  return frees;
 }
 
 /** An act can leave with the focus: the way on from a merge takes it, or what says where its order is, or the talk that covers it. */

@@ -1673,6 +1673,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       ) : first?.check ? (
         <Check
           item={first.check}
+          refresh={retry}
           name={first.name}
           whole={first.whole}
           target={props.target}

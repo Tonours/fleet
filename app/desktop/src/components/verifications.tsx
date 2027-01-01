@@ -1,7 +1,9 @@
 import type { ComponentProps } from 'react';
 import { Button } from '#components/ui/button';
 import { cn } from '#lib/utils';
-import { checkRecourse, type Target, type VerificationItem } from '../board';
+import { Command } from './command';
+import { quoted } from '../holds';
+import { checkRecourse, hostOf, type Target, type VerificationItem } from '../board';
 import { doubt } from '../waiting';
 import { Acts, Lead, prose } from './request';
 
@@ -22,6 +24,7 @@ export function Check({
   target,
   headingId,
   openQueue,
+  refresh,
   openAccess,
   openBlockages,
   talk,
@@ -32,6 +35,7 @@ export function Check({
   Pick<ComponentProps<typeof Lead>, 'name' | 'whole' | 'headingId'> &
   Pick<ComponentProps<typeof Acts>, 'next' | 'reach' | 'openAll'> & {
     item: VerificationItem;
+    refresh: () => void;
     target: Target;
     /** Prepares a message to the Chief about it. */
     talk?: () => void;
@@ -40,6 +44,7 @@ export function Check({
     /** Puts it back in the line that counts the checks. */
     close: () => void;
   }) {
+  const effect = item.kind === 'unknown' && item.id ? quoted(item.id) : undefined;
   const { asked, why } = doubt(item);
   const [way, open] = {
     unknown: ['Consulter la demande', openQueue] as const,
@@ -61,11 +66,24 @@ export function Check({
           </Button>
         }
       />
-      <p className={cn(prose, 'mt-2')}>
-        {why}
-        {!open && ' ' + checkRecourse(target)}
-      </p>
+      {effect ? (
+        <div className={cn(prose, 'mt-2 min-w-0')}>
+          <h3 className="text-sm font-semibold">Fleet ne sait pas si c’est fait</h3>
+          <p>Ne relance pas l’envoi. Sur {hostOf(target)}, lis la demande, puis vérifie le résultat à la source, par exemple sur GitHub.</p>
+          <Command of="Lire la demande" text={`fleet context --proposal ${effect}`} />
+          <p className="mt-3">Si tu as vérifié que l’action a abouti, dis-le à Fleet.</p>
+          <Command of="Action confirmée" text={`fleet settle ${effect} done`} />
+          <p className="mt-3">Si tu as vérifié qu’elle a échoué, signale l’échec.</p>
+          <Command of="Échec confirmé" text={`fleet settle ${effect} failed`} />
+        </div>
+      ) : (
+        <p className={cn(prose, 'mt-2')}>
+          {why}
+          {!open && ' ' + checkRecourse(target)}
+        </p>
+      )}
       <Acts {...line}>
+        {effect && <Button variant="outline" onClick={refresh}>Vérifier</Button>}
         {talk && (
           <Button variant={written ? 'outline' : 'default'} onClick={talk}>
             M’en parler

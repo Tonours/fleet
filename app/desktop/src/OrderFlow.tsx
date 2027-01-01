@@ -131,7 +131,7 @@ const toneOf = (piece: Piece, mark: Mark): Look =>
   fails(piece) ? 'destructive' : isGiven(piece) ? 'success' : piece.state === 'unread' ? 'muted' : mark === 'mine' && isContested(piece) ? 'warning' : / runs$/.test(piece.why ?? '') ? 'running' : 'next';
 
 /** One line of a part: its sign, its name, what is said of it at the right, and under them what is longer. */
-function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
+export function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; says?: ReactNode; children?: ReactNode }) {
   return (
     <li>
       <Sigil tone={tone} />
@@ -143,7 +143,7 @@ function Fact({ tone, name, says, children }: { tone: Look; name: ReactNode; say
 }
 
 /** A part of the page of an order, where one of its steps leads. What it holds can say more itself in the `slot` beside its title. */
-function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
+export function Part({ step, name, says, slot, children }: { step?: Place; name: string; says?: ReactNode; slot?: Ref<HTMLDivElement>; children?: ReactNode }) {
   const id = useId();
   return (
     <section data-part="order-part" data-step={step} data-target={step ?? name} aria-labelledby={id}>

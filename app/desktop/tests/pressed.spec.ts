@@ -50,7 +50,7 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await turns(marks('starts'));
   await expect(marks('asks')).toHaveCount(0);
   await look(page, 'Ordre asks');
-  await expect(act(page)).toContainText(/a échoué 2 fois/);
+  await expect(sheet(page)).toContainText('La relecture n’a pas pu se faire, deux fois');
   await expect(sheet(page).locator('[data-part=turning]')).toHaveCount(0);
   await look(page, 'Ordre starts');
   await expect(act(page)).toContainText('Son agent démarre.');
@@ -175,7 +175,7 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
   test.describe(where, () => {
     test.use(screen);
     for (const [name, word, own] of [
-      ['Relancer', 'Relance…', { who: 'owner', hold: why, action: why }],
+      ['Relancer la relecture', 'Relance…', { who: 'owner', hold: why, action: why }],
       ['Faire vérifier', 'Demande…', { who: 'owner', hold: contested, action: contested }],
       ['Reprendre', 'Reprise…', { acts: ['resume'] }],
     ] as [string, string, Partial<FullOrder>][])
@@ -183,7 +183,7 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
         const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
         await look(page, 'Exporter');
         holdRequest('order');
-        await act(page).getByRole('button', { name, exact: true }).click();
+        await sheet(page).getByRole('button', { name, exact: true }).click();
         await expect(waits(page)).toHaveAccessibleName(word);
         expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
       });

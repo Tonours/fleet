@@ -8,6 +8,7 @@ import {
   focusMark,
   journal,
   poll,
+  scrolls,
   seedMessages,
   shapes,
   tinted,
@@ -54,6 +55,7 @@ async function start(
     },
     asks = [{ ...cause, minutes: 45 }],
     failRead = false,
+    seeded = 4,
     adjust,
   }: {
     orders?: ReturnType<typeof order>[];
@@ -61,6 +63,7 @@ async function start(
     decided?: { proposals: number; items: Array<Record<string, unknown>> } | null;
     asks?: Array<Record<string, unknown>>;
     failRead?: boolean;
+    seeded?: number;
     adjust?: Parameters<typeof day>[1]['adjust'];
   } = {},
 ) {
@@ -124,7 +127,7 @@ async function start(
         projects: ['portail', 'factures', 'clients'],
         orders: extraOrders ?? [readyPortal, readyFactures, objectionFactures, blockedClients],
       });
-      seedMessages(chat, 4);
+      seedMessages(chat, seeded);
       if (moved === null) {
         const orig = chat.handle;
         chat.handle = ((q: Parameters<typeof orig>[0]) => {
@@ -364,6 +367,31 @@ test('L7: Voir lesquelles is hidden when only proposals were sorted with no sett
   await expect(backPage(page).locator('[data-group=settled]').getByRole('button', { name: 'Voir lesquelles' })).toHaveCount(0);
 });
 
+test('Chief conversation stays mounted beside À ton retour with draft, caret, and scroll place intact', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { calls } = await start(page, { seeded: 24 });
+  const main = page.locator('#main-pane main');
+  await expect(main).toContainText('Tour 23');
+
+  await field(page).fill('Bonjour le Chief');
+  await field(page).evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7);
+    el.dispatchEvent(new Event('select'));
+  });
+  await scrolls(main, 360);
+  const savedTop = await main.evaluate((el) => el.scrollTop);
+  expect(savedTop).toBeGreaterThan(250);
+  const convReadsBefore = calls.filter((q) => q.conversation).length;
+
+  await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
+  await expect(backPage(page)).toBeVisible();
+  await expect(field(page)).toHaveValue('Bonjour le Chief');
+  expect(await field(page).evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+  expect(Math.abs((await main.evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(4);
+  expect(calls.filter((q) => q.conversation).length).toBe(convReadsBefore);
+});
+
 test('Responsive, both themes, keyboard, phone back and rig checks hold on À ton retour', { tag: '@component' }, async ({ page }) => {
   await start(page);
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
@@ -417,5 +445,29 @@ test.describe('Phone touch targets and back gesture on À ton retour', () => {
     await page.setViewportSize(small.viewport);
     await goBack(page);
     await expect(page.locator('[data-part=day]')).toBeVisible();
+  });
+
+  test('phone foot field and Échange cover À ton retour, and Back returns to À ton retour at its place', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    await start(page, { seeded: 16 });
+    await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).tap();
+    await expect(backPage(page)).toBeVisible();
+    await expect(field(page)).toBeVisible();
+    const exchangeBtn = page.locator('#main-pane [data-part=open-exchange]');
+    await expect(exchangeBtn).toBeVisible();
+
+    await scrolls(backPage(page), 180);
+    const savedTop = await backPage(page).evaluate((el) => el.scrollTop);
+    expect(savedTop).toBeGreaterThan(0);
+
+    await exchangeBtn.tap();
+    await expect(page.locator('#main-pane [data-part=transcript]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('#day-pane')).toHaveAttribute('inert', '');
+
+    await goBack(page);
+    await expect(backPage(page)).toBeVisible();
+    await expect(page.locator('#day-pane')).not.toHaveAttribute('inert', '');
+    expect(Math.abs((await backPage(page).evaluate((el) => el.scrollTop)) - savedTop)).toBeLessThanOrEqual(2);
   });
 });

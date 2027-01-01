@@ -567,25 +567,6 @@ impl Threads {
         self.start_with_slack(caller, params, None).await
     }
 
-    /// Starts a thread for the owner. `recorded` hears its id before its agent starts.
-    pub(crate) async fn start_told(
-        self: &Rc<Self>,
-        params: &Value,
-        recorded: Recorded<'_>,
-    ) -> TResult<ThreadStartResult> {
-        self.start_as(
-            "owner".into(),
-            None,
-            record(Some(params))?,
-            None,
-            StartMode::Now,
-            Some(recorded),
-            None,
-        )
-        .await?
-        .ok_or_else(|| CallError::other("thread start recorded nothing").into())
-    }
-
     /// Whether this daemon starts the agent of a thread now.
     pub(crate) fn starts_agent_of(&self, id: &str) -> bool {
         self.launches.borrow().contains(id)
@@ -717,27 +698,25 @@ impl Threads {
         }
     }
 
-    /// Starts the thread of `order`, for the owner, and admits the order with its row,
-    /// which `recorded` hears before its agent starts. It takes no place in a project's
-    /// queue.
-    pub(crate) async fn start_order(
+    /// Admits an order or an improvement with its work, for the owner.
+    /// After the thread and its decision commit, the caller hears its id before the agent starts.
+    pub(crate) async fn start_factory(
         self: &Rc<Self>,
         fields: super::super::asks::Params,
-        order: crate::storage::db::NewOrder,
+        work: crate::storage::db::FactoryWork,
         recorded: Recorded<'_>,
-    ) -> CallResult<StartOutcome> {
+    ) -> CallResult<ThreadStartResult> {
         self.start_as(
             "owner".into(),
             None,
             fields,
             None,
-            StartMode::Order(Box::new(order)),
+            StartMode::Factory(Box::new(work)),
             Some(recorded),
             None,
         )
         .await?
-        .map(|started| started.outcome)
-        .ok_or_else(|| CallError::other("the order's thread was not recorded"))
+        .ok_or_else(|| CallError::other("the factory thread was not recorded"))
     }
 
     pub async fn start_pr(
@@ -1130,7 +1109,7 @@ impl Threads {
             }
             StartMode::Check
             | StartMode::Now
-            | StartMode::Order(_)
+            | StartMode::Factory(_)
             | StartMode::Dispatch(..)
             | StartMode::TakeOver(_) => parent,
             StartMode::PrEvent(guard) => {
@@ -1307,7 +1286,7 @@ impl Threads {
         if mode == StartMode::Check {
             return Ok(None);
         }
-        if binding.is_some() && matches!(mode, StartMode::Order(_)) {
+        if binding.is_some() && matches!(mode, StartMode::Factory(_)) {
             return Err(CallError::refused(
                 "order start refused: a mission already holds this ticket",
             )
@@ -1426,9 +1405,16 @@ impl Threads {
                 (StartMode::Item(item), _, _) => {
                     self.storage.record_queued_thread(&new_thread, item)?
                 }
-                (StartMode::Order(order), _, _) => {
-                    self.storage.record_order_thread(&new_thread, order)?
-                }
+                (StartMode::Factory(work), _, _) => self.storage.record_thread_for(
+                    &new_thread,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(work),
+                    None,
+                )?,
                 (StartMode::Dispatch(id, _), _, _) => {
                     self.storage.record_dispatched_thread(&new_thread, id)?
                 }
@@ -1467,7 +1453,10 @@ impl Threads {
                 .map_or(String::new(), |parent| format!(" by thread {}", parent.id)),
             match &mode {
                 StartMode::Item(item) => format!(" from queued start {item}"),
-                StartMode::Order(order) => format!(" for order {}", order.id),
+                StartMode::Factory(work) => work.order.as_ref().map_or_else(
+                    || " for an improvement".to_owned(),
+                    |order| format!(" for order {}", order.id)
+                ),
                 StartMode::Dispatch(id, _) => format!(" for dispatch {id}"),
                 StartMode::TakeOver(id) => format!(" in place of dispatch {id}"),
                 _ => String::new(),

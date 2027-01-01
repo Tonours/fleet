@@ -14,7 +14,8 @@ use crate::harness::transcripts::Homes;
 use crate::json::sha256_hex;
 use crate::peer::caller::Caller;
 use crate::storage::db::{
-    NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord, ThreadState,
+    FactoryWork, Launch, NewOrder, Order, OrderFact, OrderPhase, OwnerEvent, Storage, ThreadRecord,
+    ThreadState,
 };
 use crate::time::now_ms;
 pub use judge::{Held, HoldKind, Install};
@@ -31,16 +32,25 @@ use std::time::Duration;
 use workflow::Workflow;
 
 mod answers;
+mod comparison;
 mod cost;
 pub(crate) mod drive;
 pub(crate) mod expected;
+mod experiment;
 mod finish;
+mod follow;
+mod handovers;
 mod judge;
+mod learning;
+mod replay;
+pub(crate) use learning::file_record;
 mod lessons;
 mod look;
 mod page;
 mod review;
+mod signals;
 mod study;
+mod traces;
 mod workflow;
 
 /// A reviewer is given the whole request as one argument, which Linux holds to
@@ -482,7 +492,7 @@ impl Orders {
 
     /// Admits a request, once: the same request answers its open order.
     pub async fn start(&self, params: Option<&Value>) -> CallResult<Value> {
-        self.admit(params, false, &|_| Ok(())).await
+        self.admit(params, false, None, &|_| Ok(())).await
     }
 
     /// `once`: a request that an order already delivered answers that order. One
@@ -492,6 +502,7 @@ impl Orders {
         &self,
         params: Option<&Value>,
         once: bool,
+        launch: Option<Launch>,
         recorded: Recorded<'_>,
     ) -> CallResult<Value> {
         let mut fields = record(params)?;
@@ -537,7 +548,12 @@ impl Orders {
         } else {
             self.storage.open_order_for(&request)?
         };
+        let improving = launch.is_some();
+        let conflict = || CallError::refused("an improvement must start its own work");
         if let Some(order) = known {
+            if improving {
+                return Err(conflict());
+            }
             return self.answered(&order, &task, &expectations);
         }
         if once {
@@ -567,12 +583,22 @@ impl Orders {
         fields.insert("plan".into(), Value::Bool(true));
         let launched = self
             .threads
-            .start_order(fields, order, &|_| recorded(&id))
-            .await;
+            .start_factory(
+                fields,
+                FactoryWork {
+                    provenance: Some(self.provenance(&order.recipe_digest)),
+                    order: Some(order),
+                    launch,
+                },
+                &|_| recorded(&id),
+            )
+            .await
+            .map(|started| started.outcome);
         // A window that follows the orders hears that the start is over.
         self.turns.set(self.turns.get() + 1);
         match (self.storage.open_order_for(&request)?, launched) {
             // Another call admitted the same request while this one prepared.
+            (Some(order), _) if order.id != id && improving => Err(conflict()),
             (Some(order), _) if order.id != id => self.answered(&order, &task, &expectations),
             (Some(order), Ok(outcome)) => {
                 // What its base does not require is told now, not once the change is
@@ -888,11 +914,7 @@ impl Orders {
             "stale": stale,
             "next": { "who": who, "action": action },
         });
-        let known = pull.as_ref().filter(|pull| match order.phase {
-            OrderPhase::Abandoned => false,
-            OrderPhase::Delivered => !pull.behind,
-            _ => !stale,
-        });
+        let known = expected::current(facts, pull.as_ref(), order.phase, stale);
         let expectations = expected::shown(facts, known);
         if !expectations.is_empty() {
             shown["expectations"] = json!(expectations);
@@ -952,6 +974,9 @@ impl Orders {
         };
         let order = self.known(&id)?;
         let mut shown = self.summary(&order)?;
+        if order.closed_at.is_some() {
+            shown["learning"] = self.assessment(&order)?;
+        }
         let mut recorded = self.storage.order_facts(&id)?;
         let cost = self.cost_of(&order, &recorded);
         recorded.retain(|fact| fact.kind != "cost");

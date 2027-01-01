@@ -106,6 +106,24 @@ test('a refused diagnostic leaves the original coded daily status and recovery i
   assert.equal((await runDay(config, day, adapters())).status, 'completed');
 });
 
+test('the frozen factory audit reaches the private report only and leaves the judge input unchanged', async t => {
+  const state = fixture(t), week = '2026-11-09', date = '2026-11-08';
+  const factory = { orders: { delivered: 51, abandoned: 7 }, learning: { activated: 9 } };
+  writeJson(join(privateDir(join(state, 'weeks', week)), 'audit.json'), { week, status: 'completed', factory });
+  let input;
+  const report = await runDay({ state, mode: 'shadow' }, date, {
+    ...adapters(pack.evidence),
+    pi: (_config, data) => {
+      input = data;
+      return { version: 1, status: 'insufficient_evidence', actions: [], model: null, usage: null };
+    },
+  });
+  assert.equal(report.status, 'completed');
+  assert.deepEqual(report.audit.factory, factory);
+  assert.deepEqual(input, pack);
+  assert.deepEqual(readJson(join(state, 'days', date, 'judge-input.json')), pack);
+});
+
 test('empty day and same day replay spend no model calls', async t => {
   const root = fixture(t), config = { state: root, mode: 'live' }; let calls = 0;
   const hooks = { ...adapters(), pi: () => { calls++; throw Error('must not run'); } };

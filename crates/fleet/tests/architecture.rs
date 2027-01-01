@@ -477,7 +477,7 @@ const JOURNAL_HOOKED: &[&str] = &[
     "storage/db/ticks.rs::end_tick::ticks",
     "storage/db/wakes.rs::finish_wake::ci_steps",
     "storage/db.rs::hand_over_in::wakes",
-    "storage/db.rs::record_question_in::questions",
+    "storage/db.rs::insert_question::questions",
     "storage/db/questions.rs::ask_question::questions",
     "storage/db.rs::write_answer::questions",
     "storage/db/wakes.rs::record_wakes::wakes",
@@ -491,7 +491,7 @@ const JOURNAL_HOOKED: &[&str] = &[
 
 /// Writes the journal leaves out on purpose: withdrawals, retention deletes,
 /// re-dates, delivery stamps, state or column updates that no event reads, and
-/// the question inserts that `record_question_in` journals itself.
+/// the question inserts that `insert_question` journals itself.
 const JOURNAL_EXEMPT: &[&str] = &[
     "storage/db/events.rs::admit_event_tick::questions",
     "storage/db/runs_sessions.rs::claim_session_runtime::sessions",

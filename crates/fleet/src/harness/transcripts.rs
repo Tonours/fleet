@@ -67,7 +67,7 @@ pub struct Homes {
 }
 
 impl Homes {
-    fn of(&self, kind: TranscriptKind) -> &str {
+    pub(crate) fn of(&self, kind: TranscriptKind) -> &str {
         match kind {
             TranscriptKind::Claude => &self.claude,
             TranscriptKind::Codex => &self.codex,
@@ -142,6 +142,7 @@ pub fn resolve_homes(configured: &ConfiguredHomes, home: Option<&str>) -> Homes 
 mod resume;
 mod turn_line;
 mod usage;
+pub(crate) use usage::study_files;
 pub use usage::{Budget, FILE_BYTES, REQUEST_BYTES, UsageEntry, UsageRead, read_usage};
 
 type Json = Map<String, Value>;
@@ -386,14 +387,34 @@ fn local_date(ms: f64) -> String {
         .to_string()
 }
 
-fn codex_day_dirs(home: &str, since_ms: f64) -> Vec<String> {
+/// Turn lookup is best effort. Usage and studies also track unreadable
+/// directories so they can distinguish incomplete coverage from no activity.
+fn codex_day_dirs(
+    home: &str,
+    since_ms: f64,
+    through_ms: Option<i64>,
+    mut list: impl FnMut(&str) -> Vec<String>,
+) -> Vec<String> {
     let floor = local_date(since_ms - DAY_MS);
+    let ceiling = through_ms.map(|end| local_date(end as f64 + DAY_MS));
+    let later = |date: &str| ceiling.as_deref().is_some_and(|last| date > last);
     let root = join(&[home, "sessions"]);
     let mut dirs = Vec::new();
-    for year in entries(&root) {
-        for month in entries(&join(&[&root, &year])) {
-            for day in entries(&join(&[&root, &year, &month])) {
-                if format!("{year}-{month}-{day}") >= floor {
+    let digits = |s: &str, n| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    for year in list(&root) {
+        if !digits(&year, 4) || format!("{year}-12-31") < floor || later(&year) {
+            continue;
+        }
+        for month in list(&join(&[&root, &year])) {
+            if !digits(&month, 2)
+                || format!("{year}-{month}-31") < floor
+                || later(&format!("{year}-{month}"))
+            {
+                continue;
+            }
+            for day in list(&join(&[&root, &year, &month])) {
+                let date = format!("{year}-{month}-{day}");
+                if digits(&day, 2) && date >= floor && !later(&date) {
                     dirs.push(join(&[&root, &year, &month, &day]));
                 }
             }
@@ -462,7 +483,7 @@ fn candidates(kind: TranscriptKind, forms: &[String], since_ms: f64, home: &str)
             since_ms,
         ),
         TranscriptKind::Codex => candidates_in(
-            &codex_day_dirs(home, since_ms),
+            &codex_day_dirs(home, since_ms, None, entries),
             |name| name.starts_with("rollout-") && is_jsonl(name),
             since_ms,
         ),
@@ -582,7 +603,7 @@ fn size(kind: TranscriptKind, entry: &Json, forms: &HashSet<String>) -> Option<u
     }
 }
 
-fn cwd_forms(cwd: &str) -> Vec<String> {
+pub(crate) fn cwd_forms(cwd: &str) -> Vec<String> {
     match fs::canonicalize(cwd) {
         Ok(real) => {
             let real = real.to_string_lossy().into_owned();

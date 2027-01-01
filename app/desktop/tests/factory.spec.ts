@@ -1,9 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { blocks, cases, evidence, halts, only, order, plain, said, type factoryPeer } from './factory';
+import { blocks, cases, evidence, halts, only, order, plain, said, factoryPeer } from './factory';
 import { enlarge, pocket, small, unfit } from './phone';
 import { here, offered, open, places, projectPage, toProject, viewSays, visit } from './rig';
 import { act, agent, look, other, part, sheet, step, steps, stepsAre, title, up } from './sheet';
-import type { FullOrder, Improvement, OrderPhase } from '../src/factory';
+import { learningStudy, outcome, after as observed } from './factory-learning';
+import type { FullOrder, Improvement, OrderPage, OrderPhase } from '../src/factory';
+import type { LearningChange } from '../src/learning';
 import type { Member, Reading } from '../src/desktop';
 
 type Factory = ReturnType<typeof factoryPeer>;
@@ -1626,7 +1628,8 @@ test('An order goes on being the owner’s to act on once its project takes no m
 
 test('An order that stopped is started again or given up, with its reason', { tag: '@flow' }, async ({ page }) => {
   const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
-  const { chat } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why })]);
+  const reading = order('export', 'reviewing', now, { title: 'Exporter', who: 'owner', hold: why, action: why, pr: pull });
+  const { chat } = await factory(page, [reading]);
   await enter(page);
   await look(page, 'Exporter');
   await expect(sheet(page)).not.toContainText(/Faire vérifier|seul son agent/);
@@ -1643,9 +1646,14 @@ test('An order that stopped is started again or given up, with its reason', { ta
   await expect(await other(page, 'Temps et jetons')).toBeVisible();
   await expect(page.getByRole('menuitem', { name: 'Abandonner…' })).toHaveCount(0);
   expect(chat.factory.acted).toEqual([{ act: 'retry', id: 'export' }, { act: 'abandon', id: 'export', reason: 'Plus utile' }]);
+  expect(chat.factory.orders[0]).toMatchObject({
+    pr: pull, facts: expect.arrayContaining([...reading.facts, expect.objectContaining({ phase: 'abandoned' })]),
+    steps: expect.arrayContaining([...reading.steps, expect.objectContaining({ phase: 'abandoned' })]),
+  });
 });
 
 test('An order is put aside with its reason and taken up again, where the daemon can', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
   const mine = order('export', 'building', now, { title: 'Exporter', acts: ['suspend'], who: 'owner', action: 'answer its question: `fleet context --question q1`' });
   const { chat } = await factory(page, [mine, order('ancien', 'building', now, { title: 'Ancien' })]);
   await enter(page);
@@ -1672,8 +1680,12 @@ test('An order is put aside with its reason and taken up again, where the daemon
   await expect(view(page).getByRole('heading', { level: 1 })).not.toContainText('pour toi');
 
   await look(page, 'Exporter');
-  await act(page).getByRole('button', { name: 'Reprendre' }).click();
-  await expect(act(page).getByRole('button', { name: 'Reprendre' })).toHaveCount(0);
+  const resume = act(page).getByRole('button', { name: 'Reprendre' });
+  await expect(resume).toBeVisible();
+  // The margin ignores a press in the first 300 ms after the action changes.
+  await page.clock.runFor(300);
+  await resume.click();
+  await expect(resume).toHaveCount(0);
   await expect(await other(page, 'Suspendre…')).toBeVisible();
   expect(chat.factory.acted).toEqual([{ act: 'suspend', id: 'export', reason: 'Après la livraison.' }, { act: 'resume', id: 'export' }]);
 });
@@ -1848,6 +1860,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
       pr: { number: 31, state: 'OPEN', url: 'https://github.com/acme/etabli/pull/31' },
     }),
   ];
+  const archive = one('i1-2', 'Utiliser le commit seul', 'tarchive');
   const mine = { repo: 'acme/etabli', number: 31, title: 'Archive', fact: 'Ready to merge', head: null, updatedAt: null, forYou: false };
   const prs: Reading['prs'] & object = { total: 1, read: 1, readAt: new Date(now).toISOString(), groups: [{ key: 'merge', items: [mine] }], requests: null };
   await open(page, (board: Reading) => {
@@ -1858,7 +1871,7 @@ test('A started improvement of the rules stays in progress until its PR is merge
     prepare: (chat) => {
       Object.assign(chat.factory, { enabled: true, acts: true, study: {
         every: 10, unread: 0, last: { status: 'complete', orders: 3, startedAt: now, endedAt: now, reason: null, model: 'gpt-x', partial: null },
-        improvements: [one('i1-1', 'Prévoir les tests aux frontières', 'tproof'), one('i1-2', 'Utiliser le commit seul', 'tarchive')],
+        improvements: [one('i1-1', 'Prévoir les tests aux frontières', 'tproof'), archive],
       } });
     },
   });
@@ -1879,10 +1892,15 @@ test('A started improvement of the rules stays in progress until its PR is merge
   /** Its agent is over and its PR is not merged: the owner sees to it. The other one ended with no PR. */
   members[0].state = 'resolved';
   members[1].state = 'resolved';
+  archive.learning = { ...learningStudy(now).improvements[0].learning!, workKind: 'thread', stage: 'unknown', pr: 31, canVerify: false };
   await page.clock.runFor(21_000);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 amélioration, 1 pour toi');
   await expect(going).toHaveCount(1);
   await expect(going.getByRole('link', { name: 'Ouvrir #31' })).toBeVisible();
+  await toProject(page, 'etabli');
+  await projectPage(page).getByText(/Utiliser le commit seul ·/).click();
+  await expect(decision(page, 'Utiliser le commit seul').getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
 
   /** It is merged: nobody reads the PR of an agent that is over, but it left the list of the open ones. */
   prs.groups = [];
@@ -2186,6 +2204,1064 @@ test('A draft that an order already carries leads to it', { tag: '@flow' }, asyn
   await answered(page, written, [order('o1', 'building', now, { title: 'Ouvrir le menu au clavier', slug: 'menu-clavier' })]);
   await expect(draft(page).getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
   await expect(draft(page).getByRole('button', { name: /^Lancer/ })).toHaveCount(0);
+});
+
+const learned = (peer: Factory) => {
+  peer.learning = true;
+  peer.study = learningStudy(now);
+};
+function shareCheckout(peer: Factory, ...ids: string[]) {
+  for (const id of ids) peer.checkouts.set(id, 'original');
+}
+const studyPage = (page: Page) => page.getByRole('article', { name: 'Analyse des traces' });
+const proposals = (page: Page) => studyPage(page).getByRole('region', { name: 'Propositions' }).locator(':scope > ul > li');
+const decision = (page: Page, title: string) => studyPage(page).getByRole('region', { name: 'Déjà décidées' }).locator('details').filter({ hasText: title }).first();
+
+function horizontallyClippedControls(area: Locator) {
+  return area.evaluate((area) => {
+    const controls = area.querySelectorAll('button, input, select, textarea, table, summary, p, h5, code');
+    const outside = [area, ...controls].filter(el => {
+      if (!el.getClientRects().length) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.left < -1 || rect.right > window.innerWidth + 1) return true;
+      for (let box = el.parentElement; box; box = box.parentElement) {
+        if (box !== area && getComputedStyle(box).overflowX === 'visible') continue;
+        const left = box.getBoundingClientRect().left + box.clientLeft;
+        if (rect.left < left - 1 || rect.right > left + box.clientWidth + 1) return true;
+      }
+      return false;
+    });
+    return outside.map(el => el.outerHTML.slice(0, 100));
+  });
+}
+
+async function fitsHorizontally(page: Page) {
+  expect(await horizontallyClippedControls(projectPage(page))).toEqual([]);
+}
+
+test('Factory learning detects horizontal clipping inside the factory or beyond the viewport', { tag: '@component' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.setContent(`<section aria-label="Usine" style="width: 500px">
+    <button style="margin-left: 400px">Outside</button>
+    <div style="width: 30px; overflow: hidden"><button style="width: 80px">Clipped</button></div>
+    <button>Visible</button>
+  </section>`);
+  expect(await horizontallyClippedControls(view(page))).toEqual([
+    expect.stringContaining('<section'), expect.stringContaining('>Outside<'), expect.stringContaining('>Clipped<'),
+  ]);
+});
+
+test('Factory learning shows the plan pilot before the first order closes', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [reading], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!, { last: null, unread: 0, improvements: [] });
+    Object.assign(peer.study!.diagnostics!, {
+      orders: 0, pilot: { orders: 1, planned: 1, failures: 0, unknown: 0, decision: 'monitor' },
+    });
+  });
+  await enter(page);
+  await toProject(page);
+  const study = studyPage(page);
+  await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('Plans (1 sur 1)');
+  await expect(study.getByText(/^Mesures sur/)).toHaveCount(0);
+  await expect(study.getByRole('table')).toHaveCount(0);
+});
+
+test('Factory learning keeps the trace study available when there are no project pages', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], (peer) => {
+    peer.projects = [];
+    peer.study = { every: 10, unread: 2, last: null, improvements: [] };
+  });
+  await enter(page);
+  await expect(view(page).getByRole('button', { name: /^Projets/ })).toHaveCount(0);
+  await expect(studyPage(page).getByRole('button', { name: 'Analyser maintenant' })).toBeVisible();
+});
+
+test('Factory learning opens a verified order beyond the first page of history', { tag: '@flow' }, async ({ page }) => {
+  const old = order('o7k2m9x4qa', 'delivered', now, { title: 'Ranger les factures' });
+  const { chat } = await factory(page, [over, old], (peer) => {
+    learned(peer);
+    peer.size = 1;
+    const item = peer.study!.improvements.at(-1)!;
+    item.work = old.id;
+    Object.assign(item.learning!, { workKind: 'order', pruned: false });
+  });
+  await enter(page);
+  await toProject(page);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item.getByRole('button', { name: 'Voir l’ordre' })).toBeVisible();
+  await item.getByRole('button', { name: 'Voir l’ordre' }).click();
+  await expect(title(page)).toHaveText('Ranger les factures');
+  expect(chat.factory.calls).toContainEqual(expect.objectContaining({ order: old.id }));
+  expect(chat.factory.calls.some(call => 'before' in call && call.before)).toBe(false);
+});
+
+test('Factory learning guards a click when a review becomes due', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    peer.follows = true;
+    peer.study!.improvements.at(-1)!.learning!.stage = 'working';
+  });
+  await enter(page);
+  await toProject(page);
+  const review = studyPage(page).getByRole('button', { name: 'Voir le suivi' });
+  await expect(review).toHaveCount(0);
+  const dismiss = proposals(page).first().getByRole('button', { name: 'Écarter…' });
+  await expect(dismiss).toBeVisible();
+  await page.clock.pauseAt(now + 60_000);
+  chat.factory.study!.improvements.at(-1)!.learning!.stage = 'merged';
+  await expect(review).toBeVisible();
+  await dismiss.dispatchEvent('click', { detail: 1 });
+  const reason = proposals(page).first().getByLabel('Motif de la décision');
+  await expect(reason).toHaveCount(0);
+  await page.clock.runFor(300);
+  await dismiss.dispatchEvent('click', { detail: 1 });
+  await expect(reason).toBeVisible();
+});
+
+test('Factory learning activates only a confirmed change on its original target once', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const proposal = peer.study!.improvements[0];
+  const item = peer.study!.improvements.at(-1)!;
+  const progress = item.learning!;
+  const activate = (one: Improvement) => peer.act({
+    act: 'learn', id: one.id, revision: one.learning!.revision, change: { kind: 'activate' },
+  });
+  const rejected = (one: Improvement) => {
+    const before = structuredClone(one);
+    expect(activate(one)).toMatchObject({ order: null, refused: expect.any(String) });
+    expect(one).toEqual(before);
+  };
+  rejected(proposal);
+  progress.bound = false;
+  rejected(item);
+  progress.bound = true;
+  for (const stage of ['working', 'abandoned', 'unknown', 'blocked'] as const) {
+    progress.stage = stage;
+    rejected(item);
+  }
+  progress.stage = 'unknown';
+  progress.canVerify = true;
+  peer.confirmedMerges.set(item.work!, 99);
+  rejected(item);
+  progress.canVerify = false;
+  progress.stage = 'merged';
+  expect(activate(item)).toMatchObject({ order: item.id, refused: null });
+  expect(progress).toMatchObject({ stage: 'observing', activatedAt: now, revision: 2 });
+  peer.now += 60_000;
+  rejected(item);
+  expect(progress.activatedAt).toBe(now);
+});
+
+test('Factory learning directs a legacy launch to the owner terminal and keeps dismissal available', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const old = peer.study!.improvements[2];
+    delete old.metric;
+    delete old.remedy;
+    old.learning!.needsConfirmation = true;
+  });
+  await enter(page);
+  await toProject(page);
+  const old = proposals(page).last();
+  await expect(old).toContainText('fleet order study');
+  await expect(old.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(old.getByRole('button', { name: 'Écarter…' })).toBeEnabled();
+  await expect(old.getByRole('button', { name: 'Modifier la demande' })).toHaveCount(0);
+});
+
+test('Factory learning keeps an edited brief on refusal, attaches the selected proof and records a dismissal', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const errors: string[] = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const { chat } = await factory(page, [], learned);
+  await enter(page);
+  await toProject(page);
+  const study = studyPage(page);
+  const first = proposals(page).first();
+  await expect(proposals(page)).toHaveCount(3);
+  await expect(proposals(page).last().getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await study.getByText(/^Mesures sur/).click();
+  await expect(study.getByRole('region', { name: 'Pilote des plans' })).toContainText('causes encore inconnues');
+  await expect(study.getByRole('region', { name: 'Récurrences' })).toContainText('web, api');
+  await expect(study).toContainText('Questions consignées sur 2 ordres (0)');
+  await study.getByText(/^Mesures sur/).click();
+  await first.getByText(/^Référence ·/).first().click();
+  await first.getByText(/Essai synthétique ·/).click();
+  await expect(first).toContainText('2 échecs corrigés');
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const draft = first.getByLabel('Demande à l’agent');
+  const limit = 'a'.repeat(3999) + '\u{10400}';
+  await draft.fill(limit + 'é');
+  await expect(draft).toHaveAccessibleDescription(/1 caractère de trop, 4\s000 au plus/);
+  await expect(draft).toHaveAttribute('aria-invalid', 'true');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await draft.press('Control+Enter');
+  await expect(draft).toHaveValue(limit + 'é');
+  await draft.fill(limit);
+  await expect(draft).toHaveAccessibleDescription('Encore 0 caractère');
+  await expect(draft).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeEnabled();
+  const message = 'Preserve every case. ' + 'x'.repeat(250);
+  await draft.fill(message);
+  await first.getByRole('checkbox').check();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fitsHorizontally(page);
+  }
+  chat.factory.refusal = 'the observations changed, repeat the experiment';
+  await draft.press('Control+Enter');
+  await expect(first.getByRole('alert')).toContainText('Relance l’essai');
+  await expect(draft).toHaveValue(message);
+  chat.factory.refusal = undefined;
+  await page.clock.pauseAt(now + 60_000);
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(proposals(page)).toHaveCount(2);
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-1', revision: 1, change: { kind: 'launch', request: message, includeReport: true } });
+  // The next proposal moved under the pointer. A second press cannot dismiss it.
+  await first.getByRole('button', { name: /Écarter/ }).click();
+  await expect(first.getByLabel('Motif de la décision')).toHaveCount(0);
+  await page.clock.runFor(300);
+  await first.getByRole('button', { name: /Écarter/ }).click();
+  await expect(first.getByRole('button', { name: 'Confirmer le classement' })).toBeDisabled();
+  await first.getByLabel('Motif de la décision').selectOption('later');
+  await first.getByRole('button', { name: 'Confirmer le classement' }).click();
+  await expect(proposals(page)).toHaveCount(1);
+  const kept = decision(page, 'Conserver les exemples de saisie');
+  await page.clock.runFor(300);
+  await kept.locator('summary').first().click();
+  await expect(kept).toContainText('À revoir plus tard');
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'i1-2', revision: 1, change: { kind: 'dismiss', reason: 'later' } });
+  expect(errors).toEqual([]);
+});
+
+test('Factory learning opens the agent of a thread launch without creating an order', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    peer.study!.improvements[0].learning!.route = 'thread';
+  });
+  await enter(page);
+  await toProject(page);
+  await proposals(page).first().getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect(proposals(page)).toHaveCount(2);
+  expect(chat.factory.orders).toHaveLength(0);
+  expect(chat.factory.study!.improvements[0].learning).toMatchObject({ workKind: 'thread', stage: 'working' });
+  await page.clock.runFor(21_000);
+  const kept = decision(page, 'Signaler la suppression d’un test');
+  await kept.locator('summary').first().click();
+  await expect(kept.getByRole('button', { name: 'Voir son agent' })).toBeVisible();
+});
+
+test('Factory learning hides a reused thread from the study details when the board changed projects', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const item = peer.study!.improvements.at(-1)!;
+    item.work = 'reused';
+    Object.assign(item.learning!, { stage: 'blocked', pruned: false, pr: null });
+    peer.threads.push({
+      id: item.work, slug: 'other', project: 'api', state: 'working', stage: 'code',
+      fact: 'Working', note: null, session: 'other', wake: null, pane: null, activity: null, pr: null,
+    });
+  });
+  await enter(page);
+  await toProject(page);
+  const kept = decision(page, 'Préserver les cas limites');
+  await kept.locator('summary').first().click();
+  await expect(kept.getByRole('button', { name: /Voir son agent/ })).toHaveCount(0);
+});
+
+test('Factory learning follows the launched order through delivery or abandonment', { tag: '@component' }, async () => {
+  for (const phase of ['delivered', 'abandoned'] as const) {
+    const peer = factoryPeer(now);
+    learned(peer);
+    const item = peer.study!.improvements[0];
+    const act = (change: LearningChange) => peer.act({ act: 'learn', id: item.id, revision: item.learning!.revision, change });
+    const read = async () => ((await peer.handle({})) as OrderPage).study!.improvements[0].learning!;
+    expect(act({ kind: 'launch' })).toMatchObject({ refused: null });
+    const work = peer.orders[0];
+    expect(await read()).toMatchObject({ stage: 'working', pr: null, workKind: 'order' });
+    expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+
+    const closed = { ...work, phase, closedAt: now, pr: pull };
+    for (const other of [undefined, { ...closed, project: 'api' }, { ...closed, createdAt: work.createdAt + 1 }]) {
+      peer.orders = other ? [other] : [];
+      expect(await read()).toMatchObject({ stage: 'unknown', pr: null, canVerify: false });
+      expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+    }
+
+    peer.orders = [closed];
+    if (phase === 'abandoned') {
+      expect(await read()).toMatchObject({ stage: 'abandoned', pr: 7 });
+      expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+      continue;
+    }
+    expect(await read()).toMatchObject({ stage: 'merged', pr: 7 });
+    expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+    expect(await read()).toMatchObject({ stage: 'observing', pr: 7 });
+    expect(act({ kind: 'verdict', verdict: 'inconclusive', orders: [], finding: 'No later orders.' })).toMatchObject({ refused: null });
+    expect(await read()).toMatchObject({ stage: 'evaluated', pr: 7 });
+  }
+});
+
+test('Factory learning wakes a waiting page when only the launched thread changes', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  peer.follows = true;
+  const item = peer.study!.improvements[0];
+  item.learning!.route = 'thread';
+  const act = (change: LearningChange) => peer.act({ act: 'learn', id: item.id, revision: item.learning!.revision, change });
+  expect(act({ kind: 'launch' })).toMatchObject({ refused: null });
+  const thread = peer.threads[0];
+  const read = (after?: string) => peer.handle({ after }) as Promise<OrderPage>;
+  const first = await read();
+  expect(first.mark).toBeTruthy();
+  const next = read(first.mark);
+  thread.pr = { number: 7, state: 'OPEN', url: pull.url };
+  const opened = await read();
+  expect(opened.mark).not.toBe(first.mark);
+  expect((await next).study!.improvements[0].learning).toMatchObject({ stage: 'working', pr: 7 });
+  thread.pr.url = null;
+  const changed = await read();
+  expect(changed.mark).not.toBe(opened.mark);
+  thread.state = 'blocked';
+  const blocked = await read(changed.mark);
+  expect(blocked.study!.improvements[0].learning).toMatchObject({ stage: 'blocked', pr: 7 });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: expect.any(String) });
+  thread.state = 'resolved';
+  const ended = await read(blocked.mark);
+  expect(ended.study!.improvements[0].learning).toMatchObject({ stage: 'unknown', canVerify: false });
+  thread.pr.url = pull.url;
+  const verify = await read(ended.mark);
+  expect(verify.study!.improvements[0].learning).toMatchObject({ stage: 'unknown', canVerify: true });
+  thread.resolution = 'merged';
+  const confirmed = await read(verify.mark);
+  expect(confirmed.study!.improvements[0].learning).toMatchObject({ stage: 'merged' });
+  thread.resolution = null;
+  thread.pr.state = 'MERGED';
+  const merged = await read(confirmed.mark);
+  expect(merged.study!.improvements[0].learning).toMatchObject({ stage: 'merged', pr: 7 });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+  expect((await read()).study!.improvements[0].learning).toMatchObject({ stage: 'observing', pr: 7 });
+});
+
+test('Factory learning starts work on the bound target only, through the proposed route', { tag: '@component' }, () => {
+  for (const route of ['order', 'thread', 'fleet', 'etabli', null] as const) {
+    const peer = factoryPeer(now);
+    learned(peer);
+    const item = peer.study!.improvements[0];
+    item.target = route === 'fleet' || route === 'etabli' ? route : 'api';
+    Object.assign(item.learning!, { route, bound: route != null });
+    const answer = peer.act({ act: 'learn', id: item.id, revision: 1, change: { kind: 'launch' } });
+    if (route == null) {
+      expect(answer).toMatchObject({ order: null, refused: expect.any(String) });
+      expect(item.learning).toMatchObject({ stage: 'open', revision: 1 });
+      continue;
+    }
+    const isOrder = route === 'order';
+    expect(answer).toMatchObject({ order: item.work, refused: null });
+    expect(item.learning).toMatchObject({ workKind: isOrder ? 'order' : 'thread', revision: 2 });
+    expect(isOrder ? peer.orders : peer.threads).toMatchObject([{ id: item.work, project: item.target }]);
+    expect(isOrder ? peer.threads : peer.orders).toHaveLength(0);
+  }
+});
+
+test('Factory learning keeps due reviews visible in a read-only factory', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], (peer) => {
+    learned(peer);
+    peer.acts = false;
+  });
+  await viewSays(page, 'Usine', '1 pour toi');
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
+  await expect(view(page).getByRole('button', { name: /^Projets/ })).toHaveCount(0);
+  const due = view(page).getByRole('region', { name: 'Améliorations à suivre' });
+  await expect(due.getByRole('listitem')).toHaveText(['Préserver les cas limites (i0-1)']);
+  await expect(due.locator('code')).toHaveText('fleet order study');
+  await expect(due.getByRole('button')).toHaveCount(0);
+});
+
+test('Factory learning separates admissions on either side of activation in the same millisecond', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  const repo = '/work/web';
+  item.evidence[0].id = 'source';
+  const witness = (id: string) => order(id, 'delivered', now, { repo, createdAt: now, closedAt: now });
+  peer.orders = [witness('before'), witness('source')];
+  shareCheckout(peer, 'before', 'source', 'after');
+  const act = (change: LearningChange) => peer.act({
+    act: 'learn', id: item.id, revision: item.learning!.revision, change,
+  });
+  expect(act({ kind: 'activate' })).toMatchObject({ refused: null });
+  peer.orders.unshift(witness('after'));
+  const verdict = (id: string) => act({ kind: 'verdict', verdict: 'helped', finding: 'Fewer failures.', orders: [id] });
+  expect(verdict('before')).toMatchObject({ refused: expect.any(String) });
+  expect(verdict('after')).toMatchObject({ refused: null });
+});
+
+test('Factory learning rejects a missing, early or out-of-scope witness without recording a verdict', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  const progress = item.learning!;
+  const active = now - 86400000;
+  const repo = '/work/web';
+  peer.orders = [
+    order('source', 'delivered', now, { repo }),
+    order('discovery', 'delivered', now, { repo }),
+    order('early', 'delivered', now, { repo, createdAt: active }),
+    order('live', 'building', now, { repo }),
+    order('project', 'delivered', now, { repo, project: 'api' }),
+    order('other', 'delivered', now, { repo: '/work/other' }),
+    order(item.work!, 'delivered', now, { repo }),
+    order('valid', 'delivered', now, { repo }),
+  ];
+  item.evidence[0].id = 'source';
+  peer.studyOrders.set(item.study!, new Set(['source', 'discovery']));
+  shareCheckout(peer, 'source', 'discovery', 'early', 'live', 'project', item.work!, 'valid');
+  peer.checkouts.set('other', 'different');
+  const verdict = (orders: string[]) => peer.act({
+    act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'harmed', finding: 'A regression.', orders },
+  });
+  expect(verdict(['valid'])).toMatchObject({ refused: expect.any(String) });
+  Object.assign(progress, { activatedAt: active, stage: 'observing' });
+  for (const id of ['missing', 'early', 'live', 'project', 'other', item.work!, 'valid', 'discovery', 'source']) {
+    expect(verdict(['valid', id])).toMatchObject({ refused: expect.any(String) });
+    expect(progress).toMatchObject({ revision: 1, verdict: null, stage: 'observing' });
+  }
+  expect(verdict(['valid'])).toMatchObject({ refused: null });
+  expect(progress.revision).toBe(2);
+});
+
+test('Factory learning refuses a verdict when the same path has no checkout identity', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  item.evidence[0].id = 'source';
+  Object.assign(item.learning!, { activatedAt: now - 86400000, stage: 'observing' });
+  const repo = '/work/web';
+  peer.orders = [order('later', 'delivered', now, { repo }), order('source', 'delivered', now - 86400000, { repo })];
+  const cite = () => peer.act({
+    act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'helped', finding: 'Fewer failures.', orders: ['later'] },
+  });
+  expect(cite()).toMatchObject({ refused: expect.any(String) });
+  peer.checkouts.set('source', 'original');
+  expect(cite()).toMatchObject({ refused: expect.any(String) });
+  expect(item.learning!.revision).toBe(1);
+});
+
+test('Factory learning can cite a checkout alias but refuses a different checkout at the old name', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  learned(peer);
+  const item = peer.study!.improvements.at(-1)!;
+  item.evidence[0].id = 'source';
+  Object.assign(item.learning!, { activatedAt: now - 86400000, stage: 'observing' });
+  peer.orders = [
+    order('new', 'delivered', now, { repo: '/work/web' }),
+    order('alias', 'delivered', now, { repo: '/link/web' }),
+    order('source', 'delivered', now - 86400000, { repo: '/work/web' }),
+  ];
+  peer.checkouts.set('source', 'original').set('alias', 'original').set('new', 'replacement');
+  const cite = (id: string) => peer.act({
+    act: 'learn', id: item.id, revision: 1, change: { kind: 'verdict', verdict: 'helped', finding: 'Fewer failures.', orders: [id] },
+  });
+  expect(cite('new')).toMatchObject({ refused: expect.any(String) });
+  expect(cite('alias')).toMatchObject({ refused: null });
+});
+
+test('Factory learning keeps a migrated launch inactive until its checkout is confirmed in the terminal', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { bound: false, needsConfirmation: true, route: null });
+  });
+  await enter(page);
+  await toProject(page);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('fusionnée, dépôt à confirmer');
+  await expect(item).toContainText('fleet order study');
+  await expect(item).toContainText('Le travail ne sera pas relancé');
+  await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeDisabled();
+});
+
+test('Factory learning keeps activation separate from confirmation of a migrated checkout', { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    peer.study!.improvements.at(-1)!.learning!.route = null;
+  });
+  await enter(page);
+  await toProject(page);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('Dépôt confirmé dans le terminal');
+  await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeEnabled();
+});
+
+for (const scanned of [0, 2]) test(`Factory learning shows the observed model and question coverage with ${scanned} orders scanned after activation`, { tag: '@flow' }, async ({ page }) => {
+  await factory(page, [], peer => {
+    learned(peer);
+    const run = peer.study!.last!;
+    delete run.requestedModel;
+    delete run.effort;
+    run.effectiveModel = 'observed-model';
+    const progress = peer.study!.improvements.at(-1)!.learning!;
+    progress.activatedAt = now;
+    progress.stage = 'observing';
+    progress.comparison!.after = {
+      ...observed, orders: 0, scanned, unknown: scanned, ids: [], available: [], reviews: 0, submissions: 0,
+      retries: 0, contested: 0, unruled: 0, recurring: [], causes: {}, outcomes: {},
+      elapsed: { known: 0, ms: 0 }, cost: { whole: 0, missing: 0, partial: 0, tokens: 0 },
+      metrics: { attention: { eligible: 0, affected: 0, unknown: scanned } },
+    };
+  });
+  await enter(page);
+  await toProject(page);
+  await expect(studyPage(page)).toContainText('Exécuté par observed-model.');
+  await expect(studyPage(page)).not.toContainText('Modèle demandé ·');
+  const item = decision(page, 'Préserver les cas limites');
+  await item.locator('summary').first().click();
+  await item.getByText(/^Après activation/).click();
+  const after = item.getByText(`Après · ${scanned} examinés, ${scanned} sans mesure.`).locator('..');
+  await expect(after).toContainText(scanned ? 'Nombre de questions inconnu' : 'Questions consignées sur 0 ordre (0)');
+});
+
+test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const repo = '/work/web';
+  const source = order('o-menu', 'delivered', now - 86400000, { repo, slug: 'menu' });
+  const { chat } = await factory(page, [source], peer => {
+    learned(peer);
+    peer.study!.improvements.at(-1)!.evidence[0].id = source.id;
+  });
+  await viewSays(page, 'Usine', '1 pour toi');
+  await enter(page);
+  await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 décision pour toi');
+  const study = view(page).getByRole('button', { name: 'Projets 3 propositions et 1 décision', exact: true });
+  await expect(study).toBeVisible();
+  await expect(study).toContainText('4');
+  await toProject(page);
+  const item = decision(page, 'Préserver les cas limites');
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  await expect(item.locator('summary').first()).toBeFocused();
+  await expect(item).toContainText('Agent archivé');
+  await expect(item).not.toContainText('Vérifie que le travail a bien été fait dans ce dépôt');
+  await item.getByRole('button', { name: 'Confirmer la mise en service' }).click();
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
+  const progress = chat.factory.study!.improvements.at(-1)!.learning!;
+  const same = { distinct: 1, unknown: 0 };
+  const provenance = { rules: same, recipe: same, model: { distinct: 2, unknown: 0 }, effort: { distinct: 1, unknown: 1 } };
+  progress.comparison!.after = { ...observed, scanned: 40, unknown: 38, provenance };
+  progress.comparison!.provenance = { ...provenance, rules: { distinct: 2, unknown: 0 } };
+  chat.factory.now += 4 * 3600000;
+  await page.clock.setSystemTime(new Date(chat.factory.now));
+  const witnesses = [
+    order('o7', 'delivered', chat.factory.now, { repo, slug: 'ouvrir-le-menu' }),
+    order('o8', 'delivered', chat.factory.now, { repo, slug: 'recalculer' }),
+  ];
+  chat.factory.orders.unshift(...witnesses);
+  shareCheckout(chat.factory, source.id, ...witnesses.map(row => row.id));
+  progress.witnesses = Object.fromEntries(witnesses.map(({ id, project, slug }) => [id, { project, slug }]));
+  await page.clock.runFor(21000);
+  await expect(item).toContainText('38 ordres sans mesure');
+  await expect(proposals(page).first()).not.toContainText('Après activation');
+  await item.getByText(/^Après activation/).click();
+  await expect(item).toContainText('0 sur 2');
+  await expect(item).toContainText('Réglages différents parmi les ordres comparés · règles, modèle demandé');
+  await expect(item).toContainText('effort demandé (1 valeur, 1 ordre sans indication)');
+  await expect(item).toContainText('Nombre de questions inconnu');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await item.getByRole('button', { name: 'Dresser le bilan' }).press('Enter');
+  await item.getByLabel('Effet constaté').selectOption('harmed');
+  await item.getByLabel('Ton constat').fill('La règle a ralenti la revue.');
+  const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
+  await expect(save).toBeDisabled();
+  const witness = item.getByRole('button', { name: /ouvrir-le-menu.*web/ });
+  await witness.click();
+  await expect(witness).toHaveAttribute('aria-pressed', 'true');
+  const note = item.getByLabel('Ton constat');
+  await note.fill('a'.repeat(2002));
+  await expect(note).toHaveAccessibleDescription(/2 caractères de trop, 2\s000 au plus/);
+  await expect(note).toHaveAttribute('aria-invalid', 'true');
+  await expect(save).toBeDisabled();
+  await note.fill(' ' + 'é'.repeat(2000) + ' ');
+  await expect(note).toHaveAccessibleDescription('Encore 0 caractère');
+  await expect(save).toBeEnabled();
+  await note.fill('La règle a ralenti la revue.');
+  await expect(note).not.toHaveAttribute('aria-describedby');
+  await fitsHorizontally(page);
+  await note.press('Control+Enter');
+  await expect(item.getByText(/Examine un retour en arrière/)).toBeVisible();
+  await expect(item).toContainText('Ordres témoins · ouvrir-le-menu (web)');
+  await expect(item).toContainText('Effet négatif · noté');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ change: { orders: ['o7'] } });
+  await page.clock.runFor(300);
+  await item.getByRole('button', { name: 'Revoir le bilan' }).click();
+  await expect(item.getByLabel('Ton constat')).toHaveValue('La règle a ralenti la revue.');
+  await item.getByLabel('Effet constaté').selectOption('inconclusive');
+  await item.getByLabel('Identifiants des ordres témoins').fill('');
+  await item.getByLabel('Ton constat').fill('Un autre changement a modifié la durée.');
+  await save.click();
+  await expect(item.getByText(/Examine un retour en arrière/)).toHaveCount(0);
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'learn', revision: 3, change: { kind: 'verdict', verdict: 'inconclusive', orders: [] } });
+});
+
+test('Factory learning disables stale and offline actions without losing the text', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const { chat, state } = await factory(page, [], learned);
+  await enter(page);
+  await toProject(page);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  await first.getByLabel('Demande à l’agent').fill('Conserver la saisie');
+  chat.factory.study!.improvements[0].learning!.revision++;
+  await page.clock.runFor(21000);
+  await expect(first.getByRole('alert')).toContainText('Ce suivi a changé');
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(first.getByLabel('Demande à l’agent')).toHaveValue('Conserver la saisie');
+  await first.getByRole('button', { name: 'Annuler' }).click();
+  state.offline = true;
+  await page.clock.runFor(61000);
+  await expect(first.getByRole('button', { name: 'Lancer sur web' })).toBeDisabled();
+  await expect(first.getByRole('button', { name: /Écarter/ })).toBeDisabled();
+  expect(chat.factory.acted).toEqual([]);
+});
+
+test('Factory learning opens traces from an older reader without harness or model labels', { tag: '@flow' }, async ({ page }) => {
+  const traces = { complete: true, traces: 1, repeatedCalls: 2, repeatedReads: 1, failedCalls: 0 };
+  const old = order('o1', 'delivered', now, { learning: { ...outcome, traces } });
+  await factory(page, [old], peer => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const review = sheet(page).getByRole('region', { name: 'Après la livraison' });
+  await review.getByText('Traces complètes', { exact: true }).click();
+  await expect(review).toContainText('Modèles demandés · inconnus');
+  await expect(review).toContainText('Modèles observés · inconnus');
+  await expect(review).toContainText('Lectures répétées · 1');
+});
+
+test('Factory learning reads and records a first assessment without a seeded result', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  const delivered = order('new', 'delivered', now);
+  const abandoned = order('old', 'abandoned', now);
+  const active = order('active', 'building', now);
+  peer.orders = [active, delivered, abandoned];
+  const read = (row: FullOrder) => peer.handle({ order: row.id });
+  expect(await read(delivered)).toEqual({ version: 1, at: new Date(now).toISOString(), order: delivered });
+  peer.learning = true;
+  expect(await read(active)).toEqual({ version: 1, at: new Date(now).toISOString(), order: active });
+  const blank = {
+    revision: 0, cause: 'unknown', source: null, at: null, pr: null, suggestions: [], traces: null, restart: null, restartSource: null,
+  };
+  expect(await read(delivered)).toMatchObject({ order: { learning: { ...blank, outcome: 'unknown' } } });
+  expect(await read(abandoned)).toMatchObject({ order: { learning: { ...blank, outcome: 'abandoned' } } });
+  const save = (id: string, revision: number) => peer.act({
+    act: 'learn', id, revision, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' },
+  });
+  expect(save(active.id, 0)).toMatchObject({ order: null, refused: expect.any(String) });
+  expect(save(delivered.id, 1)).toMatchObject({ order: null, refused: expect.any(String) });
+  for (const change of [
+    { outcome: 'clear', cause: 'plan' }, { outcome: 'unknown', cause: 'unknown', pr: 17 },
+    { outcome: 'corrected', cause: 'base', pr: 0 }, { outcome: 'corrected', cause: 'base', pr: 2147483648 },
+  ] as const) {
+    expect(peer.act({
+      act: 'learn', id: delivered.id, revision: 0, change: { kind: 'outcome', ...change },
+    })).toMatchObject({ order: null, refused: expect.any(String) });
+    expect(delivered.learning).toBeUndefined();
+  }
+  expect(save(delivered.id, 0)).toMatchObject({ order: delivered.id, refused: null });
+  expect(await read(delivered)).toMatchObject({ order: { learning: { revision: 1, outcome: 'clear', source: 'owner', at: now } } });
+  expect(save(delivered.id, 0)).toMatchObject({ order: null, refused: expect.any(String) });
+  const direct = order('direct', 'abandoned', now);
+  peer.orders.push(direct);
+  expect(peer.act({
+    act: 'learn', id: direct.id, revision: 0, change: { kind: 'outcome', outcome: 'unknown', cause: 'plan' },
+  })).toMatchObject({ order: direct.id, refused: null });
+  expect(direct.learning).toMatchObject({ revision: 1, outcome: 'abandoned', cause: 'plan' });
+});
+
+test('Factory learning waits for a new reading before editing the outcome of an order that left the list', { tag: '@flow' }, async ({ page }) => {
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat } = await factory(page, [prior], (peer) => {
+    peer.learning = true;
+    peer.size = 1;
+    peer.follows = true;
+  });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const note = sheet(page).getByRole('button', { name: 'Noter le résultat' });
+  await expect(note).toBeEnabled();
+  chat.factory.slow = prior.id;
+  chat.factory.orders.unshift(order('o2', 'delivered', now));
+  await expect(note).toBeDisabled();
+  chat.factory.slow = undefined;
+  await expect(note).toBeEnabled();
+});
+
+test('Factory learning records an incident, its cause and a later PR without inferring an outcome', { tag: '@flow' }, async ({ page }) => {
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat } = await factory(page, [prior], (peer) => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const review = sheet(page).getByRole('region', { name: 'Après la livraison' });
+  await expect(review).toContainText('Effet inconnu');
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('escaped');
+  await review.getByLabel('Cause principale').selectOption('plan');
+  await expect(review.getByLabel('PR de suivi')).toHaveValue('');
+  await review.getByRole('button', { name: '#15' }).click();
+  chat.factory.refusal = 'the assessment changed, read it again before deciding';
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('alert')).toContainText('Le suivi a changé');
+  await expect(review.getByLabel('PR de suivi')).toHaveValue('15');
+  chat.factory.refusal = undefined;
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 0, change: { kind: 'outcome', outcome: 'escaped', cause: 'plan', pr: 15 } });
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('clear');
+  await expect(review.getByLabel('PR de suivi')).toHaveCount(0);
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Aucun incident constaté');
+  expect(chat.factory.acted.at(-1)).toEqual({ act: 'learn', id: 'o1', revision: 1, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
+});
+
+test('Factory learning reads the order after a lost reply and never sends the outcome twice', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const prior = order('o1', 'delivered', now, { pr: pull, learning: outcome });
+  const { chat, holdRequest } = await factory(page, [prior], (peer) => { peer.learning = true; });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const review = sheet(page).getByRole('region', { name: 'Après la livraison' });
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await review.getByLabel('Résultat observé').selectOption('clear');
+  await page.clock.pauseAt(now + 60_000);
+  const held = holdRequest('order');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect.poll(held.calls).toBe(1);
+  // The write reached Fleet, but neither the reply nor the first read got back.
+  chat.factory.act({ act: 'learn', id: 'o1', revision: 0, change: { kind: 'outcome', outcome: 'clear', cause: 'unknown' } });
+  chat.factory.lost = 'o1';
+  held.release('offline');
+  const check = review.getByRole('button', { name: 'Vérifier l’envoi' });
+  await expect.poll(async () => { await page.clock.runFor(1000); return check.isVisible(); }).toBe(true);
+  await expect(review.getByLabel('Résultat observé')).toBeDisabled();
+  chat.factory.lost = undefined;
+  await page.clock.runFor(300);
+  await check.click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  await expect(review).toContainText('Aucun incident constaté');
+  expect(chat.factory.acted).toHaveLength(1);
+});
+
+test('Factory learning rejects restarts that do not follow the abandoned order in the same repository', { tag: '@component' }, () => {
+  const peer = factoryPeer(now);
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned' } });
+  peer.learning = true;
+  peer.orders = [
+    order('later', 'building', now, { repo, createdAt: old.closedAt! }),
+    order('other', 'building', now, { repo: '/work/other' }),
+    order('project', 'building', now, { repo, project: 'api' }),
+    old,
+    order('early', 'building', now, { repo, createdAt: old.closedAt! }),
+    order('before-clock-change', 'building', now, { repo, createdAt: old.closedAt! + 1 }),
+  ];
+  shareCheckout(peer, old.id, 'later', 'project', 'early', 'before-clock-change', 'after-clock-change');
+  peer.checkouts.set('other', 'different');
+  for (const restart of ['missing', 'early', 'before-clock-change', 'other', 'project']) {
+    const reply = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart } });
+    expect(reply).toMatchObject({ refused: expect.any(String) });
+    expect(old.learning).toMatchObject({ revision: 0, restart: null });
+  }
+  const linked = peer.act({ act: 'learn', id: old.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'later' } });
+  expect(linked).toMatchObject({ refused: null });
+  expect(old.learning).toMatchObject({ restart: 'later', restartSource: 'owner' });
+  peer.atAbandonment.set(old.id, new Set([old.id, 'early', 'before-clock-change']));
+  peer.orders.unshift(order('after-clock-change', 'planning', now, { repo, createdAt: old.closedAt! - 1 }));
+  const corrected = peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'after-clock-change' } });
+  expect(corrected).toMatchObject({ refused: null });
+  expect(old.learning).toMatchObject({ restart: 'after-clock-change', restartSource: 'owner' });
+});
+
+test('Factory learning refuses a restart when the same path has no checkout identity', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const repo = '/work/web';
+  peer.orders = [order('later', 'planning', now, { repo }), order('old', 'abandoned', now - 86400000, { repo })];
+  peer.requestKeys.set('old', 'same').set('later', 'same');
+  expect(await peer.handle({ order: 'old' })).toMatchObject({ order: { learning: { restart: null } } });
+  expect(peer.act({ act: 'learn', id: 'old', revision: 0, change: {
+    kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'later',
+  } })).toMatchObject({ refused: expect.any(String) });
+});
+
+test('Factory learning excludes work already in flight at abandonment, even in the same millisecond', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const repo = '/work/web';
+  const first = order('o1', 'building', now, { repo });
+  const inflight = order('o2', 'building', now, { repo, createdAt: now });
+  peer.orders = [inflight, first];
+  shareCheckout(peer, 'o1', 'o2', 'o3');
+  for (const id of ['o1', 'o2', 'o3']) peer.requestKeys.set(id, 'same request');
+  const read = () => peer.handle({ order: first.id });
+  const link = (restart: string) => peer.act({
+    act: 'learn', id: first.id, revision: 0, change: { kind: 'outcome', cause: 'base', outcome: 'unknown', restart },
+  });
+  expect(peer.act({ act: 'abandon', id: first.id, reason: 'Retry' })).toMatchObject({ refused: null });
+  expect(await read()).toMatchObject({ order: { learning: { restart: null, restartSource: null } } });
+  expect(link('o2')).toMatchObject({ refused: expect.any(String) });
+  peer.orders.unshift(order('o3', 'building', now, { repo, createdAt: now }));
+  expect(await read()).toMatchObject({ order: { learning: { restart: 'o3', restartSource: 'request' } } });
+  expect(link('o3')).toMatchObject({ refused: null });
+});
+
+test('Factory learning uses closure time for a legacy abandonment without an event boundary', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const first = order('o1', 'abandoned', now);
+  peer.orders = [order('o2', 'planning', now, { createdAt: first.closedAt! - 1 }), first];
+  shareCheckout(peer, 'o1', 'o2');
+  peer.requestKeys.set('o1', 'same request').set('o2', 'same request');
+  expect(await peer.handle({ order: 'o1' })).toMatchObject({ order: { learning: { restart: null } } });
+  expect(peer.act({ act: 'learn', id: 'o1', revision: 0, change: {
+    kind: 'outcome', cause: 'base', outcome: 'unknown', restart: 'o2',
+  } })).toMatchObject({ refused: expect.any(String) });
+});
+
+test('Factory learning compares the full request and expectations when an order starts again', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const request = { act: 'start' as const, project: 'api', repo: '/work/api', slug: 'menu', task: 'Menu\nOpen it', expected: 'Opens', mustNotChange: 'Toolbar' };
+  const read = () => peer.handle({ order: 'menu' });
+  const abandon = () => peer.act({ act: 'abandon', id: peer.orders[0].id, reason: 'Retry' });
+  const start = (input: typeof request) => {
+    const result = peer.act(input);
+    if (typeof result === 'string' || result.order == null) throw new Error('Expected the peer to admit an order');
+    shareCheckout(peer, result.order);
+    return result;
+  };
+  expect(start(request)).toMatchObject({ order: 'menu' });
+  abandon();
+  for (const change of [{ task: 'Menu\nClose it' }, { expected: 'Closes' }, { mustNotChange: 'Sidebar' }, { slug: 'menu-again' }, { repo: '/work/api-alias' }]) {
+    start({ ...request, ...change });
+    expect(await read()).toMatchObject({ order: { learning: { restart: null } } });
+    abandon();
+  }
+  start(request);
+  expect(peer.orders[0].id).not.toBe('menu');
+  expect(await read()).toMatchObject({ order: { learning: { restart: peer.orders[0].id, restartSource: 'request' } } });
+});
+
+test('Factory learning recovers the first exact restart after reloading and clearing an owner override', { tag: '@component' }, async () => {
+  const peer = factoryPeer(now);
+  peer.learning = true;
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now, { repo, learning: { ...outcome, revision: 1, outcome: 'abandoned', restart: 'o3', restartSource: 'owner' } });
+  peer.orders = [
+    order('o4', 'building', now, { repo }),
+    order('o3', 'planning', now, { repo }),
+    order('o2', 'building', now, { repo, createdAt: old.closedAt! - 1 }),
+    order('other', 'building', now, { repo: '/work/other' }),
+    order('different', 'building', now, { repo }),
+    old,
+    order('earlier', 'building', now, { repo }),
+  ];
+  peer.requestKeys = new Map(peer.orders.map(row => [row.id, ['different', 'o3'].includes(row.id) ? 'changed expectations' : 'same request']));
+  shareCheckout(peer, old.id, 'o2', 'o3', 'o4', 'different', 'earlier');
+  peer.checkouts.set('other', 'different');
+  peer.atAbandonment.set(old.id, new Set([old.id, 'earlier']));
+  const read = () => peer.handle({ order: old.id });
+  expect(await read()).toMatchObject({ order: { learning: { restart: 'o3', restartSource: 'owner' } } });
+  expect(peer.act({ act: 'learn', id: old.id, revision: 1, change: { kind: 'outcome', cause: 'base', outcome: 'unknown' } }))
+    .toMatchObject({ refused: null });
+  expect(await read()).toMatchObject({ order: { learning: { revision: 2, restart: 'o2', restartSource: 'request' } } });
+});
+
+test('Factory learning separates a restart from a delivered change and leaves automatic matches tentative', { tag: '@flow' }, async ({ page }) => {
+  const repo = '/work/web';
+  const old = order('o1', 'abandoned', now - 86400000, { repo, learning: { ...outcome, outcome: 'abandoned' } });
+  const possible = order('o2', 'building', now, { repo });
+  const confirmed = order('o3', 'planning', now, { repo });
+  const { chat } = await factory(page, [confirmed, possible, old], peer => {
+    peer.learning = true;
+    shareCheckout(peer, confirmed.id, possible.id, old.id);
+    peer.requestKeys.set(old.id, 'same request').set(possible.id, 'same request');
+  });
+  await enter(page);
+  await show(page, /^Terminés/);
+  await rows(page).click();
+  const review = sheet(page).getByRole('region', { name: 'Après l’abandon' });
+  await expect(review).toContainText('Reprise possible');
+  await review.getByRole('button', { name: 'Noter le résultat' }).click();
+  await expect(review.getByLabel('Résultat observé')).toHaveCount(0);
+  await expect(review.getByLabel('Ordre de reprise')).toHaveValue('');
+  await review.getByLabel('Cause principale').selectOption('base');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review.getByRole('button', { name: 'Corriger le résultat' })).toBeVisible();
+  await expect(review).toContainText('Reprise possible, même demande · o2');
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Ordre de reprise').fill('o3');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Reprise confirmée');
+  expect(chat.factory.acted.at(-1)).toMatchObject({ change: { kind: 'outcome', outcome: 'unknown', cause: 'base', restart: 'o3' } });
+  await review.getByRole('button', { name: 'Corriger le résultat' }).click();
+  await review.getByLabel('Ordre de reprise').fill('');
+  await review.getByRole('button', { name: 'Enregistrer le résultat' }).click();
+  await expect(review).toContainText('Reprise possible, même demande · o2');
+});
+
+test('Factory learning keeps blocked work visible and retiring a rule goes through the normal diff', { tag: '@flow' }, async ({ page }) => {
+  const { chat, holdRequest } = await factory(page, [merge], peer => {
+    peer.learning = true;
+    const label = 'Keep the regression example.';
+    peer.lines.web = { revision: 'r1', workflow: { ...plain, guidance: [label] } };
+    peer.health = {
+      capacity: { guidance: { used: 1, max: 1 } }, limit: 50, sample: 10,
+      rules: [{ label, field: 'guidance', exposures: 10, since: now - 7 * 86400000, lastUsed: now - 1000, eligible: 10, recurrences: 0, lastHit: null, suggestion: 'retire' }],
+      blocked: [{
+        id: 'check:lint', kind: 'check', value: 'lint', of: 10, orders: ['export', 'menu'],
+        add: { guidance: 'Lancer lint avant la remise.', wakes: null, step: null, threatAlways: false },
+      }],
+    };
+  });
+  await edit(page);
+  const line = editor(page);
+  const blocked = line.getByRole('region', { name: 'Propositions en attente de place' });
+  await expect(blocked).toContainText('Lancer lint avant la remise.');
+  await line.getByText(/^Suivi des règles/).click();
+  await expect(line).toContainText('0 sur 10');
+  await line.getByRole('button', { name: 'Retirer du brouillon' }).click();
+  await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
+  const dismiss = blocked.getByRole('button', { name: 'Écarter' });
+  const held = holdRequest('line');
+  await dismiss.click();
+  await expect.poll(held.waiting).toBe(true);
+  await expect(blocked.locator('button[data-waiting]')).toBeDisabled();
+  const refused = chat.factory.line({ project: 'web' });
+  if (typeof refused === 'string') throw new Error('Expected the project line');
+  held.release({ ...refused, refused: 'order workflow refused: this proposal cannot be dismissed' });
+  await expect(blocked.getByRole('alert')).toContainText('this proposal cannot be dismissed');
+  await dismiss.click();
+  await expect(line.getByRole('status')).toContainText('Proposition écartée');
+  expect(chat.factory.lines.web.workflow.dismissed).toEqual(['check:lint']);
+  expect(chat.factory.lines.web.workflow.guidance).toEqual(['Keep the regression example.']);
+  await expect(line.getByLabel('Consignes pour l’agent')).toHaveValue('');
+  await line.getByRole('button', { name: /Revoir le changement/ }).click();
+  await expect(line.getByLabel('Changements')).toContainText('Keep the regression example.');
+  expect(chat.factory.lines.web.revision).toBe('r2');
+  await line.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(line.getByRole('status')).toContainText('Enregistré');
+  expect(chat.factory.lines.web.workflow.guidance).toEqual([]);
+});
+
+test('Factory learning requests owner confirmation to check a stale pull request and keeps a refusal visible', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await factory(page, [], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'unknown', canVerify: true });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enter(page);
+  await toProject(page);
+  const item = decision(page, 'Préserver les cas limites');
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const confirm = item.getByRole('button', { name: 'Vérifier la fusion et confirmer la mise en service' });
+  await expect(confirm).toBeVisible();
+  expect(chat.factory.acted).toHaveLength(0);
+  await fitsHorizontally(page);
+  await confirm.click();
+  await expect(item).toContainText('Fusion de la PR initiale non confirmée');
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toHaveCount(0);
+  chat.factory.confirmedMerges.set('t1', 26);
+  await confirm.click();
+  await expect(item.getByRole('button', { name: 'Dresser le bilan' })).toBeVisible();
+  expect(chat.factory.acted.at(-1)).toMatchObject({ act: 'learn', revision: 1, change: { kind: 'activate' } });
+});
+
+test('Factory learning offers an inconclusive verdict after a month without measurable work', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  await pocket(page);
+  await factory(page, [], (peer) => {
+    learned(peer);
+    Object.assign(peer.study!.improvements.at(-1)!.learning!, { stage: 'observing', activatedAt: now - 31 * 86400000 });
+  });
+  await enter(page);
+  await toProject(page);
+  await studyPage(page).getByRole('button', { name: 'Voir le suivi' }).click();
+  const item = decision(page, 'Préserver les cas limites');
+  await expect(item).toContainText('Tu peux choisir « Résultat incertain »');
+  await item.getByRole('button', { name: 'Dresser le bilan' }).click();
+  const ids = item.getByLabel('Identifiants des ordres témoins');
+  await expect(ids).toHaveAttribute('autocapitalize', 'none');
+  await expect(ids).toHaveAttribute('autocorrect', 'off');
+  await expect(ids).toHaveAttribute('autocomplete', 'off');
+  await expect(ids).toHaveAttribute('spellcheck', 'false');
+  await expect(item.getByLabel('Ton constat')).not.toHaveAttribute('autocorrect', 'off');
+  await item.getByLabel('Effet constaté').selectOption('inconclusive');
+  await item.getByLabel('Ton constat').fill('Pas encore assez de commandes comparables.');
+  const save = item.getByRole('button', { name: 'Enregistrer le bilan' });
+  for (const invalid of ['bad_id', 'bad.id', 'Bad-id', 'o-1, o-1']) {
+    await ids.fill(invalid);
+    await expect(item).toContainText('Vérifie les identifiants');
+    await expect(save).toBeDisabled();
+  }
+  await ids.fill('');
+  await expect(item).not.toContainText('Vérifie les identifiants');
+  await save.click();
+  await expect(item.getByRole('button', { name: 'Revoir le bilan' })).toBeVisible();
+});
+
+test('Factory learning keeps the edited order in hand before the next list arrives', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, [], learned);
+  await enter(page);
+  await toProject(page);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const name = 'Garder les exemples existants.';
+  await first.getByLabel('Demande à l’agent').fill(`# ${name}\nVérifier la liste après la livraison.`);
+  const list = holdRequest('orders');
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  const tabs = places(page).locator('[data-part=tab-name]');
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'web']);
+  await expect(here(page)).toContainText('web');
+  list.pass();
+  await expect(proposals(page)).toHaveCount(2);
+  await expect(tabs).toHaveText(['Aujourd’hui', name, 'web']);
+  await tabs.filter({ hasText: name }).click();
+  await expect(title(page)).toHaveText(name);
+});
+
+test('Factory learning sends the edited launch once while waiting for the daemon', { tag: '@flow' }, async ({ page }) => {
+  const { holdRequest } = await factory(page, [], learned);
+  await enter(page);
+  await toProject(page);
+  const first = proposals(page).first();
+  await first.getByRole('button', { name: 'Modifier la demande' }).click();
+  const draft = first.getByLabel('Demande à l’agent');
+  const message = 'Garder les exemples existants.';
+  await draft.fill(message);
+  const held = holdRequest('order');
+  await first.getByRole('button', { name: 'Lancer sur web' }).click();
+  await expect.poll(held.waiting).toBe(true);
+  const waiting = first.locator('button[data-waiting]');
+  await expect(waiting).toHaveAccessibleName('Lancement…');
+  await expect(waiting).toBeFocused();
+  await page.keyboard.press('Enter');
+  await waiting.click({ force: true });
+  expect(held.calls()).toBe(1);
+  held.release({ version: 1, order: null, refused: 'the observations changed, repeat the experiment' });
+  await expect(first.getByRole('alert')).toContainText('Relance l’essai');
+  await expect(waiting).toHaveCount(0);
+  await expect(draft).toHaveValue(message);
 });
 
 test('Returning to a started order while focus is in the Chief field does not close it', { tag: '@flow' }, async ({ page }) => {

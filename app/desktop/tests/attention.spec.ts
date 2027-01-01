@@ -24,6 +24,8 @@ import {
 import { personal } from './personal';
 import type { Reading } from '../src/desktop';
 
+test.use({ timezoneId: 'Europe/Paris' });
+
 /** How fresh the reading of the machine is, on its button. */
 const fresh = (page: Page, state: string) =>
   expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + state);

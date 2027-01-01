@@ -1,5 +1,5 @@
 import { ChevronLeft, Ellipsis } from 'lucide-react';
-import { useCallback, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, useFalls } from '#components/ui/button';
@@ -15,6 +15,7 @@ import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
 import { useActs } from './FactoryLine';
+import { SheetMount } from './FactorySpace';
 import { asks, briefly, cautionOf, flowOf, heardOf, leftOf, markSays, objections, rereads, sameVersion, type Mark, type Place, type State, type Step, type StepPhase } from './flow';
 import { blocks } from './holds';
 import { agentOf, Choose, heldBy, Holding, Silent } from './Holding';
@@ -374,6 +375,8 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const { pr, tally, expectations: expected } = version.order;
   const newer = order.tally.versions > tally.versions ? order.tally.versions : undefined;
   const came = newer ? `Version ${newer} est là` : 'Un nouveau commit est là';
+  const { shown: sheetActive, visit } = useContext(SheetMount);
+  const cardOnScreen = shown && sheetActive;
   const closed = order.closedAt !== null;
   const [remitted, setRemitted] = useState<{ for: string; text: string }>();
   const [successor, setSuccessor] = useState<{ of: string; id: string; detail?: Detail }>();
@@ -776,7 +779,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go: goNow, falls }} />}
-          {inlineQuestion && (
+          {cardOnScreen && inlineQuestion && (
             <section
               data-part="order-part"
               data-step="question"
@@ -784,7 +787,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
               className="order-question group/decision"
             >
               <Decision
-                key={inlineQuestion.id}
+                key={`${inlineQuestion.id}:${visit}`}
                 words={inlineQuestion.words}
                 memory={inlineQuestion.memory}
                 scope={scope}
@@ -793,7 +796,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
                 open={openSheetQuestion}
                 onAnswered={onSheetAnswered}
                 keys={questionKeys}
-                idle={!shown || (whole && !sided)}
+                idle={whole && !sided}
                 refresh={inlineQuestion.refresh}
               />
             </section>

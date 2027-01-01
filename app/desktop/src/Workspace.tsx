@@ -2113,6 +2113,14 @@ export const Workspace = memo(function Workspace(props: Props) {
   const handedOver = !!last?.recipients.length && last.recipients.every(({ state }) => state === 'delivered');
   if (last && !handedOver && last.operation !== slept) setSlept(last.operation);
   const remitted = !!deciding && handedOver && last.operation !== slept;
+  const activeSheetOrder =
+    space === 'factory' && inHand.on?.order && factory.page
+      ? factory.page.open.find(({ id }) => id === inHand.on?.order)
+      : undefined;
+  const sheetCarriesDay =
+    !!deciding &&
+    !!activeSheetOrder &&
+    sheetQuestionsOf(activeSheetOrder, board, waits, kept).some((one) => one.question?.id === deciding.id);
   const label = lost || asks ? 'À décider' : 'À vérifier';
   /** What the owner is asked. It has one drawing, whichever page shows it: its draft, and what is unfolded in it, go with it. */
   const requestCard = request && (
@@ -2141,35 +2149,37 @@ export const Workspace = memo(function Workspace(props: Props) {
           {...ways}
         />
       ) : deciding ? (
-        <>
-          {pending && blockedBySend === pending && (
-            <p role="status" className="mt-0 mb-2 text-sm/5">
-              Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.
-            </p>
-          )}
-          <Decision
-            words={deciding.text || 'Décision'}
-            comes={inPlace.follows}
-            told={remitted ? 'Réponse remise' : undefined}
-            memory={props.drafts}
-            scope={props}
-            id={deciding.id}
-            open={selectDecisionById}
-            initialDetail={!pending && held?.kind === 'requested' ? held.detail : undefined}
-            onConflict={() => hold({ ...deciding, kind: 'conflict' })}
-            onDismiss={() => {
-              pick(undefined);
-              hold(undefined);
-            }}
-            onAsk={(question, name) => setAsking({ decision: deciding.id, question, name })}
-            onAnswered={confirm}
-            headingId={askedId}
-            keys={keys}
-            idle={!day || exchangeOpen}
-            refresh={retry}
-            {...ways}
-          />
-        </>
+        !sheetCarriesDay && (
+          <>
+            {pending && blockedBySend === pending && (
+              <p role="status" className="mt-0 mb-2 text-sm/5">
+                Un envoi attend sa confirmation. Vérifie-le avant de changer de décision.
+              </p>
+            )}
+            <Decision
+              words={deciding.text || 'Décision'}
+              comes={inPlace.follows}
+              told={remitted ? 'Réponse remise' : undefined}
+              memory={props.drafts}
+              scope={props}
+              id={deciding.id}
+              open={selectDecisionById}
+              initialDetail={!pending && held?.kind === 'requested' ? held.detail : undefined}
+              onConflict={() => hold({ ...deciding, kind: 'conflict' })}
+              onDismiss={() => {
+                pick(undefined);
+                hold(undefined);
+              }}
+              onAsk={(question, name) => setAsking({ decision: deciding.id, question, name })}
+              onAnswered={confirm}
+              headingId={askedId}
+              keys={keys}
+              idle={!day || exchangeOpen}
+              refresh={retry}
+              {...ways}
+            />
+          </>
+        )
       ) : first?.check ? (
         <Check
           item={first.check}

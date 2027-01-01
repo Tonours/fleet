@@ -6,6 +6,7 @@ import { dated, unsent } from './board';
 import { Check, Plus } from 'lucide-react';
 import {
   useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -640,8 +641,9 @@ function Hint({
 }) {
   const [away, setAway] = useState(false);
   const writes = useRef(false);
-  useLayoutEffect(() => {
-    const request = card.current!;
+  useEffect(() => {
+    const request = card.current;
+    if (!request) return;
     const look = () => {
       if (!request.getClientRects().length) return;
       const [field, acts] = [document.activeElement, request.querySelector('.acts')];
@@ -929,6 +931,27 @@ interface Props {
   initialDetail?: Detail;
 }
 
+/** One question is one living card, even while a send is in flight across a switch between sheet and day. */
+type SendOutcome =
+  | { kind: 'committed'; receipt: Receipt; draft?: Draft }
+  | { kind: 'conflict'; response: Detail; draft: Draft }
+  | { kind: 'error'; error: unknown };
+
+interface InFlightSend {
+  op: string;
+  count: number;
+  held: boolean;
+  wait?: Wait;
+  done?: SendOutcome;
+  notify?: (event: 'wait' | 'done') => void;
+  fallback: {
+    onAnswered?: Props['onAnswered'];
+    refresh?: Props['refresh'];
+  };
+}
+
+const inFlightSends = new Map<string, InFlightSend>();
+
 export function Decision({
   memory,
   scope,
@@ -965,25 +988,27 @@ export function Decision({
   const initial = useRef(initialDetail);
   const live = useRef(false);
   const loading = useRef(false);
-  const sending = useRef(false);
   const reading = useRef(0);
   const [asked] = useState(presses);
+  const epoch = scope.board.desktop.feed.cursor.epoch;
+  const key = slot(scope, id);
+  const pending = key + ':pending';
+  const cache = key + ':draft';
+  const activeSend = inFlightSends.get(key);
+  const sending = useRef(!!activeSend && !activeSend.done);
   /** The owner waits: for what shows first, for a reading that they asked for, or for a send. */
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(() => !!activeSend && !activeSend.done);
   const [problem, setProblem] = useState('');
   const [unsaved, setUnsaved] = useState(false);
-  const [draft, setDraft] = useState<Draft>();
+  const [draft, setDraft] = useState<Draft | undefined>(() => (activeSend ? peek(scope, id, memory) : undefined));
   const latest = useRef(draft);
   useLayoutEffect(() => {
     latest.current = draft;
   }, [draft]);
   const [conflict, setConflict] = useState<Detail>();
   const [receipt, setReceipt] = useState<Receipt>();
-  const epoch = scope.board.desktop.feed.cursor.epoch;
-  const key = slot(scope, id);
-  const pending = key + ':pending';
-  const cache = key + ':draft';
   const [operation, setOperation] = useState(() => {
+    if (activeSend) return activeSend.op;
     try {
       return localStorage.getItem(pending);
     } catch {
@@ -992,8 +1017,8 @@ export function Decision({
   });
   /** The answer that had left before this window opened, as this device kept it. */
   const [kept] = useState(() => (operation ? peek(scope, id, memory) : undefined));
-  const [inFlight, setInFlight] = useState(false);
-  const [wait, tell] = useState<Wait>();
+  const [inFlight, setInFlight] = useState(() => !!activeSend && !activeSend.done);
+  const [wait, tell] = useState<Wait | undefined>(() => activeSend?.wait);
   const [refused, setRefused] = useState('');
   /** The text box that the owner opened, which can still be empty. */
   const [writes, setWrites] = useState<string>();
@@ -1076,9 +1101,9 @@ export function Decision({
     if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
     setOperation(null);
   }
-  function confirm(r: Receipt, sent = false) {
+  function confirm(r: Receipt, sent = false, knownDraft?: Draft) {
     // Recovery by operation has no loaded view. Read the lineage before clearing its draft.
-    const answered = draft ?? peek(scope, id, memory);
+    const answered = knownDraft ?? draft ?? peek(scope, id, memory);
     setEditingFromReview(false);
     setRefused('');
     forget(r.operation);
@@ -1230,6 +1255,70 @@ export function Decision({
     look();
     return true;
   }
+  const settleSend = useRef<(entry: InFlightSend) => void>(undefined);
+  settleSend.current = (entry: InFlightSend) => {
+    const outcome = entry.done;
+    if (!outcome) return;
+    if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+    sending.current = false;
+    setInFlight(false);
+    if (outcome.kind === 'committed') {
+      if (!loading.current) setBusy(false);
+      confirm(outcome.receipt, true, outcome.draft);
+      refresh?.();
+      return;
+    }
+    if (outcome.kind === 'conflict') {
+      const { response, draft: sentDraft } = outcome;
+      forget(entry.op);
+      const changed =
+        response.waiting != null &&
+        ((response.deadline ?? null) !== (sentDraft.detail.deadline ?? null) ||
+          JSON.stringify(response.waiting) !== JSON.stringify(sentDraft.detail.waiting ?? []));
+      setRefused(
+        `${entry.count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`,
+      );
+      keepFocusInCard(true);
+      setEditingFromReview(false);
+      /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
+      const now = entry.count === 1 && (response.successor ?? response.questions.find(answerable)?.id);
+      void (async () => {
+        if (!now || !(await (now === id ? load() : load(now, true)))) {
+          if (!live.current) return;
+          setConflict(response);
+          onConflict?.(id);
+        }
+        if (live.current && !loading.current) setBusy(false);
+        refresh?.();
+      })();
+      return;
+    }
+    const at = document.activeElement;
+    moveFocus.current = entry.held && (at === document.body || !!cardRef.current?.contains(at));
+    const keptError = unsent(outcome.error);
+    if (keptError || outcome.error === 'rejected') {
+      forget(entry.op);
+      setRefused(keptError ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
+    } else setProblem(doubt);
+    if (!loading.current) setBusy(false);
+  };
+
+  useLayoutEffect(() => {
+    const entry = inFlightSends.get(key);
+    if (!entry) return;
+    entry.fallback = { onAnswered, refresh };
+    const listener = (event: 'wait' | 'done') => {
+      if (!live.current) return;
+      if (event === 'wait') tell(entry.wait);
+      else settleSend.current?.(entry);
+    };
+    entry.notify = listener;
+    if (entry.done) settleSend.current?.(entry);
+    return () => {
+      if (entry.notify === listener) entry.notify = undefined;
+    };
+  }, [key, operation, onAnswered, refresh]);
+
   async function send() {
     const alone =
       draft && count === 1 && !reviewing && !(draft.previous && draft.checkedRevision !== draft.detail.revision);
@@ -1238,6 +1327,7 @@ export function Decision({
       (!reviewing && !alone) ||
       busy ||
       sending.current ||
+      inFlightSends.has(key) ||
       scope.board.paused ||
       scope.disabled ||
       operation ||
@@ -1259,7 +1349,15 @@ export function Decision({
     setProblem('');
     setRefused('');
     const held = !!cardRef.current?.contains(document.activeElement);
+    const sentDraft = draft;
     dropReading();
+    const entry: InFlightSend = {
+      op,
+      count,
+      held,
+      fallback: { onAnswered, refresh },
+    };
+    inFlightSends.set(key, entry);
     setOperation(op);
     sending.current = true;
     setInFlight(true);
@@ -1268,59 +1366,49 @@ export function Decision({
       const answer = exchange(scope, 'answer', {
         epoch,
         id,
-        revision: draft.detail.revision,
+        revision: sentDraft.detail.revision,
         operation: op,
-        answers: draft.answers.map((a) => ({ ...a, text: a.text?.trim() ? a.text : null })),
+        answers: sentDraft.answers.map((a) => ({ ...a, text: a.text?.trim() ? a.text : null })),
       });
       const response = await until(answer, {
         says: `Fleet n’a pas encore répondu. Tu peux aller ailleurs, ${count > 1 ? 'elles sont' : 'elle est'} en route.`,
-        told: tell,
+        told: (w) => {
+          entry.wait = w;
+          entry.notify?.('wait');
+        },
         receipt: async () => {
           const found = await exchange(scope, 'decision', { epoch, operation: op });
           return found.state === 'committed' ? found : undefined;
         },
       });
-      if (!live.current) return;
       if (response.state === 'committed') {
-        confirm(response, true);
-        refresh?.();
-      } else {
-        forget(op);
-        // Inactive conflicts omit these facts. Absence is not a new deadline or an empty queue.
-        const changed =
-          response.waiting != null &&
-          ((response.deadline ?? null) !== (draft.detail.deadline ?? null) ||
-            JSON.stringify(response.waiting) !== JSON.stringify(draft.detail.waiting ?? []));
-        setRefused(
-          `${count > 1 ? 'Tes réponses ne sont pas parties' : 'Ta réponse n’est pas partie'}${changed ? '\u00a0: l’échéance ou ceux qui attendent ont changé' : ''}. Relis, puis envoie.`,
-        );
-        keepFocusInCard(true);
-        setEditingFromReview(false);
-        /** The one question is still asked, in other words. It shows at once, with what the owner had chosen, and waits for a choice. */
-        const now = count === 1 && (response.successor ?? response.questions.find(answerable)?.id);
-        sending.current = false;
-        if (!now || !(await (now === id ? load() : load(now, true)))) {
-          if (!live.current) return;
-          setConflict(response);
-          onConflict?.(id);
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        memory.delete(id);
+        localStore.removeItem(cache);
+        entry.done = { kind: 'committed', receipt: response, draft: sentDraft };
+        if (entry.notify) entry.notify('done');
+        else {
+          if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+          entry.fallback.onAnswered?.(response, sentDraft.detail.id === id ? sentDraft : undefined, true);
+          entry.fallback.refresh?.();
         }
-        refresh?.();
+      } else {
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
+        entry.done = { kind: 'conflict', response, draft: sentDraft };
+        if (entry.notify) entry.notify('done');
+        else {
+          if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
+          entry.fallback.refresh?.();
+        }
       }
     } catch (error) {
-      if (!live.current) return;
-      const at = document.activeElement;
-      moveFocus.current = held && (at === document.body || !!cardRef.current?.contains(at));
-      const kept = unsent(error);
-      if (kept || error === 'rejected') {
-        forget(op);
-        setRefused(kept ?? 'Envoi refusé. Vérifie la taille des réponses et l’état de Fleet.');
-      } else setProblem(doubt);
-    } finally {
-      sending.current = false;
-      if (live.current) {
-        setInFlight(false);
-        if (!loading.current) setBusy(false);
+      const keptError = unsent(error);
+      if (keptError || error === 'rejected') {
+        if (localStorage.getItem(pending) === op) localStore.removeItem(pending);
       }
+      entry.done = { kind: 'error', error };
+      if (entry.notify) entry.notify('done');
+      else if (inFlightSends.get(key) === entry) inFlightSends.delete(key);
     }
   }
 

@@ -2682,4 +2682,187 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(title(page)).toHaveText('Réparer la CI');
     await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
   });
+
+  test('One living Decision card: choice and text carry cleanly both ways between day and sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await expect(dayCard.getByRole('radio').first()).toBeVisible();
+    await awake(page);
+    await dayCard.getByRole('radio').nth(0).click();
+    await expect(dayCard.getByRole('radio').nth(0)).toBeChecked();
+
+    /** Switch to sheet: day unmounts its card, sheet reads the kept choice and overwrites it. */
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(sheetCard.getByRole('radio').nth(0)).toBeChecked();
+    await expect(dayCard).toHaveCount(0);
+    await sheetCard.getByRole('radio').nth(1).click();
+    await expect(sheetCard.getByRole('radio').nth(1)).toBeChecked();
+
+    /** Switch back to day: sheet unmounts its card, day sees the updated choice (k1, never k0). */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('radio').nth(1)).toBeChecked();
+    await expect(sheetCard).toHaveCount(0);
+
+    /** Type free text in the sheet, verify the day shows it, overwrite with radio on the day, verify the sheet shows the radio. */
+    await page.locator('[data-tab]').nth(1).click();
+    await sheetCard.locator('[data-option-other]').click();
+    await sheetCard.getByRole('textbox').fill('Mon texte long');
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('textbox')).toHaveValue('Mon texte long');
+    await dayCard.getByRole('radio').nth(1).click();
+    await page.locator('[data-tab]').nth(1).click();
+    await expect(sheetCard.getByRole('radio').nth(1)).toBeChecked();
+
+    /** Send from the day and confirm k1 is sent. */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('radio').nth(1)).toBeChecked();
+    await dayCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    expect(rig.chat.decisions.calls[0].answers[0].keys).toEqual(['k1']);
+  });
+
+  test('In-flight send transfers between sheet and day without allowing a second answer', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(sheetCard.getByRole('radio').first()).toBeVisible();
+    await sheetCard.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await sheetCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    /** Switch to day mid-flight: day shows the send in flight and blocks editing or re-sending. */
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard.getByRole('button', { name: /Envoi/ })).toBeVisible();
+    await expect(dayCard.getByRole('radio').nth(1)).toHaveAttribute('aria-disabled', 'true');
+    held.pass();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(dayCard).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')).length)).toBe(0);
+  });
+
+  test('In-flight send started on the day finishes cleanly after opening the sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await expect(dayCard.getByRole('radio').first()).toBeVisible();
+    await awake(page);
+    await dayCard.getByRole('radio').nth(0).click();
+    const held = rig.holdRequest('answer');
+    await dayCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(held.waiting).toBe(true);
+
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheetCard.getByRole('button', { name: /Envoi/ })).toBeVisible();
+    await expect(dayCard).toHaveCount(0);
+    held.pass();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(sheetCard).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+  });
+
+  test('Uncertain receipt stays visible in both directions between sheet and day', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const baseHandle = rig.chat.handle;
+    let failLookup = true;
+    rig.chat.handle = (q) => {
+      if (failLookup && q.decision && 'operation' in q.decision) return Promise.resolve('unavailable');
+      return baseHandle(q);
+    };
+    const dayCard = page.locator('[data-part=lead] [data-part=ask-decision]');
+    const sheetCard = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await sheetCard.getByRole('radio').nth(0).click();
+    rig.chat.decisions.flags.lost = true;
+    await sheetCard.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(sheetCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(sheetCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(dayCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    await page.locator('[data-tab]').nth(1).click();
+    await expect(sheetCard).toContainText('Ta réponse est peut-être arrivée');
+    await expect(sheetCard.getByRole('button', { name: 'Vérifier l’envoi' })).toBeVisible();
+
+    /** Once lookup works again, verifying on the day recovers the receipt without resending. */
+    failLookup = false;
+    await page.locator('[data-tab=day]').click();
+    await expect(dayCard).toHaveCount(0);
+    expect(rig.chat.decisions.calls.length).toBe(1);
+  });
+
+  test.describe('Phone talk pauses background decision reads', () => {
+    test.use(small);
+    test('Opening full-screen talk on a phone pauses background decision reads', { tag: '@flow' }, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await pocket(page);
+      const ci = askingOrder();
+      const rig = await onDay(page, {
+        subjects: [{ ...portal, state: 'working' }],
+        asks: [cause],
+        today: true,
+        prepare({ factory }) {
+          Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+        },
+      });
+      let reads = 0;
+      const baseHandle = rig.chat.handle;
+      rig.chat.handle = (q) => {
+        if (q.decision) reads++;
+        return baseHandle(q);
+      };
+      await visit(page, 'Usine');
+      await lineOf(page, 'ci').tap();
+      await expect(sheet(page).locator('[data-part=ask-decision] h2')).toBeVisible();
+      await agent(page).getByRole('button', { name: 'Échange' }).tap();
+      await expect(sheet(page)).toHaveAttribute('data-talk', 'true');
+      const whileOpen = reads;
+      await poll(page);
+      await expect.poll(() => reads).toBe(whileOpen);
+      await agent(page).getByRole('button', { name: /Fermer/ }).tap();
+      await poll(page);
+      await expect.poll(() => reads).toBeGreaterThan(whileOpen);
+    });
+  });
 });

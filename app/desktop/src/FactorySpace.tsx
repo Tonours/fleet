@@ -1,4 +1,4 @@
-import { Activity, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { Activity, createContext, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
@@ -111,14 +111,25 @@ function useSlide(ids: string, shown: boolean) {
   return list;
 }
 
+/** Whether a kept sheet is the active one, and how many times it became visible again. */
+export const SheetMount = createContext<{ shown: boolean; visit: number }>({ shown: true, visit: 0 });
+
 /** The sheet of a work in hand stays as its owner left it while they read another one. */
 function Kept({ shows, children }: { shows: boolean; children: ReactNode }) {
   const [last, keep] = useState(children);
+  const [visit, bump] = useState(0);
+  const [was, setWas] = useState(shows);
+  if (shows !== was) {
+    setWas(shows);
+    if (shows) bump((n) => n + 1);
+  }
   if (shows && children !== last) keep(children);
   return (
-    <Activity mode={shows ? 'visible' : 'hidden'}>
-      <Hearing hears={shows}>{shows ? children : last}</Hearing>
-    </Activity>
+    <SheetMount value={{ shown: shows, visit }}>
+      <Activity mode={shows ? 'visible' : 'hidden'}>
+        <Hearing hears={shows}>{shows ? children : last}</Hearing>
+      </Activity>
+    </SheetMount>
   );
 }
 

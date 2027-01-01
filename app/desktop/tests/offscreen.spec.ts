@@ -638,7 +638,7 @@ test('messages that are taken away, measured or not, are not kept in memory', { 
 });
 
 test('the tint of a control goes past the edge of its message', { tag: '@flow' }, async ({ browser }) => {
-  const page = await browser.newPage(large);
+  const page = await browser.newPage({ ...large, reducedMotion: 'reduce' });
   await start(page, (turns) =>
     turns.forEach((one) => Object.assign(one, { reply: 'Fait.', steps: [{ id: 's', kind: 'tool', status: 'complete', title: 'ls', detail: 'un' }] })));
   const exchange = page.locator('[data-part=open-exchange]');
@@ -648,13 +648,16 @@ test('the tint of a control goes past the edge of its message', { tag: '@flow' }
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
   await expect(fold).toBeFocused();
+  await expect.poll(() => fold.evaluate((el) => getComputedStyle(el, '::after').outlineStyle)).toBe('solid');
   await drawn(page);
-  const { x, y, height } = (await fold.boundingBox())!;
-  const edge = () => page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  const edge = async () => {
+    const { x, y, height } = (await fold.boundingBox())!;
+    return page.screenshot({ clip: { x: x - 14, y, width: 14, height } });
+  };
   const cut = await edge();
   await page.addStyleTag({ content: '[data-part=transcript] > article { content-visibility: visible !important }' });
   await drawn(page);
-  expect(cut.equals(await edge())).toBe(true);
+  await expect.poll(async () => cut.equals(await edge())).toBe(true);
   await fold.evaluate((el) => el.blur());
   expect(cut.equals(await edge())).toBe(false);
 });

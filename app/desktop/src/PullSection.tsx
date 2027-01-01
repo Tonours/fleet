@@ -405,12 +405,7 @@ function KnownPull({
                   return more.wait();
                 }}
               />
-              {staleFilesAt && (
-        <p role="status" data-part="stale-files" className="m-0 px-(--inset) pb-2 text-xs text-muted-foreground">
-          Fichiers de la base précédente, lus {dated('à', staleFilesAt, now)}.
-        </p>
-      )}
-      {shown.length > 0 && (
+              {shown.length > 0 && (
                 <span className="text-sm text-muted-foreground">
                   {shown.length} fichiers sur {counted.changed}
                 </span>

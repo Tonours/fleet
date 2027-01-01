@@ -125,14 +125,19 @@ async function turnBack() {
     return Date.now() - since > 1000;
   });
   const top = () => page.evaluate(`document.querySelector('${message}').getBoundingClientRect().top`);
-  await page.evaluate(`addEventListener('fleet:keyboard', () => {
-    window.beforeKeyboard = document.querySelector('${message}').getBoundingClientRect().top;
+  await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
+    window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
   const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
   await page.touch('textbox', /^Message à Fleet$/);
   const before = await until('the field on its way up with the page still whole', async () => {
-    const start = await page.evaluate('window.beforeKeyboard');
-    return (await going()) && (await top()) < start - 4 && start;
+    /** Read at once: the way goes on between two questions. */
+    const now = await page.evaluate(`({
+      ...window.beforeKeyboard, height: innerHeight, clips: !!document.querySelector('[data-clips]'),
+      top: document.querySelector('${message}').getBoundingClientRect().top,
+    })`);
+    if (now.height === full && now.clips && now.top < now.start - 4) return now.start;
+    throw new Error(JSON.stringify({ full, ...now }));
   });
   shell('input keyevent BACK');
   await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
@@ -160,12 +165,7 @@ if (draws)
     for (const sideways of [true, false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
-      /** A keyboard that still left while the phone turned, or that has yet to start, would pass for the slow one. */
-      await page.touch('textbox', /^Message à Fleet$/);
-      await until('a first keyboard', typing, 40_000);
-      shell('input keyevent BACK');
-      await until('the page whole again', async () => !(await typing()) && !(await page.evaluate("!!document.querySelector('[data-clips]')")));
-      shell('settings put global animator_duration_scale 10');
+      shell('settings put global animator_duration_scale 20');
       try {
         await turnBack();
       } finally {

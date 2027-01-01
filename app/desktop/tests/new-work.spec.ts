@@ -66,8 +66,8 @@ test('N pressed while a menu leaves has the sentence ready all the same', { tag:
   await start(page);
   await visit(page, 'Usine');
   await otherViews(page).click();
-  /** It is closed, still drawn, and still has the focus. */
-  const pressed = page.getByRole('menu').evaluate((menu) => new Promise<boolean>((done) => {
+  /** It is closed, still drawn, and still has the focus. In an object, the promise is not waited for: the watch is on before the click. */
+  const armed = await page.getByRole('menu').evaluateHandle((menu) => ({ pressed: new Promise<boolean>((done) => {
     new MutationObserver((_, watch) => {
       if (!menu.matches('[data-closed]')) return;
       watch.disconnect();
@@ -75,9 +75,9 @@ test('N pressed while a menu leaves has the sentence ready all the same', { tag:
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }));
       done(held);
     }).observe(menu, { attributes: true });
-  }));
+  }) }));
   await viewOf(page, 'Usine').click();
-  expect(await pressed, 'the menu had the focus').toBe(true);
+  expect(await armed.evaluate(({ pressed }) => pressed), 'the menu had the focus').toBe(true);
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(request(page)).toBeFocused();
 });

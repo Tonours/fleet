@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   confirm,
   attention,
+  call,
   choose,
   faint,
   filled,
@@ -274,9 +275,10 @@ for (const colorScheme of ['light', 'dark'] as const)
       await tour(page, async (name) => {
         await page.keyboard.press('Tab');
         const orange = await attention(page);
+        const calls = await call(page).allTextContents();
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille'),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text)),
             name,
           )
           .toEqual([]);

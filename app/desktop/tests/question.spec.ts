@@ -3,7 +3,7 @@ import type { Detail, Prompt } from '../src/decisions';
 import { cause, day, every, morning, name, now, place, rule, type Ask } from './beside';
 import { finger, pocket } from './phone';
 import { entries } from './queue';
-import { appWindow, awake, clear, faint, headline, poll, precision, raw, recall, shapes, tinted, unmarked } from './rig';
+import { appWindow, awake, call, clear, faint, poll, precision, raw, shapes, tinted, unmarked } from './rig';
 
 test.use({ timezoneId: 'Europe/Paris', viewport: { width: 1440, height: 900 } });
 
@@ -784,7 +784,7 @@ test('A question out of sight is told beside its act, and a press on it brings i
   await expect(asked(page)).not.toBeInViewport();
   await expect(line(page)).toHaveText(first);
   await expect(act(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.locator('[data-part=recall]')).toHaveCount(0);
+  await expect(call(page)).toHaveCount(0);
   await line(page).click();
   await expect(asked(page)).toBeInViewport({ ratio: 1 });
   await expect(asked(page)).toBeFocused();
@@ -988,7 +988,7 @@ test.describe('on a phone', () => {
     await page.getByRole('main').evaluate((el, title) => el.scrollBy(0, title!.getBoundingClientRect().bottom - el.getBoundingClientRect().top + 40), await asked(page).elementHandle());
     await expect(line(page)).toHaveText(first);
     await expect(act(page)).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('[data-part=recall]')).toHaveCount(0);
+    await expect(call(page)).toHaveCount(0);
     await awake(page);
     await line(page).tap();
     await expect(asked(page)).toBeInViewport({ ratio: 1 });
@@ -1112,15 +1112,22 @@ test.describe('on a phone', () => {
     await expect.poll(() => sent(rig)).toEqual([{ id: 'cause', keys: ['k0'] }]);
   });
 
-  test('With no answer chosen, only the line over the field for the Chief says that something waits', { tag: '@flow' }, async ({ page }) => {
+  test('With no answer chosen, a new question calls only once it leaves the view', { tag: '@flow' }, async ({ page }) => {
     await pocket(page);
-    await day(page, asks(cause, place));
+    const rig = await day(page, asks());
+    rig.asks.push({ ...cause, of: place.of });
+    await poll(page);
     await expect(asked(page)).toBeInViewport();
+    await expect(call(page)).toHaveCount(0);
     await page.getByRole('main').evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await expect(asked(page)).not.toBeInViewport();
     await expect(line(page)).toBeHidden();
-    await expect(recall(page)).toHaveText('Deux décisions t’attendent.');
-    await recall(page).tap();
-    await expect(headline(page)).toBeFocused();
+    await expect(call(page)).toHaveCount(1);
+    await expect(async () => {
+      await call(page).locator('[data-part=call-open]').tap({ timeout: 500 });
+      await expect(asked(page)).toBeInViewport({ timeout: 500 });
+    }).toPass();
+    await expect(call(page)).toHaveCount(0);
+    expect(sent(rig)).toEqual([]);
   });
 });

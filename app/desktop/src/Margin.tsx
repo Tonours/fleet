@@ -8,6 +8,7 @@ import { cn } from '#lib/utils';
 import { AgentField, halts, targetOf, useAgentDialogue } from './AgentDialogue';
 import { movement } from './beside';
 import { dated } from './board';
+import { useCall } from './Call';
 import { isFinished, type Member, type Scope } from './desktop';
 import type { AgentTarget } from './dialogue';
 import { asks, briefly, flowOf, leftOf, optionalOf, provedOf, type Files, type Left, type Place, type State } from './flow';
@@ -181,6 +182,7 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
 
   const last = entries.filter(({ kind }) => kind === 'said' || kind === 'reply').at(-1);
   const since = entries.filter(({ kind, time, until }) => kind === 'mine' && (until ?? time) > (last?.time ?? -Infinity));
+  const calls = useCall(shown && 'sheet');
   /** A small foot has room for one of them. */
   const hides = whole ? !told && 'act' : acts && !written && !pending && 'field';
   return (
@@ -222,6 +224,7 @@ function Talk({ scope, target, member, name, late, shown, whole, talk, chief, on
         data-hides={(folds && hides) || undefined}
         data-ready={(ready && !pending) || undefined}
       >
+        {calls}
         {live ? (
           <AgentField dialogue={dialogue} name={name} field={field} stopped={stopped} write={() => folds && acts && talk(true)} />
         ) : (

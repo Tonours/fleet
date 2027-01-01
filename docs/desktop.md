@@ -281,6 +281,7 @@ The first work stands open. A question shows with its answers, as in [Fleet](#de
 - **An order that you suspended** is not there, unless something of it still waits for you. **Usine** keeps it.
 - **À ton retour** opens from the foot of **Aujourd’hui** or through search (`Ctrl K`). It groups what waits by project with a count matching the rows shown, lists what moved since your last reading, and links to **Ce qu’il fait pour toi** when the Chief settled questions or proposals meanwhile. The Chief stays beside it without extra reads.
 - **Ce soir** opens from the foot of **Aujourd’hui** or through search (`Ctrl K`). It lists what will stop overnight without you (**Avant de partir**, with direct **Relancer** when Fleet can retry an order), what continues without you (**Cette nuit**, without invented times), and orders closed today (**Fait**). Rows stay in place while acted on or under your hand.
+- **Travaux finis** opens from the foot of **Aujourd’hui**, from **Ce soir** when more orders closed today, or through search (`Ctrl K`). It groups closed orders by local day, filters by project, reports exact counts once all pages are loaded or **Au moins** while older pages remain, and loads older pages with **Charger plus**.
 
 ## Fleet
 

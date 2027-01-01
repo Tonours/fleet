@@ -201,11 +201,12 @@ export const spaces = {
   settled: 'Le Chief',
   back: 'À ton retour',
   evening: 'Ce soir',
+  finished: 'Travaux finis',
 };
 export type Space = keyof typeof spaces;
 /** Pages drawn in the day sheet beside the Chief, opened from their own entries rather than the views menu. */
-export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening';
-const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening']);
+export type SheetSpace = 'day' | 'machine' | 'settled' | 'back' | 'evening' | 'finished';
+const sheetSpaces: ReadonlySet<Space> = new Set<SheetSpace>(['day', 'machine', 'settled', 'back', 'evening', 'finished']);
 /** The page of a machine and the sheet pages open from their own entries: none has a place in the views menu. */
 export type InBar = Exclude<Space, Exclude<SheetSpace, 'day'>>;
 /** The spaces of the bar, in its order. Without a daemon that has orders there is no factory. */

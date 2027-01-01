@@ -157,6 +157,21 @@ if (draws)
     }
   });
 
+if (draws)
+  await step('a message to the Chief leaves with the keyboard open', async () => {
+    await openKeyboard();
+    await until('the send button', () => page.evaluate('document.querySelector("[data-part=composer] [type=submit]")?.disabled === false'));
+    await page.touch('button', /^Envoyer$/);
+    await until('the sent message over the keyboard', async () => (await typing()) && page.evaluate(`(() => {
+      const field = document.querySelector('[data-part=composer] textarea');
+      const message = document.querySelector('[data-part=message][data-turn-seq]');
+      return field === document.activeElement && !field.value && message?.textContent.includes('Bonjour') &&
+        message.getBoundingClientRect().top < field.getBoundingClientRect().top;
+    })()`));
+    shell('input keyevent BACK');
+    await until('the whole page', async () => !(await typing()));
+  });
+
 await step('nothing is approved without a finger', async () => {
   const answer = approve('left');
   await prompt();

@@ -178,18 +178,25 @@ function lent(request: Element, button: Element) {
 /** Where a request stands: its first line, the end of what it asks first, and its button, or what this button stays under.
  *  `room` is the height that shows of it once it is back. */
 function stands(request: Element) {
-  const [words = request] = wordsOf(request);
+  const all = wordsOf(request);
+  const [words = request] = all;
+  const tail = all.at(-1) ?? words;
   const button = request.querySelector('[data-part=request-acts] button') ?? request;
   const view = around(request);
   const over = view.pinned?.previousElementSibling;
   const above = over && (over.getBoundingClientRect().height ? over : request.querySelector('[data-part=question-answers]'));
   const pad = view.bottom - view.top < 420 ? 8 : 24;
+  const asked = words.getBoundingClientRect().bottom - enough(words);
+  const linked = all.length > 1;
+  const askedEnd = linked ? tail.getBoundingClientRect().top + enough(tail) : asked + enough(words);
   return {
     ...view,
     room: view.bottom + lent(request, button) - view.top,
     words,
+    linked,
     first: request.getBoundingClientRect().top - pad,
-    asked: words.getBoundingClientRect().bottom - enough(words),
+    asked,
+    askedEnd,
     last: above ? above.getBoundingClientRect().bottom : button.getBoundingClientRect().bottom + pad,
   };
 }
@@ -205,13 +212,13 @@ const under = (row: Element) => row.getBoundingClientRect().bottom + 8;
 
 /**
  * Whether what a request asks and what sends its answer can show together: with this one at the bottom of the view, the
- * end of what it asks is under its top. A button that stays by itself always can, the answer that has the keyboard may not.
- * A scroll stops up to a pixel away.
+ * end of what it asks is under its top. A button that stays by itself always can for one question, and for linked ones
+ * only when every question fits together; the answer that has the keyboard may not. A scroll stops up to a pixel away.
  */
 export function holds(request: Element) {
-  const { room, pinned, words, asked, last } = stands(request);
+  const { room, pinned, asked, askedEnd, last } = stands(request);
   const row = heldRow(request);
-  const end = !pinned ? last : row?.matches('.choice-row') ? under(row) : asked + enough(words);
+  const end = !pinned ? last : row?.matches('.choice-row') ? Math.max(under(row), askedEnd) : askedEnd;
   return end - asked < room - 1;
 }
 
@@ -227,12 +234,12 @@ function whole({ top, room, first, last }: ReturnType<typeof stands>) {
  */
 export function bringBack(request: Element, question?: Element) {
   const view = stands(request);
-  const { scroller, top, room, pinned, words, first, asked, last } = view;
+  const { scroller, top, room, pinned, words, linked, first, asked, askedEnd, last } = view;
   const row =
     heldRow(request)?.closest('.choice-row') ??
     [...request.querySelectorAll('.choice-row:is(:has(:checked), [data-on])')].at(-1);
-  const end = !pinned ? last : row && under(row);
-  const by = whole(view) ?? (end && end - asked < room - 1 ? Math.max(first - top, end - top - room) : undefined);
+  const end = !pinned ? last : row ? Math.max(under(row), askedEnd) : linked ? askedEnd : undefined;
+  const by = whole(view) ?? (end !== undefined && end - asked < room - 1 ? Math.max(first - top, end - top - room) : undefined);
   if (by !== undefined) return void (scroller.scrollTop += by);
   const shown = question ?? words;
   const { top: start, height } = shown.getBoundingClientRect();

@@ -2086,3 +2086,59 @@ test('AC-2 · an answer changed since its question came back brings it back agai
   await send.click();
   await expect(told(page).last()).toContainText('C’est transmis');
 });
+
+for (const [label, width, height, longText, by] of [
+  ['linked review at 390 x 600', 390, 600, false, 'click'],
+  ['three long linked questions at 390 x 844', 390, 844, true, 'click'],
+  ['three long linked questions at 844 x 390 with Enter', 844, 390, true, 'Enter'],
+  ['three long linked questions at 844 x 190', 844, 190, true, 'click'],
+  ['three long linked questions at 1440 x 900', 1440, 900, true, 'click'],
+] as const)
+  test(`AC-2 · ${label} always sends in finite presses after showing every question`, { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const rig = await open(page, undefined, true, true, {
+      prepare: (chat) => {
+        if (!longText) return;
+        for (const q of chat.decisions.entries) {
+          q.text = `${q.text} Voici les conséquences détaillées pour la revue avant d’envoyer la réponse. `.repeat(5).trim();
+        }
+      },
+    });
+    await reviewChoices(page);
+    await awake(page);
+    const send = card(page).getByRole('button', { name: /^Envoyer/ });
+    const questions = card(page).locator('[data-part=request-text]');
+    await expect(questions).toHaveCount(3);
+    const seen = new Set<number>();
+    const recordVisible = async () => {
+      const shown = await questions.evaluateAll((all) => {
+        const day = document.querySelector<HTMLElement>('[data-part=day]')!;
+        const acts = document.querySelector<HTMLElement>('[data-part=ask-decision] .acts');
+        const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts.offsetHeight : 0;
+        const { top, bottom } = day.getBoundingClientRect();
+        const limit = bottom - pinned;
+        return all.flatMap((el, i) => {
+          const r = el.getBoundingClientRect();
+          const vis = Math.min(r.bottom, limit) - Math.max(r.top, top);
+          return vis >= Math.min(r.height, 40) - 1 ? [i] : [];
+        });
+      });
+      for (const i of shown) seen.add(i);
+    };
+    await card(page).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await recordVisible();
+    let presses = 0;
+    for (; presses < 6 && !rig.chat.decisions.calls.length; presses++) {
+      if (by === 'click') {
+        await send.scrollIntoViewIfNeeded();
+        await send.click();
+      } else {
+        await send.evaluate((el) => (el as HTMLElement).focus({ preventScroll: true }));
+        await page.keyboard.press('Enter');
+      }
+      await page.waitForTimeout(100);
+      if (!rig.chat.decisions.calls.length) await recordVisible();
+    }
+    expect(rig.chat.decisions.calls.length, `sent within ${presses} presses`).toBe(1);
+    expect([...seen].sort()).toEqual([0, 1, 2]);
+  });

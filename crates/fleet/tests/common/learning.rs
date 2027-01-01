@@ -2360,6 +2360,46 @@ fn diagnostics_follow_closing_events_across_clock_changes_and_late_costs() {
 }
 
 #[test]
+fn clean_review_metrics_require_coverage_of_every_submitted_change() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let submission = |change: &str| ("submit", json!({"change":change}));
+        let review = |axis: &str, change: &str, status: &str, verdict: &str| {
+            (
+                "review_end",
+                json!({"axis":axis,"change":change,"status":status,"verdict":verdict,"findings":[]}),
+            )
+        };
+        for (slug, later, reviewed, threat, first) in [
+            ("complete", "two", "two", "complete", "GO"),
+            ("one-axis", "two", "two", "void", "GO"),
+            ("blocking", "two", "", "", "BLOCK"),
+            ("other-change", "two", "other", "complete", "GO"),
+            ("no-change-id", "", "", "", "GO"),
+        ] {
+            let mut facts = vec![
+                submission("one"),
+                review("logic", "one", "complete", first),
+                review("threat", "one", "complete", first),
+                submission(later),
+            ];
+            if !reviewed.is_empty() {
+                facts.push(review("logic", reviewed, "complete", "GO"));
+                facts.push(review("threat", reviewed, threat, "GO"));
+            }
+            closed(&made.env, &made.repo, slug, None, &facts);
+        }
+        let diagnostics = made.call(json!({})).await.unwrap();
+        let metrics = &diagnostics["diagnostics"]["metrics"];
+        for (axis, eligible, unknown) in [("review", 3, 2), ("threat", 5, 0)] {
+            assert_eq!(metrics[axis]["eligible"], eligible, "{axis}");
+            assert_eq!(metrics[axis]["unknown"], unknown, "{axis}");
+            assert_eq!(metrics[axis]["affected"], 1, "{axis}");
+        }
+    });
+}
+
+#[test]
 fn expectation_evidence_comes_from_the_last_complete_logic_review() {
     run(async {
         let made = Studied::new(0, true, None);

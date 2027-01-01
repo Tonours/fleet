@@ -83,35 +83,46 @@ impl Reading {
     }
 
     fn reviewed(&mut self, facts: &[OrderFact]) {
-        let expectations = expected::kept(facts);
-        let mut checked = false;
-        let mut contradicted = false;
-        for fact in facts
+        let logic = review::complete(facts, review::Axis::Logic);
+        let threat = review::complete(facts, review::Axis::Threat);
+        self.reviews = logic.len() + threat.len();
+        let blocking = |end: &review::Ended<'_>| review::blocking(end.body) > 0;
+        let covered: BTreeSet<_> = logic
             .iter()
-            .filter(|f| f.kind == "review_end" && f.body["status"] == "complete")
+            .filter(|end| end.body["findings"].is_array())
+            .map(|end| end.body["change"].as_str())
+            .collect();
+        // A complete review before the last submission may be the only
+        // evidence of a blocker. A clean reading needs every submitted change.
+        let reviewed_all = !covered.is_empty()
+            && facts
+                .iter()
+                .filter(|fact| fact.kind == "submit")
+                .all(|fact| {
+                    fact.body["change"]
+                        .as_str()
+                        .is_some_and(|change| !change.is_empty() && covered.contains(&Some(change)))
+                });
+        let logic_blocked = logic.iter().any(blocking);
+        self.signal(Metric::Review, logic_blocked || reviewed_all, logic_blocked);
+        // The workflow can carry a clean Threat review across versions.
+        let threat_blocked = threat.iter().any(blocking);
+        let threat_read = threat.iter().any(|end| end.body["findings"].is_array());
+        self.signal(
+            Metric::Threat,
+            threat_blocked || threat_read,
+            threat_blocked,
+        );
+        // Only the last complete Logic review establishes the current expectations.
+        let expectations = expected::kept(facts);
+        if let Some(last) = logic.last()
+            && !expectations.is_empty()
         {
-            let end = &fact.body;
-            let metric = match end["axis"].as_str() {
-                Some("threat") => Metric::Threat,
-                Some("logic") => Metric::Review,
-                _ => continue,
-            };
-            self.reviews += 1;
-            let high = review::blocking(end) > 0;
-            if high || end["findings"].is_array() {
-                self.measures
-                    .entry(metric)
-                    .and_modify(|v| *v |= u64::from(high))
-                    .or_insert(u64::from(high));
-            }
-            if metric == Metric::Review && !expectations.is_empty() {
-                // Only the last complete Logic review establishes the current expectations.
-                let state = |key: &String| &end["expectations"][key]["state"];
-                contradicted = expectations.keys().any(|key| state(key) == "contradicted");
-                checked = expectations.keys().all(|key| state(key) == "shown");
-            }
+            let state = |key: &String| &last.body["expectations"][key]["state"];
+            let contradicted = expectations.keys().any(|key| state(key) == "contradicted");
+            let checked = expectations.keys().all(|key| state(key) == "shown");
+            self.signal(Metric::Expectation, checked || contradicted, contradicted);
         }
-        self.signal(Metric::Expectation, checked || contradicted, contradicted);
     }
 
     fn trace(&mut self, coverage: &Value) {

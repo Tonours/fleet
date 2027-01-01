@@ -136,14 +136,19 @@ impl Checkout {
                 let end = path.iter().rposition(|b| !matches!(b, b'\r' | b'\n'))?;
                 let target = root.join(std::ffi::OsStr::from_bytes(&path[..=end]));
                 let target = std::fs::canonicalize(target).ok()?;
-                let target = target.metadata().ok()?;
-                if !target.is_dir() {
+                let target_meta = target.metadata().ok()?;
+                if !target_meta.is_dir() {
                     return None;
                 }
                 (
                     Some(stamp(&actual)?),
                     Some(crate::json::sha256_hex_of(&bytes)),
-                    Some((target.dev(), stamp(&target)?)),
+                    // A remount can change the device number. Bind the real
+                    // path and its directory stamp, including non-UTF-8 paths.
+                    Some((
+                        crate::json::sha256_hex_of(target.as_os_str().as_bytes()),
+                        stamp(&target_meta)?,
+                    )),
                 )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, None, None),
@@ -552,6 +557,8 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+    use std::path::Path;
     use std::time::Duration;
 
     #[test]
@@ -569,6 +576,24 @@ mod tests {
         let read = || Launch::checkout("project", repo.to_str().unwrap(), "order").unwrap();
         std::fs::write(&pointer, b"gitdir: ../one\n").unwrap();
         let first = read();
+        let stamp = |path: &Path| {
+            let meta = path.metadata().unwrap();
+            (meta.ino(), meta.created().ok())
+        };
+        let target = parent.path().join("one").canonicalize().unwrap();
+        let binding = json!([
+            "project",
+            repo.canonicalize().unwrap(),
+            "project",
+            stamp(&repo),
+            stamp(&pointer),
+            crate::json::sha256_hex_of(b"gitdir: ../one\n"),
+            [
+                crate::json::sha256_hex_of(target.as_os_str().as_bytes()),
+                json!(stamp(&target))
+            ],
+        ]);
+        assert_eq!(first.0, crate::json::sha256_hex(&binding.to_string()));
         std::fs::write(&pointer, b"gitdir: ../two\n").unwrap();
         assert_ne!(first, read());
         std::fs::write(&pointer, b"gitdir: ../one\n").unwrap();

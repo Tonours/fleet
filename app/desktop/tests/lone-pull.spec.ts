@@ -286,15 +286,16 @@ test('Head change while viewing a ready lone PR gates merge behind Lire le nouve
   await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).click();
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
 
+  await page.clock.pauseAt(now + 60_000);
   head = 'b'.repeat(40);
-  await rig.refresh();
+  await page.clock.fastForward(5100);
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toHaveCount(0);
   const readNew = pullAct(page).getByRole('button', { name: 'Lire le nouveau commit' });
   await expect(readNew).toBeVisible();
   /** Within 300 ms, a press meant for the earlier act is ignored. */
   await readNew.click();
   await expect(readNew).toBeVisible();
-  await page.clock.fastForward(400);
+  await page.clock.runFor(400);
   await readNew.click();
   await expect(pullAct(page).getByRole('link', { name: /Fusionner #42/ })).toBeVisible();
 });

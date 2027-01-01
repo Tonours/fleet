@@ -9303,6 +9303,8 @@ fn the_pr_of_a_fork_with_the_same_branch_never_speaks_for_an_order() {
 fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
     run(async {
         for what in ["nothing", "checks", "tip"] {
+            // The limit met just before pauses the reads of a sweep.
+            skew_clock(16 * MINUTE);
             let line = Line::new(HANDED).await;
             line.hand_plan();
             let runs = |pull: &mut Value| set_runs(pull, runs(&[("test", 15, "")]));
@@ -9329,7 +9331,7 @@ fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
             line.gh.forget_calls();
             orders.sweep_soon().await.expect("sweep");
             let calls = line.gh.calls().len();
-            assert!(calls <= 24, "{what}: {calls} calls");
+            assert!((9..=24).contains(&calls), "{what}: {calls} calls");
             let green = |told: &Value| {
                 told["pull"]["checks"][0]["state"] == "passed" && told["pull"]["behind"] == false
             };
@@ -9340,10 +9342,11 @@ fn a_sweep_through_rest_takes_no_order_on_from_what_changed_while_it_read() {
 
             // While it waits for its checks, it asks no more than one read takes.
             if what == "checks" {
+                skew_clock(16 * MINUTE);
                 line.gh.forget_calls();
                 orders.sweep_soon().await.expect("sweep");
                 let calls = line.gh.calls().len();
-                assert!(calls <= 9, "{calls} calls");
+                assert!((1..=10).contains(&calls), "{calls} calls");
             }
         }
     });

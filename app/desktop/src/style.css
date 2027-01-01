@@ -840,7 +840,7 @@
     @variant beside { @apply under-opening }
   }
   main:has([data-day][data-exchange] section:not([hidden]) [data-part=opening]),
-  [data-part=split][data-leaving=exchange] main:has([data-day] section:not([hidden]) [data-part=opening]) {
+  [data-part=split][data-leaving-exchange] main:has([data-day] section:not([hidden]) [data-part=opening]) {
     @apply under-opening;
   }
   main:has([data-factory]:not([data-sheet]) section:not([hidden]) [data-part=opening]) {
@@ -992,7 +992,7 @@
     --background: var(--surface-subtle);
     background: var(--background);
   }
-  [data-part=split]:not([data-leaving=exchange]):has(> :where(#main-pane) [data-part=workspace][data-day]:not([data-exchange])) {
+  [data-part=split]:not([data-leaving-exchange]):has(> :where(#main-pane) [data-part=workspace][data-day]:not([data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr) auto;
       > #main-pane { --inset: var(--column); grid-area: 2 / 1; container-type: inline-size; border-top: 1px solid var(--border); overflow: visible }
@@ -1005,7 +1005,7 @@
       > #day-pane { visibility: hidden }
     }
   }
-  [data-part=split]:is([data-leaving=exchange], :has(> :where(#main-pane) [data-part=workspace][data-day][data-exchange])) {
+  [data-part=split]:is([data-leaving-exchange], :has(> :where(#main-pane) [data-part=workspace][data-day][data-exchange])) {
     @variant under {
       grid-template-rows: minmax(0, 1fr);
       > #main-pane { --inset: var(--column); grid-area: 1 / 1; container-type: size; border-top-width: 0 }
@@ -1052,7 +1052,7 @@
     @variant beside { .foot { position: sticky; bottom: 0; z-index: 10 } }
     &[data-exchange] { .foot { position: sticky; bottom: 0; z-index: 10 } }
   }
-  [data-part=split]:not([data-leaving=exchange]) [data-part=workspace]:is([data-day], [data-warm-day=strip]):not([data-exchange]) {
+  [data-part=split]:not([data-leaving-exchange]) [data-part=workspace]:is([data-day], [data-warm-day=strip]):not([data-exchange]) {
     @variant under {
       > section { min-height: 0 }
       /* Without what holds its length, or the view would stay far under the field. */
@@ -1062,7 +1062,7 @@
       }
     }
   }
-  [data-part=split][data-leaving=exchange] [data-part=workspace][data-day] {
+  [data-part=split][data-leaving-exchange] [data-part=workspace][data-day] {
     .foot { position: sticky; bottom: 0; z-index: 10 }
     [data-part=open-exchange] { display: none }
   }
@@ -1149,8 +1149,8 @@
       border-left: 1px solid var(--border);
     }
   }
-  /* Android 14+ predictive back gesture: two isolated layers above the still bar, with its own shade box between them. */
-  [data-part=split]:is([data-leaving], [data-flying]) {
+  /* Android 14+ predictive back gesture and phone bar swipe: isolated layers above the still bar. */
+  [data-part=split]:is([data-leaving], [data-leaving-exchange], [data-flying]) {
     overflow: hidden;
     background: var(--background);
   }
@@ -1231,6 +1231,7 @@
     isolation: isolate;
     pointer-events: none;
     animation: none !important;
+    will-change: transform;
   }
   #day-pane[data-layer=under] {
     display: grid !important;
@@ -1246,6 +1247,14 @@
     background: var(--background);
     border-radius: 1.625rem;
     box-shadow: 0 0 0 1px var(--border), 0 12px 40px rgb(0 0 0 / 0.18);
+    will-change: transform;
+  }
+  [data-layer=swipe-card] {
+    grid-area: 1 / 1 / -1 / -1 !important;
+    z-index: 30 !important;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--background);
     will-change: transform;
   }
   [data-layer=gone] {
@@ -1379,6 +1388,7 @@
     display: flex;
     flex: 1 1 0;
     min-width: 0;
+    touch-action: pan-y;
     .tab > :is([data-tab], [data-ghost]) { min-height: 3.625rem; padding: 0.25rem 0.625rem }
     > .tab {
       flex: 1 1 0;

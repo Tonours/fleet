@@ -94,7 +94,7 @@ import { Machine } from './Machine';
 import { Tabs, ThumbTabs } from './Tabs';
 import { useInHand } from './useInHand';
 import { arrive, riseFrom } from './motion';
-import { cancelLeaving, consumeBackScroll, consumeLeft } from './leaving';
+import { cancelLeaving, consumeBackScroll, consumeLeft, type BarSwipeSpec } from './leaving';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
@@ -1454,6 +1454,69 @@ export const Workspace = memo(function Workspace(props: Props) {
       },
     }),
   };
+  const barSwipe: BarSwipeSpec = {
+    blocked: () => modalOpen() || listed || lit === 'apart',
+    target(side) {
+      const places: ('day' | string)[] = ['day', ...inHand.tabs.map(({ id }) => id)];
+      const i = places.indexOf(lit);
+      return i >= 0 ? places[i + side] : undefined;
+    },
+    open(to) {
+      const split = main.current?.closest<HTMLElement>('[data-part=split]');
+      const mainPane = main.current?.parentElement;
+      if (!split || !mainPane || lit === 'apart') return null;
+
+      // Leaving `Aujourd'hui`: move `#day-pane` and `#main-pane` (Chief strip upright or Chief beside) together unless `Échange` covers it.
+      if (lit === 'day') {
+        if (exchangeOpen) return { container: split, front: mainPane, under: null, close() {} };
+        if (!daySlot) return null;
+        return { container: split, front: daySlot, frontExtra: mainPane, under: null, fromDay: true, close() {} };
+      }
+
+      const front =
+        space === 'chief' && pages.opened
+          ? paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])') ?? null
+          : space === 'factory'
+            ? factorySlot
+            : mainPane;
+      if (!front) return null;
+
+      // Only reveal `Aujourd'hui` behind when it is already kept warm on Android; otherwise slide over plain window ground.
+      if (to === 'day' && warmSheet === 'day' && daySlot) {
+        const page = dayPage('day');
+        if (request && stands) flushSync(() => daySnapshot.set(true));
+        const extra = front !== mainPane && warmKind === 'strip' ? mainPane : undefined;
+        return {
+          container: split,
+          front,
+          under: daySlot,
+          underPage: page,
+          extra,
+          close() {
+            if (daySnapshot.get()) flushSync(() => daySnapshot.set(false));
+          },
+        };
+      }
+
+      return { container: split, front, under: null, close() {} };
+    },
+    go(to) {
+      flushSync(() => bar.open(to, true));
+    },
+    arrived(to) {
+      const mainPane = main.current?.parentElement ?? null;
+      if (to === 'day') return [daySlot, mainPane].filter((el): el is HTMLElement => !!el?.isConnected);
+      const held = inHand.find(to);
+      if (!held) return [];
+      const page = held.page.to === 'order' && !orders ? pageIn(held, 'chief') : held.page;
+      if (page.to === 'order') return factorySlot?.isConnected ? [factorySlot] : [];
+      if (page.to === 'agent') {
+        const aside = paneSlot?.querySelector<HTMLElement>(':scope > aside:not([hidden])');
+        return aside?.isConnected ? [aside] : [];
+      }
+      return mainPane?.isConnected ? [mainPane] : [];
+    },
+  };
   const exchangeGesture: BackGesture = {
     kind: 'page',
     peek: () => ({
@@ -2531,7 +2594,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       {nav &&
         createPortal(
           thumb ? (
-            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} />
+            <ThumbTabs {...bar} listed={listed} list={list} undo={undo} swipe={barSwipe} />
           ) : (
             <>
               <Tabs {...bar} letters={letters} views={views} />

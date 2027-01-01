@@ -44,6 +44,46 @@ export const leaveSteps = (from: number, edge: 1 | -1, wide: number, speed: numb
 /** Critically damped return spring for a sheet returning from `sheetDrop(p)` to `0`. */
 export const sheetCancelSteps = (p: number) => spring(sheetDrop(p), 0, 0, 0.03);
 
+/** Damped resistance at the first or last work in the bar, matching `drag.ts` (`stiff = 1.6`). */
+export const swipeResist = (dx: number) => {
+  const n = finite(dx);
+  return n ? round(Math.sign(n) * Math.sqrt(Math.abs(n)) * 1.6) : 0;
+};
+
+/** Whether a horizontal swipe on the phone bar commits: past a third of width (unless thrown back) or a quick throw. */
+export const swipeCommits = (dx: number, wide: number, speed: number, side: 1 | -1) => {
+  const toward = -side * finite(speed);
+  return toward > 0.35 || (Math.abs(finite(dx)) > Math.max(1, finite(wide)) / 3 && toward > -0.15);
+};
+
+/** Critically damped spring steps for a bar swipe returning to 0 (`pull = 0.03`) or gliding to the next work (`pull = 0.024`). */
+export const swipeSteps = (from: number, to: number, speed: number) => spring(finite(from), finite(to), finite(speed), to === 0 ? 0.03 : 0.024);
+
+/** Surfaces revealed and moved by a horizontal swipe on the phone bottom bar. */
+export interface BarSwipeLayers {
+  container: HTMLElement;
+  front: HTMLElement;
+  /** Second surface moving with `front` (e.g. `#main-pane` Chief strip/column when leaving `Aujourd'hui`). */
+  frontExtra?: HTMLElement;
+  /** Already-warm surface sliding in edge-to-edge beside `front`, or `null` for plain window ground. */
+  under: HTMLElement | null;
+  /** Warm hidden child inside `under` whose `opacity` is raised to `1` during the swipe (zero style recalc). */
+  underPage?: HTMLElement | null;
+  /** Second warm behind surface moving with `under` (e.g. warm `#main-pane` Chief strip/column when returning to `Aujourd'hui`). */
+  extra?: HTMLElement;
+  fromDay?: boolean;
+  close: () => void;
+}
+
+/** Hooks supplied by `Workspace` to drive horizontal work swipes along the phone bottom bar. */
+export interface BarSwipeSpec {
+  target: (side: 1 | -1) => string | undefined;
+  open: (to: string | undefined) => BarSwipeLayers | null;
+  go: (to: string) => void;
+  arrived: (to: string) => HTMLElement[];
+  blocked: () => boolean;
+}
+
 /** Only the last 90 ms of finger travel count for throw speed. */
 const recent = 90;
 function velocityOf(points: { x: number; at: number }[], now: number) {
@@ -61,7 +101,7 @@ const scrollers =
   '.scroller, [data-part=subject], [data-part=sheet], [data-part=day], [data-part=machine], [data-part=chief-page], [data-sheet-page], [data-part=factory], [data-part=project], main, .order-notes, pre';
 
 /** Clones only the visible branch of the leaving surface as an inert exit picture, stripping `name`/`id`/`role`. */
-function takePicture(front: HTMLElement, container: HTMLElement) {
+function takePicture(front: HTMLElement, container: HTMLElement, layer: 'front' | 'swipe-card' = 'front') {
   const style = getComputedStyle(front);
   const paneHost = front.id === 'factory-pane' || front.id === 'day-pane';
   const picture = (paneHost ? front.cloneNode(false) : front.cloneNode(true)) as HTMLElement;
@@ -88,7 +128,7 @@ function takePicture(front: HTMLElement, container: HTMLElement) {
   picture.inert = true;
   picture.setAttribute('aria-hidden', 'true');
   picture.setAttribute('data-back-leave', '');
-  picture.dataset.layer = 'front';
+  picture.dataset.layer = layer;
   picture.style.pointerEvents = 'none';
   picture.style.display = style.display;
   if (style.display === 'flex') picture.style.flexDirection = style.flexDirection;
@@ -164,6 +204,9 @@ let listens = false;
 let suppressArrive = false;
 let suppressScrollIntoView = false;
 let abortNow: (() => void) | undefined;
+let abortSwipe: (() => void) | undefined;
+let backBusy = () => false;
+let swipingCommit = false;
 
 /** Consumed once by `Workspace` in its arrival effect so `arrive()` does not replay after a committed back gesture. */
 export function consumeLeft() {
@@ -181,7 +224,9 @@ export function consumeBackScroll() {
 
 /** Immediately ends any in-progress gesture when navigation or a dialog changes the page on its own. */
 export function cancelLeaving() {
+  if (swipingCommit) return;
   abortNow?.();
+  abortSwipe?.();
 }
 
 /**
@@ -226,6 +271,7 @@ export function listenToLeaving() {
       if (session.addedExtraInert) session.extra.inert = false;
     }
     session.container.removeAttribute('data-leaving');
+    session.container.removeAttribute('data-leaving-exchange');
     session.container.removeAttribute('data-stack');
     session.peek.close();
   }
@@ -257,10 +303,12 @@ export function listenToLeaving() {
     clearActive();
     releasePendingCommit();
   };
+  backBusy = () => !!active || !!pendingCommit;
 
   function begin(detail: BackDetail) {
     // While a committed swipe waits for its `popstate`, never release it or start a second visual gesture.
     if (pendingCommit) return;
+    abortSwipe?.();
     flushSettling();
     clearActive();
     if (!moving()) return;
@@ -311,8 +359,10 @@ export function listenToLeaving() {
     }
 
     const isSplit = container.matches('[data-part=split]');
-    if (isSplit) container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : exchange ? 'exchange' : '');
-    else container.setAttribute('data-stack', under ? '' : 'plain');
+    if (isSplit) {
+      if (exchange) container.setAttribute('data-leaving-exchange', '');
+      else container.setAttribute('data-leaving', day ? 'day' : side ? 'side' : '');
+    } else container.setAttribute('data-stack', under ? '' : 'plain');
 
     const alreadyInert = (el: HTMLElement) =>
       el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));
@@ -546,4 +596,334 @@ export function listenToLeaving() {
     else if (detail.phase === 'cancel') cancel();
     else if (detail.phase === 'commit') commit();
   });
+}
+
+const barSlop = 7;
+
+/** True when an ancestor inside `bar` can still scroll horizontally in the direction of `dx`. */
+function canScrollX(from: Element, bar: HTMLElement, dx: number) {
+  // Phone bottom bar (`nav[data-part=thumb]`) has no horizontal scroll container; only inspect explicit scrollers.
+  if (bar.dataset.part === 'thumb') return false;
+  for (let el: Element | null = from; el; el = el === bar ? null : el.parentElement) {
+    if (el.scrollWidth <= el.clientWidth + 1) continue;
+    if (!/auto|scroll/.test(getComputedStyle(el).overflowX)) continue;
+    if (dx > 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+  }
+  return false;
+}
+
+/** Pins a cloned exit picture at its exact box inside `container` so grid changes after navigation never shift it. */
+function pinPicture(src: HTMLElement, container: HTMLElement) {
+  const box = src.getBoundingClientRect();
+  const base = container.getBoundingClientRect();
+  const pic = takePicture(src, container, 'swipe-card');
+  Object.assign(pic.style, {
+    position: 'absolute',
+    inset: 'auto',
+    gridArea: 'auto',
+    margin: '0',
+    left: `${round(box.left - base.left)}px`,
+    top: `${round(box.top - base.top)}px`,
+    width: `${round(box.width)}px`,
+    height: `${round(box.height)}px`,
+  });
+  return pic;
+}
+
+/**
+ * Attaches horizontal work-switching swipe listeners to the phone bottom bar (`nav[data-part=thumb]`).
+ * Shares `takePicture`, `consumeLeft`, `cancelLeaving`, and `spring` with the back gesture; inactive on computers.
+ */
+export function attachBarSwipe(bar: HTMLElement, getSpec: () => BarSwipeSpec | undefined) {
+  let finger = new AbortController();
+  let settling: (() => void) | undefined;
+  let activeLayers:
+    | {
+        layers: BarSwipeLayers;
+        wide: number;
+        addedUnderInert: boolean;
+        addedExtraInert: boolean;
+      }
+    | undefined;
+  let clickGuard: (() => void) | undefined;
+
+  const alreadyInert = (el: HTMLElement) =>
+    el.inert || (el.children.length > 0 && Array.from(el.children).every((c) => !(c instanceof HTMLElement) || c.inert || c.hidden));
+
+  function clearClickGuard() {
+    clickGuard?.();
+    clickGuard = undefined;
+  }
+
+  function swallowNextClick() {
+    clearClickGuard();
+    const block = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearClickGuard();
+    };
+    const timer = window.setTimeout(clearClickGuard, 400);
+    bar.addEventListener('click', block, true);
+    clickGuard = () => {
+      window.clearTimeout(timer);
+      bar.removeEventListener('click', block, true);
+    };
+  }
+
+  function flushSettling() {
+    const done = settling;
+    settling = undefined;
+    done?.();
+  }
+
+  function releaseLayers() {
+    if (!activeLayers) return;
+    const { layers, addedUnderInert, addedExtraInert } = activeLayers;
+    activeLayers = undefined;
+    layers.front.style.transform = '';
+    if (layers.frontExtra) layers.frontExtra.style.transform = '';
+    if (layers.under) {
+      layers.under.style.transform = '';
+      layers.under.style.opacity = '';
+      if (addedUnderInert) layers.under.inert = false;
+    }
+    if (layers.underPage) layers.underPage.style.opacity = '';
+    if (layers.extra) {
+      layers.extra.style.transform = '';
+      layers.extra.style.opacity = '';
+      if (addedExtraInert) layers.extra.inert = false;
+    }
+    layers.close();
+  }
+
+  function openLayers(spec: BarSwipeSpec, to: string | undefined) {
+    releaseLayers();
+    const layers = spec.open(to);
+    if (!layers) return undefined;
+    // Use viewport width without forcing layout; cancel any running animations before mutating styles.
+    const wide = innerWidth;
+    for (const part of [layers.front, layers.frontExtra]) {
+      if (!part) continue;
+      for (const anim of part.getAnimations()) anim.cancel();
+    }
+    let addedUnderInert = false;
+    let addedExtraInert = false;
+    if (layers.under) {
+      layers.under.style.opacity = '1';
+      addedUnderInert = !alreadyInert(layers.under);
+      if (addedUnderInert) layers.under.inert = true;
+      if (layers.underPage) layers.underPage.style.opacity = '1';
+      if (layers.extra) {
+        layers.extra.style.opacity = '1';
+        addedExtraInert = !alreadyInert(layers.extra);
+        if (addedExtraInert) layers.extra.inert = true;
+      }
+    }
+    activeLayers = { layers, wide, addedUnderInert, addedExtraInert };
+    return layers;
+  }
+
+  const abort = () => {
+    finger.abort();
+    flushSettling();
+    releaseLayers();
+  };
+  abortSwipe = abort;
+
+  const onTouchStart = (startEvent: TouchEvent) => {
+    if (startEvent.touches.length !== 1 || !(startEvent.target instanceof Element)) return;
+    if (!matchMedia('(pointer: coarse)').matches || backBusy()) return;
+    const spec = getSpec();
+    if (!spec || spec.blocked()) return;
+
+    finger.abort();
+    const first = startEvent.touches[0];
+    const id = first.identifier;
+    const [x0, y0] = [first.clientX, first.clientY];
+    const touchTarget = first.target;
+    const moves = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let startX: number | undefined;
+    let side: 1 | -1 | 0 = 0;
+    let to: string | undefined;
+    let dx = 0;
+    let at = 0;
+    const points = [{ x: 0, at: startEvent.timeStamp }];
+
+    const controller = new AbortController();
+    finger = controller;
+    const { signal } = controller;
+    const find = ({ touches }: TouchEvent) => Array.from(touches).find((one) => one.identifier === id);
+
+    const onMove = (e: TouchEvent) => {
+      const point = find(e);
+      if (!point) return;
+      if (backBusy()) {
+        controller.abort();
+        releaseLayers();
+        return;
+      }
+      if (startX === undefined) {
+        const [mx, my] = [point.clientX - x0, point.clientY - y0];
+        if (Math.hypot(mx, my) < barSlop) return;
+        if (!e.cancelable || e.touches.length > 1 || Math.abs(mx) <= Math.abs(my) * 1.4 || canScrollX(startEvent.target as Element, bar, mx)) {
+          controller.abort();
+          return;
+        }
+        startX = point.clientX;
+        flushSettling();
+      }
+      if (e.cancelable) e.preventDefault();
+      dx = point.clientX - startX;
+      const nextSide: 1 | -1 = (dx || point.clientX - x0) < 0 ? 1 : -1;
+      points.push({ x: dx, at: e.timeStamp });
+
+      if (nextSide !== side) {
+        const curSpec = getSpec();
+        if (!curSpec) {
+          controller.abort();
+          releaseLayers();
+          return;
+        }
+        side = nextSide;
+        to = curSpec.target(side);
+        if (moves) {
+          const opened = openLayers(curSpec, to);
+          if (!opened) {
+            controller.abort();
+            return;
+          }
+        }
+      }
+
+      if (!moves || !activeLayers) return;
+      const { layers, wide } = activeLayers;
+      at = to ? dx : swipeResist(dx);
+      const tf = `translateX(${round(at)}px)`;
+      layers.front.style.transform = tf;
+      if (layers.frontExtra) layers.frontExtra.style.transform = tf;
+      if (layers.under) {
+        const underTf = `translateX(${round(at + side * wide)}px)`;
+        layers.under.style.transform = underTf;
+        if (layers.extra) layers.extra.style.transform = underTf;
+      }
+    };
+
+    const onEnd = (e: TouchEvent) => {
+      if (find(e)) return;
+      controller.abort();
+      if (startX === undefined || side === 0) return;
+      if (e.cancelable) e.preventDefault();
+      swallowNextClick();
+
+      const curSpec = getSpec();
+      const canceled = e.type === 'touchcancel' || !curSpec || curSpec.blocked() || backBusy();
+      const speed = canceled ? 0 : velocityOf(points, e.timeStamp);
+      const wide = activeLayers?.wide || innerWidth;
+      const shouldCommit = !canceled && !!to && swipeCommits(dx, wide, speed, side);
+
+      if (!moves) {
+        releaseLayers();
+        if (shouldCommit && to && curSpec) {
+          swipingCommit = true;
+          try {
+            curSpec.go(to);
+          } finally {
+            swipingCommit = false;
+          }
+        }
+        return;
+      }
+
+      if (!activeLayers) return;
+      const { layers } = activeLayers;
+      const dir = side;
+
+      if (!shouldCommit || !to || !curSpec) {
+        const steps = swipeSteps(at, 0, to ? speed : 0);
+        const duration = (steps.length - 1) * 16;
+        layers.front.style.transform = '';
+        if (layers.frontExtra) layers.frontExtra.style.transform = '';
+        if (layers.under) layers.under.style.transform = '';
+        if (layers.extra) layers.extra.style.transform = '';
+        const anims: Animation[] = [
+          layers.front.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }),
+        ];
+        if (layers.frontExtra) {
+          anims.push(layers.frontExtra.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration }));
+        }
+        if (layers.under) {
+          anims.push(layers.under.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+        }
+        if (layers.extra) {
+          anims.push(layers.extra.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration }));
+        }
+        const finish = () => {
+          for (const a of anims) a.cancel();
+          releaseLayers();
+        };
+        settling = finish;
+        void anims[0].finished.catch(() => {}).finally(() => {
+          if (settling === finish) {
+            settling = undefined;
+            finish();
+          }
+        });
+        return;
+      }
+
+      // Commit: snapshot the leaving surface(s), navigate immediately so the bar lights `to`, and glide both edge-to-edge.
+      const container = layers.container;
+      const steps = swipeSteps(at, -dir * wide, speed);
+      const duration = (steps.length - 1) * 16;
+      const pictures: HTMLElement[] = layers.fromDay
+        ? [pinPicture(layers.front, container), ...(layers.frontExtra ? [pinPicture(layers.frontExtra, container)] : [])]
+        : [takePicture(layers.front, container, 'swipe-card')];
+      for (const pic of pictures) pic.style.transform = `translateX(${round(at)}px)`;
+
+      releaseLayers();
+      container.setAttribute('data-flying', 'swipe');
+      suppressArrive = true;
+      swipingCommit = true;
+      try {
+        curSpec.go(to);
+      } finally {
+        swipingCommit = false;
+        suppressArrive = false;
+      }
+
+      const incoming = curSpec.arrived(to);
+      const anims: Animation[] = [
+        ...pictures.map((pic) => pic.animate(steps.map((x) => ({ transform: `translateX(${round(x)}px)` })), { duration, fill: 'forwards' })),
+        ...incoming.map((el) => el.animate(steps.map((x) => ({ transform: `translateX(${round(x + dir * wide)}px)` })), { duration, fill: 'forwards' })),
+      ];
+      const finish = () => {
+        for (const a of anims) a.cancel();
+        for (const pic of pictures) pic.remove();
+        container.removeAttribute('data-flying');
+      };
+      settling = finish;
+      void anims[0].finished.catch(() => {}).finally(() => {
+        if (settling === finish) {
+          settling = undefined;
+          finish();
+        }
+      });
+    };
+
+    const onTarget = touchTarget instanceof EventTarget ? touchTarget : bar;
+    onTarget.addEventListener('touchmove', onMove as EventListener, { signal, passive: false });
+    onTarget.addEventListener('touchend', onEnd as EventListener, { signal, passive: false });
+    onTarget.addEventListener('touchcancel', onEnd as EventListener, { signal });
+  };
+
+  const asks = () => {};
+  bar.addEventListener('touchstart', onTouchStart, { passive: true });
+  bar.addEventListener('touchmove', asks, { passive: false });
+  return () => {
+    abort();
+    clearClickGuard();
+    if (abortSwipe === abort) abortSwipe = undefined;
+    bar.removeEventListener('touchstart', onTouchStart);
+    bar.removeEventListener('touchmove', asks);
+  };
 }

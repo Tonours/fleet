@@ -6,7 +6,7 @@ export function renewed<T>(previous: T[], next: T[], key: (row: T) => unknown): 
   const known = new Map(previous.map((row) => [key(row), row]));
   const rows = next.map((row) => {
     const was = known.get(key(row));
-    return was && JSON.stringify(was) === JSON.stringify(row) ? was : row;
+    return was && (was === row || JSON.stringify(was) === JSON.stringify(row)) ? was : row;
   });
   return rows.length === previous.length && rows.every((row, i) => row === previous[i]) ? previous : rows;
 }

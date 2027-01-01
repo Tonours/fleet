@@ -88,7 +88,7 @@ function untouched() {
 /** The way to its files where Fleet does not read them. */
 export const ToFiles = ({ pull: { number, url } }: { pull: { number: number; url: string } }) => (
   <p className="m-0">
-    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} />
+    <WebLink href={`${url}/files`} text="Lire ses fichiers sur GitHub" label={`Lire les fichiers de la PR ${number} sur GitHub`} className="phone:inline-flex phone:min-h-11 phone:items-center" />
   </p>
 );
 

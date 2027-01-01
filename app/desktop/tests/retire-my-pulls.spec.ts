@@ -123,6 +123,41 @@ test('Older daemon without personalDetail opens a lone PR on its snapshot-only s
   await expect(snapSheet.locator('[data-part=order-part][data-step=demo]')).toHaveCount(0);
 });
 
+test('Search finds own PRs by state, and missing or snapshot-only PR links stay inset and 44 px tall on a phone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let gone = false;
+  const rig = await open(
+    page,
+    (b) => {
+      b.desktop.personalDetail = false;
+      if (gone) {
+        b.prs!.groups = [];
+        b.prs!.read = 0;
+        b.prs!.total = 0;
+      }
+    },
+    true,
+    true,
+    { now },
+  );
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('Retour de review');
+  await expect(search.getByRole('option', { name: /Affiner les droits/ }).first()).toBeVisible();
+  await search.getByRole('option', { name: /Affiner les droits/ }).first().click();
+  const filesLink = page.getByRole('link', { name: 'Lire les fichiers de la PR 42 sur GitHub' });
+  await expect(filesLink).toBeVisible();
+  expect((await filesLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+
+  gone = true;
+  await rig.refresh();
+  const missing = page.locator('[data-part=missing-pull]');
+  await expect(missing).toBeVisible();
+  expect((await missing.boundingBox())!.x).toBeGreaterThanOrEqual(12);
+  const prLink = page.getByRole('link', { name: '#42' });
+  expect((await prLink.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
 test('A stored personal tab reopens on its sheet and handles partial and removed snapshots cleanly', { tag: '@flow' }, async ({ page }) => {
   let state: 'present' | 'partial' | 'gone' = 'present';
   const rig = await open(

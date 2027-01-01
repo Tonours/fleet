@@ -135,17 +135,17 @@ export function Personal({
           data-pull={picked}
           className="scroller h-full min-w-0 wrap-anywhere"
         >
-          <div className="order-sheet max-w-(--measure)">
-            <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
+          <div className="mx-auto max-w-(--measure) px-(--inset) py-6">
+            <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="mt-0 mb-6 text-sm wrap-anywhere outline-none">
               {label} est absente du dernier relevé.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              {parsed && <PullLink repo={parsed.repo} number={parsed.number} />}
-              <Button variant="outline" onClick={toDay}>
+              {parsed && <PullLink repo={parsed.repo} number={parsed.number} className="phone:inline-flex phone:min-h-11 phone:items-center" />}
+              <Button variant="outline" className="phone:min-h-11" onClick={toDay}>
                 Retour à Aujourd’hui
               </Button>
               {drop && (
-                <Button variant="ghost" onClick={drop}>
+                <Button variant="ghost" className="phone:min-h-11" onClick={drop}>
                   Fermer l’onglet
                 </Button>
               )}
@@ -155,13 +155,13 @@ export function Personal({
       )}
       {sheetOpen && !selected && !removed && (missing && led ? (
         <section aria-label="PR introuvable" data-part="sheet" data-pull={picked} className="scroller h-full min-w-0 wrap-anywhere">
-          <div className="order-sheet max-w-(--measure)">
-            <p data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
+          <div className="mx-auto max-w-(--measure) px-(--inset) py-6">
+            <p data-part="missing-pull" role="status" tabIndex={-1} className="mt-0 mb-6 text-sm wrap-anywhere outline-none">
               {label} sera lue au prochain relevé de GitHub.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              {parsed && <PullLink repo={parsed.repo} number={parsed.number} />}
-              <Button variant="outline" onClick={toDay}>
+              {parsed && <PullLink repo={parsed.repo} number={parsed.number} className="phone:inline-flex phone:min-h-11 phone:items-center" />}
+              <Button variant="outline" className="phone:min-h-11" onClick={toDay}>
                 Retour à Aujourd’hui
               </Button>
             </div>
@@ -169,9 +169,9 @@ export function Personal({
         </section>
       ) : prs && (
         <section aria-label="PR introuvable" data-part="sheet" className="scroller h-full min-w-0 wrap-anywhere">
-          <div className="order-sheet max-w-(--measure)">
-            <p className="py-6 text-sm">Aucune PR dans cette sélection.</p>
-            <Button variant="outline" onClick={toDay}>
+          <div className="mx-auto max-w-(--measure) px-(--inset) py-6">
+            <p className="mt-0 mb-6 text-sm">Aucune PR dans cette sélection.</p>
+            <Button variant="outline" className="phone:min-h-11" onClick={toDay}>
               Retour à Aujourd’hui
             </Button>
           </div>

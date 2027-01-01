@@ -117,7 +117,7 @@ export function inPlace(act: () => void) {
     return first ? [{ page, first, top: first.getBoundingClientRect().top }] : [];
   });
   flushSync(act);
-  for (const { page, first, top } of held) page.scrollTop += first.getBoundingClientRect().top - top;
+  for (const { page, first, top } of held) if (first.isConnected) page.scrollTop += first.getBoundingClientRect().top - top;
 }
 
 /** To write in a box: the caret is back where it was, and the box shows whole with its line. */

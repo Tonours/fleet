@@ -819,6 +819,8 @@ export function Adrift({ items, files, all, desk }: {
   desk: Desk;
 }) {
   const heading = useId();
+  const list = useRef<HTMLUListElement>(null);
+  const pressed = useRef(true);
   if (!items.length) return null;
   const many = items.length > 1;
   return (
@@ -829,7 +831,14 @@ export function Adrift({ items, files, all, desk }: {
         </h4>
         {items.some(({ sent }) => !sent) && <p className="m-0">{many ? 'Elles partent quand même, avec leur code.' : 'Elle part quand même, avec son code.'}</p>}
       </div>
-      <ul className="m-0 list-none border-b p-0">
+      <ul
+        ref={list}
+        className="m-0 list-none border-b p-0"
+        onMouseDown={() => {
+          const { isCollapsed, anchorNode } = getSelection()!;
+          pressed.current = isCollapsed || !list.current!.contains(anchorNode);
+        }}
+      >
         {items.map((one) => {
           const { id, file, line } = one;
           const base = file.lastIndexOf('/') + 1;
@@ -849,7 +858,8 @@ export function Adrift({ items, files, all, desk }: {
                   role="group"
                   tabIndex={0}
                   aria-label={'Ligne corrigée de ' + file}
-                  onClick={({ target, currentTarget }) => {
+                  onClick={({ target, currentTarget, detail }) => {
+                    if (detail && !((host || detail === 1) && pressed.current && getSelection()!.isCollapsed)) return;
                     const card = (target as Element).closest('[data-line]') && currentTarget.querySelector<HTMLElement>('[data-part=remark]:not([data-sent])');
                     if (card) writeIn(card);
                   }}

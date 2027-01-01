@@ -188,14 +188,33 @@ function KnownPull({
   const next = useRef<HTMLButtonElement>(null);
   /** The commit that waited shows with the page at the correction that they have just left, unless they went elsewhere. */
   const left = useRef<string>(undefined);
+  const went = useRef(false);
   const card = (id: string) => change.current?.closest('[data-part=agent-pull]')!.querySelector<HTMLElement>(`[data-target="remark:${id}"]`);
   useLayoutEffect(() => {
-    if (behind) left.current = writes;
+    if (!behind) return;
+    left.current = writes;
+    went.current = false;
   });
+  useEffect(() => {
+    if (!behind || !writes) return;
+    const selector = `[data-remark="${CSS.escape(writes)}"]`;
+    const onDown = ({ target }: Event) => {
+      if (target instanceof Element && !target.closest(selector)) went.current = true;
+    };
+    const onKey = () => {
+      if (document.activeElement?.closest(selector)) went.current = false;
+    };
+    addEventListener('pointerdown', onDown, { capture: true, passive: true });
+    addEventListener('keydown', onKey, { capture: true, passive: true });
+    return () => {
+      removeEventListener('pointerdown', onDown, { capture: true });
+      removeEventListener('keydown', onKey, { capture: true });
+    };
+  }, [behind, writes]);
   useLayoutEffect(
     () => () => {
       const id = left.current;
-      const last = id && card(id);
+      const last = id && !went.current && card(id);
       if (last) back.current = { id, top: last.getBoundingClientRect().top, still: untouched() };
     },
     [],

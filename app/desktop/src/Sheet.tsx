@@ -507,7 +507,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       <p key="ahead" className="fact">
         Fleet n’a pas encore contrôlé ce commit. {state.act} revient quand ce sera fait.
       </p>
-    ) : merging && held > 0 ? (
+    ) : merging && held > 0 && !acts.waits ? (
       <p key="held" className="fact">
         Pour fusionner sans attendre, retire {held > 1 ? 'tes corrections' : 'ta correction'}.
       </p>

@@ -134,7 +134,16 @@ function index(prefix: string) {
     return own;
   }
   for (const key of localKeys()) if (key.startsWith(prefix) && key.endsWith(':draft')) at(key.slice(prefix.length, -6));
-  return { at, counts, desks };
+  if (typeof window !== 'undefined')
+    window.addEventListener('storage', ({ key, storageArea }) => {
+      if (storageArea && storageArea !== localStorage) return;
+      if (key === null) {
+        for (const k of localKeys()) if (k.startsWith(prefix) && k.endsWith(':draft')) at(k.slice(prefix.length, -6));
+      } else if (key.startsWith(prefix) && key.endsWith(':draft')) {
+        at(key.slice(prefix.length, -6));
+      }
+    });
+  return { at, counts };
 }
 
 const indexes = new Map<string, ReturnType<typeof index>>();
@@ -151,18 +160,6 @@ function of(scope: Scope) {
 export const correctionsOf = (scope: Scope, pull?: Pull | null) => of(scope).at(pull ? identity(pull) : '');
 
 export const useCorrectionCounts = (scope: Scope) => of(scope).counts.use();
-
-/** When this instance loses its drafts, keep what has left and what still waits for a receipt. */
-export function clearCorrections(scope: Scope) {
-  for (const desk of of(scope).desks.values()) {
-    desk.gone.set(undefined);
-    desk.open.set(undefined);
-    desk.failed.set(undefined);
-    const state = desk.kept.get();
-    const stays = state.items.filter(({ id, sent }) => sent || state.leaving?.ids.includes(id));
-    desk.kept.set({ ...state, items: stays, words: Object.fromEntries(stays.map(({ id }) => [id, state.words[id]])) });
-  }
-}
 
 /** How many corrections of the pull request at this address its agent has not got yet. */
 export const useLeftToSend = (scope: Scope, url?: string) => correctionsOf(scope, pullAt(url)).kept.useOf(leftToSend);

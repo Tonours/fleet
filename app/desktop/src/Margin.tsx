@@ -311,7 +311,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
   const back = live && waits.length > 0;
   const calls = useCall(shown && 'sheet');
   /** A small foot has room for one of them. */
-  const hides = whole ? !told && 'act' : back ? 'act' : acts && !written && !pending && 'field';
+  const hides = whole ? !told && 'act' : back ? !told && 'act' : acts && !written && !pending && 'field';
   return (
     <>
       <div
@@ -409,7 +409,7 @@ function Talk({ scope, target, member, pull, seenHead, staleVersion, onReadLates
             </>
           )
         )}
-        {!(back && held) && children}
+        {!(back && held && !told) && children}
       </div>
     </>
   );

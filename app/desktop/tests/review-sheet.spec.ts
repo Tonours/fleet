@@ -3,6 +3,8 @@ import type { Attempt, Reading } from '../src/desktop';
 import { goBack, pocket, small } from './phone';
 import { open, poll, seedMessages, visit } from './rig';
 
+test.use({ timezoneId: 'Europe/Paris' });
+
 const now = Date.parse('2026-12-15T10:00:00Z');
 const sha = (c: string) => c.repeat(40);
 const reviewSheet = (page: Page) => page.getByRole('region', { name: 'Détail de la review' });
@@ -492,6 +494,8 @@ test('Sticky Steps buttons jump cleanly with page.mouse and a slow reply from an
   await page.setViewportSize({ width: 1280, height: 640 });
   const head1 = sha('a');
   const head2 = sha('b');
+  let asked = 0;
+  let given = 0;
   let releaseFirst!: () => void;
   const firstPending = new Promise<void>((resolve) => {
     releaseFirst = resolve;
@@ -523,7 +527,8 @@ test('Sticky Steps buttons jump cleanly with page.mouse and a slow reply from an
         const handle = chat.handle;
         chat.handle = (q) => {
           if (q.personal && q.personal.number === 17) {
-            return firstPending.then(() => colleaguePage(q.personal!.head, { files: !!q.personal!.files })) as unknown as ReturnType<typeof handle>;
+            asked++;
+            return firstPending.then(() => { given++; return colleaguePage(q.personal!.head, { files: !!q.personal!.files }); }) as unknown as ReturnType<typeof handle>;
           }
           if (q.personal && q.personal.number === 18) {
             const p = colleaguePage(q.personal.head, { files: !!q.personal.files });
@@ -546,7 +551,10 @@ test('Sticky Steps buttons jump cleanly with page.mouse and a slow reply from an
   await expect(sheet.locator('[data-step=description]')).toContainText('Description de la PR 18 uniquement.');
 
   // Release PR #17's slow reply while viewing PR #18: PR #18 must keep its own description and never leak #17's.
+  expect(asked).toBeGreaterThan(0);
   releaseFirst();
+  await expect.poll(() => given).toBe(asked);
+  await poll(page);
   await expect(sheet.locator('[data-step=description]')).toContainText('Description de la PR 18 uniquement.');
   await expect(sheet.locator('[data-step=description]')).not.toContainText('page d’accueil');
 
@@ -747,6 +755,90 @@ test('Point D1 & A · requests-only review keeps tab word on null, and once remo
   await poll(page);
   await expect(page.locator('[data-part=missing-pull]')).toBeVisible();
   await expect(page.getByText('Une relecture t’est demandée.')).not.toBeVisible();
+});
+
+test('A review tab that comes back before GitHub gave any request does not claim that the request is gone', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let given = true;
+  await open(
+    page,
+    (board) => {
+      board.desktop.watch = [];
+      board.desktop.history.items = [];
+      board.desktop.history.total = 0;
+      board.prs!.requests = given ? [{ repo: 'atelier/docs', number: 17, title: 'Corriger les exemples', author: 'lea' }] : null;
+    },
+    true,
+    false,
+    { now, today: true },
+  );
+  await visit(page, 'Reviews');
+  const list = page.locator('[data-part=reviews-desk]');
+  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(reviewSheet(page)).toContainText('Une relecture t’est demandée.');
+  const inBar = page.locator('nav').getByRole('button', { name: /Demandes indisponibles|À relire/ }).first();
+  await expect(inBar).toBeVisible();
+
+  given = false;
+  await page.reload();
+  await inBar.click();
+  const missing = page.locator('[data-part=missing-pull]');
+  await expect(missing).toContainText('atelier/docs #17 ne s’affiche pas : les demandes de review n’ont pas pu être lues.');
+  await expect(missing).not.toContainText('absente');
+
+  given = true;
+  await poll(page);
+  await expect(reviewSheet(page)).toContainText('Une relecture t’est demandée.');
+});
+
+test('A review whose reactions could not be read is not « Relue » in its tab', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let asked = true;
+  await open(
+    page,
+    (board) => {
+      setupReview(board, { attempts: [{ attempts: null, state: 'resolved', verdict: 'commented', approved: false, posted: true, delivery: 'unavailable' }] });
+      if (!asked) board.prs!.requests = [];
+    },
+    true,
+    false,
+    { now, today: true },
+  );
+  await visit(page, 'Reviews');
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  asked = false;
+  await poll(page);
+  await expect(reviewSheet(page)).toContainText('Réactions indisponibles');
+  const tab = page.locator('nav [aria-current=page]');
+  await expect(tab).not.toContainText('À relire');
+  await expect(tab).not.toContainText('Relue');
+});
+
+test('Back from a review, a list that grows above keeps the row under the eyes', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  let more = 0;
+  await open(
+    page,
+    (board) => {
+      setupReview(board, { extraRequests: Array.from({ length: 30 }, (_, i) => ({ repo: 'atelier/site', number: 100 + i, title: 'Page ' + i, author: 'lea' })) });
+      board.prs!.requests = [...Array.from({ length: more }, (_, i) => ({ repo: 'atelier/avant', number: 900 + i, title: 'Nouvelle ' + i, author: 'lea' })), ...board.prs!.requests!];
+    },
+    true,
+    false,
+    { now, today: true },
+  );
+  await visit(page, 'Reviews');
+  const list = page.locator('[data-part=reviews-desk]');
+  await list.getByRole('button', { name: /Page 12\b/ }).click();
+  await expect(reviewSheet(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  const row = list.getByRole('button', { name: /Page 12\b/ });
+  await expect(row).toBeInViewport();
+  const before = (await row.boundingBox())!.y;
+  more = 6;
+  await poll(page);
+  await expect(list.getByRole('button', { name: /Nouvelle 5\b/ })).toHaveCount(1);
+  expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThan(2);
 });
 
 test('Point 3 · failed refresh after a good reading keeps files, dates the sheet, shows warning and Réessayer; changed head says Actualise Reviews', { tag: '@flow' }, async ({ page }) => {

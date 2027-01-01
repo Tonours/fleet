@@ -129,7 +129,7 @@ function checksStepOf(detail: PullDetail | undefined, stale: boolean): LoneStep 
   const checks = detail?.checks.items.filter((c) => c.status !== 'SKIPPED') ?? [];
   const hasFailed = checks.some((c) => checkRank(c.status) === 0);
   const hasRunning = checks.some((c) => checkRank(c.status) === 1);
-  const allPassed = checks.length > 0 && !hasFailed && !hasRunning && !detail?.checks.partial;
+  const allPassed = checks.some((c) => c.status === 'SUCCESS') && checks.every((c) => ['SUCCESS', 'NEUTRAL'].includes(c.status)) && !detail?.checks.partial;
   return {
     id: 'checking',
     name: 'Contrôles',
@@ -302,9 +302,9 @@ export function reviewFoot({
   detailAt?: string;
 }) {
   const datedAt =
+    (requestsUnavailable ? requestsAt : undefined) ??
     githubStaleAt(board) ??
-    (offline ? board.at : undefined) ??
-    (requestsUnavailable ? (requestsAt ?? board.at) : undefined) ??
+    (offline || requestsUnavailable ? board.at : undefined) ??
     (detailFailed ? (detailAt ?? board.at) : undefined);
   const { proved, left: detailLeft } = detailFindings(detail, unread, false);
   const left: LoneLeft[] = [

@@ -208,8 +208,23 @@ function assess(group: ReviewGroup) {
     : current.length > 1 ? 'Plusieurs essais sur cette révision'
     : group.observations.some((w) => w.state === 'running') ? 'Analyse en cours'
     : 'Suivi automatique';
-  return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed };
+  const done =
+    !failed &&
+    (current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed')) ||
+      group.observations.some((w) => w.state === 'done' || w.state === 'reviewed'));
+  return { group, latest, candidates: [...candidates], current, causes, headline, opinion, observationFailed, done };
 }
+
+/** The pull requests that Fleet follows, and whether the review of each one came to its end with nothing left to check. */
+export const followedReviews = (board: Reading, history: Attempt[]) =>
+  new Map(
+    grouped(board, history)
+      .filter(({ runs, observations }) => runs.length + observations.length > 0)
+      .map((group) => {
+        const { done, causes } = assess(group);
+        return [pullKey('personal', group), done && !causes.length] as const;
+      }),
+  );
 
 function Summary({ item }: { item: ReturnType<typeof assess> }) {
   const { current, candidates, observationFailed, headline } = item;
@@ -399,6 +414,7 @@ export function Reviews({
       setOnlyCheck(false);
     }
   }
+  const requestsRead = useRef(false);
   const knownRequests = useRef(new Map<string, { requested: NonNullable<ReviewGroup['requested']>; at: string }>());
   const listRef = useRef<HTMLDivElement>(null);
   const missingRef = useRef<HTMLParagraphElement>(null);
@@ -416,6 +432,7 @@ export function Reviews({
   const requestsUnavailable = !requests;
   if (requests) {
     const at = board.prs?.readAt ?? board.at;
+    requestsRead.current = true;
     knownRequests.current = new Map(
       requests.map((r) => [pullKey('reviews', r), { requested: { title: r.title, author: r.author }, at }]),
     );
@@ -591,14 +608,10 @@ export function Reviews({
     const { group } = item;
     const cached = requestsUnavailable ? knownRequests.current.get(pullKey('reviews', group)) : undefined;
     const requested = group.requested ?? cached?.requested;
-    const requestsAt = requestsUnavailable ? (cached?.at ?? board.prs?.readAt ?? githubStaleAt(board) ?? board.at) : undefined;
+    const requestsAt = requestsUnavailable ? (cached?.at ?? githubStaleAt(board) ?? board.prs?.readAt ?? board.at) : undefined;
     const latestSha = item.candidates.length === 1 && isFullHead(item.candidates[0]) ? item.candidates[0] : null;
     const failed = item.observationFailed || item.current.some((r) => r.failed);
-    const done =
-      !requestsUnavailable &&
-      !failed &&
-      (item.current.some((r) => r.approved || (!!r.verdict && r.verdict !== 'failed')) ||
-        group.observations.some((w) => w.state === 'done' || w.state === 'reviewed'));
+    const done = !requestsUnavailable && item.done;
     const revisionLabel = item.candidates.length > 1 ? unknownOrder : item.candidates.length === 0 ? 'Révision inconnue' : undefined;
     const pr: PersonalPull = {
       repo: group.repo,
@@ -681,7 +694,7 @@ export function Reviews({
           data-part="reviews-desk"
         >
           <div data-part="head" className="-mx-(--inset)">
-            <h1 className="mr-auto outline-none">Reviews</h1>
+            <h1 tabIndex={-1} className="mr-auto outline-none">Reviews</h1>
             <span aria-hidden className="text-sm text-muted-foreground tabular-nums">
               {items.length}
             </span>
@@ -811,7 +824,10 @@ export function Reviews({
           >
             <div className="order-sheet max-w-(--measure)">
               <p ref={missingRef} data-part="missing-pull" role="status" tabIndex={-1} className="my-6 text-sm wrap-anywhere outline-none">
-                {known ? `${known.group.repo} #${known.group.number}` : picked.replace(/^reviews:/, '').replace('#', ' #')} est absente du dernier relevé.
+                {known ? `${known.group.repo} #${known.group.number}` : picked.replace(/^reviews:/, '').replace('#', ' #')}{' '}
+                {requestsUnavailable && !requestsRead.current
+                  ? 'ne s’affiche pas : les demandes de review n’ont pas pu être lues.'
+                  : 'est absente du dernier relevé.'}
                 {up ? ' Retourne à Reviews pour choisir une autre review.' : ''}
               </p>
               <div>

@@ -1,9 +1,10 @@
 import { Component, createRef, type ReactNode } from 'react';
 
+/** A sheet that is kept for later stays in the page, hidden and without a place of its own. */
 const begins = (host: HTMLElement) =>
-  host.matches('[data-part=sheet]')
-    ? host.querySelector<HTMLElement>('[data-part=review-tracking]')
-    : host.querySelector<HTMLElement>('[data-part=workspace] > :not([hidden]) [data-part=review-tracking]');
+  [...host.querySelectorAll<HTMLElement>(
+    host.matches('[data-part=sheet]') ? '[data-part=review-tracking]' : '[data-part=workspace] > :not([hidden]) [data-part=review-tracking]',
+  )].find((tracking) => tracking.getClientRects().length > 0);
 
 const place = (el: HTMLElement, host: HTMLElement) => el.getBoundingClientRect().top - host.getBoundingClientRect().top;
 

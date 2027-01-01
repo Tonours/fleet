@@ -288,6 +288,17 @@ test('pullSteps puts Le retour first on feedback and tracks unread files and che
   assert.equal(steps.find((s) => s.id === 'checking')?.look, 'success');
   assert.equal(checkLook('FAILURE'), 'destructive');
   assert.equal(checkLook('IN_PROGRESS'), 'running');
+  const checksOf = (...statuses) =>
+    pullSteps({
+      group: 'feedback',
+      detail: { threads: [], comments: { partial: false, items: [] }, checks: { partial: false, items: statuses.map((status) => ({ name: status, status, url: null })) } },
+      unread: 0,
+      canMerge: false,
+      stale: false,
+    }).find((s) => s.id === 'checking');
+  assert.equal(checksOf('CANCELLED').says, 'à vérifier');
+  assert.equal(checksOf('SUCCESS', 'CANCELLED').look, 'next');
+  assert.equal(checksOf('SUCCESS', 'NEUTRAL', 'SKIPPED').says, 'fait');
   assert.equal(checkLabel('TIMED_OUT'), 'Délai dépassé');
 });
 
@@ -372,6 +383,17 @@ test('reviewFoot never offers merge, states what is owed or to check, and dates 
   assert.notEqual(unavailable.word, 'Relue');
   assert.equal(unavailable.datedAt, '2026-07-16T06:05:00Z');
   assert.ok(unavailable.left.some(({ says, tone }) => says === 'Demandes GitHub indisponibles' && tone === 'warning'));
+  const staleToo = reviewFoot({
+    requested: { title: 'Corriger les exemples', author: 'lea' },
+    causes: [],
+    failed: false,
+    done: false,
+    board: { ...freshBoard, sources: [{ name: 'github', stale: true, readAt: '2026-07-16T07:00:00Z' }] },
+    offline: false,
+    requestsUnavailable: true,
+    requestsAt: '2026-07-16T06:05:00Z',
+  });
+  assert.equal(staleToo.datedAt, '2026-07-16T06:05:00Z');
 
   const unavailableUnrequested = reviewFoot({
     requested: undefined,

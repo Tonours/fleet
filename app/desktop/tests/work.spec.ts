@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
-import { journal, open, visit } from './rig';
+import { journal, open, poll, visit } from './rig';
 
 const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
 
@@ -788,4 +788,29 @@ test('T1 continuity · an unconfirmed Slack publication never reads as clear', {
   await expect(detail).toContainText('Publication non confirmée');
   await expect(detail).not.toContainText('Aucune alerte dans ce relevé');
   await expect(detail).toContainText('Vérifier la présence du message dans Slack.');
+});
+
+test('A pull request that arrives above leaves the row under the eyes where it is', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 });
+  let more = 0;
+  const pull = (number: number, title: string) => ({ repo: 'atelier/site', number, title, fact: 'Ready to merge', head: 'a'.repeat(40), updatedAt: '2026-12-15T09:00:00Z', forYou: true });
+  await open(
+    page,
+    (board) => {
+      board.desktop.personalDetail = true;
+      board.prs!.groups = [{ key: 'merge', items: [...Array.from({ length: more }, (_, i) => pull(900 + i, `Nouvelle ${i}`)), ...Array.from({ length: 30 }, (_, i) => pull(100 + i, `Page ${i}`))] }] as never;
+    },
+    true,
+    false,
+    { now: Date.parse('2026-12-15T10:00:00Z'), today: true },
+  );
+  await visit(page, 'Mes PR');
+  const list = page.locator('[data-part=personal-desk]');
+  const row = list.locator('button[data-pull]', { hasText: 'Page 12' });
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  const before = (await row.boundingBox())!.y;
+  more = 6;
+  await poll(page);
+  await expect(list.locator('button[data-pull]', { hasText: 'Nouvelle 5' })).toHaveCount(1);
+  expect(Math.abs((await row.boundingBox())!.y - before)).toBeLessThan(2);
 });

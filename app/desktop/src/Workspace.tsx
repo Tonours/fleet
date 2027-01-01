@@ -98,7 +98,7 @@ import { cancelLeaving, consumeBackScroll, consumeLeft } from './leaving';
 import { MovedColumn, PullsDialog } from './Moved';
 import { QueuedMessages, useChiefQueue } from './ChiefQueue';
 import { useReturn } from './Return';
-import { Reviews } from './Reviews';
+import { followedReviews, Reviews } from './Reviews';
 import { Pages, usePages, type List } from './Pages';
 import { watchdog } from './Titles';
 import { Undo, useUndo } from './undo';
@@ -807,12 +807,7 @@ export const Workspace = memo(function Workspace(props: Props) {
   const [unknown, lose] = useState<string>();
   /** The older attempts that « Reviews » was asked for. */
   const [attempts, setAttempts] = useState<HistoryPage[]>([]);
-  /** The pull requests of « Reviews », and whether the last review of each one came to its end (only on a complete requests read). */
-  const completeRequests = !!board.prs?.requests;
-  const followed = useMemo(() => new Map([
-    ...[d.history, ...attempts].flatMap(({ items }) => items).reverse().map((run) => [pullKey('personal', run), completeRequests && (run.approved || (!!run.verdict && run.verdict !== 'failed'))] as const),
-    ...d.watch.map((pr) => [pullKey('personal', pr), completeRequests && ['done', 'reviewed'].includes(pr.state)] as const),
-  ]), [d.watch, d.history, attempts, completeRequests]);
+  const followed = useMemo(() => followedReviews(board, attempts.flatMap(({ items }) => items)), [board, attempts]);
   const [personalRead, readPersonal] = useState<string>();
   const [reviewRead, readReview] = useState<string>();
   const pull = space === 'personal' ? personalRead : space === 'reviews' ? reviewRead : undefined;
@@ -833,7 +828,7 @@ export const Workspace = memo(function Workspace(props: Props) {
     launched,
     unknown,
     followed,
-    requestsUnavailable: !completeRequests,
+    requestsUnavailable: !board.prs?.requests,
     orders: reading ? 'reading' : orders && !factory.page ? 'failed' : undefined,
     late: props.disabled ? seen(hour) : undefined,
     stale: orders && factory.failure && factory.page ? seen(factory.page.at) : undefined,
@@ -1842,11 +1837,8 @@ export const Workspace = memo(function Workspace(props: Props) {
             ? row.querySelector<HTMLElement>('h1') ?? row
             : row;
       if (target !== row && target.tabIndex < 0) target.tabIndex = -1;
-      const { scrollTop } = main.current;
       if (!target.closest('[data-part=sheet]')) target.scrollIntoView({ block: 'center' });
       target.focus({ preventScroll: true });
-      // The list holding this row stays in sight: only the list scrolls, not the review being read.
-      if (row.matches('[data-part=reviews-desk] button[data-item]')) main.current.scrollTop = scrollTop;
     } else if (goal.target) {
       /** « Mes PR » says it in its place, over what was read of it too, and knows whether this reading is whole. */
       if (!section?.querySelector('[data-part=missing-pull], [data-part=sheet][data-pull]:not([hidden])')) setAbsent('Pull request');

@@ -430,7 +430,12 @@ export function DraftChange({
     const inside = group.folder !== undefined;
     const badge = draftFileBadge(file);
     const notice = draftFileNotice(file);
-    const canShowCounts = !file.secret && !file.binary && file.additions !== null && file.deletions !== null;
+    const canShowCounts =
+      !file.secret &&
+      !file.binary &&
+      file.additions !== null &&
+      file.deletions !== null &&
+      (file.patch !== null || file.additions > 0 || file.deletions > 0);
     return (
       <Fold
         key={path}
@@ -444,13 +449,7 @@ export function DraftChange({
             <Name folder={inside && !group.made ? undefined : showBidi(path.slice(0, base))} title={showBidi(path)}>
               {showBidi(path.slice(base))}
             </Name>
-            {canShowCounts && (
-              <DraftSize
-                additions={file.additions!}
-                deletions={file.deletions!}
-                complete={!file.partial && !file.tooLarge}
-              />
-            )}
+            {canShowCounts && <DraftSize additions={file.additions!} deletions={file.deletions!} />}
             {file.patch !== null && file.partial && !file.secret && !file.binary && !file.tooLarge && (
               <span>extrait</span>
             )}
@@ -571,7 +570,7 @@ export function DraftChange({
         </div>
       )}
 
-      {data && data.files.length === 0 && (
+      {data && data.files.length === 0 && !data.partial && (
         <p data-part="draft-empty" className="m-0 px-(--inset) pb-4 text-sm text-muted-foreground">
           Aucun changement dans le dossier de travail pour le moment.
         </p>
@@ -604,7 +603,7 @@ export function DraftChange({
                       <DraftSize
                         additions={groupTotals.additions}
                         deletions={groupTotals.deletions}
-                        complete={groupTotals.complete && !data.partial}
+                        complete={groupTotals.complete && !data.partial && data.files.length >= data.total}
                       />
                     )}
                   </>

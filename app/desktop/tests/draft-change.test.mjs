@@ -210,6 +210,53 @@ test('draftLineTotals, mergeDraftPage, labels, notices and problem messages cove
   assert.match(draftFileNotice(f4) ?? '', /trop long/i);
   assert.match(draftFileNotice(sampleFile({ partial: true })) ?? '', /tronqué/i);
 
+  // File-level partial with patch: null means comparison failed (never "sans ligne modifiée").
+  const uncomparedRename = sampleFile({
+    path: 'a/renamed-unread.ts',
+    previousPath: 'old/was.ts',
+    status: 'renamed',
+    partial: true,
+    patch: null,
+    additions: null,
+    deletions: null,
+  });
+  assert.match(draftFileNotice(uncomparedRename) ?? '', /pas pu être comparé/i);
+  assert.doesNotMatch(draftFileNotice(uncomparedRename) ?? '', /sans ligne modifiée/i);
+
+  const uncomparedCopy = sampleFile({
+    path: 'a/copied-unread.ts',
+    previousPath: 'old/src.ts',
+    status: 'copied',
+    partial: true,
+    patch: null,
+    additions: null,
+    deletions: null,
+  });
+  assert.match(draftFileNotice(uncomparedCopy) ?? '', /pas pu être comparé/i);
+  assert.doesNotMatch(draftFileNotice(uncomparedCopy) ?? '', /sans ligne modifiée/i);
+
+  const pureRename = sampleFile({
+    path: 'a/pure-rename.ts',
+    previousPath: 'old/pure.ts',
+    status: 'renamed',
+    partial: false,
+    patch: null,
+    additions: 0,
+    deletions: 0,
+  });
+  assert.match(draftFileNotice(pureRename) ?? '', /sans ligne modifiée/i);
+
+  const modeOnly = sampleFile({
+    path: 'd/chmod.sh',
+    status: 'modified',
+    partial: true,
+    patch: null,
+    additions: 0,
+    deletions: 0,
+  });
+  assert.match(draftFileNotice(modeOnly) ?? '', /pas pu être comparé/i);
+  assert.equal(draftFileBadge(modeOnly), 'non comparé');
+
   assert.notEqual(draftBinding('local', 'e1', 't1'), draftBinding('local', 'e2', 't1'));
   assert.notEqual(draftBinding('local', 'e1', 't1'), draftBinding('local', 'e1', 't2'));
   for (const kind of ['refused', 'gone', 'unavailable', 'error']) {

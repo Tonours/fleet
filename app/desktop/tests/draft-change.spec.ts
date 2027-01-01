@@ -598,11 +598,114 @@ test('per-file notices explain secret (name only), binary, tooLarge, truncated p
   await largeRow.locator('summary').click();
   await expect(largeRow.locator('[data-part=draft-file-note]')).toContainText('trop long');
 
-  // Truncated patch: extrait badge & notice under the diff.
+  // Truncated patch: extrait badge & notice under the diff, exact line counts without "au moins".
   const partialRow = draft.locator('[data-row="src/long.ts"]');
   await expect(partialRow).toContainText('extrait');
+  await expect(partialRow).toContainText('+120');
+  await expect(partialRow).toContainText('−4');
+  await expect(partialRow).not.toContainText('au moins');
   await expect(partialRow.locator('.lines')).toContainText('firstPart = true');
   await expect(partialRow.locator('[data-part=draft-file-note]')).toContainText('tronqué');
+});
+
+test('file-level partial reports uncompared renames/mode-only accurately and empty partial list never claims no changes', { tag: '@component' }, async ({ page }) => {
+  let emptyPartial = false;
+  await openOrderDraft(page, building(), {
+    behavior: () =>
+      emptyPartial
+        ? {
+            version: 1,
+            state: 'ok',
+            at: new Date(now).toISOString(),
+            base: baseSha,
+            head: headSha,
+            uncommitted: false,
+            page: 1,
+            total: 0,
+            more: false,
+            partial: true,
+            files: [],
+          }
+        : {
+            version: 1,
+            state: 'ok',
+            at: new Date(now).toISOString(),
+            base: baseSha,
+            head: headSha,
+            uncommitted: true,
+            page: 1,
+            total: 4,
+            more: false,
+            partial: false,
+            files: [
+              draftFile('a/renamed-unread.ts', {
+                status: 'renamed',
+                previousPath: 'old/was.ts',
+                partial: true,
+                patch: null,
+                additions: null,
+                deletions: null,
+              }),
+              draftFile('b/renamed-pure.ts', {
+                status: 'renamed',
+                previousPath: 'old/pure.ts',
+                partial: false,
+                patch: null,
+                additions: 0,
+                deletions: 0,
+              }),
+              draftFile('c/long.ts', {
+                partial: true,
+                additions: 120,
+                deletions: 4,
+                patch: '@@ -1 +1,2 @@\n+const cutHere = true;',
+              }),
+              draftFile('d/chmod.sh', {
+                status: 'modified',
+                partial: true,
+                additions: 0,
+                deletions: 0,
+                patch: null,
+              }),
+            ],
+          },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+
+  // Header total has "au moins" because a/renamed-unread.ts has null counts.
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('au moins +120');
+
+  // Uncompared rename says "pas pu être comparé", never "sans ligne modifiée".
+  const unreadRename = draft.locator('[data-row="a/renamed-unread.ts"]');
+  await unreadRename.locator('summary').click();
+  await expect(unreadRename.locator('[data-part=draft-file-note]')).toContainText('pas pu être comparé');
+  await expect(unreadRename.locator('[data-part=draft-file-note]')).not.toContainText('sans ligne modifiée');
+
+  // Pure rename (partial: false) says "sans ligne modifiée".
+  const pureRename = draft.locator('[data-row="b/renamed-pure.ts"]');
+  await pureRename.locator('summary').click();
+  await expect(pureRename.locator('[data-part=draft-file-note]')).toContainText('sans ligne modifiée');
+
+  // Truncated patch file has exact counts without "au moins".
+  const longRow = draft.locator('[data-row="c/long.ts"]');
+  await expect(longRow).toContainText('+120');
+  await expect(longRow).not.toContainText('au moins');
+
+  // Mode-only file has no misleading "au moins +0 −0" and reports "pas pu être comparé".
+  const chmodRow = draft.locator('[data-row="d/chmod.sh"]');
+  await chmodRow.locator('summary').click();
+  await expect(chmodRow).not.toContainText('au moins');
+  await expect(chmodRow).not.toContainText('+0');
+  await expect(chmodRow.locator('[data-part=draft-file-note]')).toContainText('pas pu être comparé');
+
+  // Empty + partial list never claims "Aucun changement dans le dossier de travail".
+  emptyPartial = true;
+  await draft.getByRole('button', { name: 'Relire' }).click();
+  await expect(draft.locator('[data-part=draft-partial]')).toBeVisible();
+  await expect(draft.locator('[data-part=draft-empty]')).toHaveCount(0);
+  await expect(draft).not.toContainText('Aucun changement dans le dossier de travail');
 });
 
 test('non-ok states (refused, gone, unavailable) and transport errors each show a helpful sentence and an exit', { tag: '@flow' }, async ({ page }) => {

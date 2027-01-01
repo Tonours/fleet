@@ -307,7 +307,7 @@ export function draftFileBadge(file: DraftChangeFile): string | null {
   if (file.status === 'removed') return 'supprimé';
   if (file.status === 'renamed') return 'renommé';
   if (file.status === 'copied') return 'copié';
-  if (file.patch === null) return 'sans aperçu';
+  if (file.patch === null) return file.partial ? 'non comparé' : 'sans aperçu';
   if (file.patch === '') return 'fichier vide';
   return null;
 }
@@ -322,6 +322,19 @@ export function draftFileNotice(file: DraftChangeFile): string | null {
   }
   if (file.patch === '') return 'Fichier vide, aucune ligne à afficher.';
   if (file.patch === null) {
+    if (file.partial) {
+      if (file.status === 'renamed') {
+        return file.previousPath
+          ? `Fichier renommé depuis ${showBidi(file.previousPath)} : il n’a pas pu être comparé.`
+          : 'Ce fichier renommé n’a pas pu être comparé.';
+      }
+      if (file.status === 'copied') {
+        return file.previousPath
+          ? `Fichier copié depuis ${showBidi(file.previousPath)} : il n’a pas pu être comparé.`
+          : 'Ce fichier copié n’a pas pu être comparé.';
+      }
+      return 'Ce fichier n’a pas pu être comparé.';
+    }
     if (file.status === 'renamed') {
       return file.previousPath
         ? `Fichier renommé depuis ${showBidi(file.previousPath)}, sans ligne modifiée.`

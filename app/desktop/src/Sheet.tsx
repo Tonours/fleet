@@ -275,7 +275,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const [slot, hold] = useState<HTMLElement | null>(null);
   /** How many files of the change its owner has not read, once some are there. */
   const [unread, count] = useState<number>();
-  const acts = useActs({ scope, order, listed: listing, offline, recalled, acted });
+  const acts = useActs({ scope, order, listed: listing, offline, recalled, shown, acted });
 
   const flow = flowOf(order);
   const [plan, code, checks, review, merge] = flow.steps;

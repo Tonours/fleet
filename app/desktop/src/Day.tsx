@@ -154,7 +154,9 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
     if (!held || !page.current || !over.current || !list.current || !part.current) return;
     const [scroller, top, rows, still] = [page.current, over.current, list.current, part.current];
     /** The rows that the hand unfolds are there later. */
-    const texts = () => [...scroller.querySelectorAll<HTMLElement>('[data-work], .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
+    const texts = () => [...scroller.querySelectorAll<HTMLElement>('.work, .work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)')];
+    /** A row never shrinks under a hand, and still grows for what is said under it. */
+    const items = () => [...scroller.querySelectorAll<HTMLElement>('[data-work]')];
     const place = () => Math.round(still.getBoundingClientRect().top + scroller.scrollTop);
     /** What is written over them holds the page instead (`steady.ts`). */
     const writes = () => {
@@ -166,10 +168,16 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
     keep.current = () => {
       if (!still.isConnected) return;
       const turned = wide !== rows.clientWidth;
-      if (turned) for (const { style } of texts()) style.height = '';
+      if (turned) {
+        for (const { style } of texts()) style.height = '';
+        for (const { style } of items()) style.minHeight = '';
+      }
       const free = texts().filter(({ style }) => !style.height);
       const tall = free.map((text) => text.getBoundingClientRect().height);
       free.forEach(({ style }, i) => void (style.height = `${tall[i]}px`));
+      const rowsFree = items().filter(({ style }) => !style.minHeight);
+      const rowsTall = rowsFree.map((row) => row.getBoundingClientRect().height);
+      rowsFree.forEach(({ style }, i) => void (style.minHeight = `${rowsTall[i]}px`));
       if (turned) [at, wide] = [place(), rows.clientWidth];
       const moved = place() - at;
       if (moved < 0) {
@@ -199,6 +207,7 @@ export function useStill(held: unknown, page: RefObject<HTMLElement | null>, ove
       keep.current = undefined;
       top.style.minHeight = rows.style.minHeight = '';
       for (const { style } of texts()) style.height = '';
+      for (const { style } of items()) style.minHeight = '';
     };
   }, [held]);
 }

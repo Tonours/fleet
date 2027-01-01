@@ -1250,11 +1250,8 @@
     [data-part=lead] > h2 { user-select: none }
     .work { align-content: center; min-height: 2.75rem }
   }
-  /* Under a hand each text keeps the lines that it had, and what comes under a row waits until it leaves. */
-  :is([data-part=day], [data-part=machine])[data-hand] {
-    :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
-    [data-work] { overflow-y: clip }
-  }
+  /* Under a hand each text keeps the lines that it had. */
+  :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
   /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
   [data-left] > .work .fact { color: var(--foreground) }

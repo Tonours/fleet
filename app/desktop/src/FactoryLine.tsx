@@ -79,8 +79,12 @@ const certain = ['locked', 'canceled', 'invalidated', 'refused', 'incompatible',
 /** The act that was sent, what it waits for, and why it did not leave. */
 interface Sent {
   act?: Act;
+  /** The word of the button that asked, when another page may say why it did not leave. */
+  label?: string;
   wait?: Wait;
   problem?: string;
+  /** The state of the order when it failed: a newer state leaves that failure behind. */
+  at?: string;
   /** Fleet answered that it did not do it. */
   refused?: boolean;
   /** The line of the order that it is done to, or the study, as it was pressed. */
@@ -102,28 +106,42 @@ const watch = (watcher: () => void) => {
   return () => void watchers.delete(watcher);
 };
 
-/** What is still to be said of what was sent: once it is done, nothing as soon as the list is read again. */
-const left = (key: string, listed?: object) => {
+const stateOfRow = (row: OrderRow) => `${row.movedAt}|${row.phase}|${row.who}|${row.suspended ?? ''}|${row.closedAt ?? ''}`;
+
+/** What is still to be said of what was sent: once it is done, nothing as soon as the list is read again, or once the order has moved since a failure. */
+const left = (key: string, listed?: object, row?: OrderRow) => {
   const sent = sends.get(key) ?? nothing;
-  return sent.done && sent.done !== listed ? nothing : sent;
+  if (sent.done && sent.done !== listed) return nothing;
+  if (sent.problem && sent.at && row && stateOfRow(row) !== sent.at) return nothing;
+  return sent;
 };
 
 /**
  * Sends one act, and says what came of it. Without a reply, the receipt tells. With the `row` of the order that it is
  * done to, or with the study, who comes back to it finds what it still waits for, and cannot ask it twice. `listed` is
  * what the list has of that order, another object at each reading, as the study is. A failure is forgotten once the last
- * place that `shows` it has left.
+ * place that `shows` it has left, or once its order has moved since.
  */
 export function useAct(scope: Scope, done: (order: string, act: Act) => void, { row, study, listed = study, shows = true }: { row?: OrderRow; study?: Study; listed?: OrderRow | Study; shows?: boolean } = {}) {
   const own = useId();
   /** No order can have the name of the study. */
   const key = row || study ? cachePrefix(scope) + (row?.id ?? ':study') : own;
   const current = (row && lastRead(scope)) || listed;
-  const last = useSyncExternalStore(watch, () => left(key, current));
+  const last = useSyncExternalStore(watch, () => left(key, current, row));
   const busy = !!last.done || last.wait?.since !== undefined;
   const sent: Sent = { ...last, busy };
   const now = useRef(listed);
   useEffect(() => void (now.current = listed));
+  const set = (next: Sent) => {
+    if (next.act) sends.set(key, next);
+    else sends.delete(key);
+    for (const watcher of watchers) watcher();
+  };
+  const moved = row && stateOfRow(row);
+  useEffect(() => {
+    const saved = sends.get(key);
+    if (saved?.problem && saved.at && moved && saved.at !== moved) set(nothing);
+  }, [key, moved]);
   useEffect(() => {
     if (!shows) return;
     places.set(key, (places.get(key) ?? 0) + 1);
@@ -132,19 +150,14 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
       queueMicrotask(() => void (!places.get(key) && sends.get(key)?.problem && sends.delete(key)));
     };
   }, [key, shows]);
-  const set = (next: Sent) => {
-    if (next.act) sends.set(key, next);
-    else sends.delete(key);
-    for (const watcher of watchers) watcher();
-  };
   /** Whether it is done, for sure. */
-  async function send(act: Act, says = goesOn[act.act]) {
-    const { wait, done: did } = left(key, (row && lastRead(scope)) || now.current);
+  async function send(act: Act, says = goesOn[act.act], label?: string) {
+    const { wait, done: did } = left(key, (row && lastRead(scope)) || now.current, row);
     if (wait || did) return false;
     try {
       const { order, refused } = await until(exchange(scope, 'order', act), {
         says,
-        told: (wait) => wait && set({ act, row, study, wait }),
+        told: (wait) => wait && set({ act, label, row, study, wait }),
         certain: (error) => certain.includes(String(error)),
         async receipt(since) {
           const read = await exchange(scope, 'orders', row ? { order: row.id } : {});
@@ -153,11 +166,13 @@ export function useAct(scope: Scope, done: (order: string, act: Act) => void, { 
         },
       });
       const read = (row && lastRead(scope)) || now.current;
-      set(order ? (read ? { act, row, study, done: read } : nothing) : { act, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
+      const at = row && stateOfRow(row);
+      set(order ? (read ? { act, row, study, done: read } : nothing) : { act, label, at, problem: `${refusal(refused ?? 'Fleet a refusé')}.`, refused: true });
       if (order) done(order, act);
       return !!order;
     } catch (error) {
-      set({ act, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
+      const at = row && stateOfRow(row);
+      set({ act, label, at, problem: unsent(error) ?? `Pas parti : ${inSentence(whyNot(error))}. ${stays[act.act] ?? 'Rien n’a changé.'}` });
       return false;
     }
   }
@@ -212,8 +227,8 @@ function Ends({ name, during, sent, at, open, toggled, back, variant, off, of, c
  * What the owner can do of an order that goes on: the act that frees it, and those that stop it, which a menu asks for.
  * The one that was pressed, once its question has closed, has the place of the first until it is over, with what it waits for.
  */
-export function useActs({ scope, order, listed, offline, recalled, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; acted: () => void }) {
-  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed });
+export function useActs({ scope, order, listed, offline, recalled, shown = true, acted }: { scope: Scope; order: OrderRow; listed: OrderRow; offline: boolean; recalled: boolean; shown?: boolean; acted: () => void }) {
+  const { wait, busy, problem, row = order, send, of } = useAct(scope, acted, { row: order, listed, shows: shown });
   /** What is asked about, and the `problem` that the page told then: behind its question the page stays as it was. `over` once it was done there, until the list is read again. */
   const [asked, ask] = useState<{ act: (typeof stops)[number]['act'] | 'over'; problem?: string }>();
   const late = useLate(asked?.act === 'over');
@@ -241,7 +256,7 @@ export function useActs({ scope, order, listed, offline, recalled, acted }: { sc
     back: () => stopping.current,
     off,
     async confirm(reason: string) {
-      const done = await send({ act, id: order.id, reason });
+      const done = await send({ act, id: order.id, reason }, undefined, words.name);
       if (done) ask((was) => was && { ...was, act: 'over' });
       return done;
     },
@@ -255,11 +270,11 @@ export function useActs({ scope, order, listed, offline, recalled, acted }: { sc
         {stop.name}…
       </Button>
     ) : stuck ? (
-      <Button key={contested ? 'verify' : 'retry'} variant="default" aria-describedby={contested ? id : undefined} atOnce {...during('retry', contested ? 'Demande…' : 'Relance…')} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined)}>
+      <Button key={contested ? 'verify' : 'retry'} variant="default" aria-describedby={contested ? id : undefined} atOnce {...during('retry', contested ? 'Demande…' : 'Relance…')} onClick={() => send({ act: 'retry', id: order.id }, contested ? 'Fleet demande une relecture de plus. Tu peux aller ailleurs.' : undefined, contested ? 'Faire vérifier' : 'Relancer')}>
         {contested ? 'Faire vérifier' : 'Relancer'}
       </Button>
     ) : can('resume') ? (
-      <Button key="resume" variant="default" atOnce {...during('resume', 'Reprise…')} onClick={() => send({ act: 'resume', id: order.id })}>
+      <Button key="resume" variant="default" atOnce {...during('resume', 'Reprise…')} onClick={() => send({ act: 'resume', id: order.id }, undefined, 'Reprendre')}>
         Reprendre
       </Button>
     ) : undefined,
@@ -344,7 +359,7 @@ export function useOrderMenu({ scope, orders, offline, acted, leads, work, askin
               label: 'Reprendre',
               disabled: off,
               open() {
-                void menu.send({ act: 'resume', id: listed.id });
+                void menu.send({ act: 'resume', id: listed.id }, undefined, 'Reprendre');
                 leads(listed.id);
               },
             }}
@@ -392,8 +407,9 @@ export function Sending({ scope, order, quiet, children }: OfWork & { children: 
 
 /** Under it, what its order was asked: for how long, how to check it, why it did not leave. */
 export function Asked({ scope, order, quiet }: OfWork) {
-  const { wait, problem } = useAct(scope, () => {}, { row: order });
+  const { wait, problem, label } = useAct(scope, () => {}, { row: order });
   if (quiet || (!wait && !problem)) return null;
+  const says = problem && label ? `${label} : ${problem}` : problem;
   return (
     <div className="flex flex-wrap items-center gap-x-3">
       {wait && (
@@ -401,7 +417,7 @@ export function Asked({ scope, order, quiet }: OfWork) {
           Vérifier l’envoi
         </Button>
       )}
-      <WaitingLine className="mb-2 phone:mb-2" wait={wait} problem={problem} />
+      <WaitingLine className="mb-2 phone:mb-2" wait={wait} problem={says} />
     </div>
   );
 }

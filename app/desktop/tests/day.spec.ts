@@ -1224,6 +1224,44 @@ for (const colorScheme of ['light', 'dark'] as const)
     await clean('an outage');
   });
 
+test('A failure under a row and the button that checks it stay in sight under the keyboard or the pointer', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await start(page, [session(), contacts(), theme()], told(nothing));
+  const row = work(page, 'Importer les contacts');
+  const under = row.locator('..');
+  const said = under.locator('[data-part=waiting-line]');
+  const shows = (on: Locator) =>
+    expect.poll(() => on.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }));
+  await row.press('Enter');
+  await expect(chosen(page)).toHaveText(/Importer les contacts/);
+  const held = rig.holdRequest('order');
+  await sheet(page).getByRole('button', { name: 'Relancer' }).press('Enter');
+  await expect.poll(held.calls).toBe(1);
+  await visit(page, 'Aujourd’hui');
+  await expect(pane(page)).toBeVisible();
+  await work(page, 'Thème sombre').focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(row).toBeFocused();
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  await page.clock.runFor(16_000);
+  const check = under.getByRole('button', { name: 'Vérifier l’envoi' });
+  await expect(check).toBeVisible();
+  await shows(check).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(check).toBeFocused();
+  await shows(check).toBe(true);
+  await row.focus();
+  held.release('rejected');
+  await expect(said).toHaveText('Relancer : Pas parti : Fleet l’a refusé. Rien n’a changé.');
+  await expect(pane(page)).toHaveAttribute('data-hand');
+  await shows(said).toBe(true);
+  const { y, height } = (await said.boundingBox())!;
+  expect((await group(page, 'Sans toi').getByRole('heading', { name: 'Sans toi' }).boundingBox())!.y).toBeGreaterThan(y + height);
+});
+
 test.describe('on a phone', () => {
   test.use(small);
 
@@ -1678,7 +1716,7 @@ test.describe('on a phone', () => {
     await closed();
     await expect(row).toBeFocused();
 
-    // It says so where it said why it waits. What comes under it stays out of sight while the list is held, then has its own room.
+    // It says so where it said why it waits, and what is said under the row stays in sight with its own room.
     const shows = (on: Locator) =>
       expect.poll(() => on.evaluate((el) => {
         const { x, y, width, height } = el.getBoundingClientRect();
@@ -1691,7 +1729,9 @@ test.describe('on a phone', () => {
     await expect(says.locator('[data-part=turning]')).toBeVisible();
     await expect(said).toHaveText(/^\d s ?Fleet n’a pas encore répondu/);
     await expect(pane(page)).toHaveAttribute('data-hand');
-    await shows(said).toBe(false);
+    await shows(said).toBe(true);
+    const { y: whileHeld, height: heightHeld } = (await said.boundingBox())!;
+    expect((await next.boundingBox())!.y).toBeGreaterThan(whileHeld + heightHeld);
     await page.clock.runFor(1_200);
     await expect(pane(page)).not.toHaveAttribute('data-hand');
     await shows(said).toBe(true);
@@ -1917,6 +1957,52 @@ test.describe('on a phone', () => {
     await stays(row);
     await expect(menu(page).getByRole('menuitem', { name: 'Suspendre…' })).toBeDisabled();
     await expect(menu(page).getByRole('menuitem', { name: 'Abandonner…' })).toBeDisabled();
+  });
+
+  for (const opened of [false, true])
+    test(`A failure is forgotten once the day is left, sheet opened before: ${opened}`, { tag: '@flow' }, async ({ page }) => {
+      const { row, ask, press, sends } = await acts(page);
+      if (opened) {
+        await row.tap();
+        await expect(chosen(page)).toHaveText(/Importer les contacts/);
+        await visit(page, 'Aujourd’hui');
+        await expect(pane(page)).toBeVisible();
+      }
+      const said = page.locator('[data-part=day] [data-work]').filter({ hasText: 'Importer les contacts' }).locator('[data-part=waiting-line]');
+      await press('Suspendre…');
+      const held = await sends('Suspendre', 'Après la livraison.');
+      held.release('rejected');
+      await expect(ask.getByRole('alert')).toBeVisible();
+      await ask.getByRole('button', { name: 'Annuler' }).tap();
+      await expect(ask).toHaveCount(0);
+      await expect(said).toContainText('Pas parti');
+      await visit(page, 'Mes PR');
+      await expect(pane(page)).toBeHidden();
+      await visit(page, 'Aujourd’hui');
+      await expect(row).toBeVisible();
+      await expect(said).toHaveCount(0);
+    });
+
+  test('A failure under a work leaves once its order has moved, and one from its sheet names its act', { tag: '@flow' }, async ({ page }) => {
+    const { chat, row, ask, press, sends } = await acts(page);
+    const said = page.locator('[data-part=day] [data-work]').filter({ hasText: 'Importer les contacts' }).locator('[data-part=waiting-line]');
+    await press('Suspendre…');
+    const held = await sends('Suspendre', 'Après la livraison.');
+    held.release('rejected');
+    await expect(ask.getByRole('alert')).toBeVisible();
+    await ask.getByRole('button', { name: 'Annuler' }).tap();
+    await expect(said).toContainText('Pas parti');
+    // Moved in place: the earlier failure leaves without leaving the day.
+    chat.factory.orders = [session(), { ...contacts(), movedAt: now + 2 * minute, acts: ['suspend'] }, theme()];
+    await expect(said).toHaveCount(0);
+    // A failure from the sheet names its act when seen on the day.
+    chat.factory.refusal = 'order retry refused: order contacts is closed';
+    await row.tap();
+    await expect(chosen(page)).toHaveText(/Importer les contacts/);
+    await act(page).getByRole('button', { name: 'Relancer' }).tap();
+    await expect(act(page)).toContainText('déjà terminé');
+    await visit(page, 'Aujourd’hui');
+    await expect(said).toHaveText('Relancer : Cet ordre est déjà terminé.');
   });
 
   test('A question that stands holds the day, even for an owner who comes back after 30 minutes', { tag: '@flow' }, async ({ page }) => {

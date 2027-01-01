@@ -959,7 +959,8 @@
     padding-inline: 0;
   }
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"] {
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
     height: 100%;
   }
   @media (min-width: 75rem) {

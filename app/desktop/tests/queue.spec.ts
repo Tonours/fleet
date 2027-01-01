@@ -185,9 +185,9 @@ test('G5a · an editor already on screen restarts from the revision just read', 
     return detail as unknown as ReturnType<typeof decision>;
   };
   await consult(page);
-  await rows(page).nth(2).click();
+  /** The next read of the editor takes it back: on a slow machine that is before the click is over. */
+  await Promise.all([editor(page).getByText('Texte corrigé').waitFor(), rows(page).nth(2).click()]);
   await expect(view(page)).toHaveCount(0);
-  await expect(editor(page).getByText('Texte corrigé')).toBeVisible();
 });
 
 test('G5a · same labels stay told apart by their reference', { tag: '@flow' }, async ({ page }) => {

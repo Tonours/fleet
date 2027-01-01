@@ -1,4 +1,5 @@
 import { Select } from '@base-ui/react/select';
+import { clearCorrections } from './corrections';
 import { localStore } from './localKeys';
 import { behindModal } from './modal';
 import { useCompletion } from './Completion';
@@ -2138,6 +2139,7 @@ export function Conversation({
                     confirm={() => {
                       clearDecisions();
                       clearDrafts(scope);
+                      clearCorrections(scope);
                       write({ own: '', proposals: [] });
                       next.set(null);
                     }}

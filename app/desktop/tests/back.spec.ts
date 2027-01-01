@@ -285,8 +285,6 @@ test('order and agent links never pile up trail entries, drop closed tabs, survi
   await page.locator('nav [data-part=new-work]').tap();
   await expect(page.getByRole('form', { name: 'Nouveau travail' })).toBeVisible();
   await goBack(page);
-  await expect(page.getByRole('list', { name: 'Ordres' })).toBeVisible();
-  await goBack(page);
   await expect(here(page)).toHaveText(/^Aujourd’hui/);
 
   const openTalk = async () => {

@@ -404,6 +404,13 @@
     border-radius: var(--radius-card);
     background: var(--popover);
     box-shadow: var(--overlay);
+    /* What hangs from a row keeps all of its lines: it goes over the row by what its side lacks. */
+    &.hung {
+      --bar: max(var(--above), var(--below));
+      max-height: calc(100dvh - 2 * max(0.5rem, var(--bar)));
+      transform: translateY(min(0px, var(--available-height) - var(--bar) - 100%));
+      &[data-side=top] { transform: translateY(max(0px, 100% + var(--bar) - var(--available-height))) }
+    }
   }
   .choice-row {
     border: 1px solid var(--control-edge);
@@ -622,6 +629,56 @@
     background: linear-gradient(transparent, var(--background));
     pointer-events: none;
   }
+  /* What was just done, and the way back for as long as its line lasts, over what stays at the foot of its page. It takes no
+     room there. The page of an order has its foot beside it, or under it. */
+  .undo {
+    grid-auto-rows: max-content;
+    position: sticky;
+    z-index: 11;
+    bottom: calc(var(--foot, 0px) + 0.625rem);
+    display: grid;
+    align-content: end;
+    justify-content: center;
+    height: 0;
+    margin-top: auto;
+    & + .foot { margin-top: 0 }
+    .order-sheet > & { @variant beside { bottom: 1.5rem } @variant under { order: 4 } }
+    > div {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      overflow: hidden;
+      padding: 0.3125rem 0.3125rem 0.3125rem 0.875rem;
+      border-radius: calc(var(--radius-control) + 0.3125rem);
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 0.875rem;
+      line-height: 1.25rem;
+      @media (prefers-reduced-motion: no-preference) { animation: open var(--settle) var(--out) }
+    }
+    [data-variant] {
+      min-height: 1.75rem;
+      padding-block: 0;
+      background: color-mix(in srgb, currentColor 14%, transparent);
+      color: inherit;
+      @variant hover { background-color: color-mix(in srgb, currentColor 24%, transparent) }
+      &:focus-visible { outline-color: currentColor; outline-offset: -2px }
+      @variant phone { position: relative; min-height: 2.25rem; &::after { content: ""; position: absolute; inset: -0.3125rem } }
+    }
+    i {
+      position: absolute;
+      inset: auto 0 0;
+      height: 2px;
+      background: currentColor;
+      opacity: 0.4;
+      transform-origin: 0 0;
+      animation: spend 6s linear forwards;
+      @media (prefers-reduced-motion: reduce) { opacity: 0 }
+    }
+    > div:focus-within > i { animation-play-state: paused }
+    > div { @variant hover { > i { animation-play-state: paused } } }
+  }
   /* What the keyboard of a phone pushes up goes under what stands over its page (`softKeyboard.ts`). */
   [data-clips] { overflow: clip }
   [data-clips] > #main-pane { z-index: 1 }
@@ -726,6 +783,7 @@
     :not(.veil, .layer, .picker-list) { animation: none !important }
   }
   .decision-desk > aside { background: var(--background) }
+  .foot:has([data-part=send-back]) { position: sticky; bottom: 0; z-index: 10 }
   /* Nothing is pinned in a window too low to read between them. */
   @media (min-height: 30rem) {
     main { --foot: calc(var(--composer, 10.75rem) + 0.25rem) }
@@ -1080,42 +1138,55 @@
 }
 
 /* The lines of a change. They slide sideways, never the page: what counts them stays at the left, and they fade at the
-   right where they go on. */
+   right where they go on. What the owner writes under one keeps its place too, over what fades. */
 @layer components {
   .lines {
     /* The room of the numbers and of the sign. Where the margin of the page is wider, the code starts under the name of
        its file. */
     --numbers: 6.5rem;
     --code: max(var(--inset) + 1.5rem, var(--numbers));
+    /* The end of the column, for what is said there of a line. */
+    --end: var(--inset);
+    @variant phone { --end: 0.75rem }
     position: relative;
+    isolation: isolate;
     border-top: 1px solid var(--border);
     /* What stays at the left would cover the ring of what slides. */
     > pre:focus-visible { outline: none }
     &:has(> pre:focus-visible)::after {
       content: "";
       position: absolute;
+      z-index: 3;
       inset: 0;
       outline: 2px solid var(--ring);
       outline-offset: -2px;
       pointer-events: none;
     }
+    &:has(> pre[data-after])::before {
+      content: "";
+      position: absolute;
+      z-index: 1;
+      inset: 0 0 0 auto;
+      width: 4rem;
+      background: linear-gradient(to left, var(--background), transparent);
+      pointer-events: none;
+    }
     > pre {
-      isolation: isolate;
       overflow-x: auto;
       overscroll-behavior-x: contain;
       margin: 0;
       font: 0.875rem/1.25rem var(--font-mono);
       tab-size: 2;
-      &[data-after] { mask: linear-gradient(to left, transparent, #000 4rem) }
     }
     code { display: block; width: max-content; min-width: 100%; padding-block: 0.25rem }
-    code > span { display: block; background: var(--background) }
+    code > span:where(:not([data-part=remark])) { display: block; background: var(--background) }
     [data-part=same] > span { position: sticky; left: 0; display: inline-block; padding: 0.25rem var(--inset) 0.25rem var(--code); font-family: var(--font-sans); color: var(--muted-foreground) }
     [data-part=code-line] { min-height: 1.25rem; padding-right: 0.5rem }
     [data-sign="+"] { background: var(--added); --edge: var(--added-edge) }
     [data-sign="-"] { background: var(--removed); --edge: var(--removed-edge) }
     [data-part=number] {
       position: sticky;
+      z-index: 1;
       left: 0;
       display: inline-grid;
       grid-template-columns: 2.5rem 2.5rem 1.5rem;
@@ -1125,11 +1196,47 @@
       color: var(--code-number);
       text-align: right;
       user-select: none;
-      > :last-child { text-align: center }
+      > :nth-child(3) { text-align: center }
     }
     [data-sign] > [data-part=number] { box-shadow: inset 2px 0 var(--edge) }
-    [data-sign="+"] > [data-part=number] > :last-child { color: var(--success) }
-    [data-sign="-"] > [data-part=number] > :last-child { color: var(--destructive) }
+    [data-sign="+"] > [data-part=number] > :nth-child(3) { color: var(--success) }
+    [data-sign="-"] > [data-part=number] > :nth-child(3) { color: var(--destructive) }
+    /* A press on a line writes under it. The line of the keyboard has its ring as wide as the column, however long its code. */
+    [data-line][tabindex] {
+      cursor: pointer;
+      outline: none;
+      &:not([data-corrected]) > [data-part=number]::after {
+        content: "";
+        position: absolute;
+        left: calc(100cqi - var(--end) - 1.25rem);
+        width: 1.25rem;
+        height: 1.25rem;
+        border-radius: 50%;
+        background:
+          linear-gradient(var(--primary-foreground) 0 0) 50% / 0.5rem 1.5px no-repeat,
+          linear-gradient(var(--primary-foreground) 0 0) 50% / 1.5px 0.5rem no-repeat,
+          var(--primary);
+        opacity: 0;
+      }
+      &:focus-visible > [data-part=number]::before {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 100cqi;
+        border-radius: 0.25rem;
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
+        pointer-events: none;
+      }
+      &:focus-visible > [data-part=number]::after { opacity: 1 }
+      @variant hover { > [data-part=number]::after { opacity: 1 } }
+    }
+    [data-corrected] {
+      background-color: var(--secondary);
+      > [data-part=number] { box-shadow: inset 2px 0 var(--primary) }
+    }
+    [data-part=number] > [data-part=figures] { position: absolute; left: calc(100cqi - var(--end)); translate: -100% }
+    [data-part=number] [data-part=figure] { margin-block: 0.125rem; height: 1rem; min-width: 1rem }
     /* One number is enough in a narrow column: the one of after, or of before for a line that left. */
     @container (width < 48rem) {
       --numbers: 4rem;
@@ -1141,6 +1248,81 @@
     [data-code=type] { color: var(--code-type) }
     [data-code=sign] { color: var(--code-number) }
     [data-code=note] { color: var(--muted-foreground) }
+  }
+  [data-part=figures] { display: inline-flex; gap: 0.25rem }
+  [data-part=figure] {
+    display: grid;
+    place-items: center;
+    flex: none;
+    min-width: 1.6em;
+    height: 1.6em;
+    border-radius: 1em;
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font: var(--font-weight-medium) 0.78125rem/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  #app:has(> header[data-typing]) {
+    [data-part=send-back] [data-part=figures] { display: none }
+    &:has([data-part=remark] textarea:focus) {
+      .foot:has([data-part=send-back]) { display: none }
+      @variant thin {
+        .order-steps, [data-part=head] { position: static }
+        [data-part=remark]:has(textarea:focus) { --pad: 0.1875rem }
+      }
+    }
+  }
+  /* Its words start where the code does. What stands around them leaves them the ground of the card, where a press writes too. */
+  [data-part=remark] {
+    --rows: 10;
+    @variant phone { --rows: 7 }
+    --pad: 0.5625rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    border: 1px solid var(--control-edge);
+    border-radius: var(--radius-card);
+    background: var(--popover);
+    font: 0.875rem/1.25rem var(--font-sans);
+    white-space: normal;
+    cursor: text;
+    user-select: none;
+    @media (prefers-color-scheme: dark) { background: var(--band) }
+    > [data-part=figure] {
+      margin: var(--pad) 0.625rem 0 0.75rem;
+      @media (pointer: coarse) { margin-top: calc(var(--pad) + 0.125rem) }
+    }
+    > :is(textarea, [data-part=words]) {
+      --over: var(--pad);
+      --under: var(--pad);
+      display: block;
+      width: 100%;
+      min-width: 0;
+      min-height: calc(2lh + 2 * var(--pad));
+      padding: var(--over) 0.5rem var(--under) 0;
+      user-select: text;
+    }
+    /* With the edge of its card, 12 px from what covers the page. */
+    > textarea { scroll-margin-bottom: 0.8125rem }
+    > small { grid-column: 2; padding-bottom: var(--pad) }
+    /* Once it has left its lines break where they did, and what is said of it ends the last one when there is room. */
+    &[data-sent] {
+      --out: 1.875rem;
+      @media (pointer: coarse) { --out: 2.75rem }
+      border-color: var(--border);
+      background: var(--background);
+      cursor: auto;
+      > [data-part=words] { padding-right: calc(0.5rem + var(--out)); overflow-wrap: anywhere; color: var(--foreground) }
+      [data-part=told] { float: right; margin: 0 calc(-1 * var(--out)) 0 1rem; color: var(--muted-foreground) }
+    }
+    .lines & {
+      position: sticky;
+      z-index: 2;
+      left: calc(var(--code) - 2.6875rem);
+      width: calc(100cqi - var(--code) + 2.6875rem - var(--end));
+      max-width: 46rem;
+      margin: 0.5rem 0 0.625rem calc(var(--code) - 2.6875rem);
+    }
   }
 }
 
@@ -1240,11 +1422,15 @@
     > [data-part=says] { grid-column: 2 }
   }
   /* A finger that stays on a work asks for its menu: its name is not selected under it. */
-  @media (pointer: coarse) { [data-part=lead] > h2 { user-select: none } }
+  @media (pointer: coarse) {
+    [data-part=lead] > h2 { user-select: none }
+    .work { align-content: center; min-height: 2.75rem }
+  }
   /* Under a hand each text keeps the lines that it had. */
   :is([data-part=day], [data-part=machine])[data-hand] :is(.work > span, [data-group=halted] p, [data-part=lead] > :is(h2, p)) { overflow: hidden }
-  /* It waited when the hand came, and keeps its place under it. */
+  /* It waited when the hand came, and keeps its place under it. What became of it is in ink, to be read there. */
   [data-part=works] :is([data-left] > .work, p[data-left]), [data-part=lead][data-left] > * { opacity: 0.55 }
+  [data-left] > .work .fact { color: var(--foreground) }
   :is([data-group=going], [data-group=halted]) ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); column-gap: 1.25rem }
   [data-part=ghost] {
     display: grid;
@@ -1315,6 +1501,47 @@
   #app:has(> [data-part=phone-page]) {
     background: none;
     @media (min-width: 40rem) and (max-height: 35rem) { background: linear-gradient(to left, var(--surface-subtle) 18.75rem, transparent 0) }
+  }
+}
+
+@layer components {
+  [data-part=project] {
+    container: project / inline-size;
+    --inset: var(--column);
+    padding-block: 1.625rem 0;
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+    @variant phone { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)); padding-block: 1rem 0 }
+    > :last-child { padding-bottom: 2rem }
+    [data-part=sends]:not(:empty) {
+      padding-block: 0.75rem;
+      box-shadow: 0 -1px var(--border);
+      @container project (width >= 38rem) { padding-left: 6.75rem }
+    }
+    :is(input, textarea) { scroll-margin-bottom: 5rem }
+    @variant half { [data-part=sends]:not(:empty) { padding-block: 0.5rem } }
+    @variant thin { [data-part=sends]:not(:empty) { padding-block: 0.25rem } }
+  }
+  .project-section {
+    display: grid;
+    grid-template-columns: 5.75rem minmax(0, 1fr);
+    gap: 0.5rem 1rem;
+    border-top: 1px solid var(--border);
+    padding-block: 1rem;
+    > h2 { margin: 0; font: inherit; color: var(--muted-foreground) }
+    > :not(h2) { min-width: 0 }
+    ol > li { padding-block: 0.5625rem }
+    ol > li:first-child { padding-top: 0 }
+    ol > li + li { border-top: 1px solid var(--border) }
+    @container project (width < 38rem) { grid-template-columns: minmax(0, 1fr) }
+  }
+  .project-works {
+    display: grid;
+    margin: -0.5rem 0;
+    padding: 0;
+    list-style: none;
+    > li { min-width: 0 }
+    @container project (width >= 48rem) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem }
   }
 }
 
@@ -1549,7 +1776,7 @@
     @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
     @media (width < 40rem) { --inset: max(1.25rem, env(safe-area-inset-left), env(safe-area-inset-right)) }
     /* A focus and its caret are brought into view without their own margins: nothing is held back for what stays in place. */
-    &:has(.order-foot:focus-within) { --end: 0px }
+    &:has(:is(.order-foot, [data-part=levels]):focus-within) { --end: 0px }
     &:has(:is(.order-steps, .order-who):focus-within) { --top: 0px }
     h1 {
       margin: 0;
@@ -1618,8 +1845,9 @@
       align-items: baseline;
       gap: 0.125rem 1.5rem;
       > h1 { flex: 1 1 60% }
-      > p { display: flex; align-items: baseline; gap: 0.5rem; margin: 0 0 0 auto; white-space: nowrap; > b { font-weight: var(--font-weight-semibold) } > span { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) } }
-      @variant under { > h1 { flex-basis: 100% } > p { margin-left: 0 } }
+      > p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin: 0 0 0 auto; white-space: nowrap; > b { font-weight: var(--font-weight-semibold) } > span { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) } }
+      @media (max-height: 35rem) { > p { margin-left: 0; white-space: normal } }
+      @variant under { > h1 { flex-basis: 100% } > p { margin-left: 0; white-space: normal } }
     }
   }
   /* What goes on past its right edge fades there. */
@@ -1731,6 +1959,13 @@
       > li { grid-template-columns: 1rem minmax(min-content, 1fr) fit-content(60%) }
       :is([data-part=name], [data-part=says]) { overflow-wrap: break-word }
     }
+    /* What a plan goes through is said in sentences, each with its time right after it. */
+    [data-step=planning] & {
+      gap: 0.625rem;
+      > li { grid-template-columns: 1rem auto minmax(max-content, 1fr) }
+      [data-part=name] { font-weight: 400; > b { font-weight: var(--font-weight-medium) } }
+      [data-part=says] { text-align: left }
+    }
     /* What the owner expected is a sentence of theirs, and not the name of a thing. */
     [data-step=result] & {
       gap: 0.375rem;
@@ -1742,6 +1977,82 @@
       }
     }
   }
+  /* What holds the order, then the ways out, over all the rest of its page and as wide. */
+  .order-held {
+    @media (max-height: 35rem) {
+      [data-part=order-part] { padding-top: 0.625rem; gap: 0.375rem }
+    }
+    p { margin: 0 }
+    [data-step=held] > :is(p, blockquote) { max-width: var(--line); text-wrap: pretty }
+    [data-step=held] > .order-facts { max-width: 26.25rem }
+    [data-part=seen] { font-size: 0.78125rem; line-height: 1.125rem; color: var(--muted-foreground) }
+    blockquote { margin: 0; padding: 0.625rem 0.875rem; border-radius: var(--radius-card); background: var(--secondary); font: 0.78125rem/1.25rem var(--font-mono); white-space: pre-wrap }
+    + .order-body { @variant beside { margin-top: 1.5rem; border-top: 1px solid var(--border) } }
+    /* The last words of its agent come after it there. */
+    @variant under { order: 3; margin-bottom: 0.375rem; border-bottom: 1px solid var(--border) }
+  }
+  .order-ways {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    > li { padding-block: 0.875rem; &:first-child { padding-top: 0 } }
+    > li + li { border-top: 1px solid var(--border) }
+  }
+  .order-way {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 1.25rem;
+    > * { grid-column: 1; min-width: 0 }
+    > h3 { font-size: 0.875rem; line-height: 1.25rem; font-weight: var(--font-weight-semibold); color: var(--foreground) }
+    > p { color: var(--muted-foreground); text-wrap: pretty; &:empty { display: none } }
+    > [data-variant] { grid-area: 1 / 2 / span 4; min-width: 9.375rem }
+    &[data-command] > [data-variant] { align-self: end }
+    /* What its owner writes takes the whole width: its act is beside what is said under it. */
+    &:is(form) {
+      > :is(h3, div:not([data-part])) { grid-column: 1 / -1 }
+      > div:not([data-part]) { margin-block: 0.375rem }
+      > :is([data-variant], [data-part=late]) { grid-area: auto / 2; min-width: 0 }
+    }
+    [data-part=late] { display: flex; gap: 0.5rem }
+    @media (width < 56.25rem), (pointer: coarse) {
+      grid-template-columns: minmax(0, 1fr);
+      > [data-variant] { grid-area: auto; justify-self: start; margin-top: 0.75rem; min-height: 2.75rem }
+      &[data-command] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        > :is(h3, p, [data-part=waiting-line]), .order-command > pre { flex-basis: 100%; min-width: 0 }
+        .order-command { display: contents }
+        > [data-variant] { margin-top: 0; align-self: center }
+      }
+      &:is(form) > :is([data-variant], [data-part=late]) { grid-area: auto; justify-self: stretch; margin-top: 0.5rem }
+    }
+  }
+  .order-command {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+    > pre {
+      &[data-before], &[data-after] { mask: linear-gradient(to right, transparent, currentColor var(--before, 0px), currentColor calc(100% - var(--after, 0px)), transparent) }
+      &[data-before] { --before: 1.25rem }
+      &[data-after] { --after: 1.75rem }
+      flex: 0 1 auto;
+      min-width: 0;
+      margin: 0;
+      padding: 0.5625rem 0.875rem;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      border-radius: var(--radius-card);
+      background: var(--secondary);
+      font: 0.78125rem/1.25rem var(--font-mono);
+      white-space: pre;
+    }
+  }
   /* What a review found, under what it says of the version. */
   .order-found {
     display: grid;
@@ -1751,6 +2062,17 @@
     ul { display: grid; gap: 0.75rem; margin: 0; padding: 0; list-style: none }
     b { font-weight: var(--font-weight-medium) }
     p { max-width: var(--line); text-wrap: pretty }
+  }
+  /* What became of the corrections that left. Under a finger each line that is there takes its height. */
+  [data-part=handled] {
+    display: grid;
+    gap: 0.5rem;
+    li > [data-part=says] { white-space: nowrap }
+    @media (pointer: coarse) {
+      gap: 0.125rem;
+      > ul { gap: 0 }
+      li { align-items: center; min-height: 2.75rem; > :first-child { margin: 0 } > button { min-height: 2.75rem } }
+    }
   }
   .order-spent {
     width: 100%;
@@ -1766,6 +2088,7 @@
 
   .order-margin {
     @variant beside {
+      position: relative;
       /* The ground of the bar. */
       --background: var(--surface-subtle);
       --secondary: var(--rail);
@@ -1782,6 +2105,13 @@
       [data-talk] & { position: sticky; top: 0; align-self: start; height: 100cqh }
     }
     @variant under { display: contents }
+  }
+  /* What is said of a line stands level with it, and over the foot while the line is lower than that. */
+  [data-part=levels] {
+    display: none;
+    @variant beside { display: block; position: absolute; inset: 0 var(--inset); pointer-events: none; [data-talk] & { display: none } }
+    > span { position: absolute; inset-inline: 0; display: flex; flex-direction: column; justify-content: flex-end }
+    [data-part=remark] { position: sticky; bottom: var(--over); pointer-events: auto }
   }
   .order-who {
     > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; min-height: 1.5rem }
@@ -1864,7 +2194,7 @@
   @variant under {
     .order-steps { order: 2 }
     .order-body { order: 4 }
-    [data-talk] :is(.order-head, .order-steps, .order-body) { display: none }
+    [data-talk] :is(.order-head, .order-steps, .order-held, .order-body) { display: none }
   }
 
   [data-part=act] {
@@ -1957,8 +2287,8 @@
     padding: 0.75rem var(--inset) 1rem;
     &::before { height: 0.75rem }
     &:not(:focus-within) :not([data-part=follow-latest], ol *) { scroll-margin-block: var(--end) calc(-1 * var(--end)) }
-    &[data-hides=field] > :not([data-part=act], [data-part=call]), &[data-hides=act] > [data-part=act] { display: none }
-    &[data-hides=field] > [data-part=act] { margin-top: 0 }
+    &[data-hides=field] > :not([data-part=act], [data-part=call], :focus-within), &[data-hides=act] > [data-part=act] { display: none }
+    &[data-hides=field] > :not(:focus-within) + [data-part=act] { margin-top: 0 }
     &[data-ready] [data-part=does] > [data-variant=default]:not(:disabled, [aria-disabled=true]:not([data-waiting])) {
       --press-main: var(--press);
       border-color: var(--control-edge);
@@ -1973,6 +2303,7 @@
       --secondary: var(--rail);
       --accent: var(--rail);
       order: 5;
+      .order-one:has(> .order-sheet > .undo) & { margin-top: 0 }
       padding: 0.625rem max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
       border-top: 1px solid var(--border);
       &::before { display: none }
@@ -1990,6 +2321,8 @@
   }
   /* What its act waits for stands over it: the act stays where it was pressed. */
   [data-part=act] > [data-part=waiting-line] { order: 0; flex: none; align-self: stretch; margin: 0; font-size: 0.78125rem; line-height: 1.125rem; @variant under { padding-inline: 0.25rem } }
+  .order-way > [data-part=waiting-line] { order: 0; align-self: start; margin: 0 }
+  @variant upright { .order-way > [data-part=waiting-line][role=alert] { min-height: 2lh; align-items: end } }
   [data-part=does] > [data-variant] { min-height: 2.5rem; white-space: normal }
   /* An act stays on one line. Without the room for it, that it leads to GitHub is heard, and its arrow shows it. */
   [data-part=does] [data-part=where] {
@@ -2096,11 +2429,11 @@
   /* What is off, or has left, and keeps the focus is at half strength, its ring too. Ink leaves it at 3:1. */
   :is([data-variant=ghost], [data-variant=link], [data-disabled]):where([aria-disabled=true]:not([data-waiting])), [data-left] > .work { outline-color: var(--foreground) }
   /* A choice and a text show it on their box. */
-  .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request) textarea:focus-visible { outline: none }
+  .choice-row :is(input, textarea):focus-visible, :is(.composer-box, .field-box, .request, [data-part=remark]) textarea:focus-visible { outline: none }
   .choice-row:has(input:focus-visible) { position: relative; outline: 2px solid var(--ring); outline-offset: 2px }
   /* The hand has just picked it, or was on what a question replaced: it knows where it is. */
   [data-pointer-focus] :is(.choice-row:has(input:focus-visible), [data-part=ask-decision] h2) { outline: none }
-  :is(.choice-row, .composer-box, .field-box):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
+  :is(.choice-row, .composer-box, .field-box, [data-part=remark]):has(textarea:focus-visible) { outline: 2px solid var(--ring); outline-offset: -1px }
   /* A request has no box: its ring is as low as its line, and goes around it once the system asks for more contrast. */
   .request:has(textarea:focus-visible)::after {
     content: "";
@@ -2139,6 +2472,8 @@
     background-color: var(--surface-strong);
   }
   :is(main, [role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { outline: none }
+  /* What a finger opens takes the focus itself, until the keyboard goes to one of its lines or of its buttons. */
+  :is([role=menu], [role=alertdialog]):focus-visible { outline: none }
   :is([role=tabpanel], ul[tabindex="0"], [data-part=subject]):focus-visible { box-shadow: inset 0 1px var(--foreground) }
   [data-part=split] > :has(> main:focus-visible:not([data-pointer-focus]))::before {
     content: "";
@@ -2159,6 +2494,7 @@
   @media (pointer: coarse) {
     :is([data-variant], [data-part=follow-latest]) { min-width: 2.75rem; min-height: 2.75rem }
     [data-part=phone-page] > * > div + div > button { min-height: 3rem }
+    .order-way:not([data-command]) > [data-variant=default] { min-height: 3rem }
     :is(select, input:not([type=checkbox], [type=radio], [type=file], [aria-hidden]), label:has(> :is([type=checkbox], [type=radio]))) { min-height: 2.75rem }
     :is(summary, [role=option]) { padding-block: 0.75rem }
     :is(select, textarea, input):not([hidden]) { font-size: 1rem; line-height: 1.5rem }
@@ -2205,7 +2541,8 @@
       /* What is pinned at the foot of the day would stop over its padding. */
       [data-part=day] { --foot: 0px; padding-bottom: 0 }
       /* The head of a page leaves its room to what is being written, and a press on what sends it moves nothing. */
-      #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea) aside > .gutter { @apply sr-only }
+      .foot:has([data-part=send-back]) { padding-block: 0.25rem }
+      #app:has(:is(.foot, form, article, [data-part=remark], [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea) aside > .gutter { @apply sr-only }
       /* What comes under the bar too. A screen reader still reads both. */
       #app:has(:is(.foot, form, article, [data-part=ask-decision]):is(:focus-within, [data-writes]) textarea, input:is(:focus, [data-writes])) .notice { @apply sr-only }
       /* A message is one row, with its act at its right. What stops it is said over it, what only waits is not drawn. */
@@ -2354,6 +2691,10 @@
 }
 @keyframes half {
   50% { opacity: 0.5 }
+}
+/* The time that is left to take something back (`undo.tsx`). */
+@keyframes spend {
+  to { scale: 0 1 }
 }
 /* A press on what has just taken the place of another act was meant for that one. */
 @keyframes fall {

@@ -248,13 +248,16 @@ export interface AgentPull {
 
 const pullUrlPattern = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
 
+/** The pull request that a link names. */
+export function pullAt(url?: string | null): AgentPull | null {
+  const match = url && pullUrlPattern.exec(url);
+  return match ? { repo: match[1], number: Number(match[2]), url } : null;
+}
+
 /** The pull request that a thread holds, when its link names the same one. */
-export function memberPull(member: Member): AgentPull | null {
-  const pr = member.pr;
-  if (!pr?.url) return null;
-  const match = pullUrlPattern.exec(pr.url);
-  if (!match || Number(match[2]) !== pr.number) return null;
-  return { repo: match[1], number: pr.number, url: pr.url };
+export function memberPull({ pr }: Member): AgentPull | null {
+  const pull = pullAt(pr?.url);
+  return pull?.number === pr?.number ? pull : null;
 }
 
 /** The row of « Mes PR » that shows a pull request, and the key of its group. */

@@ -69,7 +69,7 @@ export function useBack(open: number | boolean, back: () => void, over: boolean 
     if (!shown) return;
     const layer = { steps: 0, back: () => leave(), over: over === true };
     own.current = layer;
-    /** A page can open again under the list that restored it. Back still closes the list first. */
+    /** The workspace can come back in the same drawing as an exchange over it, or under the list that restored a page. Back still closes what is over it first. */
     const cover = over === 'sheet' ? layers.findIndex((one) => one.over) : -1;
     if (over === 'page') layers.unshift(layer);
     else if (cover >= 0) layers.splice(cover, 0, layer);
@@ -79,12 +79,12 @@ export function useBack(open: number | boolean, back: () => void, over: boolean 
       layers.splice(layers.indexOf(layer), 1);
       settle();
     };
-  }, [shown]);
+  }, [shown, over]);
   useLayoutEffect(() => {
     if (!own.current) return;
     own.current.steps = Number(open);
     settle();
-  }, [open]);
+  }, [open, over]);
 }
 
 /** The same, from inside what covers the page and is only drawn while it is open. */

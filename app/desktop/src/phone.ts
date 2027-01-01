@@ -1,4 +1,4 @@
-import { reveal } from './inView.ts';
+import { reveal, showRemark } from './inView.ts';
 
 /** What Fleet runs on: null on a computer. A phone reads Fleet through the computer that it is paired with. */
 export type Status = { paired: false } | { paired: true; name: string } | null;
@@ -23,14 +23,15 @@ export function statusOf(reply: unknown): Status {
 export const away = () => !!host && document.hidden;
 
 /**
- * The button that does what a field is written for: the first filled one after it in its box, its card, its form or its
- * dialog, or the first one under a question, filled once it has its answer. One above it answers something else.
+ * The button that does what a field is written for: the first one after it that is filled, or that sends its form, in its
+ * box, its card or its dialog, or the first one under a question, filled once it has its answer. One above it answers
+ * something else, and a correction has none: one act sends them all.
  */
 export const actOf = (field: Element) =>
   [
     ...(field
-      .closest('.composer-box, [data-part=ask-decision], [role=dialog], [role=alertdialog], form, article')
-      ?.querySelectorAll<HTMLElement>('[data-variant=default], [role=alertdialog] [data-variant=destructive], [data-part=ask-decision] .acts button') ?? []),
+      .closest('.composer-box, [data-part=remark], [data-part=ask-decision], [role=dialog], [role=alertdialog], form, article')
+      ?.querySelectorAll<HTMLElement>('[data-variant=default], [type=submit], [role=alertdialog] [data-variant=destructive], [data-part=ask-decision] .acts button') ?? []),
   ].find((act) => field.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 /**
@@ -41,6 +42,8 @@ export const actOf = (field: Element) =>
 export function showField() {
   const field = document.activeElement;
   if (!(field instanceof HTMLElement && field.matches('input, textarea'))) return;
+  const card = field.closest<HTMLElement>('[data-part=remark]');
+  if (card) return showRemark(card);
   const act = actOf(field);
   const acts = act?.closest<HTMLElement>('.acts');
   const end = (part: Element) => part.getBoundingClientRect().bottom;

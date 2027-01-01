@@ -159,8 +159,21 @@ export async function visit(page: Page, view: View | 'Aujourd’hui') {
     await otherViews(page).click();
     await viewOf(page, view).click();
   }
+  if (view === 'Usine' && await projectPage(page).isVisible()) {
+    await expect(here(page)).toHaveText(await projectPage(page).getByRole('heading', { level: 1 }).innerText());
+    return;
+  }
   await expect(here(page)).toHaveText(new RegExp(view === 'Usine' ? '^(Usine|Nouveau travail)' : `^${view}`));
 }
+export const projectPage = (page: Page) => page.locator('[data-part=project]:visible');
+
+export async function toProject(page: Page, name = 'web') {
+  await page.getByRole('button', { name: /^Projets/ }).click();
+  await page.getByRole('menuitem').filter({ hasText: name }).click();
+  await expect(projectPage(page).getByRole('heading', { level: 1 })).toHaveText(name);
+  return projectPage(page);
+}
+
 /** Reads the menu of the other views, then shuts it. */
 async function inViews(page: Page, read: () => Promise<void>) {
   await toTools(page);
@@ -1123,7 +1136,7 @@ export function shapes(page: Page) {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||

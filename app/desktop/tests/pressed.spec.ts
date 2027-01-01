@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { order } from './factory';
 import { small } from './phone';
 import { entries } from './queue';
-import { find, open, poll, stopped, visit } from './rig';
+import { find, open, poll, stopped, visit, projectPage, toProject } from './rig';
 import { act, look, other, sheet, up } from './sheet';
 import type { FullOrder, Improvement, Study } from '../src/factory';
 
@@ -10,7 +10,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 
 const now = Date.parse('2026-12-15T10:00:00Z');
 const why = 'the logic review failed 2 times: no login. Mend it, then `fleet order retry export`';
-const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true });
+const view = (page: Page) => page.getByRole('region', { name: 'Usine', exact: true }).or(projectPage(page));
 /** The button whose own press is on its way. */
 const waits = (page: Page) => page.locator('button[data-waiting]');
 /** The mark on a button. What goes on has its own, beside its words, as a step of an order does. */
@@ -34,7 +34,7 @@ const found: Improvement = {
 /** The page of the study, whose acts lead nowhere: one starts it, one puts aside what it proposes. */
 async function studied(page: Page) {
   const rig = await factory(page, [], { every: 10, unread: 3, last: null, improvements: [found] });
-  await view(page).getByRole('button', { name: /^Améliorer/ }).click();
+  await toProject(page);
   return rig;
 }
 
@@ -50,7 +50,7 @@ test('What goes on turns beside its words, as long as Fleet can say so', { tag: 
   await turns(marks('starts'));
   await expect(marks('asks')).toHaveCount(0);
   await look(page, 'Ordre asks');
-  await expect(act(page)).toContainText(/a échoué 2 fois/);
+  await expect(sheet(page)).toContainText('La relecture n’a pas pu se faire, deux fois');
   await expect(sheet(page).locator('[data-part=turning]')).toHaveCount(0);
   await look(page, 'Ordre starts');
   await expect(act(page)).toContainText('Son agent démarre.');
@@ -91,6 +91,7 @@ test('A press shows on its own button once its answer is late, and moves nothing
   const { holdRequest, chat } = await studied(page);
   const other = view(page).getByRole('button', { name: 'Lancer sur web' });
   const places = async () => [await view(page).getByRole('button', { name: 'Analyser maintenant' }).or(waits(page)).boundingBox(), await other.boundingBox()];
+  await view(page).getByRole('button', { name: 'Analyser maintenant' }).scrollIntoViewIfNeeded();
   const before = await places();
   const ink = await other.evaluate((el) => getComputedStyle(el).color);
   const ground = await view(page).getByRole('button', { name: 'Analyser maintenant' }).evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -160,6 +161,7 @@ test('The word of a wait shows where it has room beside its mark, and nowhere el
   await expect(view(page).getByRole('alert')).toHaveText('Pas parti : Fleet ne répond pas. Rien n’a changé.');
   await expect(waits(page)).toHaveCount(0);
 
+  await projectPage(page).getByRole('button', { name: 'Usine' }).click();
   await view(page).getByRole('button', { name: 'Nouveau travail' }).click();
   const form = view(page).getByRole('form', { name: 'Nouveau travail' });
   await form.getByLabel('Demande').fill('Réparer la redirection après la connexion');
@@ -175,7 +177,7 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
   test.describe(where, () => {
     test.use(screen);
     for (const [name, word, own] of [
-      ['Relancer', 'Relance…', { who: 'owner', hold: why, action: why }],
+      ['Relancer la relecture', 'Relance…', { who: 'owner', hold: why, action: why }],
       ['Faire vérifier', 'Demande…', { who: 'owner', hold: contested, action: contested }],
       ['Reprendre', 'Reprise…', { acts: ['resume'] }],
     ] as [string, string, Partial<FullOrder>][])
@@ -183,7 +185,7 @@ for (const [where, screen] of [['a desk', {}], ['a phone', small]] as const)
         const { holdRequest } = await factory(page, [order('export', 'reviewing', now, { title: 'Exporter', ...own })]);
         await look(page, 'Exporter');
         holdRequest('order');
-        await act(page).getByRole('button', { name, exact: true }).click();
+        await sheet(page).getByRole('button', { name, exact: true }).click();
         await expect(waits(page)).toHaveAccessibleName(word);
         expect(await seen(page)).toEqual({ shows: true, inside: true, centred: true });
       });

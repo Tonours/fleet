@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import { StatusLabel } from '#components/status-label';
 import { Button } from '#components/ui/button';
 
-/** Copy a text. It says so only once the system has taken it, and shows the text when it refuses. */
-export function CopyButton({ value, label, compact = false }: { value: string; label: string; compact?: boolean }) {
+/** Copy a text. It says so only once the system has taken it, and shows the text when it refuses. `inPlace`, it says so itself, as wide. */
+export function CopyButton({ value, label, compact = false, inPlace = false }: { value: string; label: string; compact?: boolean; inPlace?: boolean }) {
   const [result, report] = useState<{ value: string; ok: boolean }>();
   // A refresh can bring another text under the same button.
   const state = result?.value === value ? result.ok : undefined;
@@ -31,9 +31,14 @@ export function CopyButton({ value, label, compact = false }: { value: string; l
         onClick={() => void copy()}
       >
         {state ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-        {!compact && label}
+        {!compact && (
+          <span className="grid *:col-start-1 *:row-start-1">
+            <span className={inPlace && state ? 'invisible' : undefined}>{label}</span>
+            {inPlace && state && <span>Copié</span>}
+          </span>
+        )}
       </Button>
-      <span aria-live="polite" className="min-w-0 text-xs">
+      <span aria-live="polite" className={inPlace && state ? 'sr-only' : 'min-w-0 text-xs'}>
         {state === true && 'Copié'}
         {state === false && (
           <StatusLabel tone="warning">

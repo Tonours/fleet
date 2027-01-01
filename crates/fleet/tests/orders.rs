@@ -4629,6 +4629,10 @@ fn a_change_handed_over_whose_check_fails_still_wakes_its_agent() {
             )
             .expect("answered");
         assert_eq!(as_state(ThreadState::Working), runs);
+        // `fleet resume` would not wake it before the review ends.
+        env.storage.set_paused(true).expect("paused");
+        assert_eq!(as_state(ThreadState::Sleeping), runs);
+        env.storage.set_paused(false).expect("resumed");
         assert_eq!(as_state(ThreadState::Failed)["who"], "owner");
 
         alive.kill().expect("killed");
@@ -7642,7 +7646,11 @@ const MATRIX: [(&str, i64, &str); 3] = [
 
 /// An order handed over, whose review finds nothing once it runs.
 async fn handed_to_macos() -> Reviewed {
-    let made = Reviewed::on(&archived_last(), None).await;
+    handed_to_macos_by(&archived_last()).await
+}
+
+async fn handed_to_macos_by(recipe: &str) -> Reviewed {
+    let made = Reviewed::on(recipe, None).await;
     made.reports("logic", Some(&report(&[], "")));
     made.line.answer(&[needs_macos(&made.line, &MATRIX)]);
     let said = json!({"checks": "c", "spec": "s", "noThreat": "none"});
@@ -7814,8 +7822,17 @@ fn what_its_agent_can_give_wakes_it_while_other_checks_still_run() {
 #[test]
 fn while_checks_and_an_earlier_review_run_github_is_next_and_nothing_is_told() {
     run(async {
-        for handed in [true, false] {
-            let made = handed_to_macos().await;
+        for (handed, green) in [(true, false), (false, false), (false, true)] {
+            let logic = r#"{"name":"review.logic","from":"reviewer"}"#;
+            let spec = r#"{"name":"review.spec","from":"author"}"#;
+            let recipe = archived_last();
+            assert!(recipe.contains(&format!("{logic},{spec}")));
+            let made = if green {
+                let first = format!("{spec},{logic}");
+                handed_to_macos_by(&recipe.replace(&format!("{logic},{spec}"), &first)).await
+            } else {
+                handed_to_macos().await
+            };
             let env = &made.line.env;
             let order = env.storage.order(&made.line.id);
             let order = order.expect("read").expect("order");
@@ -7844,6 +7861,22 @@ fn while_checks_and_an_earlier_review_run_github_is_next_and_nothing_is_told() {
             assert!(action(&shown).starts_with("checks.required: "), "{shown}");
             assert!(shown["hold"].is_null(), "{shown}");
             assert!(wakes(env).is_empty() && told(env).is_empty());
+
+            if green {
+                // Its checks pass, then Fleet is paused: only the review keeps its agent asleep.
+                let passed = [("macos", 15, "SUCCESS")];
+                made.line.answer(&[needs_macos(&made.line, &passed)]);
+                let given = |shown: &Value| state_of(shown, "checks.required") == "given";
+                made.asleep(given).await;
+                env.storage.set_paused(true).expect("paused");
+                let shown = made.asleep(|_| true).await;
+                assert_eq!(state_of(&shown, "review.spec"), "missing");
+                let runs = json!({"who": "fleet", "action": "review.logic: round 1 runs"});
+                assert_eq!(shown["next"], runs);
+                env.storage.set_paused(false).expect("resumed");
+                assert_eq!(made.asleep(|_| true).await["next"], runs);
+                assert!(wakes(env).is_empty(), "the review still runs");
+            }
 
             alive.kill().expect("killed");
             alive.wait().expect("ended");

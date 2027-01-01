@@ -666,6 +666,7 @@ pub(super) fn socket_methods(deps: MethodDeps<'_>) -> Methods {
             Rc::clone(&storage),
             Rc::clone(&dispatcher),
             config.binaries.git.clone(),
+            options.data_dir.join("draft-change"),
         ));
         methods.insert(
             super::draft_change::METHOD.into(),

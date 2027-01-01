@@ -2339,14 +2339,18 @@ mod health_tests {
 /// `desktop-access` waits for files. The caller is verified again after it.
 #[cfg(test)]
 mod access_recheck_tests {
-    use super::super::{desktop_access, desktop_blockages};
+    use super::super::{desktop_access, desktop_blockages, draft_change};
     use super::*;
     use crate::harness::run::Tracker;
     use crate::peer::native::{NativeError, ProcessInfo, ProcessTable, SnapshotReader};
 
     const PRIVATE: &str = "private-payload";
     /// The methods that wait outside the daemon before they answer.
-    const METHODS: [&str; 2] = [desktop_access::METHOD, desktop_blockages::METHOD];
+    const METHODS: [&str; 3] = [
+        desktop_access::METHOD,
+        desktop_blockages::METHOD,
+        draft_change::METHOD,
+    ];
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum During {
@@ -2669,6 +2673,8 @@ mod access_recheck_tests {
                     (desktop_access::METHOD, false, true),
                     (desktop_blockages::METHOD, true, false),
                     (desktop_blockages::METHOD, false, true),
+                    (draft_change::METHOD, true, false),
+                    (draft_change::METHOD, false, true),
                     ("desktop-attention", true, true),
                 ] {
                     let mut client = UnixStream::connect(&path).await.unwrap();

@@ -44,6 +44,35 @@ pub struct AgentChange {
     files: Option<Vec<AgentChangeFile>>,
 }
 
+fn is_bidi(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+fn clean_inline(text: &str, max_bytes: usize) -> bool {
+    text.len() <= max_bytes && !text.chars().any(|c| c.is_control() || is_bidi(c))
+}
+
+fn clean_patch(text: &str) -> bool {
+    let mut chars = 0usize;
+    for c in text.chars() {
+        if c == '\r' || is_bidi(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
+            return false;
+        }
+        chars += 1;
+        if chars > 4000 {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_oid(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn agent_change(value: serde_json::Value) -> Result<AgentChange, Failure> {
     let view: AgentChange = serde_json::from_value(value).map_err(|_| Failure::Invalid)?;
     let valid_state = matches!(
@@ -57,15 +86,23 @@ fn agent_change(value: serde_json::Value) -> Result<AgentChange, Failure> {
         let Some(files) = &view.files else {
             return Err(Failure::Invalid);
         };
-        if view.base.is_none()
-            || view.head.is_none()
+        if !view.base.as_deref().is_some_and(is_oid)
+            || !view.head.as_deref().is_some_and(is_oid)
+            || !view.at.as_deref().is_some_and(|s| clean_inline(s, 64))
             || view.uncommitted.is_none()
+            || !view.page.is_some_and(|p| (1..=150).contains(&p))
+            || !view.total.is_some_and(|t| t <= 3000)
+            || view.more.is_none()
+            || view.partial.is_none()
             || files.len() > 20
             || !files.iter().all(|f| {
-                f.path.len() <= 1024
-                    && f.previous_path.as_ref().is_none_or(|p| p.len() <= 1024)
-                    && f.status.len() <= 64
-                    && f.patch.as_ref().is_none_or(|p| p.chars().count() <= 4000)
+                clean_inline(&f.path, 1024)
+                    && f.previous_path
+                        .as_deref()
+                        .is_none_or(|p| clean_inline(p, 1024))
+                    && clean_inline(&f.status, 64)
+                    && f.patch.as_deref().is_none_or(clean_patch)
+                    && (!f.secret || f.patch.is_none())
             })
         {
             return Err(Failure::Invalid);
@@ -1142,6 +1179,18 @@ mod tests {
         let mut oversized = ok.clone();
         oversized["files"][0]["patch"] = json!("x".repeat(4001));
         assert!(agent_change(oversized).is_err());
+        let mut bidi_path = ok.clone();
+        bidi_path["files"][0]["path"] = json!("src/\u{202E}a.rs");
+        assert!(agent_change(bidi_path).is_err());
+        let mut bidi_patch = ok.clone();
+        bidi_patch["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\u{2066}x");
+        assert!(agent_change(bidi_patch).is_err());
+        let mut ctrl_patch = ok.clone();
+        ctrl_patch["files"][0]["patch"] = json!("@@ -1 +1 @@\n+\x1b[31mx");
+        assert!(agent_change(ctrl_patch).is_err());
+        let mut secret_leak = ok.clone();
+        secret_leak["files"][0]["secret"] = json!(true);
+        assert!(agent_change(secret_leak).is_err());
         let mut too_many = ok;
         too_many["files"] = json!(vec![too_many["files"][0].clone(); 21]);
         assert!(agent_change(too_many).is_err());

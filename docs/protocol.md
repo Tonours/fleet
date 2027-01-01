@@ -490,9 +490,11 @@ sends nothing to any agent, and never polls.
 Pass `epoch`, exact `thread` id and optional `page` (`1` to `150`, default `1`). The thread must
 have been started and still be held by Fleet (live, or resolved with a kept worktree); a thread
 placed on another machine is forwarded through `machine-call`. Anything else returns `state:
-"refused"` without details. A held thread whose worktree was removed returns `state: "gone"`. A
-remote machine that does not answer, runs an older daemon without the method, or a local read that
-exceeds its time or process budget returns `state: "unavailable"`.
+"refused"` without details. A held thread whose worktree was removed returns `state: "gone"`,
+except while the thread is still `starting`, where an uncreated folder returns `state:
+"unavailable"`. A remote machine that does not answer, runs an older daemon without the method,
+returns a malformed reply, or a local read that exceeds its time or process budget returns `state:
+"unavailable"`.
 
 When `state` is `"ok"`, the reply includes `version` (`1`), `at`, `base` (merge-base commit SHA
 with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted` (boolean),
@@ -500,12 +502,19 @@ with the thread's base branch), `head` (current `HEAD` commit SHA), `uncommitted
 (up to 1,024 UTF-8 bytes), `previousPath` (on renames and copies, else `null`), `status`
 (`added`, `modified`, `removed`, `renamed`, `copied`, `changed` or `untracked`), `additions`,
 `deletions`, `partial`, `patch` (unified diff hunks up to 4,000 characters, `null` when omitted),
-`binary`, `tooLarge` and `secret`. Untracked non-ignored files are listed; ignored files never are.
+`binary`, `tooLarge` and `secret`. Untracked non-ignored files are listed; files ignored by
+`.gitignore`, the repository's `info/exclude` or the owner's global ignore file are never listed.
 Bidirectional marks and control characters are stripped from paths and patches (keeping `\n` and
-`\t` in patches). Symbolic links are never followed outside the worktree, secret paths (`.env`,
-private keys, credential files) return only their name with `secret: true` and `patch: null`, and
-Git runs with `GIT_OPTIONAL_LOCKS=0` and all repository-configured hooks, filters, external diff,
-textconv, pager, fsmonitor and submodule commands disabled.
+`\t` in patches) and re-verified on replies forwarded from remote machines. Symbolic links are
+never followed outside the worktree. Only identity reads (`rev-parse`, `merge-base`, worktree
+registration) touch the repository itself; listing and diffing run against a private minimal
+`GIT_DIR` written by Fleet, and patches are computed in a private `GIT_WORK_TREE` populated with
+no-follow regular-file reads, so no repository-configured hook, filter, external diff, textconv,
+pager, fsmonitor, promisor, alias or submodule command can run, and `.git/index` is never written.
+Secret redaction (`secret: true`, `patch: null`) is based on file names (`.env`, `.env-*`,
+`.dev.vars`, `*.tfvars`, private keys, credential files, `.cargo/credentials*` — not
+`.cargo/config.toml`) and on files whose blob equals a secret path's blob at the base or head; it
+does not detect secrets newly written or rewritten under an ordinary file name.
 
 Clients negotiate `desktop-agent-change` from `hello.methods`, so older windows, daemons and
 remote machines continue to operate without it.

@@ -5,6 +5,7 @@ mod media;
 pub(super) use media::decode as decode_png;
 mod observation;
 mod personal;
+pub(crate) use personal::{cut_bytes, is_bidi};
 mod publication;
 mod retirement;
 mod review_request;

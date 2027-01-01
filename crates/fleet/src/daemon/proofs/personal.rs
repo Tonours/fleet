@@ -77,7 +77,7 @@ const DEMO: &str = "query Preview($owner:String!,$name:String!,$number:Int!) {
   }
 }";
 
-fn is_bidi(c: char) -> bool {
+pub(crate) fn is_bidi(c: char) -> bool {
     matches!(
         c,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
@@ -111,7 +111,7 @@ fn https_url(v: &Value) -> Value {
     Value::String(u.to_owned())
 }
 
-fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
+pub(crate) fn cut_bytes(s: &str, max: usize) -> (&str, bool) {
     if s.len() <= max {
         return (s, false);
     }

@@ -708,6 +708,8 @@ fn stage_page_work(
                         }
                         if *tracked {
                             copied.map_or(StagedSlot::None, |_| StagedSlot::Tracked(wt))
+                        } else if has_sb && copied.is_none() {
+                            StagedSlot::None
                         } else {
                             StagedSlot::Untracked(bytes)
                         }
@@ -1657,6 +1659,28 @@ fn unquote_git_path(bytes: &[u8]) -> Option<(Vec<u8>, &[u8])> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_untracked_file_that_cannot_be_compared_with_the_secrets_shows_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, scratch) = (root.path().join("d"), root.path().join("s".repeat(200)));
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(&scratch).unwrap();
+        let length = libc::PATH_MAX as usize - root.path().as_os_str().len() - 100;
+        let mut rel = vec!["p".repeat(200); (length - 1) / 201].join("/");
+        rel.push('/');
+        rel.push_str(&"f".repeat(length - rel.len()));
+        let file = dir.join(&rel);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "token").unwrap();
+        for (known, shows) in [(false, true), (true, false)] {
+            let specs = [(rel.clone().into_bytes(), false, 3)];
+            let (slots, to_hash) = stage_page_work(&dir, &scratch, &specs, known).unwrap();
+            assert!(to_hash.is_empty());
+            assert_eq!(matches!(slots[0], StagedSlot::Untracked(_)), shows);
+            fs::remove_dir_all(scratch.join("work")).unwrap();
+        }
+    }
 
     #[test]
     fn secret_paths_match_env_keys_and_credentials_without_false_positives() {

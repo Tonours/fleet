@@ -1011,3 +1011,448 @@ test('Point 5 · Reviews keeps its text and À vérifier filters when opening a 
   await expect(list.locator('button[data-item]')).toHaveCount(2);
   await expect(list.getByRole('button', { name: /Guide page 22/ })).toBeFocused();
 });
+
+test('Review content P1 & P2 · colleague PR reuses own-PR parts in order, opens check links, and stays strictly read-only without demo calls', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  const calls: Record<string, unknown>[] = [];
+  await open(
+    page,
+    (board) => setupReview(board, { head, alsoInMerge: true }),
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal) {
+            calls.push(q.personal as Record<string, unknown>);
+            return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+          }
+          return handle(q);
+        };
+      },
+    },
+  );
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __TAURI_INTERNALS__: { invoke: (name: string, args: Record<string, unknown>) => Promise<unknown> };
+      __opened?: string[];
+    };
+    const orig = w.__TAURI_INTERNALS__.invoke;
+    w.__opened = [];
+    w.__TAURI_INTERNALS__.invoke = (name, args) =>
+      name === 'open_web_link' ? Promise.resolve(w.__opened!.push(String(args.url))) : orig(name, args);
+  });
+
+  await visit(page, 'Reviews');
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+
+  // Same step order as own PR (ask -> building -> checking -> reviewing -> description -> ready), without Démo or Fusion.
+  const stepIds = await sheet.locator('[data-to]').evaluateAll((els) => els.map((el) => el.getAttribute('data-to')));
+  expect(stepIds).toEqual(['ask', 'building', 'checking', 'reviewing', 'description', 'ready']);
+
+  // Valid check link opens in browser.
+  const checkLink = sheet.locator('[data-step=checking]').getByRole('link', { name: /Ouvrir le contrôle build/ });
+  await expect(checkLink).toBeVisible();
+  await checkLink.click();
+  expect(await page.evaluate(() => (window as unknown as { __opened: string[] }).__opened)).toEqual([
+    'https://github.com/atelier/docs/runs/1',
+  ]);
+
+  // Never calls demo, never offers owner-only write actions.
+  expect(calls.some((c) => c.demo)).toBe(false);
+  for (const forbidden of [/Fusionner/i, /Retirer/i, /Publier/i, /Partager/i, /Voir le résultat/i, /Chercher une démo/i, /Demander une relecture/i]) {
+    await expect(sheet.getByRole('button', { name: forbidden })).toHaveCount(0);
+    await expect(sheet.getByRole('link', { name: forbidden })).toHaveCount(0);
+  }
+});
+
+test('Review content P3 · refused shows a calm sentence with GitHub link and keeps what it knew; unavailable offers a way to read again; changed matches own PR', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  let mode: 'refused' | 'unavailable' | 'ok' | 'changed' = 'refused';
+  let detailCalls = 0;
+  await open(
+    page,
+    (board) => {
+      setupReview(board, {
+        head,
+        personalDetail: true,
+        extraRequests: [{ repo: 'atelier/docs', number: 18, title: 'Ancien démon indisponible', author: 'tom' }],
+      });
+      board.desktop.watch.push({
+        repo: 'atelier/docs',
+        number: 18,
+        sha: head,
+        seenSha: head,
+        seenAt: new Date(now - 2 * 60_000).toISOString(),
+        updatedAt: null,
+        state: 'done',
+      });
+    },
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (!q.personal) return handle(q);
+          if (!q.personal.files) detailCalls++;
+          if (mode === 'refused') return { version: 1, state: 'refused' } as ReturnType<typeof handle>;
+          if (mode === 'unavailable') return { version: 1, state: 'unavailable' } as ReturnType<typeof handle>;
+          if (mode === 'changed') return { version: 1, state: 'changed' } as ReturnType<typeof handle>;
+          return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+        };
+      },
+    },
+  );
+  await visit(page, 'Reviews');
+  const list = page.locator('[data-part=reviews-desk]');
+
+  // 1. refused on initial open: calm sentence with GitHub link, keeps what it knew, no error/Réessayer, no endless loader, no blank part.
+  await list.getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  await expect(sheet.locator('[data-part=review-refused]')).toBeVisible();
+  await expect(sheet.locator('[data-part=review-refused]')).toContainText(/en ton nom/i);
+  await expect(sheet.locator('[data-part=review-refused]').getByRole('link', { name: /Ouvrir la PR 17 sur GitHub/ })).toBeVisible();
+  await expect(sheet.getByText(/Lecture GitHub incomplète/)).toHaveCount(0);
+  await expect(sheet.getByRole('button', { name: 'Réessayer' })).toHaveCount(0);
+  await expect(sheet.getByText(/Lecture en cours…/)).toHaveCount(0);
+  await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 17 sur GitHub/ })).toBeVisible();
+  await expect(sheet.locator('[data-step=checking]')).toContainText('Contrôles disponibles sur GitHub.');
+  await expect(sheet.locator('[data-step=reviewing]')).toContainText('Deux exemples vérifiés.');
+
+  // 2. unavailable on initial open: calm fallback WITH a way to read again; reading again loads detail + files without duplicate detail call.
+  mode = 'unavailable';
+  await sheet.locator('[data-part=up]').click();
+  await list.getByRole('button', { name: /Ancien démon indisponible/ }).click();
+  await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 18 sur GitHub/ })).toBeVisible();
+  await expect(sheet.getByText(/Lecture GitHub incomplète/)).toHaveCount(0);
+  const reread = sheet.getByRole('button', { name: 'Lire sur GitHub' });
+  await expect(reread).toBeVisible();
+
+  // Retry once daemon answers ok: loads description, checks, files, comments.
+  mode = 'ok';
+  const beforeRetry = detailCalls;
+  await reread.click();
+  await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+  await expect(sheet.locator('[data-step=description]')).toContainText('Les exemples de la page d’accueil ne marchent plus.');
+  expect(detailCalls - beforeRetry).toBe(1);
+
+  // 3. refused AFTER a good reading keeps what it knew (files, description, checks, comments) and dates the foot.
+  mode = 'refused';
+  await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
+  await expect(sheet.locator('[data-part=review-refused]')).toBeVisible();
+  await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+  await expect(sheet.locator('[data-step=description]')).toContainText('Les exemples de la page d’accueil ne marchent plus.');
+  await expect(sheet.locator('[data-part=act]')).toContainText(/d’après l’état de \d\d:\d\d/);
+  await expect(sheet.getByText(/Lecture GitHub incomplète/)).toHaveCount(0);
+
+  // 4. changed on detail clears stale content, warns Actualise Reviews, and shows non-blank GitHub fallbacks without endless loader.
+  mode = 'changed';
+  await sheet.getByRole('button', { name: 'Actualiser le détail' }).click();
+  await expect(sheet).toContainText('Actualise Reviews');
+  await expect(sheet.getByText(/Lecture en cours…/)).toHaveCount(0);
+  await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 18 sur GitHub/ })).toBeVisible();
+  await expect(sheet.locator('[data-step=checking]')).toContainText('Contrôles disponibles sur GitHub.');
+});
+
+test('Review content P4 · nothing asked before sheet is open and in sight, and nothing on paired phone without personalDetail', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  let personalCalls = 0;
+  await open(
+    page,
+    (board) => setupReview(board, { head, personalDetail: true }),
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal) {
+            personalCalls++;
+            return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+          }
+          return handle(q);
+        };
+      },
+    },
+  );
+  // On Aujourd’hui and on Reviews list (sheet not open): 0 calls.
+  await poll(page);
+  await visit(page, 'Reviews');
+  await poll(page);
+  expect(personalCalls).toBe(0);
+
+  // Open the sheet: calls happen.
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await expect(reviewSheet(page).locator('[data-step=building]')).toContainText('exemples/connexion.md');
+  const afterOpen = personalCalls;
+  expect(afterOpen).toBeGreaterThanOrEqual(2);
+
+  // Leave the sheet (hidden kept tab) and poll: no new calls.
+  await visit(page, 'Aujourd’hui');
+  await poll(page);
+  await poll(page);
+  expect(personalCalls).toBe(afterOpen);
+});
+
+test.describe('Review content P4 · paired phone without personalDetail', () => {
+  test.use({ ...small, timezoneId: 'Europe/Paris' });
+
+  test('Paired phone with daemon lacking personalDetail makes zero personal calls on colleague PR', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    let personalCalls = 0;
+    await open(
+      page,
+      (board) => setupReview(board, { head: sha('a'), personalDetail: false }),
+      true,
+      false,
+      {
+        now,
+        today: true,
+        prepare: (chat) => {
+          const handle = chat.handle;
+          chat.handle = (q) => {
+            if (q.personal) {
+              personalCalls++;
+              return colleaguePage(q.personal.head, { files: !!q.personal.files }) as ReturnType<typeof handle>;
+            }
+            return handle(q);
+          };
+        },
+      },
+    );
+    await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).tap();
+    const sheet = reviewSheet(page);
+    await expect(sheet).toBeVisible();
+    await expect(sheet.locator('[data-step=building]').getByRole('link', { name: /Lire les fichiers de la PR 17 sur GitHub/ })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Lire sur GitHub' })).toHaveCount(0);
+    await poll(page);
+    expect(personalCalls).toBe(0);
+  });
+});
+
+test('Review content P5 · untrusted colleague text, inert images, safe links, and Copier le lien only copies openable links', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const head = sha('a');
+  const externalRequests: string[] = [];
+  page.on('request', (r) => {
+    if (!r.url().startsWith('https://fleet.test/') && !r.url().startsWith('data:')) externalRequests.push(r.url());
+  });
+  await open(
+    page,
+    (board) => {
+      setupReview(board, { head, personalDetail: true });
+      board.desktop.githubOrgs = ['atelier'];
+    },
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (!q.personal) return handle(q);
+          if (q.personal.files) return colleaguePage(q.personal.head, { files: true }) as ReturnType<typeof handle>;
+          const p = colleaguePage(q.personal.head) as { detail: Record<string, unknown> };
+          p.detail.body = [
+            'Texte collègue ![pixel](https://tracker.invalid/p.png) <img src="https://tracker.invalid/raw.png" onerror="alert(1)">',
+            '[XSS](javascript:alert(1)) [HTTP](http://insecure.invalid) [Hors scope](https://github.com/outside/repo/pull/9)',
+            '[Lien sûr](https://example.org/doc)',
+          ].join('\n\n');
+          p.detail.checks = {
+            partial: false,
+            summary: 'FAILURE',
+            items: [
+              { name: 'ok-check', status: 'SUCCESS', url: 'https://github.com/atelier/docs/runs/1' },
+              { name: 'null-check', status: 'FAILURE', url: null },
+              { name: 'bad-userinfo', status: 'FAILURE', url: 'https://user:pass@evil.invalid/run' },
+              { name: 'out-of-scope', status: 'SUCCESS', url: 'https://github.com/outside/repo/runs/2' },
+              { name: 'bidi-check', status: 'SUCCESS', url: 'https://example.org/run\u202Etxt' },
+            ],
+          };
+          p.detail.comments = {
+            partial: false,
+            items: [
+              { author: 'tom', at: new Date(now - 5 * 60_000).toISOString(), text: 'Commentaire sûr', url: 'https://github.com/atelier/docs/pull/17#issuecomment-1' },
+              { author: 'eve', at: new Date(now - 4 * 60_000).toISOString(), text: 'Lien hors scope', url: 'https://github.com/outside/repo/pull/17#issuecomment-2' },
+              { author: 'eve', at: new Date(now - 3 * 60_000).toISOString(), text: 'Lien avec espace', url: 'https://github.com/atelier/docs/pull/17 foo' },
+              { author: 'eve', at: new Date(now - 2 * 60_000).toISOString(), text: 'Lien bidi', url: 'https://github.com/atelier/docs/pull/17#c\u202E1' },
+              { author: 'eve', at: new Date(now - 1 * 60_000).toISOString(), text: 'Lien nul', url: null },
+            ],
+          };
+          return p as ReturnType<typeof handle>;
+        };
+      },
+    },
+  );
+  await visit(page, 'Reviews');
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  await expect(sheet.locator('[data-step=description]')).toContainText('Texte collègue');
+
+  // No remote images, raw HTML tags, scripts, or iframes; zero external requests.
+  await expect(sheet.locator('img, iframe, script')).toHaveCount(0);
+  expect(externalRequests).toEqual([]);
+
+  // Markdown links: only the safe https link opens, unsafe/out-of-scope links stay plain text.
+  const desc = sheet.locator('[data-step=description]');
+  await expect(desc.getByRole('link')).toHaveCount(1);
+  await expect(desc.getByRole('link')).toContainText('Lien sûr');
+
+  // Checks: only ok-check is a link and has Copier le lien; null/userinfo/out-of-scope/bidi are plain text with no copy button.
+  const checks = sheet.locator('[data-step=checking]');
+  await expect(checks.getByRole('link')).toHaveCount(1);
+  await expect(checks.getByRole('link', { name: /Ouvrir le contrôle ok-check/ })).toBeVisible();
+  await expect(checks.getByRole('button', { name: /Copier le lien/ })).toHaveCount(1);
+  await expect(checks.getByRole('button', { name: 'Copier le lien de ok-check' })).toBeVisible();
+  await expect(checks).toContainText('null-check');
+  await expect(checks).toContainText('bad-userinfo');
+
+  // Comments: only the in-scope clean GitHub comment URL gets Copier le lien (1 general + 1 thread comment = 2).
+  const reviewing = sheet.locator('[data-step=reviewing]');
+  await expect(reviewing.getByRole('button', { name: 'Copier le lien du commentaire' })).toHaveCount(2);
+
+  // Clicking Copier le lien copies the exact openable URL.
+  await page.evaluate(() => {
+    const w = window as unknown as { __copied?: string[] };
+    w.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: (text: string) => Promise.resolve(w.__copied!.push(text)) },
+    });
+  });
+  await checks.getByRole('button', { name: 'Copier le lien de ok-check' }).click();
+  await reviewing.getByRole('button', { name: 'Copier le lien du commentaire' }).first().click();
+  expect(await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)).toEqual([
+    'https://github.com/atelier/docs/runs/1',
+    'https://github.com/atelier/docs/pull/17#discussion_r1',
+  ]);
+});
+
+test('Review content P6 · scroll, focus, Chief draft/caret stay put when content arrives, and reduced motion disables animations', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const head = sha('a');
+  let releaseDetail!: () => void;
+  const detailGate = new Promise<void>((r) => { releaseDetail = r; });
+  await open(
+    page,
+    (board) => setupReview(board, { head, personalDetail: true }),
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal && !q.personal.files) {
+            return detailGate.then(() => colleaguePage(q.personal!.head, { files: false })) as unknown as ReturnType<typeof handle>;
+          }
+          if (q.personal && q.personal.files) {
+            return colleaguePage(q.personal.head, { files: true }) as ReturnType<typeof handle>;
+          }
+          return handle(q);
+        };
+      },
+    },
+  );
+
+  // Write a Chief draft and set caret in the middle before opening the colleague PR.
+  const chiefField = page.getByRole('textbox', { name: 'Message à Fleet' });
+  await chiefField.fill('Brouillon à garder intact');
+  await chiefField.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(9, 9));
+
+  // Open the colleague PR from Aujourd’hui while detail is pending.
+  await page.locator('[data-part=day]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  await expect(sheet).toBeVisible();
+
+  // Focus Relire #17 and measure outcome X position before detail arrives (must stay in col 2, never jump columns).
+  const relire = sheet.locator('[data-part=act]').getByRole('link', { name: /Relire #17/ });
+  await relire.focus();
+  const outcome = sheet.locator('[data-target="outcome:att-1"]');
+  const outcomeBefore = (await outcome.boundingBox())!;
+
+  releaseDetail();
+  await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+  await expect(sheet.locator('[data-step=description]')).toContainText('Les exemples de la page d’accueil ne marchent plus.');
+
+  // Focus stayed on Relire #17, scroll stayed at 0, outcome did not jump sideways across columns.
+  await expect(relire).toBeFocused();
+  expect(await sheet.evaluate((el) => el.scrollTop)).toBe(0);
+  const outcomeAfter = (await outcome.boundingBox())!;
+  expect(Math.abs(outcomeAfter.x - outcomeBefore.x)).toBeLessThanOrEqual(2);
+
+  // Reduced motion: arriving file row has no animation.
+  await expect(sheet.locator('[data-row="exemples/connexion.md"]')).toHaveCSS('animation-name', 'none');
+
+  // Escape back to Aujourd’hui: Chief draft and caret are intact.
+  await page.keyboard.press('Escape');
+  await expect(chiefField).toHaveValue('Brouillon à garder intact');
+  expect(await chiefField.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([9, 9]);
+});
+
+test('Review content P6 · scrolled reader in single-column layout stays put when files arrive above', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 500 });
+  const head = sha('a');
+  let releaseDetail!: () => void;
+  const detailGate = new Promise<void>((r) => { releaseDetail = r; });
+  await open(
+    page,
+    (board) =>
+      setupReview(board, {
+        head,
+        personalDetail: true,
+        attempts: Array.from({ length: 6 }, (_, i) => ({
+          id: 'att-' + i,
+          head: i === 0 ? head : sha('b'),
+          note: `Observation détaillée ${i} `.repeat(12),
+        })),
+      }),
+    true,
+    false,
+    {
+      now,
+      today: true,
+      prepare: (chat) => {
+        const handle = chat.handle;
+        chat.handle = (q) => {
+          if (q.personal && !q.personal.files) {
+            return detailGate.then(() => colleaguePage(q.personal!.head, { files: false })) as unknown as ReturnType<typeof handle>;
+          }
+          if (q.personal && q.personal.files) {
+            return colleaguePage(q.personal.head, { files: true }) as ReturnType<typeof handle>;
+          }
+          return handle(q);
+        };
+      },
+    },
+  );
+  await visit(page, 'Reviews');
+  await page.locator('[data-part=reviews-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  const sheet = reviewSheet(page);
+  const outcome = sheet.locator('[data-target="outcome:att-0"]');
+  await outcome.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+  // Wait for scroll listener to record the anchor on outcome:att-0.
+  await expect.poll(() => sheet.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+  const topBefore = (await outcome.boundingBox())!.y;
+
+  releaseDetail();
+  await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
+  const topAfter = (await outcome.boundingBox())!.y;
+  expect(Math.abs(topAfter - topBefore)).toBeLessThanOrEqual(2);
+});

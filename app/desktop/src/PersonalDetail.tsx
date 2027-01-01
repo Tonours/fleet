@@ -32,6 +32,7 @@ import { Revision } from './Revision';
 import { PullLink, Steps, usePinned, type Contents } from './Sheet';
 import { useStill } from './still';
 import { usePull, type Discussion } from './usePull';
+import { useWebLink, WebLink } from './WebLink';
 import { Withdrawn } from './Withdrawn';
 import { limited, type ChatReference } from './writing';
 
@@ -71,6 +72,12 @@ export interface ReviewSheetInfo {
   tracking: ReactNode;
 }
 
+function CopyLink({ href, label, compact = false, github = false }: { href?: string | null; label: string; compact?: boolean; github?: boolean }) {
+  const { item } = useWebLink(href ?? undefined);
+  if (!item || (github && item.host !== 'github.com')) return null;
+  return <CopyButton compact={compact} value={item.url} label={label} />;
+}
+
 function Comments({ data, now, repo }: { data: Discussion; now: string; repo: string }) {
   if (!data.items.length && !data.partial) return null;
   return (
@@ -82,9 +89,7 @@ function Comments({ data, now, repo }: { data: Discussion; now: string; repo: st
               <strong className="font-medium text-foreground">{row.author ?? 'Auteur inconnu'}</strong> ·{' '}
               {row.at ? dateLabel(row.at, now) : 'Date inconnue'}
             </span>
-            {row.url?.startsWith('https://github.com/') && (
-              <CopyButton compact value={row.url} label="Copier le lien du commentaire" />
-            )}
+            <CopyLink compact github href={row.url} label="Copier le lien du commentaire" />
           </div>
           <Reply repo={repo} body={row.text} />
         </article>
@@ -94,23 +99,27 @@ function Comments({ data, now, repo }: { data: Discussion; now: string; repo: st
   );
 }
 
+function CheckRow({ check, muted }: { check: Checks['items'][number]; muted?: boolean }) {
+  const { item } = useWebLink(check.url ?? undefined);
+  return (
+    <Fact
+      tone={muted ? 'muted' : checkLook(check.status)}
+      name={item ? <WebLink href={item.url} text={check.name} label={`Ouvrir le contrôle ${check.name} dans le navigateur`} /> : check.name}
+      says={
+        <span className="inline-flex items-center gap-1.5">
+          <span>{checkLabel(check.status)}</span>
+          {item && <CopyButton compact value={item.url} label={'Copier le lien de ' + check.name} />}
+        </span>
+      }
+    />
+  );
+}
+
 function CheckList({ items, label, muted }: { items: Checks['items']; label: string; muted?: boolean }) {
   return (
     <ul aria-label={label} className="order-facts">
       {items.map((check, i) => (
-        <Fact
-          key={check.name + ':' + i}
-          tone={muted ? 'muted' : checkLook(check.status)}
-          name={check.name}
-          says={
-            <span className="inline-flex items-center gap-1.5">
-              <span>{checkLabel(check.status)}</span>
-              {check.url?.startsWith('https://') && (
-                <CopyButton compact value={check.url} label={'Copier le lien de ' + check.name} />
-              )}
-            </span>
-          }
-        />
+        <CheckRow key={check.name + ':' + i} check={check} muted={muted} />
       ))}
     </ul>
   );
@@ -283,16 +292,19 @@ export const PersonalDetail = memo(
     const handDraft = draftAt<string>(`${cachePrefix(scope)}pull:${identity(pr)}:hand:draft`).use();
 
     const now = scope.board.at;
-    const pull = usePull(scope, pr, omitted || (isReview && !scope.board.desktop.personalDetail));
+    const pull = usePull(scope, pr, omitted || !scope.board.desktop.personalDetail);
     const { page, detail, fileTime, demo, busy, stale, valid, unread: detailUnread } = pull;
+    const { item: demoLink } = useWebLink(demo?.demo ?? undefined);
     const unread = detail && unreadState.head === pr.head ? unreadState.left : undefined;
     const count = useCallback((left?: number) => setUnreadState({ head: pr.head ?? undefined, left }), [pr.head]);
+    const canReadPull = valid && !!scope.board.desktop.personalDetail;
+    const refused = pull.problem === 'refused';
     // Calm fallback only when the colleague PR has never been read yet; after a good reading, keep it dated and warn.
     const quietUnavailable = isReview && pull.problem === 'unavailable' && !detail;
-    const visibleProblem = quietUnavailable ? undefined : pull.problem;
+    const visibleProblem = pull.problem === 'refused' || quietUnavailable ? undefined : pull.problem;
     const problem = visibleProblem && problemText(isReview)[visibleProblem];
-    const blocked = busy || stale || !!visibleProblem;
-    const readsPull = valid && !!scope.board.desktop.personalDetail && !quietUnavailable;
+    const blocked = busy || stale || !!visibleProblem || refused;
+    const readsPull = canReadPull && !quietUnavailable && !(refused && !detail);
     useLayoutEffect(() => {
       if (busy) return;
       const origin = trigger.current;
@@ -305,6 +317,7 @@ export const PersonalDetail = memo(
       else if (origin || disabled || (previous && !previous.isConnected)) heading.current?.focus({ preventScroll: true });
     });
     function load(part: 'detail' | 'files' | 'demo', keep = false) {
+      if (isReview && part === 'demo') return Promise.resolve();
       trigger.current = document.activeElement === focused.current ? focused.current : null;
       return pull.load(part, keep);
     }
@@ -388,7 +401,7 @@ export const PersonalDetail = memo(
           offline: scope.disabled,
           requestsUnavailable: review.requestsUnavailable,
           requestsAt: review.requestsAt,
-          detailFailed: !!detail && !!visibleProblem,
+          detailFailed: !!detail && (!!visibleProblem || refused),
           detailAt: page?.at,
         })
       : undefined;
@@ -806,8 +819,8 @@ export const PersonalDetail = memo(
             {demo?.at && (
               <p className="m-0 text-sm">
                 {dateLabel(demo.at, now)} ·{' '}
-                {demo.demo?.startsWith('https://') ? (
-                  <CopyButton label="Copier le lien de la démo" value={demo.demo} />
+                {demoLink ? (
+                  <CopyButton label="Copier le lien de la démo" value={demoLink.url} />
                 ) : (
                   <>
                     {demo.availability === 'pending' ? 'Déploiement en cours.'
@@ -898,24 +911,24 @@ export const PersonalDetail = memo(
                   <span className="under:hidden">{dated('à', (isReview ? review.latestAt : pr.updatedAt)!, now)}</span>
                 )}
                 <div className="ml-auto flex items-center gap-1">
-                  {(detail || visibleProblem) && (
+                  {canReadPull && (detail || visibleProblem || quietUnavailable || refused) && (
                     <Button variant="ghost" className="px-2 py-1 text-[0.78125rem]/4.5 font-normal" disabled={busy || stale} during="Lecture…" onClick={refreshDetail}>
                       <RefreshCw aria-hidden className="size-3.5" />
                       {detail ? 'Actualiser le détail' : 'Lire sur GitHub'}
                     </Button>
                   )}
-                  {(readsPull || openResult || openReviewRequest || openChief) && (
+                  {(canReadPull || openResult || openReviewRequest || openChief) && (
                     <ToolMenu
                       side="bottom"
                       align="end"
                       trigger={<Button variant="ghost" size="icon" aria-label="Autres actions"><Ellipsis aria-hidden className="size-4" /></Button>}
                     >
-                      {(!isReview || readsPull) && (
+                      {(!isReview || canReadPull) && (
                         <ToolLine tool={{ label: detail ? 'Actualiser le détail' : 'Lire sur GitHub', disabled: busy || stale || !valid, open: refreshDetail }} />
                       )}
                       {openResult && <ToolLine tool={{ label: 'Voir le résultat', open: openResult }} />}
                       {openReviewRequest && <ToolLine tool={{ label: 'Demander une relecture…', open: openReviewRequest }} />}
-                      {openChief && (<>{(!isReview || readsPull) && <MenuRule />}<ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
+                      {openChief && (<>{(!isReview || canReadPull) && <MenuRule />}<ToolLine tool={{ label: talkAbout?.label ?? 'En parler à Fleet', open: openChief }} /></>)}
                     </ToolMenu>
                   )}
                 </div>
@@ -947,6 +960,12 @@ export const PersonalDetail = memo(
               {outsideHour && <p role="status" className="mt-2 text-sm/5">Hors du filtre « Dernière heure »</p>}
               {!isReview && !valid && <p className="mt-2 text-sm">Lecture détaillée indisponible sans révision complète.</p>}
               {busy && detail && <p role="status" className="mt-2 text-xs text-muted-foreground">Lecture en cours…</p>}
+              {refused && (
+                <p role="status" data-part="review-refused" className="mt-2 text-sm text-muted-foreground">
+                  {isReview ? 'Cette relecture ne t’est plus demandée en ton nom.' : 'Cette PR n’est plus accessible ici.'}{' '}
+                  <WebLink href={prUrl} text="Ouvrir sur GitHub" label={`Ouvrir la PR ${pr.number} sur GitHub`} />
+                </p>
+              )}
               {(problem || (stale && (!isReview || detail))) && (
                 <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
                   <StatusLabel as="p" tone="warning" className="text-sm">
@@ -967,7 +986,7 @@ export const PersonalDetail = memo(
 
             <div
               className="order-body lone-body"
-              data-wide={(isReview ? !!detail : !!detail || resultStatus.shown) || undefined}
+              data-wide={(isReview ? !!detail || review.trackingCount > 0 : !!detail || resultStatus.shown) || undefined}
               data-feedback={hasFeedback || undefined}
               onFocus={() => setBodyFocused(true)}
               onBlur={(e) => {

@@ -13,6 +13,7 @@ import { filesRead } from './filesRead';
 import { Handled } from './Handled';
 import { lineOf } from './inView';
 import { capital, pullHeading } from './names';
+import { away } from './phone';
 import { usePoll } from './pollClock';
 import { presses } from './presses';
 import { checksLine, madeByTool, rowsOf, versionOf } from './pull';
@@ -136,13 +137,13 @@ function KnownPull({
   const files = sameHead ? raw.files : noFiles;
   const { busy, stale, problem, valid, unread, load } = raw;
 
-  const asked = useRef<string>(undefined);
-  const askedAt = useRef(0);
+  const asked = useRef<string>(source && page?.detail ? known.mark : undefined);
+  const askedAt = useRef(source && page?.at ? Date.parse(page.at) || 0 : 0);
   /** How many files the owner asked for. They are read 20 at a time, and all of them again when the base moved. */
   const [wanted, want] = useState(20);
   const short = !page?.detail || files.length < Math.min(wanted, page.detail.changed);
   const [tries, setTries] = useState(0);
-  const reads = active && !stale;
+  const reads = active && !stale && !away();
   /** A snapshot that brings nothing new moves this clock alone. */
   const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
@@ -290,6 +291,8 @@ function KnownPull({
             <p role="status" className="m-0 text-base">
               {problem === 'changed' ? (
                 'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
+              ) : problem === 'refused' ? (
+                'Cette relecture ne t’est plus demandée en ton nom.'
               ) : (
                 <>
                   La lecture de cette PR a échoué.{' '}

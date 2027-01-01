@@ -120,16 +120,19 @@ async function openKeyboard() {
   const ready = () => page.evaluate(`({
     typing: innerHeight < screen.height * 0.8,
     moving: !!document.querySelector('[data-clips]'),
+    settling: document.querySelector('[data-part=composer]')?.getAnimations({ subtree: true })
+      .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1) ?? false,
     focused: document.activeElement?.matches('[data-part=composer] textarea'),
   })`);
+  const opened = ({ typing, moving, settling, focused }) => typing && focused && !moving && !settling;
   const first = await ready();
-  if (first.typing && first.focused && !first.moving) return;
+  if (opened(first)) return;
   await tap();
   const pressed = Date.now();
   let retried = false;
   await until('the keyboard at rest', async () => {
     const seen = await ready();
-    if (seen.typing && seen.focused && !seen.moving) return true;
+    if (opened(seen)) return true;
     if (!retried && !seen.focused && !seen.moving && !seen.typing && Date.now() - pressed > 700) {
       retried = true;
       await tap();
@@ -177,7 +180,6 @@ async function turnBack() {
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
-  const going = () => page.evaluate(`innerHeight === ${full} && !!document.querySelector('[data-clips]')`);
   await page.touch('textbox', /^Message à Fleet$/);
   const before = await until('the field on its way up with the page still whole', async () => {
     /** Read at once: the way goes on between two questions. */
@@ -191,11 +193,16 @@ async function turnBack() {
   shell('input keyevent BACK');
   /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
   const tapped = async () => {
-    await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
-    await page.touch('textbox', /^Message à Fleet$/);
-    await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
-      !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
-        .some(move => move.playState === 'running' && move.effect.getTiming().iterations === 1)`), 40_000);
+    // At 20× animation duration, wait for the full viewport and the field in the same frame.
+    await until('back where it started', async () => {
+      const now = await page.evaluate(`(() => {
+        const field = document.querySelector('${message}');
+        return { height: innerHeight, clips: !!document.querySelector('[data-clips]'), top: field.getBoundingClientRect().top, held: document.activeElement === field };
+      })()`);
+      if (now.height === full && !now.clips && Math.abs(now.top - before) < 2) return true;
+      throw new Error(JSON.stringify({ full, before, ...now }));
+    }, 40_000);
+    await openKeyboard();
     const up = await top();
     shell('input keyevent BACK');
     const point = await until('the field on its way down', async () => {

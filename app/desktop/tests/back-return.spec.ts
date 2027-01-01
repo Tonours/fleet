@@ -287,10 +287,12 @@ test('Odd order: list stays steady under a pointer while a poll updates works, a
     },
   });
   await page.locator('[data-part=day-links]').getByRole('button', { name: 'À ton retour' }).click();
+  await expect(backPage(page).locator('h1')).toHaveText('Cinq travaux t’attendent, dont deux à fusionner');
+  await expect(backPage(page).locator('[data-group=moved]')).toContainText('Factures en double');
   const row = backPage(page).getByRole('button', { name: /Exporter les factures en CSV/ });
   await expect(row).toBeVisible();
   const box = (await row.boundingBox())!;
-  await page.mouse.move(box.x + 12, box.y + 12);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await expect(backPage(page)).toHaveAttribute('data-hand', 'true');
 
   // Daemon restarts on the same database (new pid) and adds a new ready order.
@@ -312,8 +314,10 @@ test('Odd order: list stays steady under a pointer while a poll updates works, a
   const afterBox = (await row.boundingBox())!;
   expect(Math.abs(afterBox.y - box.y)).toBeLessThanOrEqual(1);
 
-  await backPage(page).locator('[data-part=more]').click();
+  // Moving the pointer off the list releases the hand and shows the new work.
+  await backPage(page).locator('h1').hover();
   await expect(backPage(page)).toContainText('Nouveau travail urgent');
+  await expect(backPage(page).locator('[data-part=more]')).toHaveCount(0);
 });
 
 test('Responsive, both themes, keyboard, phone back and rig checks hold on À ton retour', { tag: '@component' }, async ({ page }) => {

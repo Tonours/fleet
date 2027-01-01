@@ -1169,12 +1169,13 @@ export function shapes(page: Page) {
  * What wears the attention colour: `pastille` for a dot, the label beside a sign, and
  * `mots · …` for words, which never do: orange is too light for them on a tinted line.
  */
-export function attention(page: Page) {
-  return page.evaluate(() => {
+export function attention(page: Page, allowed?: string) {
+  return page.evaluate((allowed) => {
     const probe = document.body.appendChild(document.createElement('i'));
     probe.style.color = 'var(--attention)';
     const orange = getComputedStyle(probe).color;
     probe.remove();
+    const ok = allowed ? new Set([...document.querySelectorAll(allowed)].map((el) => el.textContent ?? '')) : null;
     return [...document.querySelectorAll('body *')]
       .filter((el) => el.checkVisibility() && !el.parentElement!.closest('svg'))
       .filter((el) => {
@@ -1188,8 +1189,9 @@ export function attention(page: Page) {
       })
       .map((el) =>
         el.matches('[data-part=dot]') ? 'pastille' : el.matches('svg') ? el.parentElement!.textContent! : 'mots · ' + el.textContent,
-      );
-  });
+      )
+      .filter((text) => !ok?.has(text));
+  }, allowed);
 }
 
 /**

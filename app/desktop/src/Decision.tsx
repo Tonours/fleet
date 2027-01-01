@@ -1197,7 +1197,10 @@ export function Decision({
   }, [scope.board, poll, scope.disabled, idle]);
   const arriving = useArrival(cardRef, conflict?.revision ?? (view && (count === 1 ? view.questions[0].seen : '')), !!comes);
   useLayoutEffect(() => {
-    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) heading.current?.focus();
+    if (moveFocus.current === true || (moveFocus.current && document.activeElement === document.body)) {
+      heading.current?.focus();
+      if (reviewing && matchMedia('(max-height: 35rem)').matches) heading.current?.scrollIntoView({ block: 'start' });
+    }
     moveFocus.current = false;
   }, [view, step, draft?.checkedRevision, conflict?.revision, receipt?.operation, refused, problem]);
   useLayoutEffect(() => {

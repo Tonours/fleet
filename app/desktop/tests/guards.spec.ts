@@ -278,17 +278,15 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         await page.keyboard.press('Tab');
-        const orange = await attention(page);
-        const calls = await call(page).allTextContents();
+        const orange = await attention(page, '[data-part=call], [data-part=works] .work');
         const waiting = await page
           .getByRole('dialog', { name: 'Rechercher' })
           .getByRole('group', { name: 'À toi' })
           .getByRole('option')
           .allTextContents();
-        const works = await page.locator('[data-part=works] .work').allTextContents();
         expect
           .soft(
-            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !calls.includes(text) && !waiting.includes(text) && !works.includes(text)),
+            orange.filter((text) => !text.startsWith('À décider') && text !== 'pastille' && !waiting.includes(text)),
             name,
           )
           .toEqual([]);

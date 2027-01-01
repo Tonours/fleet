@@ -273,28 +273,31 @@ function KnownPull({
           </p>
         )}
         {problem && !stays ? (
-          <p role="status" className="m-0 text-base">
-            {problem === 'changed' ? (
-              'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
-            ) : (
-              <>
-                La lecture de cette PR a échoué.{' '}
-                <Button
-                  variant="link"
-                  className="border-0 p-0 text-base text-foreground"
-                  aria-disabled={busy || stale}
-                  during="Lecture…"
-                  onClick={() => {
-                    if (busy || stale) return;
-                    setTries(0);
-                    return load('detail', true);
-                  }}
-                >
-                  Réessayer
-                </Button>
-              </>
-            )}
-          </p>
+          <>
+            <p role="status" className="m-0 text-base">
+              {problem === 'changed' ? (
+                'Un nouveau commit vient d’arriver. Il sera lu au prochain relevé.'
+              ) : (
+                <>
+                  La lecture de cette PR a échoué.{' '}
+                  <Button
+                    variant="link"
+                    className="border-0 p-0 text-base text-foreground"
+                    aria-disabled={busy || stale}
+                    during="Lecture…"
+                    onClick={() => {
+                      if (busy || stale) return;
+                      setTries(0);
+                      return load('detail', true);
+                    }}
+                  >
+                    Réessayer
+                  </Button>
+                </>
+              )}
+            </p>
+            {holder && stale && <ToFiles pull={pull} />}
+          </>
         ) : detail ? (
           !holder ? (
             <p className="appear m-0 text-base">

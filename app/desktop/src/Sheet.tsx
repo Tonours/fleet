@@ -538,8 +538,10 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       if (!layout.current.whole || layout.current.sided) left.current = el.scrollTop;
       else talkAt.current = still.where();
     };
-    el.addEventListener('scroll', track, { passive: true });
-    return () => el.removeEventListener('scroll', track);
+    for (const moves of ['scroll', 'click']) el.addEventListener(moves, track, { passive: true });
+    return () => {
+      for (const moves of ['scroll', 'click']) el.removeEventListener(moves, track);
+    };
   }, []);
   useLayoutEffect(() => {
     const was = layout.current;

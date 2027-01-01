@@ -544,6 +544,22 @@ test('Turning a phone with the exchange open keeps a higher reading place and th
   await expect.poll(() => sheet(page).evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(target - 20);
 });
 
+test('Turning a phone after a press at the end of the exchange keeps what was read, and not what came since', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  const rig = await talks(page);
+  says(rig, worker.id, 'La preuve est dans https://example.com/preuve ici.', now);
+  await poll(page);
+  const proof = row(page, 'La preuve est dans');
+  await expect(proof).toBeInViewport();
+  await proof.getByRole('link').or(proof.getByRole('button')).first().evaluate((link: HTMLElement) => link.click());
+  says(rig, worker.id, `La suite. ${long} ${long} ${long} ${long} ${long} ${long}`, now + 1);
+  await poll(page);
+  await expect(row(page, 'La suite.')).toHaveCount(1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(proof).toBeInViewport();
+  await expect.poll(() => under(page), 'it stays above the end').toBeGreaterThan(20);
+});
+
 test('A message from another agent counts among new messages under what is read', { tag: '@flow' }, async ({ page }) => {
   const rig = await talks(page);
   await scrolls(talk(page), 600);

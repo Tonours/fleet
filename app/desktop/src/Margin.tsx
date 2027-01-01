@@ -140,8 +140,10 @@ export function Margin({ scope, title, order, full, state, member, pull, seenHea
     const track = () => {
       if (layout.current.whole && layout.current.sided && matchMedia(beside).matches) talkAt.current = still.where();
     };
-    el.addEventListener('scroll', track, { passive: true });
-    return () => el.removeEventListener('scroll', track);
+    for (const moves of ['scroll', 'click']) el.addEventListener(moves, track, { passive: true });
+    return () => {
+      for (const moves of ['scroll', 'click']) el.removeEventListener(moves, track);
+    };
   }, [notes]);
   useLayoutEffect(() => (levelBox.current ? watchLevels(levelBox.current) : undefined), []);
   const open = order.closedAt === null;

@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { changed, codeIn, lineIn, table } from './pull';
 import { poll, visit } from './rig';
-import { agent, lineOf, pr, ready, reviewing, sheet, up, worker, works } from './sheet';
+import { agent, lineOf, pr, ready, reviewing, second, sheet, up, worker, works } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
 
@@ -276,4 +276,14 @@ test('A second correction of the same line comes back to it after a commit', { t
   await turns(page).click();
   await expect(field(page, 2)).toHaveAccessibleName(/ligne 13/);
   await expect(field(page, 2)).toHaveValue('Et la nuit.');
+});
+
+test('Corrections hold no merge of a version that the page does not show yet: the foot leads to it', { tag: '@flow' }, async ({ page }) => {
+  const { chat } = await start(page);
+  await corrects(page, 9, 'Garde le jour.');
+  await expect(foot(page)).toContainText('Pour fusionner sans attendre, retire-la.');
+  chat.factory.orders = [second(ready())];
+  await expect(foot(page).getByRole('button', { name: 'Lire la version 2' })).toBeVisible();
+  await expect(foot(page)).not.toContainText('sans attendre');
+  await expect(act(page, 'Renvoyer 1 correction')).toBeEnabled();
 });

@@ -71,6 +71,8 @@ export function createPlace() {
   /** What had the keyboard in the request, if it showed, and the room it showed in. */
   let held: HTMLElement | null = null;
   let size = '';
+  /** Where the page stood in the window, and how tall it was. */
+  let stood = '';
   let frame = 0;
   /** The next look at a page that a key is about to move. */
   let waits = 0;
@@ -101,6 +103,8 @@ export function createPlace() {
   const end = () => length() - main.clientHeight;
   /** The column can take its width after the window: the agents come beside it a moment later. */
   const measure = () => `${main.offsetWidth} × ${innerHeight}`;
+  /** A line that comes over the page, or leaves, moves it in the window. */
+  const stands = () => `${main.getBoundingClientRect().top} × ${main.clientHeight}`;
   /** The window has just taken another size: its styles have, its columns come or leave a moment later. */
   const turning = () => isPinned(opening()) === !!list.querySelector(':scope > [data-part=room]');
 
@@ -120,6 +124,7 @@ export function createPlace() {
   function settle() {
     put = main.scrollTop;
     size = measure();
+    stood = stands();
     const focused = document.activeElement as HTMLElement | null;
     /** With columns its headings always show: one that has the keyboard says nothing of what is read under them. */
     const names = pinned && focused?.matches('h1, h2, h3');
@@ -333,7 +338,8 @@ export function createPlace() {
 
   function read() {
     if (hidden() || main.scrollTop === put || cut()) return;
-    if (size !== measure()) return hold();
+    /** A scroll told in the frame that moved the page too: read now, its lines would keep the move. */
+    if (size !== measure() || stood !== stands()) return hold();
     if (drifts()) return hold();
     moved();
     settle();

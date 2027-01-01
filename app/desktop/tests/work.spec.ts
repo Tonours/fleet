@@ -90,11 +90,12 @@ for (const [name, rows, watch, causes] of [
     { tag: '@flow' },
     async ({ page }) => {
       await openReviews(page, rows, watch);
+      await expect(day(page).locator('[data-work] button', { hasText: /#1\b/ })).toHaveCount(0);
+      await expect(followed(page)).toBeVisible();
       if (causes) {
-        await expect(day(page).locator('[data-work] button', { hasText: /#1\b/ })).toBeVisible();
+        await expect(followed(page).locator('summary')).toContainText('1 alerte');
       } else {
-        await expect(day(page).locator('[data-work] button', { hasText: /#1\b/ })).toHaveCount(0);
-        await expect(followed(page)).toBeVisible();
+        await expect(followed(page).locator('summary')).not.toContainText('alerte');
       }
       await openSheet(page, /#1\b/);
       const detail = reviewDetail(page);
@@ -105,9 +106,12 @@ for (const [name, rows, watch, causes] of [
       if (!causes) {
         await expect(detail.locator('[data-part=outcome]').first().locator('[data-tone]')).toHaveCount(0);
       }
-      await expect(detail).toContainText(
-        causes === 'Ordre inconnu' ? /bbbbbbbbb.* \/ aaaaaaaaa|bbbbbbbbb/ : /Révision|Suivi automatique/,
-      );
+      if (causes === 'Ordre inconnu') {
+        await expect(detail).toContainText('bbbbbbbbb');
+        await expect(detail).toContainText('aaaaaaaaa');
+      } else {
+        await expect(detail).toContainText('aaaaaaaaa');
+      }
     },
   );
 
@@ -129,11 +133,11 @@ test(
         { repo: 'atelier/vide', number: 42 },
       ];
     });
-    await expect(day(page).getByRole('button', { name: /autre #42/ })).toBeVisible();
     await expect(day(page).getByRole('button', { name: /Corriger les exemples/ })).toBeVisible();
     await expect(day(page).getByRole('button', { name: /vide #42/ })).toBeVisible();
 
     await followed(page).locator('summary').click();
+    await expect(followed(page).locator('button[data-pull="atelier/autre#42"]')).toBeVisible();
     await expect(followed(page)).toContainText(
       'Relevé incomplet · Historique partiel · Observations indisponibles · 4 observations hors du relevé · 3 demandes hors du tableau de bord',
     );
@@ -156,7 +160,7 @@ for (const known of [true, false])
         b.sources[0].readAt = known ? b.sources[0].readAt : null;
       });
       await followed(page).locator('summary').click();
-      await expect(followed(page).getByText(/GitHub indisponible/)).toContainText(
+      await expect(followed(page).locator('p', { hasText: /GitHub indisponible/ })).toContainText(
         known ? /Dernière lecture · \d{2}:\d{2}$/ : 'Dernière lecture · date inconnue',
       );
       await expect(followed(page).getByRole('button', { name: /essayer|charger le/ })).toHaveCount(0);
@@ -315,7 +319,7 @@ test('I1 · choosing another review shows it from its title, a poll does not mov
   await expect(title).toBeInViewport({ ratio: 1 });
   await far();
   await page.keyboard.press('Escape');
-  await day(page).locator('[data-work] button', { hasText: /#1\b/ }).press('Enter');
+  await followed(page).locator('button[data-pull$="#1"]').press('Enter');
   await expect(title).toHaveText('atelier/docs #1');
 });
 

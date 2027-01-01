@@ -15,15 +15,12 @@ import {
   type Return,
   type ReturnCategory,
   type ReturnPage,
-  type WireSpace,
 } from './dialogue';
 import { point, shortName, wholeName } from './names';
 import type { Asked, Listed } from './opening';
 import { presses } from './presses';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
-
-const wireSpace = (): WireSpace => 'feed';
 
 const categories: Record<ReturnCategory, string> = {
   relaunch: 'Relance acceptée, résultat non vérifié',
@@ -98,14 +95,12 @@ export function useReturn(
   const readButton = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   const details = useRef<HTMLDetailsElement>(null);
-  const positions = useRef(new Map<WireSpace, Saved>());
-  const pending = useRef(new Set<WireSpace>());
+  const position = useRef<Saved | undefined>(undefined);
+  const pending = useRef(false);
   const reading = useRef(false);
   const alive = useRef(true);
-  const here = useRef<WireSpace>(wireSpace());
   const current = useRef(scope);
   current.current = scope;
-  const mapped = wireSpace();
   const waiting = returning === scope.board.desktop;
   const enabled = scope.board.desktop.dialogue && !scope.disabled;
 
@@ -128,15 +123,14 @@ export function useReturn(
   }, []);
 
   useLayoutEffect(() => {
-    here.current = mapped;
     if (space !== 'day' && space !== 'agent')
       setPreview((p) => (p?.read ? { ...p, summary: null, decided: undefined, read: false } : p));
-  }, [mapped, space]);
+  }, [space]);
 
   useEffect(() => {
     if (!enabled) {
       if (!current.current.board.desktop.dialogue) {
-        positions.current.clear();
+        position.current = undefined;
         setPreview(undefined);
       }
       return pressed.end();
@@ -144,29 +138,27 @@ export function useReturn(
     if (waiting) return;
     const { board } = current.current;
     const { cursor } = board.desktop.feed;
-    const saved = positions.current.get(mapped);
-    if (mapped === 'feed' && saved?.summary && !saved.lists) return pressed.end();
+    const saved = position.current;
+    if (saved?.summary && !saved.lists) return pressed.end();
     let active = true;
     reading.current = true;
-    exchange(current.current, 'read', { cursor, space: mapped, mark: false })
+    exchange(current.current, 'read', { cursor, space: 'feed', mark: false })
       .then((result) => {
-        if (!active || pending.current.has(mapped)) return;
+        if (!active || pending.current) return;
         if (result.page && !fits(result.page, result.from, cursor)) throw 'invalid';
         const { from } = result;
         const decided = decidedOf(result.decided);
         const moved = movedOf(result.moved, from, cursor);
         const lists = moved && decided && { board, moved, decided, from, cursor, ...asked };
         const read = { ...result, decided, cursor, lists };
-        positions.current.set(mapped, read);
-        if (mapped === 'feed') {
-          setProblem(false);
-          setPreview((p) =>
-            p?.read && !read.summary ? { ...read, summary: p.summary, decided: p.decided, read: true } : read,
-          );
-        }
+        position.current = read;
+        setProblem(false);
+        setPreview((p) =>
+          p?.read && !read.summary ? { ...read, summary: p.summary, decided: p.decided, read: true } : read,
+        );
       })
       .catch((error) => {
-        if (active && error !== 'refused' && mapped === 'feed') setProblem(true);
+        if (active && error !== 'refused') setProblem(true);
       })
       .finally(() => {
         if (!active) return;
@@ -177,7 +169,7 @@ export function useReturn(
       active = false;
       reading.current = false;
     };
-  }, [enabled, mapped, visit, waiting, retries, asked.raised, asked.visit]);
+  }, [enabled, visit, waiting, retries, asked.raised, asked.visit]);
 
   const lists = preview?.lists ?? (enabled && !preview && !problem ? undefined : null);
   const { epoch, seq, witness } = scope.board.desktop.feed.cursor;
@@ -197,24 +189,24 @@ export function useReturn(
 
   /** Marks what a reading showed. If it fails, the next opening covers the same interval. */
   function mark({ cursor, from, moved: { through } }: Listed) {
-    pending.current.add('feed');
+    pending.current = true;
     exchange(scope, 'read', { cursor, space: 'feed', mark: true, from, through })
       .then(reread, () => {})
       .finally(() => {
-        pending.current.delete('feed');
+        pending.current = false;
       });
   }
 
   function acknowledge() {
-    const saved = positions.current.get(mapped);
+    const saved = position.current;
     if (!enabled || scope.board.paused || !saved || (saved.from === saved.cursor.seq && !saved.summary))
       return;
-    if (pending.current.has(mapped)) return;
+    if (pending.current) return;
     const page = saved.page;
     if (page?.hasMore && opened !== page.through.seq) return;
-    pending.current.add(mapped);
+    pending.current = true;
     const through = page ? { through: page.through } : {};
-    return exchange(scope, 'read', { cursor: saved.cursor, space: mapped, mark: true, from: saved.from, ...through })
+    return exchange(scope, 'read', { cursor: saved.cursor, space: 'feed', mark: true, from: saved.from, ...through })
       .then((result) => {
         if (!alive.current) return;
         if (page && (
@@ -226,21 +218,19 @@ export function useReturn(
         )) throw 'invalid';
         const until = page ? page.through.seq : saved.cursor.seq;
         const done = { ...saved, from: until, summary: null, page: undefined, archive: result.archive };
-        positions.current.set(mapped, done);
-        if (mapped === 'feed') {
-          restoreFocus.current = document.activeElement === readButton.current;
-          setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
-          setProblem(false);
-        }
+        position.current = done;
+        restoreFocus.current = document.activeElement === readButton.current;
+        setPreview({ ...done, summary: page ? page.summary : saved.summary, read: true });
+        setProblem(false);
         if (page?.hasMore) reread();
       })
       .catch((error) => {
         if (!alive.current || error === 'refused') return;
-        positions.current.delete(mapped);
-        if (mapped === 'feed') setProblem(true);
+        position.current = undefined;
+        setProblem(true);
       })
       .finally(() => {
-        pending.current.delete(mapped);
+        pending.current = false;
       });
   }
 

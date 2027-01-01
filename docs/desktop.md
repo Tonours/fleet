@@ -553,7 +553,7 @@ A partial reading says how much it received. Zero results or a green sample do n
 
 ## Colleague reviews
 
-Reviews requested on GitHub and tracked reviews that need attention (a Slack incident, a failure, or an uncertain revision order) appear on **Aujourd’hui** under **Relectures**. Quiet tracked reviews, completeness gaps, and **Charger les anciens essais** stay folded under **Suivi des relectures** at the bottom of **Aujourd’hui**, and every review is searchable via **Chercher** (`Ctrl/⌘ K`).
+Reviews requested on GitHub appear on **Aujourd’hui** under **Relectures** (up to the 50 oldest requests, in which case the headline says **Au moins** and the fold names the 50-request limit). Tracked reviews (including unrequested alerts, quiet reviews, completeness gaps, and **Charger les anciens essais**) stay folded under **Suivi des relectures** at the bottom of **Aujourd’hui**, with alerts and GitHub outages surfaced in the closed summary, and every review is searchable via **Chercher** (`Ctrl/⌘ K`).
 
 A review opens on the shared sheet with its title, its status, the description, GitHub checks, files one by one with their patch (`L` to mark read), comments and review threads, and **Suivi automatique** and **Essais précédents** below (read-only: no merge, demo, proofs or corrections). When the review is no longer requested directly by name on an open, non-draft pull request, when the revision is unknown, or with an older daemon or unavailable source, the sheet keeps what it knew and links to GitHub. **Charger les anciens essais** reads further back.
 

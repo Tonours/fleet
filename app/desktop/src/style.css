@@ -950,10 +950,6 @@
   #day-pane > [data-kept-hidden] {
     opacity: 0;
     pointer-events: none;
-    z-index: 0;
-  }
-  #day-pane > :is([data-part=day], [data-part=machine], [data-part=chief-page]):not([data-kept-hidden]) {
-    z-index: 1;
   }
   [data-part=split]:has([data-part=workspace][data-day]) > #main-pane {
     /* The ground of the bar. */
@@ -1118,7 +1114,7 @@
   }
   [data-part=split][data-leaving=side] > #side-pane { display: contents !important }
   #day-pane > [data-kept-hidden][data-peek-shown],
-  [data-layer=under][data-kept-hidden] { opacity: 1 !important; z-index: 1 }
+  [data-layer=under][data-kept-hidden] { opacity: 1 !important }
   [data-stack] {
     position: relative;
     display: grid !important;
@@ -1131,6 +1127,7 @@
     position: absolute;
     inset: 0;
     z-index: 25;
+    visibility: hidden;
     opacity: 0;
     pointer-events: none;
     background: var(--scrim);
@@ -1140,6 +1137,7 @@
     position: absolute;
     inset: 0;
     z-index: 25;
+    visibility: visible;
     pointer-events: none;
     background: var(--scrim);
     will-change: opacity;

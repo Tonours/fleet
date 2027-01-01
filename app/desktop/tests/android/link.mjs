@@ -145,7 +145,7 @@ async function turnBack() {
   shell('input keyevent BACK');
   /** The field moves, and an emulator can take seconds to draw it once: a tap that falls beside it says nothing of the way back. */
   const tapped = async () => {
-    await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2);
+    await until('back where it started', async () => !(await going()) && !(await typing()) && Math.abs(await top() - before) < 2, 30_000);
     await page.touch('textbox', /^Message à Fleet$/);
     await until('the keyboard at rest', async () => (await typing()) && await page.evaluate(`
       !document.querySelector('[data-clips]') && !document.querySelector('[data-part=composer]').getAnimations({ subtree: true })
@@ -184,7 +184,9 @@ async function turnBack() {
 if (draws)
   await step('the keyboard covers neither a long message nor its button, sideways and upright', async () => {
     shell('settings put secure show_ime_with_hard_keyboard 1 && settings put system accelerometer_rotation 0');
-    for (const sideways of [true, false]) {
+    const coarse = await page.evaluate('matchMedia("(pointer: coarse)").matches');
+    if (!coarse) console.log('not tested: sideways keyboard skipped (this emulator WebView reports pointer: fine)');
+    for (const sideways of coarse ? [true, false] : [false]) {
       shell(`settings put system user_rotation ${Number(sideways)}`);
       await until('a turned page', () => page.evaluate(`innerWidth > innerHeight === ${sideways}`));
       shell('settings put global animator_duration_scale 20');
@@ -232,6 +234,8 @@ if (draws)
  * real assertion failures once `fleet:back` starts.
  */
 async function playPredictiveBack() {
+  shell('settings put system user_rotation 0');
+  await until('upright page', () => page.evaluate('innerHeight > innerWidth'), 20_000);
   if (shell('settings get secure navigation_mode') !== '2') {
     shell('cmd overlay enable com.android.internal.systemui.navbar.gestural');
     await until('gestural navigation', () => shell('settings get secure navigation_mode') === '2', 20_000);
@@ -260,8 +264,8 @@ async function playPredictiveBack() {
   const readEvents = () => page.evaluate('window.__back');
 
   const openSubpage = async () => {
-    await page.click('button', /^Machine : /);
-    await page.click('menuitem', /^Tous les sujets$/);
+    await page.touch('button', /^Machine : /);
+    await page.touch('menuitem', /^Tous les sujets$/);
     await until('subpage open', () =>
       page.evaluate('!!document.querySelector("#side-pane > aside[data-list]:not([hidden])") && (history.state?.entries ?? 0) > 0'),
     20_000);

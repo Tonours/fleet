@@ -9065,6 +9065,8 @@ fn changes_during_the_last_reads(again: bool) {
             "final tip",
             "confirmed tip",
             "last checks",
+            "last folder",
+            "second PR",
         ] {
             let line = Line::new(HANDED).await;
             line.hand_plan();
@@ -9094,6 +9096,14 @@ fn changes_during_the_last_reads(again: bool) {
                     let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
                     (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
                 }
+                // The newest comes first, and a branch has one PR at most to each base.
+                "second PR" => {
+                    let mut second = pull.clone();
+                    second["number"] = json!(8);
+                    second["base"]["ref"] = json!("next");
+                    let prs = rest_of(&mut after, "/pulls?").as_array_mut();
+                    prs.expect("the PRs").insert(0, second);
+                }
                 _ => {}
             }
             if what.ends_with("tip") {
@@ -9103,7 +9113,7 @@ fn changes_during_the_last_reads(again: bool) {
             let mut now = rest_then(&rest, &after);
             let last = now.len() - 1;
             match what {
-                "folder" => {
+                "folder" | "last folder" => {
                     // The same files, at another commit.
                     let id = git(
                         &line.dir,
@@ -9112,7 +9122,19 @@ fn changes_during_the_last_reads(again: bool) {
                     let place = format!("refs/heads/{}", line.branch);
                     let args = ["rev-parse", "--path-format=absolute", "--git-path", &place];
                     let file = git(&line.dir, &args);
-                    now[last]["writes"] = json!([{"path": file, "text": format!("{id}\n")}]);
+                    let writes = json!([{"path": file, "text": format!("{id}\n")}]);
+                    if what == "folder" {
+                        now[last]["writes"] = writes;
+                    } else {
+                        let later = now[last]["becomes"].as_array_mut().expect("routes");
+                        let asked = |route: &&mut Value| {
+                            let path = route["argv"][1].as_str();
+                            path.is_some_and(|path| path.contains("/pulls?"))
+                        };
+                        let prs = later.iter_mut().find(asked).expect("the PRs");
+                        prs["writes"] = writes;
+                        turns_after(&mut now, "/pulls?", 4);
+                    }
                 }
                 "gone" => {
                     now[last]["stderr"] = json!("gh: Not Found (HTTP 404)");
@@ -9126,6 +9148,8 @@ fn changes_during_the_last_reads(again: bool) {
                 "confirmed tip" => turns_after(&mut now, "/branches/main", 4),
                 // The PR and its base are read again after the checks.
                 "last checks" => turns_after(&mut now, "check-runs", 2),
+                // Each read lists the PRs before the checks, and again after them.
+                "second PR" => turns_after(&mut now, "/pulls?", 4),
                 _ => {}
             }
             line.gh.set(&json!({ "routes": now }));
@@ -9137,7 +9161,7 @@ fn changes_during_the_last_reads(again: bool) {
                 told.err().map(|error| error.message().to_string())
             };
             let why = match what {
-                "folder" => Some("it changed since"),
+                "folder" | "last folder" => Some("it changed since"),
                 "closed" => Some("open the draft PR"),
                 "gone" => Some("HTTP 404"),
                 _ => None,
@@ -9165,12 +9189,53 @@ fn changes_during_the_last_reads(again: bool) {
             }
             let phase = &orders.status(&line.thread()).expect("status")["phase"];
             assert_eq!(phase == "checking", state == "running", "{what}: {phase}");
-            let base = if what.contains("base") {
+            let second = what.contains("second");
+            assert_eq!(read["open"], 1 + usize::from(second), "{what}");
+            let base = if second || what.contains("base") {
                 "next"
             } else {
                 "main"
             };
             assert_eq!(read["base"], base, "{what}");
+        }
+    });
+}
+
+/// No read says what moves after its answer, GraphQL's included: the next one does.
+#[test]
+fn what_changes_after_the_last_answer_is_seen_by_the_next_look() {
+    run(async {
+        for (what, part, nth) in [("checks", "check-runs", 3), ("tip", "/branches/main", 5)] {
+            skew_clock(16 * MINUTE);
+            let line = Line::new(HANDED).await;
+            line.hand_plan();
+            let rest = line.rest();
+            let mut after = rest.clone();
+            if what == "checks" {
+                let run = &mut rest_of(&mut after, "check-runs")["check_runs"][0];
+                (run["status"], run["conclusion"]) = (json!("queued"), json!(null));
+            } else {
+                let tip = line.made.commit("other");
+                rest_of(&mut after, "/branches/main")["commit"]["sha"] = json!(tip);
+            }
+            let mut now = rest_then(&rest, &after);
+            turns_after(&mut now, part, nth);
+            line.gh.set(&json!({ "routes": now }));
+            let orders = line.orders();
+            line.hand(&orders, "all pass").await.expect("taken");
+            let read = show(&orders, &line.id)["pull"].clone();
+            assert_eq!(read["checks"][0]["state"], "passed", "{what}");
+            assert_eq!(read["behind"], false, "{what}");
+
+            skew_clock(16 * MINUTE);
+            orders.sweep().await.expect("sweep");
+            let shown = show(&orders, &line.id);
+            if what == "checks" {
+                assert_eq!(shown["pull"]["checks"][0]["state"], "running");
+                assert_eq!(shown["phase"], "checking", "{shown}");
+            } else {
+                assert_eq!(shown["pull"]["behind"], true);
+            }
         }
     });
 }

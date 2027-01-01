@@ -1261,10 +1261,12 @@ impl Orders {
                     here = self.pushed(&thread.dir).await;
                     let is_here = |pull: &Pull| here.as_ref().is_ok_and(|here| *here == pull.head);
                     let last = match again {
-                        // Git took its own: GitHub has the last word, and nothing is
-                        // awaited between it and the record.
+                        // REST takes several calls. The folder is read on both sides of
+                        // the last ones: all was so at once in between.
                         Ok(Some((pull, true))) if is_here(&pull) => {
-                            self.confirmed(&order, pull).await
+                            let last = self.confirmed(&order, pull).await;
+                            here = self.pushed(&thread.dir).await;
+                            last
                         }
                         again => again.map(|again| again.map(|(pull, _)| pull)),
                     };

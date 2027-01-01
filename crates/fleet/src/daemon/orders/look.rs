@@ -189,7 +189,16 @@ impl Pull {
     /// Whether `now`, as GitHub tells it, is this PR at the same place. Its checks can
     /// have moved.
     fn is(&self, now: &Self) -> bool {
-        let of = |pull: &Self| (pull.number, pull.draft, pull.open, pull.unruled.is_some());
+        let of = |pull: &Self| {
+            let bare = pull.unruled.is_some();
+            (
+                pull.number,
+                pull.draft,
+                pull.open,
+                pull.several.clone(),
+                bare,
+            )
+        };
         let at = |pull: &Self| [&pull.state, &pull.base, &pull.head].map(String::clone);
         of(self) == of(now) && at(self) == at(now)
     }
@@ -632,6 +641,15 @@ impl Lists {
             }
         }
         true
+    }
+
+    /// Gives the PR of this `number` what its list leaves out.
+    fn fill(&mut self, number: &Value, base: Value, commit: Value) {
+        let mut all = self.now.iter_mut().chain(&mut self.earlier);
+        if let Some(pr) = all.find(|pr| pr["number"] == *number) {
+            pr["baseRef"] = base;
+            pr["commits"] = serde_json::json!({ "nodes": [{ "commit": commit }] });
+        }
     }
 
     fn read(&mut self) -> Result<Option<Read>, Unread> {
@@ -1381,11 +1399,7 @@ impl Orders {
             return Err(Unread::sure(format!("its base branch {name} is gone")));
         }
         let tip = base["target"]["oid"].clone();
-        let mut all = lists.now.iter_mut().chain(&mut lists.earlier);
-        if let Some(spoken) = all.find(|one| one["number"] == pr["number"]) {
-            spoken["baseRef"] = base;
-            spoken["commits"] = serde_json::json!({ "nodes": [{ "commit": commit }] });
-        }
+        lists.fill(&pr["number"], base, commit);
         let mut found = lists.read()?;
         let mut running = false;
         if let Some(Read { pull, commit, .. }) = &mut found
@@ -1479,15 +1493,21 @@ impl Orders {
     }
 
     /// The checks of `pull` as they are now, and whether one still runs, all asked at
-    /// once with the PR, its base and what that asks for. None when one of these moved.
+    /// once with the PRs of the order, the base and what that asks for. None when one of
+    /// these moved.
     async fn rest_now(
         &self,
         rest: &Rest<'_>,
         order: &Order,
         pull: &Pull,
     ) -> Result<Option<(Pull, bool)>, Unread> {
-        let Some(branch) = &order.branch else {
-            return Ok(None);
+        let listed = async {
+            let mut lists = Lists::default();
+            for branch in &order.branches {
+                let prs = own(&rest.prs(branch).await?, &order.created_at)?;
+                lists.add(order, branch, Ok(prs));
+            }
+            Ok::<_, Unread>(lists)
         };
         let reported = async {
             let (commit, turns) = rest.commit(&pull.head).await?;
@@ -1497,25 +1517,22 @@ impl Orders {
             };
             Ok::<_, Unread>((commit, suites))
         };
-        let (prs, base, reported) = tokio::join!(rest.prs(branch), rest.base(&pull.base), reported);
-        let (prs, base, (commit, suites)) = (prs?, base?, reported?);
-        let mut prs = own(&prs, &order.created_at)?;
-        let at = |pr: &&mut Value| {
+        let (lists, base, reported) = tokio::join!(listed, rest.base(&pull.base), reported);
+        let (mut lists, base, (commit, suites)) = (lists?, base?, reported?);
+        let at = |pr: &&Value| {
             pr["number"] == pull.number
                 && pr["state"] == *pull.state
                 && pr["headRefOid"] == *pull.head
                 && pr["baseRefName"] == *pull.base
         };
-        let Some(pr) = prs.iter_mut().find(at).filter(|_| !base.is_null()) else {
+        let spoken = speaks(&lists.now, &lists.earlier).filter(at);
+        if spoken.is_none() || base.is_null() {
+            return Ok(None);
+        }
+        lists.fill(&pull.number.into(), base, commit);
+        let Some(mut now) = lists.read()? else {
             return Ok(None);
         };
-        pr["baseRef"] = base;
-        pr["commits"] = serde_json::json!({ "nodes": [{ "commit": commit }] });
-        let Some(mut now) = read(std::slice::from_ref(pr), &[])? else {
-            return Ok(None);
-        };
-        // The PRs of its earlier branches are not asked again.
-        now.pull.open = pull.open;
         if !pull.is(&now.pull) || !pull.has(&now.onto) {
             return Ok(None);
         }

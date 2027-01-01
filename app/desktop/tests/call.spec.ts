@@ -779,7 +779,11 @@ for (const [name, size, goes] of [
   ['Usine in one column', { width: 1024, height: 768 }, (page: Page) => visit(page, 'Usine')],
   ['Mes PR', { width: 1440, height: 900 }, (page: Page) => visit(page, 'Mes PR')],
   ['Reviews', { width: 1440, height: 900 }, (page: Page) => visit(page, 'Reviews')],
-  ['the conversation in a low window', { width: 1440, height: 460 }, (page: Page) => visit(page, 'Fleet')],
+  ['the conversation in a low window', { width: 1440, height: 460 }, async (page: Page) => {
+    await visit(page, 'Fleet');
+    /** What the agent beside said is read after the page is drawn, and takes more lines than « Chargement… ». */
+    await expect(page.locator('[data-part=subject]:visible')).toContainText(search.said!);
+  }],
   ['an order that cannot be read', { width: 1440, height: 900 }, async (page: Page) => {
     await place(page, old.name).click();
     await expect(sheet(page).getByRole('button', { name: 'Lire à nouveau' })).toBeVisible();

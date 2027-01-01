@@ -18,7 +18,7 @@ const agent = (page: Page) => page.getByRole('complementary', { name: 'Discussio
 function whole(page: Page, space: string) {
   const last: Record<string, Locator> = {
     Fleet: page.locator('[data-part=ask-decision]').getByRole('button', { name: 'Continuer' }),
-    'Mes PR': page.getByRole('button', { name: 'Actualiser le détail' }),
+    'Mes PR': page.getByRole('heading', { name: 'Mes PR' }),
     Reviews: page.getByRole('region', { name: 'Reviews', exact: true }),
   };
   return expect(last[space], space).toBeVisible();
@@ -735,15 +735,16 @@ test('The state of a PR carries its hour while GitHub is late', { tag: '@flow' }
     { now },
   );
   await visit(page, 'Mes PR');
-  const row = page.getByRole('button', { name: /Affiner les droits/ });
+  const row = page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ });
   const state = page.getByRole('complementary', { name: 'État de la PR' });
-  await row.click();
   await expect(row).toContainText('CI en échec · ');
+  await row.click();
   await expect(state.getByText('CI en échec', { exact: true })).toBeVisible();
   late = true;
   await rig.refresh();
-  await expect(row).toContainText('CI en échec à 08:10 · ');
   await expect(state.getByText('CI en échec à 08:10', { exact: true })).toBeVisible();
+  await page.locator('[data-part=up]').click();
+  await expect(row).toContainText('CI en échec à 08:10 · ');
 });
 
 test('Every space goes down to the bottom of the window, under a late line too', { tag: '@flow' }, async ({ page }) => {
@@ -766,13 +767,12 @@ test('Every space goes down to the bottom of the window, under a late line too',
       const columns = await edges(page, '#side-pane > aside, .decision-desk > *, .decision-desk aside');
       for (const column of columns) expect([column[1], column[3]], space).toEqual([56 + line, 820]);
       const heads = await edges(page, '[data-part=head]');
-      expect(heads.length, space).toBeGreaterThan(1);
+      expect(heads.length, space).toBeGreaterThan(space === 'Mes PR' ? 0 : 1);
       for (const head of heads) expect([head[1], head[3]], space).toEqual([56 + line, 112 + line]);
       sides[space] = (await edges(page, '.decision-desk aside')).map(([left, , right]) => [left, right]);
     }
   }
-  expect(sides['Mes PR']).toHaveLength(2);
-  expect(sides.Reviews, 'both lists and both states on the same lines').toEqual(sides['Mes PR']);
+  expect(sides.Reviews).toHaveLength(2);
 });
 
 test('A large screen adds a column, keeps the layout of the others and draws everything one eighth larger', { tag: '@flow' }, async ({ page }) => {

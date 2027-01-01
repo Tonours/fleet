@@ -16,6 +16,7 @@ import { asks, briefly, cautionOf, flowOf, leftOf, optionalOf, provedOf, type Fi
 import { isStarting, lower, pieceName, remarksOf, sinceOf, span, type FullOrder, type OrderRow } from './factory';
 import type { OrderActs } from './FactoryLine';
 import { blocks } from './holds';
+import { contradicted, everyOtherGiven, objectionModeOf } from './settle';
 import { Markdown } from './Markdown';
 import { inView } from './inView';
 import { beside, useMedia } from './media';
@@ -46,13 +47,13 @@ export const addressOf = (scope: Scope, member?: Member) =>
 function doing(order: OrderRow, { act, mark, word, cause }: State, by: string, member?: Member): Pick<State, 'mark' | 'word'> & { gave?: 'rests' | 'goes on' } {
   const { phase, who, tally: { ms } } = order;
   if (isStarting(order)) return { mark, word: `Fleet lance ${by === 'Son agent' ? 'son agent' : by}` };
+  if (act === 'Trancher' || order.setAside) return { mark: 'warning', word: 'Attend ta décision' };
   if (phase === 'delivered' || act === 'Fusionner') {
     if (member?.pane?.state === 'working') return { mark: 'running', word: 'Travaille encore', gave: 'goes on' };
     const work = (['planning', 'building', 'checking', 'reviewing'] as const).reduce((sum, step) => sum + (ms[step] ?? 0), 0);
     return { mark: 'success', word: work ? `A fini, ${span(work)} en tout` : 'A fini', gave: 'rests' };
   }
   if (act === 'Répondre') return { mark, word: 'Attend ta réponse' };
-  if (act === 'Trancher') return { mark: 'warning', word: 'Attend ta décision' };
   if (who === 'github') return { mark, word: 'Attend les contrôles' };
   return { mark, word: cause?.head ?? word };
 }
@@ -101,12 +102,14 @@ interface Props {
   /** Where its talk goes on: at its end, on that page, or at a message that is under what is read. */
   toEnd: (asks?: string) => void;
   lead: (row: string) => void;
+  /** The objection card shown beside the agent's words when one is contested. */
+  objection?: ReactNode;
   /** What is left to its owner. */
   children: ReactNode;
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, full, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, children }: Props) {
+export function Margin({ scope, title, order, full, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, objection, children }: Props) {
   const target = addressOf(scope, member);
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
@@ -192,6 +195,7 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
         field={field}
         foot={foot}
         handled={handled}
+        objection={objection}
       >
         {children}
       </Talk>
@@ -200,14 +204,14 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, handled, children }: {
+function Talk({ scope, target, member, pull, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, handled, objection, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
   /** Its words are those of an earlier hour. */
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
-} & Pick<Props, 'member' | 'pull' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'field' | 'foot' | 'handled' | 'children'>) {
+} & Pick<Props, 'member' | 'pull' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
@@ -327,6 +331,7 @@ function Talk({ scope, target, member, pull, held, full, name, late, shown, whol
           )}
           {!whole && since.map((entry) => <Said key={entry.key} entry={entry} now={now} />)}
           {!whole && <div ref={handled} className="empty:hidden" />}
+          {!whole && objection}
           {target ? (
             <Notice dialogue={dialogue} some={whole ? entries.length > 0 : !!last || since.length > 0} reads={reads} live={live} stopped={stopped} focus={focus} />
           ) : (
@@ -405,7 +410,7 @@ export interface Onward {
 }
 
 /** The one act that is left to the owner of an order, when this window can do it or leads to it. Its `key` names it. */
-export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits }, recalled, answer, blocked, next }: {
+export function actOf({ order: { pr, phase }, order, state: { act }, acts: { frees, waits, about, done }, recalled, answer, blocked, objection, next }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -415,9 +420,23 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
   answer?: () => void;
   /** Leads to what holds every order. */
   blocked?: () => void;
+  /** Leads to the objection card, or notes that a correction was already sent. */
+  objection?: { seen: boolean; go: () => void; fixSent?: boolean };
   next?: Onward['next'];
 }): ReactElement | undefined {
-  if (waits) return frees;
+  if (waits) {
+    if (act === 'Trancher' && objection && about === 'retry')
+      return done ? (
+        <Button key="verify-wait" variant="outline" disabled>
+          Attend l’autre relecture
+        </Button>
+      ) : (
+        <Button key="objection" variant={objection.seen ? 'outline' : 'default'} onClick={objection.go}>
+          Aller à l’objection
+        </Button>
+      );
+    return frees;
+  }
   if (phase === 'delivered')
     return next && (
       <Button key={`next:${next.key}`} variant="outline" data-part="next" title={next.name} className="group" onClick={next.open}>
@@ -437,6 +456,16 @@ export function actOf({ order: { pr, phase }, order, state: { act }, acts: { fre
         Répondre
       </Button>
     ) : undefined;
+  if (act === 'Trancher' && objection)
+    return objection.fixSent ? (
+      <Button key="fix-sent" variant="outline" disabled>
+        Attend la correction
+      </Button>
+    ) : (
+      <Button key="objection" variant={objection.seen ? 'outline' : 'default'} onClick={objection.go}>
+        Aller à l’objection
+      </Button>
+    );
   if (act === 'Fusionner') return pr ? <PullButton key={recalled ? 'pull' : 'merge'} pr={pr} merge={!recalled} variant={recalled ? 'outline' : 'default'} /> : undefined;
   return frees;
 }
@@ -500,7 +529,7 @@ const Names = ({ all, go }: { all: Left[]; go: (to: Place) => void }) =>
  * What is left to the owner of an order: what it stands on, what nothing proves of it, and its `button`. Where the page is
  * small, one line says what is not plain, and opens on the rest.
  */
-export function Act({ order, state: { act, now, then, word, mark }, acts, files, missing, late, at, button, drop, offline, folds, open, unfold, go, write }: {
+export function Act({ order, state: { act, now, then, word, mark }, acts, files, missing, late, at, button, drop, offline, folds, open, unfold, go, write, inCard }: {
   order: OrderRow;
   state: State;
   acts: OrderActs;
@@ -521,6 +550,8 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   go: (to: Place) => void;
   /** Opens the talk, to write in it. */
   write?: () => void;
+  /** The objection card is visible, so a retry wait or refusal is announced there once. */
+  inCard?: boolean;
 }) {
   const id = useId();
   const pen = useRef<HTMLButtonElement>(null);
@@ -528,29 +559,38 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
   const merged = order.phase === 'delivered';
   const own = useLands(merged);
   const falls = useFalls(button?.key ?? (merged ? 'merged' : undefined));
+  const ownWait = inCard && acts.about === 'retry' ? undefined : acts.wait;
+  const ownProblem = inCard && acts.about === 'retry' ? undefined : acts.problem;
   const named = !!(act || button) || closed;
   /** What comes next is not known without a connection. */
-  if (offline && !named && !acts.problem) return null;
+  if (offline && !named && !ownProblem) return null;
   const brief = named && folds && !open;
   const merges = act === 'Fusionner';
+  const dismissed = !!order.setAside;
   const settles = act === 'Trancher';
+  const off = settles && contradicted(order);
+  const settleTitle = off ? 'Contraire à ta demande' : everyOtherGiven(order) ? `Prêt, sauf ${lower(word)}` : word;
   const dates = late && (merges || settles) && `, d’après l’état ${dated('de', late, at)}`;
-  const title = dates ? (merges ? 'Prêt' : word) + dates : word;
+  const title = dates ? (merges && !dismissed ? 'Prêt' : off ? 'Contraire à ta demande' : word) + dates : settles ? settleTitle : word;
   const left = leftOf(order, files);
   const first = left.filter(({ tone }) => tone);
-  const words = merges ? undefined : brief && act !== 'Débloquer' ? settles && now : merged ? then : (named || !offline) && `${now} ${then}`;
+  const checkingContested = objectionModeOf(order) === 'checking';
+  const words = (merges && !dismissed) || settles ? undefined : brief && act !== 'Débloquer' ? undefined : merged ? then : (named || !offline) && [now, then].filter(Boolean).join(' ');
+  const settleLeft = off ? left.filter(({ says }) => !says.startsWith('Contredit par la relecture')) : left;
+  const settleShort = settleLeft.length ? `${settleTitle}. ${briefly(settleLeft)}` : settleTitle;
   /** Folded, what nothing proves stands in the place of the title: the tab under it says the state. */
-  const short = brief && (merged ? word : merges && !dates && briefly(left));
+  const short = brief && (merged ? word : merges && !dates ? briefly(left) : settles && !dates && settleShort);
   /** Under a title that says something else. */
-  const told = settles ? first : dates ? left : [];
+  const told = dates ? left : [];
   const optional = closed ? optionalOf(order) : undefined;
   /** What its act waits for takes their place, unless the owner asks for them. */
-  const shows = !!acts.problem || (folds && open);
+  const shows = !!ownProblem || (folds && open);
   const points = (
     <div id={id} data-part="points" data-brief={brief || undefined}>
       {words && <p>{words}</p>}
+      {checkingContested && !offline && <p>La fusion attend les contrôles et ta décision.</p>}
       {brief ? told.length > 0 && <p>{briefly(left)}</p> : <Names all={first} go={go} />}
-      {!brief && merges && provedOf(order, files).map((says) => <p key={says}>{says}</p>)}
+      {!brief && (merges || settles) && provedOf(order, files).map((says) => <p key={says}>{says}</p>)}
       {!brief && <Names all={left.filter(({ tone }) => !tone)} go={go} />}
       {missing.length > 0 && (
         <StatusLabel as="p" tone="warning">
@@ -562,7 +602,6 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
           {optional.words}.
         </StatusLabel>
       )}
-      {!brief && acts.says && <p>{acts.says}</p>}
     </div>
   );
   return (
@@ -580,7 +619,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
             <button type="button" aria-expanded={open} aria-controls={id} onClick={() => unfold(!open)}>
               {short ? (
                 <span data-part="short">
-                  {!merged && <span className="sr-only">{word}. </span>}
+                  {!merged && !settles && <span className="sr-only">{word}. </span>}
                   {short}
                 </span>
               ) : (
@@ -600,8 +639,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
         </h2>
       )}
       {shows && points}
-      <WaitingLine wait={acts.wait} problem={acts.problem}>{!shows && points}</WaitingLine>
-      {brief && acts.says && <div className="sr-only">{acts.says}</div>}
+      <WaitingLine wait={ownWait} problem={ownProblem}>{!shows && points}</WaitingLine>
       {merged && (
         <Button variant="ghost" data-part="drop" className="max-w-none text-nowrap px-2 py-1 text-[0.78125rem]/4.5 font-normal phone:min-h-11" onClick={drop}>
           Fermer l’onglet
@@ -615,6 +653,12 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
           data-folds={folds || undefined}
           data-writes={(folds && !merged && !!write) || undefined}
           onClickCapture={(e) => (merges || settles) && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
+          onKeyDownCapture={(e) => {
+            if ((merges || settles) && e.repeat && /^(Enter| )$/.test(e.key) && !pen.current?.contains(e.target as Node)) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }}
         >
           {folds && !merged && write && (
             <Button ref={pen} variant="outline" size="icon" aria-label="Écrire à son agent, et lire tout l’échange" onClick={write}>

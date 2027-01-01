@@ -35,10 +35,8 @@ async function begin(page: Page, words: string) {
 
 test('N opens the page of a new work from every space, ready to be written', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  for (const from of ['Aujourd’hui', 'Fleet', 'Usine', 'Mes PR', 'Reviews'] as const) {
+  for (const from of ['Aujourd’hui', 'Usine', 'Mes PR', 'Reviews'] as const) {
     await visit(page, from);
-    /** The menu that led there gives the focus back a moment after it left. */
-    await expect(page.locator(':focus'), from).toHaveCount(1);
     await page.keyboard.press('n');
     await expect(request(page), from).toBeFocused();
     await expect(request(page), from).toHaveValue('');
@@ -47,6 +45,19 @@ test('N opens the page of a new work from every space, ready to be written', { t
   for (const one of [request(page), box]) await expect(one, 'its line alone tells it').toHaveCSS('outline-style', 'none');
   await page.emulateMedia({ contrast: 'more' });
   await expect(box, 'a whole ring for who asked for contrast').toHaveCSS('outline-style', 'solid');
+});
+
+test('« Usine » in the menu leads from a new work to the list, and what was written stays', { tag: '@flow' }, async ({ page }) => {
+  await start(page);
+  await visit(page, 'Usine');
+  await begin(page, 'Trier la liste');
+  await expect(here(page)).toHaveText(/^Nouveau travail/);
+  await page.getByRole('button', { name: 'Autres vues' }).click();
+  await page.getByRole('menuitem', { name: /^Usine/ }).click();
+  await expect(here(page)).toHaveText(/^Usine/);
+  await expect(request(page)).toBeHidden();
+  await page.keyboard.press('n');
+  await expect(request(page)).toHaveValue('Trier la liste');
 });
 
 test('N pressed while the space before is still being drawn has the sentence ready all the same', { tag: '@flow' }, async ({ page }) => {
@@ -79,7 +90,7 @@ test('N brings the sentence back in sight, from the end of a list and from the e
 
 test('N stays a letter where one writes, and opens nothing behind a dialog or once the single keys are off', { tag: '@flow' }, async ({ page }) => {
   await start(page);
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.press('n');
   await expect(message).toHaveValue('n');
   await page.getByRole('main').focus();
@@ -315,7 +326,7 @@ test('A work that starts takes no word away from who writes to the Chief meanwhi
   await page.keyboard.press('Control+Enter');
   await expect.poll(held.waiting).toBe(true);
   await view(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
-  const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+  const message = page.getByRole('textbox', { name: 'Message au Chief' });
   await message.click();
   held.pass();
   await expect(row(page, 'Trier la liste'), 'it is one line of the list').toBeVisible();
@@ -338,7 +349,7 @@ for (const writes of [false, true])
     await begin(page, 'Trier la liste de api');
     await page.keyboard.press('Control+Enter');
     await expect(page.getByText('Lecture de l’ordre…')).toBeVisible();
-    const message = page.getByRole('textbox', { name: 'Message à Fleet' });
+    const message = page.getByRole('textbox', { name: 'Message au Chief' });
     await expect(message, 'the Chief beside too').toBeVisible();
     if (writes) {
       await message.click();

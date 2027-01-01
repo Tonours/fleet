@@ -56,6 +56,7 @@ export function offscreen(box: HTMLElement, list: HTMLElement) {
   });
   const measure = (some: Iterable<HTMLElement>) => {
     for (const one of some) {
+      if (waiting.has(one)) continue;
       one.style.contentVisibility = '';
       waiting.add(one);
       heights.unobserve(one);

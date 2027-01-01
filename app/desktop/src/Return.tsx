@@ -82,8 +82,9 @@ export function useReturn(
   space: Space,
   asked: Asked,
   openDecided: (decided: Decided) => void,
+  watching = isSheet(space),
 ) {
-  const poll = usePoll(space === 'chief' || isSheet(space));
+  const poll = usePoll(watching);
   const [visit, setVisit] = useState(0);
   const [retries, again] = useState(0);
   const [pressed] = useState(presses);
@@ -284,7 +285,7 @@ export function useReturn(
       className="mb-3 rounded-xl px-2.5 py-1 short:mb-1 short:py-0.5"
     >
       <div className="flex flex-wrap items-center gap-2 has-[details[open]]:items-start">
-        <div className="min-w-0 flex-1 basis-56">
+        <div className="min-w-0 flex-1 basis-[min(10rem,100%)]">
           {detailed ? (
             <Disclosure
               ref={details}

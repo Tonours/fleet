@@ -128,7 +128,7 @@ const whole = () =>
 /** Playwright controls the animation frames. On a device, test the real
  * keyboard at its settled sizes, in both orientations. */
 async function openKeyboard() {
-  const tap = () => page.touch('textbox', /^Message à Fleet$/);
+  const tap = () => page.touch('textbox', /^Message au Chief$/);
   const ready = () => page.evaluate(`({
     typing: innerHeight < screen.height * 0.8,
     moving: !!document.querySelector('[data-clips]'),
@@ -208,7 +208,7 @@ async function turnBack() {
   await page.evaluate(`window.beforeKeyboard = undefined, addEventListener('fleet:keyboard', ({ detail }) => {
     window.beforeKeyboard = { start: document.querySelector('${message}').getBoundingClientRect().top, time: detail.time, to: detail.to };
   }, { once: true })`);
-  await page.touch('textbox', /^Message à Fleet$/);
+  await page.touch('textbox', /^Message au Chief$/);
   const movingFrom = await until('the field on its way up with the page still whole', async () => {
     /** Read at once: the way goes on between two questions. */
     const now = await page.evaluate(`({
@@ -272,7 +272,7 @@ if (draws)
       // Establish that same focused, closed state before measuring the slow reversal.
       await openKeyboard();
       // An empty field gives both taps the same caret. Test the long draft separately below.
-      await page.ask('textbox', /^Message à Fleet$/, function () {
+      await page.ask('textbox', /^Message au Chief$/, function () {
         this.select();
         document.execCommand('delete');
       });

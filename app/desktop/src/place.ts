@@ -8,8 +8,6 @@ import { strut } from './strut';
 export interface Unseen {
   /** The last message. */
   latest: boolean;
-  /** What waits for the owner. */
-  request: boolean;
 }
 
 export type Place = ReturnType<typeof createPlace>;
@@ -76,7 +74,7 @@ export function createPlace() {
   let frame = 0;
   /** The next look at a page that a key is about to move. */
   let waits = 0;
-  let unseen: Unseen = { latest: false, request: false };
+  let unseen: Unseen = { latest: false };
   let tell = (_: Unseen) => {};
   /** The Chief's summary already placed from its first line, so scrolling down in it is not undone. */
   let placed: Element | null = null;
@@ -164,7 +162,6 @@ export function createPlace() {
     if (follows === 'end' && drawn > ended) return hold();
     const { top: first, bottom } = clearing(main);
     const last = news();
-    const waits = opening().querySelector('[data-part=priority]');
     const next = {
       /** Its button hangs over the field, 40 px high with its margin. */
       latest:
@@ -173,10 +170,9 @@ export function createPlace() {
         bottom - first >= 40 &&
         (last
           ? last.getBoundingClientRect().bottom > bottom + 1
-          : !pinned && !waits && opening().getBoundingClientRect().top > bottom - 40),
-      request: !pinned && !!waits && !says(waits),
+          : !pinned && opening().getBoundingClientRect().top > bottom - 40),
     };
-    if (next.latest === unseen.latest && next.request === unseen.request) return;
+    if (next.latest === unseen.latest) return;
     unseen = next;
     tell(next);
   }
@@ -189,7 +185,7 @@ export function createPlace() {
   /** The Chief's summary when nothing came after it: on a low screen its first line stays in view. */
   function summary() {
     const last = list.lastElementChild;
-    return last?.matches('[data-part=return]') ? last : null;
+    return last?.matches('[data-part=return]') ? last : last?.querySelector('[data-part=return]') ?? null;
   }
 
   function reach() {
@@ -246,8 +242,7 @@ export function createPlace() {
      */
     away = owner.rests ? 0 : away + up;
     owner.went(up);
-    const answers = opening().querySelector('[data-part=priority]')?.contains(document.activeElement);
-    const able = pinned || (!!news() && !answers);
+    const able = pinned || !!news();
     /** One step of the End key can cross the old end. A wheel can stop between there and the new end on purpose. */
     const crossed = goal?.endKey && put < goal.at && main.scrollTop > goal.at;
     if (able && goal && (crossed || Math.abs(goal.at - main.scrollTop) <= 1)) {
@@ -353,7 +348,6 @@ export function createPlace() {
   /** What waits shows from its first line. With columns the conversation under it does not move. */
   function request() {
     if (hidden()) return;
-    opening().querySelector('[data-part=priority]')?.scrollTo(0, 0);
     if (!pinned) {
       follows = 'request';
       reach();

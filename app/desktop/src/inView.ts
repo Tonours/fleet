@@ -124,12 +124,10 @@ export const isPinned = (opening: Element) => getComputedStyle(opening).position
 /** What scrolls a request, and what shows of it there: over its own act, once it stays at the foot. */
 function around(request: Element) {
   const main = request.closest<HTMLElement>('main, [data-part=day]')!;
-  const opening = request.closest('[data-part=opening]');
-  const own = opening && isPinned(opening) && request.closest('[data-part=priority]');
-  const { top, bottom } = own ? own.getBoundingClientRect() : clearing(main);
+  const { top, bottom } = clearing(main);
   const acts = request.querySelector<HTMLElement>('.acts');
   const pinned = acts && getComputedStyle(acts).position === 'sticky' ? acts : undefined;
-  return { scroller: own || main, top, bottom: bottom - (pinned?.offsetHeight ?? 0), pinned };
+  return { scroller: main, top, bottom: bottom - (pinned?.offsetHeight ?? 0), pinned };
 }
 
 /** What a request asks: its title, its whole text when no title can tell it, or each question that is read again. */

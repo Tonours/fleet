@@ -93,7 +93,7 @@ test('The menu leads to the page of a machine: how it is, what it works on, and 
 const opens: [words: string, where: string, shows: (page: Page) => Promise<void>][] = [
   ['Thème sombre', 'Thème sombre du site', (page) => expect(opened(page)).toHaveText('Thème sombre du site')],
   ['Navigation au clavier', 'Navigation au clavier', (page) => expect(name(page)).toHaveText('Navigation au clavier')],
-  ['Reparer la ci', 'Fleet', (page) => expect(page.locator('main [data-part=ask-decision]').getByRole('radio').first()).toBeVisible()],
+  ['Reparer la ci', 'Aujourd’hui', (page) => expect(page.locator('[data-part=day] [data-part=ask-decision]').getByRole('radio').first()).toBeVisible()],
 ];
 
 test('A work of a machine opens the page that it has from the day', { tag: '@flow' }, async ({ page }) => {
@@ -145,11 +145,12 @@ test('Beside the page of a machine the Chief keeps its conversation, under its o
   await start(page, { ...night(), prepare: (chat) => seedMessages(chat, 30) });
   await machine(page);
   const chief = page.locator('#main-pane');
+  const chiefHead = chief.locator('[data-part=opening] h1');
   await expect(chief).toContainText('Tour 29');
-  await expect(headline(page)).toHaveText('Le Chief');
-  await expect(headline(page), 'it stays over the last message').toBeInViewport({ ratio: 1 });
+  await expect(chiefHead).toHaveText('Le Chief');
+  await expect(chiefHead, 'it stays over the last message').toBeInViewport({ ratio: 1 });
   await expect(chief.locator('[data-part=door]').first()).toBeVisible();
-  await headline(page).focus();
+  await chiefHead.focus();
   await page.keyboard.press('j');
   await expect(chief.locator('[data-part=door]:focus'), 'the names of the conversation are the ones that are walked').toBeVisible();
   await chief.getByRole('button', { name: 'Messages précédents' }).click();
@@ -160,8 +161,6 @@ test('The page of a machine lists who works, and leaves to the Chief what came s
   await page.setViewportSize({ width: 1024, height: 900 });
   await start(page, { subjects: [{ ...search }], asks: [], orders: [] });
   const working = page.locator('[data-part=at-work]');
-  await visit(page, 'Fleet');
-  await expect(working).toBeVisible();
   await machine(page);
   await expect(work(page, 'Filtres de recherche')).toBeVisible();
   await expect(working).toBeHidden();

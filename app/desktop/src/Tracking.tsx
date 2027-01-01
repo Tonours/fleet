@@ -194,7 +194,6 @@ export function Tracking({
   at,
   disabled,
   offline,
-  alertsVisit,
   problem,
   change,
 }: {
@@ -205,7 +204,6 @@ export function Tracking({
   at: string;
   disabled: boolean;
   offline: boolean;
-  alertsVisit?: number;
   problem: string;
   change: (c: Change) => unknown;
 }) {
@@ -221,12 +219,6 @@ export function Tracking({
     // Repeating Enter must not toggle the setting.
     section.focus({ preventScroll: true });
   }
-  useLayoutEffect(() => {
-    if (!alertsVisit) return;
-    // Wait for the palette to release focus before navigating.
-    const frame = requestAnimationFrame(focusAlerts);
-    return () => cancelAnimationFrame(frame);
-  }, [alertsVisit]);
   const global = page.id === 'global';
   const watches = page.watches.filter((w) => global || w.conversation === page.id);
   const { nameOf, wholeOf } = watchNames(watches, board);

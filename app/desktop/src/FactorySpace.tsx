@@ -104,13 +104,15 @@ function useSlide(ids: string, shown: boolean) {
     const before = places.current;
     places.current = new Map();
     if (!shown) return;
+    const base = list.current?.offsetTop ?? 0;
     const rows = [...(list.current?.querySelectorAll<HTMLElement>('[data-order]') ?? [])];
-    places.current = new Map(rows.map((row) => [row.dataset.order!, row.offsetTop]));
+    places.current = new Map(rows.map((row) => [row.dataset.order!, row.offsetTop - base]));
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     for (const row of rows) {
+      const top = row.offsetTop - base;
       const from = before.get(row.dataset.order!);
-      if (from !== undefined && from !== row.offsetTop)
-        row.animate([{ translate: `0 ${from - row.offsetTop}px` }, { translate: 'none' }], { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
+      if (from !== undefined && from !== top)
+        row.animate([{ translate: `0 ${from - top}px` }, { translate: 'none' }], { duration: 200, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
     }
   }, [ids, shown]);
   return list;

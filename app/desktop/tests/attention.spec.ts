@@ -11,6 +11,7 @@ import {
   menu,
   open,
   openCheck,
+  poll,
   request,
   seedMessages,
   source,
@@ -28,7 +29,7 @@ test.use({ timezoneId: 'Europe/Paris' });
 /** How fresh the reading of the machine is, on its button. */
 const fresh = (page: Page, state: string) =>
   expect(source(page)).toHaveAccessibleName('Machine : Ce poste, ' + state);
-const composer = (page: Page) => page.getByRole('textbox', { name: 'Message à Fleet' });
+const composer = (page: Page) => page.getByRole('textbox', { name: 'Message au Chief' });
 
 function makeMixed(b: Reading) {
   personal(b);
@@ -89,8 +90,8 @@ test(
     const main = page.getByRole('main');
     const anchor = page.getByText('Documentation', { exact: true });
     await expect(anchor).toBeVisible();
-    await expect(headline(page)).toContainText('Rien ne t’attend.');
-    await expect(request(page)).toHaveCount(0);
+    await expect(headline(page)).toContainText('Cinq travaux t’attendent');
+    await expect(page.locator('[data-part=ask-decision]')).toHaveCount(0);
 
     // Draft in the composer, then scroll up 155 px from the bottom while keeping composer focused (as with trackpad/wheel).
     const input = composer(page);
@@ -150,15 +151,15 @@ test(
     // What waits is counted on the day, from every space.
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 17 pour toi');
 
-    await expect(headline(page)).toHaveText(/Huit décisions et quatre vérifications t’attendent\.$/);
-    await expect(page.locator('[data-part=opening]')).toContainText('Une demande n’est pas dans ce relevé.');
+    await expect(headline(page)).toHaveText(/17 travaux t’attendent, dont neuf questions$/);
+    await expect(page.locator('[data-part=day]')).toContainText('Une demande n’est pas dans ce relevé.');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     const questionSize = await request(page)
       .locator('h2')
       .evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-    expect(questionSize).toBe(24);
-    // Its card holds another one: this question is in view.
-    await expect(call(page)).toHaveCount(1);
+    expect(questionSize).toBe(18);
+    // On Aujourd’hui everything is already on the day: no call card duplicates it.
+    await expect(call(page)).toHaveCount(0);
 
     // Returning to bottom follow still works cleanly.
     await page.getByRole('button', { name: 'Dernier message' }).click();
@@ -208,27 +209,24 @@ test(
 
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
-    await expect(headline(page)).toContainText('Deux vérifications t’attendent.');
-    await expect(page.locator('[data-part=opening]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
-    await expect(request(page)).toHaveCount(0);
+    await expect(headline(page)).toContainText('Sept travaux t’attendent');
+    await expect(page.locator('[data-part=day]')).toContainText('Deux demandes ne sont pas dans ce relevé.');
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 7 pour toi');
-    expect(await attention(page), 'the card alone').toEqual([expect.stringMatching(/^SlackÀ vérifier, et 1 autre/)]);
     await openCheck(page, 'Slack');
     await expect(request(page)).toBeInViewport({ ratio: 1 });
     await expect(request(page).getByRole('heading')).toHaveText('Envoi Slack incertain');
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
     await expect(request(page).getByRole('button', { name: 'M’en parler' })).toBeVisible();
-    expect(await attention(page)).toEqual(['pastille', expect.stringMatching(/^api/)]);
     expect(await tinted(page)).toEqual([]);
 
-    await request(page).getByRole('button', { name: 'api', exact: true }).click();
+    await page.locator('[data-part=works]').getByRole('button', { name: /^api\b/ }).click();
     await expect(request(page).getByRole('heading')).toHaveText('Claude Code ne fait pas encore confiance à ce dépôt.');
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
     await request(page).getByRole('button', { name: 'Fermer' }).click();
-    await expect(request(page)).toHaveCount(0);
+    await expect(page.locator('[data-part=ask-decision], [data-part=readonly-decision]')).toHaveCount(0);
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
@@ -296,7 +294,6 @@ test(
     await page.keyboard.press('0');
     for (const width of [360, 390, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      // The button moves between the day's header and the bar at this breakpoint.
       await afterWorkspaceResize(page);
       const at = () => source(page).locator('[data-part=late-dot]').evaluate((mark) => {
         const name = mark.nextElementSibling!;
@@ -352,7 +349,7 @@ test(
       await expect(lines.filter({ hasText: 'Lire à nouveau' })).toHaveText('Lire à nouveau' + detail);
       await lines.filter({ hasText: 'Ce poste' }).click();
       await expect(here.getByRole('region', { name: 'Lectures' }).getByRole('paragraph')).toHaveText(concludes);
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
       await expect(here).toHaveCount(0);
     };
 
@@ -396,7 +393,7 @@ test(
     await expect(here).toContainText('Vérifie que le daemon Fleet est lancé sur ce poste');
     await expect(here).not.toContainText(/Repos confirmé|Fleet répond|complet/);
     await expect(here).toContainText('Ton brouillon est gardé.');
-    await visit(page, 'Fleet');
+    await visit(page, 'Aujourd’hui');
 
     // Recover online -> draft still intact, returns to confirmed idle.
     rig.state.offline = false;
@@ -450,21 +447,16 @@ for (const [width, height, colorScheme] of [
       await expect(page.getByRole('button', { name: 'Continuer' })).toBeAttached();
       await afterWorkspaceResize(page);
 
-      const reach = wide ? request(page).locator('[data-part=door]').first() : call(page).locator('[data-part=call-open]');
+      const reach = request(page).locator('[data-part=door]').first();
       await expect(reach).toBeInViewport({ ratio: 1 });
       await expect(reach).toHaveCSS('transition-duration', '0s');
-      await expect(page.locator('[data-part=priority] .appear')).toHaveCSS('animation-name', 'none');
       await expect(lastMessage).toBeVisible();
       const latest = (await lastMessage.boundingBox())!;
-      const column = (await page.locator('[data-part=transcript]').boundingBox())!;
-      expect(latest.x + latest.width <= column.x || latest.x >= column.x + column.width).toBe(true);
+      const pane = (await main.boundingBox())!;
+      expect(latest.x).toBeGreaterThanOrEqual(pane.x);
+      expect(latest.x + latest.width).toBeLessThanOrEqual(pane.x + pane.width);
       expect(latest.x).toBeGreaterThanOrEqual(0);
       expect(latest.x + latest.width).toBeLessThanOrEqual(width);
-      if (!wide) {
-        const line = (await reach.boundingBox())!;
-        expect(line.y).toBeGreaterThanOrEqual(latest.y + latest.height);
-        expect(line.y + line.height).toBeLessThanOrEqual((await composer(page).boundingBox())!.y);
-      }
       expect(await filled(page)).toEqual([]);
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
@@ -484,7 +476,7 @@ for (const [width, height, colorScheme] of [
       await expect((await machine(page)).getByRole('heading', { level: 1 })).toBeFocused();
       expect(await faint(page, 'texts')).toEqual([]);
       expect(await faint(page, 'outlines')).toEqual([]);
-      await visit(page, 'Fleet');
+      await visit(page, 'Aujourd’hui');
 
       await page.keyboard.press('Tab');
       const overflow = await page.evaluate(() =>
@@ -538,7 +530,7 @@ for (const [mode, keyboard, holdDetail] of [
   ['mouse as detail arrives', false, true],
 ] as const) {
   test(`G4 · on one page the card of what began to wait out of view leads there, by ${mode}`, { tag: '@flow' }, async ({ page }) => {
-    await page.setViewportSize({ width: 900, height: 650 });
+    await page.setViewportSize({ width: 390, height: 650 });
     let arrived = false;
     const rig = await open(page, b => {
       const [first] = b.needsYou.questions.items;
@@ -551,6 +543,7 @@ for (const [mode, keyboard, holdDetail] of [
     });
     seedNineTurns(rig.chat);
     await rig.refresh();
+    await page.locator('[data-part=open-exchange]').click();
     const input = composer(page);
     const anchor = page.getByText('Documentation', { exact: true });
     await expect(page.locator('[data-part=message]')).toHaveCount(9);
@@ -558,29 +551,22 @@ for (const [mode, keyboard, holdDetail] of [
     const main = page.getByRole('main');
     await anchor.evaluate(el => el.scrollIntoView({ block: 'end' }));
     await expect(anchor).toBeInViewport({ ratio: 1 });
-    await expect(headline(page)).not.toBeInViewport();
+    await expect(page.locator('#day-pane')).toHaveJSProperty('inert', true);
     const y = (await anchor.boundingBox())!.y;
     const detail = holdDetail ? rig.holdRequest('decision') : null;
     arrived = true;
-    await rig.refresh();
+    await poll(page);
     const line = call(page).locator('[data-part=call-open]');
     await expect(line).toBeInViewport({ ratio: 1 });
     expect(Math.abs((await anchor.boundingBox())!.y - y)).toBeLessThanOrEqual(1);
     if (keyboard) await line.press('Enter');
     // A press of the mouse on what has just come falls.
-    else if (!detail) await expect(async () => {
+    else await expect(async () => {
       await line.click({ timeout: 500 });
       await expect(headline(page)).toBeFocused({ timeout: 500 });
     }).toPass();
     if (detail) {
-      await main.evaluate((el, jump) => {
-        const observer = new MutationObserver(() => {
-          if (!el.querySelector('[data-part=ask-decision] h2')?.textContent?.includes('Quelle option retenir')) return;
-          observer.disconnect();
-          if (jump) document.querySelector<HTMLElement>('[data-part=call-open]')!.click();
-        });
-        observer.observe(el, { subtree: true, childList: true, characterData: true });
-      }, !keyboard);
+      await expect.poll(detail.waiting).toBe(true);
       detail.release(rig.chat.decisions.handle({ decision: { epoch: rig.state.epoch, id: 'group' } }));
     }
     await expect(request(page).locator('h2')).toHaveText('Quelle option retenir ?');
@@ -589,20 +575,18 @@ for (const [mode, keyboard, holdDetail] of [
       await expect(headline(page)).toBeFocused();
       await expect(request(page).locator('h2')).toBeInViewport({ ratio: 1 });
       await expect(line).toHaveCount(0);
-      const gap = await page.locator('[data-part=opening]').evaluate(
-        (el) => el.getBoundingClientRect().top - el.closest('main')!.getBoundingClientRect().top,
-      );
-      expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+      const top = await page.locator('[data-part=day]').evaluate((el) => el.scrollTop);
+      expect(top).toBeLessThanOrEqual(1);
       await expect(input).toHaveValue('Continuer demain.');
     };
     await shown();
 
     // Opened, it calls no more, wherever its owner reads. Its key still leads there.
-    await main.focus();
-    await main.evaluate((el) => (el.scrollTop = 0));
+    const dayEl = page.locator('[data-part=day]');
+    await dayEl.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(headline(page)).not.toBeInViewport();
     await expect(line).toHaveCount(0);
-    await page.keyboard.press('1');
+    await page.keyboard.press('0');
     await shown();
   });
 }

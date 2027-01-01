@@ -129,8 +129,8 @@ test('while the link is down the page is asked again and again, and its alert le
 
 test('a message that waits reads the turn it follows, and the page once this turn is over', { tag: '@flow' }, async ({ page }) => {
   const rig = await writing(page);
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Fais la CI');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Fais la CI');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).press('Enter');
   await expect(page.getByRole('region', { name: 'Messages en file' })).toBeVisible();
   await expect.poll(() => rig.read().at(-1)).toBe('op2');
   await page.waitForTimeout(500);
@@ -144,8 +144,8 @@ test('a message that waits reads the turn it follows, and the page once this tur
 
 test('a message that waits stays when another turn came after the one it follows', { tag: '@flow' }, async ({ page }) => {
   const rig = await writing(page);
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).fill('Fais la CI');
-  await page.getByRole('textbox', { name: 'Message à Fleet' }).press('Enter');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).fill('Fais la CI');
+  await page.getByRole('textbox', { name: 'Message au Chief' }).press('Enter');
   const queue = page.getByRole('region', { name: 'Messages en file' });
   await expect(queue).toBeVisible();
   await page.waitForTimeout(500);

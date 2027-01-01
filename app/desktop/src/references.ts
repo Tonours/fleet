@@ -11,7 +11,7 @@ export type Reference = Facts & {
 };
 
 export function webUrl(raw: string) {
-  if (raw.length > 4096 || !/^https:\/\/[^/]/i.test(raw) || /[\s\\\p{Cc}]/u.test(raw)) return;
+  if (raw.length > 4096 || !/^https:\/\/[^/]/i.test(raw) || /[\s\\\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(raw)) return;
   try {
     const url = new URL(raw);
     if (url.hostname && !url.username && !url.password) return url;

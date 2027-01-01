@@ -1186,8 +1186,8 @@ for (const [how, what] of [
     await expect(question.getByLabel('Pourquoi')).toHaveValue('Après la livraison.');
     await question.getByRole('button', { name: 'Suspendre' }).click();
     const resume = act(page).getByRole('button', { name: 'Reprendre' });
-    /** It rests until the list is read again, and a key does not wait for it. */
-    await expect(resume).toBeEnabled();
+    // Wait until the list enables Resume and the closing dialog uncovers it.
+    await resume.click({ trial: true });
     await resume.press('Enter');
     await expect(resume).toHaveCount(0);
     await (await other(page, 'Suspendre…')).click();

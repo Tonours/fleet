@@ -26,6 +26,8 @@ export type Tabs = readonly Tab[];
 export interface Stand {
   space: Space;
   tab?: string;
+  /** Opened from phone « Échange » over this page: returning restores it. */
+  exchange?: boolean;
 }
 
 /** The view that has a page. */

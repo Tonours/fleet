@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { Reading } from '../src/desktop';
+import { day, night } from './beside';
 import { personal, personalPage } from './personal';
-import { goBack, pocket } from './phone';
-import { open, poll, visit } from './rig';
+import { goBack, pocket, small } from './phone';
+import { journal, open, poll, scrolls, seedMessages, visit } from './rig';
 import { act as orderAct, contested, links, read, ready, sheet as orderSheet } from './sheet';
 
 test.use({ timezoneId: 'Europe/Paris' });
@@ -898,3 +899,191 @@ for (const [label, viewport] of [
     await expect(pullSheet(page)).toBeVisible();
     await expect.poll(() => pullSheet(page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
   });
+
+test('Lone PR sheet hides the Chief conversation, asks for no reads, and preserves draft, caret, files and scroll place', { tag: '@flow' }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (b) => loneBoard(b, { group: 'feedback', fact: 'Changes requested' }),
+    true,
+    true,
+    {
+      now,
+      today: true,
+      prepare(chat) {
+        seedMessages(chat, 24);
+      },
+    },
+  );
+  attachPull(rig.chat);
+  const calls = journal(rig.chat);
+  const main = page.locator('#main-pane main');
+  const chiefField = page.locator('#main-pane [data-part=composer] textarea');
+  const chiefTranscript = page.locator('#main-pane [data-part=transcript]');
+  await expect(chiefTranscript).toContainText('Tour 23');
+
+  // Stage an attachment, draft with mid-text caret, and scrolled reading place in Chief conversation.
+  await page.locator('#main-pane input[type=file]').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('hello'),
+  });
+  await expect(page.locator('#main-pane [data-part=attachment-chip]')).toContainText('notes.txt');
+  await chiefField.fill('Bonjour le Chief');
+  await chiefField.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(7, 7);
+    el.dispatchEvent(new Event('select'));
+  });
+  await scrolls(main, 400);
+  const readingTurn = await main.evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const hit = [...el.querySelectorAll<HTMLElement>('[data-part=message]')].find(
+      (msg) => msg.getBoundingClientRect().bottom > top + 8,
+    );
+    return hit?.getAttribute('data-turn-seq');
+  });
+  expect(readingTurn).toBeTruthy();
+
+  // Open the lone PR sheet from Aujourd'hui: Chief conversation hides and skips all poll reads.
+  await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).click();
+  await expect(pullSheet(page)).toBeVisible();
+  await expect(chiefTranscript).toBeHidden();
+  const readsBefore = calls.filter((q) => q.conversation).length;
+  rig.chat.turns.push({
+    operation: 'op-lone-pr',
+    conversation: 'global',
+    previous: 24,
+    seq: 25,
+    message: 'Nouvelle pendant PR seule',
+    recipient: 'chief',
+    sent: now,
+    state: 'answered',
+    reply: 'Message arrivé derrière la PR seule.',
+    finished: now,
+  });
+  for (let i = 0; i < 6; i++) await poll(page);
+  expect(calls.filter((q) => q.conversation).length - readsBefore, '0 conversation reads behind lone PR sheet').toBe(0);
+
+  // Return to Aujourd'hui: draft, caret, attachment, reading place and the missed turn all return intact.
+  await visit(page, 'Aujourd’hui');
+  await expect(dayPage(page)).toBeVisible();
+  await expect(chiefTranscript).toContainText('Message arrivé derrière la PR seule.');
+  await expect(chiefField).toHaveValue('Bonjour le Chief');
+  expect(await chiefField.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([7, 7]);
+  await expect(page.locator('#main-pane [data-part=attachment-chip]')).toContainText('notes.txt');
+  await expect(main.locator(`[data-part=message][data-turn-seq="${readingTurn}"]`)).toBeInViewport();
+  expect(calls.filter((q) => q.conversation).length - readsBefore, '1 conversation read on return').toBe(1);
+});
+
+test('Typing shortcut letters in Ce que l’agent doit faire acts as text only, on desk and on phone', { tag: '@flow' }, async ({ page }) => {
+  await page.clock.install({ time: now });
+  const rig = await open(
+    page,
+    (b) => {
+      loneBoard(b, { group: 'feedback', fact: 'Changes requested', proofs: true });
+      b.prs!.groups![0].items[0].head = '1eea25e893388db5b4cb999009c2860dbabca7f9';
+    },
+    true,
+    true,
+    { now, today: true },
+  );
+  attachCommitPull(rig.chat, { openThread: true });
+
+  const letters = 'afuprhjk/n?btl';
+  for (const [label, size] of [
+    ['desk', { width: 1280, height: 820 }],
+    ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(size);
+    if (label === 'desk') {
+      await dayPage(page).getByRole('button', { name: /Affiner les droits/ }).click();
+      await expect(pullSheet(page)).toBeVisible();
+      await expect(pullSheet(page).getByRole('list', { name: 'Fichiers changés' })).toBeVisible();
+    }
+    const field = handoffBox(page);
+    await field.click();
+    await field.fill('');
+    await page.keyboard.type(letters);
+    await expect(field, label).toBeFocused();
+    await expect(field, label).toHaveValue(letters);
+    await expect(pullSheet(page), `${label} stays on lone PR sheet`).toBeVisible();
+    await expect(page.getByRole('dialog'), `${label} opens no dialog`).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Nouveau travail' }), `${label} opens no new work`).toHaveCount(0);
+  }
+});
+
+test.describe('Phone · Échange and Back with lone PR sheet', () => {
+  test.use(small);
+
+  test('Back returns to Échange at the same message after opening a lone PR from Échange, and to its row from Mes PR', { tag: '@flow' }, async ({ page }) => {
+    await pocket(page);
+    const base = night();
+    const rig = await day(page, {
+      ...base,
+      moved: { ...base.moved, prs: 1 },
+      today: true,
+      adjust(b) {
+        loneBoard(b, { group: 'feedback', fact: 'Changes requested' });
+      },
+      prepare(chat) {
+        seedMessages(chat, 18);
+      },
+    });
+    attachPull(rig.chat);
+
+    // 1. Opened from « Mes PR »: Back returns to its row in « Mes PR ».
+    await visit(page, 'Mes PR');
+    const row = page.locator('[data-part=personal-desk] button[data-pull="atelier/portail#42"]');
+    await expect(row).toBeVisible();
+    await row.tap();
+    await expect(pullSheet(page)).toBeVisible();
+    await goBack(page);
+    await expect(pullSheet(page)).toBeHidden();
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+    await goBack(page);
+    await expect(dayPage(page)).toBeVisible();
+
+    // 2. Opened from a spoken message in « Échange » (Une PR -> Mes PR -> PR sheet): Back returns to row, then Échange at the same message.
+    await page.locator('#main-pane [data-part=open-exchange]').tap();
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    const spokenPull = page.locator('#main-pane [data-part=transcript]').getByRole('button', { name: 'Une PR' });
+    await spokenPull.scrollIntoViewIfNeeded();
+    await expect(spokenPull).toBeInViewport();
+    await spokenPull.tap();
+    await expect(row).toBeVisible();
+    await row.tap();
+    await expect(pullSheet(page)).toBeVisible();
+    await goBack(page);
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+    await goBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(spokenPull).toBeInViewport();
+
+    // 3. Opened directly from « Échange » scrolled to turn 7 (via search): Back returns straight to « Échange » at turn 7.
+    const main = page.locator('#main-pane > main');
+    const targetTurn = page.locator('#main-pane [data-part=transcript] [data-part=message][data-turn-seq="7"]');
+    await main.evaluate(
+      (el) =>
+        new Promise<void>((done) => {
+          const target = el.querySelector<HTMLElement>('[data-part=message][data-turn-seq="7"]')!;
+          el.addEventListener('scroll', () => requestAnimationFrame(() => done()), { once: true });
+          target.scrollIntoView({ block: 'center' });
+        }),
+    );
+    await expect(targetTurn).toBeInViewport();
+    await page.keyboard.press('Control+k');
+    const search = page.getByRole('dialog', { name: 'Rechercher' });
+    await search.getByRole('searchbox').fill('Affiner les droits');
+    await page.keyboard.press('Enter');
+    await expect(pullSheet(page)).toBeVisible();
+    await goBack(page);
+    await expect(page.getByRole('button', { name: 'Fermer l’échange' })).toBeVisible();
+    await expect(page.locator('[data-part=workspace]')).toHaveAttribute('data-exchange', 'true');
+    await expect(targetTurn).toBeInViewport();
+  });
+});

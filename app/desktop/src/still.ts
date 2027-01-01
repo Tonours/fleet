@@ -208,6 +208,17 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
     lead: (row: string) => {
       if (shows()) box.current!.scrollTo({ top: Math.min(end(), stand(row)), behavior: moving() ? 'smooth' : 'instant' });
     },
+    /** Where the view stands right now: following its end, or anchored at its first visible row. */
+    where: () => ({ end: !!follows.current, row: place.current.rows[0]?.row, top: place.current.top }),
+    /** Goes straight to a row without animation, stopping end-following. */
+    at: (row?: string, top = 0) => {
+      follows.current = false;
+      place.current = { top, end: 0, rows: [] };
+      if (!shows()) return;
+      const target = row !== undefined ? stand(row) : Infinity;
+      box.current!.scrollTop = Number.isFinite(target) ? Math.min(end(), target) : top;
+      read();
+    },
     /** Nothing was read further down. One that comes back into view has its place first. */
     atTop: () => shows() && !(away.current ? place.current.top : box.current!.scrollTop),
   };

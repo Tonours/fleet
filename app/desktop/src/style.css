@@ -3047,7 +3047,7 @@
   [data-part=does][data-folds] > [data-variant] { min-height: 3rem; [data-pen] > &:first-child { width: 3rem } }
   /* An inline order question stays flush left; beside its margin, the foot belongs to the right column alone. */
   .order-question {
-    > [data-part=ask-decision] {
+    [data-part=ask-decision] {
       flex-wrap: nowrap;
       align-items: stretch;
       gap: 0;

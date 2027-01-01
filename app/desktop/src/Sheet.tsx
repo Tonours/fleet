@@ -1,6 +1,7 @@
 import { ChevronLeft, Ellipsis } from 'lucide-react';
 import { useCallback, useContext, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
+import { LostDecision } from '#components/lost-decision';
 import { MenuRule, ToolLine, ToolMenu } from '#components/tool-menu';
 import { Button, useFalls } from '#components/ui/button';
 import { Dialog } from '#components/ui/dialog';
@@ -10,7 +11,7 @@ import { targetOf } from './AgentDialogue';
 import type { DiscussionAction } from './Conversation';
 import { correctionsOf, useLeftToSend } from './corrections';
 import { Decision, type AnswerKeys } from './Decision';
-import type { Detail, Draft, Receipt } from './decisions';
+import { draftOf, type Detail, type Draft, type Receipt } from './decisions';
 import { hears, isFinished, pullAt, type Member, type Scope } from './desktop';
 import { composing } from './dialogue';
 import { costIn, costOf, isGiven, isStarting, line, remarksOf, span, type FullOrder, type OrderRow } from './factory';
@@ -31,9 +32,10 @@ import { PullSection, seenPull } from './PullSection';
 import { ResultSection, type ResultStatus } from './ResultSection';
 import { singleKeys } from './singleKeys';
 import { useStill } from './still';
-import { handed } from './waiting';
+import { handed, type Waiting } from './waiting';
 import { useWebLink } from './WebLink';
 import { Withdrawn } from './Withdrawn';
+import { questionOf } from './works';
 import type { ChatReference } from './writing';
 
 /** What Fleet reads once more is no longer sure. */
@@ -259,10 +261,15 @@ function isNext({ order, seen }: Version, now: Version) {
   );
 }
 
-/** An actionable question that belongs to this order, answered directly inside its sheet. */
+/** Actionable questions belonging to this order, answered directly inside its sheet. */
 export interface SheetQuestion {
-  id: string;
-  words: string;
+  items: readonly Waiting[];
+  waits: readonly Waiting[];
+  committed: readonly string[];
+  leftOut: boolean;
+  openQueue?: () => void;
+  reach: (item: Waiting) => () => void;
+  openAll: () => void;
   memory: Map<string, Draft>;
   open: (id: string, detail?: Detail) => void;
   onAnswered: (receipt: Receipt, draft: Draft | undefined, sent: boolean) => void;
@@ -378,20 +385,86 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
   const { shown: sheetActive, visit } = useContext(SheetMount);
   const cardOnScreen = shown && sheetActive;
   const closed = order.closedAt !== null;
-  const [remitted, setRemitted] = useState<{ for: string; text: string }>();
+  const orderQid = questionOf(order);
+  const carried = !closed && question ? question.items : [];
+  const [pinnedItem, setPinnedItem] = useState<Waiting>();
+  const [lostItem, setLostItem] = useState<Waiting>();
+  const [remitted, setRemitted] = useState<{ for: string; orderQuestion?: string; text: string }>();
   const [successor, setSuccessor] = useState<{ of: string; id: string; detail?: Detail }>();
+
+  let currentItem = pinnedItem;
+  let currentLost = lostItem;
+  if (closed) {
+    currentItem = undefined;
+    currentLost = undefined;
+  } else {
+    if (currentLost && carried.some((one) => one.question?.id === currentLost?.question?.id)) currentLost = undefined;
+    if (currentItem?.question?.id) {
+      const same = carried.find((one) => one.question?.id === currentItem?.question?.id);
+      if (same) currentItem = same;
+      else {
+        const goneId = currentItem.question.id;
+        const wasCommitted = !!question?.committed.includes(goneId);
+        const stillInWaits = question?.waits.find(({ key }) => key === currentItem?.key);
+        const hasDraft = !!question && !!draftOf(scope, goneId, question.memory);
+        if (!wasCommitted && cardOnScreen && (hasDraft || stillInWaits)) currentLost = currentItem;
+        currentItem = undefined;
+      }
+    }
+    if (!currentItem && !currentLost && carried.length > 0) currentItem = carried[0];
+  }
+  if (currentItem !== pinnedItem) setPinnedItem(currentItem);
+  if (currentLost !== lostItem) setLostItem(currentLost);
+
   const inlineQuestion =
-    !closed && question
-      ? successor?.of === question.id
-        ? { ...question, id: successor.id, detail: successor.detail }
-        : { ...question, detail: undefined }
+    !closed && question && currentItem?.question?.id
+      ? successor?.of === currentItem.question.id
+        ? {
+            id: successor.id,
+            words: successor.detail?.title ?? successor.detail?.questions[0]?.text ?? currentItem.question.text ?? 'Décision',
+            detail: successor.detail,
+          }
+        : { id: currentItem.question.id, words: currentItem.question.text || 'Décision', detail: undefined }
       : undefined;
-  if (remitted && (closed || !asks(order) || (inlineQuestion && inlineQuestion.id !== remitted.for))) setRemitted(undefined);
-  if (successor && (!question || successor.of !== question.id)) setSuccessor(undefined);
+  const lostQuestion = !closed && question && currentLost?.question ? currentLost : undefined;
+  const lostKnown = lostQuestion && question ? question.waits.find(({ key }) => key === lostQuestion.key) : undefined;
+  const shownId = inlineQuestion?.id;
+  const [cardState, setCardState] = useState({ on: cardOnScreen, id: shownId, follows: false });
+  if (cardState.on !== cardOnScreen || cardState.id !== shownId) {
+    setCardState({
+      on: cardOnScreen,
+      id: shownId,
+      follows: cardOnScreen && cardState.on && !!shownId && cardState.id !== shownId,
+    });
+  }
+  if (
+    remitted &&
+    (closed ||
+      (!asks(order) && !inlineQuestion) ||
+      (!!orderQid && orderQid !== remitted.orderQuestion && orderQid !== remitted.for))
+  ) {
+    setRemitted(undefined);
+  }
+  if (successor && (!currentItem?.question?.id || successor.of !== currentItem.question.id)) setSuccessor(undefined);
+  const otherOrderQuestions = carried.filter((one) => one.question?.id !== currentItem?.question?.id);
+  const otherWaits = (question?.waits ?? []).filter(
+    (one) => one.question?.id !== currentItem?.question?.id && !otherOrderQuestions.includes(one),
+  );
+  const nextQuestions = [...otherOrderQuestions, ...otherWaits];
+  const reachQuestion = question
+    ? (item: Waiting) =>
+        otherOrderQuestions.includes(item)
+          ? () => {
+              setLostItem(undefined);
+              setPinnedItem(item);
+            }
+          : question.reach(item)
+    : undefined;
   const onSheetAnswered = (receipt: Receipt, draft: Draft | undefined, sent: boolean) => {
     const delivered = receipt.recipients.length > 0 && receipt.recipients.every(({ state }) => state === 'delivered');
     const text = delivered ? 'Réponse remise' : (handed(receipt.recipients, scope.board, true).join(' ') || 'Réponse remise');
-    setRemitted({ for: inlineQuestion?.id ?? receipt.id, text });
+    setRemitted({ for: inlineQuestion?.id ?? receipt.id, orderQuestion: orderQid, text });
+    setPinnedItem(undefined);
     setSuccessor(undefined);
     question?.onAnswered(receipt, draft, sent);
     queueMicrotask(() => {
@@ -399,9 +472,19 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
     });
   };
   const openSheetQuestion = (id: string, detail?: Detail) => {
-    if (question && id !== inlineQuestion?.id) setSuccessor({ of: question.id, id, detail });
+    if (currentItem?.question?.id && id !== inlineQuestion?.id) setSuccessor({ of: currentItem.question.id, id, detail });
     else question?.open(id, detail);
   };
+  const rescueQuestionFocus = useCallback((el: HTMLElement | null) => {
+    if (!el) return;
+    return () => {
+      if (el.contains(document.activeElement))
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+        });
+    };
+  }, []);
+  const hasQuestionCard = !!(inlineQuestion || lostQuestion);
   const started = !!pr || tally.versions > 0;
   const starts = isStarting(order);
   const objected = objections(version.order);
@@ -511,7 +594,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           { id: 'ways' as const, name: 'Reprendre', look: 'attention' as const, says: markSays.mine },
         ]
       : []),
-    ...(inlineQuestion ? [{ id: 'question' as const, name: 'Question', look: 'attention' as const, says: markSays.mine }] : []),
+    ...(hasQuestionCard ? [{ id: 'question' as const, name: 'Question', look: 'attention' as const, says: markSays.mine }] : []),
     ...(!started ? [{ id: plan.phase, name: plan.name, count: planAt(plan, order), ...stateIn(plan, !!cause) }] : resultEntry ? [resultEntry] : []),
     {
       ...{ id: code.phase, name: started ? 'Changement' : code.name, ...stateIn(code, !!cause) },
@@ -668,7 +751,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       </p>
     ) : (
       actOf({
-        order, state, acts, recalled, answer: inlineQuestion || remitted ? undefined : answer, blocked,
+        order, state, acts, recalled, answer: hasQuestionCard || remitted ? undefined : answer, blocked,
         objection: objectionMode === 'settle' ? { seen: objectionSeen, go: toObjection, fixSent } : undefined,
         next: onward.next,
       })
@@ -710,7 +793,7 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
       aria-label="Ordre"
       data-part="sheet"
       data-sheet-id={order.id}
-      data-question={!!inlineQuestion || undefined}
+      data-question={hasQuestionCard || undefined}
       data-talk={whole || undefined}
       data-offline={offline || undefined}
       className="scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none] data-offline:**:data-[part=turning]:animate-none"
@@ -779,29 +862,57 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
           <Steps ref={contents} row={pinned.steps} box={box} all={parts} go={go} />
           {!closed && order.who === 'agent' && order.suspended == null && <Silent scope={scope} member={member} offline={offline || recalled} onSent={onSent} />}
           {!closed && <Holding ref={leaves} {...{ scope, order, member, acts, offline, now, start, acted, onSent, cause, hold: holds, go: goNow, falls }} />}
-          {cardOnScreen && inlineQuestion && (
+          {cardOnScreen && hasQuestionCard && question && (
             <section
               data-part="order-part"
               data-step="question"
               aria-label="Question"
               className="order-question group/decision"
             >
-              <Decision
-                key={`${inlineQuestion.id}:${visit}`}
-                words={inlineQuestion.words}
-                memory={inlineQuestion.memory}
-                scope={scope}
-                id={inlineQuestion.id}
-                initialDetail={inlineQuestion.detail}
-                open={openSheetQuestion}
-                onAnswered={onSheetAnswered}
-                keys={questionKeys}
-                idle={whole && !sided}
-                refresh={inlineQuestion.refresh}
-              />
+              {lostQuestion?.question ? (
+                <LostDecision
+                  question={lostQuestion.question}
+                  name={lostQuestion.name}
+                  whole={lostQuestion.whole}
+                  thread={lostQuestion.thread}
+                  headingId={`lost-${order.id}`}
+                  at={now}
+                  readOnly={!!lostKnown}
+                  leftOut={question.leftOut}
+                  openQueue={question.openQueue}
+                  saved={lostQuestion.question.id ? draftOf(scope, lostQuestion.question.id, question.memory) : undefined}
+                  next={otherOrderQuestions}
+                  reach={reachQuestion}
+                  openAll={question.openAll}
+                  leave={() => {
+                    flushSync(() => setLostItem(undefined));
+                    if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+                  }}
+                />
+              ) : inlineQuestion ? (
+                <div key={`${inlineQuestion.id}:${visit}`} ref={rescueQuestionFocus}>
+                  <Decision
+                    words={inlineQuestion.words}
+                    comes={cardState.follows}
+                    told={remitted && remitted.for !== inlineQuestion.id ? remitted.text : undefined}
+                    memory={question.memory}
+                    scope={scope}
+                    id={inlineQuestion.id}
+                    initialDetail={inlineQuestion.detail}
+                    open={openSheetQuestion}
+                    onAnswered={onSheetAnswered}
+                    keys={questionKeys}
+                    idle={whole && !sided}
+                    refresh={question.refresh}
+                    next={nextQuestions}
+                    reach={reachQuestion}
+                    openAll={question.openAll}
+                  />
+                </div>
+              ) : null}
             </section>
           )}
-          {!inlineQuestion && remitted && !closed && (
+          {!hasQuestionCard && remitted && !closed && (
             <p role="status" data-part="answered" className="order-answered">
               {remitted.text}
             </p>

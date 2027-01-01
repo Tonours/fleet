@@ -2865,4 +2865,244 @@ test.describe('Answering a question inside the sheet of an order', () => {
       await expect.poll(() => reads).toBeGreaterThan(whileOpen);
     });
   });
+
+  test('Sheet pins the active question while writing, counts others, and keeps focus and keys', { tag: '@flow' }, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const ci = askingOrder();
+    const older = { ...place, id: 'older', of: portal.id, minutes: 120 };
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.locator('[data-option-other]').click();
+    const field = card.getByRole('textbox');
+    await field.fill('Je suis en train');
+
+    /** An older question of the same agent arrives: active card, text, and focus stay intact; count updates to 1 sur 2. */
+    rig.asks.unshift(older);
+    await poll(page);
+    await expect(card.locator('[data-part=request-stands]')).toContainText('Question 1 sur 2');
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On corrige la cause de la panne');
+    await expect(field).toBeFocused();
+    await page.keyboard.type('n');
+    await expect(field).toHaveValue('Je suis en trainn');
+    await expect(title(page)).toHaveText('Réparer la CI');
+
+    /** Answering the pinned question brings up the older one next. */
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('On met les filtres');
+    await expect(card.locator('[data-part=request-stands]')).toContainText('Réponse remise');
+  });
+
+  test('Remitted clears when the order asks a read-only follow-up or stops asking', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause, { ...place, id: 'two', of: portal.id }],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+      adjust(board) {
+        for (const q of board.needsYou.questions.items) if (q.id === 'two') q.actionable = false;
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card).toHaveCount(0);
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    await expect(act(page).getByRole('button', { name: 'Répondre' })).toHaveCount(0);
+
+    /** A follow-up read-only question becomes the order's action: remitted clears and Répondre appears leading to the day. */
+    rig.chat.factory.orders[0].action = 'answer its question: `fleet context --question two`';
+    await poll(page);
+    await expect(sheet(page).locator('[data-part=answered]')).toHaveCount(0);
+    const answerBtn = act(page).getByRole('button', { name: 'Répondre' });
+    await expect(answerBtn).toBeVisible();
+    await page.waitForTimeout(350);
+    await answerBtn.click();
+    await expect(page.locator('[data-part=day] [data-part=readonly-decision]')).toBeVisible();
+  });
+
+  test('Remitted clears once the order stops asking', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(sheet(page).locator('[data-part=answered]')).toContainText('Réponse remise');
+    rig.chat.factory.orders[0].who = 'agent';
+    rig.chat.factory.orders[0].action = 'running checks';
+    await poll(page);
+    await expect(sheet(page).locator('[data-part=answered]')).toHaveCount(0);
+  });
+
+  test('Next question in the same sheet guards against a fast second click and Enter, without blocking Enter in the talk', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const second = {
+      ...place,
+      id: 'two',
+      of: portal.id,
+      options: ['Supprimer la base', 'Garder', 'Trois', 'Quatre', 'Cinq'],
+    };
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [{ ...cause, text: 'On y va ?', options: ['Oui', 'Non'] }, second],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    const talkField = agent(page).getByRole('textbox');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await talkField.fill('Note pour agent');
+    await card.getByRole('radio').nth(0).click();
+    await awake(page);
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card.getByRole('heading', { level: 2 })).not.toContainText('On y va ?');
+
+    /** Immediately after replacement, the arrival guard blocks clicks (300 ms) and Enter (400 ms) inside the question, not in the talk. */
+    await expect(card).not.toHaveAttribute('data-awake');
+    const firstChoice = (await card.locator('.choice-row').first().boundingBox())!;
+    await page.mouse.click(firstChoice.x + 20, firstChoice.y + firstChoice.height / 2);
+    await expect(card.getByRole('radio').first()).not.toBeChecked();
+    await card.locator('[data-option-other]').focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('textbox')).toHaveCount(0);
+    await talkField.focus();
+    await page.keyboard.press('Enter');
+    await expect(talkField).toHaveValue('');
+    await expect(agent(page)).toContainText('Note pour agent');
+
+    /** Once awake, Enter inside the question acts normally. */
+    await awake(page);
+    await card.locator('[data-option-other]').focus();
+    await page.keyboard.press('Enter');
+    await expect(card.getByRole('textbox')).toBeVisible();
+    expect(rig.chat.decisions.calls.length).toBe(1);
+  });
+
+  test('Answered elsewhere while writing keeps LostDecision with the draft and moves focus to the title', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.locator('[data-option-other]').click();
+    await card.getByRole('textbox').fill('Je suis en train');
+
+    rig.asks.splice(0);
+    await poll(page);
+    await expect(card).toContainText('Cette question n’attend plus ta réponse');
+    await expect(card).toContainText('Je suis en train');
+    await expect(title(page)).toBeFocused();
+
+    await awake(page);
+    await card.getByRole('button', { name: 'Fermer' }).click();
+    await expect(card).toHaveCount(0);
+    await expect(title(page)).toBeFocused();
+  });
+
+  test('Opening a conflict successor inside the sheet stays on the sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    const rig = await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    const baseHandle = rig.chat.handle;
+    let firstAnswer = true;
+    rig.chat.handle = (q) => {
+      if (q.decision && 'id' in q.decision && q.decision.id === 'q-next') {
+        return Promise.resolve({
+          id: 'q-next',
+          revision: 'rev-next',
+          state: 'open',
+          questions: [
+            {
+              id: 'q-next',
+              thread: portal.id,
+              asker: `${portal.project}/${portal.slug}`,
+              project: portal.project,
+              text: 'Nouvelle version de la question ?',
+              mode: 'single',
+              status: 'open',
+              seen: 's-next',
+              opened: 'o-next',
+              options: [
+                { key: 'a', label: 'Oui, nouvelle version' },
+                { key: 'b', label: 'Non' },
+              ],
+            },
+          ],
+        });
+      }
+      if (q.answer && firstAnswer) {
+        firstAnswer = false;
+        return Promise.resolve({
+          id: cause.id,
+          revision: 'rev-conflict',
+          state: 'conflict',
+          successor: 'q-next',
+          questions: [
+            {
+              id: cause.id,
+              thread: portal.id,
+              asker: `${portal.project}/${portal.slug}`,
+              project: portal.project,
+              text: cause.text,
+              mode: 'single',
+              status: 'superseded',
+              seen: 's1',
+              opened: 'o1',
+              options: [
+                { key: 'k0', label: 'Corriger la cause' },
+                { key: 'k1', label: 'Retirer le test' },
+              ],
+            },
+          ],
+        });
+      }
+      return baseHandle(q);
+    };
+    const card = sheet(page).locator('[data-part=ask-decision]');
+    await visit(page, 'Usine');
+    await lineOf(page, 'ci').click();
+    await card.getByRole('radio').nth(0).click();
+    await card.getByRole('button', { name: /Envoyer/ }).click();
+    await expect(card.getByRole('heading', { level: 2 })).toContainText('Nouvelle version de la question ?');
+    await expect(title(page)).toHaveText('Réparer la CI');
+  });
 });

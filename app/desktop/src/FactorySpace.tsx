@@ -55,7 +55,7 @@ interface Props {
   /** Leads to the question that the agent of an order asks, when it waits for an answer. */
   answer: (thread?: string) => (() => void) | undefined;
   /** Resolves actionable questions belonging to an order, to answer directly inside its sheet. */
-  question?: Omit<SheetQuestion, 'id' | 'words'> & { of: (order: OrderRow) => readonly Waiting[] };
+  question?: Omit<SheetQuestion, 'items'> & { of: (order: OrderRow) => readonly Waiting[] };
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
   /** The order in hand that shows. None when its owner is there for all of them. */
@@ -636,7 +636,6 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
       {sheets.map((id) => {
         const active = id === row?.id;
         const carried = active && row && question ? question.of(row) : [];
-        const asked = carried[0]?.question;
         return (
         <Kept key={id} shows={active}>
           {active && row && listing && (
@@ -656,7 +655,7 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
               shown={shown}
               recalled={recalled}
               answer={answer(threadOfOrder(row))}
-              question={asked?.id && question ? { ...question, id: asked.id, words: asked.text || 'Décision' } : undefined}
+              question={question ? { ...question, items: carried } : undefined}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}

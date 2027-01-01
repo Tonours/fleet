@@ -2062,7 +2062,7 @@ export const Workspace = memo(function Workspace(props: Props) {
       if (!(e.target instanceof HTMLElement) || !/^(Enter| )$/.test(e.key)) return;
       /** This key was for the question before the one that has just come. */
       const arriving = '[data-part=ask-decision]:not([data-awake])';
-      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top], [data-part=sheet]')?.querySelector(arriving);
+      if (e.key === 'Enter') held ||= !!e.target.closest('[data-part=opening], [data-part=top], [data-step=question]')?.querySelector(arriving);
       else if (e.target.matches('button, input[data-option-input]')) held ||= !!e.target.closest(arriving);
       if (!held) {
         if (e.altKey || e.ctrlKey || e.metaKey || !e.target.matches('button, summary, a, input:not([type=text], [type=search])')) return;
@@ -2732,6 +2732,12 @@ export const Workspace = memo(function Workspace(props: Props) {
                 d.decisions
                   ? {
                       of: (order) => sheetQuestionsOf(order, board, waits, kept),
+                      waits,
+                      committed,
+                      leftOut: counts.questions > 0,
+                      openQueue,
+                      reach,
+                      openAll: () => openList({ kind: 'waits' }),
                       memory: props.drafts,
                       open: selectDecisionById,
                       onAnswered: confirm,

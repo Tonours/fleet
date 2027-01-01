@@ -106,7 +106,7 @@ impl Reading {
         let contradicted = expectations
             .iter()
             .any(|item| item["state"] == "contradicted");
-        self.signal(Metric::Expectation, checked, contradicted);
+        self.signal(Metric::Expectation, checked || contradicted, contradicted);
     }
 
     fn trace(&mut self, coverage: &Value) {

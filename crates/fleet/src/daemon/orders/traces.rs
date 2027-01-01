@@ -82,7 +82,14 @@ fn instructions(root: &Path) -> Option<String> {
         let path = root.join(name);
         match path.symlink_metadata() {
             Ok(_) => pending.push(path),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let parent = path.parent()?;
+                match parent.symlink_metadata() {
+                    Ok(_) if parent.is_dir() => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    _ => return None,
+                }
+            }
             Err(_) => return None,
         }
     }
@@ -121,6 +128,11 @@ fn dangling_instruction_roots_never_produce_a_partial_fingerprint() {
         assert!(instructions(root).is_none());
         std::fs::remove_file(path).unwrap();
     }
+    let skills = root.join("skills");
+    std::fs::remove_dir(&skills).unwrap();
+    assert!(instructions(root).is_some());
+    std::os::unix::fs::symlink("missing", &skills).unwrap();
+    assert!(instructions(root).is_none());
 }
 
 impl Orders {

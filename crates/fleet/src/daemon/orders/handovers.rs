@@ -20,7 +20,7 @@ pub(super) fn handovers(facts: &[OrderFact]) -> Handovers {
     let submitted: BTreeSet<_> = facts
         .iter()
         .filter(|f| f.kind == "submit")
-        .map(|f| f.body["head"].as_str().unwrap_or_default())
+        .filter_map(|f| f.body["head"].as_str().filter(|head| !head.is_empty()))
         .collect();
     let mut result = Handovers::default();
     let mut seen = BTreeSet::new();

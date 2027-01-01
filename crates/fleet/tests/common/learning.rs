@@ -2336,6 +2336,31 @@ fn a_rerun_with_an_incomplete_result_withholds_a_pass_but_keeps_an_observed_fail
 }
 
 #[test]
+fn legacy_submissions_without_a_head_leave_identifiable_handovers_measurable() {
+    run(async {
+        let made = Studied::new(0, true, None);
+        let mut clean = handed_over(&json!([{"name":"test","state":"passed"}]), &json!([]));
+        clean.insert(0, ("submit", json!({})));
+        clean.insert(1, ("submit", json!({"head":""})));
+        closed(&made.env, &made.repo, "clean", None, &clean);
+        closed(
+            &made.env,
+            &made.repo,
+            "unknown",
+            None,
+            &[("submit", json!({})), clean.last().unwrap().clone()],
+        );
+        let shown = made.call(json!({})).await.unwrap();
+        let metrics = &shown["diagnostics"]["metrics"];
+        for key in ["check", "tests"] {
+            assert_eq!(metrics[key]["eligible"], 1, "{key}");
+            assert_eq!(metrics[key]["affected"], 0, "{key}");
+            assert_eq!(metrics[key]["unknown"], 1, "{key}");
+        }
+    });
+}
+
+#[test]
 fn legacy_pulls_without_a_diff_reading_cannot_retire_a_test_rule() {
     run(async {
         let made = Studied::new(0, true, None);
@@ -2603,7 +2628,7 @@ fn expectation_evidence_comes_from_the_last_complete_logic_review() {
 }
 
 #[test]
-fn expectation_metrics_require_current_pull_and_complete_evidence() {
+fn expectation_metrics_retain_current_contradictions_despite_unchecked_expectations() {
     run(async {
         let made = Studied::new(0, true, None);
         for (slug, phase, change, behind, submitted, unchanged) in [
@@ -2640,9 +2665,9 @@ fn expectation_metrics_require_current_pull_and_complete_evidence() {
         }
         let shown = made.call(json!({})).await.unwrap();
         let expectation = &shown["diagnostics"]["metrics"]["expectation"];
-        assert_eq!(expectation["affected"], 1);
-        assert_eq!(expectation["eligible"], 1);
-        assert_eq!(expectation["unknown"], 5);
+        assert_eq!(expectation["affected"], 2);
+        assert_eq!(expectation["eligible"], 2);
+        assert_eq!(expectation["unknown"], 4);
     });
 }
 
@@ -4849,6 +4874,10 @@ fn the_admission_fingerprint_covers_the_routing_spec_and_nested_shared_skills() 
         assert_eq!(second, observe("optional-root-absent").await);
         std::os::unix::fs::symlink("missing", &shared).unwrap();
         assert!(observe("dangling-shared").await.is_null());
+        let skills = root.join("skills");
+        std::fs::rename(&skills, root.join("skills-aside")).unwrap();
+        std::os::unix::fs::symlink("missing", &skills).unwrap();
+        assert!(observe("dangling-skills").await.is_null());
     });
 }
 

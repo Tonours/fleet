@@ -408,6 +408,88 @@ test('pagination (Lire la suite) and Relire keep the open file, scroll place and
   expect(chat.draftChange.calls.map((c) => c.page)).toEqual([1, 2, 1, 2]);
 });
 
+test('worktree drift between pages warns clearly, removes dead Lire la suite and recovers on Relire', { tag: '@flow' }, async ({ page }) => {
+  const makeFiles = (count: number, start = 1) =>
+    Array.from({ length: count }, (_, i) =>
+      draftFile(`src/mod/f-${String(start + i).padStart(2, '0')}.ts`, {
+        additions: 3,
+        deletions: 0,
+        patch: `@@ -0,0 +1,3 @@\n+const f${start + i} = 1;\n+const b = 2;\n+const c = 3;`,
+      }),
+    );
+
+  // Case A: a file disappears between page 1 and page 2 (41 -> 40).
+  const all41 = makeFiles(41, 1);
+  let filesNow = all41;
+  let headNow = headSha;
+  await openOrderDraft(page, building(), {
+    behavior(query) {
+      const pageNum = query.page ?? 1;
+      const start = (pageNum - 1) * 20;
+      const slice = filesNow.slice(start, start + 20);
+      return {
+        version: 1,
+        state: 'ok',
+        at: new Date(now).toISOString(),
+        base: baseSha,
+        head: headNow,
+        uncommitted: true,
+        page: pageNum,
+        total: filesNow.length,
+        more: start + slice.length < filesNow.length,
+        partial: false,
+        files: slice,
+      };
+    },
+  });
+
+  const draft = sheet(page).locator('[data-part=draft-change]');
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('41 fichiers');
+
+  // File f-01 leaves before page 2 is read.
+  filesNow = all41.slice(1);
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+
+  const drifted = draft.locator('[data-part=draft-drifted]');
+  await expect(drifted).toBeVisible();
+  await expect(drifted).toContainText(/changé entre deux pages/i);
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+  // Header must NOT claim a complete 40-file list.
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('au moins');
+
+  // Relire recovers the exact 40-file list cleanly.
+  await draft.locator('[data-part=draft-drift-refresh]').click();
+  await expect(drifted).toHaveCount(0);
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('40 fichiers');
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(draft.locator('[data-row="src/mod/f-21.ts"]')).toBeVisible();
+  await expect(draft.locator('[data-row="src/mod/f-01.ts"]')).toHaveCount(0);
+
+  // Case B: a file arrives between page 1 and page 2 (30 -> 31).
+  await draft.getByRole('button', { name: 'Fermer le brouillon' }).click();
+  const all30 = makeFiles(30, 1);
+  filesNow = all30;
+  await draft.getByRole('button', { name: 'Voir le brouillon' }).click();
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('30 fichiers');
+
+  filesNow = [draftFile('src/mod/f-00.ts', { additions: 1, deletions: 0 }), ...all30];
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(drifted).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+
+  await draft.locator('[data-part=draft-drift-refresh]').click();
+  await expect(drifted).toHaveCount(0);
+  await expect(draft.locator('[data-part=draft-meta]')).toContainText('31 fichiers');
+  await expect(draft.locator('[data-row="src/mod/f-00.ts"]')).toBeVisible();
+
+  // Case C: HEAD commit changes between page 1 and page 2 with identical count.
+  headNow = 'c'.repeat(40);
+  await draft.getByRole('button', { name: 'Lire la suite' }).click();
+  await expect(drifted).toBeVisible();
+  await expect(draft.getByRole('button', { name: 'Lire la suite' })).toHaveCount(0);
+});
+
 test('per-file notices explain secret (name only), binary, tooLarge, truncated patch and partial list', { tag: '@component' }, async ({ page }) => {
   await openOrderDraft(page, building(), {
     behavior: {

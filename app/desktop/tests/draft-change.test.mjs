@@ -8,6 +8,7 @@ import {
   draftFileNotice,
   draftLineTotals,
   draftProblemMessage,
+  hasDraftPageDrift,
   interpretDraftChangeReply,
   mergeDraftPage,
   orderDraftOffer,
@@ -213,4 +214,19 @@ test('draftLineTotals, mergeDraftPage, labels, notices and problem messages cove
   for (const kind of ['refused', 'gone', 'unavailable', 'error']) {
     assert.ok(draftProblemMessage(kind).length > 10);
   }
+});
+
+test('hasDraftPageDrift detects head, base, total, overlap and count mismatches between pages', () => {
+  const f1 = sampleFile({ path: 'src/a.ts' });
+  const f2 = sampleFile({ path: 'src/b.ts' });
+  const f3 = sampleFile({ path: 'src/c.ts' });
+  const current = { base: baseSha, head: headSha, total: 3, files: [f1, f2] };
+
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: false, files: [f3] }), false);
+  assert.equal(hasDraftPageDrift(current, { base: 'c'.repeat(40), head: headSha, total: 3, more: false, files: [f3] }), true);
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: 'd'.repeat(40), total: 3, more: false, files: [f3] }), true);
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 4, more: false, files: [f3] }), true);
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: false, files: [f2] }), true);
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: true, files: [] }), true);
+  assert.equal(hasDraftPageDrift(current, { base: baseSha, head: headSha, total: 3, more: false, files: [] }), true);
 });

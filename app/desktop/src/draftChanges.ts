@@ -191,6 +191,29 @@ export function interpretDraftChangeReply(reply: unknown, expectedPage: number):
   };
 }
 
+/**
+ * Whether an incoming subsequent page is inconsistent with the already loaded pages
+ * (base or head commit moved, total changed, overlapping path, empty continuing page, or short final page).
+ */
+export function hasDraftPageDrift(
+  current: Pick<DraftChangeOk, 'base' | 'head' | 'total' | 'files'>,
+  incoming: Pick<DraftChangeOk, 'base' | 'head' | 'total' | 'more' | 'files'>,
+): boolean {
+  if (incoming.base !== current.base || incoming.head !== current.head || incoming.total !== current.total) {
+    return true;
+  }
+  if (incoming.more && incoming.files.length === 0) return true;
+  const seen = new Set(current.files.map((file) => file.path));
+  for (const file of incoming.files) {
+    if (seen.has(file.path)) return true;
+  }
+  const combinedCount = current.files.length + incoming.files.length;
+  if (!incoming.more && combinedCount < incoming.total && combinedCount < MAX_DRAFT_FILES) {
+    return true;
+  }
+  return false;
+}
+
 /** Merges a freshly read page onto existing pages without duplicating paths. */
 export function mergeDraftPage(
   previous: readonly DraftChangeFile[],

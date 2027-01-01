@@ -15,6 +15,7 @@ import {
   draftFileNotice,
   draftLineTotals,
   draftProblemMessage,
+  hasDraftPageDrift,
   interpretDraftChangeReply,
   MAX_DRAFT_FILES,
   mergeDraftPage,
@@ -111,6 +112,7 @@ export function DraftChange({
 
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<DraftChangeOk | null>(null);
+  const [drifted, setDrifted] = useState(false);
   const [problem, setProblem] = useState<DraftProblem | null>(null);
   const [loading, setLoading] = useState<'open' | 'refresh' | 'more' | null>(null);
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -119,6 +121,7 @@ export function DraftChange({
   const openRef = useRef(false);
   const bindingRef = useRef(binding);
   const disabledRef = useRef(scope.disabled);
+  const focusDriftRef = useRef(false);
 
   useLayoutEffect(() => {
     disabledRef.current = scope.disabled;
@@ -131,10 +134,19 @@ export function DraftChange({
     openRef.current = false;
     setOpen(false);
     setData(null);
+    setDrifted(false);
     setProblem(null);
     setLoading(null);
     setChosen(new Map());
   }, [binding]);
+
+  useLayoutEffect(() => {
+    if (!drifted || !focusDriftRef.current) return;
+    focusDriftRef.current = false;
+    if (document.activeElement === document.body || !rootRef.current?.contains(document.activeElement)) {
+      rootRef.current?.querySelector<HTMLElement>('[data-part=draft-drift-refresh]')?.focus({ preventScroll: true });
+    }
+  }, [drifted]);
 
   useEffect(() => {
     return () => {
@@ -154,10 +166,14 @@ export function DraftChange({
       const startedBinding = bindingRef.current;
       const stale = () => reqId !== requestGen.current || bindingRef.current !== startedBinding || !openRef.current;
       setLoading(kind);
-      if (kind === 'open') setProblem(null);
+      if (kind === 'open') {
+        setProblem(null);
+        setDrifted(false);
+      }
 
       try {
         let combined: DraftChangeOk | null = null;
+        let pageDrifted = false;
         for (let page = 1; page <= pagesToRead; page += 1) {
           const reply = await exchange(scope, 'agent-change', { epoch, thread, page });
           if (stale()) return;
@@ -165,6 +181,7 @@ export function DraftChange({
           if (interpreted.kind !== 'ok') {
             if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
               setData(null);
+              setDrifted(false);
               setChosen(new Map());
             }
             setProblem(interpreted);
@@ -172,7 +189,15 @@ export function DraftChange({
           }
           if (!combined) {
             combined = interpreted.data;
+            if (!combined.more && combined.files.length < combined.total && combined.files.length < MAX_DRAFT_FILES) {
+              pageDrifted = true;
+              break;
+            }
           } else {
+            if (hasDraftPageDrift(combined, interpreted.data)) {
+              pageDrifted = true;
+              break;
+            }
             combined = {
               ...interpreted.data,
               partial: combined.partial || interpreted.data.partial,
@@ -183,6 +208,7 @@ export function DraftChange({
         }
         if (stale() || !combined) return;
         setData(combined);
+        setDrifted(pageDrifted);
         if (kind === 'open') {
           setChosen(initialOpenRows(combined.files, combined.total, initialOpens));
         }
@@ -198,7 +224,7 @@ export function DraftChange({
   );
 
   const loadMore = useCallback(async () => {
-    if (!data || !data.more || loading !== null || disabledRef.current) return;
+    if (!data || !data.more || drifted || loading !== null || disabledRef.current) return;
     const nextPage = data.page + 1;
     const reqId = ++requestGen.current;
     const startedBinding = bindingRef.current;
@@ -211,9 +237,16 @@ export function DraftChange({
       if (interpreted.kind !== 'ok') {
         if (interpreted.kind === 'refused' || interpreted.kind === 'gone') {
           setData(null);
+          setDrifted(false);
           setChosen(new Map());
         }
         setProblem(interpreted);
+        return;
+      }
+      if (hasDraftPageDrift(data, interpreted.data)) {
+        focusDriftRef.current = !!document.activeElement?.closest('[data-part=draft-more]');
+        setDrifted(true);
+        setProblem(null);
         return;
       }
       setData((current) =>
@@ -225,6 +258,7 @@ export function DraftChange({
             }
           : interpreted.data,
       );
+      setDrifted(false);
       setProblem(null);
     } catch (error) {
       if (stale()) return;
@@ -232,13 +266,14 @@ export function DraftChange({
     } finally {
       if (!stale()) setLoading(null);
     }
-  }, [data, epoch, loading, scope, thread]);
+  }, [data, drifted, epoch, loading, scope, thread]);
 
   const openDraft = () => {
     if (openRef.current) return;
     openRef.current = true;
     setOpen(true);
     setData(null);
+    setDrifted(false);
     setProblem(null);
     setChosen(new Map());
     void readPages('open', 1);
@@ -249,6 +284,7 @@ export function DraftChange({
     openRef.current = false;
     setOpen(false);
     setData(null);
+    setDrifted(false);
     setProblem(null);
     setLoading(null);
     setChosen(new Map());
@@ -548,7 +584,25 @@ export function DraftChange({
         </ul>
       )}
 
-      {data && (data.more || data.files.length < data.total) && (
+      {data && drifted && (
+        <div data-part="draft-drifted" role="alert" className="flex flex-wrap items-center gap-3 px-(--inset) pt-3 pb-4">
+          <StatusLabel as="p" tone="warning" className="m-0 text-sm">
+            Le dossier de travail a changé entre deux pages. Relis le brouillon pour voir la liste à jour.
+          </StatusLabel>
+          <Button
+            variant="outline"
+            data-part="draft-drift-refresh"
+            aria-disabled={loading !== null || scope.disabled}
+            during="Relecture…"
+            className="phone:min-h-11"
+            onClick={refreshDraft}
+          >
+            Relire le brouillon
+          </Button>
+        </div>
+      )}
+
+      {data && !drifted && data.more && (
         <div className="flex flex-wrap items-center gap-3 px-(--inset) pt-3 pb-4">
           {data.files.length >= MAX_DRAFT_FILES ? (
             <p className="m-0 text-sm text-muted-foreground">Limite de 3 000 fichiers atteinte.</p>

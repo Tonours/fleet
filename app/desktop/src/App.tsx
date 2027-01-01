@@ -234,7 +234,6 @@ export default function App({ forgotten }: {
     [target, openMachine, again, pair, last],
   );
   const agent = !!board?.desktop && space === spaces.agent;
-  const orderSheet = !!board?.desktop && space === spaces.order;
   const sheetPage = !!board?.desktop && isSheetLabel(space);
   const thumb = useMedia(phone);
   const typing = useKeyboard();
@@ -252,8 +251,8 @@ export default function App({ forgotten }: {
       tools={[again, ...pair, ...others, ...last]}
     />
   );
-  /** A standalone PR sheet has no Chief field: what stops Fleet is said over it. Sheet pages, order sheets and agent pages say it themselves. */
-  const over = board?.desktop && space && !sheetPage && !agent && !orderSheet && (error || board.paused) ? stopped : undefined;
+  /** The sheet of an order or of a pull request has no Chief field: what stops Fleet is said over it. Sheet pages and agent pages say it themselves. */
+  const over = board?.desktop && space && !sheetPage && !agent && (error || board.paused) ? stopped : undefined;
   return (
     <PollClock value={clock}>
       <header

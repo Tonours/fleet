@@ -2860,7 +2860,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               strip={strip}
               back={stepBack}
               backLabel={active ? labelOfStand(behind.at(-2)) : 'Aujourd’hui'}
-              more={factory.past.next || factory.past.rows.length > 0 ? () => toFinished(false, name) : undefined}
+              more={factory.past.next || factory.past.rows.some((one) => one.project === name) ? () => toFinished(false, name) : undefined}
               by={byOfOrder}
               member={memberOfOrder}
             >

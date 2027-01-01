@@ -254,6 +254,22 @@ test('A launched order that is still read keeps the Chief beside it after a look
   await expect(title(page)).toHaveText('Corriger le filtre, sur web');
 });
 
+test('The sheet of an order says that Fleet is paused', { tag: '@flow' }, async ({ page }) => {
+  await open(page, (b) => {
+    b.needsYou.questions = { items: [], more: 0 };
+    b.paused = true;
+  }, true, true, {
+    now,
+    prepare: ({ factory }) => {
+      Object.assign(factory, { enabled: true, acts: true, projects: ['web'], orders: [order('csv', 'building', now, { title: 'Exporter en CSV' })] });
+    },
+  });
+  await toProject(page, 'web');
+  await lineOf(page, 'csv').click();
+  await expect(title(page)).toHaveText('Exporter en CSV');
+  await expect(page.locator('[data-part=stopped]:visible')).toHaveText('Fleet est en pause, rien ne part.');
+});
+
 test('Suspended orders have no Usine copy and remain reachable via Project and search', { tag: '@flow' }, async ({ page }) => {
   await open(page, (b) => {
     b.needsYou.questions = { items: [], more: 0 };

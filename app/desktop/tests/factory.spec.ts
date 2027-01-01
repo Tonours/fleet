@@ -2680,7 +2680,7 @@ test('Factory learning keeps activation separate from confirmation of a migrated
   await expect(item.getByRole('button', { name: 'Confirmer la mise en service' })).toBeEnabled();
 });
 
-test('Factory learning shows the observed model and zero questions before any order follows activation', { tag: '@flow' }, async ({ page }) => {
+for (const scanned of [0, 2]) test(`Factory learning shows the observed model and question coverage with ${scanned} orders scanned after activation`, { tag: '@flow' }, async ({ page }) => {
   await factory(page, [], peer => {
     learned(peer);
     const run = peer.study!.last!;
@@ -2691,10 +2691,10 @@ test('Factory learning shows the observed model and zero questions before any or
     progress.activatedAt = now;
     progress.stage = 'observing';
     progress.comparison!.after = {
-      ...observed, orders: 0, scanned: 0, ids: [], available: [], reviews: 0, submissions: 0,
+      ...observed, orders: 0, scanned, unknown: scanned, ids: [], available: [], reviews: 0, submissions: 0,
       retries: 0, contested: 0, unruled: 0, recurring: [], causes: {}, outcomes: {},
       elapsed: { known: 0, ms: 0 }, cost: { whole: 0, missing: 0, partial: 0, tokens: 0 },
-      metrics: { attention: { eligible: 0, affected: 0, unknown: 0 } },
+      metrics: { attention: { eligible: 0, affected: 0, unknown: scanned } },
     };
   });
   await enter(page);
@@ -2704,8 +2704,8 @@ test('Factory learning shows the observed model and zero questions before any or
   const item = decision(page, 'Préserver les cas limites');
   await item.locator('summary').first().click();
   await item.getByText(/^Après activation/).click();
-  await expect(item).toContainText('Questions consignées sur 0 ordre (0)');
-  await expect(item).not.toContainText('Nombre de questions inconnu');
+  const after = item.getByText(`Après · ${scanned} examinés, ${scanned} sans mesure.`).locator('..');
+  await expect(after).toContainText(scanned ? 'Nombre de questions inconnu' : 'Questions consignées sur 0 ordre (0)');
 });
 
 test('Factory learning follows activation and lets the owner correct an evidenced verdict', { tag: '@flow' }, async ({ page }) => {

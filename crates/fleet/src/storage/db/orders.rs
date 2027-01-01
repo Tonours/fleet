@@ -407,12 +407,13 @@ impl Storage {
             let (when, sort, at) = match window {
                 // Admission precedes the boundary and the order has already
                 // closed. A late cost reading does not move its closure.
+                // A timestamp tie needs fact sequences on both sides.
                 OrderWindow::Before(boundary, _) => (
                     "(?6 IS NULL OR o.rowid <= (SELECT rowid FROM factory_orders WHERE id = ?6))
                      AND (?7 IS NULL OR o.rowid <= ?7)
                      AND COALESCE(
                        (SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') <= ?8,
-                       o.closed_at < ?3 OR (?7 IS NOT NULL AND o.closed_at = ?3))",
+                       o.closed_at < ?3)",
                     "(SELECT MAX(seq) FROM factory_facts WHERE order_id = o.id AND kind <> 'cost') DESC,
                      o.closed_at DESC, o.rowid DESC",
                     Some(boundary.at.as_str()),

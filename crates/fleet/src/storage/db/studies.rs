@@ -147,7 +147,9 @@ impl Storage {
                             WHERE id = json_extract(s.body, '$.reference.order'))),
                         CASE WHEN o.id IS NULL THEN json_extract(s.body, '$.reference.fact')
                              ELSE (SELECT MIN(seq) - 1 FROM factory_facts
-                                   WHERE order_id = o.id AND kind <> 'cost') END
+                                   WHERE order_id = o.id AND kind <> 'cost'
+                                     AND (json_extract(s.body, '$.reference.fact') IS NULL
+                                          OR seq <= json_extract(s.body, '$.reference.fact'))) END
                  FROM factory_studies s LEFT JOIN factory_orders o ON o.id IN (
                         SELECT value FROM json_each(s.orders)
                         EXCEPT

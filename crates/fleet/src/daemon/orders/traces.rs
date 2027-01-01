@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::path::Path;
 
-fn digest(file: &Path) -> Option<String> {
+fn source(file: &Path) -> Option<Vec<u8>> {
     const MAX: u64 = 2 * 1024 * 1024;
     if !file.is_file() {
         return None;
@@ -23,7 +23,11 @@ fn digest(file: &Path) -> Option<String> {
     if input.take(MAX + 1).read_to_end(&mut bytes).ok()? as u64 > MAX {
         return None;
     }
-    Some(crate::json::sha256_hex_of(&bytes))
+    Some(bytes)
+}
+
+fn digest(file: &Path) -> Option<String> {
+    Some(crate::json::sha256_hex_of(&source(file)?))
 }
 
 /// Changes in the installed parser or measurement vocabulary affect the
@@ -32,7 +36,14 @@ pub(super) fn reader_digest(script: &Path) -> Option<String> {
     // Node resolves relative imports from the real entry point, even when
     // the installed script is a link into another checkout.
     let script = script.canonicalize().ok()?;
-    let entry = digest(&script)?;
+    let bytes = source(&script)?;
+    // The installed Etabli reader is a direct Node entry point. A wrapper
+    // can choose an executable and modules we cannot identify from its path.
+    let shebang = bytes.split(|byte| *byte == b'\n').next()?;
+    if shebang != b"#!/usr/bin/env node" && shebang != b"#!/usr/bin/node" {
+        return None;
+    }
+    let entry = crate::json::sha256_hex_of(&bytes);
     let lib = script.parent()?.join("lib");
     // Older readers have no library. An installed file that cannot be
     // measured (including a dangling link) invalidates the whole reading.

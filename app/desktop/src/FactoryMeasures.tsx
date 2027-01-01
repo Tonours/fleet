@@ -14,9 +14,9 @@ function Reading({ sample, metric }: { sample: Sample; metric: Metric }) {
   );
 }
 
-function Totals({ sample }: { sample: Sample }) {
+function Totals({ sample, scanned = sample.orders }: { sample: Sample; scanned?: number }) {
   const { elapsed, cost } = sample;
-  const known = sample.orders === 0 ? 0 : sample.metrics.attention?.eligible || undefined;
+  const known = scanned === 0 ? 0 : sample.metrics.attention?.eligible || undefined;
   const counts = [
     ['Versions remises', sample.submissions], ['Relectures', sample.reviews],
     ['Relances', sample.retries], ['Contestations', sample.contested],
@@ -136,7 +136,7 @@ export function Comparison({ one }: { one: Improvement }) {
         {[before, after].map((set, i) => set && (
           <div key={i}>
             <p className="m-0">{i ? 'Après' : 'Avant'} · {set.scanned} examinés, {set.unknown} sans mesure{set.truncated && ', fenêtre limitée'}.</p>
-            <Totals sample={set} />
+            <Totals sample={set} scanned={set.scanned} />
           </div>
         ))}
         <p className="text-muted-foreground">Les plages à 95 % décrivent l’incertitude. Les écarts ne prouvent pas que la modification en est la cause.</p>

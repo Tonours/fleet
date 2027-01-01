@@ -2742,6 +2742,15 @@ fn study_guard_keeps_counters_when_model_labels_vary() {
     });
 }
 
+const NODE_STUDY: &str = r#"#!/usr/bin/env node
+const fs = require('node:fs');
+const { dirname, join } = require('node:path');
+const here = dirname(process.argv[1]);
+fs.appendFileSync(join(here, 'studies'), 'called\n');
+fs.copyFileSync(process.argv[3], join(here, 'asked.json'));
+fs.copyFileSync(join(here, 'study.json'), process.argv[5]);
+"#;
+
 #[test]
 fn study_guard_does_not_attribute_a_reader_changed_while_running() {
     run(async {
@@ -2749,7 +2758,9 @@ fn study_guard_does_not_attribute_a_reader_changed_while_running() {
         let lib = made.scripts.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
         std::fs::write(lib.join("factory-events.mjs"), "initial reader").unwrap();
-        let script = format!("{STUDY}\necho changed > \"$here/lib/factory-events.mjs\"\n");
+        let script = format!(
+            "{NODE_STUDY}\nfs.writeFileSync(join(here, 'lib/factory-events.mjs'), 'changed');\n"
+        );
         std::fs::write(made.scripts.join("factory-study"), script).unwrap();
         made.call(json!({"act":"run"})).await.unwrap();
         let reply = made.settled().await;
@@ -2768,6 +2779,7 @@ fn a_present_reader_module_without_a_digest_invalidates_the_reader() {
         let made = Studied::new(1, true, Some(&[]));
         let lib = made.scripts.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(made.scripts.join("factory-study"), NODE_STUDY).unwrap();
         let module = lib.join("factory-events.mjs");
         std::fs::write(&module, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
         made.call(json!({"act":"run"})).await.unwrap();
@@ -2798,7 +2810,10 @@ fn a_symlinked_reader_tracks_the_modules_beside_its_target() {
         std::fs::rename(&entry, &target).unwrap();
         std::os::unix::fs::symlink("checkout/factory-study", &entry).unwrap();
         let change = |path: &str| {
-            let script = format!("{STUDY}\necho changed > \"$here/{path}\"\n");
+            let script = format!(
+                "{NODE_STUDY}\nfs.writeFileSync(join(here, {}), 'changed');\n",
+                json!(path)
+            );
             std::fs::write(&target, script).unwrap();
         };
         change(&format!("checkout/{module}"));
@@ -2813,6 +2828,25 @@ fn a_symlinked_reader_tracks_the_modules_beside_its_target() {
         made.call(json!({"act":"run"})).await.unwrap();
         let stable = made.settled().await;
         assert_eq!(stable["last"]["reader"].as_str().unwrap().len(), 64);
+    });
+}
+
+#[test]
+fn an_opaque_reader_wrapper_has_no_reader_fingerprint() {
+    run(async {
+        let made = Studied::new(1, true, Some(&[]));
+        let reader = made.scripts.join("actual-reader");
+        std::fs::write(&reader, STUDY).unwrap();
+        std::fs::set_permissions(&reader, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(
+            made.scripts.join("factory-study"),
+            "#!/bin/sh\nexec \"$(dirname \"$0\")/actual-reader\" \"$@\"\n",
+        )
+        .unwrap();
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(reply["last"]["status"], "complete");
+        assert!(reply["last"]["reader"].is_null());
     });
 }
 
@@ -3489,6 +3523,7 @@ fn study_windows_use_real_session_bounds_and_only_owned_files_with_no_concurrent
 fn an_order_keeps_its_admission_versions_even_after_etabli_changes() {
     run(async {
         let made = Studied::new(0, true, None);
+        std::fs::write(made.scripts.join("factory-study"), NODE_STUDY).unwrap();
         let lib = made.scripts.join("lib");
         std::fs::create_dir_all(&lib).unwrap();
         let parser = lib.join("factory-events.mjs");
@@ -3640,6 +3675,7 @@ exec node "$HOME/reader" "$@"
         made.call(json!({"act":"run"})).await.unwrap();
         let reply = made.settled().await;
         assert_eq!(reply["last"]["status"], "complete", "{reply}");
+        assert!(reply["last"]["reader"].is_null(), "{reply}");
         assert_eq!(reply["improvements"][0]["metric"], "tests", "{reply}");
         assert_eq!(reply["last"]["traces"]["whole"], 1);
         let counts = made.env.storage.trace_counts("ofeedbeef1").unwrap();
@@ -4781,6 +4817,50 @@ fn the_reference_window_breaks_closure_ties_at_the_first_discovery_admission() {
         let changed = proposal(&made).await;
         assert_eq!(
             changed["learning"]["comparison"]["before"]["ids"],
+            json!(["o-reference"])
+        );
+    });
+}
+
+#[test]
+fn a_factless_first_admission_excludes_unproven_closure_ties() {
+    run(async {
+        let made = Studied::new(0, true, Some(&[]));
+        let at = "2026-06-08T10:00:00.001Z";
+        dated(
+            &made,
+            &made.repo,
+            "reference",
+            "2026-06-08T10:00:00.000Z",
+            &failed("test"),
+        );
+        dated(&made, &made.repo, "overlap", at, &failed("test"));
+        made.call(json!({"act":"run"})).await.unwrap();
+        made.settled().await;
+
+        dated(&made, &made.repo, "n0", at, &[]);
+        let late_fact =
+            |order: &str| {
+                db(&made.env).execute(
+                "INSERT INTO factory_facts(order_id,source_key,kind,producer,body,observed_at)
+                 VALUES (?1,?1||':last','phase','daemon','{}',?2)",
+                rusqlite::params![order, at],
+            ).unwrap();
+            };
+        late_fact("o-overlap");
+        dated(&made, &made.repo, "n1", at, &failed("test"));
+        made.answers(&json!([]), &[measured("check")]);
+        made.call(json!({"act":"run"})).await.unwrap();
+        let reply = made.settled().await;
+        assert_eq!(
+            reply["improvements"][0]["learning"]["comparison"]["before"]["ids"],
+            json!(["o-reference"])
+        );
+
+        late_fact("o-n0");
+        let one = proposal(&made).await;
+        assert_eq!(
+            one["learning"]["comparison"]["before"]["ids"],
             json!(["o-reference"])
         );
     });

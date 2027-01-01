@@ -1635,7 +1635,8 @@ fn runs_the_android_app_against_fleet_when_their_link_changes() {
         assert!(own.is_null(), "{job} takes those of the workflow");
     }
     let link = &android["jobs"]["link"];
-    let images = serde_yaml_ng::to_value(["android-30", "android-36"]).expect("images");
+    let images =
+        serde_yaml_ng::to_value(["android-30", "android-34", "android-36"]).expect("images");
     assert_eq!(link["strategy"]["matrix"]["image"], images);
     let steps = steps(&android, "link");
     let kept = steps.last().expect("a step");

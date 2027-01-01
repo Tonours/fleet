@@ -165,6 +165,8 @@ export function ChiefPage({
   consult,
   write,
   unfolded,
+  shown = true,
+  hidden,
 }: {
   scope: Scope;
   /** Undefined while loading, null when this daemon does not report decided items. */
@@ -181,13 +183,15 @@ export function ChiefPage({
   watchNotice?: WatchNotice;
   reloadAttention: () => void;
   changeWatch: (input: Change, onWait?: (wait: Wait | undefined) => void) => Promise<boolean>;
-  heading: Ref<HTMLHeadingElement>;
+  heading?: Ref<HTMLHeadingElement>;
   strip?: ReactNode;
   takeBack?: (item: DecidedItem, origin?: Reading) => void;
   inspect?: ReviewResult;
   consult?: ReviewResult;
   write?: () => void;
   unfolded: RefObject<readonly string[]>;
+  shown?: boolean;
+  hidden?: boolean;
 }) {
   const { at: now } = usePoll();
   const names = useId();
@@ -297,6 +301,8 @@ export function ChiefPage({
       ref={page}
       aria-labelledby={names}
       data-part="chief-page"
+      data-kept-hidden={hidden || undefined}
+      inert={!shown || undefined}
       className="column scroller h-full min-w-0 wrap-anywhere [overflow-anchor:none]"
     >
       {strip && <div data-part="strip">{strip}</div>}

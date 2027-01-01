@@ -316,7 +316,7 @@ async function result(page: Page, text = 1) {
   await open(page, undefined, true, true);
   if (text > 1) await enlarge(page, text);
   await visit(page, 'Mes PR');
-  await page.getByText('Affiner les droits').tap();
+  await page.locator('main').getByText('Affiner les droits').tap();
   await page.getByRole('button', { name: 'Voir le résultat' }).tap();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }

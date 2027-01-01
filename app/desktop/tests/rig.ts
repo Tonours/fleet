@@ -569,7 +569,7 @@ export async function reviewChoices(page: Page) {
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
   await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('main').getByText('Affiner les droits').click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
   await entry.focus();
   await page.keyboard.press('Enter');

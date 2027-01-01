@@ -31,6 +31,7 @@ export function Split({ children }: { children: ReactNode }) {
       <div id="side-pane" />
       <div id="factory-pane" />
       <div id="day-pane" />
+      <div id="back-shade" aria-hidden="true" />
     </div>
   );
 }

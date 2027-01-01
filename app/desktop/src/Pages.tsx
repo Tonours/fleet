@@ -223,6 +223,10 @@ export function usePages(
     count: [open.subject, open.list].filter(Boolean).length,
     /** Closing one of them leads back to where it was opened. */
     leads: !!(open.subject?.from ?? open.list?.from),
+    /** Where the top open page came from, for the back gesture. */
+    from: top ? open[top]?.from : undefined,
+    /** Key of the open subject, when one is open. */
+    subjectKey: subject?.key,
     /** An open page was opened from phone « Échange ». */
     fromExchange: !!(open.subject?.from?.exchange || open.list?.from?.exchange),
     /** The owner left words for the agent that shows, or corrections. */
@@ -305,6 +309,7 @@ export function Pages({
   read,
   drop,
   search,
+  peek,
 }: {
   pages: ReturnType<typeof usePages>;
   scope: Scope;
@@ -330,14 +335,21 @@ export function Pages({
   /** Closes the tab of a work. */
   drop: (id: string) => void;
   search: () => void;
+  /** Page revealed passively behind a back gesture. */
+  peek?: { subject?: string; list?: boolean };
 }) {
   const { board } = scope;
   return (
     <>
-      {subjects.map(({ key, ref, item, waits, invalid: _, ...page }) => (
+      {subjects.map(({ key, ref, item, waits, invalid: _, ...page }) => {
+        const peeking = page.hidden && peek?.subject === key;
+        return (
         <Subject
           key={key}
           {...page}
+          hidden={page.hidden && !peeking}
+          peek={peeking}
+          pageKey={key}
           scope={scope}
           roster={all}
           agent={ref}
@@ -346,11 +358,12 @@ export function Pages({
           respond={waits ? reach(waits) : undefined}
           talk={talk && ref && item ? (words) => talk({ ...reference(ref, item.name, board), ...words }) : undefined}
           onReferenced={referenced}
-          shown={shown}
+          shown={shown && !peeking}
           close={() => close('subject')}
           onSent={onSent}
         />
-      ))}
+        );
+      })}
       {absent && (
         <Absent
           key={absent.id}
@@ -369,8 +382,10 @@ export function Pages({
         <Listed
           key={list.key}
           list={list.list}
-          shown={shown}
-          hidden={list.hidden}
+          shown={shown && !(list.hidden && !!peek?.list)}
+          hidden={list.hidden && !peek?.list}
+          peek={list.hidden && !!peek?.list}
+          pageKey={list.key}
           arrival={list.arrival}
           close={() => close('list')}
         >
@@ -432,7 +447,7 @@ function Listed({
   list,
   children,
   ...place
-}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'shown' | 'hidden' | 'arrival' | 'close'>) {
+}: { list: List; children: (list: List) => ReactNode } & Pick<Parameters<typeof Page>[0], 'shown' | 'hidden' | 'peek' | 'pageKey' | 'arrival' | 'close'>) {
   const heading = useRef<HTMLHeadingElement>(null);
   const name = listName(list);
   return (

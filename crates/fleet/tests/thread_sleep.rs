@@ -1600,3 +1600,233 @@ fn the_final_ci_read_retains_known_completion_and_distinguishes_first_observatio
         );
     })
 }
+
+#[test]
+fn sleep_cache_purge_runs_no_repo_command() {
+    run(async {
+        use fleet::daemon::jobs::{JobsOptions, create_jobs};
+        use fleet::peer::native::process_info;
+        use std::path::Path;
+
+        let markers = Path::new(&support::keep_dir()).join("markers");
+        fs::create_dir_all(&markers).unwrap();
+        let repo = support::repos();
+        fs::write(format!("{}/.git/info/exclude", repo.clone), "target/\n").unwrap();
+        let gh = fake_gh();
+        let env = support::setup_with(
+            vec![project_with(|spec| {
+                spec.repos = vec![repo.clone.clone()];
+                spec.worktree.sleep_caches = vec!["target".into()];
+            })],
+            |deps| {
+                deps.gh = Some(gh.binary.to_string_lossy().into_owned());
+                deps.sleep_after_ms = Some(0);
+            },
+        );
+        let data = temp_dir();
+        let jobs = create_jobs(JobsOptions {
+            storage: Rc::clone(&env.storage),
+            data_dir: data.path().to_path_buf(),
+            log: Rc::new(|_| {}),
+            on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
+            wake: Rc::new(|_| {}),
+            process_info: Rc::new(process_info),
+            max_ms: None,
+        });
+        env.threads.set_jobs(jobs);
+
+        let dir = format!("{}/wt", support::keep_dir());
+        git(
+            &repo.clone,
+            &["worktree", "add", "--quiet", "-b", BRANCH, &dir, "main"],
+        );
+        fs::write(format!("{dir}/.gitattributes"), "one filter=c1\n").unwrap();
+        git(&dir, &["add", ".gitattributes"]);
+        git(&dir, &["commit", "--quiet", "-m", "attr"]);
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        git(
+            &repo.clone,
+            &[
+                "config",
+                "filter.c1.clean",
+                &format!("sh -c 'touch {} && cat'", markers.join("clean").display()),
+            ],
+        );
+        assert!(
+            Command::new("touch")
+                .args(["-t", "203001010000", &format!("{dir}/one")])
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::create_dir_all(format!("{dir}/target")).unwrap();
+        fs::write(format!("{dir}/target/build"), "cache").unwrap();
+
+        env.storage
+            .record_thread(&NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "login".into(),
+                repo: Some(repo.clone.clone()),
+                dir: dir.clone(),
+                task: "do it".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        env.storage
+            .prepare_thread("t1", Some((BRANCH, "origin/main")))
+            .unwrap();
+        env.storage
+            .begin_session(
+                "s-t1",
+                env.run_id,
+                "codex",
+                Some(&PaneFields {
+                    agent_name: "t1".into(),
+                    cwd: dir.clone(),
+                    thread: Some("t1".into()),
+                }),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        env.storage
+            .set_thread_state(
+                "t1",
+                ThreadState::Working,
+                &ThreadFields {
+                    session_id: Some("s-t1".into()),
+                    error: None,
+                },
+            )
+            .unwrap();
+        gh.set(&json!({"prs":[pr(&[("headRefOid", json!(head))])]}));
+        env.threads.sweep().await.unwrap();
+        env.threads.pr_sweep().await.unwrap();
+        assert_eq!(env.thread("t1").state, ThreadState::Sleeping);
+        assert!(!Path::new(&dir).join("target").exists());
+        assert!(
+            !markers.join("clean").exists(),
+            "repo command ran during sleep cache purge"
+        );
+    });
+}
+
+#[test]
+fn sleep_cache_purge_handles_sparse_checkout_without_false_dirty() {
+    run(async {
+        use fleet::daemon::jobs::{JobsOptions, create_jobs};
+        use fleet::peer::native::process_info;
+        use std::path::Path;
+
+        let repo = support::repos();
+        fs::create_dir_all(format!("{}/a", repo.seed)).unwrap();
+        fs::create_dir_all(format!("{}/b", repo.seed)).unwrap();
+        fs::write(format!("{}/a/in.txt", repo.seed), "in\n").unwrap();
+        fs::write(format!("{}/b/out.txt", repo.seed), "out\n").unwrap();
+        git(&repo.seed, &["add", "."]);
+        git(&repo.seed, &["commit", "--quiet", "-m", "dirs"]);
+        git(&repo.seed, &["push", "--quiet", "origin", "HEAD:main"]);
+        git(&repo.clone, &["pull", "--quiet", "--ff-only"]);
+        fs::write(format!("{}/.git/info/exclude", repo.clone), "target/\n").unwrap();
+
+        let gh = fake_gh();
+        let env = support::setup_with(
+            vec![project_with(|spec| {
+                spec.repos = vec![repo.clone.clone()];
+                spec.worktree.sleep_caches = vec!["target".into()];
+            })],
+            |deps| {
+                deps.gh = Some(gh.binary.to_string_lossy().into_owned());
+                deps.sleep_after_ms = Some(0);
+            },
+        );
+        let data = temp_dir();
+        let jobs = create_jobs(JobsOptions {
+            storage: Rc::clone(&env.storage),
+            data_dir: data.path().to_path_buf(),
+            log: Rc::new(|_| {}),
+            on_fatal: Rc::new(|error| panic!("fatal: {}", error.message())),
+            wake: Rc::new(|_| {}),
+            process_info: Rc::new(process_info),
+            max_ms: None,
+        });
+        env.threads.set_jobs(jobs);
+
+        let dir = format!("{}/wt", support::keep_dir());
+        git(
+            &repo.clone,
+            &["worktree", "add", "--quiet", "-b", BRANCH, &dir, "main"],
+        );
+        git(
+            &dir,
+            &["sparse-checkout", "set", "--cone", "--sparse-index", "a"],
+        );
+        let head = git(&dir, &["rev-parse", "HEAD"]);
+        fs::create_dir_all(format!("{dir}/target")).unwrap();
+        fs::write(format!("{dir}/target/build"), "cache").unwrap();
+
+        env.storage
+            .record_thread(&NewThread {
+                id: "t1".into(),
+                project: "p1".into(),
+                slug: "login".into(),
+                repo: Some(repo.clone.clone()),
+                dir: dir.clone(),
+                task: "do it".into(),
+                created_by: "owner".into(),
+                kind: None,
+                parent: None,
+                model: None,
+                effort: None,
+                harness: None,
+                profile: None,
+                done_when: None,
+            })
+            .unwrap();
+        env.storage
+            .prepare_thread("t1", Some((BRANCH, "origin/main")))
+            .unwrap();
+        env.storage
+            .begin_session(
+                "s-t1",
+                env.run_id,
+                "codex",
+                Some(&PaneFields {
+                    agent_name: "t1".into(),
+                    cwd: dir.clone(),
+                    thread: Some("t1".into()),
+                }),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        env.storage
+            .set_thread_state(
+                "t1",
+                ThreadState::Working,
+                &ThreadFields {
+                    session_id: Some("s-t1".into()),
+                    error: None,
+                },
+            )
+            .unwrap();
+        gh.set(&json!({"prs":[pr(&[("headRefOid", json!(head))])]}));
+        env.threads.sweep().await.unwrap();
+        env.threads.pr_sweep().await.unwrap();
+        assert_eq!(env.thread("t1").state, ThreadState::Sleeping);
+        assert!(
+            !Path::new(&dir).join("target").exists(),
+            "sparse checkout sleep cache should be purged"
+        );
+    });
+}

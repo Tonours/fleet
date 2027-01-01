@@ -30,7 +30,7 @@ pub const CALL: &str = "machine-call";
 pub const VIEW: &str = "machine-view";
 /// The methods of the owner that `machine-call` runs on a thread placed here,
 /// or on a question or a proposal it left to the owner.
-pub const RELAYED: [&str; 10] = [
+pub const RELAYED: [&str; 11] = [
     "thread-steer",
     "thread-resolve",
     "thread-sleep",
@@ -41,6 +41,7 @@ pub const RELAYED: [&str; 10] = [
     "approve",
     "reject",
     "settle",
+    super::draft_change::METHOD,
 ];
 /// The refusal of a call meant for another database.
 pub const OTHER_FLEET: &str = "this is not the Fleet that was read";
@@ -357,6 +358,7 @@ impl Machine {
             "item" | "answer-question" | "approve" | "reject" | "settle" => {
                 (true, text(&asked, "id")?)
             }
+            super::draft_change::METHOD => (false, text(&asked, "thread")?),
             other if RELAYED.contains(&other) => (false, text(&asked, "id")?),
             other => return Err(CallError::other(format!("{CALL} does not run {other}"))),
         };

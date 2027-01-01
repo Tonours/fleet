@@ -95,6 +95,102 @@ fn pointed(file: &Path, prefix: &str, base: &Path) -> Result<PathBuf, Unverified
     Ok(fs::canonicalize(base.join(path))?)
 }
 
+/// Verified paths of a linked worktree registered under a repository's store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWorktree {
+    pub gitdir: PathBuf,
+    pub common: PathBuf,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkedWorktreeError {
+    Gone,
+    Refused,
+}
+
+/// Verifies a linked worktree's gitdir is registered under its common store
+/// and that the registration points back to `checkout/.git`.
+fn verify_linked(git: &Path, checkout: &Path) -> Result<(PathBuf, PathBuf), Unverified> {
+    let git = fs::canonicalize(git)?;
+    if kind(&git.join("HEAD"))? != Some(Kind::File) {
+        return Err(Unverified);
+    }
+    let store = pointed(&git.join("commondir"), "", &git)?;
+    let registrations = store.join("worktrees");
+    if git.parent() != Some(registrations.as_path())
+        || pointed(&git.join("gitdir"), "", &git)? != checkout.join(".git")
+        || !is_store(&store)?
+    {
+        return Err(Unverified);
+    }
+    Ok((git, store))
+}
+
+/// The common Git store of `repo` (a main checkout, linked worktree or bare store).
+fn store_of(repo: &Path) -> Result<PathBuf, Unverified> {
+    let git = repo.join(".git");
+    match kind(&git)? {
+        Some(Kind::Dir) => {
+            let store = fs::canonicalize(&git)?;
+            is_store(&store)?.then_some(store).ok_or(Unverified)
+        }
+        Some(Kind::File) => {
+            let gitdir = pointed(&git, "gitdir: ", repo)?;
+            let common = gitdir.join("commondir");
+            let store = match kind(&common)? {
+                None => gitdir,
+                Some(_) => pointed(&common, "", &gitdir)?,
+            };
+            is_store(&store)?.then_some(store).ok_or(Unverified)
+        }
+        Some(Kind::Other) => Err(Unverified),
+        None if is_store(repo)? => Ok(repo.to_path_buf()),
+        None => Err(Unverified),
+    }
+}
+
+/// Pure-filesystem verification that `dir` is a linked worktree registered
+/// under `repo`'s common store, not the shared checkout itself or a symlink.
+pub fn linked_worktree(repo: &Path, dir: &Path) -> Result<LinkedWorktree, LinkedWorktreeError> {
+    match fs::symlink_metadata(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(LinkedWorktreeError::Gone),
+        Err(_) => return Err(LinkedWorktreeError::Refused),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+            return Err(LinkedWorktreeError::Refused);
+        }
+        Ok(_) => {}
+    }
+    let canonical_dir = fs::canonicalize(dir).map_err(|error| {
+        if error.kind() == ErrorKind::NotFound {
+            LinkedWorktreeError::Gone
+        } else {
+            LinkedWorktreeError::Refused
+        }
+    })?;
+    let canonical_repo = fs::canonicalize(repo).map_err(|_| LinkedWorktreeError::Refused)?;
+    if canonical_dir == canonical_repo {
+        return Err(LinkedWorktreeError::Refused);
+    }
+    let expected_common = store_of(&canonical_repo).map_err(|_| LinkedWorktreeError::Refused)?;
+    let dot_git = canonical_dir.join(".git");
+    match fs::symlink_metadata(&dot_git) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Err(LinkedWorktreeError::Gone),
+        Err(_) => return Err(LinkedWorktreeError::Refused),
+        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+            return Err(LinkedWorktreeError::Refused);
+        }
+        Ok(_) => {}
+    }
+    let pointed_git =
+        pointed(&dot_git, "gitdir: ", &canonical_dir).map_err(|_| LinkedWorktreeError::Refused)?;
+    let (gitdir, common) =
+        verify_linked(&pointed_git, &canonical_dir).map_err(|_| LinkedWorktreeError::Refused)?;
+    if common != expected_common {
+        return Err(LinkedWorktreeError::Refused);
+    }
+    Ok(LinkedWorktree { gitdir, common })
+}
+
 /// The main checkout of the Git directory `git`, or the bare store itself.
 fn shared(git: &Path, checkout: &Path) -> Result<String, Unverified> {
     let git = fs::canonicalize(git)?;
@@ -103,24 +199,14 @@ fn shared(git: &Path, checkout: &Path) -> Result<String, Unverified> {
     }
     let common = git.join("commondir");
     let store = match kind(&common)? {
-        None => git,
-        Some(_) => {
-            // A linked worktree must be registered by this store, and the
-            // registration must point back to this checkout. A copied .git
-            // file alone cannot establish trust in a different folder.
-            let store = pointed(&common, "", &git)?;
-            let registrations = store.join("worktrees");
-            if git.parent() != Some(registrations.as_path())
-                || pointed(&git.join("gitdir"), "", &git)? != checkout.join(".git")
-            {
+        None => {
+            if !is_store(&git)? {
                 return Err(Unverified);
             }
-            store
+            git
         }
+        Some(_) => verify_linked(&git, checkout)?.1,
     };
-    if !is_store(&store)? {
-        return Err(Unverified);
-    }
     let root = if store.file_name().is_some_and(|name| name == ".git") {
         store.parent().ok_or(Unverified)?
     } else {

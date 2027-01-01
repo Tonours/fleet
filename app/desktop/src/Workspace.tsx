@@ -108,7 +108,7 @@ import { named, useWalk } from './useWalk';
 import { useNews, useVisit } from './visits';
 import { about, agentOf, countOf, firstAsked, handed, waitingList, type Waiting } from './waiting';
 import { isRecent, Personal } from './Work';
-import { dayOf, inTerminal, questionOf, type Mine, type Work } from './works';
+import { dayOf, inTerminal, sheetQuestionsOf, type Mine, type Work } from './works';
 import type { ChatReference } from './writing';
 
 /**
@@ -2721,17 +2721,7 @@ export const Workspace = memo(function Workspace(props: Props) {
               question={
                 d.decisions
                   ? {
-                      of: (order) => {
-                        const thread = order.threadId ?? threadOf(`${order.project}/${order.slug}`, d.missions);
-                        const qid = questionOf(order);
-                        const found = waits.find(
-                          (one) =>
-                            one.question?.id &&
-                            (one.question.actionable || one.question.id === kept) &&
-                            ((thread && one.thread === thread) || (qid && (one.question.id === qid || one.question.members?.includes(qid)))),
-                        );
-                        return found?.question?.id ? { id: found.question.id, words: found.question.text || 'Décision' } : undefined;
-                      },
+                      of: (order) => sheetQuestionsOf(order, board, waits, kept),
                       memory: props.drafts,
                       open: selectDecisionById,
                       onAnswered: confirm,

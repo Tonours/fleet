@@ -25,6 +25,7 @@ import { githubStaleAt } from './lonePull';
 import { Marks, PullButton, Since } from './OrderFlow';
 import { Sheet, type SheetQuestion } from './Sheet';
 import { useOrder, type Orders } from './useOrders';
+import type { Waiting } from './waiting';
 
 function Merge({ scope, pr }: { scope: Scope; pr: NonNullable<OrderRow['pr']> }) {
   return useLeftToSend(scope, pr.url) ? <span>À renvoyer</span> : <PullButton pr={pr} merge short />;
@@ -53,8 +54,8 @@ interface Props {
   shown: boolean;
   /** Leads to the question that the agent of an order asks, when it waits for an answer. */
   answer: (thread?: string) => (() => void) | undefined;
-  /** Resolves an actionable question belonging to an order, to answer directly inside its sheet. */
-  question?: Omit<SheetQuestion, 'id' | 'words'> & { of: (order: OrderRow) => { id: string; words: string } | undefined };
+  /** Resolves actionable questions belonging to an order, to answer directly inside its sheet. */
+  question?: Omit<SheetQuestion, 'id' | 'words'> & { of: (order: OrderRow) => readonly Waiting[] };
   /** Opens the terminal of the agent of an order. */
   work: (thread?: string) => (() => void) | undefined;
   /** The order in hand that shows. None when its owner is there for all of them. */
@@ -438,8 +439,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
             const flow = flowOf(one);
             const { word, mark, act } = stateOf(one, byOf(one), memberOf(one));
             const mine = one.who === 'owner';
-            const asked = mine && asks(one) ? answer(threadOfOrder(one)) : undefined;
-            const reach = asked && (question?.of(one) ? () => opens(one.id) : asked);
+            const carried = question?.of(one);
+            const reach = mine && asks(one) ? (carried?.length ? () => opens(one.id) : answer(threadOfOrder(one))) : undefined;
             const left = leftOf(one);
             const note = one.closedAt === null ? left.length > 0 && { tone: left[0].tone, words: briefly(left) } : optionalOf(one);
             return (
@@ -623,7 +624,8 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
       {whole && !row && <CallRow here="sheet" />}
       {sheets.map((id) => {
         const active = id === row?.id;
-        const asked = active && row && question ? question.of(row) : undefined;
+        const carried = active && row && question ? question.of(row) : [];
+        const asked = carried[0]?.question;
         return (
         <Kept key={id} shows={active}>
           {active && row && listing && (
@@ -643,7 +645,7 @@ export function Factory({ scope, connection, orders, shown, answer, question, wo
               shown={shown}
               recalled={recalled}
               answer={answer(threadOfOrder(row))}
-              question={asked && question ? { ...question, ...asked } : undefined}
+              question={asked?.id && question ? { ...question, id: asked.id, words: asked.text || 'Décision' } : undefined}
               blocked={failure && isHalted(row) ? toOutage : undefined}
               work={work(threadOfOrder(row))}
               start={own ? () => (setLine(undefined), show('new')) : undefined}

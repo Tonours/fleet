@@ -2633,4 +2633,53 @@ test.describe('Answering a question inside the sheet of an order', () => {
     await expect(dayPane).toBeVisible();
     await expect(dayPane.locator('[data-group=going]')).toContainText('Exporter les avoirs');
   });
+
+  test('Day row and Usine Répondre agree with the sheet even when missions omit the agent', { tag: '@flow' }, async ({ page }) => {
+    const ci = checking({
+      id: 'ci',
+      slug: 'reparer-la-ci',
+      title: 'Réparer la CI',
+      threadId: portal.id,
+      who: 'fleet',
+      action: 'review.logic: round 1 runs',
+      waitsSince: now - 47 * 60_000,
+    });
+    await onDay(page, {
+      subjects: [
+        { ...portal, state: 'working' },
+        { ...portal, id: 'zz', slug: 'autre', state: 'working' },
+      ],
+      asks: [{ ...rule, of: 'zz' }, { ...cause, of: portal.id }],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+      adjust(board) {
+        board.desktop.missions = board.desktop.missions.filter((m) => !m.members.some((member) => member.id === portal.id));
+      },
+    });
+    const row = page.locator('[data-part=day] [data-work] [data-item]').filter({ hasText: 'Réparer la CI' });
+    await expect(row).toBeVisible();
+    await row.click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
+    await expect(sheet(page).locator('[data-part=ask-decision] h2')).toContainText('On corrige la cause de la panne');
+  });
+
+  test('Clicking Répondre on an order row in Usine opens the question inside its sheet', { tag: '@flow' }, async ({ page }) => {
+    const ci = askingOrder();
+    await onDay(page, {
+      subjects: [{ ...portal, state: 'working' }],
+      asks: [cause],
+      today: true,
+      prepare({ factory }) {
+        Object.assign(factory, { enabled: true, acts: true, follows: true, projects: ['portail'], orders: [ci] });
+      },
+    });
+    await visit(page, 'Usine');
+    const row = page.locator('[data-order=ci]');
+    await row.getByRole('button', { name: 'Répondre' }).click();
+    await expect(title(page)).toHaveText('Réparer la CI');
+    await expect(sheet(page).locator('[data-part=ask-decision]')).toBeVisible();
+  });
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { observedAgents } from '../src/agents.ts';
 import { present } from '../src/board.ts';
 import { waitingList } from '../src/waiting.ts';
-import { aloneOf, dayOf, gestures, haltOf, holding, onMachine, titleOf, worksIn } from '../src/works.ts';
+import { aloneOf, dayOf, gestures, haltOf, holding, onMachine, sheetQuestionsOf, titleOf, worksIn } from '../src/works.ts';
 import { cases, halts, order as made } from './factory.ts';
 
 const at = '2026-12-24T10:00:00Z';
@@ -733,4 +733,41 @@ test('an order with an actionable question leads to its sheet when decisions are
     orders,
   });
   assert.equal(proposal.waits[0].leads.to, 'request');
+});
+
+test('sheetQuestionsOf is the single source of truth shared with dayOf even when missions omit the agent', () => {
+  const ord = order('ci', {
+    project: 'portail',
+    slug: 'reparer-la-ci',
+    threadId: 't-ci',
+    who: 'fleet',
+    action: 'review.logic: round 1 runs',
+  });
+  const q = { ...ask('q-b8', 'portail/reparer-la-ci', 5), actionable: true };
+  const board = {
+    at,
+    paused: false,
+    sources: [],
+    needsYou: Object.fromEntries(['questions', 'proposals', 'unknown', 'blocked', 'trust'].map((name) => [name, { items: name === 'questions' ? [q] : [], more: 0 }])),
+    threads: { items: [], more: 0 },
+    prs: { total: 0, read: 0, requests: [], groups: [] },
+    desktop: {
+      decisions: true,
+      missions: [],
+      others: [], agents: [], moreLive: 0, moreWork: 0, feed: { cursor: { epoch: 'e', seq: 1, witness: null } },
+    },
+  };
+  const waits = waitingList(present(board, { committed: [] }), board);
+  const carried = sheetQuestionsOf(ord, board, waits);
+  assert.deepEqual(carried.map((one) => one.question?.id), ['q-b8']);
+  const day = dayOf({ board, agents: [], waits, orders: [ord] });
+  assert.deepEqual(day.waits[0].leads, { to: 'order', id: 'ci' });
+
+  /** Closed order, read-only question, or missing decisions capability yields none (unless kept). */
+  assert.deepEqual(sheetQuestionsOf({ ...ord, closedAt: at }, board, waits), []);
+  assert.deepEqual(sheetQuestionsOf(ord, { ...board, desktop: { ...board.desktop, decisions: false } }, waits), []);
+  const roBoard = { ...board, needsYou: { ...board.needsYou, questions: { items: [{ ...q, actionable: false }], more: 0 } } };
+  const roWaits = waitingList(present(roBoard, { committed: [] }), roBoard);
+  assert.deepEqual(sheetQuestionsOf(ord, roBoard, roWaits), []);
+  assert.deepEqual(sheetQuestionsOf(ord, roBoard, roWaits, 'q-b8').map((one) => one.question?.id), ['q-b8']);
 });

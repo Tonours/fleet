@@ -828,7 +828,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     for (const view of ['Mes PR', 'Reviews'] as const) {
       await visit(page, view);
       await page.keyboard.press('j');
-      const row = page.locator('[data-part=personal-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
+      const row = page.locator('[data-part=personal-desk] [data-item]:focus-visible, [data-part=reviews-desk] [data-item]:focus-visible, aside [data-item]:focus-visible');
       await expect(row).toBeVisible({ timeout: 2000 });
       expect(await focusMark(page, row)).toMatchObject({ ring: { width: 2 }, asked: { width: 2, ink: true } });
     }

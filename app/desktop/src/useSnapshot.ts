@@ -117,7 +117,8 @@ export function useSnapshot() {
       // block. Commit between measurements so user input cannot interleave.
       const top = clearing(main).top;
       const columnAnchors = main.querySelectorAll(
-        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor]',
+        '[data-part=workspace] > :not([hidden]) [data-part=feed-column] > [data-anchor], ' +
+          '[data-part=workspace] > :not([hidden]) :is([data-part=personal-desk], [data-part=reviews-desk]):not([hidden]) button[data-pull]',
       );
       const candidates = columnAnchors.length
         ? Array.from(columnAnchors)

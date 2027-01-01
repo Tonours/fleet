@@ -489,10 +489,11 @@ async function playPredictiveBack() {
 
   // 4. Keyboard open: back closes the keyboard without leaving Aujourd'hui or emitting a commit to WebView.
   await resetEvents();
-  await page.touch('textbox', /^Message à Fleet$/);
-  await until('the keyboard for back test', typing, 40_000);
-  shell(`input swipe 2 ${y} ${Math.round(w * 0.45)} ${y} 350`);
-  let closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);
+  await openKeyboard();
+  // Start above the composer. If SystemUI misses the edge, the swipe must not hit a composer control.
+  const keyboardBackY = Math.round(h * 0.26);
+  shell(`input swipe 2 ${keyboardBackY} ${Math.round(w * 0.45)} ${keyboardBackY} 350`);
+  const closed = await until('keyboard closed by edge swipe', async () => !(await typing()), 6_000).catch(() => false);
   if (!closed) {
     shell('input keyevent BACK');
     await until('keyboard closed by BACK', async () => !(await typing()), 15_000);

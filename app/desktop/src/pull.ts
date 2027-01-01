@@ -1,7 +1,7 @@
 import { capital, point } from './names.ts';
 import { inWords } from './waiting.ts';
 
-export type Check = { name: string; status: string; url: string | null };
+export type Check = { name: string; rawName?: string; status: string; url: string | null };
 export type Checks = { partial: boolean; summary: string | null; items: Check[] };
 export type ChangedFile = { path: string; previousPath?: string; status: string; patch: string | null; partial: boolean };
 
@@ -97,22 +97,39 @@ export type Line = { was?: number; now?: number; sign?: string; text: string };
 /** As many lines that the change left alone. */
 export type Same = { same: number };
 
-/** The changes of a file, line by line, each sign apart from its code. The lines after the last change are not known. */
+/**
+ * The changes of a file, line by line, each sign apart from its code. The lines after the last change are not known.
+ * When a hunk heading carries no line numbers, lines under it carry none either so no wrong line number is shown.
+ */
 export function patchLines(patch: string): (Line | Same)[] {
   const lines: (Line | Same)[] = [];
-  let [was, now] = [1, 1];
+  let was: number | undefined;
+  let now: number | undefined;
+  let sameFrom: number | undefined = 1;
   for (const line of patch.split(/\r?\n/)) {
     const hunk = /^@@ -(\d+)(,0)?(?:,\d+)? \+(\d+)(,0)?(?:,\d+)? @@/.exec(line);
     const [sign, text] = [line[0], line.slice(1)];
     if (hunk) {
       /** A side without a line gives the number of the one before it. */
       const next = +hunk[3] + (hunk[4] ? 1 : 0);
-      if (next > now) lines.push({ same: next - now });
+      if (sameFrom !== undefined && next > sameFrom) lines.push({ same: next - sameFrom });
       [was, now] = [+hunk[1] + (hunk[2] ? 1 : 0), next];
-    } else if (sign === '+') lines.push({ now: now++, sign, text });
-    else if (sign === '-') lines.push({ was: was++, sign, text });
-    else if (sign === ' ') lines.push({ was: was++, now: now++, sign, text });
-    else lines.push({ text: sign === '\\' ? 'Sans retour à la ligne finale' : line });
+      sameFrom = next;
+    } else if (/^@@(?:\s|$)/.test(line) || /^@@.*@@/.test(line)) {
+      was = undefined;
+      now = undefined;
+      sameFrom = undefined;
+      const heading = line.replace(/^@@(?:\s*@@)?\s*/, '').trim();
+      if (heading) lines.push({ text: heading });
+    } else if (sign === '+') {
+      lines.push({ ...(now !== undefined && { now: now++ }), sign, text });
+      if (now !== undefined) sameFrom = now;
+    } else if (sign === '-') {
+      lines.push({ ...(was !== undefined && { was: was++ }), sign, text });
+    } else if (sign === ' ') {
+      lines.push({ ...(was !== undefined && { was: was++ }), ...(now !== undefined && { now: now++ }), sign, text });
+      if (now !== undefined) sameFrom = now;
+    } else lines.push({ text: sign === '\\' ? 'Sans retour à la ligne finale' : line });
   }
   return lines;
 }
@@ -120,7 +137,7 @@ export function patchLines(patch: string): (Line | Same)[] {
 const image = /\.(png|jpe?g|gif|webp|avif|svg|ico|bmp)$/i;
 /** What a file without its changes is, by its name or its status. */
 export const lineless = ({ path, status, patch }: ChangedFile) =>
-  patch ? undefined : image.test(path) ? 'image' : status === 'renamed' ? 'renamed' : undefined;
+  patch ? undefined : status === 'absent' ? 'absent' : image.test(path) ? 'image' : status === 'renamed' ? 'renamed' : undefined;
 
 /** Whether Fleet has all the lines that changed. An empty patch has none of them. */
 export const isWhole = ({ patch, partial }: ChangedFile) => !!patch && !partial;
@@ -136,11 +153,11 @@ function countOf(file: ChangedFile) {
   return count;
 }
 
-/** The lines added and removed that show in these files, and whether they are all there. An image has none. */
+/** The lines added and removed that show in these files, and whether they are all there. Images and absent files have none. */
 export const sizeOf = (files: ChangedFile[]) => ({
   added: files.reduce((sum, file) => sum + countOf(file).added, 0),
   removed: files.reduce((sum, file) => sum + countOf(file).removed, 0),
-  whole: files.every((file) => isWhole(file) || lineless(file) === 'image'),
+  whole: files.every((file) => isWhole(file) || lineless(file) === 'image' || (lineless(file) === 'absent' && !file.partial)),
 });
 
 /** The lines added and removed in the changes received, and nothing when the daemon cut them. */

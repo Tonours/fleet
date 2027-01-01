@@ -646,6 +646,8 @@ async fn exchange(
             result["desktop"]["decisions"] = json!(decisions);
             result["desktop"]["planning"] = json!(missions);
             result["desktop"]["personalDetail"] = json!(personal);
+            let check_log = personal && result["desktop"]["checkLog"].as_bool().unwrap_or(false);
+            result["desktop"]["checkLog"] = json!(check_log);
             let since_read = personal && result["desktop"]["sinceRead"].as_bool().unwrap_or(false);
             result["desktop"]["sinceRead"] = json!(since_read);
             result["desktop"]["proofs"] = json!(proofs);
@@ -1065,6 +1067,7 @@ mod tests {
         assert_eq!(board["desktop"]["planning"], false);
         assert_eq!(board["desktop"]["proofs"], false);
         assert_eq!(board["desktop"]["personalDetail"], false);
+        assert_eq!(board["desktop"]["checkLog"], false);
         assert_eq!(board["desktop"]["sinceRead"], false);
         for wrong in ["any", "session"] {
             methods[personal::METHOD] = json!(wrong);
@@ -1108,6 +1111,21 @@ mod tests {
         .unwrap();
         assert_eq!(old_board["desktop"]["personalDetail"], true);
         assert_eq!(old_board["desktop"]["sinceRead"], false);
+        assert_eq!(old_board["desktop"]["checkLog"], false);
+        let new_snap = peer(
+            &methods,
+            json!({"id":"desktop-snapshot","ok":true,"result":{"daemon":{"pid":1},"desktop":{"version":1,"checkLog":true}}}),
+        );
+        let new_board = read_board(
+            new_snap.as_bytes(),
+            Vec::new(),
+            "desktop-snapshot",
+            json!({}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(new_board["desktop"]["personalDetail"], true);
+        assert_eq!(new_board["desktop"]["checkLog"], true);
         let files = peer(
             &methods,
             json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","since":"1111111111111111111111111111111111111111","rewritten":true,"total":1,"more":false,"truncated":false,"files":[{"path":"b.rs","previousPath":"a.rs","status":"renamed","partial":true,"patch":null}],"extra":"drop"}}),
@@ -1129,6 +1147,34 @@ mod tests {
         }))
         .unwrap();
         assert!(json!(plain_req).get("since").is_none());
+        let check_log = peer(
+            &methods,
+            json!({"id":"desktop-personal","ok":true,"result":{"version":1,"state":"ok","log":{"name":"tests","status":"FAILURE","url":"https://github.com/acme/app/actions/runs/1/job/2","actions":true,"step":"Run tests","failedSteps":["Run tests"],"lines":["failed"],"truncated":false}}}),
+        );
+        let result = read_board(
+            check_log.as_bytes(),
+            Vec::new(),
+            personal::METHOD,
+            json!({}),
+        )
+        .await
+        .unwrap();
+        let view: personal::View = serde_json::from_value(result).unwrap();
+        assert_eq!(json!(view)["log"]["step"], "Run tests");
+        assert_eq!(json!(view)["log"]["actions"], true);
+        let legacy_req: personal::Request = serde_json::from_value(json!({
+            "epoch": "e1",
+            "repo": "acme/app",
+            "number": 7,
+            "head": "a".repeat(40)
+        }))
+        .unwrap();
+        assert!(
+            serde_json::to_value(legacy_req)
+                .unwrap()
+                .get("check")
+                .is_none()
+        );
         assert_eq!(board["desktop"]["reviewRequest"], false);
         for wrong in ["any", "session"] {
             methods["desktop-review"] = json!(wrong);

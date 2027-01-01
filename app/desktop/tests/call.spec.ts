@@ -175,8 +175,12 @@ for (const [width, height] of [[900, 650], [1440, 460], [390, 844]])
       await new Promise(requestAnimationFrame);
       return Math.round(gap());
     }, place);
-    await room(true);
-    await expect.poll(async () => Math.abs((await room()) - 8)).toBeLessThanOrEqual(1);
+    await expect
+      .poll(async () => {
+        await room(true);
+        return Math.abs((await room()) - 8);
+      })
+      .toBeLessThanOrEqual(1);
     await wait('csv');
     await expect(call(page)).toHaveCount(1);
     await expect(held).toBeFocused();

@@ -26,7 +26,7 @@ import { Opening } from '#components/chief';
 import { Notice } from '#components/notice';
 import { LostDecision } from '#components/lost-decision';
 import { Acts, Asked, prose } from '#components/request';
-import type { Tool } from '#components/tool-menu';
+import { forgetChosen, type Tool } from '#components/tool-menu';
 import { Find, mac } from '#components/spaces';
 import { StatusLabel } from '#components/status-label';
 import { Run, Stopped, type Stop } from '#components/stopped';
@@ -2257,8 +2257,13 @@ export const Workspace = memo(function Workspace(props: Props) {
     e.preventDefault();
   });
   useLayoutEffect(() => {
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
+    const listen = (e: KeyboardEvent) => {
+      const taken = e.defaultPrevented;
+      key(e);
+      if (!taken && e.defaultPrevented) forgetChosen();
+    };
+    document.addEventListener('keydown', listen);
+    return () => document.removeEventListener('keydown', listen);
   }, []);
 
   useLayoutEffect(() => {

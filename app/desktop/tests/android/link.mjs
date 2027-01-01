@@ -41,7 +41,14 @@ async function approve(id) {
   return reply.status ?? reply;
 }
 const prompt = () => see('the prompt', ({ name }) => name === 'Confirme ta décision');
-const letItSee = () => touch('the question about the camera', ({ id }) => id.endsWith('/permission_allow_foreground_only_button'));
+const letItSee = async () => {
+  const allows = ({ id }) => id.endsWith('/permission_allow_foreground_only_button');
+  /** Android drops a tap that comes while the question still opens. */
+  for (let left = 3; left > 0; left--) {
+    await touch('the question about the camera', allows);
+    if (await until('an answer', () => front() && !front().includes('GrantPermissions'), 5_000).catch(() => false)) return;
+  }
+};
 
 await step('the app is installed, with a finger enrolled', async () => {
   adb('install', '-r', apk);

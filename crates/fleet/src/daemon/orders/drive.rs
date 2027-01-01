@@ -520,6 +520,10 @@ mod tests {
         let mut open = pull(&red);
         open["unruled"] = json!({"head": 1, "since": 1, "waits": true});
         assert!(told(open, &red).is_empty());
+        let absent = [("lint", Failed), ("macos", Missing)];
+        let mut open = pull(&absent);
+        open["waits_optional"] = json!(true);
+        assert_eq!(told(open, &absent), ["lint"]);
         for unknown in [Value::Null, json!({"number": "none"})] {
             assert!(told(unknown, &red).is_empty());
         }

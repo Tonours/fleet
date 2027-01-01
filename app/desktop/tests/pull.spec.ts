@@ -1224,7 +1224,8 @@ async function diffPositions(page: Page, skipped?: boolean) {
   );
   const scroll = words(page);
   const geometry = () => scroll.evaluate((pane) => ({
-    height: pane.scrollHeight,
+    /** The field under the files takes its own height later. */
+    height: pane.querySelector('.lines')!.closest('ul')!.getBoundingClientRect().height,
     blocks: [...pane.querySelectorAll('.lines')].map((block) => {
       const { top, height } = block.getBoundingClientRect();
       return [top - pane.getBoundingClientRect().top + pane.scrollTop, height];

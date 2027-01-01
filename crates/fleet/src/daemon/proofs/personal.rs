@@ -14,11 +14,13 @@ struct Read {
     files: Option<usize>,
     demo: Option<bool>,
     base: Option<String>,
+    since: Option<String>,
 }
 
 const MAX_BODY_CHARS: usize = 65_536;
 
-const PERSONAL_READ: &str = "query PersonalHead($owner:String!,$name:String!,$number:Int!) {
+pub(super) const PERSONAL_READ: &str =
+    "query PersonalHead($owner:String!,$name:String!,$number:Int!) {
   viewer { login }
   repository(owner:$owner,name:$name) {
     id nameWithOwner visibility pullRequest(number:$number) {
@@ -287,7 +289,7 @@ impl Proofs {
             || pr_ref(&url) != Some((r.number, Some(r.repo.clone())))
             || r.repo.split('/').any(|p| matches!(p, "." | ".."))
             || r.files.is_some_and(|p| !(1..=150).contains(&p))
-            || (r.demo.is_some() && r.files.is_some())
+            || (r.demo.is_some() && (r.files.is_some() || r.since.is_some()))
         {
             return Err(invalid());
         }
@@ -296,6 +298,11 @@ impl Proofs {
             repo: r.repo,
             number: r.number,
         };
+        if let Some(since) = r.since.as_deref() {
+            return self
+                .since_read(&k, &r.head, r.base.as_deref(), since, r.files.unwrap_or(1))
+                .await;
+        }
         if r.demo == Some(true) {
             // Demo lookup stays strictly owner-only through `viewer_pull`.
             let Some((remote, pr)) = self.viewer_pull(&k, DEMO, None).await else {

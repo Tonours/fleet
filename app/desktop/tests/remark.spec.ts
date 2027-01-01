@@ -183,11 +183,14 @@ test('The keyboard goes from one changed line to the next, corrects one, and com
 });
 
 test('A letter redraws its box alone, and the page stays where it is', { tag: '@flow' }, async ({ page }) => {
-  await start(page);
+  const { holdRequest } = await start(page);
   await corrects(page, line(page, 45), 'Une phrase');
+  /** What is read again by itself meanwhile redraws the page too. */
+  for (const read of ['snapshot', 'agent-history']) holdRequest(read);
   await line(page, 9).click();
   await page.keyboard.type('Une');
-  await box(page, 2).evaluate((card) => {
+  /** The first letter counts one more correction: the day is drawn again, then the hidden views once the window has time. */
+  await box(page, 2).evaluate(async (card) => {
     const seen: string[] = [];
     Object.assign(window, { seen });
     const scroller = card.closest('.scroller')!;
@@ -195,6 +198,10 @@ test('A letter redraws its box alone, and the page stays where it is', { tag: '@
     new MutationObserver((all) => {
       for (const { target } of all) if (!card.contains(target)) seen.push((target as Element).outerHTML?.slice(0, 80) ?? target.textContent);
     }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    do {
+      seen.length = 0;
+      await new Promise((done) => setTimeout(done, 500));
+    } while (seen.length);
   });
   await page.keyboard.type(' autre phrase');
   await expect(field(page, 2)).toHaveValue('Une autre phrase');

@@ -211,9 +211,10 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
   const facts = full?.facts ?? [];
   /** An order that was started again is judged by what came since. */
   const since = facts.slice(facts.map(({ kind }) => kind).lastIndexOf('retry') + 1);
-  const seen = (who: string, kind?: string) => `${who} ${at((kind && facts.filter((fact) => fact.kind === kind).at(-1)?.at) || (order.waitsSince ?? read))}`;
+  const seen = (who: string, kind?: string, axis?: string) =>
+    `${who} ${at((kind && facts.filter((fact) => fact.kind === kind && (!axis || fact.axis === axis)).at(-1)?.at) || (order.waitsSince ?? read))}`;
   const github = (url?: string) => ({ says: seen('Lu sur GitHub', 'pull'), url });
-  const review = { says: seen('Dit par la relecture', 'review_end'), step: 'reviewing' } as const;
+  const review = (axis?: string) => ({ says: seen('Dit par la relecture', 'review_end', axis), step: 'reviewing' as const });
   /** The daemon adds it to its sentence: what it read of the PR can be over. */
   const unread = /; its PR was not read: (.+)$/s.exec(order.action)?.[1];
   const tells = (...sentences: (string | false | undefined)[]) =>
@@ -249,15 +250,16 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
 
   switch (cause.kind) {
     case 'stalled': {
-      const [first, ...rest] = pr || lacks[0]?.name === 'plan.ready' ? lacks : [];
+      const [first, ...rest] = pr ? lacks : lacks[0]?.name === 'plan.ready' ? [lacks[0]] : [];
       const checks = first?.name === 'checks.required' ? refusedOf(order) : undefined;
       const why = !checks && first?.why && first.why !== 'missing' && !['plan.ready', 'checks.local', 'plan.archived'].includes(first.name) ? first.why : '';
       const others = rest.filter(({ name }) => !['plan.archived', 'base.current'].includes(name)).map(({ name }) => small(pieceName(name)));
+      const axis = /^review\.(logic|threat)$/.exec(first?.name ?? '')?.[1];
       return {
         place: checks?.names.length === 1 ? checks.names[0] : undefined,
         why: tells(say(why) !== why && `${say(why)}.`, vain, others.length > 0 && `Il manque aussi : ${list.format(others)}.`),
         proofs: checks && checks.names.length > 1 ? checks.names.map((name) => ({ tone: 'destructive', name, says: checks.says })) : [],
-        seen: /^review\.(?!spec)/.test(first?.name ?? '') ? review : checks || first?.name === 'base.current' ? github(`${pr!.url}/checks`) : { says: seen('Vu par Fleet', 'stalled') },
+        seen: /^review\.(?!spec)/.test(first?.name ?? '') ? review(axis) : pr && (checks || first?.name === 'base.current') ? github(`${pr.url}/checks`) : { says: seen('Vu par Fleet', 'stalled') },
         after,
         ways: some(again('Dis-lui ce qu’il n’a pas vu. Sans indice, il reprend tel quel.'), terminal('Prendre la main', `Fleet reprend dès que ${agent} apporte du nouveau.`), drops),
       };
@@ -308,7 +310,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
         why: tells(order.evidence.every((piece) => isGiven(piece) || later.includes(piece.name)) && 'Tout le reste est prêt.', `Au dernier essai, ${says}`),
         quote,
         proofs: ends.map((end, i) => ({ tone: 'destructive', name: `Essai ${i + 1}`, says: `sans résultat, ${at(end.at!)}` })),
-        seen: { says: seen('Vu par Fleet', 'review_end') },
+        seen: { says: seen('Vu par Fleet', 'review_end', axis) },
         after: `après ${inWords(Number(n))} essais`,
         ways: some(
           signs
@@ -327,7 +329,7 @@ export function holdOf(cause: Cause, order: OrderRow, full: FullOrder | undefine
         place: pieceName(`review.${axis}`),
         why: tells('Chaque correction a demandé une relecture de plus. Fleet s’arrête là et te laisse choisir.'),
         proofs: ends.map((end, i) => ({ tone: end.blocking ? 'destructive' : 'success', name: `Relecture ${i + 1}`, says: `${found(end.blocking)}, ${at(end.at!)}` })),
-        seen: review,
+        seen: review(axis),
         after: `après ${inWords(Number(n))} relectures`,
         ways: some(again('Dis-lui où s’arrêter. Sans indice, la relecture reprend telle quelle.', 'Fleet relance la relecture. Tu peux aller ailleurs.'), reads, drops),
       };

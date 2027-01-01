@@ -18,7 +18,10 @@ const part = (file, from, to) => {
   return source.slice(start, end);
 };
 /** It has a cause that this window knows. */
-const holds = (text) => causeOf({ hold: text, action: text, evidence: [], pr: null })?.kind !== 'unknown';
+const holds = (text) => {
+  const cause = causeOf({ hold: text, action: text, evidence: [], pr: null });
+  return !!cause && cause.kind !== 'unknown';
+};
 /** The sentences of a Rust source: its texts with a space. A line that ends with a backslash goes on. */
 const sentences = (source) =>
   [...source.replace(/^\s*\/\/.*$/gm, '').matchAll(/"((?:[^"\\]|\\.)*)"/gs)]

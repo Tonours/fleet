@@ -292,7 +292,9 @@ function Hinted({ scope, order, member, acts, offline, onSent, way: { name, says
             value={text}
             onChange={(e) => {
               const { value } = e.currentTarget;
-              kept.set(value || proposes || late ? { text: value } : null);
+              const last = kept.get();
+              const same = !!last && value.trim() === last.text.trim();
+              kept.set(value || proposes || late ? (same ? { ...last, text: value } : { text: value }) : null);
             }}
           />
           {kept.refused() && <Unkept />}

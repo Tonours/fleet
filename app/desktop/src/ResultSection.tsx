@@ -31,6 +31,7 @@ import {
   type Band,
   type LivePicture,
   type LivePictures,
+  type PictureSlot,
   type Size,
 } from './result';
 import { PlainObservation, proofLabel, proofTone, ResultDialog } from './ResultDialog';
@@ -152,9 +153,9 @@ interface Props {
 }
 
 /**
- * The « Résultat » section of an order's sheet: before and after on computer and phone, framed on
- * what changed, with point corrections shared with line corrections, and plain fallbacks when a
- * picture is missing, unreadable, or from another version.
+ * The « Résultat » section of an order's sheet: before and after on computer, phone, or any
+ * named capture, framed on what changed, with point corrections shared with line corrections,
+ * and plain fallbacks when a picture is missing, unreadable, or from another version.
  */
 export function ResultSection({
   scope,
@@ -180,9 +181,9 @@ export function ResultSection({
   const [reloadSeq, setReloadSeq] = useState(0);
   const [media, setMedia] = useState<Record<number, ProofMedia>>({});
   const [mediaSeq, setMediaSeq] = useState(0);
-  const [demo, setDemo] = useState<string | null>(null);
+  const [demo, setDemo] = useState<{ head: string; url: string } | null>(null);
   const [when, setWhen] = useState<Side>('after');
-  const [chosenWidth, setChosenWidth] = useState<PictureWidth | null>(null);
+  const [chosenScenario, setChosenScenario] = useState<string | null>(null);
   const [whole, setWhole] = useState(false);
   const [aim, setAim] = useState<{ x: number; y: number } | null>(null);
   const [enlarged, setEnlarged] = useState<Enlarged | null>(null);
@@ -192,6 +193,16 @@ export function ResultSection({
   const panRef = useRef<HTMLDivElement>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
   const mediaCache = useRef<Map<string, OkMedia>>(new Map());
+  const mountedRef = useRef(true);
+  const eraRef = useRef(0);
+  const inFlightRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   /** Reset proof state when the PR changes. */
   const prevPull = useRef(pullKey);
@@ -202,20 +213,37 @@ export function ResultSection({
     setMedia({});
     setDemo(null);
     setWhen('after');
-    setChosenWidth(null);
+    setChosenScenario(null);
     setWhole(false);
     setAim(null);
     setEnlarged(null);
   }
 
-  /** Fetch proofs for this PR on open, commit change, and existing snapshot polls without any new timer. */
+  /** Context identity for proof reads: only changes to this (or manual retry) supersede an in-flight read. */
+  const readContext = `${pullKey}@${head ?? ''}#${epoch}:${reloadSeq}`;
+  const prevContext = useRef(readContext);
+  useEffect(() => {
+    eraRef.current++;
+    inFlightRef.current = null;
+  }, [readContext, scope.board.desktop.proofs, past, scope.disabled]);
+
+  /** Fetch proofs on open, commit change, and existing snapshot polls without dropping an in-flight read. */
   useEffect(() => {
     if (!scope.board.desktop.proofs || !pull || past || scope.disabled) return;
-    let alive = true;
+    if (inFlightRef.current === readContext) return;
+    const myEra = eraRef.current;
+    const myContext = readContext;
+    inFlightRef.current = myContext;
+    const contextChanged = prevContext.current !== readContext;
+    prevContext.current = readContext;
+
     setRead((current) => {
-      if (current.status === 'ok' && (!head || current.view.head === head)) return current;
+      const hasMatching = 'view' in current && !!current.view && (!head || current.view.head === head);
+      if (hasMatching && !contextChanged && current.status === 'ok') return current;
+      if (hasMatching && current.status === 'error') return current;
       return { status: 'loading', view: 'view' in current ? current.view : undefined };
     });
+
     void exchange(scope, 'proof', {
       repo: pull.repo,
       number: pull.number,
@@ -223,7 +251,8 @@ export function ResultSection({
       action: 'detail',
     })
       .then((res) => {
-        if (!alive) return;
+        if (!mountedRef.current || myEra !== eraRef.current) return;
+        if (inFlightRef.current === myContext) inFlightRef.current = null;
         if (res.state === 'unlinked' || res.state === 'ambiguous') {
           setRead({ status: 'unlinked' });
           return;
@@ -243,19 +272,17 @@ export function ResultSection({
         );
       })
       .catch(() => {
-        if (!alive) return;
+        if (!mountedRef.current || myEra !== eraRef.current) return;
+        if (inFlightRef.current === myContext) inFlightRef.current = null;
         setRead((current) => ({
           status: 'error',
           view: 'view' in current ? current.view : undefined,
           reason: 'Impossible de lire les vérifications de cette version.',
         }));
       });
-    return () => {
-      alive = false;
-    };
-  }, [scope.board.desktop.proofs, pullKey, head, epoch, past, scope.disabled, poll, reloadSeq]);
+  }, [readContext, scope.board.desktop.proofs, past, scope.disabled, poll]);
 
-  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`). */
+  /** Fetch optional preview deployment URL via `desktop-personal` (`demo: true`), strictly bound to `head`. */
   useEffect(() => {
     if (!scope.board.desktop.personalDetail || !pull || !head || past || scope.disabled) return;
     let alive = true;
@@ -268,7 +295,7 @@ export function ResultSection({
     })
       .then((res) => {
         if (!alive) return;
-        if (res.state === 'ok' && res.head === head && res.demo) setDemo(res.demo);
+        if (res.state === 'ok' && res.head === head && res.demo) setDemo({ head, url: res.demo });
         else setDemo(null);
       })
       .catch(() => {
@@ -279,17 +306,18 @@ export function ResultSection({
     };
   }, [scope.board.desktop.personalDetail, pullKey, head, epoch, past, scope.disabled]);
 
+  const liveDemo = demo && head && demo.head === head ? demo.url : null;
   const rawView = 'view' in read ? read.view : undefined;
-  /** Never display, correct, or keep images from a commit other than the one shown on the sheet. */
-  const viewMatches =
-    !!rawView &&
-    read.status === 'ok' &&
-    (!head || rawView.head === head);
+  /**
+   * Keep the verified view as long as its commit matches the sheet's displayed commit, even if a
+   * later background poll fails. Never show, correct, or keep images from a different commit.
+   */
+  const viewMatches = !!rawView && (!head || rawView.head === head);
   const view = viewMatches ? rawView : undefined;
   const mismatchHead = read.status === 'ok' && !!rawView && !!head && rawView.head !== head ? rawView.head : undefined;
   const currentHead = head || view?.head || '';
 
-  /** Natural sizes of decoded pictures, used to classify computer vs phone widths. */
+  /** Natural sizes of decoded pictures, used to classify neutral-named captures once loaded. */
   const sizes = useMemo(() => {
     const map = new Map<number, Size>();
     for (const [id, entry] of Object.entries(media)) {
@@ -299,28 +327,20 @@ export function ResultSection({
     return map;
   }, [media]);
 
-  const { desk: deskProof, phone: phoneProof, plain: plainProof, others } = useMemo(
+  const { slots, others } = useMemo(
     () => selectProofs(view?.current ?? [], sizes),
     [view?.current, sizes],
   );
-  const hasPictures = !!deskProof || !!phoneProof || !!plainProof;
-  const bothWidths = !!deskProof && !!phoneProof;
-  const activeProof: Proof | undefined =
-    chosenWidth === 'phone' && phoneProof
-      ? phoneProof
-      : chosenWidth === 'desk' && deskProof
-        ? deskProof
-        : narrow
-          ? phoneProof ?? plainProof ?? deskProof
-          : deskProof ?? plainProof ?? phoneProof;
-  const activeWidth: PictureWidth | undefined =
-    activeProof && activeProof === deskProof
-      ? 'desk'
-      : activeProof && activeProof === phoneProof
-        ? 'phone'
-        : undefined;
+  const hasPictures = slots.length > 0;
+  const activeSlot: PictureSlot | undefined =
+    (chosenScenario ? slots.find((s) => s.proof.check.scenario === chosenScenario) : undefined) ??
+    (narrow
+      ? slots.find((s) => s.width === 'phone') ?? slots[0]
+      : slots.find((s) => s.width === 'desk') ?? slots[0]);
+  const activeProof: Proof | undefined = activeSlot?.proof;
+  const activeWidth: PictureWidth | undefined = activeSlot?.width;
 
-  /** Lazily load ONLY the displayed picture (and `before` on desktop `Après` to frame what changed); keep decoded media across brief outages. */
+  /** Lazily load ONLY the displayed picture (and `before` on desktop/neutral `Après` to frame what changed); keep decoded media across brief outages. */
   useEffect(() => {
     if (!view || !activeProof || !prRef || scope.disabled || !activeProof.images) return;
     const needed: Side[] = [when];
@@ -405,25 +425,20 @@ export function ResultSection({
   const band = activeWidth === 'desk' ? activeMedia?.band ?? null : null;
   const framed = !!band && !whole && activeSide?.state === 'ok';
 
-  /** Publish the verified live after-pictures for this commit to `desk.pictures` (single source of truth). */
+  /** Publish every verified live after-picture for this commit to `desk.pictures`. */
   const livePictures = useMemo<LivePictures | undefined>(() => {
     if (!view) return undefined;
-    const items: LivePicture[] = [];
-    const add = (proof: Proof | undefined, width: PictureWidth | undefined) => {
-      if (!proof?.images) return;
-      items.push({
+    const items: LivePicture[] = slots
+      .filter(({ proof }) => !!proof.images)
+      .map(({ proof, width }) => ({
         head: view.head,
         scenario: proof.check.scenario,
         title: proof.check.title,
         ...(width ? { width } : {}),
-        digest: proof.images[1].digest,
-      });
-    };
-    add(deskProof, 'desk');
-    add(phoneProof, 'phone');
-    add(plainProof, undefined);
+        digest: proof.images![1].digest,
+      }));
     return { head: view.head, items };
-  }, [view, deskProof, phoneProof, plainProof]);
+  }, [view, slots]);
 
   useLayoutEffect(() => {
     if (samePictures(desk.pictures.get(), livePictures)) return;
@@ -447,7 +462,7 @@ export function ResultSection({
     !!mismatchHead ||
     read.status === 'error' ||
     (read.status === 'loading' && (!!rawView || points.length > 0)) ||
-    !!demo ||
+    !!liveDemo ||
     points.length > 0;
   const stepInfo = useMemo<ResultStatus>(
     () => ({
@@ -461,28 +476,21 @@ export function ResultSection({
     report(stepInfo);
   }, [stepInfo.shown, stepInfo.step?.[0], stepInfo.step?.[1]]);
 
-  /** Respond to `leadTo` on a point correction: open its width, switch to Après, unframe if needed. */
+  /** Respond to `leadTo` on a point correction: open its exact picture slot, switch to Après, unframe if needed. */
   useEffect(() => {
     if (!pull) return;
     return watchPointLead(pull, (one) => {
       setWhen('after');
-      const targetProof =
-        deskProof?.check.scenario === one.point.scenario
-          ? deskProof
-          : phoneProof?.check.scenario === one.point.scenario
-            ? phoneProof
-            : plainProof?.check.scenario === one.point.scenario
-              ? plainProof
-              : undefined;
-      if (targetProof === deskProof) setChosenWidth('desk');
-      else if (targetProof === phoneProof) setChosenWidth('phone');
-      else if (one.point.width) setChosenWidth(one.point.width);
-      const targetBand = targetProof ? media[targetProof.id]?.band : null;
+      const targetSlot =
+        slots.find((s) => s.proof.check.scenario === one.point.scenario) ??
+        (one.point.width ? slots.find((s) => s.width === one.point.width) : undefined);
+      if (targetSlot) setChosenScenario(targetSlot.proof.check.scenario);
+      const targetBand = targetSlot ? media[targetSlot.proof.id]?.band : null;
       if (targetBand && (one.point.at[1] < targetBand.top || one.point.at[1] > targetBand.bottom)) {
         setWhole(true);
       }
     });
-  }, [pullKey, deskProof, phoneProof, plainProof, media]);
+  }, [pullKey, slots, media]);
 
   /** `B` shortcut toggles Avant / Après when single-key shortcuts are active. */
   const onKey = useEffectEvent((e: globalThis.KeyboardEvent) => {
@@ -502,7 +510,7 @@ export function ResultSection({
   /** Re-align margin remarks whenever picture framing, side, width or pins change. */
   useLayoutEffect(() => {
     if (margin) setLevels(margin);
-  }, [margin, when, activeWidth, whole, activeSide?.state, points]);
+  }, [margin, when, activeWidth, activeProof?.id, whole, activeSide?.state, points]);
 
   if (!shown) return null;
 
@@ -519,6 +527,7 @@ export function ResultSection({
       : undefined;
 
   const liveByScenario = new Map((livePictures?.items ?? []).map((p) => [p.scenario, p]));
+  const slotByScenario = new Map(slots.map((s) => [s.proof.check.scenario, s]));
   const adriftPoints = points.filter((one) => !liveByScenario.has(one.point.scenario));
   const attachedPoints = points.filter((one) => liveByScenario.has(one.point.scenario));
   const activeProofPoints =
@@ -632,32 +641,25 @@ export function ResultSection({
     });
   }
 
-  /** Only in-frame pins on `Après` stand level in the side margin; out-of-frame points stay inline under the picture. */
+  /**
+   * In-frame pins on `Après` stand level in the side margin when beside.
+   * Every other unsent attached point (out-of-frame, `Avant`, broken/loading, or on another capture slot)
+   * stays rendered inline under the result so every unsent point always shows a box with « Retirer ».
+   */
   const levelPoints = margin ? inFramePins : [];
-  const inlineAttached = margin
-    ? attachedPoints.filter(
-        (one) =>
-          !levelPoints.includes(one) &&
-          (outOfFramePoints.includes(one) ||
-            one.id === openId ||
-            (activeProof?.check.scenario === one.point.scenario && (when === 'before' || activeSide?.state !== 'ok'))),
-      )
-    : attachedPoints.filter(
-        (one) =>
-          one.id === openId ||
-          activeProof?.check.scenario === one.point.scenario,
-      );
+  const inlineAttached = attachedPoints.filter(
+    (one) =>
+      !levelPoints.includes(one) &&
+      (!one.sent || one.id === openId || activeProof?.check.scenario === one.point.scenario),
+  );
 
   function remarkProps(one: PointCorrection) {
     const live = livePictureFor(one, currentHead, livePictures);
     const moved = !one.sent && pointMoved(one, currentHead, live);
-    const canKeepHere =
-      moved &&
-      when === 'after' &&
-      viewMatches &&
-      !!activeLivePic &&
-      activeProof?.check.scenario === one.point.scenario;
+    const onActive = activeProof?.check.scenario === one.point.scenario;
+    const canKeepHere = moved && when === 'after' && viewMatches && !!activeLivePic && onActive;
     const out = outOfFramePoints.includes(one);
+    const otherSlot = !onActive ? slotByScenario.get(one.point.scenario) : undefined;
     return {
       moved: moved ? `Posée sur ${one.head.slice(0, 7)}, l’image a changé` : undefined,
       onConfirm: canKeepHere && activeLivePic ? () => desk.reanchor(one, activeLivePic) : undefined,
@@ -670,15 +672,27 @@ export function ResultSection({
               focusPinRemark(one);
             },
           }
-        : undefined,
+        : otherSlot
+          ? {
+              note: otherSlot.label,
+              label: 'Voir l’image',
+              onClick: () => {
+                flushSync(() => {
+                  setWhen('after');
+                  setChosenScenario(otherSlot.proof.check.scenario);
+                });
+                focusPinRemark(one);
+              },
+            }
+          : undefined,
     };
   }
 
   function adriftReason(one: PointCorrection) {
     if (mismatchHead) return `posée sur ${one.head.slice(0, 7)}, autre version lue`;
-    if (read.status === 'error') return `posée sur ${one.head.slice(0, 7)}, vérifications illisibles`;
-    if (read.status === 'loading') return `posée sur ${one.head.slice(0, 7)}, lecture en cours`;
-    if (hasPictures && activeWidth && one.point.width === activeWidth) {
+    if (read.status === 'error' && !viewMatches) return `posée sur ${one.head.slice(0, 7)}, vérifications illisibles`;
+    if (read.status === 'loading' && !viewMatches) return `posée sur ${one.head.slice(0, 7)}, lecture en cours`;
+    if (hasPictures && one.point.width === activeWidth) {
       return `posée sur ${one.head.slice(0, 7)}, autre scénario affiché`;
     }
     return `posée sur ${one.head.slice(0, 7)}, absente de cette version`;
@@ -697,11 +711,11 @@ export function ResultSection({
       ? 'Avant le changement'
       : 'Après le changement';
 
-  const headerSlot = (hasPictures || demo || hasTools) ? (
+  const headerSlot = (hasPictures || liveDemo || hasTools) ? (
     <>
-      {(demo || hasTools) && (
+      {(liveDemo || hasTools) && (
         <div className="result-tail">
-          {demo && <DemoLink url={demo} />}
+          {liveDemo && <DemoLink url={liveDemo} />}
           {hasTools && (
             <ToolMenu
               side="bottom"
@@ -742,19 +756,16 @@ export function ResultSection({
               </button>
             ))}
           </div>
-          {bothWidths && (
-            <div className="result-seg" role="group" aria-label="Largeur">
-              {([
-                ['desk', 'Ordinateur'],
-                ['phone', 'Téléphone'],
-              ] as const).map(([form, text]) => (
+          {slots.length > 1 && (
+            <div className="result-seg" role="group" aria-label="Captures">
+              {slots.map((slot) => (
                 <button
-                  key={form}
+                  key={slot.proof.check.scenario}
                   type="button"
-                  aria-pressed={activeWidth === form}
-                  onClick={() => setChosenWidth(form)}
+                  aria-pressed={activeProof?.check.scenario === slot.proof.check.scenario}
+                  onClick={() => setChosenScenario(slot.proof.check.scenario)}
                 >
-                  {text}
+                  {slot.label}
                 </button>
               ))}
             </div>
@@ -788,6 +799,7 @@ export function ResultSection({
       ? `${-((band.top * activeSide.height) / activeSide.width) * 100}%`
       : undefined;
   const othersSummary = others.length ? `Autres vérifications · ${tally({ current: others, repeat: [] })}` : '';
+  const refreshFailed = read.status === 'error' && viewMatches;
 
   return (
     <div ref={sectionRef} className="contents">
@@ -797,7 +809,7 @@ export function ResultSection({
         says={onlyExpectations ? resultHeard(heard) : undefined}
         header={headerSlot}
       >
-        {read.status === 'error' && (
+        {read.status === 'error' && !viewMatches && (
           <p role="status" className="m-0 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
             <span>{read.reason}</span>
             {!scope.disabled && (
@@ -855,6 +867,20 @@ export function ResultSection({
             className={cn('result-well', framed && 'result-framed')}
             data-fold={band && activeWidth === 'desk' && activeSide?.state === 'ok' ? '' : undefined}
           >
+            {refreshFailed && (
+              <div role="status" data-part="refresh-error">
+                <span>Actualisation impossible.</span>
+                {!scope.disabled && (
+                  <Button
+                    variant="link"
+                    className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground"
+                    onClick={() => setReloadSeq((n) => n + 1)}
+                  >
+                    Réessayer
+                  </Button>
+                )}
+              </div>
+            )}
             <div
               ref={panRef}
               className="result-pan"
@@ -990,7 +1016,21 @@ export function ResultSection({
         )}
 
         {!hasPictures && view && (
-          <div data-part="no-picture" className="grid gap-2">
+          <div data-part="no-picture" className="relative grid gap-2">
+            {refreshFailed && (
+              <div role="status" data-part="refresh-error">
+                <span>Actualisation impossible.</span>
+                {!scope.disabled && (
+                  <Button
+                    variant="link"
+                    className="border-0 p-0 text-[0.78125rem]/4.5 text-foreground"
+                    onClick={() => setReloadSeq((n) => n + 1)}
+                  >
+                    Réessayer
+                  </Button>
+                )}
+              </div>
+            )}
             {others.length > 0 ? (
               <>
                 <p className="m-0 text-sm text-muted-foreground">

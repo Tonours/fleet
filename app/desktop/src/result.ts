@@ -29,19 +29,21 @@ export const clampShare = (value: number) =>
   Math.round(Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0)) * 10000) / 10000;
 
 /**
- * Infers whether a UI proof shows a phone or a computer, from its decoded width or its name.
- * Height never decides (a tall 1440x2600 page is a computer). Returns undefined when unsure.
+ * Infers whether a UI proof shows a phone or a computer.
+ * A clear scenario/title name wins over pixel width (2x/3x phone captures are 780 or 1170 px wide).
+ * When the name is neutral, decides only when the decoded dimensions are unambiguous (<= 500 px phone,
+ * landscape >= 768 px or wide >= 1360 px desktop). Returns undefined when neither is sure.
  */
 export function widthOf(proof: Pick<Proof, 'check'>, size?: Size): PictureWidth | undefined {
-  if (size && size.width > 0) {
-    if (size.width <= 500) return 'phone';
-    if (size.width >= 768) return 'desk';
-  }
   const text = `${proof.check.scenario} ${proof.check.title}`;
   const hasPhone = phoneName.test(text);
   const hasDesk = deskName.test(text);
   if (hasPhone && !hasDesk) return 'phone';
   if (hasDesk && !hasPhone) return 'desk';
+  if (size && size.width > 0 && size.height > 0) {
+    if (size.width <= 500) return 'phone';
+    if (size.width >= 768 && (size.width >= size.height || size.width >= 1360)) return 'desk';
+  }
   return undefined;
 }
 
@@ -115,31 +117,44 @@ export function bandFromImages(before: HTMLImageElement, after: HTMLImageElement
   return changedBand(a, b);
 }
 
-/** Pairs desktop and phone UI proofs with captures, keeps an unsure one in `plain`, and separates the rest. */
+/** One selectable UI capture on the Result sheet. */
+export interface PictureSlot {
+  proof: Proof;
+  /** Inferred form when clear, or undefined when neither name nor dimensions decide. */
+  width?: PictureWidth;
+  /** Choice label shown in the switcher: Ordinateur, Téléphone, or the capture's own name. */
+  label: string;
+}
+
+/**
+ * Exposes every UI proof with captures as a selectable slot so none is hidden, and separates non-image proofs.
+ * Unique desk/phone captures are labelled Ordinateur/Téléphone; neutral or duplicate widths keep their own name.
+ */
 export function selectProofs(current: readonly Proof[], sizes?: ReadonlyMap<number, Size>) {
-  let desk: Proof | undefined;
-  let phone: Proof | undefined;
-  let plain: Proof | undefined;
+  const raw: { proof: Proof; width?: PictureWidth }[] = [];
   const others: Proof[] = [];
   for (const proof of current) {
     if (proof.check.kind === 'ui' && proof.images) {
-      const form = widthOf(proof, sizes?.get(proof.id));
-      if (form === 'desk' && !desk) {
-        desk = proof;
-        continue;
-      }
-      if (form === 'phone' && !phone) {
-        phone = proof;
-        continue;
-      }
-      if (form === undefined && !plain) {
-        plain = proof;
-        continue;
-      }
+      raw.push({ proof, width: widthOf(proof, sizes?.get(proof.id)) });
+    } else {
+      others.push(proof);
     }
-    others.push(proof);
   }
-  return { desk, phone, plain, others };
+  const deskCount = raw.filter((one) => one.width === 'desk').length;
+  const phoneCount = raw.filter((one) => one.width === 'phone').length;
+  const baseLabels = raw.map(({ proof, width }) => {
+    if (width === 'desk' && deskCount === 1) return 'Ordinateur';
+    if (width === 'phone' && phoneCount === 1) return 'Téléphone';
+    return proof.check.title.trim() || proof.check.scenario;
+  });
+  const labelCounts = new Map<string, number>();
+  for (const label of baseLabels) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  const slots: PictureSlot[] = raw.map(({ proof, width }, i) => {
+    const base = baseLabels[i];
+    const label = (labelCounts.get(base) ?? 0) > 1 ? `${base} (${proof.check.scenario})` : base;
+    return { proof, width, label };
+  });
+  return { slots, others };
 }
 
 /** A live after-picture currently displayed for one commit. */

@@ -63,22 +63,28 @@ test('changedBand frames the vertical band that changed with padding, and return
   assert.equal(changedBand(before, wideChange), null);
 });
 
-test('widthOf decides from width and scenario name only, never height, and returns undefined when unsure', () => {
+test('widthOf gives clear names priority over pixel width and affirms nothing when unsure', () => {
   const ui = (scenario, title) => ({ check: { scenario, title, kind: 'ui', result: 'passed', steps: '' } });
+  // Clear phone name wins over 2x (780x1688) and 3x (1170x2532) pixel widths.
+  assert.equal(widthOf(ui('search-phone', 'Filtres sur téléphone'), { width: 780, height: 1688 }), 'phone');
+  assert.equal(widthOf(ui('search-phone', 'Filtres sur téléphone'), { width: 1170, height: 2532 }), 'phone');
+  assert.equal(widthOf(ui('mobile', 'Navigation sur mobile'), { width: 1170, height: 2532 }), 'phone');
+  assert.equal(widthOf(ui('search-desk', 'Vue ordinateur'), { width: 480, height: 800 }), 'desk');
+
+  // Neutral names: 1x phone (<= 500), landscape desktop (>= 768), and tall desktop (1440x2600).
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 960, height: 540 }), 'desk');
-  // Tall desktop capture (1440x2600) is still a computer: height decides nothing.
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 1440, height: 2600 }), 'desk');
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 390, height: 844 }), 'phone');
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 420, height: 300 }), 'phone');
-  // Ambiguous width or missing size without keywords asserts nothing.
+
+  // Ambiguous or retina-portrait neutral names affirm nothing.
+  assert.equal(widthOf(ui('search', 'Filtres'), { width: 780, height: 1688 }), undefined);
+  assert.equal(widthOf(ui('search', 'Filtres'), { width: 1170, height: 2532 }), undefined);
   assert.equal(widthOf(ui('search', 'Filtres'), { width: 600, height: 800 }), undefined);
   assert.equal(widthOf(ui('search', 'Filtres de recherche')), undefined);
-  assert.equal(widthOf(ui('search-phone', 'Vue téléphone')), 'phone');
-  assert.equal(widthOf(ui('mobile', 'Navigation sur mobile')), 'phone');
-  assert.equal(widthOf(ui('search-desk', 'Vue ordinateur')), 'desk');
 });
 
-test('selectProofs pairs desktop and phone UI captures, keeps an unsure one in plain, and separates non-image proofs', () => {
+test('selectProofs exposes every UI capture with images as a slot and labels ambiguous or duplicate widths by name', () => {
   const img = [{ digest: 'a'.repeat(64), bytes: 100 }, { digest: 'b'.repeat(64), bytes: 100 }];
   const current = [
     { id: 1, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'desk', title: 'Recherche', kind: 'ui', result: 'passed', steps: '' } },
@@ -87,18 +93,32 @@ test('selectProofs pairs desktop and phone UI captures, keeps an unsure one in p
   ];
   const sizes = new Map([[1, { width: 960, height: 540 }], [2, { width: 390, height: 844 }]]);
   const picked = selectProofs(current, sizes);
-  assert.equal(picked.desk?.id, 1);
-  assert.equal(picked.phone?.id, 2);
-  assert.equal(picked.plain, undefined);
+  assert.deepEqual(picked.slots.map((s) => [s.proof.id, s.width, s.label]), [
+    [1, 'desk', 'Ordinateur'],
+    [2, 'phone', 'Téléphone'],
+  ]);
   assert.deepEqual(picked.others.map((p) => p.id), [3]);
 
-  const ambiguous = selectProofs(
-    [{ id: 4, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'tablet', title: 'Vue intermédiaire', kind: 'ui', result: 'passed', steps: '' } }],
-    new Map([[4, { width: 600, height: 800 }]]),
-  );
-  assert.equal(ambiguous.desk, undefined);
-  assert.equal(ambiguous.phone, undefined);
-  assert.equal(ambiguous.plain?.id, 4);
+  // Neutral-named capture beside a desktop one stays reachable with its own name instead of hiding in plain.
+  const neutralAndDesk = selectProofs([
+    { id: 6, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'filters-390', title: 'Filtres à 390 px', kind: 'ui', result: 'passed', steps: '' } },
+    { id: 5, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'filters-desk', title: 'Filtres sur ordinateur', kind: 'ui', result: 'passed', steps: '' } },
+  ]);
+  assert.deepEqual(neutralAndDesk.slots.map((s) => [s.proof.id, s.width, s.label]), [
+    [6, undefined, 'Filtres à 390 px'],
+    [5, 'desk', 'Ordinateur'],
+  ]);
+  assert.deepEqual(neutralAndDesk.others, []);
+
+  // Two neutral captures get their own names.
+  const twoNeutral = selectProofs([
+    { id: 7, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'a', title: 'Filtres, 1440 px', kind: 'ui', result: 'passed', steps: '' } },
+    { id: 8, head: headA, role: 'verification', at: '2026-12-31T10:00:00Z', images: img, check: { scenario: 'b', title: 'Filtres, 390 px', kind: 'ui', result: 'passed', steps: '' } },
+  ]);
+  assert.deepEqual(twoNeutral.slots.map((s) => [s.proof.id, s.width, s.label]), [
+    [7, undefined, 'Filtres, 1440 px'],
+    [8, undefined, 'Filtres, 390 px'],
+  ]);
 });
 
 test('clampShare keeps coordinates in [0, 1] and finite', () => {

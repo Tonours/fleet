@@ -3,6 +3,7 @@ import { deflateSync } from 'node:zlib';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Proof } from '../src/proofs';
 import { day, morning, now, renders, place as placeAsk } from './beside';
+import { small } from './phone';
 import { changed, codeIn, lineIn } from './pull';
 import { poll } from './rig';
 import { agent, links, part, pr, read, ready, second, sheet, step, stepsAre } from './sheet';
@@ -979,4 +980,292 @@ test('Light: Handled uses image heading for point corrections and never marks an
   await expect(handled).toContainText('d’après son image');
   await expect(handled).not.toContainText('d’après sa ligne');
   await expect(handled).not.toContainText('image, changée');
+});
+
+test('R2-1: 2x and 3x phone captures (780x1688, 1170x2532) stay phone by name on desk and phone, and tell the agent téléphone', { tag: '@flow' }, async ({ page }) => {
+  const before2x = makePng(780, 1688, [255, 255, 255], [{ x: 0, y: 0, w: 780, h: 60, color: [200, 200, 220] }]);
+  const after2x = makePng(780, 1688, [255, 255, 255], [{ x: 0, y: 0, w: 780, h: 190, color: [20, 200, 220] }]);
+  const mock = defaultMock();
+  mock.files.set('2:before', before2x);
+  mock.files.set('2:after', after2x);
+  mock.current = [mock.current[0], uiProof(2, pr.head, 'search-phone', 'Filtres sur téléphone', before2x, after2x)];
+  const { chat } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  await result.getByRole('button', { name: 'Téléphone' }).click();
+  await decodedImg(result);
+  await expect(result.getByRole('button', { name: 'Ordinateur' })).toBeVisible();
+  await expect(result.getByRole('button', { name: 'Téléphone' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(result.locator('.result-shot')).toHaveAttribute('data-width', 'phone');
+
+  const box = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.3);
+  await page.keyboard.type('Trop serré en 2x.');
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(() => chat.direct.length).toBe(1);
+  expect(chat.direct[0].message).toContain('image téléphone, Filtres sur téléphone');
+  expect(chat.direct[0].message).not.toContain('image ordinateur');
+});
+
+test('R2-1: 3x phone capture (1170x2532) on a phone viewport stays on Téléphone after decoding', { tag: '@flow' }, async ({ page }) => {
+  const before3x = makePng(1170, 2532, [255, 255, 255], [{ x: 0, y: 0, w: 1170, h: 60, color: [200, 200, 220] }]);
+  const after3x = makePng(1170, 2532, [255, 255, 255], [{ x: 0, y: 0, w: 1170, h: 190, color: [20, 200, 220] }]);
+  const mock = defaultMock();
+  mock.files.set('2:before', before3x);
+  mock.files.set('2:after', after3x);
+  mock.current = [mock.current[0], uiProof(2, pr.head, 'search-phone', 'Filtres sur téléphone', before3x, after3x)];
+  await openWithResult(page, mock, ready(), { width: 390, height: 844 });
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+  await expect(result.getByRole('button', { name: 'Téléphone' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(result.getByRole('button', { name: 'Ordinateur' })).toBeVisible();
+  await expect(result.locator('.result-shot img')).toHaveAttribute('alt', /Filtres sur téléphone/);
+});
+
+test('R2-2: neutral-named capture beside a desk one stays reachable, and two neutral captures each get their own choice', { tag: '@flow' }, async ({ page }) => {
+  const thin = makePng(390, 844, [255, 255, 255], [{ x: 0, y: 0, w: 390, h: 60, color: [200, 200, 220] }]);
+  const thin2 = makePng(390, 844, [255, 255, 255], [{ x: 0, y: 0, w: 390, h: 90, color: [20, 200, 220] }]);
+  const mock: MockResult = {
+    head: pr.head,
+    files: new Map([['1:before', thin], ['1:after', thin2]]),
+    current: [uiProof(1, pr.head, 'filters-390', 'Filtres à 390 px', thin, thin2)],
+  };
+  const { chat, pull } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  const b1 = (await result.locator('.result-shot').boundingBox())!;
+  await page.mouse.click(b1.x + b1.width * 0.4, b1.y + b1.height * 0.4);
+  await page.keyboard.type('Trop serré');
+  await page.keyboard.press('Escape');
+
+  // v2 adds a desktop capture alongside the neutral-named filters-390 capture.
+  const v2 = second(ready());
+  const head2 = v2.pr!.head!;
+  mock.head = head2;
+  mock.files.set('5:before', deskBefore);
+  mock.files.set('5:after', deskV2After);
+  mock.files.set('6:before', thin);
+  mock.files.set('6:after', thin2);
+  mock.current = [
+    uiProof(6, head2, 'filters-390', 'Filtres à 390 px', thin, thin2),
+    uiProof(5, head2, 'filters-desk', 'Filtres sur ordinateur', deskBefore, deskV2After),
+  ];
+  pull.head = head2;
+  chat.factory.orders = [v2];
+  await poll(page);
+
+  const foot = agent(page).locator('.foot');
+  await foot.getByRole('button', { name: 'Lire la nouvelle version' }).click();
+  await decodedImg(result);
+
+  // Neutral-named capture is offered as its own choice AND point 1 already has a visible box with Retirer.
+  await expect(result.getByRole('button', { name: 'Filtres à 390 px' })).toBeVisible();
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction 1/ })).toBeVisible();
+  await expect(sheet(page).getByRole('button', { name: 'Retirer la correction 1' })).toBeVisible();
+
+  // Clicking the trouble button switches to filters-390 and focuses point 1.
+  await foot.getByRole('button', { name: 'Correction 1 : image changée' }).click();
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction 1/ })).toBeFocused();
+  await decodedImg(result);
+  await expect(result.locator('.result-shot img')).toHaveAttribute('alt', /Filtres à 390 px/);
+});
+
+test('R2-2 invariant: every unsent point always shows a box with Retirer across odd readings, and two neutral captures work on phone', { tag: '@flow' }, async ({ page }) => {
+  const wide = makePng(1440, 800, [255, 255, 255], [{ x: 40, y: 80, w: 600, h: 60, color: [40, 44, 58] }]);
+  const thin = makePng(390, 844, [255, 255, 255], [{ x: 20, y: 80, w: 200, h: 60, color: [40, 44, 58] }]);
+  const mock: MockResult = {
+    head: pr.head,
+    seen: pr.head + '-s1',
+    files: new Map([
+      ['1:before', wide],
+      ['1:after', wide],
+      ['2:before', thin],
+      ['2:after', thin],
+    ]),
+    current: [
+      uiProof(1, pr.head, 'cap-1440', 'Filtres, 1440 px', wide, wide),
+      uiProof(2, pr.head, 'cap-390', 'Filtres, 390 px', thin, thin),
+    ],
+  };
+  await openWithResult(page, mock, ready(), { width: 390, height: 844 });
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // cap-1440 decoded as desktop (Ordinateur) while neutral cap-390 is offered by its own name on phone.
+  await expect(result.getByRole('button', { name: 'Ordinateur' })).toBeVisible();
+  await expect(result.getByRole('button', { name: 'Filtres, 390 px' })).toBeVisible();
+
+  // Place point 1 on cap-1440, switch to cap-390 and place point 2.
+  await result.locator('.result-shot').click({ position: { x: 80, y: 80 } });
+  const field1 = result.getByRole('textbox', { name: /^Correction 1/ });
+  await expect(field1).toBeVisible();
+  await field1.fill('Point 1 sur 1440.');
+
+  await result.getByRole('button', { name: 'Filtres, 390 px' }).click();
+  await decodedImg(result);
+  await result.locator('.result-shot').click({ position: { x: 80, y: 80 } });
+  const field2 = result.getByRole('textbox', { name: /^Correction 2/ });
+  await expect(field2).toBeVisible();
+  await field2.fill('Point 2 sur 390.');
+
+  const assertBothHaveRetirer = async (label: string) => {
+    await expect(sheet(page).getByRole('button', { name: 'Retirer la correction 1' }), label).toBeVisible();
+    await expect(sheet(page).getByRole('button', { name: 'Retirer la correction 2' }), label).toBeVisible();
+  };
+
+  // Invariant holds across: other slot active, Avant side, scenario swapped, picture dropped, Fleet ahead, read failed.
+  await assertBothHaveRetirer('on second slot');
+  await result.getByRole('button', { name: 'Avant' }).click();
+  await assertBothHaveRetirer('on Avant');
+  await result.getByRole('button', { name: 'Après' }).click();
+
+  mock.seen = pr.head + '-s2';
+  mock.current = [uiProof(3, pr.head, 'other-cap', 'Autre vue', wide, wide)];
+  mock.files.set('3:before', wide);
+  mock.files.set('3:after', wide);
+  await poll(page);
+  await assertBothHaveRetirer('after scenario swap');
+
+  mock.seen = pr.head + '-s3';
+  mock.current = [];
+  await poll(page);
+  await assertBothHaveRetirer('after all images dropped');
+
+  mock.head = '9'.repeat(40);
+  mock.seen = '9'.repeat(40) + '-ahead';
+  mock.current = [uiProof(4, '9'.repeat(40), 'cap-1440', 'Filtres, 1440 px', wide, wide)];
+  await poll(page);
+  await assertBothHaveRetirer('when Fleet is ahead');
+});
+
+test('R2-3: a failed background poll keeps the image, caret, focus, and 0 px shift on desk and phone', { tag: '@flow' }, async ({ page }) => {
+  const { mock } = await openWithResult(page);
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+
+  // Place point 1, move caret to middle, fail a poll -> caret and box position stay untouched.
+  const shot = result.locator('.result-shot');
+  const box = (await shot.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.4);
+  await page.keyboard.type('Le bouton est bas');
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowLeft');
+  const change = part(page, 'Changement');
+  const y0 = (await change.boundingBox())!.y;
+
+  mock.state = 'unavailable';
+  await poll(page);
+  await expect(result.locator('[data-part=refresh-error]')).toBeVisible();
+  await expect(result.locator('.result-shot img')).toBeVisible();
+  expect(Math.abs((await change.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+
+  await page.keyboard.type('trop ');
+  await expect(sheet(page).getByRole('textbox', { name: /^Correction 1/ })).toHaveValue('Le bouton est trop bas');
+
+  // Focus on the picture itself survives a failed poll without falling to body.
+  mock.state = undefined;
+  await poll(page);
+  await expect(result.locator('[data-part=refresh-error]')).toHaveCount(0);
+  await shot.focus();
+  await expect(shot).toBeFocused();
+  mock.state = 'unavailable';
+  await poll(page);
+  await expect(result.locator('[data-part=refresh-error]')).toBeVisible();
+  await expect(shot).toBeFocused();
+});
+
+test('R2-3 phone: a failed poll keeps the phone image and moves Changement by 0 px', { tag: '@flow' }, async ({ page }) => {
+  const { mock } = await openWithResult(page, defaultMock(), ready(), { width: 390, height: 844 });
+  const result = part(page, 'Résultat');
+  await decodedImg(result);
+  const change = part(page, 'Changement');
+  const y0 = (await change.boundingBox())!.y;
+
+  mock.state = 'unavailable';
+  await poll(page);
+  await expect(result.locator('[data-part=refresh-error]')).toBeVisible();
+  await expect(result.locator('.result-shot img')).toBeVisible();
+  expect(Math.abs((await change.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+
+  mock.state = undefined;
+  await poll(page);
+  await expect(result.locator('[data-part=refresh-error]')).toHaveCount(0);
+  expect(Math.abs((await change.boundingBox())!.y - y0)).toBeLessThanOrEqual(1);
+});
+
+test('R2 short: a poll never drops an in-flight detail read, and Essayer la démo never opens an earlier version while v2 loads', { tag: '@flow' }, async ({ page }) => {
+  let releaseInitial!: () => void;
+  const initialGate = new Promise<void>((resolve) => { releaseInitial = resolve; });
+  let detailCalls = 0;
+  const mock = defaultMock();
+  mock.demo = 'https://old.example.org/v1';
+  mock.detailGate = () => {
+    detailCalls++;
+    return detailCalls === 1 ? initialGate : undefined;
+  };
+  const { chat, pull, holdRequest } = await openWithResult(page, mock);
+  const result = part(page, 'Résultat');
+
+  // Fire two polls while the initial detail read is still in flight -> must NOT drop it or re-start it.
+  await poll(page);
+  await poll(page);
+  expect(detailCalls).toBe(1);
+  releaseInitial();
+  mock.detailGate = undefined;
+  await decodedImg(result);
+  await expect(result.getByRole('link', { name: /old\.example\.org/ })).toBeVisible();
+
+  // Switch to v2 while v2's personal demo read is held: old v1 demo must NOT show or open.
+  const v2 = second(ready());
+  const head2 = v2.pr!.head!;
+  mock.head = head2;
+  mock.demo = 'https://new.example.org/v2';
+  mock.files.set('1:after', deskV2After);
+  mock.current = [uiProof(1, head2, 'search-desk', 'Filtres de recherche', deskBefore, deskV2After)];
+  pull.head = head2;
+  chat.factory.orders = [v2];
+  await poll(page);
+
+  const held = holdRequest('personal');
+  await sheet(page).getByRole('button', { name: /Version 2 est là/ }).click();
+  await decodedImg(result);
+  await expect(result.getByRole('link', { name: /Essayer la démo/ })).toHaveCount(0);
+
+  held.pass();
+  await expect(result.getByRole('link', { name: /new\.example\.org/ })).toBeVisible();
+});
+
+test.describe('R2 short: 44 px coarse touch targets in Résultat', () => {
+  test.use({ ...small, timezoneId: 'Europe/Paris' });
+
+  test('every control in Résultat meets 44 px on touch devices', { tag: '@flow' }, async ({ page }) => {
+    await openWithResult(page, defaultMock(), ready(), small.viewport);
+    const result = part(page, 'Résultat');
+    await decodedImg(result);
+
+    // Place a point on phone so pin + remark buttons are also measured.
+    await result.locator('.result-shot').click({ position: { x: 80, y: 80 } });
+    const field = result.getByRole('textbox', { name: /^Correction 1/ });
+    await expect(field).toBeVisible();
+    await field.fill('Cible tactile.');
+
+    const checkControls = async (phase: string) => {
+      const tiny = await result.evaluate((el) =>
+        [...el.querySelectorAll<HTMLElement>('button, [role=link]')]
+          .filter((btn) => btn.checkVisibility({ visibilityProperty: true }) && btn.getBoundingClientRect().width > 1)
+          .map((btn) => {
+            const { width, height } = btn.getBoundingClientRect();
+            return { name: btn.getAttribute('aria-label') || btn.textContent?.trim(), width: Math.round(width), height: Math.round(height) };
+          })
+          .filter(({ width, height }) => Math.min(width, height) < 44),
+      );
+      expect(tiny, phase).toEqual([]);
+    };
+
+    await checkControls('phone view with pin and remark');
+    await result.getByRole('button', { name: 'Ordinateur' }).click();
+    await decodedImg(result);
+    await checkControls('desktop view on phone with fold button');
+  });
 });

@@ -2019,7 +2019,8 @@
   }
   .result-seg {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     padding: 2px;
     border-radius: var(--radius-control);
     background: var(--secondary);
@@ -2033,7 +2034,7 @@
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
-      @media (pointer: coarse) { min-height: 2.75rem; padding: 0 0.75rem }
+      @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
       @variant hover { color: var(--foreground) }
       &[aria-pressed="true"] {
         background: var(--switched);
@@ -2061,6 +2062,23 @@
       pointer-events: none;
       @media (pointer: coarse) { bottom: 2.75rem }
     }
+  }
+  [data-part=refresh-error] {
+    position: absolute;
+    z-index: 4;
+    inset: 0.5rem 0.5rem auto auto;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: calc(100% - 1rem);
+    padding: 0.25rem 0.625rem;
+    border-radius: var(--radius-control);
+    background: var(--popover);
+    color: var(--muted-foreground);
+    font-size: 0.78125rem;
+    line-height: 1.125rem;
+    box-shadow: var(--overlay);
   }
   .result-pan {
     &[data-width="desk"] {

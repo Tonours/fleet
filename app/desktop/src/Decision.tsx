@@ -27,7 +27,7 @@ import { composing, exchange, operationId } from './dialogue';
 import { asks, bringBack, broughtBack, holds, isRead, questionsOf, revealPick } from './inView';
 import { ThreadLinks } from './Markdown';
 import { phone, useMedia } from './media';
-import { host, keepFieldInView, showField } from './phone';
+import { host, keepFieldInView, showField, vibrate } from './phone';
 import { presses } from './presses';
 import { changed, inOneLine } from './question';
 import { takeFirstDecision } from './firstDecision';
@@ -1086,6 +1086,7 @@ export function Decision({
     memory.delete(id);
     localStore.removeItem(cache);
     setReceipt(r);
+    if (sent) vibrate('confirm');
     onAnswered?.(r, answered?.detail.id === id ? answered : undefined, sent);
   }
   /** The reading on its way is of no use any more: whoever pressed for it waits no longer. */

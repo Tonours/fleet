@@ -1,9 +1,9 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { beside, day, morning, name } from './beside';
+import { beside, cause, day, morning, name, place as placeAsk } from './beside';
 import { order } from './factory';
 import { entries } from './queue';
-import { awake, confirm, find, here, hide, invitation, journal, machine, menu, open, projectPage, request, result, seedMessages, sends, source, today, tool, toProject, visit } from './rig';
-import { act, look, other, sheet, title } from './sheet';
+import { awake, call, confirm, find, here, hide, invitation, journal, machine, menu, open, poll, projectPage, request, result, seedMessages, sends, source, today, tool, toProject, visit } from './rig';
+import { act, contested, look, other, read as readSheet, sheet, title } from './sheet';
 import { finger, heard, large, pocket, small } from './phone';
 import { changed, pulls } from './pull';
 import type { Reading } from '../src/desktop';
@@ -735,4 +735,349 @@ test.describe('a computer', () => {
       expect(wide).toBeGreaterThanOrEqual(least);
       expect(wide).toBeLessThanOrEqual(most);
     });
+});
+
+test.describe('two vibrations', () => {
+  test.use(small);
+
+  /** Dispatches a DOM touch event without CDP so the same gesture runs in Chromium and WebKit. */
+  async function sendTouch(part: Locator, type: 'touchstart' | 'touchmove' | 'touchend', x: number, y: number) {
+    await part.evaluate(
+      (el, { type, x, y }) => {
+        const point = { identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
+        const active = type === 'touchend' ? [] : [point];
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, {
+          touches: { value: active },
+          targetTouches: { value: active },
+          changedTouches: { value: [point] },
+        });
+        el.dispatchEvent(event);
+      },
+      { type, x, y },
+    );
+  }
+
+  test('a long press that took vibrates once, and a short press or drag does not', { tag: '@flow' }, async ({ page }) => {
+    await page.clock.install({ time: now });
+    const { vibrations } = await pocket(page);
+    await day(page, { ...morning(), today: true });
+    const row = page.getByRole('region', { name: 'Aujourd’hui', exact: true }).locator('[data-item]').first();
+    await expect(row).toBeVisible();
+    const box = (await row.boundingBox())!;
+    const [x, y] = [box.x + 60, box.y + 12];
+
+    // Short tap (< 450 ms): no menu, no vibration.
+    await sendTouch(row, 'touchstart', x, y);
+    await page.clock.runFor(200);
+    await sendTouch(row, 'touchend', x, y);
+    await page.clock.runFor(400);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    expect(vibrations).toEqual([]);
+
+    // Drag (> 8 px): cancels hold, no menu, no vibration.
+    await sendTouch(row, 'touchstart', x, y);
+    await page.clock.runFor(100);
+    await sendTouch(row, 'touchmove', x, y + 24);
+    await page.clock.runFor(500);
+    await sendTouch(row, 'touchend', x, y + 24);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    expect(vibrations).toEqual([]);
+
+    // Long press (450 ms without moving): menu opens and vibrates once.
+    await sendTouch(row, 'touchstart', x, y);
+    await page.clock.runFor(450);
+    await expect(page.getByRole('menu')).toBeVisible();
+    await sendTouch(row, 'touchend', x, y);
+    await expect.poll(() => vibrations).toEqual(['long_press']);
+  });
+
+  test('an answer received vibrates once, never on failure and never twice', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const rig = await day(page, {
+      ...morning(),
+      asks: [
+        { ...cause, minutes: 45 },
+        { ...placeAsk, minutes: 44 },
+      ],
+      today: true,
+    });
+    const card = page.locator('[data-part=ask-decision]');
+    const send = card.locator('[data-part=request-acts]').getByRole('button').first();
+
+    // Canceled fingerprint: no vibration.
+    await card.getByRole('radio').first().check();
+    await awake(page);
+    const canceled = rig.holdRequest('answer');
+    await send.click();
+    await expect.poll(canceled.waiting).toBe(true);
+    canceled.release('canceled');
+    await expect(card).toContainText('Empreinte annulée');
+    expect(vibrations).toEqual([]);
+
+    // Refused by daemon: no vibration.
+    const rejected = rig.holdRequest('answer');
+    await send.click();
+    await expect.poll(rejected.waiting).toBe(true);
+    rejected.release('rejected');
+    await expect(card).toContainText('Envoi refusé');
+    expect(vibrations).toEqual([]);
+
+    // Committed: vibrates once, never twice even if tapped again while sending.
+    const held = rig.holdRequest('answer');
+    await send.click();
+    await expect.poll(held.waiting).toBe(true);
+    await send.click({ force: true });
+    held.pass();
+    await expect(card.getByRole('heading', { level: 2 })).toHaveText('On met les filtres au-dessus de la liste, ou à gauche ?');
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+
+    // Conflict on the next question: no vibration.
+    await awake(page);
+    const { handle } = rig.chat.decisions;
+    rig.chat.decisions.handle = (q) => {
+      if (!q.answer) return handle(q);
+      const current = handle({ decision: { epoch: 'test', id: q.answer.id } });
+      return typeof current === 'object' && 'questions' in current ? { ...current, state: 'conflict' as const, revision: `${current.revision}-2` } : current;
+    };
+    await card.getByRole('radio').first().check();
+    await expect(async () => {
+      await send.click();
+      await expect(card).toContainText('Ta réponse n’est pas partie', { timeout: 500 });
+    }).toPass();
+    expect(vibrations).toEqual(['confirm']);
+  });
+
+  test('several linked questions vibrate once when Fleet receives them all', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const rig = await open(page, undefined, true, true);
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().check();
+    await card.getByRole('button', { name: 'Continuer' }).tap();
+    await card.getByRole('textbox').fill('Infobulle');
+    await card.getByRole('button', { name: 'Continuer' }).tap();
+    await card.getByRole('checkbox').first().check();
+    await card.getByRole('button', { name: 'Relire', exact: true }).tap();
+    expect(vibrations).toEqual([]);
+    await card.getByRole('button', { name: 'Envoyer les 3 réponses' }).tap();
+    await expect(card).toContainText('Réponse remise');
+    expect(rig.chat.decisions.calls).toHaveLength(1);
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+  });
+
+  test('an agreement vibrates once when Fleet accepts it, and stays quiet when refused or stale', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const rig = await open(page, undefined, true, true, {
+      now,
+      eligible: false,
+      prepare: ({ queue }) => {
+        queue.enabled = true;
+        queue.items = entries('proposal', 3, now, 'p');
+        const base = {
+          agent: 'ops',
+          project: 'portail',
+          tool: 'github.comment',
+          summary: 'Répondre à la review',
+          args: { body: 'Vu' },
+          preconditions: [],
+          status: 'pending' as const,
+          createdAt: new Date(now - 60_000).toISOString(),
+          expiresAt: new Date(now + 3_600_000).toISOString(),
+        };
+        queue.proposals = { p0: { ...base, id: 'p0' }, p1: { ...base, id: 'p1' }, p2: { ...base, id: 'p2' } };
+      },
+    });
+    await find(page, 'Toutes les demandes');
+    const list = page.getByRole('dialog', { name: 'Toutes les demandes' });
+
+    // Refused by daemon on p0: alertdialog stays open with the reason, no vibration.
+    await list.locator('[data-reference]').first().tap();
+    await list.getByRole('radio', { name: /Approuver/ }).check();
+    const refused = rig.holdRequest('proposal');
+    await list.getByRole('button', { name: 'Approuver…' }).tap();
+    await confirm(page, 'Approuver');
+    await expect.poll(refused.waiting).toBe(true);
+    refused.release('rejected');
+    await expect(page.getByRole('alertdialog')).toContainText('Fleet refuse de l’appliquer');
+    expect(vibrations).toEqual([]);
+
+    // Accepted approval on p0 (retry right from the open confirmation): vibrates once.
+    await confirm(page, 'Approuver');
+    await expect(list.getByText('Proposition approuvée. Son action attend que Fleet l’exécute.')).toBeVisible();
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+
+    // Accepted refusal on p1: vibrates once more.
+    await list.locator('[data-reference]').first().tap();
+    await list.getByRole('radio', { name: /Refuser/ }).check();
+    await list.getByRole('combobox', { name: 'Raison' }).selectOption('unneeded');
+    await list.getByRole('button', { name: 'Refuser…' }).tap();
+    await confirm(page, 'Refuser');
+    await expect(list.getByText('Proposition refusée.')).toBeVisible();
+    await expect.poll(() => vibrations).toEqual(['confirm', 'confirm']);
+
+    // Expired proposal on p2: stays quiet.
+    await list.locator('[data-reference]').first().tap();
+    rig.chat.queue.proposals!.p2.status = 'expired';
+    await list.getByRole('radio', { name: /Approuver/ }).check();
+    await list.getByRole('button', { name: 'Approuver…' }).tap();
+    await confirm(page, 'Approuver');
+    await expect(list.getByText('Cette proposition a expiré. Rien n’a été décidé.')).toBeVisible();
+    expect(vibrations).toEqual(['confirm', 'confirm']);
+  });
+
+  test('an objection vibrates once when Fleet receives a fix, never when set aside locally or failed', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const rig = await readSheet(page, contested());
+    const card = sheet(page).locator('[data-part=objection]');
+    await expect(card).toBeVisible();
+
+    // Setting aside is local only: Fleet receives nothing, no vibration.
+    await card.getByRole('button', { name: /Écarter l’objection et pouvoir fusionner/ }).tap();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    await card.getByRole('button', { name: 'Écarter l’objection', exact: true }).tap();
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Objection tranchée');
+    expect(vibrations).toEqual([]);
+    await card.getByRole('button', { name: 'Revenir dessus' }).tap();
+
+    // Faire corriger failed: no vibration.
+    await card.getByRole('button', { name: /Faire corriger dans une autre version/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const failFix = rig.holdRequest('agent-message');
+    await card.getByRole('button', { name: /^Envoyer à / }).click();
+    await expect.poll(failFix.waiting).toBe(true);
+    failFix.release('offline');
+    await expect(card).toContainText('Pas parti');
+    expect(vibrations).toEqual([]);
+
+    // Faire corriger received: vibrates once.
+    await card.getByRole('button', { name: /^Envoyer à / }).click();
+    await expect(card.getByRole('heading', { level: 3 })).toHaveText('Objection tranchée');
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+  });
+
+  test('an objection vibrates once when Fleet receives another review, never on failure', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const rig = await readSheet(page, contested());
+    const card = sheet(page).locator('[data-part=objection]');
+    await expect(card).toBeVisible();
+
+    await card.getByRole('button', { name: /Faire vérifier par un autre modèle/ }).click();
+    await expect(card.locator('.order-choice')).toHaveAttribute('data-awake', '');
+    const failRetry = rig.holdRequest('order');
+    await card.getByRole('button', { name: 'Faire vérifier', exact: true }).click();
+    await expect.poll(failRetry.waiting).toBe(true);
+    failRetry.release('offline');
+    await expect(card).toContainText('Pas parti');
+    expect(vibrations).toEqual([]);
+
+    await card.getByRole('button', { name: 'Faire vérifier', exact: true }).click();
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+  });
+
+  test('an answer opened from the call card vibrates once when received', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    const asks: NonNullable<Parameters<typeof day>[1]['asks']> = [];
+    const rig = await day(page, { ...morning(), asks, today: true });
+    // Take Nora (working) in hand, then move to Iris so Nora calls from elsewhere when her question arrives.
+    await find(page, 'Nora');
+    await expect(name(page)).toHaveText('Nora');
+    await today(page).tap();
+    await find(page, 'Iris');
+    await expect(name(page)).toHaveText('Iris');
+    asks.push(placeAsk);
+    await poll(page);
+    const openCall = call(page).locator('[data-part=call-open]');
+    await expect(openCall).toBeVisible();
+    await expect(async () => {
+      await openCall.click({ timeout: 500 });
+      await expect(page.locator('[data-part=ask-decision]')).toBeVisible();
+    }).toPass();
+    // Opening the call card itself does not vibrate.
+    expect(vibrations).toEqual([]);
+
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().check();
+    await awake(page);
+    await card.locator('[data-part=request-acts]').getByRole('button').first().click();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    await expect.poll(() => vibrations).toEqual(['confirm']);
+  });
+
+  test('an answer kept by an earlier window never vibrates when its receipt arrives', { tag: '@flow' }, async ({ page }) => {
+    const { vibrations } = await pocket(page);
+    let recovered = false;
+    await open(page, undefined, true, true, {
+      prepare(chat) {
+        const { handle } = chat.decisions;
+        chat.decisions.handle = (q) => {
+          if (q.decision && 'operation' in q.decision && q.decision.operation === 'op-earlier') {
+            recovered = true;
+            return {
+              version: 1,
+              state: 'committed' as const,
+              id: 'd1',
+              operation: 'op-earlier',
+              committed: new Date(now).toISOString(),
+              recipients: [{ thread: 't1', label: 'Nora', state: 'delivered' as const }],
+            };
+          }
+          return handle(q);
+        };
+      },
+    });
+    // Draft once so the exact scoped draft key exists, then mark it as pending from an earlier window.
+    await page.locator('[data-part=ask-decision]').getByRole('radio').first().check();
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.includes(':decision:') && k.endsWith(':draft'))!;
+      localStorage.setItem(key.replace(/:draft$/, ':pending'), 'op-earlier');
+    });
+    await page.reload();
+    await expect.poll(() => recovered).toBe(true);
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.endsWith(':pending')))).toEqual([]);
+    expect(vibrations).toEqual([]);
+  });
+
+  test('a desk, an older app without vibrate, and ordinary messages stay quiet with no error', { tag: '@flow' }, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    // Older Android app without phone_vibrate: answering works with zero errors.
+    await pocket(page, {
+      phone_vibrate: () => {
+        throw 'Command phone_vibrate not found';
+      },
+    });
+    const rig = await day(page, { ...morning(), asks: [cause], today: true });
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().check();
+    await awake(page);
+    await card.locator('[data-part=request-acts]').getByRole('button').first().tap();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    expect(errors).toEqual([]);
+
+    // Ordinary message to the Chief on a phone: no vibration.
+    await field(page).fill('Bonjour');
+    await page.getByRole('button', { name: 'Envoyer', exact: true }).tap();
+    await expect(page.locator('main')).toContainText('Bonjour');
+    expect(errors).toEqual([]);
+  });
+
+  test('a computer never calls phone_vibrate when answering', { tag: '@flow' }, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.setViewportSize({ width: 1280, height: 820 });
+    const rig = await day(page, { ...morning(), asks: [cause], today: true });
+    const card = page.locator('[data-part=ask-decision]');
+    await card.getByRole('radio').first().check();
+    await awake(page);
+    await card.locator('[data-part=request-acts]').getByRole('button').first().tap();
+    await expect.poll(() => rig.chat.decisions.calls.length).toBe(1);
+    expect(errors).toEqual([]);
+  });
 });

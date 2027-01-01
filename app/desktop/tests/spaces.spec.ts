@@ -344,6 +344,7 @@ test('an action drawn while its space was hidden still changes space', { tag: '@
   await open(page, undefined, true, true);
   await page.getByRole('main').focus();
   await page.keyboard.press('r');
+  await page.locator('[data-part=reviews-desk] button[data-item]').first().click();
   await expect(page.getByRole('button', { name: 'En parler à Fleet' }).first()).toBeVisible();
   await page.keyboard.press('0');
   await expect(here(page)).toContainText('Aujourd’hui');
@@ -535,9 +536,13 @@ test('a review chosen while its space settles leaves its filter', { tag: '@flow'
     option.click();
   });
   await expect(here(page)).toContainText('Avis 5');
-  await expect(filter).toHaveValue('');
+  const heading = page.getByRole('region', { name: 'Détail de la review' }).getByRole('heading', { level: 1 });
+  await expect(heading).toHaveText('Avis 5');
+  await expect(heading).toBeFocused();
   await expect(page.getByText('Absent du dernier relevé')).toHaveCount(0);
-  await expect(chosen).toBeFocused();
+  await page.keyboard.press('3');
+  await expect(filter).toHaveValue('');
+  await expect(chosen).toBeVisible();
 });
 
 test('a row stays in view when those above it left the list on the way back', { tag: '@flow' }, async ({ page }) => {

@@ -186,6 +186,8 @@ export function told(
     launched,
     unknown,
     followed,
+    requestsUnavailable,
+    remembered,
     shown,
     drafted,
   }: {
@@ -195,6 +197,10 @@ export function told(
     stale?: Late;
     /** The pull requests of « Reviews », whether or not somebody asks for one still, and whether its review came to its end. */
     followed?: ReadonlyMap<string, boolean>;
+    /** GitHub review requests could not be read in this snapshot. */
+    requestsUnavailable?: boolean;
+    /** Last known tab word per tab id, kept when review requests are unavailable. */
+    remembered?: ReadonlyMap<string, string>;
     /** The orders that its owner launched since the window opened, and the one that its page could not read. */
     launched?: ReadonlySet<string>;
     unknown?: string;
@@ -208,7 +214,17 @@ export function told(
   const work = unread === 'reading' ? undefined : same(worksIn(day), tab);
   if (!work) {
     const met = !tab.order || tab.at !== undefined || tab.order === unknown;
-    const read = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews' ? followed?.get(tab.pr!) : undefined;
+    const isReview = bare(tab) && tab.page.to === 'pull' && tab.page.space === 'reviews';
+    if (isReview && requestsUnavailable) {
+      return {
+        word: remembered?.get(tab.id) ?? 'Demandes indisponibles',
+        says: 'Les demandes de review n’ont pas pu être lues.',
+        mark: 'warning',
+        at: tab.at,
+        waits: false,
+      };
+    }
+    const read = isReview ? followed?.get(tab.pr!) : undefined;
     const why = unread ?? (tab.at === line.length ? 'merged' : read !== undefined ? (read ? 'reviewed' : 'followed') : met ? 'lost' : launched?.has(tab.order!) ? 'starts' : tab.id === shown ? 'reading' : 'lost');
     return { ...lacks[why], at: tab.at, waits: false };
   }

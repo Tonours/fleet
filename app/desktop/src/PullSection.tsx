@@ -285,7 +285,7 @@ function KnownPull({
             {pullHeading(known.title).subject}
           </p>
         )}
-        {problem && !stays ? (
+        {problem && !stays && !source ? (
           <>
             <p role="status" className="m-0 text-base">
               {problem === 'changed' ? (
@@ -418,6 +418,7 @@ export function PullSection({
   opens,
   active,
   corrects,
+  noCorrections,
   past,
   title,
   holder,
@@ -429,6 +430,8 @@ export function PullSection({
   active: boolean;
   /** What the owner writes on its lines can leave for its agent. */
   corrects: boolean;
+  /** Disconnects the sheet from the owner's corrections store (for a colleague's PR). */
+  noCorrections?: boolean;
   past?: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
@@ -436,7 +439,7 @@ export function PullSection({
 }) {
   const heading = useId();
   const { item, activate, failure } = useWebLink(pull.url);
-  const desk = correctionsOf(scope, pull);
+  const desk = correctionsOf(scope, noCorrections ? null : pull);
   const closed = desk.closed.use();
   /** While the owner writes on a line, the version that they read stays. The one that came shows once they leave the box. */
   const open = desk.open.useOf((one) => one?.id);

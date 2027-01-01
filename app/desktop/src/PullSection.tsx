@@ -295,7 +295,7 @@ function KnownPull({
             )}
           </p>
         ) : detail ? (
-          !holder && (
+          !holder ? (
             <p className="appear m-0 text-base">
               {checksLine(detail.checks, when).map((part, i) =>
                 typeof part === 'string' ? (
@@ -311,6 +311,8 @@ function KnownPull({
                 ),
               )}
             </p>
+          ) : (
+            !shown.length && !reading && stale && <ToFiles pull={pull} />
           )
         ) : reading ? (
           <p role="status" className="m-0 text-base">
@@ -343,7 +345,7 @@ function KnownPull({
           margin={holder?.margin}
         />
       )}
-      {counted && shown.length < counted.changed && (
+      {counted && shown.length < counted.changed && !(holder && !shown.length && !reading && stale) && (
         <div className={cn('flex items-center gap-3 px-(--inset)', (shown.length > 0 || !holder) && 'pt-4', !shown.length && !holder && 'border-t')}>
           {!shown.length && reading && !more.some ? (
             <p role="status" className="m-0">

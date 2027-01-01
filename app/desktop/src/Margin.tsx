@@ -102,6 +102,8 @@ interface Props {
   /** Where its talk goes on: at its end, on that page, or at a message that is under what is read. */
   toEnd: (asks?: string) => void;
   lead: (row: string) => void;
+  /** Shared reading place of the talk across phone rotations between sheet and margin scrollers. */
+  talkAt: RefObject<{ end: boolean; row?: string; top?: number }>;
   /** The objection card shown beside the agent's words when one is contested. */
   objection?: ReactNode;
   /** What is left to its owner. */
@@ -109,11 +111,23 @@ interface Props {
 }
 
 /** At the right of an order: who works on it, what they say, and what is left to its owner. */
-export function Margin({ scope, title, order, full, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, objection, children }: Props) {
+export function Margin({ scope, title, order, full, state, member, pull, held, by, skew, offline, shown, whole, talk, chief, onSent, folds, acts, told, field, head, foot, levels, handled, hold, toEnd, lead, talkAt, objection, children }: Props) {
   const target = addressOf(scope, member);
   const identity = JSON.stringify(target);
   const notes = useMemo(() => createRef<HTMLDivElement>(), [identity]);
   const still = useStill(notes);
+  const sided = useMedia(beside);
+  const layout = useRef({ whole, sided });
+  layout.current = { whole, sided };
+  useLayoutEffect(() => {
+    const el = notes.current;
+    if (!el) return;
+    const track = () => {
+      if (layout.current.whole && layout.current.sided && matchMedia(beside).matches) talkAt.current = still.where();
+    };
+    el.addEventListener('scroll', track, { passive: true });
+    return () => el.removeEventListener('scroll', track);
+  }, [notes]);
   const open = order.closedAt === null;
   const late = open && offline;
   /** There is something to read of it: what was said, or what happened. */
@@ -185,13 +199,16 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
           hold(comes, keep);
         }}
         toEnd={(asks) => {
+          talkAt.current = { end: true };
           still.toEnd(asks);
           toEnd(asks);
         }}
+        toAt={(row, top) => still.at(row, top)}
         lead={(row) => {
           still.lead(row);
           lead(row);
         }}
+        talkAt={talkAt}
         field={field}
         foot={foot}
         handled={handled}
@@ -204,14 +221,15 @@ export function Margin({ scope, title, order, full, state, member, pull, held, b
 }
 
 /** The words of an agent and the field to it. It holds for one exact agent. A letter draws nothing else again. */
-function Talk({ scope, target, member, pull, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, lead, field, foot, handled, objection, children }: {
+function Talk({ scope, target, member, pull, held, full, name, late, shown, whole, talk, chief, onSent, folds, acts, told, notes, hold, toEnd, toAt, lead, talkAt, field, foot, handled, objection, children }: {
   scope: Scope;
   target: AgentTarget | null;
   name: string;
   /** Its words are those of an earlier hour. */
   late: boolean;
   notes: RefObject<HTMLDivElement | null>;
-} & Pick<Props, 'member' | 'pull' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
+  toAt: (row?: string, top?: number) => void;
+} & Pick<Props, 'member' | 'pull' | 'held' | 'full' | 'shown' | 'whole' | 'talk' | 'chief' | 'onSent' | 'folds' | 'acts' | 'told' | 'hold' | 'toEnd' | 'lead' | 'talkAt' | 'field' | 'foot' | 'handled' | 'objection' | 'children'>) {
   const now = scope.board.at;
   const finished = !member || isFinished(member);
   const stopped = scope.disabled || scope.board.paused ? `${scope.lost ?? 'Fleet en pause'} · Discussion suspendue.` : undefined;
@@ -268,7 +286,10 @@ function Talk({ scope, target, member, pull, held, full, name, late, shown, whol
     const was = opened.current;
     opened.current = { whole, sided };
     if (was.whole === whole) {
-      if (whole && sided && !was.sided) toEnd();
+      if (whole && sided && !was.sided) {
+        if (talkAt.current.end) toEnd();
+        else toAt(talkAt.current.row, talkAt.current.top);
+      }
       return;
     }
     if (whole) toEnd(sent ? 'request' + sent : undefined);
@@ -651,7 +672,7 @@ export function Act({ order, state: { act, now, then, word, mark }, acts, files,
           ref={leaves}
           data-part="does"
           data-folds={folds || undefined}
-          data-writes={(folds && !merged && !!write) || undefined}
+          data-pen={(folds && !merged && !!write) || undefined}
           onClickCapture={(e) => (merges || settles) && e.detail > 1 && !pen.current?.contains(e.target as Node) && e.stopPropagation()}
           onKeyDownCapture={(e) => {
             if ((merges || settles) && e.repeat && /^(Enter| )$/.test(e.key) && !pen.current?.contains(e.target as Node)) {

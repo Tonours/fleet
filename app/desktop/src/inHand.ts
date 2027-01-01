@@ -199,7 +199,7 @@ export function told(
     /** The tab that shows: its page reads its order by itself. */
     shown?: string;
     /** Whether the field of this agent holds words that were not sent. */
-    drafted?: (thread: string) => boolean;
+    drafted?: (thread: string, work?: Work) => boolean;
   } = {},
 ): Told {
   const unread = tab.order ? orders : undefined;
@@ -215,7 +215,7 @@ export function told(
   const now = { work, word, says, mark, at, waits };
   const hour = (work.order && stale) || late;
   if (day.aside.includes(work)) return now;
-  if (!hour) return !waits && word !== 'À renvoyer' && tab.id !== shown && work.thread && drafted?.(work.thread) ? { ...now, word: 'Brouillon', says: 'Ton message n’est pas encore envoyé.' } : now;
+  if (!hour) return !waits && word !== 'À renvoyer' && tab.id !== shown && work.thread && drafted?.(work.thread, work) ? { ...now, word: 'Brouillon', says: 'Ton message n’est pas encore envoyé.' } : now;
   if (!waits) return { ...now, word: `état ${hour.of}`, mark: 'resting' };
   const seen = /^Prêt/.test(word) ? `Prêt ${hour.at}` : /^À /.test(word) ? `${word}, vu ${hour.at}` : `${word} ${hour.at}`;
   return { ...now, word: seen };

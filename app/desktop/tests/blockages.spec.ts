@@ -417,7 +417,7 @@ test('G5c · the menu leads to both observations by the page of their machine, a
   await expect(items).toHaveText(['Tous les sujets', /^Ce poste/, /^macbook-work/, /^Lire à nouveau/, 'Appairer un téléphone', /^Raccourcis/]);
   await expect(items.nth(0)).toBeFocused();
   // Opening it or leaving it reads nothing, and no letter leaves the space.
-  await page.keyboard.press('p');
+  await page.keyboard.press('f');
   await page.keyboard.press('Escape');
   await expect(items).toHaveCount(0);
   await expect(source(page)).toBeFocused();
@@ -874,7 +874,7 @@ for (const [change, drop] of [
         board.sources[0].stale = gone;
       },
     });
-    await page.keyboard.press('p');
+    await page.keyboard.press('f');
     await page.keyboard.press('Control+k');
     await page.getByRole('searchbox').fill('bloqués');
     const item = page.getByRole('group', { name: 'Menu' }).getByRole('option');
@@ -896,6 +896,6 @@ for (const [change, drop] of [
     await expect(page.locator('#notices')).toHaveText(name + ' · Absent du dernier relevé');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     // One that is gone moves nothing.
-    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Mes PR');
+    await expect(page.locator('nav [aria-current]')).toHaveAccessibleName('Le Chief');
     expect([rig.blockages.calls, rig.chat.access.calls]).toEqual([[], []]);
   });

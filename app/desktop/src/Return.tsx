@@ -23,7 +23,7 @@ import { presses } from './presses';
 
 type Saved = Return & { cursor: Cursor; read?: boolean; lists?: Listed };
 
-const wireSpace = (space: Space): WireSpace => (space === 'personal' || space === 'reviews' ? space : 'feed');
+const wireSpace = (space: Space): WireSpace => (space === 'reviews' ? 'reviews' : 'feed');
 
 const categories: Record<ReturnCategory, string> = {
   relaunch: 'Relance acceptée, résultat non vérifié',

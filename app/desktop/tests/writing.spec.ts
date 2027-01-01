@@ -64,10 +64,13 @@ async function unfold(text: Locator, by: Locator) {
 }
 
 async function pull(page: Page) {
-  await visit(page, 'Mes PR');
-  const result = page.getByRole('button', { name: 'Voir le résultat' });
-  await unfold(result, page.getByText('Affiner les droits'));
-  await result.click();
+  await visit(page, 'Aujourd’hui');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
+  await entry.click();
   return page.getByRole('dialog', { name: 'Résultat de la PR' });
 }
 
@@ -769,23 +772,6 @@ const lists: Parameters<typeof open>[1] = ({ prs }) => {
   prs!.requests = group.items.map(({ repo, number }) => ({ repo, number, title: 'Avis' }));
 };
 
-test('A filter stays where the owner writes it, on a page that already keeps its place', { tag: '@flow' }, async ({ page }) => {
-  await page.setViewportSize({ width: 1000, height: 410 });
-  const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  const field = page.getByRole('searchbox', { name: 'Filtrer mes PR' });
-  await field.fill('a');
-  await page.getByRole('main').evaluate((el) => (el.scrollTop = 24));
-  await stays(field, (is) => late(page, rig, is));
-
-  /** With columns its head is pinned, and goes down with its page. */
-  await page.setViewportSize({ width: 1280, height: 820 });
-  const head = page.getByRole('region', { name: 'Mes PR' }).locator('[data-part=head]');
-  await put(page.getByRole('main'), field, head, 10);
-  await late(page, rig, true);
-  await expect.poll(() => under(field, head)).toBe(0);
-});
-
 test('A filter in Reviews stays where the owner writes it and clears the pinned head', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 410 });
   const rig = await open(page, lists, true, true);
@@ -897,10 +883,9 @@ test('the works stay under the finger while less than half of an answer shows ov
 test('A box that is only checked does not take its page down under a strip', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 410 });
   const rig = await open(page, lists, true, true);
-  await visit(page, 'Mes PR');
-  await page.getByRole('checkbox', { name: 'Dernière heure' }).focus();
+  await page.locator('[data-part=day] input[type=radio]').first().focus();
   await late(page, rig, true);
-  await expect.poll(() => page.getByRole('main').evaluate((el) => el.scrollTop)).toBe(0);
+  await expect.poll(() => page.locator('[data-part=day]').evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('What the owner reads stays there too, far under what they write', { tag: '@flow' }, async ({ page }) => {

@@ -1,5 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
+  afterWorkspaceResize,
   confirm,
   attention,
   call,
@@ -45,8 +46,7 @@ test('T1 · every dialog stays centred, and the search hangs from one place', { 
     await centred(page, key === 'Control+k');
     await page.keyboard.press('Escape');
   }
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await page.getByRole('button', { name: 'Voir le résultat' }).click();
   await expect(page.getByText('Exporter un contact sans permission')).toBeVisible();
   await centred(page);
@@ -214,6 +214,7 @@ test('T2 · the read button keeps its word on one line', { tag: '@flow' }, async
   for (const [width, height, root] of [[360, 640, 16], ...enlarged]) {
     await page.setViewportSize({ width, height });
     await page.evaluate((px) => (document.documentElement.style.fontSize = px + 'px'), root);
+    await afterWorkspaceResize(page);
     const sideBySide = await page.evaluate((query) => matchMedia(query).matches, beside);
     const exchange = page.locator('[data-part=open-exchange]');
     if (sideBySide) await expect(exchange).toHaveCount(0);
@@ -281,7 +282,10 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.emulateMedia({ colorScheme });
       await tour(page, async (name) => {
         await page.keyboard.press('Tab');
-        const orange = await attention(page, '[data-part=call], [data-part=works] .work');
+        const orange = await attention(
+          page,
+          '[data-part=call], [data-part=works] .work, [data-tab="pr:personal:atelier/portail#42"], [data-part=sheet] .order-who span, [data-part=sheet] .order-foot span, [data-part=sheet] .order-steps button',
+        );
         const waiting = await page
           .getByRole('dialog', { name: 'Rechercher' })
           .getByRole('group', { name: 'À toi' })

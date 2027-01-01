@@ -62,14 +62,16 @@ export function MovedMessage({ messages, now, reach }: Shown & { messages: reado
   );
 }
 
-/** PRs that moved without a holding agent when one or more have already left Mes PR. */
+/** PRs that moved without a holding agent. Each opens its sheet when known, or GitHub otherwise. */
 export function PullsDialog({
   pulls,
-  openPersonal,
+  openPull,
+  openDay,
   close,
 }: {
   pulls: readonly MovedPull[];
-  openPersonal: () => void;
+  openPull?: (pull: MovedPull) => (() => void) | undefined;
+  openDay: () => void;
   close: () => void;
 }) {
   const { at: now } = usePoll();
@@ -77,15 +79,24 @@ export function PullsDialog({
   return (
     <Dialog label={title} header={<h1 className="m-0 text-base font-semibold">{title}</h1>} close={close} dismissible>
       <ul className="-mx-(--inset) -mt-3 mb-0 list-none p-0 [--inset:min(1rem,5vw)]">
-        {pulls.map((pull) => (
-          <li key={pull.url} className="flex items-baseline justify-between gap-3 px-(--inset) py-2 text-base">
-            <WebLink href={pull.url} text={pull.subject} />
-            <span className="shrink-0 text-xs text-muted-foreground">{dateLabel(pull.at, now)}</span>
-          </li>
-        ))}
+        {pulls.map((pull) => {
+          const open = openPull?.(pull);
+          return (
+            <li key={pull.url} className="flex items-baseline justify-between gap-3 px-(--inset) py-2 text-base">
+              {open ? (
+                <Button variant="link" className="h-auto border-0 p-0 text-left text-base font-normal text-foreground" onClick={open}>
+                  {pull.subject}
+                </Button>
+              ) : (
+                <WebLink href={pull.url} text={pull.subject} />
+              )}
+              <span className="shrink-0 text-xs text-muted-foreground">{dateLabel(pull.at, now)}</span>
+            </li>
+          );
+        })}
       </ul>
-      <Button variant="ghost" className="mt-1 -ml-3" onClick={openPersonal}>
-        Mes PR
+      <Button variant="ghost" className="mt-1 -ml-3" onClick={openDay}>
+        Aujourd’hui
       </Button>
     </Dialog>
   );

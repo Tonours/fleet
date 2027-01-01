@@ -12,6 +12,7 @@ import { observedAgents, type AgentExactRef } from './agents';
 import { present, type Question, type Target } from './board';
 import { keyOf, pullKey, spaces, spacesOf, type Reading, type Space } from './desktop';
 import { composing } from './dialogue';
+import { pullState } from './facts';
 import { pullHeading, shortName, wholeName } from './names';
 import { host } from './phone';
 import { Ring } from './Ring';
@@ -47,11 +48,13 @@ export interface Goal {
   agentsSection?: boolean;
 }
 
-/** A pull request loaded in Reviews. */
+/** A pull request indexed for search, with optional author and current state or causes. */
 export interface Loaded {
   repo: string;
   number: number;
   title?: string;
+  author?: string;
+  state?: string;
 }
 
 interface Entry extends Goal {
@@ -82,7 +85,7 @@ function list(
     work,
     name: work.name,
     detail: finished ? [work.project, work.word.toLowerCase()].filter(Boolean).join(', ') : work.project,
-    also: [work.whole, work.pull && '#' + work.pull, work.pr, work.pr?.replace('#', ' #'), work.order].filter(Boolean).join(' '),
+    also: [work.whole, work.pull && '#' + work.pull, work.pr, work.pr?.replace('#', ' #'), work.order, work.word, work.says].filter(Boolean).join(' '),
   });
   const view = present(board, { committed });
   const epoch = board.desktop.feed.cursor.epoch;
@@ -100,7 +103,7 @@ function list(
       target: rowTarget,
       name: subject || at,
       detail: [context, pr.title && at, spaces[space]].filter(Boolean).join(' · '),
-      also: [pr.repo + '#' + pr.number, pr.title].join(' '),
+      also: [pr.repo + '#' + pr.number, pr.title, pr.author, pr.state].filter(Boolean).join(' '),
     };
   };
 
@@ -224,7 +227,9 @@ function list(
     [
       'PR',
       [
-        ...(board.prs?.groups ?? []).flatMap((g) => g.items).map((pr) => pull('personal', pr)),
+        ...(board.prs?.groups ?? [])
+          .flatMap((g) => g.items)
+          .map((pr) => pull('personal', { ...pr, state: [pullState(pr.fact, board), pr.fact].filter(Boolean).join(' ') })),
         ...loaded.map((pr) => pull('reviews', pr)),
       ],
     ],

@@ -85,7 +85,7 @@ export const visibility = (v: string) =>
       : 'Dépôt interne · membres autorisés';
 
 export const feedback: Record<string, string> = {
-  unlinked: 'Cette PR n’est reliée à aucune mission. Les détails GitHub restent consultables dans Mes PR.',
+  unlinked: 'Cette PR n’est reliée à aucune mission. Les détails GitHub restent consultables sur la fiche de la PR.',
   ambiguous: 'Plusieurs missions revendiquent cette PR. Vérifie leurs liens avant de continuer.',
   changed: 'La révision, le texte ou les preuves ont changé. Relis le résultat avant de continuer.',
   conflict: 'La section gérée a été modifiée. Fleet a conservé le texte de la PR.',

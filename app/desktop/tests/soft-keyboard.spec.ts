@@ -268,9 +268,12 @@ for (const kind of ['answer', 'work', 'dialog']) {
       text = form.getByLabel('Demande');
       act = form.getByRole('button', { name: /^Lancer/ });
     } else {
-      await visit(page, 'Mes PR');
-      await page.getByText('Affiner les droits').tap();
-      await page.getByRole('button', { name: 'Voir le résultat' }).tap();
+      await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).tap();
+      const entry = page.getByRole('button', { name: 'Voir le résultat' });
+      const sheet = page.locator('[data-part=sheet]');
+      await expect(sheet).toBeVisible();
+      if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().tap();
+      await entry.tap();
       const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
       await dialog.getByRole('button', { name: 'Ajouter une vérification' }).tap();
       text = dialog.getByLabel('Scénario');

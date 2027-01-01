@@ -109,8 +109,7 @@ test('GitHub task lists keep nested checked and unchecked states in PRs, comment
   }, true);
   await observeLinks(page);
   const request = rig.holdRequest('personal');
-  await page.keyboard.press('p');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   await expect.poll(request.calls).toBe(1);
   const reply = personalPage({ head: 'a'.repeat(40) }, Date.now());
   if (!('detail' in reply)) throw new Error('missing fixture');

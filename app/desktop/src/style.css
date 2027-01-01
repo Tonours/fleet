@@ -915,8 +915,7 @@
     padding-inline: 0;
   }
   :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"],
-  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[aria-label="Reviews"] {
+  :is(#main-pane, [data-back-leave]):has([data-part=workspace][data-personal-sheet]) section[data-pull-space] {
     height: 100%;
   }
   @media (min-width: 75rem) {
@@ -2350,18 +2349,19 @@
       padding: 0 0.625rem;
       border: 0;
       border-radius: calc(var(--radius-control) - 2px);
-      background: transparent;
+      background-color: transparent;
       color: var(--muted-foreground);
       font: 400 0.78125rem/1 var(--font-sans);
       white-space: nowrap;
       cursor: pointer;
       @media (pointer: coarse) { min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.75rem }
-      @variant hover { color: var(--foreground) }
+      @variant hover { background-color: var(--surface-strong); color: var(--foreground) }
       &[aria-pressed="true"] {
-        background: var(--switched);
+        background-color: var(--switched);
         color: var(--foreground);
         box-shadow: var(--switched-depth);
         font-weight: var(--font-weight-medium);
+        @variant hover { background-color: color-mix(in srgb, var(--switched), var(--foreground) 6%) }
         @media (forced-colors: active) { text-decoration: underline }
       }
       &:focus-visible { outline-offset: -2px }

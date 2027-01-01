@@ -452,7 +452,14 @@ export function Sheet({ scope, order, full, listing, state, member, by, now, ske
 
   /** The act that freed it leaves with the focus: who pressed it goes on from the title, which says that the work does too. */
   const freed = useRef(false);
-  const leaves = useCallback((el: HTMLElement | null) => () => void (freed.current = !!el?.contains(document.activeElement)), []);
+  const leaves = useCallback((el: HTMLElement | null) => () => {
+    freed.current = !!el?.contains(document.activeElement);
+    /** A hint that left alone changes nothing else here: only the focus has to go on. */
+    queueMicrotask(() => {
+      if (freed.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
+      freed.current = false;
+    });
+  }, []);
   const was = useRef(cause?.kind);
   useLayoutEffect(() => {
     if (was.current === cause?.kind) return;

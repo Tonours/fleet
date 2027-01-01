@@ -828,7 +828,7 @@ export function ReviewRequest({
             <label className={field}>
               Message de review
               <Textarea
-                className="mt-2"
+                className="mt-2 [--rows:14] phone:[--rows:9]"
                 rows={2}
                 limit={limit}
                 disabled={away}

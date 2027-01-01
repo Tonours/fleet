@@ -21,7 +21,7 @@ import { identity } from './requests';
 import { usePull } from './usePull';
 import { useWebLink, WebLink } from './WebLink';
 
-type SeenPull = AgentPull & {
+export type SeenPull = AgentPull & {
   state: string;
   tone?: 'success' | 'destructive';
   /** Only for an open PR of the owner: `mark` changes with its state, without its age, and with what GitHub dates: another base has the same commit. */
@@ -53,6 +53,7 @@ export function seenPull(member: Member, board: Reading): SeenPull | null {
 
 /** What the owner folded and unfolded, by PR, until the app closes. */
 const folds = new Map<string, ReadonlyMap<string, boolean>>();
+const noFiles: ReturnType<typeof usePull>['files'] = [];
 /** A reading older than this says when it was made. */
 const fresh = 5 * 60_000;
 
@@ -106,6 +107,7 @@ function KnownPull({
   came,
   back,
   title,
+  source,
 }: {
   scope: Scope;
   pull: SeenPull;
@@ -123,8 +125,16 @@ function KnownPull({
   came: RefObject<Came>;
   back: RefObject<Back | undefined>;
   title: RefObject<HTMLElement | null>;
+  /** Shared `usePull` state when the host already reads the PR detail. */
+  source?: ReturnType<typeof usePull>;
 }) {
-  const { page, files, busy, stale, problem, valid, unread, load } = usePull(scope, { ...pull, head: known.head }, behind);
+  const ownPull = usePull(scope, { ...pull, head: known.head }, behind || !!source);
+  const raw = source ?? ownPull;
+  /** Never inherit a page or files read for a different commit than `known.head`. */
+  const sameHead = raw.page?.head === known.head;
+  const page = sameHead ? raw.page : undefined;
+  const files = sameHead ? raw.files : noFiles;
+  const { busy, stale, problem, valid, unread, load } = raw;
 
   const asked = useRef<string>(undefined);
   const askedAt = useRef(0);
@@ -137,7 +147,10 @@ function KnownPull({
   const { at: now } = usePoll(reads);
   const due = reads && !!page?.detail && short && !problem && (files.length > 0 || tries < 2);
   useEffect(() => {
-    if (!active) asked.current = undefined;
+    if (!active) {
+      if (!source) asked.current = undefined;
+      return;
+    }
     if (!reads || busy) return;
     /** One check that ends among others, or commits on its base, change neither the state of the PR nor its date. */
     const old = !problem && Date.parse(now) - askedAt.current > fresh;
@@ -408,6 +421,7 @@ export function PullSection({
   past,
   title,
   holder,
+  source,
 }: {
   scope: Scope;
   pull: SeenPull;
@@ -418,6 +432,7 @@ export function PullSection({
   past?: boolean;
   title: RefObject<HTMLElement | null>;
   holder?: Holder;
+  source?: ReturnType<typeof usePull>;
 }) {
   const heading = useId();
   const { item, activate, failure } = useWebLink(pull.url);
@@ -523,6 +538,7 @@ export function PullSection({
           came={came}
           back={back}
           title={title}
+          source={source}
         />
       ) : (
         <>

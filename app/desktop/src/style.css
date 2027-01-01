@@ -949,6 +949,16 @@
     [data-part=split]:has([data-part=workspace][data-factory]) > #main-pane { display: none }
   }
   [data-part=split]:has([data-part=workspace][data-sheet]) > #main-pane { display: none }
+  /* A lone PR opened on its sheet fills #main-pane directly, with its own scroller. */
+  #main-pane:has([data-part=workspace][data-personal-sheet]) > main {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    padding-inline: 0;
+  }
+  #main-pane:has([data-part=workspace][data-personal-sheet]) [data-part=workspace],
+  #main-pane:has([data-part=workspace][data-personal-sheet]) section[aria-label="Mes PR"] {
+    height: 100%;
+  }
   @media (min-width: 75rem) {
     [data-part=split]:has([data-part=workspace][data-factory]:not([data-sheet])) {
       grid-template-columns: minmax(0, 1fr) clamp(24rem, 26vw, 34rem);
@@ -1919,7 +1929,7 @@
     overscroll-behavior: contain;
     color: var(--foreground);
     /* Under the room of its scroll bar is the ground of what stands at the right. */
-    @variant beside { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) }
+    @variant beside { &:has(.order-margin) { background: linear-gradient(90deg, var(--background) calc(100% - 4rem), var(--surface-subtle) 0) } }
     @media (width < 77.5rem) { --inset: 1.625rem }
     @variant under { --covers: calc(var(--steps, 0px) + 0.25rem); &[data-talk] { --covers: calc(var(--who, 0px) + 0.25rem) } }
     @media (max-height: 35rem) { --inset: max(1.125rem, env(safe-area-inset-left), env(safe-area-inset-right)); @variant beside { --covers: calc(var(--steps, 0px) + 0.25rem) } }
@@ -2070,6 +2080,29 @@
         padding-bottom: 0;
         > :nth-child(2) { grid-area: 1 / 2 / span 2; padding: 0 0 2.5rem 1.5rem; border-left: 1px solid var(--border) }
         > :last-child { padding-bottom: 2.5rem }
+        @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 8fr) minmax(0, 9fr) }
+      }
+    }
+  }
+  /* Lone PR sheet: keep Le retour/Relecture in one fixed React position and move it by CSS alone so typing never loses focus. */
+  .lone-body {
+    > .lone-main { order: 1 }
+    > .lone-side { order: 2 }
+    > .lone-review { order: 3 }
+    &[data-feedback] {
+      > .lone-review { order: 0 }
+    }
+    @media (min-width: 77.5rem) {
+      &[data-wide] {
+        grid-template: auto 1fr / minmax(0, 1fr) 17.5rem;
+        > .lone-main { grid-column: 1; grid-row: 1 / span 2; padding: 0 0 2.5rem; border-left: 0 }
+        > .lone-side { grid-column: 2; grid-row: 1; padding: 0 0 0 1.5rem; border-left: 1px solid var(--border) }
+        > .lone-review { grid-column: 2; grid-row: 2; padding: 0 0 2.5rem 1.5rem; border-left: 1px solid var(--border) }
+        &[data-feedback] {
+          > .lone-review { grid-column: 1; grid-row: 1; padding: 0; border-left: 0 }
+          > .lone-main { grid-column: 1; grid-row: 2 }
+          > .lone-side { grid-column: 2; grid-row: 1 / span 2; padding-bottom: 2.5rem }
+        }
         @media (min-width: 112.5rem) { grid-template-columns: minmax(0, 8fr) minmax(0, 9fr) }
       }
     }
@@ -2770,6 +2803,13 @@
       > [data-part=call] { --inset: 1rem }
     }
     @media (max-height: 35rem) { padding-block: 0.5rem; border-top: 1px solid var(--border); &::before { display: none } }
+  }
+  /* On a narrow screen, let the handoff form sit completely clear of the sticky foot while writing. */
+  [data-part=sheet]:has(.order-way[data-handoff]:focus-within) {
+    @variant under {
+      --foot: 0px;
+      .order-foot { position: static }
+    }
   }
   /* On the sheet of an order the text is as large as the rest of the window, and what its agent says a little quieter. */
   :is(.order-sheet, .order-notes) .text-base { font-size: 0.875rem; line-height: 1.25rem }

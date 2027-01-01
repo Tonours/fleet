@@ -2,8 +2,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { Attempt, HistoryKey, Watch } from '../src/desktop';
 import { journal, open, poll, visit } from './rig';
 
-const own = (page: Page) => page.getByRole('region', { name: 'Mes PR' });
-
 /** Text of the space rows in order: headings, then the first words of each line. */
 const outline = (page: Page, name: string) =>
   page
@@ -13,51 +11,6 @@ const outline = (page: Page, name: string) =>
         (el) => el.querySelector('h2, strong')?.textContent ?? el.textContent!.trim(),
       ),
     );
-
-test(
-  'Mes PR shows the title, the fact and who is expected without opening a row',
-  { tag: '@flow' },
-  async ({ page }) => {
-    await open(page, (b) => {
-      b.prs!.groups![0].items[1].forYou = false;
-      b.prs!.groups![0].items[1].fact = 'Prête à fusionner';
-    });
-    await page.keyboard.press('p');
-    const rows = own(page).locator('summary');
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0).locator('strong')).toHaveText('Affiner les droits');
-    await expect(rows.nth(0)).toContainText('atelier/portail #42');
-    await expect(rows.nth(0)).toContainText('Retour de review');
-    await expect(rows.nth(0).getByText('Pour toi')).toBeVisible();
-    await expect(rows.nth(1)).toContainText('Prête à fusionner');
-    await expect(rows.nth(1).getByText('Pour toi')).toHaveCount(0);
-  },
-);
-
-test('H toggles the last hour in Mes PR and nowhere else', { tag: '@flow' }, async ({ page }) => {
-  await open(page, undefined, true);
-  const box = page.getByRole('checkbox', { name: 'Dernière heure' });
-  await page.keyboard.press('h');
-  await page.keyboard.press('p');
-  await expect(box).not.toBeChecked();
-  await expect(box).toHaveAttribute('aria-keyshortcuts', 'H');
-  await page.keyboard.press('h');
-  await expect(box).toBeChecked();
-  await expect(own(page).locator('summary')).toHaveCount(2);
-  // Neither behind a dialog, nor with a modifier, nor while typing.
-  await page.keyboard.press('?');
-  await page.keyboard.press('h');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Control+h');
-  await expect(box).toBeChecked();
-  await page.keyboard.press('0');
-  await page.getByRole('textbox', { name: 'Message au Chief' }).pressSequentially('hh');
-  await page.keyboard.press('Escape');
-  await visit(page, 'Mes PR');
-  await expect(box).toBeChecked();
-  await page.keyboard.press('h');
-  await expect(box).not.toBeChecked();
-});
 
 const reviews = (page: Page) => page.getByRole('region', { name: 'Reviews' });
 const sha = (c: string) => c.repeat(40);
@@ -182,7 +135,6 @@ for (const known of [true, false])
       });
       for (const [key, space] of [
         ['r', reviews(page)],
-        ['p', own(page)],
       ] as const) {
         await page.keyboard.press(key);
         await expect(space.getByText(/GitHub indisponible/)).toContainText(
@@ -227,63 +179,14 @@ const badge = (word: Locator) =>
     return found;
   });
 
-test('G7 · a pull request for you is neutral, an incident is not', { tag: '@flow' }, async ({ page }) => {
+test('G7 · an incident in Reviews carries warning ink and an icon', { tag: '@flow' }, async ({ page }) => {
   await openReviews(page, [{ number: 1, delivery: 'unavailable' }]);
   expect(await badge(reviews(page).locator('summary').getByText('Réactions indisponibles', { exact: true }))).toEqual({
     surface: null,
     ink: 'warning',
     icon: true,
   });
-  await page.keyboard.press('p');
-  expect(await badge(own(page).getByText('Pour toi', { exact: true }).first())).toEqual({
-    surface: null,
-    ink: 'foreground',
-    icon: false,
-  });
 });
-
-for (const dialog of [false, true]) {
-  test(`a clock-only poll anchors later PR groups as an earlier row expires (dialog: ${dialog})`, { tag: '@flow' }, async ({ page }) => {
-    await page.clock.install();
-    const now = Date.parse('2026-03-10T12:00:00Z');
-    let elapsed = 0;
-    await open(page, (board) => {
-      board.desktop.proofs = dialog;
-      board.desktop.personalDetail = false;
-      board.at = new Date(now + elapsed).toISOString();
-      const group = board.prs!.groups![0];
-      const rows = Array.from({ length: 16 }, (_, number) => ({
-        ...group.items[0], number, updatedAt: new Date(now).toISOString(),
-      }));
-      rows[0].updatedAt = new Date(now - 3600000).toISOString();
-      board.prs!.groups = [
-        { ...group, key: 'waiting', items: rows.slice(0, 6) },
-        { ...group, key: 'progress', items: rows.slice(6) },
-      ];
-    }, true, true, { now });
-    await page.keyboard.press('p');
-    await page.keyboard.press('h');
-    const list = own(page);
-    await expect(list.locator('summary')).toHaveCount(16);
-    const later = page.locator('[aria-label="Mes PR"] section[data-anchor]').last();
-    if (dialog) {
-      await later.locator('summary').first().click();
-      await later.getByRole('button', { name: 'Voir le résultat' }).click();
-      await expect(page.getByRole('dialog')).toBeVisible();
-    }
-    await later.evaluate(el => el.scrollIntoView());
-    const top = () => later.evaluate(el => el.getBoundingClientRect().top);
-    const before = await top();
-    elapsed = 5000;
-    await page.clock.fastForward(elapsed);
-    await expect(page.locator('[aria-label="Mes PR"] summary')).toHaveCount(15, { timeout: 1500 });
-    if (dialog) {
-      await page.keyboard.press('Escape');
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-    }
-    expect(await top()).toBeCloseTo(before, 0);
-  });
-}
 
 const recorded = 'Envoi enregistré · présence du message à revérifier';
 const unknownPost = 'Publication non confirmée';
@@ -789,22 +692,22 @@ test('T1 continuity · an unconfirmed Slack publication never reads as clear', {
   await expect(detail).toContainText('Vérifier la présence du message dans Slack.');
 });
 
-test('A pull request that arrives above leaves the row under the eyes where it is', { tag: '@flow' }, async ({ page }) => {
+test('A review that arrives above leaves the row under the eyes where it is', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 500 });
   let more = 0;
-  const pull = (number: number, title: string) => ({ repo: 'atelier/site', number, title, fact: 'Ready to merge', head: 'a'.repeat(40), updatedAt: '2026-12-15T09:00:00Z', forYou: true });
+  const req = (number: number, title: string) => ({ repo: 'atelier/site', number, title, author: 'camille' });
   await open(
     page,
     (board) => {
       board.desktop.personalDetail = true;
-      board.prs!.groups = [{ key: 'merge', items: [...Array.from({ length: more }, (_, i) => pull(900 + i, `Nouvelle ${i}`)), ...Array.from({ length: 30 }, (_, i) => pull(100 + i, `Page ${i}`))] }] as never;
+      board.prs!.requests = [...Array.from({ length: more }, (_, i) => req(900 + i, `Nouvelle ${i}`)), ...Array.from({ length: 30 }, (_, i) => req(100 + i, `Page ${i}`))];
     },
     true,
     false,
     { now: Date.parse('2026-12-15T10:00:00Z'), today: true },
   );
-  await visit(page, 'Mes PR');
-  const list = page.locator('[data-part=personal-desk]');
+  await visit(page, 'Reviews');
+  const list = page.locator('[data-part=reviews-desk]');
   const row = list.locator('button[data-pull]', { hasText: 'Page 12' });
   await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const before = (await row.boundingBox())!.y;

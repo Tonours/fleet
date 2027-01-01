@@ -228,9 +228,9 @@ test(
     await expect(headline(page)).toBeFocused();
     expect(Math.abs((await anchor.boundingBox())!.y - yBefore)).toBeLessThanOrEqual(1);
 
-    // Outside Fleet, the day still counts verifications.
+    // Outside Aujourd’hui, the day still counts verifications.
     await page.getByRole('main').focus();
-    await page.keyboard.press('p');
+    await page.keyboard.press('f');
     await expect(today(page)).toHaveAccessibleName('Aujourd’hui 7 pour toi');
     await expect(today(page)).toHaveAccessibleDescription('Touche 0 Deux demandes ne sont pas dans ce relevé.');
     expect(rig.chat.state.dispatches).toBe(seededDispatches);
@@ -268,7 +268,7 @@ test(
     // The line stays under the bar while what is under it scrolls, in every space.
     const late = page.locator('[data-part=late]');
     const says = 'GitHub ne répond plus depuis 10:12. L’état des PR peut dater.';
-    for (const key of ['1', 'p', '3'] as const) {
+    for (const key of ['0', 'f'] as const) {
       await main.focus();
       await page.keyboard.press(key);
       await main.evaluate((el) => {

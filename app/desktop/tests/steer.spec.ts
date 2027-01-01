@@ -225,7 +225,7 @@ test('Steer · waits for each answer even in another space', { tag: '@flow' }, a
   };
   await rig.enqueue('Étape 1');
   await rig.enqueue('Étape 2');
-  await visit(page, 'Mes PR');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   rig.answer();
   await expect.poll(() => rig.sent().length).toBe(1);
   await visit(page, 'Aujourd’hui');

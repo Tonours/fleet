@@ -32,7 +32,6 @@ test.use({ timezoneId: 'Europe/Paris', viewport: { width: 2560, height: 1440 } }
 const from = (page: Page) => request(page).locator('[data-part=request-from]');
 const palette = (page: Page) => page.getByRole('dialog', { name: 'Rechercher' });
 const details = (page: Page) => page.getByRole('dialog', { name: 'État et liens' });
-const pulls = (page: Page) => page.locator('[data-part=personal-desk]');
 /** Beside its name, in the head of its page. */
 const state = (page: Page) => name(page).locator('+ p');
 const row = (where: Locator, agent: string) => where.getByRole('listitem').filter({ hasText: agent });
@@ -518,8 +517,9 @@ test('A board that outlives its day writes its dates whole, on every line that g
   await expect((await menu(page)).getByRole('menuitem', { name: /^Lire à nouveau/ })).toContainText('relevé d’hier, 10:00');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await visit(page, 'Mes PR');
-  await expect(pulls(page).getByRole('button', { name: /Affiner les droits/ })).toContainText('14 déc., 19:12');
+  await look(page, 'Affiner les droits');
+  await palette(page).getByRole('group', { name: 'PR' }).getByRole('option', { name: /Affiner les droits/ }).click();
+  await expect(page.locator('[data-part=sheet]')).toContainText('14 déc., 19:12');
 });
 
 test('A sentence that ends with a day has one point', { tag: '@flow' }, async ({ page }) => {
@@ -569,11 +569,10 @@ for (const late of [false, true])
     await subjects(page).getByRole('button', { name: 'Affiner les droits' }).click();
     await expect(state(page)).toHaveText(failed);
 
-    await visit(page, 'Mes PR');
-    const pull = pulls(page).getByRole('button', { name: /Affiner les droits/ });
-    await expect(pull).toContainText(`${failed} · build · hier, 19:12`);
-    await pull.click();
-    await expect(page.getByText(`${failed} · build`, { exact: true })).toBeVisible();
+    await look(page, 'Affiner les droits');
+    await palette(page).getByRole('group', { name: 'PR' }).getByRole('option', { name: /Affiner les droits/ }).click();
+    await expect(page.locator('[data-part=sheet]')).toContainText(failed);
+    await expect(page.locator('[data-part=sheet]')).toContainText('hier, 19:12');
     await page.getByRole('button', { name: 'Voir le résultat' }).click();
     const result = page.getByRole('dialog');
     await result.getByText('Tests et diff', { exact: true }).click();
@@ -729,9 +728,13 @@ for (const colorScheme of ['light', 'dark'] as const)
       });
     await expect.poll(named).toBeGreaterThan(0);
     await page.setViewportSize({ width: 2560, height: 1440 });
-    await visit(page, 'Mes PR');
-    await expect(pulls(page)).toContainText('CI en échec à 08:10');
-    await measure('Mes PR');
+    await look(page, 'Affiner les droits');
+    await palette(page).getByRole('group', { name: 'PR' }).getByRole('option', { name: /Affiner les droits/ }).click();
+    await expect(page.locator('[data-part=sheet]')).toContainText('CI en échec à 08:10');
+    await soft.poll(() => faint(page, 'texts'), 'Fiche PR').toEqual([]);
+    await soft
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), 'Fiche PR')
+      .toBe(false);
   });
 
 test('The roster updates its date labels after midnight on an unchanged snapshot', { tag: '@flow' }, async ({ page }) => {

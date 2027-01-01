@@ -3,17 +3,13 @@ import type { Reading, Scope, Space } from './desktop';
 import { localStore } from './localKeys';
 import { identity } from './requests';
 
-const places = ['personal', 'reviews'] as const;
+const places = ['reviews'] as const;
 type Place = (typeof places)[number];
 
 /** What is marked for the owner in a space. Undefined when its last reading failed: it says nothing new. */
-export function marked(board: Reading, place: Place): string[] | undefined {
+export function marked(board: Reading, _place: Place): string[] | undefined {
   if (board.sources.some((source) => source.stale && source.name.toLowerCase() === 'github')) return;
-  const rows =
-    place === 'reviews'
-      ? board.prs?.requests
-      : board.prs?.groups?.flatMap((group) => group.items).filter((pr) => pr.forYou);
-  return rows?.map(identity);
+  return board.prs?.requests?.map(identity);
 }
 
 const key = (scope: Scope, place: Place) => `fleet:seen:${scope.target}:${place}`;
@@ -46,7 +42,7 @@ export function useNews(scope: Scope, space: Space): Record<Place, boolean> {
     const known = seen(key(scope, place));
     return rows.some((id) => !known.includes(id));
   };
-  return { personal: fresh('personal'), reviews: fresh('reviews') };
+  return { reviews: fresh('reviews') };
 }
 
 /** The app opens again for an owner who left it for 30 minutes. */

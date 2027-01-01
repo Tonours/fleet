@@ -142,7 +142,7 @@ export const here = (page: Page) => places(page).locator('[aria-current=page]');
 /** The day, first along the top. It says how many works wait there after its name. */
 export const today = (page: Page) => places(page).locator('[data-tab=day]');
 /** The views of before. One menu holds them. */
-export type View = 'Usine' | 'Mes PR' | 'Reviews';
+export type View = 'Usine' | 'Reviews';
 export const viewOf = (page: Page, view: View) => page.getByRole('menuitem', { name: new RegExp(`^${view}`) });
 export const otherViews = (page: Page) => page.getByRole('button', { name: 'Autres vues' });
 /** Goes to the day, or to one of the other views. Without an order, Usine writes the first one. */
@@ -581,9 +581,11 @@ export async function reviewChoices(page: Page) {
 
 export async function result(page: Page) {
   const rig = await open(page, undefined, true, true);
-  await page.keyboard.press('p');
-  await page.locator('main').getByText('Affiner les droits').click();
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
   const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  const sheet = page.locator('[data-part=sheet]');
+  await expect(sheet).toBeVisible();
+  if (!(await entry.isVisible())) await sheet.locator('.order-foot button').first().click();
   await entry.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Résultat de la PR' });
@@ -752,23 +754,20 @@ export async function tour(page: Page, visit: Visit) {
   rig.chat.decisions.flags.change = 'none';
 
   await page.getByRole('main').focus();
-  for (const [key, name] of [
-    ['p', 'Mes PR'],
-    ['r', 'Reviews'],
-  ]) {
-    await page.keyboard.press(key);
-    await visit(name, null);
-  }
+  await page.keyboard.press('r');
+  await visit('Reviews', null);
   for (const key of ['?', 'Control+k']) {
     await page.keyboard.press(key);
     await visit(key === '?' ? 'Aide' : 'Recherche', null);
     await page.keyboard.press('Escape');
   }
 
-  await page.keyboard.press('p');
-  await page.getByText('Affiner les droits').click();
-  await visit('Mes PR · détail', null);
-  await page.getByRole('button', { name: 'Voir le résultat' }).click();
+  await page.keyboard.press('0');
+  await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
+  await visit('Ta PR · détail', null);
+  const entry = page.getByRole('button', { name: 'Voir le résultat' });
+  if (!(await entry.isVisible())) await page.locator('[data-part=sheet] .order-foot button').first().click();
+  await entry.click();
   await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
   await visit('Résultat', 'Préparer la section Vérifications');
   await dialog.getByText('Compléter', { exact: true }).click();
@@ -1142,7 +1141,7 @@ export function shapes(page: Page) {
     const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const small = '[data-part=tab-word], [data-part=call] *' + (matchMedia('(height < 35rem)').matches ? ', [data-part=thumb] [data-part=tab-name]' : '');
     const sizes = (el: Element) =>
-      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
+      [14, 16, 24, ...(el.closest('#day-pane, [data-part=project], [data-part=sheet]') ? [12.5, 18, 22] : el.closest('[data-part=priority]') ? [12.5, 22] : el.matches(small) ? [12.5] : [])].map((size) => size * root + 'px');
     /** Words of its own, or the ones typed in it. The sign of Fleet is a drawing made of two letters. */
     const writes = (el: Element) =>
       el.matches('input, textarea, select') ||
@@ -1272,11 +1271,14 @@ export function tinted(page: Page) {
     return [...document.querySelectorAll<HTMLElement>('body, body *')]
       .filter((el) => el.checkVisibility() && !el.closest('svg, [data-part=request-news], ins') && !el.matches('[data-part=code-line][data-sign], [data-sign] > [data-part=number], [data-part=call], [data-part=call-open]'))
       .filter((el) => {
-        const { width, height } = el.getBoundingClientRect();
-        if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+        const own = el.getBoundingClientRect();
         return ['', '::before', '::after'].some((part) => {
           const style = getComputedStyle(el, part);
-          return (!part || style.content !== 'none') && hued(style.backgroundColor);
+          if (part && style.content === 'none') return false;
+          const width = part ? parseFloat(style.width) : own.width;
+          const height = part ? parseFloat(style.height) : own.height;
+          if (width <= 12 && height <= 12 && !el.textContent!.trim()) return false;
+          return hued(style.backgroundColor);
         });
       })
       .map((el) => el.tagName.toLowerCase() + ' · ' + el.textContent!.slice(0, 40));

@@ -605,11 +605,13 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
     },
   );
 
-  // First attach the agent and write a line correction from Mes PR on the same PR #17.
+  // First attach the agent and write a line correction from the owner PR sheet on the same PR #17.
   attachAgent = true;
   await poll(page);
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('Control+k');
+  const search = page.getByRole('dialog', { name: 'Rechercher' });
+  await search.getByRole('searchbox').fill('Corriger les exemples Ta PR');
+  await search.getByRole('option', { name: /Corriger les exemples/ }).first().click();
   const ownSheet = page.getByRole('region', { name: 'Détail GitHub' });
   await expect(ownSheet).toContainText('exemples/connexion.md');
   await ownSheet.locator('[data-line]').filter({ hasText: "connect({ name: 'demo' })" }).first().click();
@@ -642,10 +644,11 @@ test('Point 1 · colleague PR sheet gives margin no agent, field, correction, or
   await expect(sheet.getByRole('button', { name: 'Échange', exact: true })).toHaveCount(0);
   expect(sent).toEqual([]);
 
-  // Returning to Mes PR still holds the kept correction untouched, and sending it proves our interceptor catches agent-message.
+  // Returning to the owner PR sheet still holds the kept correction untouched, and sending it proves our interceptor catches agent-message.
   await page.setViewportSize({ width: 1440, height: 900 });
-  await visit(page, 'Mes PR');
-  await page.locator('[data-part=personal-desk]').getByRole('button', { name: /Corriger les exemples/ }).click();
+  await page.keyboard.press('Control+k');
+  await search.getByRole('searchbox').fill('Corriger les exemples Ta PR');
+  await search.getByRole('option', { name: /Corriger les exemples/ }).first().click();
   const sendBack = ownSheet.locator('[data-part=send-back]');
   await expect(sendBack).toBeVisible();
   await sendBack.click();
@@ -1681,10 +1684,10 @@ test('Review repair 2 · bidirectional marks are stripped from detail text, isol
 
   for (const [space, rowName, regionName] of [
     ['Reviews', /Corriger/, 'Détail de la review'],
-    ['Mes PR', /Ma PR/, 'Détail GitHub'],
+    ['Aujourd’hui', /Ma PR/, 'Détail GitHub'],
   ] as const) {
     await visit(page, space);
-    const list = page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]');
+    const list = page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=day]');
     await list.getByRole('button', { name: rowName }).click();
     const sheet = page.getByRole('region', { name: regionName });
     await expect(sheet.locator('[data-step=building]')).toContainText('U+202E');
@@ -1761,12 +1764,12 @@ test('Review repair 3 & 5 · refresh Lecture en cours is sr-only with 0px shift,
 
   // Check 0px shift during refresh on BOTH own PR and colleague PR.
   for (const [space, rowName, regionName] of [
-    ['Mes PR', /Ma PR personnelle/, 'Détail GitHub'],
+    ['Aujourd’hui', /Ma PR personnelle/, 'Détail GitHub'],
     ['Reviews', /Corriger les exemples/, 'Détail de la review'],
   ] as const) {
     mode = 'ok';
     await visit(page, space);
-    await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
+    await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=day]').getByRole('button', { name: rowName }).click();
     const sheet = page.getByRole('region', { name: regionName });
     await expect(sheet.locator('[data-step=building]')).toContainText('exemples/connexion.md');
     const bodyBefore = (await sheet.locator('.order-body').boundingBox())!.y;
@@ -1906,7 +1909,7 @@ for (const [label, width, height, phone] of [
       ? ([['Reviews', /Corriger les exemples/, 'Détail de la review']] as const)
       : ([
           ['Reviews', /Corriger les exemples/, 'Détail de la review'],
-          ['Mes PR', /Ma PR contrôles/, 'Détail GitHub'],
+          ['Aujourd’hui', /Ma PR contrôles/, 'Détail GitHub'],
         ] as const);
 
     for (const [space, rowName, regionName] of targets) {
@@ -1914,7 +1917,7 @@ for (const [label, width, height, phone] of [
         await page.locator('[data-part=day]').getByRole('button', { name: rowName }).click();
       } else {
         await visit(page, space);
-        await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=personal-desk]').getByRole('button', { name: rowName }).click();
+        await page.locator(space === 'Reviews' ? '[data-part=reviews-desk]' : '[data-part=day]').getByRole('button', { name: rowName }).click();
       }
       const sheet = page.getByRole('region', { name: regionName });
       const row = sheet.locator('[data-step=checking] .order-facts > li').first();

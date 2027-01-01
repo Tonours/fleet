@@ -10,8 +10,7 @@ const dialogs: [string, (page: Page) => Promise<void>][] = [
   [
     'Résultat de la PR',
     async (page) => {
-      await page.keyboard.press('p');
-      await page.getByText('Affiner les droits').click();
+      await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
       await page.getByRole('button', { name: 'Voir le résultat' }).click();
     },
   ],
@@ -32,8 +31,8 @@ for (const [name, show] of dialogs)
     await show(page);
     const dialog = page.getByRole('dialog', { name });
     await expect(dialog).toBeVisible();
-    const current = page.locator('nav [aria-current]');
-    const here = (await current.textContent())!;
+    const current = page.locator('nav[aria-label="Travaux ouverts"] [aria-current=page]');
+    const title = (await current.textContent())!;
 
     const close = dialog.getByRole('button', { name: /Fermer|Plus tard/ });
     await close.focus();
@@ -57,11 +56,11 @@ for (const [name, show] of dialogs)
         .toBe(true);
     }
     await expect(dialog).toBeVisible();
-    await expect(current).toHaveText(here);
+    await expect(current).toHaveText(title);
 
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await expect(current).toHaveText(here);
+    await expect(current).toHaveText(title);
     expect(marks()).toBe(0);
   });
 
@@ -70,9 +69,7 @@ test(
   { tag: '@flow' },
   async ({ page }) => {
     const rig = await open(page, undefined, true, true);
-    await page.keyboard.press('p');
-    const row = page.locator('summary', { hasText: 'Affiner les droits' });
-    await row.click();
+    await page.locator('[data-part=day]').getByRole('button', { name: /Affiner les droits/ }).click();
     await page.getByRole('button', { name: 'Voir le résultat' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('Exporter un contact sans permission')).toBeVisible();
@@ -80,9 +77,9 @@ test(
     await dialog.getByText('Recharger le résultat').click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Voir le résultat' })).toHaveCount(0);
-    await expect(row).toBeFocused();
+    await expect(page.getByRole('region', { name: 'PR GitHub' }).getByRole('heading', { level: 1 })).toBeFocused();
     await page.keyboard.press('0');
-    await expect(page.locator('nav [aria-current]')).toContainText('Aujourd’hui');
+    await expect(here(page)).toContainText('Aujourd’hui');
   },
 );
 
@@ -165,8 +162,8 @@ for (const [name, trigger, what, zIndex, line] of [
       }),
     ).toEqual({ duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', zIndex, moves: 0, named: 0 });
     // The page behind it answers.
-    await visit(page, 'Mes PR');
-    await expect(here(page)).toHaveText(/^Mes PR/);
+    await visit(page, 'Reviews');
+    await expect(here(page)).toHaveText(/^Reviews/);
     await allGo(2);
     // With less motion asked, nothing is left.
     await page.emulateMedia({ reducedMotion: 'reduce' });

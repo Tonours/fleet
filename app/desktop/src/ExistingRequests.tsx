@@ -69,37 +69,39 @@ export function Requests({
   return (
     <section data-anchor data-part="requests" ref={section}>
       <h2>Demandes existantes</h2>
-      {doubt && (
-        <StatusLabel as="p" tone="warning" role="status">
-          Demandes suivies non vérifiées{' '}
-          <Button
-            variant="outline"
-            disabled={scope.disabled}
-            during="Lecture…"
-            onClick={() => {
-              retry((n) => n + 1);
-              return asked.wait();
-            }}
-          >
-            Réessayer
-          </Button>
-        </StatusLabel>
-      )}
-      {[...rows.values()].map((pr) => (
-        <div key={identity(pr)} data-pull={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-2">
-          <strong>
-            {pr.repo} #{pr.number}
-          </strong>
-          <Button
-            data-item
-            variant="outline"
-            aria-label={`Consulter la demande existante · ${pr.repo} #${pr.number}`}
-            onClick={() => consult(pr)}
-          >
-            Consulter la demande existante
-          </Button>
-        </div>
-      ))}
+      <div className="min-w-0">
+        {doubt && (
+          <StatusLabel as="p" tone="warning" role="status">
+            Demandes suivies non vérifiées{' '}
+            <Button
+              variant="outline"
+              disabled={scope.disabled}
+              during="Lecture…"
+              onClick={() => {
+                retry((n) => n + 1);
+                return asked.wait();
+              }}
+            >
+              Réessayer
+            </Button>
+          </StatusLabel>
+        )}
+        {[...rows.values()].map((pr) => (
+          <div key={identity(pr)} data-pull={identity(pr)} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <strong>
+              {pr.repo} #{pr.number}
+            </strong>
+            <Button
+              data-item
+              variant="outline"
+              aria-label={`Consulter la demande existante · ${pr.repo} #${pr.number}`}
+              onClick={() => consult(pr)}
+            >
+              Consulter la demande existante
+            </Button>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }

@@ -370,8 +370,8 @@ test('AC-2 · switching spaces during an active inline send never cancels the se
   await card(page).getByRole('button', { name: 'Envoyer les 3 réponses' }).click();
   await expect.poll(held.waiting).toBe(true);
 
-  // Switch away to Mes PR and immediately back to Fleet while `answer` is still in flight.
-  await visit(page, 'Mes PR');
+  // Switch away to Reviews and immediately back to Aujourd’hui while `answer` is still in flight.
+  await visit(page, 'Reviews');
   await visit(page, 'Aujourd’hui');
   await page.waitForTimeout(150);
   // No concurrent `decision` operation lookup may run while `send()` owns the lock.
@@ -402,7 +402,7 @@ test('A decision that is left and read again keeps no button waiting for the fir
   const lost = rig.holdRequest('decision');
   await again.click();
   await expect(card(page).locator('button[data-waiting]')).toHaveAccessibleName('Lecture…');
-  await visit(page, 'Mes PR');
+  await visit(page, 'Reviews');
   const next = rig.holdRequest('decision');
   await visit(page, 'Aujourd’hui');
   await expect.poll(next.waiting).toBe(true);

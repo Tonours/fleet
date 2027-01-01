@@ -477,7 +477,7 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   await show(page, 'Terminés');
   await expect(rows(page)).toHaveText([/Garder le menu/]);
   await expect(strip).toBeEmpty();
-  for (const name of ['Mes PR', 'Reviews'] as const) {
+  for (const name of ['Reviews'] as const) {
     await visit(page, name);
     await expect(strip).toContainText('La commande de Fleet ne se lance plus : 3 ordres l’attendent.');
   }
@@ -486,7 +486,7 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   await expect(cause(page).getByRole('heading', { level: 2 })).toBeFocused();
   await expect(strip).toBeEmpty();
   // A list that could not be read again says nothing of now.
-  await visit(page, 'Mes PR');
+  await visit(page, 'Reviews');
   for (const failure of ['timeout', undefined]) {
     chat.factory.failure = failure;
     await page.clock.runFor(21_000);
@@ -495,13 +495,13 @@ test('Every other space says that Fleet’s command does not run, and leads to i
   // It leads nowhere once the daemon refuses the orders.
   options.refuse = true;
   await page.clock.runFor(21_000);
-  await offered(page, ['Mes PR', 'Reviews']);
+  await offered(page, ['Reviews']);
   await expect(see(strip)).toHaveCount(0);
 });
 
 test('A command of Fleet that fails is not said to be gone', { tag: '@flow' }, async ({ page }) => {
   await start(page, [order('droits', 'building', now, halts('fleet timed out after 10000 ms'))]);
-  await visit(page, 'Mes PR');
+  await visit(page, 'Reviews');
   await expect(page.locator('#notices')).toContainText('La commande de Fleet ne se lance plus : 1 ordre l’attend.');
   await enter(page);
   await expect(view(page).getByRole('heading', { level: 1 })).toHaveText('1 ordre, 1 pour toi depuis 20 min');
@@ -536,7 +536,7 @@ test.describe('on a phone, the outage', () => {
     await factory(page, outage);
     const title = view(page).getByRole('heading', { level: 1 });
     for (const text of [1, 2]) {
-      await visit(page, 'Mes PR');
+      await visit(page, 'Reviews');
       if (text > 1) await enlarge(page, text);
       for (const [width, height] of [[360, 780], [390, 844], [430, 932], [844, 390], [780, 360]]) {
         await page.setViewportSize({ width, height });
@@ -1274,10 +1274,9 @@ test('Without an order the factory says how to start one', { tag: '@flow' }, asy
 
 test('A daemon without orders offers no factory', { tag: '@flow' }, async ({ page }) => {
   await open(page, undefined, true, true, { now });
-  await offered(page, ['Mes PR', 'Reviews']);
-  await visit(page, 'Reviews');
+  await offered(page, ['Reviews']);
   await page.keyboard.press('1');
-  await expect(here(page)).toHaveText(/^Mes PR/);
+  await expect(here(page)).toHaveText(/^Reviews/);
 });
 
 const factory = (page: Page, orders: FullOrder[], more: (peer: Factory) => void = () => {}) =>
@@ -1907,7 +1906,7 @@ test('A view that is no longer there gives way to the orders', { tag: '@flow' },
 test('The search leads to the orders, and the keys of the conversation stay in it', { tag: '@flow' }, async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await factory(page, [reading, merge]);
-  await offered(page, ['Usine', 'Mes PR', 'Reviews']);
+  await offered(page, ['Usine', 'Reviews']);
   await page.keyboard.press('Control+k');
   await expect(page.getByRole('dialog', { name: 'Rechercher' }).getByRole('searchbox')).toBeFocused();
   await page.keyboard.type('usine');

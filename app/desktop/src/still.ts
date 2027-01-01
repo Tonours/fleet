@@ -8,6 +8,9 @@ import { strut } from './strut';
 const offset = (box: HTMLElement, row: Element) =>
   row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
 
+/** Native `<details>` hides its closed body with `content-visibility: hidden`, which still has client rects in Chromium. */
+const visible = (node: Element) => node.getClientRects().length > 0 && !node.closest('details:not([open]) > :not(summary)');
+
 /** A pinned header still covers the page while focus temporarily removes its scroll padding. */
 function covered(box: HTMLElement) {
   const style = getComputedStyle(box);
@@ -70,9 +73,16 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       const own = at instanceof HTMLTextAreaElement && el.contains(at) ? at.closest<HTMLElement>('[data-target], [data-level]') : null;
       /** What stands in a margin goes with the row that it is level with. */
       const field = own?.dataset.level ? candidates.find((row) => row.dataset.target === own.dataset.level) : own;
-      const under = candidates.filter((row) => row.getBoundingClientRect().bottom > edge);
+      const under = candidates.filter((row) => visible(row) && row.getBoundingClientRect().bottom > edge);
+      const leaf = under.filter(
+        (row) => !(row.getBoundingClientRect().top < edge && under.some((other) => other !== row && row.contains(other))),
+      );
       const wanted = reads?.();
-      const first = field ?? ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) || under[0]);
+      const first =
+        field ??
+        ((wanted !== undefined && under.find((row) => row.dataset.target === wanted)) ||
+          leaf.find((row) => row.getBoundingClientRect().top < bottom) ||
+          under[0]);
       /** When it leaves, the next one that shows holds the view. */
       const rows = first ? [first, ...under.filter((row) => row !== first && row.getBoundingClientRect().top < bottom)] : [];
       place.current = { top: el.scrollTop, end: end(), rows: rows.map((row) => ({ row: row.dataset.target!, at: offset(el, row) })), writes: !!field };
@@ -120,7 +130,7 @@ export function useStill(box: RefObject<HTMLElement | null>, reorder = false, re
       const anchors = next ? [next] : top > 0 || writes ? rows : [];
       const there = anchors.flatMap(({ row, at }) => {
         const node = el.querySelector(`[data-target="${CSS.escape(row)}"]`);
-        return node ? [offset(el, node) - at] : [];
+        return node && visible(node) ? [offset(el, node) - at] : [];
       });
       const deltas = reorder ? there : there.slice(0, 1);
       if (deltas.length) {
